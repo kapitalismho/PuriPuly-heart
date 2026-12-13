@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import shutil
+import sys
 import threading
 import zipfile
 from collections.abc import Callable
@@ -13,6 +15,7 @@ from puripuly_heart.config.paths import user_config_dir
 from puripuly_heart.core.local_asr.local_stt_runtime_installer import LocalSTTProvisioningLease
 from puripuly_heart.core.local_translation.provisioning import (
     GemmaProvisioningCallback,
+    GemmaProvisioningCancelled,
     GemmaProvisioningError,
     _emit,
     _owned_io,
@@ -158,18 +161,24 @@ async def _fetch(
     return tuple(paths)
 
 
+class GpuDownloadDeferred(GemmaProvisioningError):
+    pass
+
+
 async def ensure_gpu_package(
     package: GpuPackage,
     *,
     allow_download: bool,
+    runtime_dirname: str = LLAMA_CPP_RUNTIME_DIRNAME,
+    entrypoint: str = "llama-server.exe",
     cancel_event: threading.Event | None = None,
     on_status: GemmaProvisioningCallback | None = None,
 ) -> Path:
     cancel = cancel_event or threading.Event()
     _raise_if_cancelled(cancel)
-    root = user_config_dir() / LLAMA_CPP_RUNTIME_DIRNAME / package.backend
+    root = user_config_dir() / runtime_dirname / package.backend
     installed = root / package.version
-    server = installed / "llama-server.exe"
+    executable = installed / entrypoint
     lease = LocalSTTProvisioningLease.acquire(model_root=root, wait=False)
     if lease is None:
         raise GemmaProvisioningError("GPU runtime preparation already in progress")
@@ -178,9 +187,9 @@ async def ensure_gpu_package(
         if staging.exists():
             await _owned_io(shutil.rmtree, staging, cancel_event=cancel)
         if await _owned_io(tree_sha256, installed, cancel_event=cancel) == package.tree_sha256:
-            return server
+            return executable
         if not allow_download:
-            raise GemmaProvisioningError("GPU runtime not installed or corrupt")
+            raise GpuDownloadDeferred("GPU runtime not installed or corrupt")
         staging.mkdir()
         try:
             paths = await _fetch(package, staging, cancel, on_status)
@@ -200,7 +209,13 @@ async def ensure_gpu_package(
             _raise_if_cancelled(cancel)
             await _owned_io(_promote, candidate, installed, cancel_event=cancel)
         finally:
-            await _owned_io(shutil.rmtree, staging, cancel_event=cancel)
-        return server
+            primary = sys.exception()
+            try:
+                await _owned_io(shutil.rmtree, staging, cancel_event=cancel)
+            except OSError as cleanup:
+                if isinstance(primary, (asyncio.CancelledError, GemmaProvisioningCancelled)):
+                    raise primary from cleanup
+                raise
+        return executable
     finally:
         lease.close()

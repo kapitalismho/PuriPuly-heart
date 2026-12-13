@@ -10,11 +10,13 @@ from puripuly_heart.app.services.gpu_runtime_interaction import (
     GpuRuntimeInteractionOwner,
     GpuRuntimeInteractionState,
 )
+from puripuly_heart.app.services.local_asr.local_asr_diagnostics import LocalASRDiagnosticsOwner
 from puripuly_heart.app.services.model_assets import ModelAssetsApplication, ModelAssetsError
 from puripuly_heart.core.asr_worker import ASRWorkerDevice
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimeSnapshot,
     ProviderRuntimeChannelSnapshot,
+    ProviderRuntimeDiagnostic,
     ProviderRuntimeGpuSnapshot,
 )
 from puripuly_heart.core.local_asr.local_asr_provisioning import (
@@ -160,6 +162,38 @@ def _owner(
         retry_activation=retry_activation,
     )
     return owner, presentations
+
+
+def test_cuda_progress_clears_when_vulkan_recovers_without_manual_restart():
+    owner, presentations = _owner(PhaseRuntime("available"))
+    logs = []
+    diagnostics = LocalASRDiagnosticsOwner(
+        basic_log_sink=lambda message, level: logs.append(message),
+        diagnostic_log_sink=logs.append,
+        gpu_effect_sink=owner.apply_diagnostics_effect,
+        gpu_discovery_origin_provider=lambda: "settings",
+    )
+    diagnostics.provider_runtime_diagnostic(
+        ProviderRuntimeDiagnostic(event="cuda_preparation", progress_percent=31)
+    )
+    assert presentations[-1].notice.progress_percent == 31
+    assert presentations[-1].notice.status == "cuda_preparation"
+    diagnostics.provider_runtime_diagnostic(ProviderRuntimeDiagnostic(event="worker_stopped"))
+    assert presentations[-1].notice is None
+    assert owner.snapshot.ui_state == "inactive"
+    diagnostics.provider_runtime_diagnostic(
+        ProviderRuntimeDiagnostic(event="cuda_preparation", progress_percent=55)
+    )
+    diagnostics.provider_runtime_diagnostic(
+        ProviderRuntimeDiagnostic(event="cuda_fallback", failure_code="preparation_failed")
+    )
+    diagnostics.provider_runtime_diagnostic(
+        ProviderRuntimeDiagnostic(event="activation_ready", backend="Vulkan1", device_id="gpu-1")
+    )
+    assert owner.snapshot.ui_state == "ready"
+    assert presentations[-1].notice is None
+    assert any("Vulkan" in message and "preparation failed" in message for message in logs)
+    assert any("backend=Vulkan1 device=gpu-1" in message for message in logs)
 
 
 @pytest.mark.asyncio

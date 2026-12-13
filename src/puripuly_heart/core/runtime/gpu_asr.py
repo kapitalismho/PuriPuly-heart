@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 import numpy as np
@@ -34,6 +34,7 @@ from puripuly_heart.core.diagnostics import (
     exception_diagnostics,
     safe_exception_fields,
 )
+from puripuly_heart.core.gpu_devices import supports_cuda
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_PROVIDER_BY_MODEL
 from puripuly_heart.core.messages import ErrorDiagnostics
@@ -43,6 +44,11 @@ from puripuly_heart.core.stt.diagnostics import (
     recognition_failure_diagnostics,
 )
 
+if TYPE_CHECKING:
+    from puripuly_heart.core.local_translation.provisioning import GemmaProvisioningUpdate
+
+GPU_CUDA_PREPARATION_SECONDS = 1800.0
+GPU_CUDA_ACTIVATION_SECONDS = 300.0
 GPU_PENDING_TTL_SECONDS = 12.0
 GPU_PENDING_LIMIT_PER_CHANNEL = 8
 GPU_DISCOVERY_PENDING_SECONDS = 2.0
@@ -145,6 +151,34 @@ class _PendingWork:
     discard_reason: str | None = field(compare=False, default=None)
 
 
+def physical_gpu_id(device_id: str, devices: tuple[ASRWorkerDevice, ...]) -> str:
+    if not device_id.startswith("vulkan:") or any(d.device_id == device_id for d in devices):
+        return device_id
+    physical = device_id.removeprefix("vulkan:")
+    if physical == "auto" or any(d.device_id == physical for d in devices):
+        return physical
+    return device_id
+
+
+def _cuda_target(
+    devices: tuple[ASRWorkerDevice, ...], device_id: str, eligible: frozenset[str]
+) -> tuple[ASRWorkerDevice | None, str | None]:
+    reason = None
+    for device in devices:
+        if device_id != "auto" and device.device_id != device_id:
+            continue
+        name = device.description.strip()
+        if not name.casefold().startswith("nvidia"):
+            continue
+        if sum(d.description.strip().casefold() == name.casefold() for d in devices) != 1:
+            reason = "ambiguous_device"
+        elif device.device_id in eligible:
+            return device, None
+        else:
+            reason = "unsupported_device_or_driver"
+    return None, reason
+
+
 class SharedGpuASRRuntime:
     def __init__(
         self,
@@ -152,6 +186,7 @@ class SharedGpuASRRuntime:
         process_factory: ASRWorkerProcessFactoryPort,
         clock: Clock | None = None,
         diagnostic_sink: GpuASRDiagnosticSink | None = None,
+        allow_cuda_download: bool = True,
         pending_ttl_seconds: float = GPU_PENDING_TTL_SECONDS,
         discovery_pending_seconds: float = GPU_DISCOVERY_PENDING_SECONDS,
         force_close_seconds: float = GPU_FORCE_CLOSE_SECONDS,
@@ -189,6 +224,11 @@ class SharedGpuASRRuntime:
         self._client: ASRWorkerClientPort | None = None
         self._retired_clients: list[ASRWorkerClientPort] = []
         self._activation: ASRWorkerActivation | None = None
+        self._devices: tuple[ASRWorkerDevice, ...] = ()
+        self._backend = "Vulkan"
+        self._cuda_failures: dict[str, str] = {}
+        self._allow_cuda_download = allow_cuda_download
+        self._cuda_eligible: frozenset[str] = frozenset()
         self._config: _ActivationConfig | None = None
         self._active_work: _PendingWork | None = None
         self._sequence = 0
@@ -266,6 +306,20 @@ class SharedGpuASRRuntime:
     def configured_device_id(self) -> str | None:
         return self._config.device_id if self._config is not None else None
 
+    async def _remember_devices(self, devices: tuple[ASRWorkerDevice, ...]) -> None:
+        self._cuda_eligible = await run_owned_thread_call(
+            lambda: frozenset(
+                d.device_id for d in devices if supports_cuda(d.description.strip(), asr=True)
+            )
+        )
+        self._devices = devices
+
+    def preparing_cuda(self, device_id: str) -> bool:
+        if self._activation is not None or physical_gpu_id(device_id, self._devices) != device_id:
+            return False
+        target, _ = _cuda_target(self._devices, device_id, self._cuda_eligible)
+        return target is not None and target.device_id not in self._cuda_failures
+
     async def discover_devices(self) -> tuple[ASRWorkerDevice, ...]:
         async with self._discovery_lock:
             self._ensure_open()
@@ -287,6 +341,7 @@ class SharedGpuASRRuntime:
                     self._discovery_state = GpuDiscoveryState.PENDING
                     await self._emit("discovery_pending", {})
                 devices = await task
+                await self._remember_devices(devices)
                 self._discovery_state = GpuDiscoveryState.READY
                 await self._emit("discovery_ready", {"device_count": len(devices)})
                 return devices
@@ -375,6 +430,7 @@ class SharedGpuASRRuntime:
                 raise GpuASRRuntimeError("no active GPU channel remains")
             if self._temporary_directory is not None or self._temporary_cleanup_debt:
                 await self._cleanup_temporary_directory_locked()
+            self._cuda_failures.clear()
             task = self._begin_activation_locked(self._config, current_diagnostic_operation())
         return await self._await_activation(task)
 
@@ -644,6 +700,32 @@ class SharedGpuASRRuntime:
             outcome.failure_diagnostics,
         ) from outcome.failure
 
+    async def _prepare_cuda(self, device_id: str, model_id: str) -> Path:
+        from puripuly_heart.core.local_asr.cuda_package import ensure_asr_cuda
+
+        async def progress(update: GemmaProvisioningUpdate) -> None:
+            await self._emit(
+                "cuda_preparation",
+                {
+                    "backend": "CUDA",
+                    "device": device_id,
+                    "model": model_id,
+                    "phase": update.state,
+                    "progress_percent": update.percent,
+                },
+            )
+
+        async with asyncio.timeout(GPU_CUDA_PREPARATION_SECONDS):
+            return await ensure_asr_cuda(
+                allow_download=self._allow_cuda_download, on_status=progress
+            )
+
+    async def _report_vulkan(self, device_id: str, reason: str) -> None:
+        await self._emit(
+            "cuda_fallback",
+            {"backend": "Vulkan", "device": device_id, "failure": reason},
+        )
+
     async def _run_activation(
         self,
         generation: int,
@@ -653,22 +735,97 @@ class SharedGpuASRRuntime:
         client: ASRWorkerClientPort | None = None
         event_task: asyncio.Task[None] | None = None
         temporary_directory = tempfile.TemporaryDirectory(prefix="puripuly-gpu-asr-audio-")
-        try:
-            client = await self._process_factory.start(mode="persistent", **origin)
+        self._backend = "Vulkan"
+
+        async def activate(cuda_dir: Path | None = None) -> ASRWorkerActivation:
+            nonlocal client, event_task
+            if client is None:
+                client = await self._process_factory.start(
+                    mode="persistent", cuda_dir=cuda_dir, **origin
+                )
             async with self._lock:
                 if generation != self._generation or self._state != GpuASRRuntimeState.STARTING:
-                    raise GpuASRRuntimeError("GPU activation was superseded")
+                    raise asyncio.CancelledError
                 self._client = client
                 event_task = start_lifecycle_task(
                     self._scope,
                     self._consume_events(generation, client),
-                    name=f"worker-events-{generation}",
+                    name=f"worker-events-{generation}-{self._backend}",
                 )
                 self._event_task = event_task
-            activation = await client.activate(
+            result = await client.activate(
                 model_path=config.model_path,
-                device_id=config.device_id,
+                device_id=device_id,
+                backend="cuda" if cuda_dir is not None else "vulkan",
             )
+            if event_task.done() or client.is_closed:
+                raise ASRWorkerClosedError("worker closed during activation")
+            if expected_device is not None and (
+                result.device.device_id != expected_device.device_id
+                or result.device.description != expected_device.description
+            ):
+                raise ASRWorkerRequestError("device_unavailable")
+            if not (result.backend or "Vulkan").casefold().startswith(self._backend.casefold()):
+                raise ASRWorkerRequestError("backend_failure")
+            return result
+
+        try:
+            if not self._devices:
+                client = await self._process_factory.start(mode="persistent", **origin)
+                await self._remember_devices(await client.discover())
+            devices = self._devices
+            device_id = physical_gpu_id(config.device_id, devices)
+            target = None
+            if device_id == config.device_id:
+                target, reason = _cuda_target(devices, device_id, self._cuda_eligible)
+                if reason is not None:
+                    await self._report_vulkan(device_id, reason)
+            expected_device = target or next((d for d in devices if d.device_id == device_id), None)
+            activation = None
+            if target is not None:
+                device_id = target.device_id
+                reason = self._cuda_failures.get(device_id)
+                if reason is None:
+                    if client is not None:
+                        await self._close_unowned_client(client)
+                        client = None
+                    self._backend = "CUDA"
+                    reason = "preparation_failed"
+                    try:
+                        cuda_dir = await self._prepare_cuda(device_id, config.model_id)
+                        reason = "activation_failed"
+                        async with asyncio.timeout(GPU_CUDA_ACTIVATION_SECONDS):
+                            activation = await activate(cuda_dir)
+                    except Exception as error:
+                        if reason == "activation_failed" and client is None:
+                            reason = "launch_failed"
+                        if event_task is not None:
+                            event_task.cancel()
+                            await asyncio.gather(event_task, return_exceptions=True)
+                            self._event_task = event_task = None
+                        if client is not None:
+                            if isinstance(error, TimeoutError):
+                                await client.force_close()
+                            else:
+                                await self._close_unowned_client(
+                                    client, cause=getattr(error, "failure_diagnostics", None)
+                                )
+                            if not client.is_closed:
+                                raise ASRWorkerClosedError(
+                                    "CUDA worker cleanup incomplete"
+                                ) from error
+                            self._client = client = None
+                        elif reason == "launch_failed":
+                            cleanup = self._process_factory.startup_cleanup_snapshot()
+                            if not cleanup["close_complete"]:
+                                raise
+                        self._cuda_failures[device_id] = reason
+                if activation is None:
+                    await self._report_vulkan(device_id, reason)
+            if activation is None:
+                self._backend = "Vulkan"
+                activation = await activate()
+            self._backend = activation.backend or "Vulkan"
         except BaseException as exc:
             primary = getattr(exc, "failure_diagnostics", None)
             if not isinstance(primary, ErrorDiagnostics):
@@ -760,7 +917,7 @@ class SharedGpuASRRuntime:
                 "activation_failed",
                 {
                     "model": config.model_id,
-                    "backend": "Vulkan",
+                    "backend": self._backend,
                     **_failure_diagnostic_fields(exc),
                 },
                 failure_diagnostics=primary,
@@ -811,7 +968,7 @@ class SharedGpuASRRuntime:
             "activation_ready",
             {
                 "model": config.model_id,
-                "backend": "Vulkan",
+                "backend": self._backend,
                 "device": activation.device.device_id,
                 "model_load_seconds": activation.model_load_seconds,
                 "warmup_seconds": activation.warmup_seconds,
@@ -976,7 +1133,7 @@ class SharedGpuASRRuntime:
             await self._emit(
                 "worker_failed",
                 {
-                    "backend": "Vulkan",
+                    "backend": self._backend,
                     "failure": self._last_failure_code,
                     "retry": "manual",
                     "fallback": "none",
@@ -1152,7 +1309,13 @@ class SharedGpuASRRuntime:
                         not expected_discard
                         and isinstance(exc, ASRWorkerRequestError)
                         and exc.attempt_started
-                        and exc.code == "decode_failure"
+                        and (
+                            exc.code == "decode_failure"
+                            or (
+                                self._backend.casefold().startswith("cuda")
+                                and exc.code in {"backend_failure", "out_of_memory"}
+                            )
+                        )
                         and not self._decode_recovery_armed
                     )
                     if recoverable_decode_failure:
@@ -1209,7 +1372,7 @@ class SharedGpuASRRuntime:
                         {
                             "channel": work.channel,
                             "model": config.model_id,
-                            "backend": "Vulkan",
+                            "backend": self._backend,
                             "audio_seconds": transcription.audio_seconds,
                             "decode_seconds": transcription.decode_seconds,
                             "rtf": transcription.rtf,
@@ -1258,6 +1421,11 @@ class SharedGpuASRRuntime:
                 self._last_failure_code = exception.code
                 self._decode_recovery_armed = True
                 self._recovery_cause = exception
+                if self._activation is not None:
+                    bound = self._activation.device.device_id
+                    config = replace(config, device_id=f"vulkan:{bound}")
+                    if self._backend.casefold().startswith("cuda"):
+                        self._cuda_failures[bound] = "decode_failed"
                 self._generation += 1
                 recovery_generation = self._generation
                 stale_tasks = tuple(
@@ -1300,7 +1468,7 @@ class SharedGpuASRRuntime:
         await self._emit(
             "worker_recovery_started",
             {
-                "backend": "Vulkan",
+                "backend": self._backend,
                 **_failure_diagnostic_fields(exception),
                 "retry": "restart_only",
                 "utterance_retry": False,
@@ -1345,6 +1513,8 @@ class SharedGpuASRRuntime:
                 config,
                 cleanup_exception,
             )
+        if self._backend.casefold().startswith("cuda"):
+            await self._report_vulkan(config.device_id.removeprefix("vulkan:"), "decode_failed")
         outcome = await self._run_activation(generation, config, {})
         if outcome.activation is None:
             return await self._finish_decode_recovery_failure(
@@ -1358,7 +1528,7 @@ class SharedGpuASRRuntime:
         await self._emit(
             "worker_recovery_ready",
             {
-                "backend": "Vulkan",
+                "backend": self._backend,
                 "failure": exception.code,
                 "device": outcome.activation.device.device_id,
                 "utterance_retry": False,
@@ -1430,7 +1600,7 @@ class SharedGpuASRRuntime:
             "worker_recovery_failed",
             {
                 "model": config.model_id,
-                "backend": "Vulkan",
+                "backend": self._backend,
                 **diagnostic_fields,
                 "retry": "manual",
                 "fallback": "none",
@@ -1441,7 +1611,7 @@ class SharedGpuASRRuntime:
         await self._emit(
             "worker_failed",
             {
-                "backend": "Vulkan",
+                "backend": self._backend,
                 **diagnostic_fields,
                 "retry": "manual",
                 "fallback": "none",
@@ -1462,7 +1632,8 @@ class SharedGpuASRRuntime:
         except asyncio.CancelledError:
             raise
         except BaseException as exc:
-            await self._fail_worker(generation, client, exc)
+            if self._state != GpuASRRuntimeState.STARTING:
+                await self._fail_worker(generation, client, exc)
 
     async def _fail_worker(
         self,
@@ -1502,7 +1673,7 @@ class SharedGpuASRRuntime:
             await self._emit(
                 "worker_failed",
                 {
-                    "backend": "Vulkan",
+                    "backend": self._backend,
                     **_failure_diagnostic_fields(exception),
                     "retry": "manual",
                     "fallback": "none",
@@ -1523,7 +1694,7 @@ class SharedGpuASRRuntime:
         fields: dict[str, object] = {
             "channel": work.channel,
             "model": model_id,
-            "backend": "Vulkan",
+            "backend": self._backend,
             "result": _failure_code(exception),
             "queue_wait_seconds": queue_wait,
         }
@@ -1581,6 +1752,8 @@ class SharedGpuASRRuntime:
         return True
 
     async def _emit_worker_event(self, event: ASRWorkerEvent) -> None:
+        if event.fields.get("phase") == "ready" and self._state != GpuASRRuntimeState.READY:
+            return
         fields: dict[str, object] = {"event": event.name}
         for key in (
             "phase",
@@ -1782,6 +1955,8 @@ def _failure_diagnostic_fields(exception: BaseException) -> dict[str, object]:
 
 
 __all__ = [
+    "GPU_CUDA_ACTIVATION_SECONDS",
+    "GPU_CUDA_PREPARATION_SECONDS",
     "GPU_DISCOVERY_PENDING_SECONDS",
     "GPU_PENDING_TTL_SECONDS",
     "GPU_SAMPLE_RATE_HZ",
@@ -1796,4 +1971,5 @@ __all__ = [
     "GpuASRWorkExpired",
     "GpuDiscoveryState",
     "SharedGpuASRRuntime",
+    "physical_gpu_id",
 ]

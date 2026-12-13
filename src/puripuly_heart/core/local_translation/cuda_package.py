@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 import shutil
 from pathlib import Path
 from zipfile import ZipFile
@@ -9,18 +8,6 @@ from puripuly_heart.core.local_translation.gpu_package import Download, GpuPacka
 from puripuly_heart.core.local_translation.runtime_profile import LLAMA_CPP_BUILD
 
 _RELEASE = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_CPP_BUILD}"
-_MIN_GEFORCE_DRIVER = 62_101
-
-
-def supports_device(name: str, driver: str) -> bool:
-    if not re.fullmatch(
-        r"NVIDIA GeForce RTX [345]0[5-9]0(?: Ti)?(?: SUPER)?(?: Laptop GPU)?", name, re.IGNORECASE
-    ):
-        return False
-    version = re.fullmatch(r"[0-9]+\.[0-9]+\.1([0-9])\.([0-9]{1,4})", driver)
-    if version is None:
-        return False
-    return int(version[1]) * 10_000 + int(version[2]) >= _MIN_GEFORCE_DRIVER
 
 
 def _extract(paths: tuple[Path, ...], destination: Path) -> None:

@@ -516,6 +516,7 @@
   "dashboard.gpu_notice.not_installed": "Модель распознавания речи отсутствует!",
   "dashboard.gpu_notice.invalid": "Модель распознавания речи повреждена!",
   "dashboard.gpu_notice.installing": "Загрузка модели распознавания речи {percent}%",
+  "dashboard.gpu_notice.cuda_preparation": "Подготовка среды CUDA для распознавания речи… {percent}%",
   "dashboard.gpu_notice.install_failed": "Не удалось установить модель распознавания речи!",
   "dashboard.gpu_notice.activation_failed": "Не удалось запустить распознавание речи!",
   "dashboard.managed_gemma_notice.checking": "Проверка локальной модели перевода…",

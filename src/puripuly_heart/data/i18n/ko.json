@@ -516,6 +516,7 @@
   "dashboard.gpu_notice.not_installed": "음성 인식 모델이 없어요!",
   "dashboard.gpu_notice.invalid": "음성 인식 모델이 손상되었어요!",
   "dashboard.gpu_notice.installing": "음성 인식 모델을 다운로드하고 있어요 {percent}%",
+  "dashboard.gpu_notice.cuda_preparation": "음성 인식용 CUDA 런타임을 준비하고 있어요 {percent}%",
   "dashboard.gpu_notice.install_failed": "음성 인식 모델을 설치하지 못했어요!",
   "dashboard.gpu_notice.activation_failed": "음성 인식을 시작하지 못했어요!",
   "dashboard.managed_gemma_notice.checking": "로컬 번역 모델을 확인하고 있어요…",

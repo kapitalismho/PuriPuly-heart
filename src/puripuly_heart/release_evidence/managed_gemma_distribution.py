@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Sequence
 
+from puripuly_heart.core.local_asr import cuda_package as asr_cuda
+from puripuly_heart.core.local_translation import cuda_package as translation_cuda
 from puripuly_heart.core.local_translation.gpu_package import (
     COMMON_REQUIRED_FILES,
     extract_llama,
@@ -50,8 +52,8 @@ INSTALLER_FORBIDDEN_IDENTITIES = KNOWN_MODEL_FILENAMES | {
     "unsloth/gemma-4-12b-it-qat-gguf",
 }
 _ON_DEMAND_PAYLOAD = re.compile(
-    r"^(?:ggml-cuda|cudart64_.*|cublas(?:Lt)?64_.*|nvrtc.*)\.dll$"
-    r"|^(?:llama-.*-win-cuda|cudart-llama-|nvidia_cuda_)",
+    r"(?:ggml-cuda|cudart64_[\w.-]*|cublas(?:Lt)?64_[\w.-]*|nvrtc[\w.-]*)\.dll"
+    r"|-win-cuda-|cudart-llama-|nvidia[-_](?:cuda|cublas)[-_]|transcribe[-_]cpp[-_]native[-_]cu\d+",
     re.IGNORECASE,
 )
 
@@ -278,6 +280,11 @@ def _validate_release_notice(path: Path) -> None:
         pins.extend((contract.filename, str(contract.size_bytes), contract.sha256))
     if any(pin not in notice for pin in pins):
         raise RuntimeError(f"third-party notices lack the pinned llama.cpp distribution: {path}")
+    for package in (translation_cuda.PACKAGE, asr_cuda.PACKAGE):
+        for download in package.downloads:
+            name = download.url.rsplit("/", 1)[-1]
+            if f"{name} ({download.size}; {download.sha256})" not in notice:
+                raise RuntimeError(f"third-party notices lack the pinned CUDA download: {name}")
 
 
 def _validate_provenance(repo_root: Path) -> list[str]:
@@ -407,7 +414,7 @@ def verify_installer(installer_path: Path) -> dict[str, object]:
         raise RuntimeError(
             f"installer source contains managed Gemma download identities: {present}"
         )
-    if any(marker in installer for marker in ("-win-cuda-", "nvidia_cuda_", "cudart-llama-")):
+    if _ON_DEMAND_PAYLOAD.search(installer):
         raise RuntimeError("installer source contains on-demand GPU runtime downloads")
     if ".gguf" in installer or "mmproj" in installer:
         raise RuntimeError("installer source contains model artifact identities")

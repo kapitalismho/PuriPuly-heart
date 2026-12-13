@@ -2452,9 +2452,13 @@ def test_gpu_card_click_opens_column_modal_and_refresh_requests_discovery(
     assert opened[2][0] == t("settings.gpu_device.llm")
     assert opened[3] == "auto"
     view.set_gpu_devices(
-        llm_devices=(GpuDeviceOption("cuda:Vulkan0", "CUDA 13.5 · NVIDIA GeForce RTX 4090", ""),)
+        devices=(GpuDeviceOption("vk:0", "NVIDIA GeForce RTX 4090", "Vulkan0"),),
+        llm_devices=(GpuDeviceOption("gpu:stable", "NVIDIA GeForce RTX 4090", "Vulkan0"),),
     )
-    assert opened[-1] == ["auto", "cuda:Vulkan0"]
+    assert opened[-2:] == [["auto", "vk:0"], ["auto", "gpu:stable"]]
+    assert view._gpu_column_label("Vulkan0", view._llm_gpu_devices) == "NVIDIA GeForce RTX 4090"
+    view._on_llm_gpu_device_selected("gpu:stable")
+    assert view._gpu_llm_text.content.value == "NVIDIA GeForce RTX 4090"
 
 
 def test_selecting_gemma_gpu_requests_discovery_and_shows_card(

@@ -283,8 +283,11 @@ class GpuRuntimeInteractionOwner:
         )
 
     def apply_diagnostics_effect(self, effect: LocalASRDiagnosticsGpuEffect) -> None:
+        if effect.state == "inactive" and self._ui_state != "cuda_preparation":
+            return
         self.set_ui_state(
             effect.state,
+            progress_percent=effect.progress_percent,
             publish_notice=effect.publish_notice,
             origin=effect.origin,
         )

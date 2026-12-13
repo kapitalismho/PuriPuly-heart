@@ -23,7 +23,11 @@ from puripuly_heart.core.local_translation.runtime import (
     ManagedGemmaRuntimeError,
     ManagedGemmaRuntimeOwner,
 )
-from puripuly_heart.core.local_translation.runtime_profile import GemmaRuntimePaths
+from puripuly_heart.core.local_translation.runtime_profile import (
+    LLAMA_CPP_BUILD,
+    LLAMA_CPP_COMMIT,
+    GemmaRuntimePaths,
+)
 from puripuly_heart.core.translation_backend import (
     TranslationProbePreparationRequired,
     translation_probe_scope,
@@ -1179,6 +1183,72 @@ def _accelerator(tmp_path, monkeypatch):
     return native.device_id
 
 
+@pytest.mark.parametrize("failure", ["timeout", "exited"])
+async def test_cuda_request_failure_switches_next_turn_and_publishes_status(
+    tmp_path, monkeypatch, failure
+):
+    from puripuly_heart.app.ports.managed_gemma_translation import ManagedGemmaTranslationSelection
+    from puripuly_heart.app.services.managed_gemma_translation import ManagedGemmaTranslationOwner
+
+    _accelerator(tmp_path, monkeypatch)
+    owner, commands, processes, transports, _, _ = _runtime(tmp_path)
+    events = []
+    service = ManagedGemmaTranslationOwner(runtime=owner, status_sink=events.append)
+    args = dict(
+        backend="gpu", source_language="ko", target_language="en", system_prompt="translate"
+    )
+    try:
+        await service.prepare(ManagedGemmaTranslationSelection(**args, locale="en"))
+        assert events[-1].effective_backend == "cuda"
+        if failure == "timeout":
+
+            async def timeout(*, completion, **kwargs):
+                completion.unconfirmed = True
+                raise TimeoutError
+
+            transports[0].translate = timeout
+            with pytest.raises(TimeoutError):
+                await owner.translate(**args, user_message="first")
+            assert processes[0].returncode is None
+        else:
+            processes[0].returncode = 1
+        assert (await owner.translate(**args, user_message="next")).text == "translated"
+        assert events[-1].effective_backend == service.snapshot.effective_backend == "vulkan"
+        assert service.snapshot.backend_reason == "optimized_process_failed"
+        assert len(commands) == 2 and processes[0].returncode is not None
+        assert transports[1].translations[0][1] == "next"
+    finally:
+        await service.close()
+
+
+async def test_preset_without_cuda_reconsiders_download_only_at_explicit_preparation(
+    tmp_path, monkeypatch
+):
+    _accelerator(tmp_path, monkeypatch)
+    owner, commands, processes, _, _, _ = _runtime(tmp_path)
+    args = dict(
+        backend="gpu", source_language="ko", target_language="en", system_prompt="translate"
+    )
+    ensure = runtime_module.ensure_gpu_package
+
+    async def cached(package, **kwargs):
+        if not kwargs["allow_download"]:
+            raise runtime_module.GpuDownloadDeferred("missing")
+        return await ensure(package, **kwargs)
+
+    monkeypatch.setattr(runtime_module, "ensure_gpu_package", cached)
+    try:
+        ready = await owner.prepare(**args, provision_kwargs={"allow_download": False})
+        assert ready.backend_reason == "cuda_download_deferred"
+        assert ready.effective_backend == "vulkan" and not ready.recovery_diagnostics
+        await owner.translate(**args, user_message="no implicit download")
+        assert len(commands) == 1
+        assert (await owner.prepare(**args)).effective_backend == "cuda"
+        assert processes[0].terminated and len(commands) == 2
+    finally:
+        await owner.close()
+
+
 @pytest.mark.parametrize("spec", [e4b_gemma_spec(), gemma_26b_spec()])
 async def test_accelerator_prefill_retires_child_and_stays_on_vulkan(tmp_path, monkeypatch, spec):
     device_id = _accelerator(tmp_path, monkeypatch)
@@ -1452,29 +1522,26 @@ async def test_26b_prefix_failure_never_substitutes_cpu_or_e4b(tmp_path):
     assert owner.readiness is None
 
 
+def _version_banner(
+    build: str = LLAMA_CPP_BUILD.removeprefix("b"), commit: str = LLAMA_CPP_COMMIT[:9]
+) -> str:
+    return f"version: 1.1.0-dev (build {build}, commit {commit})"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "version,returncode,valid",
     [
-        (
-            "version: 1.1.0-dev (build 12774, commit 171527522)\r\n"
-            "built with Clang 22.1.8 for Windows x86_64\r\n",
-            0,
-            True,
-        ),
-        (
-            "version: 1.1.0-dev (build 12774, commit 171527522610996f5f0acf12334e185156ca8f44)",
-            0,
-            True,
-        ),
+        (_version_banner() + "\r\nbuilt with Clang 22.1.8 for Windows x86_64\r\n", 0, True),
+        (_version_banner(commit=LLAMA_CPP_COMMIT), 0, True),
         ("version: 0.6.0-dev (build 11537, commit 8e2d31e0e)", 0, False),
-        ("version: 1.1.0-dev (build 12775, commit 171527522)", 0, False),
-        ("version: 1.1.0-dev (build 12774, commit a94d563ed)", 0, False),
-        ("version: 1.1.0-dev (build 12774, commit 17152752)", 0, False),
-        ("version: 1.1.0-dev (build 12774, commit 171527522-dirty)", 0, False),
-        ("version: 1.1.0-dev (build 12774, commit 171527522)", 1, False),
+        (_version_banner(build="11537"), 0, False),
+        (_version_banner(commit="a94d563ed"), 0, False),
+        (_version_banner(commit=LLAMA_CPP_COMMIT[:8]), 0, False),
+        (_version_banner(commit=LLAMA_CPP_COMMIT[:9] + "-dirty"), 0, False),
+        (_version_banner(), 1, False),
         ("unknown", 0, False),
-        ("version: 1.1.0-dev (build " + "9" * 5000 + ", commit 171527522)", 0, False),
+        (_version_banner(build="9" * 5000), 0, False),
     ],
 )
 async def test_runtime_gate_rejects_unpinned_executable_without_fallback(

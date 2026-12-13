@@ -153,7 +153,17 @@ def test_runtime_manifest_rejects_wrong_archive_digest(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["unexpected.gguf", "ggml-cuda.dll", "cublasLt64_13.dll", "nvrtc64_130_0.dll"]
+    "name",
+    [
+        "unexpected.gguf",
+        "ggml-cuda.dll",
+        "cublasLt64_13.dll",
+        "nvrtc64_130_0.dll",
+        "cudart64_12.dll",
+        "cublas64_12.dll",
+        "nvidia_cublas_cu12-12.9.2.10-py3-none-win_amd64.whl",
+        "transcribe_cpp_native_cu12-0.6.0-py3-none-win_amd64.whl",
+    ],
 )
 def test_package_verifier_rejects_downloads_anywhere_in_installed_tree(
     tmp_path: Path, name: str
@@ -340,6 +350,23 @@ def test_installer_verifier_rejects_any_model_artifact_identity(
     )
 
     with pytest.raises(RuntimeError, match="model artifact identities"):
+        distribution.verify_installer(installer_path)
+
+
+@pytest.mark.parametrize(
+    "identity",
+    ["transcribe-cpp-native-cu12", "nvidia-cublas-cu12", "nvidia_cuda_runtime_cu12"],
+)
+def test_installer_verifier_rejects_optional_asr_cuda_sources(
+    tmp_path: Path, identity: str
+) -> None:
+    installer_path = tmp_path / "installer.iss"
+    installer_path.write_text(
+        f'[Files]\nSource: "{{#MyPackagedAppDir}}\\*"\nSource: "https://example.org/{identity}"',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RuntimeError, match="on-demand GPU runtime downloads"):
         distribution.verify_installer(installer_path)
 
 

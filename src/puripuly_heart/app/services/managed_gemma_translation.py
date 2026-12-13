@@ -121,6 +121,7 @@ class ManagedGemmaTranslationOwner:
         self._diagnostics_truncated = False
         self._residue_cleanup_lock = threading.Lock()
         self._residue_cleanup_complete = False
+        self._runtime.on_request_ready = self._on_request_ready
 
     @property
     def diagnostics(self) -> tuple[ErrorDiagnostics, ...]:
@@ -344,22 +345,40 @@ class ManagedGemmaTranslationOwner:
                 await self._runtime.release()
                 raise GemmaProvisioningCancelled("Gemma model activation was superseded")
             self._active_generation = generation
-            self._publish(
-                "ready",
-                backend=backend,
-                progress_percent=100,
-                readiness=readiness,
-                recovery_diagnostics=readiness.recovery_diagnostics,
-                secondary_diagnostics=readiness.secondary_diagnostics,
-                recovery_diagnostics_truncated=readiness.recovery_diagnostics_truncated,
-                secondary_diagnostics_truncated=readiness.secondary_diagnostics_truncated,
-            )
+            self._publish_ready(readiness)
             return ManagedGemmaActivation(
                 readiness=readiness,
                 runtime=self._runtime,
                 backend=backend,
                 release=lambda: self._release_generation(generation),
             )
+
+    def _on_request_ready(self, readiness: ManagedGemmaReadiness) -> None:
+        snapshot = self._snapshot
+        if (
+            not self._closed
+            and self._active_generation == self._generation
+            and snapshot.state == "ready"
+            and snapshot.backend == readiness.requested_backend
+            and (
+                snapshot.effective_backend != readiness.effective_backend
+                or snapshot.device_id != readiness.device_id
+                or snapshot.backend_reason != readiness.backend_reason
+            )
+        ):
+            self._publish_ready(readiness)
+
+    def _publish_ready(self, readiness: ManagedGemmaReadiness) -> None:
+        self._publish(
+            "ready",
+            backend=readiness.requested_backend,
+            progress_percent=100,
+            readiness=readiness,
+            recovery_diagnostics=readiness.recovery_diagnostics,
+            secondary_diagnostics=readiness.secondary_diagnostics,
+            recovery_diagnostics_truncated=readiness.recovery_diagnostics_truncated,
+            secondary_diagnostics_truncated=readiness.secondary_diagnostics_truncated,
+        )
 
     def cancel(self) -> bool:
         cancel_event = self._cancel_event

@@ -629,7 +629,7 @@ def compose_application_runtime(
         retired_asset_cleanup_logging=runtime_logging,
     )
 
-    managed_gemma_basic_state: tuple[str, str | None, str | None] | None = None
+    managed_gemma_basic_state: tuple[str | None, ...] | None = None
 
     def managed_gemma_status(snapshot: ManagedGemmaTranslationSnapshot) -> None:
         nonlocal managed_gemma_basic_state
@@ -637,6 +637,9 @@ def compose_application_runtime(
         basic_state = (
             snapshot.state,
             snapshot.backend,
+            snapshot.effective_backend,
+            snapshot.backend_reason,
+            snapshot.device_id,
             diagnostics.diagnostic_id if diagnostics is not None else None,
         )
         if basic_state != managed_gemma_basic_state:

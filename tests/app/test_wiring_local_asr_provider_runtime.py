@@ -724,6 +724,140 @@ def _production_gpu_owner(
     return owner, worker_factory, self_events, peer_events
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("choice", "failure", "expected"),
+    [
+        ("auto", None, "CUDA0"),
+        ("vulkan:1", None, "CUDA0"),
+        ("vulkan:vulkan:1", None, "Vulkan1"),
+        ("vulkan:auto", None, "Vulkan0"),
+        ("vulkan:0", None, "Vulkan0"),
+        ("auto", "ambiguous", "Vulkan0"),
+        ("auto", "unsupported", "Vulkan0"),
+        ("auto", "timeout", "Vulkan1"),
+        ("auto", "launch", "Vulkan1"),
+        ("auto", "activation", "Vulkan1"),
+        ("auto", "wrong_card", "Vulkan1"),
+        ("auto", "wrong_backend", "Vulkan1"),
+    ],
+)
+async def test_gpu_owner_resolves_one_physical_card_and_retires_cuda_before_fallback(
+    tmp_path, monkeypatch, choice, failure, expected
+):
+    from puripuly_heart.core.local_asr import cuda_package
+    from puripuly_heart.core.runtime import gpu_asr
+
+    nvidia = replace(
+        DEVICE,
+        device_id="vulkan:1",
+        name="Vulkan1",
+        registry_index=1,
+        description="NVIDIA GeForce RTX 4090",
+    )
+    devices = (DEVICE, nvidia)
+    if failure == "ambiguous":
+        devices += (replace(nvidia, device_id="vulkan:2", registry_index=2),)
+    prepared = []
+    launches = []
+    directory = tmp_path / "CUDA"
+
+    async def discover(_client):
+        return devices
+
+    async def prepare(*, allow_download, on_status):
+        assert allow_download
+        prepared.append(directory)
+        await on_status(SimpleNamespace(state="downloading", percent=42))
+        if failure == "timeout":
+            await asyncio.Event().wait()
+        return directory
+
+    class Worker(FakeASRWorkerClient):
+        async def activate(self, *, model_path, device_id, backend):
+            result = await super().activate(model_path=model_path, device_id=device_id)
+            if backend == "cuda":
+                if failure == "activation":
+                    raise ASRWorkerRequestError("backend_failure")
+                return replace(
+                    result,
+                    device=DEVICE if failure == "wrong_card" else nvidia,
+                    backend="Vulkan1" if failure == "wrong_backend" else "CUDA0",
+                )
+            if device_id == nvidia.device_id:
+                return replace(result, device=nvidia, backend="Vulkan1")
+            return replace(result, backend="Vulkan0")
+
+    first, second = Worker(), Worker()
+    owner, workers, _, _ = _production_gpu_owner(tmp_path, first, second)
+    start = workers.start
+
+    async def launch(*, mode, cuda_dir=None, **kwargs):
+        if mode == "persistent":
+            launches.append((cuda_dir, first.is_closed))
+            if cuda_dir is not None and failure == "launch":
+                raise OSError("unavailable")
+        return await start(mode=mode, cuda_dir=cuda_dir, **kwargs)
+
+    monkeypatch.setattr(FakeASRWorkerClient, "discover", discover)
+    monkeypatch.setattr(workers, "start", launch)
+    monkeypatch.setattr(cuda_package, "ensure_asr_cuda", prepare)
+    monkeypatch.setattr(
+        gpu_asr,
+        "supports_cuda",
+        lambda name, *, asr: asr and name == nvidia.description and failure != "unsupported",
+    )
+    if failure == "timeout":
+        monkeypatch.setattr(gpu_asr, "GPU_CUDA_PREPARATION_SECONDS", 0)
+
+    try:
+        await owner.start()
+        await owner.discover_gpu()
+        assert not prepared and not launches
+        request = replace(_gpu_build_request("self", warmup=True), gpu_device_id=choice)
+        result = await owner.replace_provider(request, start=True)
+        assert result.status == "applied"
+        gpu = owner.snapshot.gpu
+        assert gpu.configured_device_id == choice
+        assert gpu.effective_backend == expected
+        assert gpu.resolved_device_id == (
+            DEVICE.device_id if expected == "Vulkan0" else nvidia.device_id
+        )
+        assert gpu.model_resident and not gpu.retry_required
+        await owner.warmup_channel("self")
+        if expected == "CUDA0":
+            assert launches == [(directory, False)]
+            assert first.activate_calls == [(tmp_path / "model.gguf", nvidia.device_id)]
+        elif failure in {"activation", "wrong_card", "wrong_backend"}:
+            assert launches == [(directory, False), (None, True)]
+            assert second.activate_calls == [(tmp_path / "model.gguf", nvidia.device_id)]
+        elif failure == "launch":
+            assert launches == [(directory, False), (None, False)]
+        else:
+            assert launches == [(None, False)]
+        if expected == "CUDA0" or failure in {
+            "timeout",
+            "launch",
+            "activation",
+            "wrong_card",
+            "wrong_backend",
+        }:
+            assert prepared == [directory]
+            assert any(
+                d.event == "cuda_preparation" and d.progress_percent == 42
+                for d in owner.diagnostics
+            )
+        else:
+            assert not prepared
+        ready = [d for d in owner.diagnostics if d.event == "activation_ready"]
+        assert [d.backend for d in ready] == [expected]
+        if failure:
+            assert any(d.event == "cuda_fallback" and d.failure_code for d in owner.diagnostics)
+            assert not any(d.event == "activation_failed" for d in owner.diagnostics)
+    finally:
+        await owner.close()
+
+
 async def _recognize_gpu_speech(
     owner,
     channel,

@@ -516,6 +516,7 @@
   "dashboard.gpu_notice.not_installed": "The speech recognition model is missing!",
   "dashboard.gpu_notice.invalid": "The speech recognition model is damaged!",
   "dashboard.gpu_notice.installing": "Downloading the speech recognition model {percent}%",
+  "dashboard.gpu_notice.cuda_preparation": "Preparing the CUDA speech recognition runtime… {percent}%",
   "dashboard.gpu_notice.install_failed": "Couldn't install the speech recognition model!",
   "dashboard.gpu_notice.activation_failed": "Couldn't start speech recognition!",
   "dashboard.managed_gemma_notice.checking": "Checking the local translation model…",

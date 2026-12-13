@@ -1,17 +1,22 @@
 from __future__ import annotations
 
-import os
-import platform
+import hashlib
 import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import uuid4
 
+from puripuly_heart.core.gpu_devices import (
+    managed_process_environment,
+    supports_cuda,
+    windows_adapter,
+)
 from puripuly_heart.core.local_translation import cuda_package
 from puripuly_heart.core.local_translation.gpu_package import GpuPackage
 from puripuly_heart.core.local_translation.runtime_profile import default_gemma_runtime_paths
-from puripuly_heart.runtime_layout import current_runtime_layout
 
+_SESSION = uuid4().hex
 _LLAMA_DEVICE_PATTERN = re.compile(
     r"^\s*((?:Vulkan|CUDA)\d+)\s*:\s*(.+?)(?:\s*\([^)]*\))?\s*$",
     flags=re.IGNORECASE,
@@ -25,37 +30,17 @@ class LlamaDevice:
 
 
 @dataclass(frozen=True, slots=True)
+class GemmaAdapter:
+    device_id: str
+    display_name: str
+    native_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class GpuSelection:
     vulkan: LlamaDevice
     package: GpuPackage | None = None
     reason: str | None = None
-
-
-def managed_process_environment(executable: Path) -> dict[str, str]:
-    excluded = {"HF_TOKEN", "GGML_BACKEND_PATH"}
-    if os.name == "nt":
-        excluded.update(("APPDATA", "PROGRAMDATA", "PATH"))
-    env = {
-        name: value
-        for name, value in os.environ.items()
-        if not name.upper().startswith(("LLAMA_ARG_", "CUDA_", "GGML_CUDA_", "GGML_VK_"))
-        and name.upper() not in excluded
-    }
-    if os.name == "nt":
-        root = executable.resolve().parent
-        system = Path(os.environ["SystemRoot"])
-        layout = current_runtime_layout()
-        directories = [root, system / "System32", system]
-        if layout.host_kind == "native":
-            directories.insert(1, layout.native_runtime_root)
-        env["PATH"] = os.pathsep.join(map(str, directories))
-    return env
-
-
-def resolve_llama_vulkan_device(device_id: object) -> str:
-    if isinstance(device_id, str) and device_id.strip() and device_id.strip() != "auto":
-        return device_id.strip().removeprefix("cuda:")
-    return "Vulkan0"
 
 
 def parse_llama_list_devices(output: str) -> tuple[LlamaDevice, ...]:
@@ -90,65 +75,51 @@ def list_llama_devices(executable: Path, *, timeout_s: float = 10.0) -> tuple[Ll
     return parse_llama_list_devices("\n".join((completed.stdout, completed.stderr)))
 
 
-def _driver_version(name: str) -> str | None:
-    if os.name != "nt" or platform.machine().lower() != "amd64":
-        return None
-    import winreg
-
-    matches = []
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Video"
-        ) as video:
-            for index in range(winreg.QueryInfoKey(video)[0]):
-                key = winreg.EnumKey(video, index)
-                try:
-                    with winreg.OpenKey(video, key + r"\0000") as adapter:
-                        if winreg.QueryValueEx(adapter, "DriverDesc")[0] == name:
-                            matches.append(winreg.QueryValueEx(adapter, "DriverVersion")[0])
-                except FileNotFoundError:
-                    continue
-    except OSError:
-        return None
-    return matches[0] if len(matches) == 1 else None
+def _selection_id(device: LlamaDevice, devices: tuple[LlamaDevice, ...]) -> str:
+    name = device.display_name.casefold()
+    if sum(d.display_name.casefold() == name for d in devices) != 1:
+        identity = f"{_SESSION}:{device.device_id}"
+    else:
+        adapter = windows_adapter(device.display_name)
+        identity = adapter[0] if adapter else ""
+    return "gpu:" + hashlib.sha256(f"{identity}:{name}".encode()).hexdigest()[:24]
 
 
-def _compatible_package(device: LlamaDevice, devices: tuple[LlamaDevice, ...]) -> GpuPackage | None:
-    name = device.display_name
-    if sum(other.display_name == name for other in devices) != 1:
-        return None
-    driver = _driver_version(name)
-    if driver and cuda_package.supports_device(name, driver):
-        return cuda_package.PACKAGE
-    return None
-
-
-def gemma_device_choices() -> tuple[LlamaDevice, ...]:
+def gemma_device_choices() -> tuple[GemmaAdapter, ...]:
     devices = list_llama_devices(default_gemma_runtime_paths().vulkan_server)
-    choices = []
-    for device in devices:
-        choices.append(device)
-        if package := _compatible_package(device, devices):
-            choices.append(
-                LlamaDevice(
-                    f"{package.backend}:{device.device_id}",
-                    f"CUDA 13.5 · {device.display_name} ({package.size / 1e6:.0f} MB)",
-                )
-            )
-    return tuple(choices)
+    return tuple(
+        GemmaAdapter(_selection_id(device, devices), device.display_name, device.device_id)
+        for device in devices
+    )
 
 
 def select_gpu(server: Path, requested: str) -> GpuSelection:
-    device_id = resolve_llama_vulkan_device(requested)
     devices = list_llama_devices(server)
-    device = next((item for item in devices if item.device_id == device_id), None)
-    if device is None:
-        return GpuSelection(LlamaDevice(device_id, device_id), reason="device_not_identified")
-    if requested != f"cuda:{device_id}":
-        return GpuSelection(device)
-    if package := _compatible_package(device, devices):
-        return GpuSelection(device, package)
-    return GpuSelection(device, reason="optimized_backend_unavailable")
+    device_id = requested.removeprefix("vulkan:")
+    if device_id.startswith("gpu:"):
+        match = next((d for d in devices if _selection_id(d, devices) == device_id), None)
+        if match is None:
+            raise RuntimeError(
+                "The selected GPU is no longer identifiable; reselect it in Settings"
+            )
+        device_id = match.device_id
+    automatic = device_id == "auto"
+    for device in devices:
+        if not automatic and device.device_id != device_id:
+            continue
+        if requested.startswith("vulkan:"):
+            return GpuSelection(device)
+        name = device.display_name
+        if sum(other.display_name == name for other in devices) == 1 and supports_cuda(
+            name, asr=False
+        ):
+            return GpuSelection(device, cuda_package.PACKAGE)
+        if not automatic:
+            return GpuSelection(device)
+    if automatic and devices:
+        return GpuSelection(devices[0])
+    missing = "Vulkan0" if automatic else device_id
+    return GpuSelection(LlamaDevice(missing, missing), reason="device_not_identified")
 
 
 def match_gpu(server: Path, selection: GpuSelection) -> LlamaDevice:

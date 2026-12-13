@@ -24,11 +24,9 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
 from benchmarks.asr.resources import ResourceSampler, display_drivers, sha256
 from puripuly_heart.config.prompts import resolve_system_prompt
+from puripuly_heart.core.gpu_devices import managed_process_environment
 from puripuly_heart.core.local_translation.assets import e4b_gemma_spec, gemma_26b_spec
-from puripuly_heart.core.local_translation.devices import (
-    managed_process_environment,
-    parse_llama_list_devices,
-)
+from puripuly_heart.core.local_translation.devices import parse_llama_list_devices
 from puripuly_heart.core.local_translation.runtime import (
     _allocate_loopback_port,
     validate_gemma_runtime_version,
@@ -339,7 +337,9 @@ async def trial(server, device, path, spec, prompt, turns, gpu, result):
 
 
 async def compare(args, report):
-    servers = {"Vulkan": args.vulkan, "CUDA": args.cuda}
+    servers = {"Vulkan": args.vulkan}
+    if args.cuda:
+        servers["CUDA"] = args.cuda
     report.update(
         host=host(),
         build=LLAMA_CPP_BUILD,
@@ -405,7 +405,7 @@ def main():
         description="Replay managed Gemma GPU profiles without fallback"
     )
     parser.add_argument("--vulkan", type=absolute, required=True)
-    parser.add_argument("--cuda", type=absolute, required=True)
+    parser.add_argument("--cuda", type=absolute, required=os.name != "nt")
     parser.add_argument(
         "--gpu", required=True, help="Unique GPU name substring in both device lists"
     )

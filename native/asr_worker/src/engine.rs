@@ -2,7 +2,8 @@ use serde::Serialize;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use transcribe_cpp::{
-    backend_available, devices, init_backends_default, init_backends_with, Backend, BackendMask, CancelToken, DeviceType, Error,
+    backend_available, devices, init_backends, init_backends_default, init_backends_with, Backend,
+    BackendMask, CancelToken, Device, DeviceType, Error,
     Feature, Itn, Model, ModelOptions, RunOptions, Session, SessionOptions, TimestampKind, TranscriptStyle,
 };
 
@@ -235,7 +236,7 @@ impl ASREngine {
                     memory_free_bytes: 0,
                 }
             }
-            "vulkan" if channel.is_none() => {
+            "vulkan" | "cuda" if channel.is_none() => {
                 let available_devices = Self::discover()?;
                 if device_id == "auto" {
                     available_devices.first().cloned().ok_or(EngineError::UnsupportedCapability)?
@@ -247,29 +248,39 @@ impl ASREngine {
             _ => return Err(EngineError::UnsupportedCapability),
         };
 
+        let mut options = ModelOptions::default();
+        if backend == "cpu" {
+            options.backend = Backend::Cpu;
+        } else {
+            let physical = devices()
+                .into_iter()
+                .find(|device| device.index == Some(selected_device.registry_index))
+                .ok_or(EngineError::DeviceUnavailable)?;
+            if backend == "cuda" {
+                options.backend = Backend::Cuda;
+                options.device = Some(cuda_device(&physical)?);
+            } else {
+                options.backend = Backend::Vulkan;
+                options.device = Some(physical);
+            }
+        }
         progress("loading", 0.25);
         let load_started = Instant::now();
-        let model = Model::load_with(
-            model_path,
-            &ModelOptions {
-                backend: if backend == "cpu" { Backend::Cpu } else { Backend::Vulkan },
-                device: if backend == "cpu" { None } else {
-                    Some(devices().into_iter().find(|device| device.index == Some(selected_device.registry_index))
-                        .ok_or(EngineError::DeviceUnavailable)?)
-                },
-                ..ModelOptions::default()
-            },
-        )
-        .map_err(map_model_load_error)?;
+        let model = Model::load_with(model_path, &options).map_err(map_model_load_error)?;
         let bound_backend = model.backend();
         if backend == "cpu" {
             if !bound_backend.eq_ignore_ascii_case("cpu") {
                 return Err(EngineError::StrictCpuRejected);
             }
-        } else if !bound_backend.to_ascii_lowercase().starts_with("vulkan")
+        } else if !bound_backend.to_ascii_lowercase().starts_with(backend)
             || !model.supports(Feature::Cancellation)
+            || options.device != Some(model.device().map_err(map_backend_error)?)
         {
-            return Err(EngineError::StrictVulkanRejected);
+            return Err(if backend == "cuda" {
+                EngineError::BackendFailure
+            } else {
+                EngineError::StrictVulkanRejected
+            });
         }
         let model_load_seconds = load_started.elapsed().as_secs_f64();
         let session_options = SessionOptions { n_threads, ..SessionOptions::default() };
@@ -277,7 +288,7 @@ impl ASREngine {
         let first = if channel == Some("peer") { 1 } else { 0 };
         let mut session = model.session_with(&session_options).map_err(map_backend_error)?;
         session.set_cancel_token(cancel_token);
-        let warmup_seconds = if backend == "vulkan" {
+        let warmup_seconds = if backend != "cpu" {
             progress("warming", 0.75);
             let warmup_started = Instant::now();
             let run_options = RunOptions { timestamps: TimestampKind::None, ..RunOptions::default() };
@@ -380,6 +391,7 @@ impl ASREngine {
         match self.backend.as_deref() {
             Some("cpu") => "cpu",
             Some("vulkan") => "Vulkan",
+            Some("cuda") => "CUDA",
             _ => "unloaded",
         }
     }
@@ -474,6 +486,70 @@ fn map_backend_error(error: Error) -> EngineError {
         _ => EngineError::BackendFailure,
     }
     .with_native_cause(&error)
+}
+
+#[cfg(windows)]
+fn load_private_cuda(dir: &Path) -> Result<(), EngineError> {
+    use std::ffi::{c_void, OsStr};
+    use std::os::windows::ffi::OsStrExt;
+    use std::sync::OnceLock;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
+        fn GetModuleHandleW(name: *const u16) -> *mut c_void;
+    }
+
+    fn wide(path: &OsStr) -> Vec<u16> {
+        path.encode_wide().chain([0]).collect()
+    }
+
+    const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x100;
+    const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x1000;
+    static LOADED: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    let loaded = LOADED.get_or_init(|| {
+        for name in ["cudart64_12.dll", "cublasLt64_12.dll", "cublas64_12.dll", "ggml-cuda.dll"] {
+            let path = wide(dir.join(name).as_os_str());
+            let basename = wide(OsStr::new(name));
+            unsafe {
+                if !GetModuleHandleW(basename.as_ptr()).is_null()
+                    || LoadLibraryExW(
+                        path.as_ptr(),
+                        std::ptr::null_mut(),
+                        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+                    )
+                    .is_null()
+                {
+                    return None;
+                }
+            }
+        }
+        Some(dir.to_owned())
+    });
+    if loaded.as_deref() != Some(dir) {
+        return Err(EngineError::BackendFailure);
+    }
+    Ok(())
+}
+
+fn cuda_device(physical: &Device) -> Result<Device, EngineError> {
+    let dir = std::env::var_os("PURIPULY_ASR_CUDA_DIR").ok_or(EngineError::BackendFailure)?;
+    #[cfg(windows)]
+    load_private_cuda(Path::new(&dir))?;
+    init_backends(Path::new(&dir)).map_err(map_backend_error)?;
+    let mut matching = devices().into_iter().filter(|candidate| {
+        candidate.kind.eq_ignore_ascii_case("cuda")
+            && candidate.description.eq_ignore_ascii_case(&physical.description)
+            && match (&physical.device_uuid, &candidate.device_uuid) {
+                (Some(a), Some(b)) => a == b,
+                _ => physical.device_id.is_some() && physical.device_id == candidate.device_id,
+            }
+    });
+    let selected = matching.next().ok_or(EngineError::DeviceUnavailable)?;
+    if matching.next().is_some() {
+        return Err(EngineError::DeviceUnavailable);
+    }
+    Ok(selected)
 }
 
 fn enumerate_vulkan_devices() -> Vec<VulkanDevice> {

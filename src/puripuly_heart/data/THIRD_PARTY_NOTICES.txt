@@ -31,7 +31,7 @@ Runtime/bundled notice-sensitive components:
 - Native Python wheels: LICENSE, COPYING, NOTICE, AUTHORS, and third-party notice payloads from the locked distributions are retained under their upstream package or `.dist-info` paths as detailed below.
 - sounddevice 0.5.5: releases retain its standard PortAudio runtime and upstream license metadata, but intentionally omit the ASIO-only DLL. `SD_ENABLE_ASIO=1` is unsupported in this distribution.
 - OpenVR runtime DLL: BSD-3-Clause.
-- llama.cpp CPU and Vulkan runtime: MIT.
+- llama.cpp CPU, Vulkan and optional CUDA backends: MIT. NVIDIA components for CUDA translation and speech recognition are downloaded separately under the NVIDIA CUDA Toolkit EULA.
 - Native Rust overlay/ASR worker dependencies and the Rust standard library retain their upstream licenses. Selected parapper-models, ort, ort-sys, libloading, Tokio and unicode-segmentation 1.13.3 (MIT option) license texts are in puripuly_heart\data\licenses\NATIVE-RUST-RUNTIME-LICENSES.txt.
 - Noto Sans CJK Medium TTC: SIL Open Font License 1.1.
 - Noto Sans Medium TTF: SIL Open Font License 1.1.
@@ -262,8 +262,13 @@ The complete upstream LICENSE-LLVM-OpenMP, including its additional legacy notic
 
 Windows releases contain the pinned llama.cpp server runtime required for managed local translation. The application installer does not contain Gemma model weights. The complete llama.cpp license is installed at third_party/llama.cpp/LICENSE.
 
-The optional Windows x64 CUDA translation runtime is downloaded separately from the same llama.cpp release and NVIDIA. It is not included in the installer.
-- NVIDIA CUDA 13.5.0: CUDA Runtime and NVRTC 13.5.37, cuBLAS and cuBLASLt 13.10.0.20. NVIDIA CUDA Toolkit EULA: https://docs.nvidia.com/cuda/eula/ (also LICENSE-NVIDIA-CUDA in the CUDA runtime directory). NVRTC source package: https://pypi.org/project/nvidia-cuda-nvrtc/13.5.37/
+Optional Windows x64 CUDA translation runtime (downloaded separately, not included in the installer)
+The llama.cpp CUDA backend is covered by the same MIT license. NVIDIA CUDA Runtime and NVRTC 13.5.37 (including NVRTC builtins), cuBLAS and cuBLASLt 13.10.0.20 are provided by NVIDIA Corporation under the NVIDIA CUDA Toolkit EULA: https://docs.nvidia.com/cuda/eula/ . The complete terms and third-party notices are installed as LICENSE-NVIDIA-CUDA in the translation CUDA directory.
+
+Downloads from the pinned llama.cpp release and https://pypi.org/project/nvidia-cuda-nvrtc/13.5.37/ (bytes; SHA-256):
+- llama-b12774-bin-win-cuda-13.5-x64.zip (226955179; 28ebbb62c43039b54e3e0b6da9c2cf869c5747ddb5731070684a2c5ec106638f)
+- cudart-llama-bin-win-cuda-13.5-x64.zip (426314199; c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba)
+- nvidia_cuda_nvrtc-13.5.37-py3-none-win_amd64.whl (49248991; e8e6c10b251385707ae3abd7b4ee118de6736fd7678d0f0f4eab4d759f679c21)
 
 ----
 
@@ -288,6 +293,15 @@ Modifications: PuriPuly applies a build-time Fun-ASR prompt overlay that maps
 validated ISO language codes to the checkpoint's documented Chinese language
 names. The overlay is maintained in native/asr_worker/cmake and is compiled
 into transcribe.dll. It does not modify the downloaded model weights.
+
+Optional Windows x64 CUDA speech recognition runtime (downloaded separately, not included in the installer)
+The transcribe.cpp v0.6.0 CUDA backend (ggml-cuda.dll) comes from https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0 . Its upstream notices are installed as LICENSE-transcribe.cpp, LICENSE-ggml, LICENSE-miniz and LICENSE-silero_vad in the speech recognition CUDA directory.
+NVIDIA CUDA Runtime 12.9.79 and cuBLAS and cuBLASLt 12.9.2.10 are provided by NVIDIA Corporation under the NVIDIA CUDA Toolkit EULA: https://docs.nvidia.com/cuda/eula/ . The complete terms and third-party notices are installed as LICENSE-NVIDIA-CUDART and LICENSE-NVIDIA-CUBLAS in that directory.
+
+Downloads from the transcribe.cpp release, https://pypi.org/project/nvidia-cuda-runtime-cu12/12.9.79/ and https://pypi.org/project/nvidia-cublas-cu12/12.9.2.10/ (bytes; SHA-256):
+- transcribe_cpp_native_cu12-0.6.0-py3-none-win_amd64.whl (260936395; 7dc835d3bc2225746e726c6b5b9e71158e86276e80ee2fee93019363e07b7bbc)
+- nvidia_cuda_runtime_cu12-12.9.79-py3-none-win_amd64.whl (3591604; 8e018af8fa02363876860388bd10ccb89eb9ab8fb0aa749aaf58430a9f7c4891)
+- nvidia_cublas_cu12-12.9.2.10-py3-none-win_amd64.whl (553162896; 623f43027d40d44ceadf0043f002bd25cf353e8f13ce90b9a87057019f560661)
 
 ----
 

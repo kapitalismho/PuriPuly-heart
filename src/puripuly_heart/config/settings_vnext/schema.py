@@ -357,7 +357,7 @@ class TranslationIntent:
         object.__setattr__(self, "connection_history", history)
         device_id = self.gpu_device_id.strip() if isinstance(self.gpu_device_id, str) else ""
         backend, _, adapter = device_id.partition(":")
-        if adapter.startswith("Vulkan") and backend != "cuda":
+        if adapter.startswith("Vulkan") and backend != "vulkan":
             device_id = adapter
         object.__setattr__(self, "gpu_device_id", device_id or "auto")
 

@@ -62,17 +62,23 @@ For [local models](cli.md#local-speech-recognition), distinguish installed asset
 
 Observe pending installs through completion or cancellation, including whether cancelled capture stays off. Check the batch receipt as well as individual assets. Verified bytes supplied at the transfer boundary exercise staging and integrity, not CDN access. For model comparisons see the [ASR benchmark](../benchmarks/asr/README.md) and [prepared application inputs](../benchmarks/asr/README.md#prepared-application-input). Frozen replay is not live two-party capture, meaning equivalence or game responsiveness.
 
+### Local GPU selection
+
+Use an isolated Windows profile and the bundled CPU/Vulkan runtimes. From source, prepare Gemma with `uv run --locked python -m puripuly_heart.release_evidence.managed_gemma_distribution prepare`. Inspect `settings choices` → `stt.gpu_device_id` and `translation.gpu_device_id` or the ASR and LLM GPU cards. Each lists physical adapters, not separate CUDA entries. Auto prefers an [eligible GeForce](../src/puripuly_heart/core/gpu_devices.py); picking an adapter limits acceleration and Vulkan recovery to that card. Do not equate backend ordinals. To force Vulkan for diagnosis, prefix a discovered ID with `vulkan:` in CLI settings (for example `vulkan:Vulkan0` for Gemma). Select the plain ID to restore automatic backend choice.
+
+Check discovery, CPU, cloud and AMD without downloading a CUDA package. On Windows GeForce without a toolkit, enable each local GPU engine independently. Inspect the worker and server DLLs and child PATH: [ASR CUDA 12.9](../src/puripuly_heart/core/local_asr/cuda_package.py) and [Gemma CUDA 13.5](../src/puripuly_heart/core/local_translation/cuda_package.py) must load from separate private directories. Check a real utterance, manual translation and both together. Reopen the same state offline to check reuse. A device list alone does not exercise BLAS kernels.
+
 ### Managed Gemma GPU translation
 
-Use an isolated Windows profile and the bundled CPU/Vulkan runtime. From source, prepare that bundle with `uv run --locked python -m puripuly_heart.release_evidence.managed_gemma_distribution prepare`. Check `settings choices` → `translation.gpu_device_id` or Settings → LLM inference GPU. Auto uses Vulkan for both models. On AMD, verify that no additional runtime is offered or downloaded. On eligible GeForce devices, `cuda:VulkanN` targets the physical card identified by the Vulkan entry, **not** the same ordinal in CUDA. A `VulkanN` choice forces Vulkan. See the [selection policy](../src/puripuly_heart/core/local_translation/devices.py) and [CUDA package](../src/puripuly_heart/core/local_translation/cuda_package.py).
-
-With the GGUF installed, explicitly select CUDA and enable local GPU translation. Interrupt preparation with `gemma cancel`, wait for settlement, then retry. Compare the Dashboard progress with `models status` → `gemma` (`backend` is intent; `effective_backend`, `device_id`, `device_name` and `backend_reason` describe the result). Check a manual translation. After a download failure the app can keep translating on Vulkan; restart to retry CUDA. Reopen the same state offline to distinguish reuse from redownload. Inspect the live server's loaded modules and child PATH: accelerator libraries must come from the private runtime, not an SDK. A `--list-devices` result alone does not exercise BLAS kernels. Check the staged tree with `managed_gemma_distribution verify-package <stage> --launch` and `verify-installer installer.iss` using the same module invocation.
+With the GGUF installed, enable local GPU translation. Interrupt preparation with `gemma cancel`, wait for settlement, then retry. Compare Dashboard progress with `models status` → `gemma` (`backend` is intent; `effective_backend`, `device_id`, `device_name` and `backend_reason` describe the result). Check translation through Vulkan after a failed CUDA download; restart to retry CUDA. Check the staged tree with `managed_gemma_distribution verify-package <stage> --launch` and `verify-installer installer.iss` using the same module invocation.
 
 For a matched comparison, use the two server paths and [pinned weights](../src/puripuly_heart/core/local_translation/assets.py) on **one host**. On Windows:
 
 ```powershell
 uv run --locked python scripts/compare_gemma.py --vulkan $vk --cuda $cuda --gpu 'RTX 4090' --e4b $e4b --26b $large --output geforce.json
 ```
+
+For Windows Vulkan-only regression checks omit `--cuda`. Compare each release with its own pinned server and the same inputs and profile.
 
 For a Linux GeForce Pod, obtain a live quote and spending authorization first. Use Ubuntu 24.04 x64 with `NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics`, the NVIDIA Vulkan ICD and Vulkan loader. Prefer a full CUDA 13.5 driver. On RTX 4090 the comparison also accepts R595+ with driver API ≥13.2 under [CUDA minor-version compatibility](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html): require native SM89, disable PTX JIT and check a CUDA 13.5 cuBLAS computation before loading weights. Report this separately from full-driver results. Verify the [b12774 release digests](https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b12774) for the Ubuntu x64 Vulkan, CUDA 13.5 and companion cudart archives. Extract Vulkan separately and both CUDA archives together, stripping their top-level directories. Run **inside the Pod** before downloading weights:
 
@@ -81,7 +87,7 @@ uv run --locked --with psutil --with nvidia-ml-py==13.620.70 python scripts/comp
   --vulkan "$vk" --cuda "$cuda" --gpu 'RTX 4090' --preflight --output preflight.json
 ```
 
-Only after both probes identify the same GeForce, replace `--preflight --output preflight.json` with `--e4b "$e4b" --26b "$large" --output geforce.json`. Inspect server GPU and offload evidence, outputs, errors, memory sampling and NVML PID attribution (container IDs may differ). Export both reports before terminating the Pod and removing its experiment storage. This measures resident translations after prefix preparation, not Windows DLL deployment, VRChat or frame times. Repeat the application check on Windows GeForce without a toolkit before enabling automatic CUDA selection.
+Only after both probes identify the same GeForce, replace `--preflight --output preflight.json` with `--e4b "$e4b" --26b "$large" --output geforce.json`. Inspect server GPU and offload evidence, outputs, errors, memory sampling and NVML PID attribution (container IDs may differ). Export both reports before terminating the Pod and removing its experiment storage. This measures resident translations after prefix preparation, not Windows DLL deployment, VRChat or frame times. For split-runtime comparisons, keep the LLM build fixed, vary only the ASR toolkit in matched builds and distinguish those results from prebuilt packages. Check loaded libraries in both processes and use proportional set size rather than adding resident memory twice for shared pages.
 
 ### SteamVR voice input
 

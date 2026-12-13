@@ -516,6 +516,7 @@
   "dashboard.gpu_notice.not_installed": "缺少语音识别模型！",
   "dashboard.gpu_notice.invalid": "语音识别模型已损坏！",
   "dashboard.gpu_notice.installing": "正在下载语音识别模型 {percent}%",
+  "dashboard.gpu_notice.cuda_preparation": "正在准备语音识别 CUDA 运行库 {percent}%",
   "dashboard.gpu_notice.install_failed": "未能安装语音识别模型！",
   "dashboard.gpu_notice.activation_failed": "未能启动语音识别！",
   "dashboard.managed_gemma_notice.checking": "正在检查本地翻译模型…",

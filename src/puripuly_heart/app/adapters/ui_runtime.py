@@ -106,7 +106,7 @@ def _llama_gpu_device_options() -> tuple[GpuDeviceOption, ...]:
         GpuDeviceOption(
             device_id=device.device_id,
             display_name=device.display_name,
-            backend_name="" if ":" in device.device_id else device.device_id,
+            backend_name=device.native_id,
         )
         for device in gemma_device_choices()
     )

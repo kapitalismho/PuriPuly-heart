@@ -595,6 +595,7 @@ class SettingsView(ft.Column):
         self._overlay_peer_contract: OverlayPeerConsumerContract | None = None
         self._gpu_devices: tuple[GpuDeviceOption, ...] = ()
         self._llm_gpu_devices: tuple[GpuDeviceOption, ...] = ()
+        self._asr_gpu_modal: SettingsModal | None = None
         self._llm_gpu_modal: SettingsModal | None = None
 
         # Build UI components
@@ -2963,6 +2964,16 @@ class SettingsView(ft.Column):
             )
         )
 
+    @staticmethod
+    def _physical_gpu_id(selected: str, devices: tuple[GpuDeviceOption, ...]) -> str:
+        if any(device.device_id == selected for device in devices):
+            return selected
+        physical = selected.removeprefix("vulkan:")
+        for device in devices:
+            if device.device_id.startswith("gpu:") and device.backend_name == physical:
+                return device.device_id
+        return physical
+
     def _gpu_column_label(
         self,
         selected: str,
@@ -2970,12 +2981,15 @@ class SettingsView(ft.Column):
     ) -> str:
         if selected == "auto":
             return t("settings.gpu_device.auto")
+        physical_id = self._physical_gpu_id(selected, devices)
         selected_device = next(
-            (device for device in devices if device.device_id == selected),
-            None,
+            (device for device in devices if device.device_id == physical_id), None
         )
         if selected_device is not None:
-            return selected_device.display_name
+            prefix = (
+                "Vulkan · " if selected.startswith("vulkan:") and selected != physical_id else ""
+            )
+            return prefix + selected_device.display_name
         return t("settings.gpu_device.unavailable", device=selected)
 
     def _sync_gpu_device_card(self) -> None:
@@ -3000,6 +3014,12 @@ class SettingsView(ft.Column):
     ) -> None:
         if devices is not None:
             self._gpu_devices = devices
+            modal = self._asr_gpu_modal
+            if modal is not None and devices:
+                self._asr_gpu_modal = None
+                settings = self._build_settings_with_provider_draft()
+                selected = settings.stt_gpu_device_id if settings else "auto"
+                modal.replace_options(self._gpu_column_options(selected, devices))
         if llm_devices is not None:
             self._llm_gpu_devices = llm_devices
             modal = self._llm_gpu_modal
@@ -3032,10 +3052,15 @@ class SettingsView(ft.Column):
             OptionItem(
                 value=device.device_id,
                 label=device.display_name,
-                description=self._gpu_backend_label(device.backend_name),
+                description=(
+                    self._gpu_backend_label(device.backend_name)
+                    if sum(d.display_name == device.display_name for d in devices) > 1
+                    else None
+                ),
             )
             for device in devices
         )
+        selected = self._physical_gpu_id(selected, devices)
         if selected != "auto" and all(device.device_id != selected for device in devices):
             options.append(
                 OptionItem(
@@ -3060,7 +3085,7 @@ class SettingsView(ft.Column):
             on_select,
             show_description=True,
         )
-        modal.open(selected)
+        modal.open(self._physical_gpu_id(selected, devices))
         if self.on_gpu_discovery_requested is not None:
             self.on_gpu_discovery_requested()
         return modal
@@ -3070,7 +3095,7 @@ class SettingsView(ft.Column):
             return
         settings = self._build_settings_with_provider_draft()
         selected = settings.stt_gpu_device_id if settings is not None else "auto"
-        self._open_gpu_column_modal(
+        self._asr_gpu_modal = self._open_gpu_column_modal(
             title=t("settings.gpu_device.asr"),
             selected=selected,
             devices=self._gpu_devices,

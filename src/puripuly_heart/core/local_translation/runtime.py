@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Protocol, TypeVar
 
 from puripuly_heart.core.diagnostics import sanitize_diagnostics
+from puripuly_heart.core.gpu_devices import managed_process_environment
 from puripuly_heart.core.local_translation.assets import (
     GEMMA_26B_MODEL_ID,
     GemmaModelSpec,
@@ -22,11 +23,13 @@ from puripuly_heart.core.local_translation.assets import (
 )
 from puripuly_heart.core.local_translation.devices import (
     GpuSelection,
-    managed_process_environment,
     match_gpu,
     select_gpu,
 )
-from puripuly_heart.core.local_translation.gpu_package import ensure_gpu_package
+from puripuly_heart.core.local_translation.gpu_package import (
+    GpuDownloadDeferred,
+    ensure_gpu_package,
+)
 from puripuly_heart.core.local_translation.prefix_cache import GemmaPrefixCache
 from puripuly_heart.core.local_translation.provisioning import (
     GemmaProvisioningCancelled,
@@ -329,6 +332,7 @@ class ManagedGemmaRuntimeOwner:
         self._unsettled = False
         self._transitioning = False
         self._readiness: ManagedGemmaReadiness | None = None
+        self.on_request_ready: Callable[[ManagedGemmaReadiness], None] | None = None
         self._lock = asyncio.Lock()
         self._condition = asyncio.Condition(self._lock)
         self._server_tasks: set[asyncio.Task[object]] = set()
@@ -745,7 +749,12 @@ class ManagedGemmaRuntimeOwner:
                 or self._active_spec != resolved_spec
                 or self._install_dir != install_dir
             )
-            if invalidate_results or self._unsettled:
+            resume_download = (
+                self._backend_reason == "cuda_download_deferred"
+                and provision_kwargs is not None
+                and provision_kwargs.get("allow_download", True)
+            )
+            if invalidate_results or self._unsettled or resume_download:
                 require_translation_preparation_allowed()
                 self._transitioning = True
                 if invalidate_results:
@@ -770,7 +779,7 @@ class ManagedGemmaRuntimeOwner:
                     self._ensure_accepting()
                     failed_gpu = (
                         self._effective_backend == "cuda"
-                        and not process_alive
+                        and (not process_alive or self._unsettled)
                         and self._requested_gpu_device == requested_gpu_device
                         and self._active_spec == resolved_spec
                     )
@@ -863,6 +872,8 @@ class ManagedGemmaRuntimeOwner:
             secondary_diagnostics_truncated=self._secondaries_truncated,
         )
         self._readiness = readiness
+        if provision_kwargs is None and self.on_request_ready is not None:
+            self.on_request_ready(readiness)
         return readiness, slot_id
 
     def _make_prefix_identity(
@@ -1096,6 +1107,9 @@ class ManagedGemmaRuntimeOwner:
             except (asyncio.CancelledError, GemmaProvisioningCancelled) as exc:
                 await self._stop_after_failure(exc)
                 raise
+            except GpuDownloadDeferred:
+                self._backend_reason = "cuda_download_deferred"
+                backend = "vulkan"
             except Exception as exc:
                 original = self._record_failure(exc, operation="runtime_startup")
                 await self._stop_after_failure(exc)

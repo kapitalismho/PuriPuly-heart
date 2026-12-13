@@ -1294,16 +1294,21 @@ class ApplicationControlOwner:
             for device in getattr(gpu_snapshot, "devices", ())
         ]
 
-        def device_choices(section, devices):
+        def device_choices(section, devices, native_ids=()):
             choices = [{"value": "auto", "available": True}, *devices]
             selected = getattr(section, "gpu_device_id", "auto")
             if not any(item["value"] == selected for item in choices):
-                choices.append({"value": selected, "available": False})
+                physical = selected.removeprefix("vulkan:")
+                available = physical in native_ids or any(
+                    item["value"] == physical for item in devices
+                )
+                choices.append({"value": selected, "available": available})
             return choices
 
+        adapters = await asyncio.to_thread(gemma_device_choices)
         translation_devices = [
             {"value": device.device_id, "display_name": device.display_name, "available": True}
-            for device in await asyncio.to_thread(gemma_device_choices)
+            for device in adapters
         ]
         provisioning_owner = self.provisioning()
         model_snapshot = getattr(provisioning_owner, "snapshot", None)
@@ -1355,7 +1360,9 @@ class ApplicationControlOwner:
             "translation.http_extension_id": ["", *extension_ids],
             "stt.gpu_device_id": device_choices(getattr(settings, "stt", None), gpu_devices),
             "translation.gpu_device_id": device_choices(
-                getattr(settings, "translation", None), translation_devices
+                getattr(settings, "translation", None),
+                translation_devices,
+                (d.native_id for d in adapters),
             ),
             "audio.input_host_api": input_hosts,
             "audio.input_device": input_devices,
@@ -4563,7 +4570,12 @@ def _validate_settings_field(
     elif name == "translation.http_extension_id":
         valid = value == "" or choices is None or value in choices.get(name, set())
     elif name in {"stt.gpu_device_id", "translation.gpu_device_id"}:
-        valid = value == "auto" or choices is None or value in choices.get(name, set())
+        valid = (
+            value == "auto"
+            or choices is None
+            or value in choices.get(name, set())
+            or value.removeprefix("vulkan:") in choices.get(name, set())
+        )
     elif name in {"audio.input_host_api", "audio.input_device", "audio.output_device"}:
         valid = choices is None or value in choices.get(name, set())
     if not valid:
