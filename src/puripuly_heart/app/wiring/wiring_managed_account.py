@@ -537,6 +537,9 @@ def compose_managed_account(
         teardown=teardown_translation,
         sync_direct_voice=sync_direct_voice,
         retry_direct_voice_credential=retry_direct_voice_credential,
+        direct_voice_selected_provider=(
+            (lambda: direct_voice_state()[0]) if direct_voice_state is not None else (lambda: False)
+        ),
     )
     pkce_flow = OpenRouterPkceFlowOwner(
         client_factory=lambda: OpenRouterPKCEClient(

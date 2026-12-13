@@ -99,6 +99,7 @@ def test_provider_apply_switches_default_prompt_without_changing_override(
     effects.dashboard_managed_pending_sink = lambda _value: None
     effects.translation_runtime_configuration_provider = lambda: owner
     effects.peer = lambda: SimpleNamespace(effective_enabled=lambda: False)
+    effects.sync_voice_authority = None
     luna_settings = replace(
         settings,
         intent=replace(

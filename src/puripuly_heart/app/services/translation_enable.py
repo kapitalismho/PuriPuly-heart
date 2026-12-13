@@ -80,6 +80,7 @@ class TranslationEnableOwner:
     mutation_settled: Callable[[], None] | None = None
     sync_direct_voice: TranslationEnableTeardown | None = None
     retry_direct_voice_credential: Callable[[], DirectVoiceCredentialStatus] | None = None
+    direct_voice_selected_provider: Callable[[], bool] | None = None
     intent_enabled: bool = False
     generation: int = 0
     ensure_selected_runtime: Callable[[], Awaitable[bool]] | None = None
@@ -293,7 +294,12 @@ class TranslationEnableOwner:
         await self.teardown()
 
     def disable_for_managed_exhaustion(self, *, reopen_founder_letter: bool) -> None:
-        if self.state_provider().direct_voice_selected:
+        direct_voice_selected = (
+            self.direct_voice_selected_provider()
+            if self.direct_voice_selected_provider is not None
+            else self.state_provider().direct_voice_selected
+        )
+        if direct_voice_selected:
             return
         self.record_intent(False)
         self.pending_sink(False)
