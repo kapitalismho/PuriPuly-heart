@@ -92,7 +92,7 @@ class Download:
 
 @dataclass(frozen=True, slots=True)
 class GpuPackage:
-    backend: Literal["cuda", "hip"]
+    backend: Literal["cuda"]
     version: str
     downloads: tuple[Download, ...]
     extract: Callable[[tuple[Path, ...], Path], None]

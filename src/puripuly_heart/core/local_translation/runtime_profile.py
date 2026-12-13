@@ -41,7 +41,7 @@ THREADS_BATCH_MAX = 12
 DRAFT_THREADS = 1
 
 GemmaBackend = Literal["cpu", "gpu"]
-EffectiveGemmaBackend = Literal["cpu", "vulkan", "cuda", "hip"]
+EffectiveGemmaBackend = Literal["cpu", "vulkan", "cuda"]
 
 
 @dataclass(frozen=True, slots=True)

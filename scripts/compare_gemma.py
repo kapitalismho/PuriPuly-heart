@@ -280,7 +280,7 @@ async def trial(server, device, path, spec, prompt, turns, gpu, result):
 
 
 async def compare(args, report):
-    servers = {"Vulkan": args.vulkan, "CUDA" if args.cuda else "ROCm": args.cuda or args.hip}
+    servers = {"Vulkan": args.vulkan, "CUDA": args.cuda}
     report.update(
         host=host(),
         build=LLAMA_CPP_BUILD,
@@ -289,7 +289,7 @@ async def compare(args, report):
         backends={},
         runs=[],
     )
-    gpu = pod_gpu(args.cuda, report["host"]) if args.cuda else None
+    gpu = pod_gpu(args.cuda, report["host"]) if os.name != "nt" else None
     for backend, server in servers.items():
         report["backends"][backend] = await probe(server, backend, args.gpu)
     names = {d["name"] for d in report["backends"].values()}
@@ -346,9 +346,7 @@ def main():
         description="Replay managed Gemma GPU profiles without fallback"
     )
     parser.add_argument("--vulkan", type=absolute, required=True)
-    alternative = parser.add_mutually_exclusive_group(required=True)
-    alternative.add_argument("--hip", type=absolute)
-    alternative.add_argument("--cuda", type=absolute)
+    parser.add_argument("--cuda", type=absolute, required=True)
     parser.add_argument(
         "--gpu", required=True, help="Unique GPU name substring in both device lists"
     )
@@ -359,22 +357,20 @@ def main():
     args = parser.parse_args()
     if not args.preflight and not (args.e4b and args.model_26b):
         parser.error("Supply both --e4b and --26b GGUF files or use --preflight")
-    if (os.name == "nt") != bool(args.hip):
-        parser.error("Use --hip on Windows AMD or --cuda on a Linux GeForce Pod")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     report = {}
     errors = (RuntimeError, ValueError, OSError, subprocess.SubprocessError)
-    if args.cuda:
+    if os.name != "nt":
         import pynvml as nv
 
         errors += (nv.NVMLError,)
     try:
-        if args.cuda:
+        if os.name != "nt":
             nv.nvmlInit()
         try:
             asyncio.run(compare(args, report))
         finally:
-            if args.cuda:
+            if os.name != "nt":
                 nv.nvmlShutdown()
     except errors as error:
         report["error"] = f"{type(error).__name__}: {error}"

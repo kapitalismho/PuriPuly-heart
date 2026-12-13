@@ -1161,16 +1161,15 @@ async def _started(transport: ControlledTransport) -> tuple[str, int]:
     return await asyncio.wait_for(transport.started.get(), timeout=1.0)
 
 
-def _accelerator(tmp_path, monkeypatch, backend):
-    from puripuly_heart.core.local_translation import cuda_package, rocm_package
+def _accelerator(tmp_path, monkeypatch):
+    from puripuly_heart.core.local_translation import cuda_package
     from puripuly_heart.core.local_translation.devices import GpuSelection, LlamaDevice
 
     server = tmp_path / "accelerator.exe"
     server.write_bytes(b"accelerator")
-    package = cuda_package.PACKAGE if backend == "cuda" else rocm_package.PACKAGE
-    selection = GpuSelection(LlamaDevice("Vulkan1", "GPU"), package)
+    selection = GpuSelection(LlamaDevice("Vulkan1", "GPU"), cuda_package.PACKAGE)
     monkeypatch.setattr(runtime_module, "select_gpu", lambda *_: selection)
-    native = LlamaDevice("CUDA3" if backend == "cuda" else "ROCm2", "GPU")
+    native = LlamaDevice("CUDA3", "GPU")
     monkeypatch.setattr(runtime_module, "match_gpu", lambda *_: native)
 
     async def ensure(*args, **kwargs):
@@ -1180,12 +1179,9 @@ def _accelerator(tmp_path, monkeypatch, backend):
     return native.device_id
 
 
-@pytest.mark.parametrize("backend", ["cuda", "hip"])
 @pytest.mark.parametrize("spec", [e4b_gemma_spec(), gemma_26b_spec()])
-async def test_accelerator_prefill_retires_child_and_stays_on_vulkan(
-    tmp_path, monkeypatch, backend, spec
-):
-    device_id = _accelerator(tmp_path, monkeypatch, backend)
+async def test_accelerator_prefill_retires_child_and_stays_on_vulkan(tmp_path, monkeypatch, spec):
+    device_id = _accelerator(tmp_path, monkeypatch)
     owner, commands, processes, transports, _, _ = _runtime(
         tmp_path, transport_failures=(RuntimeError("prefill failed"), None)
     )
@@ -1199,7 +1195,7 @@ async def test_accelerator_prefill_retires_child_and_stays_on_vulkan(
     try:
         ready = await owner.prepare(**arguments)
         assert ready.effective_backend == "vulkan"
-        assert ready.backend_reason == f"{backend}_prefill_failed"
+        assert ready.backend_reason == "cuda_prefill_failed"
         assert processes[0].terminated and transports[0].closed
         assert ready.device_id == "Vulkan1"
         assert (await owner.translate(**arguments, user_message="hello")).text == "translated"
@@ -1211,12 +1207,12 @@ async def test_accelerator_prefill_retires_child_and_stays_on_vulkan(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("spec", [e4b_gemma_spec(), gemma_26b_spec()], ids=["e4b", "26b"])
 @pytest.mark.parametrize("reverse", [False, True], ids=["same-pair", "opposite-pair"])
-@pytest.mark.parametrize("engine", ["vulkan", "cuda", "hip"])
+@pytest.mark.parametrize("engine", ["vulkan", "cuda"])
 async def test_gpu_overlaps_two_requests_and_reuses_only_idle_slots(
     tmp_path, spec, reverse, engine, monkeypatch
 ):
     if engine != "vulkan":
-        _accelerator(tmp_path, monkeypatch, engine)
+        _accelerator(tmp_path, monkeypatch)
     owner, commands, processes, transports, _calls, _logs = _runtime(
         tmp_path, transport_builder=ControlledTransport
     )

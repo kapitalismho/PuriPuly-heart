@@ -7,14 +7,13 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from puripuly_heart.core.local_translation.assets import GEMMA_MODEL_ID
+from puripuly_heart.core.local_translation import cuda_package
 from puripuly_heart.core.local_translation.gpu_package import GpuPackage
-from puripuly_heart.core.local_translation.rocm_package import KPACK_FILE
 from puripuly_heart.core.local_translation.runtime_profile import default_gemma_runtime_paths
 from puripuly_heart.runtime_layout import current_runtime_layout
 
 _LLAMA_DEVICE_PATTERN = re.compile(
-    r"^\s*((?:Vulkan|CUDA|ROCm|HIP)\d+)\s*:\s*(.+?)(?:\s*\([^)]*\))?\s*$",
+    r"^\s*((?:Vulkan|CUDA)\d+)\s*:\s*(.+?)(?:\s*\([^)]*\))?\s*$",
     flags=re.IGNORECASE,
 )
 
@@ -39,19 +38,7 @@ def managed_process_environment(executable: Path) -> dict[str, str]:
     env = {
         name: value
         for name, value in os.environ.items()
-        if not name.upper().startswith(
-            (
-                "LLAMA_ARG_",
-                "CUDA_",
-                "HIP_",
-                "HSA_",
-                "ROCM_",
-                "ROCBLAS_",
-                "HIPBLASLT_",
-                "GGML_CUDA_",
-                "GGML_VK_",
-            )
-        )
+        if not name.upper().startswith(("LLAMA_ARG_", "CUDA_", "GGML_CUDA_", "GGML_VK_"))
         and name.upper() not in excluded
     }
     if os.name == "nt":
@@ -62,15 +49,12 @@ def managed_process_environment(executable: Path) -> dict[str, str]:
         if layout.host_kind == "native":
             directories.insert(1, layout.native_runtime_root)
         env["PATH"] = os.pathsep.join(map(str, directories))
-        kpack = root / KPACK_FILE
-        if kpack.is_file():
-            env["ROCM_KPACK_PATH"] = str(kpack)
     return env
 
 
 def resolve_llama_vulkan_device(device_id: object) -> str:
     if isinstance(device_id, str) and device_id.strip() and device_id.strip() != "auto":
-        return device_id.strip().removeprefix("cuda:").removeprefix("hip:")
+        return device_id.strip().removeprefix("cuda:")
     return "Vulkan0"
 
 
@@ -130,16 +114,12 @@ def _driver_version(name: str) -> str | None:
 
 
 def _compatible_package(device: LlamaDevice, devices: tuple[LlamaDevice, ...]) -> GpuPackage | None:
-    from puripuly_heart.core.local_translation import cuda_package, rocm_package
-
     name = device.display_name
     if sum(other.display_name == name for other in devices) != 1:
         return None
     driver = _driver_version(name)
-    if driver:
-        for module in (cuda_package, rocm_package):
-            if module.supports_device(name, driver):
-                return module.PACKAGE
+    if driver and cuda_package.supports_device(name, driver):
+        return cuda_package.PACKAGE
     return None
 
 
@@ -149,52 +129,34 @@ def gemma_device_choices() -> tuple[LlamaDevice, ...]:
     for device in devices:
         choices.append(device)
         if package := _compatible_package(device, devices):
-            label = "CUDA 13.5" if package.backend == "cuda" else "ROCm"
             choices.append(
                 LlamaDevice(
                     f"{package.backend}:{device.device_id}",
-                    f"{label} · {device.display_name} ({package.size / 1e6:.0f} MB)",
+                    f"CUDA 13.5 · {device.display_name} ({package.size / 1e6:.0f} MB)",
                 )
             )
     return tuple(choices)
 
 
-def select_gpu(server: Path, requested: str, model_id: str) -> GpuSelection:
+def select_gpu(server: Path, requested: str) -> GpuSelection:
     device_id = resolve_llama_vulkan_device(requested)
     devices = list_llama_devices(server)
     device = next((item for item in devices if item.device_id == device_id), None)
     if device is None:
         return GpuSelection(LlamaDevice(device_id, device_id), reason="device_not_identified")
-    if requested == device_id:
+    if requested != f"cuda:{device_id}":
         return GpuSelection(device)
-    package = _compatible_package(device, devices)
-    if package is None:
-        return GpuSelection(
-            device,
-            reason=(
-                "unsupported_device_or_driver"
-                if requested == "auto"
-                else "optimized_backend_unavailable"
-            ),
-        )
-    if requested == f"{package.backend}:{device_id}":
+    if package := _compatible_package(device, devices):
         return GpuSelection(device, package)
-    if requested != "auto":
-        return GpuSelection(device, reason="optimized_backend_unavailable")
-    if package.backend == "hip":
-        if model_id == GEMMA_MODEL_ID:
-            return GpuSelection(device, package)
-        return GpuSelection(device, reason="vulkan_preferred_for_profile")
-    return GpuSelection(device, reason="optimized_backend_not_validated")
+    return GpuSelection(device, reason="optimized_backend_unavailable")
 
 
 def match_gpu(server: Path, selection: GpuSelection) -> LlamaDevice:
     assert selection.package is not None
-    prefix = ("CUDA",) if selection.package.backend == "cuda" else ("ROCm", "HIP")
     matches = [
         device
         for device in list_llama_devices(server)
-        if device.device_id.startswith(prefix)
+        if device.device_id.startswith("CUDA")
         and device.display_name == selection.vulkan.display_name
     ]
     if len(matches) != 1:

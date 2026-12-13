@@ -54,7 +54,7 @@ def test_touch_promotes_existing_entry_ahead_of_eviction(tmp_path: Path) -> None
 def test_backend_entries_are_distinct(tmp_path: Path) -> None:
     cache = GemmaPrefixCache(tmp_path)
     identity = _identity(1)
-    backends = ("cpu", "vulkan", "cuda", "hip")
+    backends = ("cpu", "vulkan", "cuda")
     for backend in backends:
         path = cache.cache_dir / cache.filename_for(identity, backend)
         path.parent.mkdir(parents=True, exist_ok=True)

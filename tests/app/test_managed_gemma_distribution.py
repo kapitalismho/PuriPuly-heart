@@ -153,7 +153,7 @@ def test_runtime_manifest_rejects_wrong_archive_digest(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["unexpected.gguf", "ggml-hip.dll", "cublasLt64_13.dll", "blas_lib_gfx1100.kpack"]
+    "name", ["unexpected.gguf", "ggml-cuda.dll", "cublasLt64_13.dll", "nvrtc64_130_0.dll"]
 )
 def test_package_verifier_rejects_downloads_anywhere_in_installed_tree(
     tmp_path: Path, name: str

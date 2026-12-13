@@ -148,7 +148,7 @@ def managed_gemma_capture_notice(
         return CaptureNotice(
             text=t(
                 key,
-                backend="ROCm" if notice.runtime_download == "hip" else "CUDA",
+                backend="CUDA",
                 percent=notice.progress_percent or 0,
             ),
             tone="info",

@@ -50,9 +50,8 @@ INSTALLER_FORBIDDEN_IDENTITIES = KNOWN_MODEL_FILENAMES | {
     "unsloth/gemma-4-12b-it-qat-gguf",
 }
 _ON_DEMAND_PAYLOAD = re.compile(
-    r"^(?:ggml-(?:cuda|hip)|cudart64_.*|cublas(?:Lt)?64_.*|nvrtc.*|amdhip64.*|"
-    r"amd_comgr|rocm_kpack|(?:lib)?hipblas(?:lt)?|rocblas|rocsolver|origami)\.dll$"
-    r"|\.(?:kpack|hsaco)$|^(?:llama-.*-win-(?:cuda|rocm)|cudart-llama-|rocm_sdk_|nvidia_cuda_)",
+    r"^(?:ggml-cuda|cudart64_.*|cublas(?:Lt)?64_.*|nvrtc.*)\.dll$"
+    r"|^(?:llama-.*-win-cuda|cudart-llama-|nvidia_cuda_)",
     re.IGNORECASE,
 )
 
@@ -408,10 +407,7 @@ def verify_installer(installer_path: Path) -> dict[str, object]:
         raise RuntimeError(
             f"installer source contains managed Gemma download identities: {present}"
         )
-    if any(
-        marker in installer
-        for marker in ("-win-cuda-", "-win-rocm-", "rocm_sdk_", "nvidia_cuda_", "cudart-llama-")
-    ):
+    if any(marker in installer for marker in ("-win-cuda-", "nvidia_cuda_", "cudart-llama-")):
         raise RuntimeError("installer source contains on-demand GPU runtime downloads")
     if ".gguf" in installer or "mmproj" in installer:
         raise RuntimeError("installer source contains model artifact identities")

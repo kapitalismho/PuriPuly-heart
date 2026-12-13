@@ -2452,9 +2452,9 @@ def test_gpu_card_click_opens_column_modal_and_refresh_requests_discovery(
     assert opened[2][0] == t("settings.gpu_device.llm")
     assert opened[3] == "auto"
     view.set_gpu_devices(
-        llm_devices=(GpuDeviceOption("hip:Vulkan0", "ROCm · AMD Radeon RX 7900 XTX", ""),)
+        llm_devices=(GpuDeviceOption("cuda:Vulkan0", "CUDA 13.5 · NVIDIA GeForce RTX 4090", ""),)
     )
-    assert opened[-1] == ["auto", "hip:Vulkan0"]
+    assert opened[-1] == ["auto", "cuda:Vulkan0"]
 
 
 def test_selecting_gemma_gpu_requests_discovery_and_shows_card(

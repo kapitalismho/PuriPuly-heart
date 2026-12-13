@@ -273,9 +273,7 @@ class ManagedGemmaTranslationOwner:
                     state,
                     backend=backend,
                     progress_percent=update.percent,
-                    runtime_download=(
-                        update.filename if update.filename in {"cuda", "hip"} else None
-                    ),
+                    runtime_download="cuda" if update.filename == "cuda" else None,
                 )
 
             spec = resolve_gemma_spec(selection.model_id)

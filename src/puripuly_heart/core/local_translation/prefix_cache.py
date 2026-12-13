@@ -11,7 +11,7 @@ PREFIX_CACHE_DIRNAME = "gemma-prefix-cache"
 PREFIX_CACHE_INDEX_FILENAME = "index.json"
 PREFIX_CACHE_MAX_ENTRIES = 4
 _IDENTITY_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-_BACKENDS = frozenset({"cpu", "vulkan", "cuda", "hip"})
+_BACKENDS = frozenset({"cpu", "vulkan", "cuda"})
 
 
 def default_gemma_prefix_cache_dir() -> Path:

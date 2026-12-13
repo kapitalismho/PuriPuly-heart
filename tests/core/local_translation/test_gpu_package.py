@@ -7,8 +7,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from puripuly_heart.core.local_translation import cuda_package, devices, gpu_package, rocm_package
-from puripuly_heart.core.local_translation.assets import GEMMA_26B_MODEL_ID, GEMMA_MODEL_ID
+from puripuly_heart.config.settings_vnext.schema import TranslationIntent
+from puripuly_heart.core.local_translation import cuda_package, devices, gpu_package
 from puripuly_heart.core.local_translation.devices import LlamaDevice
 from puripuly_heart.core.local_translation.provisioning import GemmaProvisioningError
 
@@ -25,29 +25,37 @@ from puripuly_heart.core.local_translation.provisioning import GemmaProvisioning
 def test_cuda_is_explicit_and_gated_by_driver_and_gpu(monkeypatch, name, driver, eligible):
     monkeypatch.setattr(devices, "_driver_version", lambda _: driver)
     monkeypatch.setattr(devices, "list_llama_devices", lambda _: (LlamaDevice("Vulkan0", name),))
-    assert devices.select_gpu(Path(), "auto", GEMMA_MODEL_ID).package is None
-    assert devices.select_gpu(Path(), "cuda:Vulkan0", GEMMA_MODEL_ID).package is (
+    assert devices.select_gpu(Path(), "auto").package is None
+    assert devices.select_gpu(Path(), "cuda:Vulkan0").package is (
         cuda_package.PACKAGE if eligible else None
     )
 
 
-def test_profile_preference_and_unique_device_across_different_enumerations(monkeypatch):
-    name = "AMD Radeon RX 7900 XTX"
+def test_amd_uses_vulkan_and_retired_backend_keeps_the_selected_gpu(monkeypatch):
+    adapters = (LlamaDevice("Vulkan0", "AMD Radeon RX 7900 XTX"), LlamaDevice("Vulkan1", "Other"))
     monkeypatch.setattr(devices, "_driver_version", lambda _: "32.0.32029.2010")
+    monkeypatch.setattr(devices, "list_llama_devices", lambda _: adapters)
+    assert devices.gemma_device_choices() == adapters
+    assert devices.select_gpu(Path(), "auto") == devices.GpuSelection(adapters[0])
+    saved = TranslationIntent(gpu_device_id="retired:Vulkan1")
+    assert devices.select_gpu(Path(), saved.gpu_device_id) == devices.GpuSelection(adapters[1])
+
+
+def test_unique_cuda_device_across_different_enumerations(monkeypatch):
+    name = "NVIDIA GeForce RTX 4090"
+    monkeypatch.setattr(devices, "_driver_version", lambda _: "32.0.16.2101")
     adapters = [LlamaDevice("Vulkan0", name), LlamaDevice("Vulkan1", "Other")]
     monkeypatch.setattr(devices, "list_llama_devices", lambda _: tuple(adapters))
-    choice = devices.select_gpu(Path(), "auto", GEMMA_MODEL_ID)
-    assert choice.package is rocm_package.PACKAGE
-    assert devices.select_gpu(Path(), "Vulkan0", GEMMA_MODEL_ID).package is None
-    assert devices.select_gpu(Path(), "auto", GEMMA_26B_MODEL_ID).package is None
-    assert devices.select_gpu(Path(), "hip:Vulkan0", GEMMA_26B_MODEL_ID).package is choice.package
+    choice = devices.select_gpu(Path(), "cuda:Vulkan0")
+    assert choice.package is cuda_package.PACKAGE
+    assert devices.select_gpu(Path(), "Vulkan0").package is None
     adapters.append(LlamaDevice("Vulkan2", name))
-    assert devices.select_gpu(Path(), "auto", GEMMA_MODEL_ID).package is None
+    assert devices.select_gpu(Path(), "cuda:Vulkan0").package is None
     adapters[:] = devices.parse_llama_list_devices(
-        "  ROCm0: Other (1024 MiB)\n  ROCm2: AMD Radeon RX 7900 XTX (24560 MiB, 24411 MiB free)"
+        "  CUDA0: Other (1024 MiB)\n  CUDA2: NVIDIA GeForce RTX 4090 (24560 MiB, 24411 MiB free)"
     )
-    assert devices.match_gpu(Path(), choice).device_id == "ROCm2"
-    adapters.append(LlamaDevice("ROCm3", name))
+    assert devices.match_gpu(Path(), choice).device_id == "CUDA2"
+    adapters.append(LlamaDevice("CUDA3", name))
     with pytest.raises(RuntimeError, match="uniquely identify"):
         devices.match_gpu(Path(), choice)
 

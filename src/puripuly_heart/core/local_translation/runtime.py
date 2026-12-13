@@ -769,7 +769,7 @@ class ManagedGemmaRuntimeOwner:
                         self._retain_secondary(diagnostics)
                     self._ensure_accepting()
                     failed_gpu = (
-                        self._effective_backend in {"hip", "cuda"}
+                        self._effective_backend == "cuda"
                         and not process_alive
                         and self._requested_gpu_device == requested_gpu_device
                         and self._active_spec == resolved_spec
@@ -780,10 +780,7 @@ class ManagedGemmaRuntimeOwner:
                     first: EffectiveGemmaBackend = "cpu"
                     if backend == "gpu":
                         selection = await asyncio.to_thread(
-                            select_gpu,
-                            self._runtime_paths.vulkan_server,
-                            gpu_device,
-                            resolved_spec.model_id,
+                            select_gpu, self._runtime_paths.vulkan_server, gpu_device
                         )
                         self._gpu_selection = selection
                         self._backend_reason = selection.reason
@@ -1069,7 +1066,7 @@ class ManagedGemmaRuntimeOwner:
     def _fallback(
         self, failed: EffectiveGemmaBackend, spec: GemmaModelSpec, reason: str
     ) -> EffectiveGemmaBackend | None:
-        if failed in {"cuda", "hip"}:
+        if failed == "cuda":
             fallback = "vulkan"
         elif failed == "vulkan" and spec.model_id != GEMMA_26B_MODEL_ID:
             fallback = "cpu"
