@@ -17,7 +17,7 @@ const hang = (init?: RequestInit) => new Promise<Response>((_resolve, reject) =>
   init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
 });
 const googleOnly = { AGENT_MUSE_MODE: 'benchmark-only', GEMINI_DECISION_TIER: 'free' };
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 it.each([
   [undefined, 1, 0],
@@ -50,6 +50,27 @@ it.each([
       .toEqual([{ model: google, outcome, attempts: 1 }]);
     expect(sqlite.prepare('SELECT missing_usage_count, unknown_cost_count FROM provider_usage_daily').get())
       .toEqual({ missing_usage_count: 1, unknown_cost_count: 0 });
+  } finally { sqlite.close(); }
+});
+
+it('accumulates repeated missing usage outcomes across requests on one UTC day', async () => {
+  const { sqlite, db } = accountingDatabase();
+  const noUsage = () => Response.json({ answers: decisionResult().answers });
+  vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date('2026-11-11T12:00:00Z'));
+  vi.spyOn(globalThis, 'fetch')
+    .mockImplementationOnce(async () => noUsage())
+    .mockImplementationOnce(async () => Response.json(decisionResult(google)))
+    .mockImplementationOnce(async () => noUsage())
+    .mockImplementationOnce(async () => new Response('not json', { headers: { 'content-type': 'application/json' } }));
+  try {
+    const env = { ...testEnv(), AGENT_USAGE_DB: db, ...googleOnly };
+    for (const id of [1, 2, 3, 4]) await relay.fetch(request(id, true), env);
+    expect(sqlite.prepare('SELECT utc_date, model, outcome, attempts FROM provider_missing_usage_daily ORDER BY outcome').all()).toEqual([
+      { utc_date: '2026-11-11', model: google, outcome: 'invalid_response', attempts: 1 },
+      { utc_date: '2026-11-11', model: google, outcome: 'no_usage', attempts: 2 },
+    ]);
+    expect(sqlite.prepare('SELECT utc_date, attempts, input_tokens, missing_usage_count FROM provider_usage_daily').all())
+      .toEqual([{ utc_date: '2026-11-11', attempts: 4, input_tokens: 100, missing_usage_count: 3 }]);
   } finally { sqlite.close(); }
 });
 
