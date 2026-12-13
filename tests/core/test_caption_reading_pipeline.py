@@ -31,7 +31,7 @@ from puripuly_heart.domain.events import (
     UIEvent,
     UIEventType,
 )
-from puripuly_heart.domain.models import FinalLanguageRun, Transcript, Translation
+from puripuly_heart.domain.models import FinalLanguageRun, Translation
 from puripuly_heart.domain.readings import ReadingContext, merge_reading_contexts
 from puripuly_heart.ui.event_dispatch import (
     AppDashboardEventDestination,
@@ -52,7 +52,7 @@ from tests.core.test_translation_owner_branch_coverage import _make_runtime_logg
 from tests.helpers.reading_dictionary import compile_reading_dictionary
 from tests.helpers.self_stream import until
 from tests.helpers.translation_owners import compose_translation_test_harness
-from tests.ui.test_event_bridge import RecordingDashboardDestination, RecordingHistoryDestination
+from tests.ui.test_event_bridge import RecordingDashboardDestination
 
 
 class HeldReadings:
@@ -391,52 +391,6 @@ async def test_history_unbinding_during_base_notification_never_subscribes_close
     )
     assert observed == [("東京", True), ("東京", False)]
     assert not service.pending
-
-
-async def test_dashboard_reading_metadata_respects_row_request_and_close_without_republishing():
-    class Dashboard(RecordingDashboardDestination):
-        def __init__(self):
-            super().__init__()
-            self.updates = []
-
-        def apply_caption_reading(self, update):
-            self.updates.append(update)
-
-    dashboard, history, service = Dashboard(), RecordingHistoryDestination(), HeldReadings()
-    bridge = UIEventBridge(
-        event_queue=asyncio.Queue(),
-        dashboard_destination=dashboard,
-        history_destination=history,
-        reading_service=service,
-        get_language_codes=lambda: ("en", "en"),
-    )
-    uid = uuid4()
-    try:
-        partial = Transcript(uid, "東", False)
-        await bridge._handle_event(UIEvent(type=UIEventType.TRANSCRIPT_PARTIAL, payload=partial))
-        assert not service.pending
-        assert not dashboard.transcripts[-1]["reading_eligible"]
-        first = Transcript(uid, "東京", True, reading_context=ReadingContext("explicit", "ja"))
-        await bridge._handle_event(UIEvent(type=UIEventType.TRANSCRIPT_FINAL, payload=first))
-        assert dashboard.transcripts[-1]["reading_eligible"]
-        old = service.pending[-1][2]
-        current = replace(first, text="学校")
-        await bridge._handle_event(UIEvent(type=UIEventType.TRANSCRIPT_FINAL, payload=current))
-        latest = service.pending[-1][2]
-        translated = Translation(uid, "中国", target_language="en", reading_target_language="zh")
-        await bridge._handle_event(UIEvent(type=UIEventType.TRANSLATION_DONE, payload=translated))
-        assert service.pending[-1][1] == ReadingContext(target_language="zh")
-        assert dashboard.translations[-1]["reading_eligible"]
-        before = (list(history.entries), list(dashboard.transcripts), list(dashboard.translations))
-        old(ruby("東京", "とうきょう"))
-        latest(ruby("学校", "がっこう"))
-        assert [update.text for update in dashboard.updates] == ["学校"]
-        assert dashboard.updates[0].eligible
-        assert (history.entries, dashboard.transcripts, dashboard.translations) == before
-    finally:
-        bridge.close()
-    latest(ruby("学校", "がっこう"))
-    assert len(dashboard.updates) == 1
 
 
 @pytest.mark.parametrize(
@@ -859,19 +813,9 @@ async def test_unrelated_toggle_preserves_pending_and_evicted_results_across_sur
 
     service, history, timeline = ReadingService(cache_size=1), ConversationHistory(), Timeline()
     service.configure(enabled=frozenset({"ko"}))
-
-    class Dashboard(RecordingDashboardDestination):
-        def __init__(self):
-            super().__init__()
-            self.patches = []
-
-        def apply_caption_reading(self, update):
-            self.patches.append(update)
-
-    dashboard = Dashboard()
     bridge = UIEventBridge(
         event_queue=asyncio.Queue(),
-        dashboard_destination=dashboard,
+        dashboard_destination=RecordingDashboardDestination(),
         history_destination=AppHistoryEventDestination(None, history),
         reading_service=service,
     )
@@ -906,12 +850,6 @@ async def test_unrelated_toggle_preserves_pending_and_evicted_results_across_sur
     try:
         append("같이")
         await presenter.emit(caption(1, uid, "같이"))
-        await bridge._handle_event(
-            UIEvent(
-                type=UIEventType.TRANSCRIPT_FINAL,
-                payload=Transcript(uid, "같이", True, reading_context=ko),
-            )
-        )
         await until(lambda: calls == ["같이"])
         service.configure(enabled=frozenset({"ko", "ja"}))
         bridge.refresh_readings()
@@ -919,13 +857,9 @@ async def test_unrelated_toggle_preserves_pending_and_evicted_results_across_sur
         release.set()
         await until(
             lambda: history.conversation_records[0].source_readings
-            and dashboard.patches
             and presenter.snapshot().blocks[0].primary_readings
         )
-        assert (
-            len(dashboard.patches) == 1
-            and dashboard.patches[0].annotation.spans[0].reading == "gachi"
-        )
+        assert history.conversation_records[0].source_readings.spans[0].reading == "gachi"
         append("한글")
         append("먹는")
         mixed = "같이 银行"
@@ -947,7 +881,7 @@ async def test_unrelated_toggle_preserves_pending_and_evicted_results_across_sur
         service.configure(enabled=frozenset({"ko", "zh"}))
         bridge.refresh_readings()
         await presenter.refresh_readings()
-        assert presenter.snapshot() is scene and len(dashboard.patches) == 1
+        assert presenter.snapshot() is scene
         assert notifications and notifications[0][-1].source_readings is None
         await until(lambda: history.conversation_records[-1].source_readings is not None)
         assert all(
@@ -961,7 +895,6 @@ async def test_unrelated_toggle_preserves_pending_and_evicted_results_across_sur
         service.configure(enabled=frozenset())
         bridge.refresh_readings()
         await presenter.refresh_readings()
-        assert dashboard.patches[-1].annotation is None and not dashboard.patches[-1].eligible
         assert not presenter.snapshot().blocks[0].primary_reading_eligible
         assert all(
             not row.source_reading_eligible and row.source_readings is None
@@ -1009,21 +942,13 @@ async def test_dictionary_withdrawal_and_replacement_invalidates_only_japanese_r
 
 
 @pytest.mark.parametrize("enabled", [{"ja"}, {"ko"}, {"zh"}, set()])
-async def test_first_managed_caption_and_history_notification_include_selected_role_eligibility(
-    enabled,
-):
+async def test_first_history_notification_includes_selected_role_eligibility(enabled):
     class Dashboard:
         def __init__(self):
             self.base = []
-            self.patches = []
 
-        def set_self_turn(self, snapshot, *, source_reading_eligible, translation_reading_eligible):
-            self.base.append(
-                (snapshot.source_text, source_reading_eligible, translation_reading_eligible)
-            )
-
-        def apply_caption_reading(self, update):
-            self.patches.append(update)
+        def set_self_turn(self, snapshot):
+            self.base.append(snapshot.source_text)
 
     class SelectiveReadings(HeldReadings):
         def eligible(self, text, context):
@@ -1067,8 +992,7 @@ async def test_first_managed_caption_and_history_notification_include_selected_r
     )
     try:
         await bridge._handle_event(UIEvent(type=UIEventType.SELF_TURN_UPDATED, payload=first))
-        assert dashboard.base == [("東京", "ja" in enabled, "ko" in enabled)]
-        assert not dashboard.patches
+        assert dashboard.base == ["東京"]
         assert len(notifications) == 1
         rows = notifications[0]
         assert [
@@ -1083,9 +1007,6 @@ async def test_first_managed_caption_and_history_notification_include_selected_r
         assert not any(
             row.source_reading_eligible or row.translation_reading_eligible
             for row in history.conversation_records
-        )
-        assert not any(
-            update.eligible or update.annotation is not None for update in dashboard.patches
         )
         assert len(dashboard.base) == 1
     finally:

@@ -8,9 +8,12 @@ HF_MIRROR_ENDPOINT = "https://hf-mirror.com"
 _CHINESE_LOCALES = frozenset({"zh-cn", "zh-hk", "zh-hant-hk"})
 
 
+def prefers_china_mirrors(locale: str | None) -> bool:
+    return (locale or "").strip().replace("_", "-").lower() in _CHINESE_LOCALES
+
+
 def model_download_source_order(locale: str | None) -> tuple[ModelDownloadSource, ...]:
-    normalized = (locale or "").strip().replace("_", "-").lower()
-    if normalized in _CHINESE_LOCALES:
+    if prefers_china_mirrors(locale):
         return ("modelscope", "hf_mirror", "huggingface")
     return ("huggingface", "modelscope", "hf_mirror")
 
@@ -37,4 +40,5 @@ __all__ = [
     "ModelDownloadSource",
     "model_download_source_candidates",
     "model_download_source_order",
+    "prefers_china_mirrors",
 ]

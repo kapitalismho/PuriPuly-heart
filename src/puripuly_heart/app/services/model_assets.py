@@ -370,6 +370,7 @@ class ModelAssetsApplication:
                 await install_dictionary(
                     japanese_dictionary_dir(self.model_root),
                     UNIDIC_LITE,
+                    locale=self.locale(),
                     cancel=operation.reading_cancel,
                     progress=progress,
                     reuse=kind == "ensure",
