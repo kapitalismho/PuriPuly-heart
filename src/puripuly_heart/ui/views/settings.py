@@ -4577,12 +4577,9 @@ class SettingsView(ft.Column):
         stt: STTProviderName | None,
         peer_stt: STTProviderName | None,
     ) -> None:
-        self._custom_vocab_card.visible = (
-            stt in _CUSTOM_VOCABULARY_STT_PROVIDERS
-            or (
-                stt is not None
-                and local_asr_uses_kanaria_hotwords(stt.value, self._current_source_language())
-            )
+        self._custom_vocab_card.visible = stt in _CUSTOM_VOCABULARY_STT_PROVIDERS or (
+            stt is not None
+            and local_asr_uses_kanaria_hotwords(stt.value, self._current_source_language())
         )
         self._peer_auto_languages_card.visible = peer_stt in _PEER_LANGUAGE_HINT_STT_PROVIDERS
         _update_control_if_mounted(self._custom_vocab_card)
