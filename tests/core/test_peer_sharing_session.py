@@ -174,10 +174,13 @@ def test_heartbeat_expiration_checks_on_admission_and_outbound_then_recovers():
     lab = Network("ab")
     lab.auto("ab")
     a, b = lab.clients.values()
-    lab.say("a", unit("old"))
-    original = next(e.frame for _, _, e in lab.wire if e.frame["type"] == "original")
+    last_beat = lab.now
     old_generation = b.generation
-    lab.now += 1.01
+    lab.now = last_beat + 1.49
+    lab.say("a", unit("old"))
+    assert b.direct and b.generation == old_generation
+    original = next(e.frame for _, _, e in lab.wire if e.frame["type"] == "original")
+    lab.now = last_beat + 1.5
     assert not a.can_publish
     assert not any(
         isinstance(e, Outbound) and e.frame["type"] == "original"

@@ -24,7 +24,7 @@ from . import _wire
 from .contracts import ReceivedOriginal, RoomObservation, SourceUnit
 
 _HEARTBEAT_S = 0.5
-_LOSS_S = 1.0
+_LOSS_S = 1.5
 _SETTLE_S = 1.0
 _MAX_INVITE_S = 24 * 60 * 60
 
