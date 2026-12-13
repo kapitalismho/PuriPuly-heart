@@ -10,6 +10,8 @@ from contextlib import closing
 from functools import partial
 from pathlib import Path
 
+import httpx
+
 from puripuly_heart.core import network_clients
 from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
     _acquire_asr_lease,
@@ -79,6 +81,28 @@ def _recover(directory: Path, spec: DictionaryArchive) -> tuple[Path, Path]:
 def _download(
     destination: Path,
     spec: DictionaryArchive,
+    urls: tuple[str, ...],
+    cancel: threading.Event,
+    progress: Callable[[int], None],
+) -> None:
+    for index, url in enumerate(urls):
+        try:
+            _download_from(destination, spec, url, cancel, progress)
+            return
+        except (httpx.HTTPError, DictionaryAssetError) as error:
+            cancelled = (
+                isinstance(error, DictionaryAssetError) and error.failure_code == "cancelled"
+            )
+            if cancelled or index == len(urls) - 1:
+                raise
+            destination.unlink(missing_ok=True)
+            progress(0)
+
+
+def _download_from(
+    destination: Path,
+    spec: DictionaryArchive,
+    url: str,
     cancel: threading.Event,
     progress: Callable[[int], None],
 ) -> None:
@@ -86,7 +110,7 @@ def _download(
     last_percent = 0
     digest = hashlib.sha256()
     with network_clients.external_client(timeout=30.0, follow_redirects=True) as client:
-        with client.stream("GET", spec.url) as response:
+        with client.stream("GET", url) as response:
             response.raise_for_status()
             with destination.open("xb") as output:
                 for chunk in response.iter_bytes():
@@ -138,6 +162,7 @@ def _unpack(staging: Path, spec: DictionaryArchive, cancel: threading.Event) -> 
 def _stage(
     directory: Path,
     spec: DictionaryArchive,
+    urls: tuple[str, ...],
     cancel: threading.Event,
     progress: Callable[[int], None],
     reuse: bool,
@@ -153,7 +178,7 @@ def _stage(
             return None
     staging.mkdir()
     try:
-        _download(staging / _TRANSFER, spec, cancel, progress)
+        _download(staging / _TRANSFER, spec, urls, cancel, progress)
         _unpack(staging, spec, cancel)
         _check_cancelled(cancel)
     except BaseException:
@@ -178,6 +203,7 @@ async def install_dictionary(
     directory: Path,
     spec: DictionaryArchive,
     *,
+    locale: str | None,
     cancel: threading.Event,
     progress: Callable[[int], None],
     reuse: bool,
@@ -190,7 +216,13 @@ async def install_dictionary(
     assert lease is not None
     with closing(lease):
         staged = await asyncio.to_thread(
-            _stage, directory, spec, cancel, partial(loop.call_soon_threadsafe, progress), reuse
+            _stage,
+            directory,
+            spec,
+            spec.download_urls(locale),
+            cancel,
+            partial(loop.call_soon_threadsafe, progress),
+            reuse,
         )
         if staged is None:
             return

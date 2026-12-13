@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from puripuly_heart.config.paths import default_models_dir
+from puripuly_heart.core.model_download_sources import prefers_china_mirrors
 
 READING_DICTIONARY_ID = "unidic-lite-1.0.8"
 
@@ -18,13 +19,21 @@ class DictionaryArchive:
     sha256: str
     prefix: str
     files: tuple[tuple[str, int, str], ...]
+    mirrors: tuple[str, ...] = ()
 
+    def download_urls(self, locale: str | None) -> tuple[str, ...]:
+        if prefers_china_mirrors(locale):
+            return (*self.mirrors, self.url)
+        return (self.url, *self.mirrors)
+
+
+_UNIDIC_LITE_PATH = (
+    "packages/55/2b/8cf7514cb57d028abcef625afa847d60ff1ffbf0049c36b78faa7c35046f/"
+    "unidic-lite-1.0.8.tar.gz"
+)
 
 UNIDIC_LITE = DictionaryArchive(
-    url=(
-        "https://files.pythonhosted.org/packages/55/2b/"
-        "8cf7514cb57d028abcef625afa847d60ff1ffbf0049c36b78faa7c35046f/unidic-lite-1.0.8.tar.gz"
-    ),
+    url=f"https://files.pythonhosted.org/{_UNIDIC_LITE_PATH}",
     size=47356746,
     sha256="db9d4572d9fdd4d00a97949d4b0741ec480ee05a7e7e2e32f547500dae27b245",
     prefix="unidic-lite-1.0.8/unidic_lite/dicdir/",
@@ -43,6 +52,10 @@ UNIDIC_LITE = DictionaryArchive(
         ("sys.dic", 187680870, "122c4c91f026bf4b65bbe2dfd8b9f8eeb6ab56d8eb2a7287a68bca75708ba513"),
         ("unk.dic", 5475, "e3b92803feeb6c2712c796b905317ec192a59729d2c1e92b2728d454169541c4"),
         ("version", 6, "9f6271951edca02e0c8a669a79930626717b77f0443ad8a327b93a52e4194829"),
+    ),
+    mirrors=(
+        f"https://pypi.tuna.tsinghua.edu.cn/{_UNIDIC_LITE_PATH}",
+        f"https://mirrors.aliyun.com/pypi/{_UNIDIC_LITE_PATH}",
     ),
 )
 

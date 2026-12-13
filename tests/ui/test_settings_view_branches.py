@@ -4378,12 +4378,12 @@ def test_overlay_text_scale_modal_selection_updates_settings_immediately(
     view._on_overlay_text_scale_selected("large")
 
     assert settings.intent.overlay.calibration.text_scale == 1.0
-    assert settings_events.settings.intent.overlay.calibration.text_scale == 1.2
+    assert settings_events.settings.intent.overlay.calibration.text_scale == 1.05
     assert view._overlay_text_scale_text.content.value == t(
         "settings.overlay.calibration.text_scale.large"
     )
     assert len(changed) == 1
-    assert changed[0].intent.overlay.calibration.text_scale == 1.2
+    assert changed[0].intent.overlay.calibration.text_scale == 1.05
 
 
 def test_desktop_gui_caption_location_selector_updates_settings_with_localized_choices(

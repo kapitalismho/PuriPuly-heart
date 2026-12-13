@@ -285,9 +285,9 @@ _DESKTOP_OVERLAY_BACKGROUND_ALPHA_STEP = 0.1
 _OVERLAY_RESET_STAGGER_S = 0.067
 _OVERLAY_RESET_CASCADE = "overlay_reset"
 _OVERLAY_TEXT_SCALE_PRESETS = (
-    ("large", 1.2),
+    ("large", 1.05),
     ("normal", 1.0),
-    ("small", 0.8),
+    ("small", 0.95),
 )
 _DESKTOP_OVERLAY_REOPEN_FAILURE_REASONS = frozenset(
     {

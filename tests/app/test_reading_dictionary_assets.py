@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import io
 import tarfile
@@ -141,6 +142,74 @@ async def test_dictionary_interruption_retry_integrity_and_installed_reuse(tmp_p
     unrelated.unlink()
     assert (await app.delete(READING_DICTIONARY_ID)).status == "missing"
     assert not directory.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("locale", "expected"),
+    [
+        ("en", ["primary", "mirror-a", "mirror-b"]),
+        ("zh-CN", ["mirror-a", "mirror-b"]),
+    ],
+)
+async def test_dictionary_download_falls_back_across_sources_in_locale_order(
+    tmp_path, monkeypatch, locale, expected
+):
+    body, spec = _archive()
+    spec = dataclasses.replace(
+        spec,
+        url="https://primary.invalid/data.tar.gz",
+        mirrors=("https://mirror-a.invalid/data.tar.gz", "https://mirror-b.invalid/data.tar.gz"),
+    )
+    hosts = []
+
+    def send(request):
+        host = request.url.host.removesuffix(".invalid")
+        hosts.append(host)
+        if host == "primary":
+            return httpx.Response(503)
+        if host == "mirror-a":
+            return httpx.Response(200, content=b"x" + body[1:])
+        return httpx.Response(200, content=body)
+
+    monkeypatch.setattr(model_assets, "UNIDIC_LITE", spec)
+    monkeypatch.setattr(
+        network_clients,
+        "external_client",
+        lambda **kw: httpx.Client(transport=httpx.MockTransport(send), **kw),
+    )
+    app = ModelAssetsApplication(lambda: None, lambda: None, lambda: locale, model_root=tmp_path)
+
+    assert (await app.download(READING_DICTIONARY_ID)).status == "installed"
+    assert hosts == expected
+    directory = japanese_dictionary_dir(tmp_path)
+    assert (directory / "sys.dic").read_bytes() == b"synthetic dictionary"
+
+
+@pytest.mark.asyncio
+async def test_dictionary_download_reports_last_source_failure(tmp_path, monkeypatch):
+    body, spec = _archive()
+    spec = dataclasses.replace(spec, mirrors=("https://mirror.invalid/data.tar.gz",))
+    monkeypatch.setattr(model_assets, "UNIDIC_LITE", spec)
+    monkeypatch.setattr(
+        network_clients,
+        "external_client",
+        lambda **kw: httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    503 if request.url.host == "dictionary.invalid" else 200,
+                    content=b"x" + body[1:],
+                )
+            ),
+            **kw,
+        ),
+    )
+    app = ModelAssetsApplication(lambda: None, lambda: None, lambda: "en", model_root=tmp_path)
+
+    with pytest.raises(ModelAssetsError) as failure:
+        await app.download(READING_DICTIONARY_ID)
+    assert failure.value.failure_code == "checksum_failed"
+    assert not japanese_dictionary_dir(tmp_path).exists()
 
 
 @pytest.mark.asyncio
