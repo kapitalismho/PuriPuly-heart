@@ -227,7 +227,7 @@ _ENUM_FIELDS = {
         }
     ),
     "source_kind": frozenset({"huggingface", "huggingface_mirror", "modelscope", "local"}),
-    "backend": frozenset({"cpu", "gpu"}),
+    "backend": frozenset({"cpu", "gpu", "vulkan", "cuda", "hip"}),
     "channel": frozenset({"self", "peer"}),
     "channel_availability": frozenset({"continue", "recovering", "unavailable"}),
     "audio_failure_code": AUDIO_DIAGNOSE_FAILURE_CODES | {"none"},

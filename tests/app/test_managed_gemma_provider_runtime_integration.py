@@ -542,7 +542,7 @@ async def _composed_signature_application(
     )
     from puripuly_heart.config.settings_vnext.schema import SecretsIntent
     from puripuly_heart.config.settings_vnext.serialization import to_dict
-    from puripuly_heart.core.local_translation import runtime_profile
+    from puripuly_heart.core.local_translation import devices, runtime_profile
     from puripuly_heart.core.runtime_logging import RuntimeLoggingSinks
     from tests.app.test_stt_provider_apply_vertical import _TransportBackend
     from tests.core.local_translation.test_gemma_runtime import _runtime
@@ -611,6 +611,9 @@ async def _composed_signature_application(
     def reject_process(*_args, **_kwargs):
         raise AssertionError("controlled composition must not launch external processes")
 
+    monkeypatch.setattr(
+        devices, "list_llama_devices", lambda _: (devices.LlamaDevice("Vulkan0", "Test GPU"),)
+    )
     monkeypatch.setattr(subprocess, "Popen", reject_process)
     connect = socket.socket.connect
 
@@ -973,7 +976,7 @@ async def test_managed_gemma_preset_remains_converged_after_another_language_pre
             target_language="ja",
             system_prompt="synthetic secondary language prefix",
             user_message="synthetic input for the secondary target",
-            vulkan_device=selected.vulkan_device,
+            gpu_device=selected.gpu_device,
         )
         assert translated.text == "translated"
         assert fixture.native.readiness.target_language == "ja"

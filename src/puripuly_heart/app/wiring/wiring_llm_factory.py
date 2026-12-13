@@ -70,7 +70,6 @@ from puripuly_heart.core.local_translation.assets import (
     GEMMA_MODEL_ID,
     resolve_gemma_spec,
 )
-from puripuly_heart.core.local_translation.devices import resolve_llama_vulkan_device
 from puripuly_heart.core.local_translation.runtime import ManagedGemmaRuntimeOwner
 from puripuly_heart.core.observability import ProviderObservationPort
 from puripuly_heart.core.openrouter.managed_openrouter_release import OpenRouterReleaseRuntimeConfig
@@ -789,9 +788,6 @@ def _provider_from_resolved_target(
         backend = target.provider_options.get("backend")
         if backend not in {"cpu", "gpu"}:
             raise ValueError("managed Gemma backend must be cpu or gpu")
-        vulkan_device = "Vulkan0"
-        if extras is not None:
-            vulkan_device = resolve_llama_vulkan_device(extras.gpu_device_id)
         return ManagedGemmaLLMProvider(
             runtime=managed_gemma_runtime,
             backend=backend,
@@ -801,7 +797,7 @@ def _provider_from_resolved_target(
                     MANAGED_GEMMA_26B_MODEL: GEMMA_26B_MODEL_ID,
                 }[target.model]
             ),
-            vulkan_device=vulkan_device,
+            gpu_device=extras.gpu_device_id if extras else "auto",
             release_runtime=managed_gemma_release,
             runtime_logging=runtime_logging,
         )

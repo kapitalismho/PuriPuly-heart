@@ -59,6 +59,11 @@ class ManagedGemmaTranslationSnapshot:
     recovery_diagnostics_truncated: bool = False
     secondary_diagnostics_truncated: bool = False
     model_id: str | None = None
+    effective_backend: str | None = None
+    device_id: str | None = None
+    device_name: str | None = None
+    backend_reason: str | None = None
+    runtime_download: str | None = None
 
 
 ManagedGemmaTranslationStatusSink = Callable[[ManagedGemmaTranslationSnapshot], None]
@@ -268,6 +273,9 @@ class ManagedGemmaTranslationOwner:
                     state,
                     backend=backend,
                     progress_percent=update.percent,
+                    runtime_download=(
+                        update.filename if update.filename in {"cuda", "hip"} else None
+                    ),
                 )
 
             spec = resolve_gemma_spec(selection.model_id)
@@ -279,7 +287,7 @@ class ManagedGemmaTranslationOwner:
                     source_language=selection.source_language,
                     target_language=selection.target_language,
                     system_prompt=selection.system_prompt,
-                    vulkan_device=selection.vulkan_device,
+                    gpu_device=selection.gpu_device,
                     spec=spec,
                     provision_kwargs={
                         "downloader": self._downloader,
@@ -342,6 +350,7 @@ class ManagedGemmaTranslationOwner:
                 "ready",
                 backend=backend,
                 progress_percent=100,
+                readiness=readiness,
                 recovery_diagnostics=readiness.recovery_diagnostics,
                 secondary_diagnostics=readiness.secondary_diagnostics,
                 recovery_diagnostics_truncated=readiness.recovery_diagnostics_truncated,
@@ -631,8 +640,15 @@ class ManagedGemmaTranslationOwner:
         secondary_diagnostics: tuple[ErrorDiagnostics, ...] = (),
         recovery_diagnostics_truncated: bool = False,
         secondary_diagnostics_truncated: bool = False,
+        readiness: ManagedGemmaReadiness | None = None,
+        runtime_download: str | None = None,
     ) -> None:
         snapshot = ManagedGemmaTranslationSnapshot(
+            runtime_download=runtime_download,
+            effective_backend=readiness.effective_backend if readiness else None,
+            device_id=readiness.device_id if readiness else None,
+            device_name=readiness.device_name if readiness else None,
+            backend_reason=readiness.backend_reason if readiness else None,
             state=state,
             backend=backend,
             progress_percent=progress_percent,

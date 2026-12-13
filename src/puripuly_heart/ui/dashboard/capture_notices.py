@@ -143,6 +143,17 @@ def managed_gemma_capture_notice(
     if notice is None or notice.status not in MANAGED_GEMMA_NOTICE_KEYS:
         return None
     key = MANAGED_GEMMA_NOTICE_KEYS[notice.status]
+    if notice.status == "downloading" and notice.runtime_download:
+        key = "dashboard.managed_gemma_notice.runtime_download"
+        return CaptureNotice(
+            text=t(
+                key,
+                backend="ROCm" if notice.runtime_download == "hip" else "CUDA",
+                percent=notice.progress_percent or 0,
+            ),
+            tone="info",
+            identity=(key, notice.runtime_download),
+        )
     if notice.status == "failed" and notice.failure_phase == "runtime_files":
         key = "dashboard.managed_gemma_notice.runtime_files_failed"
     elif notice.status == "failed" and notice.gpu_only and notice.failure_phase == "runtime":

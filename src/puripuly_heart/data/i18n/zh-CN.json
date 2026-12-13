@@ -520,6 +520,8 @@
   "dashboard.gpu_notice.activation_failed": "未能启动语音识别！",
   "dashboard.managed_gemma_notice.checking": "正在检查本地翻译模型…",
   "dashboard.managed_gemma_notice.downloading": "正在下载本地翻译模型 {percent}%",
+  "dashboard.managed_gemma_notice.runtime_download": "正在下载 {backend} 翻译运行库 {percent}%",
+  "dashboard.managed_gemma_notice.fallback": "GPU 准备失败，已改用 {backend} 翻译。请重启应用以重试。",
   "dashboard.managed_gemma_notice.preparing": "正在加载翻译模型…",
   "dashboard.managed_gemma_notice.failed": "未能准备本地翻译模型。",
   "dashboard.managed_gemma_notice.gpu_only_failed": "无法加载模型。请释放更多内存。",

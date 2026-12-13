@@ -264,6 +264,7 @@ def _settings(backend: str) -> object:
                 canonical.intent.translation,
                 model="managed_gemma",
                 connection=backend,
+                gpu_device_id="Vulkan0",
             ),
             languages=replace(
                 canonical.intent.languages,

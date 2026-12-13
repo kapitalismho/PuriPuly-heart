@@ -520,6 +520,8 @@
   "dashboard.gpu_notice.activation_failed": "音声認識を開始できませんでした！",
   "dashboard.managed_gemma_notice.checking": "ローカル翻訳モデルを確認しています…",
   "dashboard.managed_gemma_notice.downloading": "ローカル翻訳モデルをダウンロードしています {percent}%",
+  "dashboard.managed_gemma_notice.runtime_download": "{backend} 翻訳ランタイムをダウンロードしています {percent}%",
+  "dashboard.managed_gemma_notice.fallback": "GPU の準備に失敗したため、{backend} で翻訳します。再試行するにはアプリを再起動してください。",
   "dashboard.managed_gemma_notice.preparing": "翻訳モデルを読み込んでいます…",
   "dashboard.managed_gemma_notice.failed": "ローカル翻訳モデルを準備できませんでした。",
   "dashboard.managed_gemma_notice.gpu_only_failed": "モデルを読み込めませんでした。空きメモリを増やしてください。",

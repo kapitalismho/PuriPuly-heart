@@ -51,15 +51,15 @@ def test_touch_promotes_existing_entry_ahead_of_eviction(tmp_path: Path) -> None
     assert cache.has(third, "cpu") is True
 
 
-def test_cpu_and_vulkan_entries_are_distinct(tmp_path: Path) -> None:
+def test_backend_entries_are_distinct(tmp_path: Path) -> None:
     cache = GemmaPrefixCache(tmp_path)
     identity = _identity(1)
-    for backend in ("cpu", "vulkan"):
+    backends = ("cpu", "vulkan", "cuda", "hip")
+    for backend in backends:
         path = cache.cache_dir / cache.filename_for(identity, backend)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"kv")
         cache.remember(identity, backend)
 
-    assert cache.has(identity, "cpu") is True
-    assert cache.has(identity, "vulkan") is True
-    assert cache.filename_for(identity, "cpu") != cache.filename_for(identity, "vulkan")
+    assert all(cache.has(identity, backend) for backend in backends)
+    assert len({cache.filename_for(identity, backend) for backend in backends}) == len(backends)

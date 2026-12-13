@@ -595,6 +595,7 @@ class SettingsView(ft.Column):
         self._overlay_peer_contract: OverlayPeerConsumerContract | None = None
         self._gpu_devices: tuple[GpuDeviceOption, ...] = ()
         self._llm_gpu_devices: tuple[GpuDeviceOption, ...] = ()
+        self._llm_gpu_modal: SettingsModal | None = None
 
         # Build UI components
         self._build_ui()
@@ -3001,6 +3002,12 @@ class SettingsView(ft.Column):
             self._gpu_devices = devices
         if llm_devices is not None:
             self._llm_gpu_devices = llm_devices
+            modal = self._llm_gpu_modal
+            self._llm_gpu_modal = None
+            if modal is not None:
+                settings = self._build_settings_with_provider_draft()
+                selected = settings.translation.gpu_device_id if settings else "auto"
+                modal.replace_options(self._gpu_column_options(selected, llm_devices))
         self._sync_gpu_device_card()
 
     @staticmethod
@@ -3045,16 +3052,18 @@ class SettingsView(ft.Column):
         selected: str,
         devices: tuple[GpuDeviceOption, ...],
         on_select,
-    ) -> None:
-        if self.on_gpu_discovery_requested is not None:
-            self.on_gpu_discovery_requested()
-        SettingsModal(
+    ) -> SettingsModal:
+        modal = SettingsModal(
             self.page,
             title,
             self._gpu_column_options(selected, devices),
             on_select,
             show_description=True,
-        ).open(selected)
+        )
+        modal.open(selected)
+        if self.on_gpu_discovery_requested is not None:
+            self.on_gpu_discovery_requested()
+        return modal
 
     def _on_gpu_device_click(self, _event) -> None:
         if not is_control_mounted(self):
@@ -3073,7 +3082,7 @@ class SettingsView(ft.Column):
             return
         settings = self._build_settings_with_provider_draft()
         selected = settings.translation.gpu_device_id if settings is not None else "auto"
-        self._open_gpu_column_modal(
+        self._llm_gpu_modal = self._open_gpu_column_modal(
             title=t("settings.gpu_device.llm"),
             selected=selected,
             devices=self._llm_gpu_devices,

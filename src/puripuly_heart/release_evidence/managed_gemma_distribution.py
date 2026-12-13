@@ -8,11 +8,15 @@ import os
 import re
 import shutil
 import tempfile
-import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Sequence
 
+from puripuly_heart.core.local_translation.gpu_package import (
+    COMMON_REQUIRED_FILES,
+    extract_llama,
+    runtime_member,
+)
 from puripuly_heart.core.local_translation.runtime_profile import (
     LLAMA_CPP_BUILD,
     LLAMA_CPP_COMMIT,
@@ -45,19 +49,12 @@ INSTALLER_FORBIDDEN_IDENTITIES = KNOWN_MODEL_FILENAMES | {
     "unsloth/gemma-4-26b-a4b-it-qat-gguf",
     "unsloth/gemma-4-12b-it-qat-gguf",
 }
-COMMON_REQUIRED_FILES = {
-    "ggml-base.dll",
-    "ggml-cpu-x64.dll",
-    "ggml.dll",
-    "libomp.dll",
-    "license-llvm-openmp",
-    "llama-common.dll",
-    "llama-server-impl.dll",
-    "llama-server.exe",
-    "llama.dll",
-    "mtmd.dll",
-}
-FIXED_RUNTIME_FILES = COMMON_REQUIRED_FILES - {"ggml-cpu-x64.dll"}
+_ON_DEMAND_PAYLOAD = re.compile(
+    r"^(?:ggml-(?:cuda|hip)|cudart64_.*|cublas(?:Lt)?64_.*|nvrtc.*|amdhip64.*|"
+    r"amd_comgr|rocm_kpack|(?:lib)?hipblas(?:lt)?|rocblas|rocsolver|origami)\.dll$"
+    r"|\.(?:kpack|hsaco)$|^(?:llama-.*-win-(?:cuda|rocm)|cudart-llama-|rocm_sdk_|nvidia_cuda_)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,52 +147,15 @@ def _is_forbidden_model_name(name: str) -> bool:
     return lowered.endswith(".gguf") or "mmproj" in lowered or lowered in KNOWN_MODEL_FILENAMES
 
 
-def _selected_runtime_name(name: str) -> bool:
-    lowered = name.casefold()
-    return (
-        lowered in FIXED_RUNTIME_FILES
-        or (lowered.startswith("ggml-cpu-") and lowered.endswith(".dll"))
-        or lowered == "ggml-vulkan.dll"
-    )
-
-
 def _extract_runtime_archive(
     archive_source: Path | BinaryIO,
     destination: Path,
     contract: ArchiveContract,
 ) -> list[dict[str, int | str]]:
     destination.mkdir(parents=True, exist_ok=False)
-    records: list[dict[str, int | str]] = []
-    selected_names: set[str] = set()
-    with zipfile.ZipFile(archive_source) as archive:
-        for entry in archive.infolist():
-            normalized = entry.filename.replace("\\", "/")
-            path = PurePosixPath(normalized)
-            if entry.is_dir():
-                continue
-            if path.is_absolute() or len(path.parts) != 1 or path.name in {"", ".", ".."}:
-                raise RuntimeError(f"unsafe llama.cpp archive member: {entry.filename}")
-            if _is_forbidden_model_name(path.name):
-                raise RuntimeError(
-                    f"llama.cpp runtime archive contains model artifact: {path.name}"
-                )
-            if not _selected_runtime_name(path.name):
-                continue
-            lowered = path.name.casefold()
-            if lowered in selected_names:
-                raise RuntimeError(f"duplicate llama.cpp runtime member: {path.name}")
-            selected_names.add(lowered)
-            target = destination / path.name
-            with archive.open(entry) as source, target.open("xb") as output:
-                shutil.copyfileobj(source, output, length=1024 * 1024)
-            records.append({"path": path.name})
-    missing = contract.required_files - selected_names
-    if missing:
-        raise RuntimeError(
-            f"{contract.backend} llama.cpp runtime archive is missing required files: "
-            f"{sorted(missing)}"
-        )
-    return sorted(records, key=lambda item: str(item["path"]).casefold())
+    return extract_llama(
+        archive_source, destination, "ggml-vulkan.dll" if contract.backend == "vulkan" else None
+    )
 
 
 def _read_manifest(path: Path) -> dict[str, object]:
@@ -271,7 +231,9 @@ def _validate_runtime_tree(manifest_path: Path, runtime_root: Path) -> dict[str,
             ):
                 raise RuntimeError(f"invalid {backend} llama.cpp runtime path: {name}")
             lowered = name.casefold()
-            if lowered in record_names or not _selected_runtime_name(name):
+            if lowered in record_names or not runtime_member(
+                name, "ggml-vulkan.dll" if backend == "vulkan" else None
+            ):
                 raise RuntimeError(f"invalid {backend} llama.cpp runtime inventory member: {name}")
             if _is_forbidden_model_name(name):
                 raise RuntimeError(f"model artifact found in llama.cpp runtime inventory: {name}")
@@ -412,10 +374,13 @@ def verify_package(package_root: Path, *, launch: bool = False) -> dict[str, obj
     forbidden = [
         path.relative_to(package_root).as_posix()
         for path in package_root.rglob("*")
-        if path.is_file() and _is_forbidden_model_name(path.name)
+        if path.is_file()
+        and (_is_forbidden_model_name(path.name) or _ON_DEMAND_PAYLOAD.search(path.name))
     ]
     if forbidden:
-        raise RuntimeError(f"managed Gemma model artifacts found in package: {sorted(forbidden)}")
+        raise RuntimeError(
+            f"managed Gemma model artifacts or GPU payloads found in package: {sorted(forbidden)}"
+        )
     backends = sorted(manifest["archives"])
     if launch:
         asyncio.run(_verify_packaged_runtime_versions(runtime_root, backends))
@@ -443,6 +408,11 @@ def verify_installer(installer_path: Path) -> dict[str, object]:
         raise RuntimeError(
             f"installer source contains managed Gemma download identities: {present}"
         )
+    if any(
+        marker in installer
+        for marker in ("-win-cuda-", "-win-rocm-", "rocm_sdk_", "nvidia_cuda_", "cudart-llama-")
+    ):
+        raise RuntimeError("installer source contains on-demand GPU runtime downloads")
     if ".gguf" in installer or "mmproj" in installer:
         raise RuntimeError("installer source contains model artifact identities")
     run_section = re.search(r"(?ms)^\[run\]\s*(.*?)(?=^\[|\Z)", installer)

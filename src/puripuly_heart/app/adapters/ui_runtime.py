@@ -89,7 +89,7 @@ from puripuly_heart.core.http_extensions import (
     LoadedHttpExtension,
     http_extension_secret_key_prefix,
 )
-from puripuly_heart.core.local_translation.devices import list_llama_vulkan_devices
+from puripuly_heart.core.local_translation.devices import gemma_device_choices
 from puripuly_heart.core.messages import TransactionResult
 from puripuly_heart.core.openrouter.openrouter_handoff import is_effectively_exhausted
 from puripuly_heart.core.orchestrator.self_translation_channel import TextSubmissionAdmission
@@ -106,9 +106,9 @@ def _llama_gpu_device_options() -> tuple[GpuDeviceOption, ...]:
         GpuDeviceOption(
             device_id=device.device_id,
             display_name=device.display_name,
-            backend_name=device.device_id,
+            backend_name="" if ":" in device.device_id else device.device_id,
         )
-        for device in list_llama_vulkan_devices()
+        for device in gemma_device_choices()
     )
 
 

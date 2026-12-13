@@ -135,6 +135,7 @@ from puripuly_heart.core.diagnostics import (
 from puripuly_heart.core.http_extensions import HttpExtensionRegistrySnapshot, LoadedHttpExtension
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
 from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
+from puripuly_heart.core.local_translation.devices import gemma_device_choices
 from puripuly_heart.core.local_translation.provisioning import (
     GemmaProvisioningCancelled,
     GemmaProvisioningError,
@@ -1292,14 +1293,18 @@ class ApplicationControlOwner:
             }
             for device in getattr(gpu_snapshot, "devices", ())
         ]
-        gpu_device_ids = {item["value"] for item in gpu_devices}
-        selected_gpu_ids = {
-            getattr(getattr(settings, "stt", None), "gpu_device_id", "auto"),
-            getattr(getattr(settings, "translation", None), "gpu_device_id", "auto"),
-        }
-        gpu_choices = [{"value": "auto", "available": True}, *gpu_devices]
-        for selected in sorted(selected_gpu_ids - {"auto"} - gpu_device_ids):
-            gpu_choices.append({"value": selected, "available": False})
+
+        def device_choices(section, devices):
+            choices = [{"value": "auto", "available": True}, *devices]
+            selected = getattr(section, "gpu_device_id", "auto")
+            if not any(item["value"] == selected for item in choices):
+                choices.append({"value": selected, "available": False})
+            return choices
+
+        translation_devices = [
+            {"value": device.device_id, "display_name": device.display_name, "available": True}
+            for device in await asyncio.to_thread(gemma_device_choices)
+        ]
         provisioning_owner = self.provisioning()
         model_snapshot = getattr(provisioning_owner, "snapshot", None)
         local_models = [
@@ -1348,8 +1353,10 @@ class ApplicationControlOwner:
             },
             "translation.qwen.region": [item.value for item in QwenRegion],
             "translation.http_extension_id": ["", *extension_ids],
-            "stt.gpu_device_id": gpu_choices,
-            "translation.gpu_device_id": gpu_choices,
+            "stt.gpu_device_id": device_choices(getattr(settings, "stt", None), gpu_devices),
+            "translation.gpu_device_id": device_choices(
+                getattr(settings, "translation", None), translation_devices
+            ),
             "audio.input_host_api": input_hosts,
             "audio.input_device": input_devices,
             "audio.output_device": output_devices,
@@ -1570,7 +1577,7 @@ class ApplicationControlOwner:
             },
             "gpu": {
                 "backends": list(MODEL_BACKENDS),
-                "devices": gpu_choices,
+                "devices": finite_choices["stt.gpu_device_id"],
                 "discovery": {
                     "attempted": getattr(gpu_snapshot, "discovery_attempted", False),
                     "failed": getattr(gpu_snapshot, "discovery_failed", False),
@@ -3786,14 +3793,15 @@ class ApplicationControlOwner:
                 if not actual_host_api or item["host_api"] == actual_host_api
             }
             dynamic_choices["audio.output_device"] = {""} | set(devices["loopback_outputs"])
-        if changes.keys() & {"stt.gpu_device_id", "translation.gpu_device_id"}:
-            owner = self.gpu()
-            snapshot = getattr(owner, "snapshot", None)
-            available_gpu_ids = {
+        if "stt.gpu_device_id" in changes:
+            snapshot = getattr(self.gpu(), "snapshot", None)
+            dynamic_choices["stt.gpu_device_id"] = {
                 str(device.device_id) for device in getattr(snapshot, "devices", ())
             }
-            for field in ("stt.gpu_device_id", "translation.gpu_device_id"):
-                dynamic_choices[field] = available_gpu_ids
+        if changes.get("translation.gpu_device_id", "auto") != "auto":
+            dynamic_choices["translation.gpu_device_id"] = {
+                device.device_id for device in await asyncio.to_thread(gemma_device_choices)
+            }
         if "translation.http_extension_id" in changes:
             dynamic_choices["translation.http_extension_id"] = set(_extension_ids(self.application))
 

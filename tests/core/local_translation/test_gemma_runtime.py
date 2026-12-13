@@ -403,14 +403,14 @@ async def test_gpu_start_failure_falls_back_internally_to_cpu(tmp_path: Path) ->
         source_language="ko",
         target_language="en",
         system_prompt="translate",
-        vulkan_device="Vulkan1",
+        gpu_device="Vulkan1",
     )
     repeated = await owner.prepare(
         backend="gpu",
         source_language="ko",
         target_language="en",
         system_prompt="translate",
-        vulkan_device="Vulkan1",
+        gpu_device="Vulkan1",
     )
 
     assert repeated == readiness
@@ -699,8 +699,8 @@ async def test_gpu_device_change_restarts_runtime_with_new_device(tmp_path: Path
         "system_prompt": "translate",
     }
 
-    await owner.prepare(**arguments, vulkan_device="Vulkan0")
-    await owner.prepare(**arguments, vulkan_device="Vulkan1")
+    await owner.prepare(**arguments, gpu_device="Vulkan0")
+    await owner.prepare(**arguments, gpu_device="Vulkan1")
 
     assert len(commands) == 2
     assert len(provision_calls) == 2
@@ -1161,10 +1161,62 @@ async def _started(transport: ControlledTransport) -> tuple[str, int]:
     return await asyncio.wait_for(transport.started.get(), timeout=1.0)
 
 
+def _accelerator(tmp_path, monkeypatch, backend):
+    from puripuly_heart.core.local_translation import cuda_package, rocm_package
+    from puripuly_heart.core.local_translation.devices import GpuSelection, LlamaDevice
+
+    server = tmp_path / "accelerator.exe"
+    server.write_bytes(b"accelerator")
+    package = cuda_package.PACKAGE if backend == "cuda" else rocm_package.PACKAGE
+    selection = GpuSelection(LlamaDevice("Vulkan1", "GPU"), package)
+    monkeypatch.setattr(runtime_module, "select_gpu", lambda *_: selection)
+    native = LlamaDevice("CUDA3" if backend == "cuda" else "ROCm2", "GPU")
+    monkeypatch.setattr(runtime_module, "match_gpu", lambda *_: native)
+
+    async def ensure(*args, **kwargs):
+        return server
+
+    monkeypatch.setattr(runtime_module, "ensure_gpu_package", ensure)
+    return native.device_id
+
+
+@pytest.mark.parametrize("backend", ["cuda", "hip"])
+@pytest.mark.parametrize("spec", [e4b_gemma_spec(), gemma_26b_spec()])
+async def test_accelerator_prefill_retires_child_and_stays_on_vulkan(
+    tmp_path, monkeypatch, backend, spec
+):
+    device_id = _accelerator(tmp_path, monkeypatch, backend)
+    owner, commands, processes, transports, _, _ = _runtime(
+        tmp_path, transport_failures=(RuntimeError("prefill failed"), None)
+    )
+    arguments = dict(
+        backend="gpu",
+        spec=spec,
+        source_language="en",
+        target_language="ko",
+        system_prompt="translate",
+    )
+    try:
+        ready = await owner.prepare(**arguments)
+        assert ready.effective_backend == "vulkan"
+        assert ready.backend_reason == f"{backend}_prefill_failed"
+        assert processes[0].terminated and transports[0].closed
+        assert ready.device_id == "Vulkan1"
+        assert (await owner.translate(**arguments, user_message="hello")).text == "translated"
+        assert [cmd[cmd.index("--device") + 1] for cmd in commands] == [device_id, "Vulkan1"]
+    finally:
+        await owner.close()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("spec", [e4b_gemma_spec(), gemma_26b_spec()], ids=["e4b", "26b"])
 @pytest.mark.parametrize("reverse", [False, True], ids=["same-pair", "opposite-pair"])
-async def test_gpu_overlaps_two_requests_and_reuses_only_idle_slots(tmp_path, spec, reverse):
+@pytest.mark.parametrize("engine", ["vulkan", "cuda", "hip"])
+async def test_gpu_overlaps_two_requests_and_reuses_only_idle_slots(
+    tmp_path, spec, reverse, engine, monkeypatch
+):
+    if engine != "vulkan":
+        _accelerator(tmp_path, monkeypatch, engine)
     owner, commands, processes, transports, _calls, _logs = _runtime(
         tmp_path, transport_builder=ControlledTransport
     )
@@ -1175,6 +1227,7 @@ async def test_gpu_overlaps_two_requests_and_reuses_only_idle_slots(tmp_path, sp
         target_language="en",
         system_prompt="Translate {source_language} to {target_language}",
     )
+    assert owner.readiness.effective_backend == engine
     transport = transports[0]
     first = _request(owner, "self", spec=spec)
     _, first_slot = await _started(transport)
@@ -1375,7 +1428,7 @@ async def test_26b_rejects_cpu_before_assets_and_never_falls_back_on_gpu_failure
     arguments = dict(
         spec=gemma_26b_spec(), source_language="ko", target_language="en", system_prompt="translate"
     )
-    with pytest.raises(ManagedGemmaRuntimeError, match="requires a working Vulkan GPU"):
+    with pytest.raises(ManagedGemmaRuntimeError, match="requires a working GPU"):
         await owner.prepare(backend="cpu", **arguments)
     assert calls == commands == []
     with pytest.raises(ManagedGemmaRuntimeError, match="startup failed"):

@@ -262,6 +262,10 @@ The complete upstream LICENSE-LLVM-OpenMP, including its additional legacy notic
 
 Windows releases contain the pinned llama.cpp server runtime required for managed local translation. The application installer does not contain Gemma model weights. The complete llama.cpp license is installed at third_party/llama.cpp/LICENSE.
 
+Optional Windows x64 translation runtimes are downloaded separately from the same llama.cpp release and the following publishers. The installer contains neither accelerator package.
+- NVIDIA CUDA 13.5.0: CUDA Runtime and NVRTC 13.5.37, cuBLAS and cuBLASLt 13.10.0.20. NVIDIA CUDA Toolkit EULA: https://docs.nvidia.com/cuda/eula/ (also LICENSE-NVIDIA-CUDA in the CUDA runtime directory). NVRTC source package: https://pypi.org/project/nvidia-cuda-nvrtc/13.5.37/
+- AMD ROCm 10.0.0: HIP, COMGR, ROCm kpack, hipBLAS, rocBLAS, hipBLASLt, rocSOLVER, Origami and gfx1100 kernel resources. Library and device wheels: https://stable.repo.amd.com/rocm/core/whl-next/ . Component licenses: https://rocm.docs.amd.com/en/docs-10.0.0/about/license.html
+
 ----
 
 transcribe.cpp CPU and Vulkan ASR runtime

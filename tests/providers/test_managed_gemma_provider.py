@@ -55,7 +55,7 @@ class SpyRuntimeLogging:
 @pytest.mark.asyncio
 async def test_provider_keeps_llama_details_behind_llm_boundary() -> None:
     runtime = FakeRuntime()
-    provider = ManagedGemmaLLMProvider(runtime=runtime, backend="gpu", vulkan_device="Vulkan3")
+    provider = ManagedGemmaLLMProvider(runtime=runtime, backend="gpu", gpu_device="Vulkan3")
     utterance_id = uuid4()
 
     result = await provider.translate(
@@ -76,7 +76,7 @@ async def test_provider_keeps_llama_details_behind_llm_boundary() -> None:
             "target_language": "en",
             "system_prompt": "translate",
             "user_message": "<context>\nprior\n</context>\n\n<input>\n안녕\n</input>",
-            "vulkan_device": "Vulkan3",
+            "gpu_device": "Vulkan3",
         }
     ]
     await provider.close()

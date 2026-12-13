@@ -11,7 +11,7 @@ PREFIX_CACHE_DIRNAME = "gemma-prefix-cache"
 PREFIX_CACHE_INDEX_FILENAME = "index.json"
 PREFIX_CACHE_MAX_ENTRIES = 4
 _IDENTITY_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-_BACKENDS = frozenset({"cpu", "vulkan"})
+_BACKENDS = frozenset({"cpu", "vulkan", "cuda", "hip"})
 
 
 def default_gemma_prefix_cache_dir() -> Path:
@@ -40,7 +40,7 @@ class GemmaPrefixCache:
         if _IDENTITY_PATTERN.fullmatch(identity) is None:
             raise ValueError("prefix cache identity must be a sha256 hex digest")
         if backend not in _BACKENDS:
-            raise ValueError("prefix cache backend must be cpu or vulkan")
+            raise ValueError("unsupported prefix cache backend")
         return f"{identity}.{backend}.bin"
 
     def has(self, identity: str, backend: str) -> bool:

@@ -152,13 +152,18 @@ def test_runtime_manifest_rejects_wrong_archive_digest(tmp_path: Path) -> None:
         distribution.validate_runtime_root(runtime_root)
 
 
-def test_package_verifier_rejects_model_anywhere_in_installed_tree(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "name", ["unexpected.gguf", "ggml-hip.dll", "cublasLt64_13.dll", "blas_lib_gfx1100.kpack"]
+)
+def test_package_verifier_rejects_downloads_anywhere_in_installed_tree(
+    tmp_path: Path, name: str
+) -> None:
     _write_package(tmp_path)
-    model = tmp_path / "puripuly_heart" / "data" / "models" / "unexpected.gguf"
-    model.parent.mkdir(parents=True)
-    model.write_bytes(b"model")
+    payload = tmp_path / "puripuly_heart" / "data" / "models" / name
+    payload.parent.mkdir(parents=True)
+    payload.write_bytes(b"download")
 
-    with pytest.raises(RuntimeError, match="model artifacts found in package"):
+    with pytest.raises(RuntimeError, match="found in package"):
         distribution.verify_package(tmp_path)
 
 

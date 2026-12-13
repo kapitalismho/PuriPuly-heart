@@ -2436,6 +2436,9 @@ def test_gpu_card_click_opens_column_modal_and_refresh_requests_discovery(
         def open(self, current: str) -> None:
             opened.append(current)
 
+        def replace_options(self, options):
+            opened.append([option.value for option in options])
+
     monkeypatch.setattr(settings_view, "SettingsModal", CapturingModal)
     view.on_open_model_assets = lambda _model_id: requests.append("model_assets")
     view._on_gpu_device_click(None)
@@ -2448,6 +2451,10 @@ def test_gpu_card_click_opens_column_modal_and_refresh_requests_discovery(
     assert opened[1] == "auto"
     assert opened[2][0] == t("settings.gpu_device.llm")
     assert opened[3] == "auto"
+    view.set_gpu_devices(
+        llm_devices=(GpuDeviceOption("hip:Vulkan0", "ROCm · AMD Radeon RX 7900 XTX", ""),)
+    )
+    assert opened[-1] == ["auto", "hip:Vulkan0"]
 
 
 def test_selecting_gemma_gpu_requests_discovery_and_shows_card(
