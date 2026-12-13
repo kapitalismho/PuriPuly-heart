@@ -475,7 +475,7 @@ async def test_phase_failure_retires_authority_not_ordinary_capture(tmp_path, mo
         monkeypatch.setattr(
             runtime_wiring,
             "_recognition_watchdogs",
-            lambda _: STTRecognitionWatchdogs(
+            lambda _config, **_options: STTRecognitionWatchdogs(
                 readiness_timeout_s=short,
                 write_timeout_s=short,
                 final_timeout_s=short,

@@ -315,7 +315,7 @@ def _assert_native_closed(provider, client, audio_paths, factory):
     )
     assert not client.temporary_directory_path.exists()
     assert not client._pending
-    assert not client._native_requests
+    assert not client._transcriptions
     assert client._scope.active_task_names == ()
     assert not provider.is_loaded
     assert provider.worker_pid is None
