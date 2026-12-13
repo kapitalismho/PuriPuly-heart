@@ -1569,12 +1569,13 @@ async def test_overlay_bridge_real_socket_stopped_reader_stops_bounded_and_truth
 
 
 class _DeferredWriterFactory:
-    def __init__(self) -> None:
+    def __init__(self, held_task: str = "writer") -> None:
+        self.held_task = held_task
         self.release = asyncio.Event()
         self.writer_started = asyncio.Event()
 
     def __call__(self, coroutine: Any, *, task_name: str) -> asyncio.Task[Any]:
-        if task_name != "writer":
+        if task_name != self.held_task:
             return asyncio.create_task(coroutine, name=f"OverlayBridge:{task_name}")
 
         async def deferred_writer() -> None:
@@ -1582,7 +1583,7 @@ class _DeferredWriterFactory:
             await self.release.wait()
             await coroutine
 
-        return asyncio.create_task(deferred_writer(), name="OverlayBridge:writer")
+        return asyncio.create_task(deferred_writer(), name=f"OverlayBridge:{task_name}")
 
 
 async def _wait_for_pending_control(bridge: OverlayBridge, key: str) -> None:
@@ -1641,6 +1642,98 @@ async def test_overlay_bridge_real_socket_initial_snapshot_precedes_pending_cont
     ]
     assert received[0]["payload"]["revision"] == published_revision
     assert [block["id"] for block in received[0]["payload"]["blocks"]] == [f"self:{turn_id}"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held_task, initial_seed", [("writer", False), ("send", True)])
+async def test_overlay_bridge_prunes_retired_direct_caption_at_dispatch(
+    held_task: str, initial_seed: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer_factory = _DeferredWriterFactory(held_task)
+    if held_task == "send":
+
+        def create_transport_task(self, coroutine, task_name):
+            return writer_factory(coroutine, task_name=task_name)
+
+        monkeypatch.setattr(OverlayBridge, "_create_transport_task", create_transport_task)
+    presenter = OverlayPresenter(calibration=OverlayCalibration(), translation_enabled=False)
+    adapter = OverlayEventAdapter()
+    self_id, retired_id, fresh_id = uuid4(), uuid4(), uuid4()
+    route_current = True
+
+    def is_current() -> bool:
+        return route_current
+
+    async def publish_peer(turn_id, text, is_current):
+        return await presenter.emit(
+            replace(
+                adapter.translation_stream_update(
+                    utterance_id=turn_id,
+                    channel="peer",
+                    text=text,
+                    source_language="en",
+                    target_language="ja",
+                    applied_context_mode=None,
+                    peer_caption_revision=1,
+                ),
+                direct_voice_is_current=is_current,
+            )
+        )
+
+    async def publish_initial():
+        await presenter.emit(
+            adapter.self_active_update(
+                text="unrelated self", utterance_id=self_id, occupant_key=f"self:{self_id}"
+            )
+        )
+        receipt = await publish_peer(retired_id, "retired peer", is_current)
+        assert receipt.outcome == "applied"
+
+    if initial_seed:
+        await publish_initial()
+    bridge = OverlayBridge(
+        session_token="expected-token",
+        initial_snapshot=presenter.snapshot(),
+        overlay_instance_id="overlay-test",
+        task_factory=writer_factory,
+        desktop_runtime_controls_enabled=initial_seed,
+    )
+    presenter.attach_bridge(bridge)
+
+    async def read_snapshot(ws):
+        async with asyncio.timeout(1.0):
+            while True:
+                message = json.loads(await ws.recv())
+                if message["type"] == "snapshot":
+                    return {
+                        block["id"]: block["primary_text"] for block in message["payload"]["blocks"]
+                    }
+
+    try:
+        if not initial_seed:
+            await publish_initial()
+        await bridge.start()
+        async with connect(bridge.url, ping_interval=None, compression=None) as ws:
+            await ws.send(_native_auth())
+            await asyncio.wait_for(writer_factory.writer_started.wait(), timeout=0.5)
+            route_current = False
+            writer_factory.release.set()
+            assert await read_snapshot(ws) == {f"self:{self_id}": "unrelated self"}
+
+        await _wait_until(lambda: not bridge._authenticated_connections)
+        async with connect(bridge.url, ping_interval=None, compression=None) as ws:
+            await ws.send(_native_auth())
+            assert await read_snapshot(ws) == {f"self:{self_id}": "unrelated self"}
+
+            await publish_peer(fresh_id, "fresh peer", lambda: True)
+            assert await read_snapshot(ws) == {
+                f"self:{self_id}": "unrelated self",
+                f"peer:{fresh_id}": "fresh peer",
+            }
+    finally:
+        writer_factory.release.set()
+        await presenter.close()
+        await bridge.stop()
 
 
 @pytest.mark.asyncio

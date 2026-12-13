@@ -155,6 +155,10 @@ class ApplicationRuntimeShutdownAdapter:
 
     def freeze_application_ingress(self) -> None:
         self.ingress.freeze()
+        voice = self.pipeline.direct_voice
+        if voice is not None:
+            voice.retire("self")
+            voice.retire("peer")
         self_capture = self.pipeline.self_capture
         if self_capture is not None:
             self_capture.invalidate_intent()

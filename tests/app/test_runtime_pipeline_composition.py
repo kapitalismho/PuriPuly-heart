@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,10 +10,14 @@ from uuid import uuid4
 
 import pytest
 
+from puripuly_heart.app.wiring import wiring_direct_voice as direct_voice_module
 from puripuly_heart.app.wiring import wiring_runtime_pipeline as runtime_pipeline_module
 from puripuly_heart.app.wiring.wiring_local_asr_provider_runtime import (
     LocalASRProviderRuntimeFactory,
     SharedSTTProviderFactory,
+)
+from puripuly_heart.app.wiring.wiring_provider_runtime import (
+    project_translation_runtime_settings_from_vnext,
 )
 from puripuly_heart.app.wiring.wiring_runtime_pipeline import (
     RuntimePipelineLauncher,
@@ -20,7 +25,19 @@ from puripuly_heart.app.wiring.wiring_runtime_pipeline import (
     compose_runtime_pipeline,
     runtime_pipeline_inputs_from_vnext,
 )
+from puripuly_heart.app.wiring.wiring_stt_factory import (
+    build_peer_capture_session_config_from_vnext,
+    build_self_capture_session_config_from_vnext,
+)
+from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
+    replace_translation_runtime_enabled,
+    replace_translation_runtime_settings,
+)
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.config.translation_values import (
+    ASR_LLM_VOICE_ROUTE,
+    GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+)
 from puripuly_heart.core.audio.gate import VrcMicAudioGate
 from puripuly_heart.core.clock import SystemClock
 from puripuly_heart.core.osc.receiver import VrcMicState
@@ -28,8 +45,11 @@ from puripuly_heart.core.runtime.prebuilt_local_asr_provider_runtime import (
     PrebuiltLocalASRProviderRuntimeFactory,
 )
 from puripuly_heart.core.storage.secrets import InMemorySecretStore
-from puripuly_heart.domain.events import STTFinalEvent
-from puripuly_heart.domain.models import Transcript
+from puripuly_heart.core.stt.backend import STTRecognitionUnit
+from puripuly_heart.core.translation_backend import TranslationBackend, TranslationBackendRequest
+from puripuly_heart.domain.events import STTFinalEvent, UIEventType
+from puripuly_heart.domain.models import Transcript, Translation
+from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionUnitIdentity
 
 
 class ManagedRelease:
@@ -1167,3 +1187,261 @@ async def test_pipeline_managed_credential_observation_is_drained_before_loop_co
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_direct_voice_channels_authorize_current_capture_and_keep_text_independent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    openings: asyncio.Queue[tuple[str, str, bytes, Callable[[str], None]]] = asyncio.Queue()
+    text_requests: asyncio.Queue[TranslationBackendRequest] = asyncio.Queue()
+    rendered = asyncio.Queue()
+    capture_failures = []
+    captures = {}
+    consent = False
+
+    class VoiceBackend:
+        def __init__(self, *, api_key: str) -> None:
+            self.key = api_key
+
+        async def open_session(self, *, target_language, on_translation, **_kwargs):
+            key = self.key
+
+            class Session:
+                async def send_audio(self, pcm: bytes) -> None:
+                    openings.put_nowait((key, target_language, pcm, on_translation))
+
+                async def close(self) -> None:
+                    return
+
+            return Session()
+
+    class TextBackend(TranslationBackend):
+        async def translate(self, request: TranslationBackendRequest) -> Translation:
+            text_requests.put_nowait(request)
+            return Translation(request.utterance_id, f"text:{request.target_language}")
+
+        async def close(self) -> None:
+            return
+
+    class ControlledCapture(CaptureOwner):
+        def __init__(self, label, acquire) -> None:
+            super().__init__(label)
+            self.acquire = acquire
+            self.owned = []
+
+        def start(self, config):
+            session = self.acquire(config)
+            if session is not None:
+                self.owned.append(session)
+            return session
+
+        async def close(self) -> None:
+            for session in self.owned:
+                await session.close()
+
+    def capture_factory(label):
+        def compose(*_args, get_direct_voice):
+            capture = ControlledCapture(label, get_direct_voice)
+            captures[label] = capture
+            return capture
+
+        return compose
+
+    async def get(queue):
+        return await asyncio.wait_for(queue.get(), 1)
+
+    baseline = AppSettingsVNext()
+    settings = replace(
+        baseline,
+        intent=replace(
+            baseline.intent,
+            translation=replace(
+                baseline.intent.translation,
+                self_voice_route=GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+                peer_voice_route=GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+            ),
+            languages=replace(
+                baseline.intent.languages,
+                source_language="ko",
+                target_language="en",
+                secondary_target_language="ja",
+                peer_target_language="zh-CN",
+            ),
+        ),
+    )
+    secrets = InMemorySecretStore()
+    secrets.set("gemini_api_key", "initial-test-key")
+    monkeypatch.setattr(direct_voice_module, "GeminiLiveTranslateBackend", VoiceBackend)
+    monkeypatch.setattr(runtime_pipeline_module, "create_translation_backend", lambda **_: None)
+    monkeypatch.setattr(
+        runtime_pipeline_module, "VrchatOscUdpSender", lambda **_: RecordingSender()
+    )
+    monkeypatch.setattr(runtime_pipeline_module, "ChatboxPaginator", lambda **_: RecordingChatbox())
+    pipeline = await compose_runtime_pipeline(
+        inputs=runtime_pipeline_inputs_from_vnext(settings, peer_translation_enabled=True),
+        secrets=secrets,
+        config_path=Path("settings.json"),
+        clock=SystemClock(),
+        runtime_logging=None,
+        managed_release=ManagedRelease(),
+        managed_delegate_ready=lambda: None,
+        local_asr_factory=lambda _secrets: PrebuiltLocalASRProviderRuntimeFactory(
+            self_provider=None,
+            peer_provider=None,
+        ),
+        self_capture_factory=capture_factory("self"),
+        peer_capture_factory=capture_factory("peer"),
+        vrc_mic_state=None,
+        vrc_mic_audio_gate=None,
+        receiver_active=False,
+        stt_failure_sink=capture_failures.append,
+        voice_settings=lambda: settings,
+        peer_voice_allowed=lambda: consent,
+    )
+    voice = pipeline.direct_voice
+    assert voice is not None
+
+    async def consume_events() -> None:
+        while True:
+            event = await pipeline.ui_events.get()
+            if event.type is UIEventType.DIRECT_VOICE_UPDATED:
+                rendered.put_nowait(event)
+
+    consumer = asyncio.create_task(consume_events())
+    try:
+        assert not pipeline.prepare_self_provider
+        assert not capture_failures
+        await pipeline.start_callbacks.start_output(False)
+        await pipeline.start_callbacks.open_self_ingress()
+        await pipeline.start_callbacks.open_peer_ingress()
+        await pipeline.start_callbacks.start_translation_turns()
+        await pipeline.start_callbacks.start_local_asr()
+        assert pipeline.llm_runtime.provider is None
+        configuration = pipeline.translation_runtime_configuration
+        replace_translation_runtime_enabled(configuration, False)
+        self_config = build_self_capture_session_config_from_vnext(settings)
+        peer_config = build_peer_capture_session_config_from_vnext(settings)
+        self_capture = captures["self"]
+        peer_capture = captures["peer"]
+        assert self_capture.start(self_config) is None
+        assert peer_capture.start(peer_config) is None
+
+        replace_translation_runtime_enabled(configuration, True)
+        self_session = self_capture.start(self_config)
+        assert self_session is not None
+        pcm = bytes((1, 0)) * 160
+        self_session.feed(pcm, speech=True)
+        first, second = await get(openings), await get(openings)
+        old_callbacks = {target: callback for _, target, _, callback in (first, second)}
+        assert {(key, target, packet) for key, target, packet, _ in (first, second)} == {
+            ("initial-test-key", "en", pcm),
+            ("initial-test-key", "ja", pcm),
+        }
+        old_callbacks["en"]("first voice result")
+        old_event = await get(rendered)
+        assert old_event.payload.targets[0].translation.text == "first voice result"
+
+        consent = True
+        peer_session = peer_capture.start(peer_config)
+        assert peer_session is not None
+        peer_session.feed(pcm, speech=True)
+        key, target, packet, old_peer_callback = await get(openings)
+        assert (key, target, packet) == ("initial-test-key", "zh-CN", pcm)
+        old_peer_callback("peer voice result")
+        assert (await get(rendered)).payload.direct_voice_channel == "peer"
+
+        settings = replace(
+            settings,
+            intent=replace(
+                settings.intent,
+                languages=replace(settings.intent.languages, target_language="fr"),
+            ),
+        )
+        voice.retire_obsolete()
+        assert not self_session.active
+        assert peer_session.active
+        assert old_event.publication_is_current is not None
+        assert not old_event.publication_is_current()
+        old_callbacks["en"]("stale after a language change")
+        assert self_capture.start(self_config) is None
+        current = self_capture.start(build_self_capture_session_config_from_vnext(settings))
+        assert current is not None
+        current.feed(pcm, speech=True)
+        updated = {
+            target: callback
+            for _, target, _, callback in (await get(openings), await get(openings))
+        }
+        updated["fr"]("new voice result")
+        assert (await get(rendered)).payload.targets[0].translation.text == "new voice result"
+
+        secrets.set("gemini_api_key", "rotated-test-key")
+        voice.credentials_changed()
+        assert not current.active and not peer_session.active
+        old_peer_callback("stale after a key change")
+        replace_translation_runtime_enabled(configuration, False)
+        current_peer = peer_capture.start(peer_config)
+        assert current_peer is not None
+        current_peer.feed(pcm, speech=True)
+        key, target, _, publish_peer = await get(openings)
+        assert (key, target) == ("rotated-test-key", "zh-CN")
+        publish_peer("peer after key rotation")
+        assert (await get(rendered)).payload.targets[
+            0
+        ].translation.text == "peer after key rotation"
+
+        await pipeline.llm_runtime.replace_provider(TextBackend(), start=False)
+        replace_translation_runtime_settings(
+            configuration, project_translation_runtime_settings_from_vnext(settings)
+        )
+        admission = await pipeline.self_translation_channel.submit_text("typed request")
+        assert admission.status == "admitted"
+        typed = await get(text_requests), await get(text_requests)
+        assert {(request.text, request.target_language) for request in typed} == {
+            ("typed request", "fr"),
+            ("typed request", "ja"),
+        }
+
+        settings = replace(
+            settings,
+            intent=replace(
+                settings.intent,
+                translation=replace(
+                    settings.intent.translation, peer_voice_route=ASR_LLM_VOICE_ROUTE
+                ),
+            ),
+        )
+        voice.retire_obsolete()
+        current_peer.feed(pcm, speech=True)
+        assert openings.empty()
+        assert not current_peer.active
+        assert build_peer_capture_session_config_from_vnext(settings).provider_context is not None
+
+        replace_translation_runtime_settings(
+            configuration,
+            project_translation_runtime_settings_from_vnext(settings),
+            peer_translation_enabled=True,
+        )
+        pipeline.output_runtime.activate_peer_generation(1)
+        stream = RecognitionStreamIdentity("peer", 1, 2, "legacy-epoch", ("soniox",))
+
+        async def recognized(text: str, order: int) -> None:
+            await pipeline.peer_translation_channel.handle_recognition_unit(
+                STTRecognitionUnit(RecognitionUnitIdentity(stream, uuid4(), order), text)
+            )
+            await pipeline.translation_turns.wait_for_idle()
+            await pipeline.output_runtime.wait_for_peer_output_idle()
+
+        await recognized("Peer speech while TRANS is off", 1)
+        assert text_requests.empty()
+        replace_translation_runtime_enabled(configuration, True)
+        await recognized("Peer speech after TRANS is enabled", 2)
+        request = await get(text_requests)
+        assert (request.text, request.target_language) == (
+            "Peer speech after TRANS is enabled",
+            "zh-CN",
+        )
+    finally:
+        await pipeline.resource_owner.close()
+        consumer.cancel()
+        await asyncio.gather(consumer, return_exceptions=True)

@@ -30,6 +30,10 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureSessionConfig,
     PeerCaptureSessionSnapshot,
 )
+from puripuly_heart.core.runtime.direct_voice_capture import (
+    DIRECT_VOICE_PROVIDER_ID,
+    DirectVoiceCaptureFactory,
+)
 from puripuly_heart.core.runtime.peer_channel import PeerCaptureSessionOwner
 from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
 from puripuly_heart.core.self_capture import (
@@ -64,7 +68,9 @@ from .wiring_stt_factory import (
 )
 
 _CAPTURE_ID_RE = re.compile(r"[0-9a-f]{32}\Z")
-_CAPTURE_PROVIDER_IDS = frozenset(provider.value for provider in STTProviderName)
+_CAPTURE_PROVIDER_IDS = frozenset(
+    {DIRECT_VOICE_PROVIDER_ID, *(provider.value for provider in STTProviderName)}
+)
 _CAPTURE_DETAIL_TYPES = frozenset(
     {"RuntimeError", "OSError", "TimeoutError", "ConnectionError", "ValueError", "TypeError"}
 )
@@ -157,6 +163,8 @@ class CaptureOwnerFactory:
         provider_runtime: LocalASRProviderRuntimePort | None,
         channel_reset: ProviderChannelResetPort | None,
         audio_gate: VrcMicAudioGate | None,
+        *,
+        get_direct_voice: DirectVoiceCaptureFactory[SelfCaptureSessionConfig] | None = None,
     ) -> SelfCaptureSessionOwner:
         return compose_self_capture_session_owner(
             provider_runtime=provider_runtime,
@@ -173,6 +181,8 @@ class CaptureOwnerFactory:
             state_changed=self.self_state_sink,
             diagnostic_sink=self.self_diagnostic_sink,
             audio_gate_reset=audio_gate.reset if audio_gate is not None else None,
+            audio_gate=audio_gate,
+            get_direct_voice=get_direct_voice,
         )
 
     def compose_peer(
@@ -180,6 +190,8 @@ class CaptureOwnerFactory:
         vad_runtime: PeerCaptureVadEventRuntime,
         provider_runtime: LocalASRProviderRuntimePort,
         channel_reset: ProviderChannelResetPort,
+        *,
+        get_direct_voice: DirectVoiceCaptureFactory[PeerCaptureSessionConfig] | None = None,
     ) -> PeerCaptureSessionOwner:
         return compose_peer_capture_session_owner(
             provider_runtime=provider_runtime,
@@ -205,6 +217,7 @@ class CaptureOwnerFactory:
             state_changed=self.peer_state_sink,
             diagnostic_sink=self.peer_diagnostic_sink,
             local_asr_diagnostic_sink=self.local_asr_diagnostic_sink,
+            get_direct_voice=get_direct_voice,
         )
 
     def self_provider_request(

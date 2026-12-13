@@ -149,6 +149,40 @@ async def test_nonmanaged_enable_owns_runtime_context_and_warmup_sequence() -> N
 
 
 @pytest.mark.asyncio
+async def test_direct_voice_enable_uses_gemini_readiness_instead_of_text_authorization() -> None:
+    state_box = [
+        replace(
+            _state(
+                llm_available=False,
+                managed_selected=True,
+                managed_release_service_available=True,
+            ),
+            direct_voice_selected=True,
+        )
+    ]
+    voice = []
+
+    async def blocked_text_backend(*_args):
+        pytest.fail("a direct voice toggle must not prepare a text backend")
+
+    async def sync_direct_voice() -> None:
+        voice.append(state_box[0].translation_enabled)
+
+    owner = _owner(state_box, prepare=blocked_text_backend)
+    owner.warmup = blocked_text_backend
+    owner.teardown = blocked_text_backend
+    owner.sync_direct_voice = sync_direct_voice
+    assert not await owner.set_enabled(True)
+    assert not state_box[0].translation_enabled and voice == []
+    state_box[0] = replace(state_box[0], direct_voice_ready=True)
+    assert await owner.set_enabled(True)
+    owner.disable_for_managed_exhaustion(reopen_founder_letter=False)
+    assert state_box[0].translation_enabled
+    assert await owner.set_enabled(False)
+    assert voice == [True, False]
+
+
+@pytest.mark.asyncio
 async def test_disable_owns_runtime_context_and_teardown_sequence() -> None:
     state_box = [_state(translation_enabled=True)]
     runtime_values: list[bool] = []

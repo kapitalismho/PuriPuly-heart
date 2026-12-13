@@ -353,6 +353,7 @@ class VrcMicReceiverRuntime:
         self._mute_task = task
         self._mute_tasks.add(task)
         task.add_done_callback(self._on_mute_task_done)
+        self._state.update_raw(bool(is_muted))
         self._notify_state_changed()
         return True
 

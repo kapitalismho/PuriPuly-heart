@@ -98,6 +98,16 @@ _DEFINITIONS = {
     "audio.input_device": ("settings.section.microphone_audio", "device", "general"),
     "audio.output_device": ("settings.section.loopback_audio", "device", "general"),
     "translation.model": ("settings.section.translation", "provider", "api"),
+    "translation.self_voice_route": (
+        "settings.voice_translation.self",
+        "voice_route",
+        "api",
+    ),
+    "translation.peer_voice_route": (
+        "settings.voice_translation.peer",
+        "voice_route",
+        "api",
+    ),
     "translation.connection": ("settings.translation_connection", "connection", "api"),
     "translation.connection_history": ("settings.translation_connection", "connections", "api"),
     "translation.previous_llm_model": ("settings.section.translation", "provider", "api"),
@@ -178,6 +188,8 @@ for _field in (
     "audio.input_host_api",
     "audio.input_device",
     "translation.model",
+    "translation.self_voice_route",
+    "translation.peer_voice_route",
     "translation.connection",
     "translation.connection_history",
     "translation.previous_llm_model",
@@ -365,6 +377,7 @@ def setting_value_text(
         "connection": "settings.translation_connection",
         "region": "region",
         "realtime_profile": "settings.custom_stt.realtime_profile",
+        "voice_route": "settings.voice_translation",
     }
     if kind in prefixes:
         return _translated(f"{prefixes[kind]}.{text}", text, localize)

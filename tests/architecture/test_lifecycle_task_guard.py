@@ -316,6 +316,11 @@ TASK_CREATION_REVIEWS = (
         "ClipboardRuntime is the named lifecycle owner for clipboard watcher and submission tasks",
     ),
     *_reviews(
+        "core/runtime/direct_voice.py",
+        {"DirectVoiceChannel._start_lane_task": 1, "DirectVoiceChannel._queue_snapshot": 1},
+        "The direct voice channel keeps one writer or cleanup task per target and one serialized publisher; close joins started work and retains lanes with unconfirmed cleanup",
+    ),
+    *_reviews(
         "core/runtime/desktop_overlay_bounds.py",
         {"DesktopOverlayBoundsOwner.schedule_persistence": 1},
         "DesktopOverlayBoundsOwner owns the debounced bounds persistence task and cancels or gathers it before resets, setting changes, and shutdown",
@@ -494,6 +499,14 @@ TASK_CREATION_REVIEWS = (
         {"_ElevenLabsScribeSession.start": 2},
         "ElevenLabs Scribe session owns its raw connection receiver and keepalive through close",
         classification="legacy_exception",
+    ),
+    *_reviews(
+        "providers/stt/gemini_live_translate.py",
+        {
+            "_GeminiLiveTranslateSession.close": 1,
+            "_GeminiLiveTranslateSession.start": 1,
+        },
+        "Startup cleanup joins late client preparation; each session owns one receiver and one joined cleanup attempt, retaining unconfirmed socket and HTTP release operations for later retry",
     ),
     *_reviews(
         "providers/stt/gemini_transcribe.py",

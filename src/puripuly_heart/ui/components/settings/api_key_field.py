@@ -243,6 +243,12 @@ class ApiKeyField(ft.Row):
         else:
             motion.shake(self, scope=self._motion)
 
+    def set_label_key(self, key: str) -> None:
+        if key != self._label_key:
+            self._label_key = key
+            self._text_field.label = t(key)
+            update_control_if_mounted(self._text_field)
+
     def set_visible(self, visible: bool, *, surface: ft.Control | None = None) -> None:
         set_credential_visibility(self if surface is None else surface, visible, scope=self._motion)
 

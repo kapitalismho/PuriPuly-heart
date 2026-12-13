@@ -56,6 +56,8 @@ Feed a known phrase through an owned Self or Peer source. Match audio, final tra
 
 For Gemini Transcribe on Self, compare the provider responses with the closed translation turn. Replay two phrases with a short pause, then with a pause beyond the 400 ms merge window. A response such as `? 그렇지` should extend a still-open `날 사랑해` to `날 사랑해? 그렇지`, but start as `그렇지` after closure. A lone mark must not start a turn. Start VOICE between two responses in one turn, then press STOP before the merge window closes. Only final text received since VOICE started should be included. This is a receipt boundary, not a claim about when words were spoken. A component probe alone cannot establish merging or dictation.
 
+For **Gemini 4 Live Translate** (Settings → API), make the text provider unavailable and replay a short phrase and one that continues after a pause, releasing PTT or mute on the last word. The last translated words should arrive; no captured audio should follow mute. With two Self targets, hold or fail one session: the other language should still reach the chatbox. Keyboard text should go only to the selected text provider. See [#571](https://github.com/kapitalismho/PuriPuly-heart/issues/571) for observed timings.
+
 For [local models](cli.md#local-speech-recognition), distinguish installed assets, saved selection, the resident worker and the next actual utterance. A rejected switch must preserve the working channel, including a Peer sharing the GPU. Compare the switch receipt and `gpu status` before and after: rejecting a missing target stays `degraded` and names that model as a cause, while the runtime keeps reporting the resident model as ready. A new final on the old model and a successful supported switch test different outcomes. Live hint edits take effect on the next eligible Self utterance, not by merely saving the hint list.
 
 Observe pending installs through completion or cancellation, including whether cancelled capture stays off. Check the batch receipt as well as individual assets. Verified bytes supplied at the transfer boundary exercise staging and integrity, not CDN access. For model comparisons see the [ASR benchmark](../benchmarks/asr/README.md) and [prepared application inputs](../benchmarks/asr/README.md#prepared-application-input). Frozen replay is not live two-party capture, meaning equivalence or game responsiveness.
@@ -81,6 +83,8 @@ The [standalone gesture probe](../native/overlay/probes/passive_input/Cargo.toml
 ## Captions and output
 
 Send known [manual text](cli.md#manual-text) and inspect content, order, wrapping or clipping at the target. For a stale caption, match the Python revision to the [native submission](../native/overlay/README.md), then observe the display. A Dashboard update is not a headset observation; a loopback [OSC](vrchat-osc.md) packet establishes the payload and order, not game visibility or duration.
+
+When a multi-page Self chatbox translation is revised, only changed pages should be resent.
 
 For startup or fallback, distinguish the notice, `overlay status`, saved target and first readable new caption. For History, revise a row while reading an older one and observe both text and scroll position.
 

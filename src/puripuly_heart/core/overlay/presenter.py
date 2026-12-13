@@ -729,6 +729,8 @@ class OverlayPresenter(OverlaySink):
         peer_fragments: PeerFragmentPlan | None = None,
         replaces_expired_preview: bool = False,
     ) -> str | None:
+        if event.direct_voice_is_current is not None and not event.direct_voice_is_current():
+            return "publication_revoked"
         registration = self._peer_registration_context.get(event.event_id)
         if registration is not None and (
             registration.generation <= self._retired_peer_generation
@@ -745,7 +747,10 @@ class OverlayPresenter(OverlaySink):
         if (
             entry is not None
             and entry.channel == "peer"
-            and not self._peer_parent_is_current(entry)
+            and (
+                (entry.direct_voice and event.direct_voice_is_current is None)
+                or not self._peer_parent_is_current(entry)
+            )
         ):
             return "stale"
         if isinstance(event, TranslationStreamUpdate) and event.peer_lineage_revision is not None:
@@ -845,6 +850,8 @@ class OverlayPresenter(OverlaySink):
         now = self.clock.now()
         for entry in entries:
             key = ("peer", entry.utterance_id)
+            if entry.direct_voice:
+                continue
             previous = self._acceptance.entry_payload_bytes(entry)
             fragments = self._presentation_state.peer_view_plan(
                 entry,
@@ -1048,7 +1055,9 @@ class OverlayPresenter(OverlaySink):
         if changed:
             key = self._entry_key(event.channel, event.utterance_id)
             entry = self._entries.get(key)
-            if entry is not None and (entry.closed_seq is not None or entry.retained_hidden):
+            if entry is not None and (
+                entry.closed_seq is not None or entry.retained_hidden or entry.direct_voice
+            ):
                 self._schedule_expiration(key, entry)
         return changed
 
@@ -1175,6 +1184,10 @@ class OverlayPresenter(OverlaySink):
     ) -> None:
         now = self.clock.now()
         self._discard_revoked_peer_pending()
+        for key, entry in tuple(self._entries.items()):
+            guard = entry.direct_voice_is_current
+            if guard is not None and not guard():
+                self._remove_entry(key, reason="publication_revoked", now=now)
         self._expire_closed_entries(now=now)
         self._presentation_state.promote_staged_self(
             now=now,
@@ -1264,7 +1277,9 @@ class OverlayPresenter(OverlaySink):
         snapshot = self._presentation_state.generate_snapshot(
             revision=self._revision,
             calibration=next_calibration,
-            rendered_entries=rendered_entries,
+            rendered_entries=[
+                (key, self._guard_direct_voice_block(key, block)) for key, block in rendered_entries
+            ],
             native_fresh_render_generations=(
                 self._retry_projection.generations if self.native_retry_enabled else None
             ),
@@ -1291,6 +1306,24 @@ class OverlayPresenter(OverlaySink):
                 block_expirations=self._block_expirations(rendered_entries),
             )
 
+    def _guard_direct_voice_block(
+        self, key: tuple[str, UUID], block: OverlayPresentationBlock
+    ) -> OverlayPresentationBlock:
+        entry = self._entries.get(key)
+        if entry is None or (route_is_current := entry.direct_voice_is_current) is None:
+            return block
+        deadline = self._entry_expiration_deadline(entry)
+
+        def is_current() -> bool:
+            return (
+                self._entries.get(key) is entry
+                and not entry.direct_voice_hidden
+                and (deadline is None or self.clock.now() < deadline)
+                and route_is_current()
+            )
+
+        return replace(block, direct_voice_is_current=is_current)
+
     def _reset_readings(self) -> asyncio.Task[None] | None:
         self._readings.retain(set())
         task, self._reading_task = self._reading_task, None
@@ -1312,7 +1345,14 @@ class OverlayPresenter(OverlaySink):
             if entry is not None:
                 deadline = self._entry_expiration_deadline(entry)
                 parent = entry.parent if isinstance(entry, PeerFragmentRegistration) else entry
-                if (deadline is None or deadline > now) and self._peer_parent_is_current(parent):
+                direct_live = not parent.direct_voice_hidden and (
+                    parent.direct_voice_is_current is None or parent.direct_voice_is_current()
+                )
+                if (
+                    direct_live
+                    and (deadline is None or deadline > now)
+                    and self._peer_parent_is_current(parent)
+                ):
                     live = True
                     block = self._readings.project(
                         service,
@@ -1455,6 +1495,9 @@ class OverlayPresenter(OverlaySink):
         for key in displaced_keys:
             entry = self._presentation_state.display_entry(key)
             if entry is None:
+                continue
+            if isinstance(entry, _LogicalTurnEntry) and entry.hide_open_direct_voice():
+                self._cancel_expiration_task(key)
                 continue
             self._remove_entry(
                 key,

@@ -317,11 +317,16 @@ class OverlayBridgeMailbox:
         *,
         startup_runtime_controls: Iterable[Mapping[str, Any]] | None = None,
     ) -> str:
-        if not envelope.block_expirations:
+        has_guards = any(
+            block.direct_voice_is_current is not None for block in envelope.snapshot.blocks
+        )
+        if not envelope.block_expirations and not has_guards:
             return envelope.message
         sent_ns = time.time_ns()
         now = self._clock.now()
         scene = self._pruned_scene(envelope, now, startup_runtime_controls)
+        if not envelope.block_expirations:
+            return scene.message
         expires_at_ms = [
             (
                 (sent_ns + round((deadline - now) * 1_000_000_000)) // 1_000_000
@@ -344,12 +349,17 @@ class OverlayBridgeMailbox:
         now: float,
         startup_runtime_controls: Iterable[Mapping[str, Any]] | None,
     ) -> SceneEnvelope:
-        valid_blocks = [
-            block
-            for block in envelope.snapshot.blocks
-            if envelope.block_expirations.get(block.id) is None
-            or now < envelope.block_expirations[block.id]
-        ]
+        valid_blocks = []
+        revoked = False
+        for block in envelope.snapshot.blocks:
+            expires_at = envelope.block_expirations.get(block.id)
+            if expires_at is not None and now >= expires_at:
+                continue
+            guard = block.direct_voice_is_current
+            if guard is not None and not guard():
+                revoked = True
+                continue
+            valid_blocks.append(block)
         if len(valid_blocks) == len(envelope.snapshot.blocks):
             return envelope
         visible = {block.id for block in valid_blocks}
@@ -385,10 +395,14 @@ class OverlayBridgeMailbox:
                     episodes.self.generation if episodes is not None and episodes.self else None
                 ),
             )
+        if revoked:
+            cause = "revoked_self_scene_rearmed" if rearm_self else "revoked_blocks"
+        else:
+            cause = "expired_self_scene_rearmed" if rearm_self else "expired_blocks"
         self.record_delivery(
             outcome="send_time_pruned",
             scene_revision=envelope.snapshot.revision,
-            cause="expired_self_scene_rearmed" if rearm_self else "expired_blocks",
+            cause=cause,
         )
         snapshot = replace(
             envelope.snapshot,

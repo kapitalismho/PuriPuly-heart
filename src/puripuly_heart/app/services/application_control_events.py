@@ -58,10 +58,10 @@ class ControlEvents:
 
     def publish_ui(self, event: UIEvent) -> None:
         payload = event.payload
-        if event.type is UIEventType.SELF_TURN_UPDATED:
+        if event.type in {UIEventType.SELF_TURN_UPDATED, UIEventType.DIRECT_VOICE_UPDATED}:
             if (
                 isinstance(payload, SelfTurnPresentation)
-                and event.channel == "self"
+                and event.channel == (payload.direct_voice_channel or "self")
                 and (event.delivery_authority is None or event.delivery_authority.is_current())
             ):
                 self._publish_self_turn(payload)
@@ -147,6 +147,7 @@ class ControlEvents:
 
     def _publish_self_turn(self, snapshot: SelfTurnPresentation) -> None:
         turn = snapshot.utterance_id
+        channel = snapshot.direct_voice_channel or "self"
         if snapshot.status in ("cancelled", "expired"):
             self._published_self_targets[turn] = None
             return
@@ -160,16 +161,17 @@ class ControlEvents:
         else:
             published = set()
             self._published_self_targets[turn] = published
-            self._publish(
-                {
-                    "topic": "transcript",
-                    "channel": "self",
-                    "source": "capture",
-                    "utterance_id": str(turn),
-                    "text": snapshot.source_text,
-                },
-                owned=True,
-            )
+            if snapshot.direct_voice_channel is None or snapshot.source_text.strip():
+                self._publish(
+                    {
+                        "topic": "transcript",
+                        "channel": channel,
+                        "source": "capture",
+                        "utterance_id": str(turn),
+                        "text": snapshot.source_text,
+                    },
+                    owned=True,
+                )
         for index, target in enumerate(snapshot.targets):
             if (
                 index not in published
@@ -181,7 +183,7 @@ class ControlEvents:
                 self._publish(
                     {
                         "topic": "translation",
-                        "channel": "self",
+                        "channel": channel,
                         "source": "translation",
                         "utterance_id": str(turn),
                         "target_index": index,

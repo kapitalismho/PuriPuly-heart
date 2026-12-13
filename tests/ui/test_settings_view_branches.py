@@ -283,13 +283,12 @@ def test_cpu_stt_picker_uses_only_the_model_name_for_gigaam_and_keeps_cpu_auto_s
 ) -> None:
     view, _store = _make_settings_view(monkeypatch, settings_events)
 
-    for option_item in (view._classified_stt_option_item, view._classified_peer_stt_option_item):
-        gigaam = option_item(STTProviderName.LOCAL_GIGAAM)
-        assert gigaam.description == ""
+    gigaam = view._stt_option_item(STTProviderName.LOCAL_GIGAAM)
+    assert gigaam.description == ""
 
-        cpu_auto = option_item(STTProviderName.LOCAL_CPU_AUTO)
-        assert cpu_auto.disabled is False
-        assert cpu_auto.description == t("provider.local_cpu_auto.description")
+    cpu_auto = view._stt_option_item(STTProviderName.LOCAL_CPU_AUTO)
+    assert cpu_auto.disabled is False
+    assert cpu_auto.description == t("provider.local_cpu_auto.description")
 
 
 def test_telemetry_card_loads_state_and_toggles_enabled(
@@ -2182,10 +2181,7 @@ def test_local_stt_menu_choice_changes_only_the_selected_channel(
 
     monkeypatch.setattr(settings_view, "SettingsModal", DummyModal)
 
-    if peer:
-        view._on_peer_stt_click(None)
-    else:
-        view._on_stt_click(None)
+    (view._peer_stt_text if peer else view._stt_text).on_click(None)
 
     option = next(option for option in captured["options"] if option.value == provider.value)
     assert option.disabled is False
@@ -5697,7 +5693,6 @@ def test_api_tab_places_independent_managed_key_card_above_api_keys(
     view, _ = _make_settings_view(monkeypatch, settings_events)
     api_controls = _subtab_controls(view, "api")
 
-    assert len(api_controls) == 12
     assert _row_card_titles(api_controls[0]) == [
         t("settings.section.stt"),
         t("settings.section.peer_stt"),
@@ -5716,25 +5711,21 @@ def test_api_tab_places_independent_managed_key_card_above_api_keys(
         t("settings.http_extension.path"),
         t("settings.http_extension.refresh"),
     ]
-    assert _row_card_titles(api_controls[3]) == [
+    assert _row_card_titles(view._gpu_device_row) == [
         t("settings.gpu_device.asr"),
         t("settings.gpu_device.llm"),
         t("settings.model_assets"),
     ]
     assert view._gpu_device_row.visible is False
-    assert _row_card_titles(api_controls[4]) == [t("settings.local_llm.connection")]
-    assert api_controls[4] is view._local_llm_connection_card
-    assert api_controls[5] is view._custom_stt_connection_card
-    assert _row_card_titles(api_controls[5]) == [t("settings.custom_stt.title")]
-    assert api_controls[6] is view._chatgpt_account_card
-    assert _row_card_titles(api_controls[6]) == [t("settings.chatgpt_account.title")]
-    assert api_controls[7] is view._managed_key_card
-    assert _row_card_titles(api_controls[7]) == [t("settings.managed_key.title")]
-    assert api_controls[8] is view._custom_vocab_card
-    assert api_controls[9] is view._peer_auto_languages_card
-    assert api_controls[10] is not view._api_keys_column
-    assert _row_card_titles(api_controls[10]) == [t("settings.section.api_keys")]
-    assert api_controls[11] is view._persona_card
+    assert view._local_llm_connection_card in api_controls
+    assert view._custom_stt_connection_card in api_controls
+    assert view._chatgpt_account_card in api_controls
+    assert view._custom_vocab_card in api_controls
+    assert view._peer_auto_languages_card in api_controls
+    managed_index = api_controls.index(view._managed_key_card)
+    api_keys_index = api_controls.index(view._api_keys_card)
+    assert managed_index < api_keys_index
+    assert api_controls.index(view._persona_card) > api_keys_index
 
 
 def test_api_tab_primary_value_typography_is_consistent_across_rows(

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import socket
+from contextlib import closing
 from dataclasses import replace
 from uuid import uuid4
 
 import pytest
+from pythonosc.osc_message import OscMessage
 
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.orchestrator.configuration import (
@@ -24,12 +27,16 @@ from puripuly_heart.core.orchestrator.translation_output_projection import (
     TranslationUiMessageQueue,
 )
 from puripuly_heart.core.osc.chatbox_paginator import ChatboxPaginator
+from puripuly_heart.core.osc.udp_sender import VrchatOscUdpSender
 from puripuly_heart.core.runtime.output import OutputRuntime
 from puripuly_heart.core.stt.backend import STTRecognitionUnit
+from puripuly_heart.core.vad.gating import SpeechEnd
 from puripuly_heart.domain.events import SelfTurnPresentation, SelfTurnTargetPresentation
 from puripuly_heart.domain.models import ChannelId, OSCMessage, Translation
 from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionUnitIdentity
 from tests.helpers.fakes import FakeSender
+from tests.helpers.self_stream import Provider, begin, until
+from tests.helpers.translation_owners import compose_translation_test_harness
 
 
 class RuntimeLogging:
@@ -893,6 +900,82 @@ async def test_promoted_preview_measures_final_acceptance_without_inventing_fina
 
 
 @pytest.mark.asyncio
+async def test_final_retracts_unsent_tail_and_accepts_already_sent_page():
+    clock, logging, sender = FakeClock(_now=10.0), RuntimeLogging(), FakeSender()
+    owner, paginator, runtime, projection = _stream_latency_projection(clock, logging, sender)
+    uid = uuid4()
+    owner.record_latency_stage(
+        LatencyStageDiagnostic(channel="self", utterance_id=uid, stage="last_speech", timestamp=9.0)
+    )
+    config = owner.config_snapshot()
+    config = replace(config, value=replace(config.value, chatbox_include_source=False))
+    long = _stream_latency_snapshot(uid, final=False)
+    target = long.targets[0]
+    short = replace(
+        long, targets=(replace(target, translation=Translation(uid, "abcd", target_language="en")),)
+    )
+    try:
+        await projection.project_self_turn(short, config, source="Mic")
+        clock.advance(1)
+        await projection.project_self_turn(replace(long, revision=2), config, source="Mic")
+        clock.advance(1)
+        await projection.project_self_turn(
+            replace(short, revision=3, source_closed=True, status="complete"), config, source="Mic"
+        )
+        clock.advance(3)
+        paginator.process_due()
+        assert sender.sent == ["abcd"]
+        assert logging.basic == [
+            "[Basic][Latency] channel=self endpoint=chatbox_final_accepted last_speech_to_chatbox_final_accepted_ms=3000"
+        ]
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.parametrize("coverage_change", ["source", "source_epoch", "target"])
+async def test_legacy_final_with_incompatible_coverage_needs_its_own_send(coverage_change):
+    clock, logging, sender = FakeClock(_now=10.0), RuntimeLogging(), FakeSender()
+    owner, _, runtime, projection = _stream_latency_projection(clock, logging, sender)
+    config = owner.config_snapshot()
+    config = replace(config, value=replace(config.value, chatbox_include_source=False))
+    uid = uuid4()
+    owner.record_latency_stage(
+        LatencyStageDiagnostic(channel="self", utterance_id=uid, stage="last_speech", timestamp=9.0)
+    )
+    preview = _stream_latency_snapshot(uid, final=False)
+    target = replace(preview.targets[0], translation=Translation(uid, "Okay", target_language="en"))
+    preview = replace(preview, targets=(target,))
+    language = "fr" if coverage_change == "target" else "en"
+    source_revision = 1 if coverage_change == "target" else 2
+    final = replace(
+        preview,
+        revision=2,
+        source_text="revised source" if coverage_change == "source" else preview.source_text,
+        source_revision=source_revision,
+        targets=(
+            SelfTurnTargetPresentation(
+                language,
+                source_revision,
+                "ready",
+                Translation(uid, "Okay", target_language=language),
+            ),
+        ),
+        source_closed=True,
+        status="complete",
+    )
+    try:
+        await projection.project_self_turn(preview, config, source="Mic")
+        clock.advance(1)
+        await projection.project_self_turn(final, config, source="Mic")
+        assert sender.sent == ["Okay", "Okay"]
+        assert logging.basic == [
+            "[Basic][Latency] channel=self endpoint=chatbox_send last_speech_to_chatbox_send_ms=2000"
+        ]
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
 async def test_failed_preview_later_success_stays_preview_until_genuine_final_send():
     class FailsOnceSender(FakeSender):
         def __init__(self):
@@ -968,8 +1051,8 @@ async def test_failed_preview_later_success_stays_preview_until_genuine_final_se
         paginator.process_due()
         clock.advance(3.0)
         paginator.process_due()
-        assert sender.sent == ["efgh", "ijkl", "abcd", "efgh", "ijkl"]
-        assert pages[-2:] == [(1, False, True), (2, False, True)]
+        assert sender.attempted == ["abcd", "efgh", "ijkl", "abcd"]
+        assert sender.sent == ["efgh", "ijkl", "abcd"]
         assert len(logging.basic) == 1
         assert owner.snapshot().timeline_keys == frozenset()
         dispositions = [
@@ -980,6 +1063,100 @@ async def test_failed_preview_later_success_stays_preview_until_genuine_final_se
         assert dispositions == ["output_send_failed", "first_page_sent"]
     finally:
         await runtime.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("final_send_fails", [False, True])
+async def test_exhausted_en_preview_preserves_latency_until_ja_final_delivery(final_send_fails):
+    attempted = []
+
+    class Sender(VrchatOscUdpSender):
+        def send_chatbox(self, text):
+            attempted.append(text)
+            if text == "alp" and attempted.count(text) <= 2:
+                raise OSError("controlled middle-page failure")
+            super().send_chatbox(text)
+
+    provider, clock, logging = Provider(), FakeClock(_now=10.0), RuntimeLogging()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as rx:
+        rx.bind(("127.0.0.1", 0))
+        rx.settimeout(0.1)
+        with closing(Sender(port=rx.getsockname()[1])) as tx:
+            pages = ChatboxPaginator(sender=tx, clock=clock, max_chars=3)
+            harness = compose_translation_test_harness(
+                clock=clock,
+                llm=provider,
+                osc=pages,
+                runtime_logging=logging,
+                low_latency_mode=True,
+                low_latency_finalize_wait_ms=0,
+                low_latency_awaiting_vad_timeout_s=0,
+                chatbox_include_source=False,
+                self_target_languages=("en", "ja"),
+            )
+            owner = harness.translation_diagnostics
+            pages.stage_recorder = owner.record_chatbox_stage
+            try:
+                source_id = await begin(harness, "alpha")
+                parent_id = harness.self_owner.merge_buffer.merge_id
+                provider.release("alpha", "en")
+                await until(lambda: attempted == ["en:"])
+                for _ in range(2):
+                    clock.advance(3)
+                    pages.process_due()
+                assert attempted == ["en:", "alp", "ha"]
+                await harness.self_owner.handle_vad_event(
+                    SpeechEnd(source_id, trailing_silence_ms=400)
+                )
+                assert attempted == ["en:", "alp", "ha", "alp"]
+                assert ("self", parent_id) in owner.snapshot().timeline_keys
+                assert not any("[Latency]" in message for message in logging.basic)
+                assert [
+                    (decision.reason, decision.diagnostics.code)
+                    for decision in harness.output_runtime.routing_decisions
+                    if decision.publication_id == str(parent_id) and decision.diagnostics
+                ] == [
+                    ("page_send_failed", "osc_local_send_failed"),
+                    ("output_send_failed", "osc_local_send_failed"),
+                ]
+
+                clock.advance(3)
+                if final_send_fails:
+                    tx.close()
+                provider.release("alpha", "ja")
+                await asyncio.wait_for(harness.translation_turns.wait_for_idle(), 2)
+                final_pages = ["en:", "alp", "ha\n", "ja:", "alp", "ha"]
+                for _ in final_pages[1:]:
+                    clock.advance(3)
+                    pages.process_due()
+                assert attempted == ["en:", "alp", "ha", "alp", *final_pages]
+                packets = []
+                while True:
+                    try:
+                        packet = OscMessage(rx.recv(65535))
+                    except TimeoutError:
+                        break
+                    if packet.address == "/chatbox/input":
+                        packets.append(packet.params[0])
+                assert packets == ["en:", "ha"] + ([] if final_send_fails else final_pages)
+                assert [
+                    decision.reason
+                    for decision in harness.output_runtime.routing_decisions
+                    if decision.publication_id == str(parent_id)
+                    and decision.metadata.get("stage") == "self_stream_delivery"
+                    and decision.metadata["self_turn_final"]
+                ] == ["output_send_failed" if final_send_fails else "first_page_sent"]
+                assert [message for message in logging.basic if "[Latency]" in message] == (
+                    []
+                    if final_send_fails
+                    else [
+                        "[Basic][Latency] channel=self endpoint=chatbox_send "
+                        "last_speech_to_chatbox_send_ms=3400"
+                    ]
+                )
+                assert owner.snapshot().timeline_keys == frozenset()
+            finally:
+                await harness.stop()
 
 
 @pytest.mark.asyncio

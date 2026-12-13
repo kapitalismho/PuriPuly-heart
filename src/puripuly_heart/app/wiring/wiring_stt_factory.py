@@ -55,12 +55,17 @@ from puripuly_heart.config.runtime_resolution import (
     STT_PROVIDER_SONIOX,
     STTRuntimeIntent,
     effective_secondary_source_language,
-    stt_secondary_source_language_codes,
 )
 from puripuly_heart.config.runtime_resolution import (
     resolve_stt_config as resolve_stt_runtime_config,
 )
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.config.translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+from puripuly_heart.config.voice_routing import (
+    direct_voice_languages,
+    self_secondary_source_language_codes,
+    uses_direct_voice,
+)
 from puripuly_heart.core.asr_worker import ASRWorkerProcessFactoryPort
 from puripuly_heart.core.language import get_local_qwen_language_hint
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
@@ -225,9 +230,7 @@ def effective_self_stt_source_mode(settings: AppSettingsVNext) -> str:
         if effective_secondary_source_language(
             intent.languages.source_language,
             intent.languages.secondary_source_language,
-            stt_secondary_source_language_codes(
-                intent.stt.provider, rolling_members=intent.stt.cloud_free_tier_providers
-            ),
+            self_secondary_source_language_codes(settings),
         )
         else "manual"
     )
@@ -582,6 +585,8 @@ def build_self_local_asr_transition_request_from_vnext(
     *,
     trigger: str,
 ) -> LocalASRTransitionRequest | None:
+    if uses_direct_voice(settings, "self"):
+        return None
     provider = settings.intent.stt.provider
     source_language = settings.intent.languages.source_language
     if provider in LOCAL_GPU_PROVIDERS:
@@ -657,6 +662,25 @@ def self_vad_hangover_ms_from_vnext(settings: AppSettingsVNext) -> int:
 def build_self_capture_session_config_from_vnext(
     settings: AppSettingsVNext,
 ) -> SelfCaptureSessionConfig:
+    if uses_direct_voice(settings, "self"):
+        audio = settings.intent.audio
+        stt = settings.intent.stt
+        language = settings.intent.languages.source_language
+        return SelfCaptureSessionConfig(
+            provider_id=GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+            provider_signature=build_self_stt_provider_signature_from_vnext(settings),
+            runtime_signature=build_self_stt_runtime_signature_from_vnext(settings),
+            capture_signature=build_self_capture_vad_signature_from_vnext(settings),
+            target_sample_rate_hz=STT_INTERNAL_SAMPLE_RATE_HZ,
+            input_host_api=audio.input_host_api,
+            input_device=audio.input_device,
+            ring_buffer_ms=audio.ring_buffer_ms,
+            vad_speech_threshold=stt.vad_speech_threshold,
+            vad_hangover_ms=self_vad_hangover_ms_from_vnext(settings),
+            source_language=language,
+            expected_languages=(language,),
+            warmup=False,
+        )
     resolved = resolve_self_stt_runtime_config_from_vnext(settings)
     runtime_provider = resolved.provider
     audio = settings.intent.audio
@@ -713,6 +737,14 @@ def _self_custom_realtime_profile(settings: AppSettingsVNext) -> str | None:
 
 def build_self_stt_runtime_signature_from_vnext(settings: AppSettingsVNext) -> tuple[object, ...]:
     intent = settings.intent
+    if uses_direct_voice(settings, "self"):
+        return (
+            build_self_stt_provider_signature_from_vnext(settings),
+            build_self_capture_vad_signature_from_vnext(settings),
+            intent.audio.ring_buffer_ms,
+            intent.stt.vad_speech_threshold,
+            self_vad_hangover_ms_from_vnext(settings),
+        )
     provider = intent.stt.provider
     source_mode = effective_self_stt_source_mode(settings)
     source_languages = _self_stt_languages(settings, source_mode)
@@ -805,6 +837,8 @@ def _custom_stt_extra_signature(extra: Mapping[str, object]) -> tuple[object, ..
 
 def build_self_stt_provider_signature_from_vnext(settings: AppSettingsVNext) -> tuple[object, ...]:
     intent = settings.intent
+    if uses_direct_voice(settings, "self"):
+        return (GEMINI_LIVE_TRANSLATE_VOICE_ROUTE, direct_voice_languages(settings, "self"))
     provider = intent.stt.provider
     source_mode = effective_self_stt_source_mode(settings)
     source_languages = _self_stt_languages(settings, source_mode)
@@ -882,7 +916,7 @@ def build_self_capture_vad_signature_from_vnext(settings: AppSettingsVNext) -> t
         audio.input_device,
         STT_INTERNAL_SAMPLE_RATE_HZ,
         1,
-        settings.intent.stt.gpu_device_id,
+        None if uses_direct_voice(settings, "self") else settings.intent.stt.gpu_device_id,
     )
 
 
@@ -1601,6 +1635,8 @@ def build_peer_stt_provider_signature(settings: AppSettingsVNext) -> tuple[objec
 
 
 def build_peer_stt_provider_signature_from_vnext(settings: AppSettingsVNext) -> tuple[object, ...]:
+    if uses_direct_voice(settings, "peer"):
+        return (GEMINI_LIVE_TRANSLATE_VOICE_ROUTE, direct_voice_languages(settings, "peer"))
     resolved = resolve_peer_stt_runtime_config_from_vnext(settings)
     if resolved.provider in STT_CUSTOM_PROVIDERS:
         validate_peer_custom_stt_configuration(
@@ -1676,6 +1712,36 @@ def build_peer_capture_target_from_vnext(settings: AppSettingsVNext) -> PeerCapt
 def build_peer_capture_session_config_from_vnext(
     settings: AppSettingsVNext,
 ) -> PeerCaptureSessionConfig:
+    if uses_direct_voice(settings, "peer"):
+        audio = settings.intent.desktop_audio
+        languages = settings.intent.languages
+        provider_signature = build_peer_stt_provider_signature_from_vnext(settings)
+        target = build_peer_capture_target_from_vnext(settings)
+        return PeerCaptureSessionConfig(
+            provider_id=GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+            provider_signature=provider_signature,
+            runtime_signature=(
+                provider_signature,
+                target,
+                audio.output_device,
+                audio.vad_speech_threshold,
+                audio.vad_hangover_ms,
+                audio.vad_pre_roll_ms,
+                languages.peer_source_mode,
+            ),
+            capture_signature=(audio.output_device, target, STT_INTERNAL_SAMPLE_RATE_HZ),
+            capture_target=target,
+            language=PeerCaptureLanguageFacts(
+                source_mode=languages.peer_source_mode,
+                source_language=languages.effective_peer_source,
+            ),
+            target_sample_rate_hz=STT_INTERNAL_SAMPLE_RATE_HZ,
+            vad_speech_threshold=audio.vad_speech_threshold,
+            vad_hangover_ms=audio.vad_hangover_ms,
+            vad_pre_roll_ms=audio.vad_pre_roll_ms,
+            output_device=audio.output_device,
+            warmup=False,
+        )
     backend = resolve_peer_stt_runtime_config_from_vnext(settings)
     provider_signature = build_peer_stt_provider_signature_from_vnext(settings)
     desktop_audio = settings.intent.desktop_audio

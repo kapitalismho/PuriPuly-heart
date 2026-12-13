@@ -26,7 +26,7 @@ from puripuly_heart.core.openrouter.managed_openrouter_release import (
     ManagedOpenRouterUserFacingError,
 )
 from puripuly_heart.core.readings import ReadingService
-from puripuly_heart.domain.events import SelfTurnPresentation, STTSessionState, UIEvent
+from puripuly_heart.domain.events import SelfTurnPresentation, STTSessionState, UIEvent, UIEventType
 from puripuly_heart.domain.models import OSCMessage, Transcript, Translation
 from puripuly_heart.ui.event_mapping import map_ui_event
 from puripuly_heart.ui.event_projection import (
@@ -488,6 +488,15 @@ class UIEventBridge:
             return
         authority = getattr(event, "delivery_authority", None)
         if authority is not None and not authority.claim_delivery():
+            return
+        if event.type is UIEventType.DIRECT_VOICE_UPDATED:
+            if isinstance(event.payload, SelfTurnPresentation) and (
+                authority is None or authority.claim_presentation()
+            ):
+                try:
+                    self.dashboard_destination.publish_self_turn(event.payload)
+                except Exception as exc:
+                    self._record_output_failure(event, "dashboard", exc)
             return
         mapped = map_ui_event(event)
         if mapped is None:

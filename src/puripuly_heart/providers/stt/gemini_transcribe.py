@@ -7,7 +7,7 @@ import concurrent.futures
 import logging
 import math
 from dataclasses import dataclass, field, replace
-from typing import Any, AsyncIterator, Callable, ClassVar, Sequence
+from typing import Any, AsyncIterator, Awaitable, Callable, ClassVar, Sequence
 from uuid import UUID, uuid4
 
 from puripuly_heart.config.provider_values import GEMINI_TRANSCRIBE_STT_MODEL
@@ -109,7 +109,7 @@ def _create_transports_sync() -> tuple[Any, Any]:
             tls=tls, policy=policy, timeout=None, follow_redirects=True
         )
     except BaseException as primary:
-        _close_failed_preparation(primary, (sync_transport.close,))
+        primary._gemini_cleanup_retry = (sync_transport.close,)
         raise
     return sync_transport, async_transport
 
@@ -139,14 +139,23 @@ def _prepare_gemini_resources_sync(
     api_key: str, language_codes: Sequence[str], custom_vocabulary: Sequence[str]
 ) -> _GeminiClientResources:
     config = _build_live_config_sync(language_codes, custom_vocabulary)
+    try:
+        return _prepare_live_resources_sync(api_key, config)
+    except BaseException as primary:
+        if closers := getattr(primary, "_gemini_cleanup_retry", ()):
+            _close_failed_preparation(primary, closers)
+        raise
+
+
+def _prepare_live_resources_sync(api_key: str, config: Any) -> _GeminiClientResources:
     sync_transport, async_transport = _create_transports_sync()
     try:
         http_options = _build_http_options_sync(sync_transport, async_transport)
         client = _create_genai_client_sync(api_key, http_options)
     except BaseException as primary:
-        _close_failed_preparation(
-            primary,
-            (sync_transport.close, lambda: asyncio.run(async_transport.aclose())),
+        primary._gemini_cleanup_retry = (
+            sync_transport.close,
+            lambda: asyncio.run(async_transport.aclose()),
         )
         raise
     return _GeminiClientResources(
@@ -154,6 +163,17 @@ def _prepare_gemini_resources_sync(
         sync_transport=sync_transport,
         async_transport=async_transport,
         config=config,
+    )
+
+
+def _live_resource_closers(
+    resources: _GeminiClientResources,
+) -> tuple[Callable[[], Awaitable[None]], ...]:
+    return (
+        resources.client.aio.aclose,
+        lambda: asyncio.to_thread(resources.client.close),
+        resources.async_transport.aclose,
+        lambda: asyncio.to_thread(resources.sync_transport.close),
     )
 
 
@@ -598,10 +618,8 @@ class _GeminiTranscribeLiveSession(STTBackendSession):
         self._teardown_done = not self._cleanup_retry
 
     async def _close_resources(self, resources: _GeminiClientResources) -> None:
-        await self._best_effort_close(resources.client.aio.aclose)
-        await self._best_effort_close(lambda: asyncio.to_thread(resources.client.close))
-        await self._best_effort_close(resources.async_transport.aclose)
-        await self._best_effort_close(lambda: asyncio.to_thread(resources.sync_transport.close))
+        for close in _live_resource_closers(resources):
+            await self._best_effort_close(close)
 
     def _retain_startup_cause(self, exception: BaseException) -> None:
         if isinstance(exception, asyncio.CancelledError):

@@ -59,6 +59,8 @@ class VrcOscReceiver:
             self._mute_packet_handler(is_muted)
             return
 
+        self.state.update_raw(is_muted)
+
         if self._mute_task is not None and not self._mute_task.done():
             self._mute_task.cancel()
 

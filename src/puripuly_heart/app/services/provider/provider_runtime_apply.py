@@ -235,6 +235,7 @@ class ProviderRuntimeOwner:
     peer_runtime_convergence: ProviderRuntimePeerConvergenceProvider = (
         _unknown_peer_runtime_convergence
     )
+    retry_missing_llm: Callable[[object], bool] = lambda _settings: True
     preset_translation_converged: Callable[[object], bool] = lambda _settings: False
     retire_preset_translation: ProviderRuntimeSettingsEffect | None = None
     apply_preset_translation: PresetTranslationEffect | None = None
@@ -260,7 +261,9 @@ class ProviderRuntimeOwner:
                 self_signature = self.self_signature_builder(current_settings)
             if peer_signature is None:
                 peer_signature = self.peer_signature_builder(current_settings, None)
-            if llm_signature is None:
+            if llm_signature is None or (
+                llm_signature == () and not self.retry_missing_llm(next_settings)
+            ):
                 llm_signature = self.llm_signature_builder(current_settings)
         next_self_signature = self.self_signature_builder(next_settings)
         next_peer_signature = self.peer_signature_builder(

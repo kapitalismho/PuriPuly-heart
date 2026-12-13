@@ -415,6 +415,7 @@ class SelfTranslationChannelOwner:
         text = text.strip()
         if not text:
             raise ValueError("text must be non-empty")
+        configuration = self.config_snapshot().value
         operation_identity = current_diagnostic_operation()
         utterance_id = uuid4()
         self.runtime.remember_source(utterance_id, source)
@@ -436,7 +437,7 @@ class SelfTranslationChannelOwner:
             turn_kind="manual",
             wait_for_parent=(
                 not self.translation_requests.provider_available
-                or not self.config_snapshot().value.translation_enabled
+                or not (configuration.translation_enabled or configuration.self_direct_voice)
             ),
             **operation_identity,
         )
@@ -1255,7 +1256,9 @@ class SelfTranslationChannelOwner:
                     "self",
                     configuration,
                 ),
-                translation_will_follow=self._overlay_translation_will_follow(configuration),
+                translation_will_follow=self._overlay_translation_will_follow(
+                    configuration, manual=turn_kind == "manual"
+                ),
             )
         if is_final and finalized:
             self._clear_runtime_latency_bookkeeping(transcript.utterance_id)
@@ -1341,12 +1344,17 @@ class SelfTranslationChannelOwner:
 
     def _overlay_translation_will_follow(
         self,
-        configuration: TranslationRuntimeConfig | None = None,
+        configuration: TranslationRuntimeConfig,
+        *,
+        manual: bool,
     ) -> bool:
         return (
             self.output_projection.has_overlay_destination
             and self.translation_requests.provider_available
-            and self.translation_requests.translation_enabled_for("self", configuration)
+            and (
+                (manual and configuration.self_direct_voice)
+                or self.translation_requests.translation_enabled_for("self", configuration)
+            )
         )
 
     def _require_ingress(self) -> None:

@@ -21,3 +21,4 @@ class TranslationRuntimeSettingsValues:
     low_latency_merge_gap_ms: int
     low_latency_spec_retry_max: int
     concurrency_limit: int
+    self_direct_voice: bool = False

@@ -70,11 +70,13 @@ from puripuly_heart.core.runtime.output_batch import (
     OutputDestination,
 )
 from puripuly_heart.domain.events import SelfTurnPresentation
-from puripuly_heart.domain.models import ChannelId, OSCMessage
+from puripuly_heart.domain.models import ChannelId, ChatboxPageCoverage, OSCMessage
 
 OutputRuntimeState = Literal["open", "closing", "closed"]
 SELF_SPEECH_TYPING_REASON = "self_speech_pending"
 _COMPLETED_PUBLICATION_LIMIT = COMPLETED_BATCH_LIMIT
+_SELF_STREAM_PAGE_SUCCESS = {"first_page_sent", "revision_page_sent", "pages_reused"}
+_SELF_STREAM_SEND_FAILURE = {"output_send_failed", "page_send_failed", "destination_publish_failed"}
 logger = logging.getLogger(__name__)
 
 
@@ -154,10 +156,10 @@ class _SelfStreamDelivery:
     offered_source_revision: int = 0
     promotion_revision: int = -1
     offered_fingerprint: tuple[object, ...] | None = None
-    sent_fingerprint: tuple[object, ...] | None = None
     receipt: str | None = None
     settled: bool = False
     batch: DestinationBatch | None = None
+    is_current: Callable[[], bool] | None = None
 
 
 @dataclass(slots=True)
@@ -792,18 +794,26 @@ class OutputRuntime:
         self._state = "closed"
 
     async def publish_self_turn(
-        self, snapshot: SelfTurnPresentation, configuration: TranslationRuntimeConfig
+        self,
+        snapshot: SelfTurnPresentation,
+        configuration: TranslationRuntimeConfig,
+        *,
+        is_current: Callable[[], bool] | None = None,
     ) -> None:
-        if self._state != "open":
+        if self._state != "open" or (is_current is not None and not is_current()):
             return
         if snapshot.utterance_id in self._self_stream_completed:
             return
         state = self._self_streams.get(snapshot.utterance_id)
         if state is None:
-            state = _SelfStreamDelivery(snapshot, configuration)
+            state = _SelfStreamDelivery(
+                snapshot,
+                configuration,
+                is_current=is_current,
+            )
             self._self_streams[snapshot.utterance_id] = state
             async with self._batch_admission.lock:
-                if self._state != "open":
+                if self._state != "open" or (is_current is not None and not is_current()):
                     self._self_streams.pop(snapshot.utterance_id, None)
                     return
                 self._batch_admission.admit_parent(
@@ -858,6 +868,12 @@ class OutputRuntime:
         state = self._self_streams.get(message.utterance_id)
         if (
             status == "page_send_failed"
+            and state is not None
+            and message.presentation_revision == state.offered_revision
+        ):
+            state.receipt = status
+        if (
+            status == "page_send_failed"
             or state is None
             or message.presentation_revision != state.offered_revision
         ):
@@ -884,12 +900,10 @@ class OutputRuntime:
                 )
             return
         state.receipt = status
-        if status == "first_page_sent":
-            state.sent_fingerprint = state.offered_fingerprint
         result = self._observe_result(
             status=(
                 OUTPUT_ROUTING_DECISION_PUBLISHED
-                if status == "first_page_sent"
+                if status in _SELF_STREAM_PAGE_SUCCESS
                 else OUTPUT_ROUTING_DECISION_SKIPPED
             ),
             route=OUTPUT_ROUTE_SELF_CHATBOX,
@@ -900,6 +914,7 @@ class OutputRuntime:
                 "stage": "self_stream_delivery",
                 "physical_ack": False,
                 "presentation_revision": message.presentation_revision,
+                "self_turn_final": state.snapshot.status != "active",
                 "source_revision": state.offered_source_revision,
                 "turn_generation": message.turn_generation,
                 "turn_order": message.turn_order,
@@ -926,6 +941,8 @@ class OutputRuntime:
             for state in ordered:
                 snapshot = state.snapshot
                 if state.batch is not None and state.batch.disposition is not None:
+                    state.settled = True
+                if state.is_current is not None and not state.is_current():
                     state.settled = True
                 if state.settled:
                     continue
@@ -971,21 +988,30 @@ class OutputRuntime:
                     )
                     indexes = tuple(index for index, _ in ready)
                     languages = tuple(target.target_language for _, target in ready)
+                    include_source = (
+                        state.configuration.chatbox_include_source
+                        and len(snapshot.targets) == 1
+                        and (state.is_current is None or bool(snapshot.source_text))
+                    )
                     payload = self._merge_chatbox_text(
                         transcript_text=snapshot.source_text,
                         translation_text=translation_text,
-                        include_source=(
-                            state.configuration.chatbox_include_source
-                            and len(snapshot.targets) == 1
-                        ),
+                        include_source=include_source,
                         source_format=state.configuration.chatbox_source_format,
                     )
-                    fingerprint = (payload, snapshot.source_text, indexes, languages)
+                    coverage = (
+                        None
+                        if snapshot.direct_voice_channel == "self"
+                        else (snapshot.source_revision, snapshot.source_text, indexes, languages)
+                    )
+                    fingerprint = (payload, coverage)
+                    same_offer = state.offered_fingerprint == fingerprint
+                    already_sent = same_offer and state.receipt in _SELF_STREAM_PAGE_SUCCESS
                     if (
                         terminal
-                        and state.offered_fingerprint == fingerprint
+                        and same_offer
                         and state.promotion_revision != snapshot.revision
-                        and (state.sent_fingerprint == fingerprint or state.receipt is None)
+                        and (already_sent or state.receipt is None)
                     ):
                         promote = getattr(self.chatbox, "promote_self_turn", None)
                         if promote is not None:
@@ -1000,7 +1026,7 @@ class OutputRuntime:
                             metadata={
                                 "stage": "self_turn_status_promoted",
                                 "physical_ack": False,
-                                "reused_preview_send": state.sent_fingerprint == fingerprint,
+                                "reused_preview_send": already_sent,
                                 "queued_payload": state.receipt is None,
                                 "presentation_revision": snapshot.revision,
                                 "preview_revision": state.offered_revision,
@@ -1009,12 +1035,17 @@ class OutputRuntime:
                         )
                         if self._self_stream_delivery_observer is not None:
                             self._self_stream_delivery_observer(result.decision)
-                    if state.sent_fingerprint == fingerprint:
+                    if already_sent:
                         if terminal:
                             state.settled = True
                     elif state.offered_revision != snapshot.revision:
-                        same_pending = (
-                            state.offered_fingerprint == fingerprint and state.receipt is None
+                        same_pending = same_offer and (
+                            state.receipt is None
+                            or state.promotion_revision == snapshot.revision
+                            or (
+                                state.is_current is not None
+                                and state.receipt not in _SELF_STREAM_SEND_FAILURE
+                            )
                         )
                         if not same_pending:
                             state.offered_revision = snapshot.revision
@@ -1026,10 +1057,7 @@ class OutputRuntime:
                                 channel="self",
                                 transcript_text=snapshot.source_text,
                                 translation_text=translation_text,
-                                include_source=(
-                                    state.configuration.chatbox_include_source
-                                    and len(snapshot.targets) == 1
-                                ),
+                                include_source=include_source,
                                 source_format=state.configuration.chatbox_source_format,
                                 retention_format=state.configuration.chatbox_retention_format,
                                 presentation_revision=snapshot.revision,
@@ -1039,6 +1067,8 @@ class OutputRuntime:
                                 target_languages=languages,
                                 self_speech=True,
                                 self_turn_final=terminal,
+                                is_current=state.is_current,
+                                page_coverage=coverage,
                             )
                             if result.decision.decision != OUTPUT_ROUTING_DECISION_PUBLISHED:
                                 state.receipt = "destination_publish_failed"
@@ -1054,7 +1084,9 @@ class OutputRuntime:
                 if state.settled and state.batch is not None and state.batch.disposition is None:
                     async with self._batch_admission.lock:
                         self._batch_admission.release(state.batch, state.receipt or "applied")
-                if state.settled and state.snapshot.status != "active":
+                if state.settled and (
+                    state.snapshot.status != "active" or state.is_current is not None
+                ):
                     parent_id = state.snapshot.utterance_id
                     self._self_streams.pop(parent_id, None)
                     self._self_stream_completed[parent_id] = None
@@ -1081,6 +1113,8 @@ class OutputRuntime:
         self_turn_final: bool | None = None,
         operation_id: str | None = None,
         request_id: str | None = None,
+        is_current: Callable[[], bool] | None = None,
+        page_coverage: ChatboxPageCoverage | None = None,
     ) -> OutputPublicationResult:
         message = OSCMessage(
             utterance_id=publication_id,
@@ -1099,6 +1133,8 @@ class OutputRuntime:
             self_speech=self_speech,
             operation_id=operation_id,
             request_id=request_id,
+            is_current=is_current,
+            page_coverage=page_coverage,
             retention=(
                 chatbox_retention(
                     retention_format,
@@ -1417,14 +1453,14 @@ class OutputRuntime:
             },
         )
 
-    async def submit_self_overlay_event(
+    async def submit_caption_overlay_event(
         self,
         event: OverlayEventUnion,
         *,
         on_failure: Callable[[], None] | None = None,
     ) -> None:
-        if event.channel != "self":
-            raise ValueError("Self overlay handoff requires a Self event")
+        if event.channel != "self" and event.direct_voice_is_current is None:
+            raise ValueError("caption handoff requires a Self or direct voice event")
         admitted = asyncio.Event()
 
         async def deliver() -> OutputPublicationResult:
@@ -1439,7 +1475,7 @@ class OutputRuntime:
             finally:
                 admitted.set()
 
-        task = self._create_task(deliver(), task_name="self-overlay-delivery")
+        task = self._create_task(deliver(), task_name=f"{event.channel}-overlay-delivery")
         self._active_delivery_tasks.add(task)
         task.add_done_callback(self._active_delivery_tasks.discard)
         await admitted.wait()
@@ -1458,10 +1494,14 @@ class OutputRuntime:
             raise ValueError("overlay output requires a product channel")
         if not event.event_id.strip():
             raise ValueError("overlay output requires a publication identity")
-        if event.channel == "peer" and (
-            publication_generation is not None
-            or source_order is not None
-            or self._peer_generation is not None
+        if (
+            event.direct_voice_is_current is None
+            and event.channel == "peer"
+            and (
+                publication_generation is not None
+                or source_order is not None
+                or self._peer_generation is not None
+            )
         ):
             return await self._submit_peer_overlay_event(
                 event,
@@ -1555,6 +1595,13 @@ class OutputRuntime:
         if current_task is None:
             raise RuntimeError("overlay publication task is unavailable")
         async with self._batch_admission.lock:
+            if event.direct_voice_is_current is not None and not event.direct_voice_is_current():
+                self._batch_admission.release(batch, "publication_revoked")
+                return self._overlay_rejection_result(
+                    event,
+                    publication_kind=publication_kind,
+                    reason="publication_revoked",
+                )
             if self._state != "open" or self.overlay_sink is not overlay_sink:
                 self._batch_admission.release(batch, "destination_replaced")
                 return self._overlay_rejection_result(
@@ -2341,6 +2388,12 @@ class OutputRuntime:
         publication_scope: str,
         publication_key: tuple[OutputRoute, str],
     ) -> OutputPublicationResult | None:
+        if event.direct_voice_is_current is not None and not event.direct_voice_is_current():
+            return self._overlay_rejection_result(
+                event,
+                publication_kind=publication_kind,
+                reason="publication_revoked",
+            )
         if self._state != "open":
             return self._overlay_rejection_result(
                 event,

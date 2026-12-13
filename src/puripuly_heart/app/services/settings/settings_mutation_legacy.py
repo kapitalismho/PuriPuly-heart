@@ -56,6 +56,8 @@ ORDER21_TRANSLATION_PROVIDER_SETTINGS_PATHS: Final[tuple[str, ...]] = (
 ORDER22_STT_LANGUAGE_AUDIO_SETTINGS_PATHS: Final[tuple[str, ...]] = (
     "intent.stt.provider",
     "intent.peer_stt.provider",
+    "intent.translation.self_voice_route",
+    "intent.translation.peer_voice_route",
     "intent.languages.source_language",
     "intent.languages.target_language",
     "intent.languages.secondary_target_language",

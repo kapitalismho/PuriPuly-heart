@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from dataclasses import replace
 
 import pytest
 
@@ -614,6 +615,106 @@ def test_newer_active_revision_replaces_all_unsent_pages() -> None:
     assert replacement["target_indexes"] == (0, 1)
     assert replacement["target_languages"] == ("zh-CN", "ja")
     assert all("abcdefgh" not in str(fields) for _event, fields in stages)
+
+
+def test_revisions_continue_from_the_sent_prefix_and_correct_a_displayed_page() -> None:
+    clock, sender = FakeClock(), FakeSender()
+    paginator = ChatboxPaginator(sender, clock, max_chars=4)
+    head = _message("aaaa", clock, turn_generation=1, turn_order=1, presentation_revision=1)
+    paginator.enqueue(head)
+    clock.advance(1)
+    paginator.enqueue(replace(head, presentation_revision=2, text="aaaaxxxxzzzz"))
+    clock.advance(1)
+    paginator.enqueue(replace(head, presentation_revision=3, text="aaaaaaaa1111"))
+    paginator.process_due()
+    assert sender.sent == ["aaaa"]
+    clock.advance(1)
+    paginator.process_due()
+    assert sender.sent == ["aaaa", "aaaa"]
+
+    clock.advance(1)
+    paginator.enqueue(replace(head, presentation_revision=4, text="aaaaaaaa2222"))
+    clock.advance(2)
+    paginator.process_due()
+    assert sender.sent == ["aaaa", "aaaa", "2222"]
+    clock.advance(1)
+    paginator.enqueue(replace(head, presentation_revision=5, text="aaaabbbb3333"))
+    assert sender.sent == ["aaaa", "aaaa", "2222", "bbbb"]
+    clock.advance(2)
+    paginator.process_due()
+    assert sender.sent[-1] == "bbbb"
+    clock.advance(1)
+    paginator.process_due()
+    assert sender.sent[-2:] == ["bbbb", "3333"]
+
+
+def test_correction_skips_unchanged_later_positions_without_spending_intervals_on_them() -> None:
+    clock, sender = FakeClock(), FakeSender()
+    paginator = ChatboxPaginator(sender, clock, max_chars=4)
+    original = _message("aaaabbbbcccc", clock, turn_generation=1, turn_order=1)
+    paginator.enqueue(original)
+    for _ in range(2):
+        clock.advance(3)
+        paginator.process_due()
+    paginator.enqueue(replace(original, presentation_revision=1, text="aaaaxxxxccccdddd"))
+    assert sender.sent == ["aaaa", "bbbb", "cccc", "xxxx"]
+    clock.advance(2)
+    paginator.process_due()
+    assert sender.sent[-1] == "xxxx"
+    clock.advance(1)
+    paginator.process_due()
+    assert sender.sent == ["aaaa", "bbbb", "cccc", "xxxx", "dddd"]
+
+
+def test_shrink_retracts_last_successful_page_after_its_replacement_failed() -> None:
+    clock = FakeClock()
+    sender = SelectivelyFailingSender(fail_texts={"BAD!"})
+    paginator = ChatboxPaginator(sender, clock, max_chars=4)
+    original = _message("HEADOLD!", clock, turn_generation=1, turn_order=1)
+    paginator.enqueue(original)
+    clock.advance(3)
+    paginator.process_due()
+    paginator.enqueue(replace(original, presentation_revision=1, text="HEADBAD!"))
+    paginator.enqueue(replace(original, presentation_revision=2, text="HEAD"))
+    assert sender.attempted == ["HEAD", "OLD!", "BAD!", "HEAD"]
+    assert sender.sent == ["HEAD", "OLD!", "HEAD"]
+
+
+def test_revised_suffix_does_not_skip_failed_pages() -> None:
+    clock = FakeClock()
+    sender = SelectivelyFailingSender(fail_texts={"bbbb"})
+    paginator = ChatboxPaginator(sender, clock, max_chars=4)
+    head = _message("aaaabbbbcccc", clock, turn_generation=1, turn_order=1)
+    paginator.enqueue(head)
+    clock.advance(3)
+    paginator.process_due()
+    clock.advance(3)
+    paginator.process_due()
+    assert sender.sent == ["aaaa", "cccc"]
+
+    sender.fail_texts.clear()
+    paginator.enqueue(replace(head, presentation_revision=1, text="aaaabbbbdddd"))
+    assert sender.sent == ["aaaa", "cccc", "bbbb"]
+    clock.advance(3)
+    paginator.process_due()
+    assert sender.sent[-1] == "dddd"
+
+
+def test_revoking_revised_suffix_drops_it_without_suppressing_fresh_repeated_speech() -> None:
+    clock, sender = FakeClock(), FakeSender()
+    paginator = ChatboxPaginator(sender, clock, max_chars=4)
+    current = True
+    head = _message("aaaaold!", clock, turn_generation=1, turn_order=1)
+    paginator.enqueue(head)
+    paginator.enqueue(
+        replace(head, presentation_revision=1, text="aaaanew!", is_current=lambda: current)
+    )
+    current = False
+    clock.advance(3)
+    paginator.process_due()
+    assert sender.sent == ["aaaa"]
+    paginator.enqueue(_message("aaaa", clock, turn_generation=1, turn_order=2))
+    assert sender.sent == ["aaaa", "aaaa"]
 
 
 def test_newer_pending_revision_replaces_in_place_behind_system_message() -> None:

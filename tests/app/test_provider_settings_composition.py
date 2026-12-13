@@ -4,19 +4,25 @@ from types import SimpleNamespace
 
 import pytest
 
+from puripuly_heart.app.services.osc.state_publisher import state_from_settings
 from puripuly_heart.app.services.settings.settings_application import (
     settings_view_surface_snapshots,
+)
+from puripuly_heart.app.wiring.wiring_provider_runtime import (
+    project_translation_runtime_settings_from_vnext,
 )
 from puripuly_heart.app.wiring.wiring_stt_factory import (
     build_self_capture_session_config_from_vnext,
 )
 from puripuly_heart.composition.application_runtime import compose_application_runtime
-from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.config.settings_vnext.facade import load_vnext_settings, save_vnext_settings
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.ui.components.settings.settings_modal import SettingsModal
 from puripuly_heart.ui.i18n import t
 from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
+from puripuly_heart.ui.views.dashboard import DashboardView
 from puripuly_heart.ui.views.settings import SettingsView
+from tests.helpers.flet_page import attach_dummy_page
 
 
 def _diarization_values(settings: AppSettingsVNext) -> dict[str, bool]:
@@ -167,9 +173,7 @@ async def test_shared_speaker_recognition_survives_overlapping_apply_and_provide
     committed = app._settings.settings.canonical
     assert committed is not None
     assert _diarization_values(committed) == {"soniox": True, "elevenlabs_scribe": True}
-    assert view._peer_stt_text.content.value == view._stt_provider_display_label(
-        STTProviderName.SONIOX
-    )
+    assert view._peer_stt_text.content.value == t("provider.soniox")
     assert shown() == t("settings.option.off")
     assert view.has_provider_changes
 
@@ -227,6 +231,110 @@ async def test_custom_realtime_gui_profile_draft_is_committed_with_endpoint_and_
         model="gpt-live-transcribe",
         realtime_profile="official",
     )
+
+
+@pytest.mark.parametrize(("enter", "leave"), [(0, 1), (1, 2), (2, 0)])
+async def test_live_translate_links_all_pickers_and_restores_the_previous_engines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enter: int, leave: int
+) -> None:
+    monkeypatch.setattr(SettingsView, "_load_secrets", lambda self, *_: None)
+    monkeypatch.setattr(SettingsView, "update", lambda self: None)
+    view = SettingsView()
+    attach_dummy_page(monkeypatch, view)
+    dashboard = DashboardView()
+    presentation = FletUiPresentationAdapter(
+        SimpleNamespace(debug_ui_preview=False, view_settings=view, view_dashboard=dashboard)
+    )
+    path = tmp_path / "settings.json"
+    app = compose_application_runtime(presentation=presentation, config_path=path)
+    base = AppSettingsVNext()
+    initial = replace(
+        base,
+        intent=replace(
+            base.intent,
+            stt=replace(base.intent.stt, provider="soniox"),
+            languages=replace(base.intent.languages, secondary_source_language="en"),
+        ),
+    )
+    assert save_vnext_settings(path, initial).ok
+    app._settings.settings.canonical = initial
+    provider, general, prompt, overlay = settings_view_surface_snapshots(initial)
+    presentation.render_settings(
+        provider=provider, general=general, prompt=prompt, overlay=overlay, config_path=path
+    )
+    assert not view._gemini_key.visible
+    opened = []
+    monkeypatch.setattr(
+        SettingsModal, "open", lambda modal, current: opened.append((modal, current))
+    )
+
+    direct = "gemini-4-live-translate"
+    legacy = "asr_llm"
+    controls = (view._stt_text, view._peer_stt_text, view._llm_text)
+    previous = tuple(control.content.value for control in controls)
+    original = (
+        initial.intent.stt.provider,
+        initial.intent.peer_stt.provider,
+        initial.intent.translation.model,
+    )
+    controls[enter].on_click(None)
+    modal, current = opened.pop()
+    assert current == original[enter]
+    sections = list(dict.fromkeys(opt.section for opt in modal._options if opt.section))
+    option = next(option for option in modal._options if option.value == direct)
+    assert option.description == ""
+    if enter == 2:
+        assert option.section == t("settings.translation_model.section.all_in_one")
+        assert sections.index(option.section) == (
+            sections.index(t("settings.translation_model.section.local")) + 1
+        )
+    else:
+        assert option.section == t("settings.stt.section.all_in_one")
+        assert sections.index(option.section) == (
+            sections.index(t("settings.stt.section.gpu_inference")) + 1
+        )
+    modal._on_select(option.value)
+    assert all(control.content.value == option.label for control in controls)
+    assert view._gemini_key.visible
+    assert not hasattr(view, "_voice_translation_help")
+    assert not view._soniox_key.visible and not view._custom_vocab_card.visible
+    assert load_vnext_settings(path).settings == initial
+
+    intent = view.build_provider_apply_settings()
+    assert intent is not None
+    assert (await app.apply_settings_change(intent)).saved
+    view.acknowledge_provider_apply_settings(intent)
+    first_saved = load_vnext_settings(path).settings
+    assert first_saved is not None
+    assert first_saved.intent.translation.self_voice_route == direct
+    assert first_saved.intent.translation.peer_voice_route == direct
+    assert first_saved.intent.languages.secondary_source_language == "en"
+    assert dashboard._effective_secondary_source_code() == ""
+    assert state_from_settings(first_saved).self_secondary_source_language == ""
+    assert project_translation_runtime_settings_from_vnext(first_saved).self_source_mode == "manual"
+
+    controls[leave].on_click(None)
+    modal, current = opened.pop()
+    assert current == direct
+    modal._on_select(original[leave])
+    assert not view._gemini_key.visible and view._soniox_key.visible
+    assert tuple(control.content.value for control in controls) == previous
+    revert = view.build_provider_apply_settings()
+    assert revert is not None
+    assert (await app.apply_settings_change(revert)).saved
+
+    saved = load_vnext_settings(path).settings
+    assert saved is not None
+    assert saved.intent.translation.self_voice_route == legacy
+    assert saved.intent.translation.peer_voice_route == legacy
+    assert saved.intent.translation.model == initial.intent.translation.model
+    assert saved.intent.translation.connection == initial.intent.translation.connection
+    assert saved.intent.stt == initial.intent.stt
+    assert saved.intent.peer_stt == initial.intent.peer_stt
+    assert saved.intent.languages.secondary_source_language == "en"
+    assert dashboard._effective_secondary_source_code() == "en"
+    assert state_from_settings(saved).self_secondary_source_language == "en"
+    assert project_translation_runtime_settings_from_vnext(saved).self_source_mode == "auto"
 
 
 async def test_secondary_source_survives_composed_provider_switch(

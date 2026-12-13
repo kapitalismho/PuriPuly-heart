@@ -8,6 +8,7 @@ from puripuly_heart.app.services.peer_application import (
     PeerApplicationOwner,
     PeerApplicationState,
 )
+from puripuly_heart.config.translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import LocalASRProviderRuntimePort
 
 
@@ -31,6 +32,7 @@ class PeerApplicationStateAdapter:
     runtime_provider: RuntimeProvider
     overlay_owner_provider: OverlayOwnerProvider
     ingress_frozen_provider: IngressFrozenProvider
+    direct_voice_ready: Callable[[], bool] | None = None
 
     def state(
         self,
@@ -57,10 +59,15 @@ class PeerApplicationStateAdapter:
                 resolved_settings.provider_id if resolved_settings is not None else None
             ),
             runtime_available=runtime is not None,
-            peer_provider_available=bool(
-                activation_requested
-                and runtime is not None
-                and runtime.snapshot.channel_for("peer").provider_id is not None
+            peer_provider_available=(
+                self.direct_voice_ready is not None and self.direct_voice_ready()
+                if resolved_settings is not None
+                and resolved_settings.provider_id == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+                else bool(
+                    activation_requested
+                    and runtime is not None
+                    and runtime.snapshot.channel_for("peer").provider_id is not None
+                )
             ),
             overlay_state=overlay.snapshot.state,
             ingress_frozen=self.ingress_frozen_provider(),

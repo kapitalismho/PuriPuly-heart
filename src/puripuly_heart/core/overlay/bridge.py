@@ -5,7 +5,7 @@ import json
 import logging
 import time
 from collections import OrderedDict, deque
-from collections.abc import Coroutine, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Mapping
 from dataclasses import InitVar, dataclass, field, replace
 from typing import Any
 
@@ -628,14 +628,12 @@ class OverlayBridge:
                             if self._mailbox.startup_barrier_epoch == epoch:
                                 self._mailbox.replay_required = True
                             continue
-                        message = self._mailbox.revalidated_scene_message(
-                            scene,
-                            startup_runtime_controls=self._startup_runtime_controls(),
-                        )
                         written = await self._write_message(
                             connection,
                             epoch,
-                            message,
+                            lambda: self._mailbox.revalidated_scene_message(
+                                scene, startup_runtime_controls=self._startup_runtime_controls()
+                            ),
                             timeout=_SCENE_WRITE_TIMEOUT_SECONDS,
                             scene_revision=scene.snapshot.revision,
                             payload_type="snapshot",
@@ -668,7 +666,7 @@ class OverlayBridge:
         self,
         connection: ServerConnection,
         epoch: int,
-        message: str,
+        message: str | Callable[[], str],
         *,
         timeout: float,
         scene_revision: int | None,

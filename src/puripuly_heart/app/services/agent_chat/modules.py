@@ -54,6 +54,8 @@ MODULE_FIELDS = {
     ),
     "translation": (
         "translation.model",
+        "translation.self_voice_route",
+        "translation.peer_voice_route",
         "translation.connection",
         "translation.connection_history",
         "translation.previous_llm_model",
