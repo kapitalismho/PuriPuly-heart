@@ -33,14 +33,14 @@ async def test_saved_chatbox_format_reaches_self_output_after_apply_and_restart(
     monkeypatch.setenv("SONIOX_API_KEY", "synthetic-readiness-only")
     asr = _ScopedProviderFactory()
     monkeypatch.setattr(application_runtime, "SharedSTTProviderFactory", lambda **_: asr)
-    chatbox: deque[str] = deque(maxlen=4)
+    chatbox: deque[str] = deque(maxlen=5)
 
     class RecordingSender(VrchatOscUdpSender):
         def send_chatbox(self, text: str) -> None:
             chatbox.append(text)
 
     monkeypatch.setattr(wiring_runtime_pipeline, "VrchatOscUdpSender", RecordingSender)
-    custom = "[{translation}]\\n{original}"
+    custom = "{previous_original:30} ({previous_translation})\\n[{translation}]\\n{original}"
 
     async def deliver(app, text: str, request_id: str) -> None:
         delivered = len(chatbox)
@@ -58,6 +58,7 @@ async def test_saved_chatbox_format_reaches_self_output_after_apply_and_restart(
     )
     assert applied["status"] == "applied"
     await deliver(app, "sample two", "custom-turn")
+    await deliver(app, "sample three", "follow-up-turn")
     await app.stop()
     assert load_vnext_settings(path).settings.intent.osc.chatbox_source_format == custom
 
@@ -65,11 +66,12 @@ async def test_saved_chatbox_format_reaches_self_output_after_apply_and_restart(
     await fresh.start()
     enabled = await operation(fresh, "translation.set", {"enabled": True}, "enable-fresh")
     assert enabled["status"] in {"applied", "noop"}
-    await deliver(fresh, "sample three", "restarted-turn")
+    await deliver(fresh, "sample four", "restarted-turn")
 
     assert list(chatbox) == [
         "sample one (Synthetic translation)",
         "[Synthetic translation]\nsample two",
-        "[Synthetic translation]\nsample three",
+        "sample two (Synthetic translation)\n[Synthetic translation]\nsample three",
+        "[Synthetic translation]\nsample four",
     ]
-    assert len(http.index_requests) == 3
+    assert len(http.index_requests) == 4
