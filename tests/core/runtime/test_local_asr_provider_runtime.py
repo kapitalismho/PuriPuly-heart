@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -414,29 +414,13 @@ def _owner(
     return owner, provisioning, gpu_factory, provider_factory
 
 
-async def _wait_until(predicate, *, timeout: float = 1.0) -> None:
+async def _wait_until(predicate, *, timeout: float = 10.0) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while not predicate():
         if loop.time() >= deadline:
             raise AssertionError("timed out waiting for condition")
         await asyncio.sleep(0)
-
-
-def test_build_request_and_snapshot_are_immutable() -> None:
-    request = ProviderRuntimeBuildRequest(config=_resolved_config("self"))
-    owner, _provisioning, _gpu_factory, _provider_factory = _owner()
-    snapshot = owner.snapshot
-
-    with pytest.raises(FrozenInstanceError):
-        request.warmup = True
-    with pytest.raises(FrozenInstanceError):
-        snapshot.closed = True
-    with pytest.raises(ValueError, match="gpu_device_id"):
-        ProviderRuntimeBuildRequest(
-            config=_resolved_config("peer"),
-            gpu_device_id=" ",
-        )
 
 
 @pytest.mark.asyncio

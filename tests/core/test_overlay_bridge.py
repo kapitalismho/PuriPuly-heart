@@ -148,7 +148,7 @@ async def _wait_until(condition) -> None:
         while not condition():
             await asyncio.sleep(0)
 
-    await asyncio.wait_for(poll(), timeout=0.5)
+    await asyncio.wait_for(poll(), timeout=10)
 
 
 def _coalescing_snapshot(

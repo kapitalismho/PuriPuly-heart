@@ -800,7 +800,7 @@ async def _ready_shutdown_worker(
                     if workers:
                         try:
                             worker_pid = int(pid_path.read_text(encoding="ascii"))
-                        except FileNotFoundError:
+                        except FileNotFoundError, PermissionError, ValueError:
                             pass
                         else:
                             break

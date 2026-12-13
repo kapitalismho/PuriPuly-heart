@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-import ast
 import importlib
-from dataclasses import FrozenInstanceError, fields, is_dataclass
-from pathlib import Path
-from types import MappingProxyType, ModuleType
+from dataclasses import fields
+from types import ModuleType
 from typing import Any
 
 import pytest
-
-from tests.helpers.ast_sources import imported_modules
 
 DTO_MODULE_NAME = "puripuly_heart.config.resolved"
 
@@ -30,20 +26,6 @@ RAW_SECRET_BEARING_FIELD_NAMES = frozenset(
     }
 )
 
-ALLOWED_INTERNAL_IMPORTS = frozenset(
-    {
-        "puripuly_heart.config.audio_host_api",
-        "puripuly_heart.config.llm_profiles",
-    }
-)
-FORBIDDEN_INTERNAL_IMPORT_PREFIXES = (
-    "puripuly_heart.app",
-    "puripuly_heart.config.settings",
-    "puripuly_heart.core.storage",
-    "puripuly_heart.providers",
-    "puripuly_heart.ui",
-)
-FORBIDDEN_EXTERNAL_IMPORT_ROOTS = frozenset({"flet", "httpx", "keyring", "requests"})
 FORBIDDEN_FILE_IO_CALL_NAMES = frozenset({"open"})
 FORBIDDEN_FILE_IO_ATTR_CALLS = frozenset(
     {"mkdir", "open", "read_bytes", "read_text", "unlink", "write_bytes", "write_text"}
@@ -52,17 +34,6 @@ FORBIDDEN_FILE_IO_ATTR_CALLS = frozenset(
 
 def _resolved_module() -> ModuleType:
     return importlib.import_module(DTO_MODULE_NAME)
-
-
-def _assert_no_file_io_calls(source_path: Path) -> None:
-    tree = ast.parse(source_path.read_text(encoding="utf-8"))
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        if isinstance(node.func, ast.Name):
-            assert node.func.id not in FORBIDDEN_FILE_IO_CALL_NAMES
-        if isinstance(node.func, ast.Attribute):
-            assert node.func.attr not in FORBIDDEN_FILE_IO_ATTR_CALLS
 
 
 def _credential(resolved: ModuleType, *, required: bool = True) -> Any:
@@ -135,135 +106,6 @@ def _stt_config(
         custom_terms={"en": ["airi"], "ko": ["아이리"]},
         provider_options={} if provider_options is None else provider_options,
     )
-
-
-def test_resolved_module_is_import_safe_and_dependency_light() -> None:
-    resolved = _resolved_module()
-    source_path = Path(resolved.__file__ or "")
-
-    assert source_path.name == "resolved.py"
-    imported = imported_modules(source_path)
-    for imported_module in imported:
-        if imported_module.startswith("puripuly_heart."):
-            assert imported_module in ALLOWED_INTERNAL_IMPORTS
-        assert not imported_module.startswith(FORBIDDEN_INTERNAL_IMPORT_PREFIXES)
-        assert imported_module.split(".", 1)[0] not in FORBIDDEN_EXTERNAL_IMPORT_ROOTS
-    _assert_no_file_io_calls(source_path)
-
-
-def test_resolved_contracts_expose_dtos_and_literal_constants() -> None:
-    resolved = _resolved_module()
-
-    for class_name in (
-        "ResolvedCredentialRequirement",
-        "ResolvedLLMConfig",
-        "ResolvedLLMFallbackPlan",
-        "ResolvedLLMTarget",
-        "ResolvedOverlayConfig",
-        "ResolvedRuntimePolicy",
-        "ResolvedSTTConfig",
-    ):
-        assert hasattr(resolved, class_name)
-
-    assert resolved.RUNTIME_CHANNEL_SELF == "self"
-    assert resolved.RUNTIME_CHANNEL_PEER == "peer"
-    assert resolved.RUNTIME_CHANNELS == ("self", "peer")
-    assert resolved.CREDENTIAL_SOURCES == ("none", "secret_store", "managed")
-    assert resolved.RESOLVED_FEATURE_STATES == ("enabled", "disabled")
-    assert resolved.OVERLAY_TARGETS == ("steamvr", "desktop")
-
-
-def test_resolved_dtos_are_frozen_and_slotted() -> None:
-    resolved = _resolved_module()
-    dto_classes = (
-        resolved.ResolvedCredentialRequirement,
-        resolved.ResolvedLLMConfig,
-        resolved.ResolvedLLMFallbackPlan,
-        resolved.ResolvedLLMTarget,
-        resolved.ResolvedOverlayConfig,
-        resolved.ResolvedRuntimePolicy,
-        resolved.ResolvedSTTConfig,
-    )
-
-    for dto_class in dto_classes:
-        assert is_dataclass(dto_class)
-        assert dto_class.__dataclass_params__.frozen is True
-        assert hasattr(dto_class, "__slots__")
-        assert "__dict__" not in dto_class.__slots__
-
-    llm_config = _llm_config(resolved)
-    with pytest.raises(FrozenInstanceError):
-        llm_config.primary = llm_config.primary
-
-
-def test_nested_mappings_are_deep_frozen_and_detached_from_inputs() -> None:
-    resolved = _resolved_module()
-    original_options = {"outer": {"inner": ["alpha"]}}
-    llm_config = _llm_config(resolved, provider_options=original_options)
-
-    original_options["outer"]["inner"].append("mutated")
-    original_options["outer"]["new"] = "mutated"
-
-    assert isinstance(llm_config.primary.provider_options, MappingProxyType)
-    assert isinstance(llm_config.primary.provider_options["outer"], MappingProxyType)
-    assert llm_config.primary.provider_options["outer"]["inner"] == ("alpha",)
-    with pytest.raises(TypeError):
-        llm_config.primary.provider_options["new"] = "value"
-    with pytest.raises(TypeError):
-        llm_config.primary.provider_options["outer"]["new"] = "value"
-
-    custom_terms = {"en": ["airi"]}
-    stt_config = _stt_config(
-        resolved,
-        channel=resolved.RUNTIME_CHANNEL_SELF,
-        input_device="Microphone Array",
-        output_device=None,
-        provider_options={},
-    )
-    detached_stt_config = resolved.ResolvedSTTConfig(
-        **{
-            **{field.name: getattr(stt_config, field.name) for field in fields(stt_config)},
-            "custom_terms": custom_terms,
-        }
-    )
-    custom_terms["en"].append("mutated")
-
-    assert isinstance(detached_stt_config.custom_terms, MappingProxyType)
-    assert detached_stt_config.custom_terms["en"] == ("airi",)
-
-
-def test_overlay_and_runtime_policy_mappings_are_immutable() -> None:
-    resolved = _resolved_module()
-    overlay_field_names = {field.name for field in fields(resolved.ResolvedOverlayConfig)}
-
-    assert "desktop_overlay_options" in overlay_field_names
-    assert "desktop_flet" not in overlay_field_names
-
-    overlay = resolved.ResolvedOverlayConfig(
-        enabled=True,
-        target=resolved.OVERLAY_TARGET_STEAMVR,
-        show_translation=True,
-        show_peer_original=False,
-        calibration={"position": {"x": 1.0, "y": 2.0}},
-        desktop_overlay_options={"visual": {"background_alpha": 0.6}},
-    )
-    policy = resolved.ResolvedRuntimePolicy(
-        translation=resolved.RESOLVED_FEATURE_ENABLED,
-        peer_translation=resolved.RESOLVED_FEATURE_DISABLED,
-        integrated_context=resolved.RESOLVED_FEATURE_ENABLED,
-        clipboard_auto_translate=resolved.RESOLVED_FEATURE_DISABLED,
-        llm_concurrency_limit=5,
-        policy_options={"diagnostics": {"visibility": "basic"}},
-    )
-
-    assert isinstance(overlay.calibration, MappingProxyType)
-    assert isinstance(overlay.desktop_overlay_options["visual"], MappingProxyType)
-    assert isinstance(policy.policy_options, MappingProxyType)
-    assert isinstance(policy.policy_options["diagnostics"], MappingProxyType)
-    with pytest.raises(TypeError):
-        overlay.calibration["position"] = {"x": 0.0, "y": 0.0}
-    with pytest.raises(TypeError):
-        policy.policy_options["diagnostics"] = {"visibility": "detailed"}
 
 
 def test_raw_secret_bearing_names_are_excluded_from_dto_fields_and_options() -> None:

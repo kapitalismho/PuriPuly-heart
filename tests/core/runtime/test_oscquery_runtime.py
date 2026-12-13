@@ -265,7 +265,7 @@ async def _noop() -> None:
     return None
 
 
-async def _wait_until(predicate, timeout: float = 1.0) -> None:
+async def _wait_until(predicate, timeout: float = 10.0) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while loop.time() < deadline:

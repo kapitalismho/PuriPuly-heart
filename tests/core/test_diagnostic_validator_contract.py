@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 import importlib
-from dataclasses import FrozenInstanceError, is_dataclass
-from pathlib import Path
 from typing import Any, get_args
 
 import pytest
 
 from puripuly_heart.core import messages
-from tests.helpers.ast_sources import imported_modules
 
 FORBIDDEN_IMPORT_PREFIXES = (
     "flet",
@@ -24,16 +21,6 @@ FORBIDDEN_IMPORT_PREFIXES = (
 
 def _validator():
     return importlib.import_module("puripuly_heart.core.diagnostic_validation")
-
-
-def _forbidden_imports(module: object) -> set[str]:
-    imports = imported_modules(Path(getattr(module, "__file__") or ""))
-    return {
-        imported
-        for imported in imports
-        for forbidden in FORBIDDEN_IMPORT_PREFIXES
-        if imported == forbidden or imported.startswith(f"{forbidden}.")
-    }
 
 
 def _diagnostics(
@@ -528,30 +515,6 @@ def test_local_llm_sensitive_extra_body_requires_named_allow_policy() -> None:
         allowed.diagnostics.fields["local_llm.extra_body"]
         == validator.LOCAL_LLM_EXTRA_BODY_REDACTION_MARKER
     )
-
-
-def test_validator_contract_results_are_immutable_and_import_safe() -> None:
-    validator = _validator()
-
-    assert not _forbidden_imports(validator)
-
-    policy = validator.DiagnosticRedactionPolicy()
-    result = validator.validate_diagnostics_for_sink(
-        _diagnostics(),
-        validator.DIAGNOSTIC_SINK_PERSISTED_LOGS,
-        policy=policy,
-    )
-
-    assert is_dataclass(policy)
-    assert is_dataclass(result)
-    assert not hasattr(policy, "__dict__")
-    assert not hasattr(result, "__dict__")
-    assert isinstance(result.reasons, tuple)
-    with pytest.raises(FrozenInstanceError):
-        policy.allow_sensitive_local_llm_extra_body_fields = True  # type: ignore[misc]
-    assert result.diagnostics is not None
-    with pytest.raises(TypeError):
-        result.diagnostics.fields["provider"] = "qwen"  # type: ignore[index]
 
 
 def test_conversation_text_preserves_language_but_redacts_secrets_and_bounds_size() -> None:

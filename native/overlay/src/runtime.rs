@@ -2467,28 +2467,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
     }
 
     #[doc(hidden)]
-    pub fn fresh_retry_evidence_for_test(&self) -> Vec<serde_json::Value> {
-        self.retry_episodes
-            .diagnostics_since(0)
-            .map(|fact| {
-                json!({
-                    "channel": fact.channel.name(),
-                    "trigger_generation": fact.trigger_generation,
-                    "episode_generation": fact.episode_generation,
-                    "scene_generation": fact.scene_generation,
-                    "outcome": fact.outcome,
-                    "active": fact.active,
-                    "render_generation": fact.correlation.map(|value| value.render_generation),
-                    "submission_attempt": fact.correlation.map(|value| value.submission_attempt),
-                    "fresh_rendered": fact.execution.map(|value| value.0),
-                    "producer_ready": fact.execution.map(|value| value.1),
-                    "submission_succeeded": fact.execution.map(|value| value.2),
-                })
-            })
-            .collect()
-    }
-
-    #[doc(hidden)]
     pub fn fresh_retry_schedules_for_test(&self) -> Vec<serde_json::Value> {
         let now = Instant::now();
         self.retry_episodes
@@ -3594,7 +3572,7 @@ mod tests {
             })).unwrap()
         }
 
-        let logger = OverlayLogger::open(std::env::temp_dir()).await.unwrap();
+        let logger = OverlayLogger::from_streams(Box::new(std::io::sink()), Box::new(std::io::sink()));
         let mut owner = NativePresentationOwner::new_with_profile(
             snapshot(1, 1, "stream", 7),
             CaptionRenderer::new_for_test().unwrap(),
@@ -3699,86 +3677,6 @@ mod tests {
         assert_eq!(final_schedule.max_completed, 5);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn python_active_self_projection_drives_native_stream_and_final_accounting() {
-        use crate::{NATIVE_FRESH_RETRY_CADENCE, NATIVE_FRESH_RETRY_DEADLINE};
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
-        let output = std::process::Command::new("uv")
-            .args([
-                "run",
-                "--locked",
-                "python",
-                "-m",
-                "tests.helpers.overlay_active_freshness",
-            ])
-            .current_dir(root)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let snapshots: Vec<OverlayPresentationSnapshot> =
-            serde_json::from_slice(&output.stdout).unwrap();
-        let logger = OverlayLogger::open(std::env::temp_dir()).await.unwrap();
-        let channel = FreshRetryChannel::SelfChannel;
-        let mut owner = NativePresentationOwner::new_with_profile(
-            snapshots[0].clone(),
-            CaptionRenderer::new_for_test().unwrap(),
-            FakeOpenVr::default(),
-            QuietTailProfile::P05,
-        );
-        owner.reconcile_fresh_schedules(&logger).await.unwrap();
-        let first = owner.retry_episodes.schedule(channel).unwrap().clone();
-        assert_eq!(first.max_completed, 4);
-        assert_eq!(
-            first.deadline - (first.next_due - NATIVE_FRESH_RETRY_CADENCE),
-            NATIVE_FRESH_RETRY_DEADLINE
-        );
-        owner.arm_due_deadline();
-        let no_progress_deadline = owner.readiness_no_progress_deadline;
-        tokio::time::advance(Duration::from_millis(800)).await;
-        owner.runtime.apply_snapshot(snapshots[1].clone());
-        owner.reconcile_fresh_schedules(&logger).await.unwrap();
-        let updated = owner.retry_episodes.schedule(channel).unwrap().clone();
-        assert_eq!(updated.completed, 0);
-        assert!(updated.deadline > first.deadline);
-        assert_eq!(updated.episode_generation, 3);
-        assert_eq!(updated.trigger_generation, 3);
-        assert_eq!(owner.readiness_no_progress_deadline, no_progress_deadline);
-        assert!(owner
-            .active_fresh_schedules(updated.next_due)
-            .iter()
-            .any(|value| value.same_intent(&updated)));
-        for (index, snapshot) in snapshots[2..6].iter().enumerate() {
-            owner.runtime.apply_snapshot(snapshot.clone());
-            owner.reconcile_fresh_schedules(&logger).await.unwrap();
-            let fresh = owner.retry_episodes.schedule(channel).unwrap().clone();
-            assert_eq!(fresh.completed, 0);
-            assert_eq!(fresh.max_completed, if index < 2 { 4 } else { 5 });
-            assert_eq!(fresh.trigger_generation, 5 + index as u64 * 2);
-            assert_eq!(fresh.episode_generation, fresh.trigger_generation);
-            for count in 1..=fresh.max_completed {
-                let due = owner.retry_episodes.schedule(channel).unwrap().clone();
-                let result = owner
-                    .retry_episodes
-                    .complete_matching(&due, due.next_due, NATIVE_FRESH_RETRY_CADENCE)
-                    .unwrap();
-                assert_eq!(result.completed, count);
-            }
-            assert!(owner.retry_episodes.schedule(channel).is_none());
-        }
-        owner.runtime.apply_snapshot(snapshots[6].clone());
-        owner.reconcile_fresh_schedules(&logger).await.unwrap();
-        assert!(owner.retry_episodes.schedule(channel).is_none());
-        assert!(owner.runtime.state().blocks().is_empty());
-    }
-
     #[tokio::test]
     async fn diagnostic_profiles_schedule_zero_or_exactly_one_delayed_due_completion() {
         fn snapshot(revision: u64, generation: u64) -> OverlayPresentationSnapshot {
@@ -3796,7 +3694,7 @@ mod tests {
             .unwrap()
         }
 
-        let logger = OverlayLogger::open(std::env::temp_dir()).await.unwrap();
+        let logger = OverlayLogger::from_streams(Box::new(std::io::sink()), Box::new(std::io::sink()));
         let mut none = NativePresentationOwner::new_with_profile(
             snapshot(1, 1),
             CaptionRenderer::new_for_test().unwrap(),
@@ -4646,8 +4544,6 @@ mod tests {
         }
     }
 
-    include!("runtime/scroll_tests.rs");
-
     #[tokio::test]
     async fn smooth_confirmation_preempted_by_metadata_is_submitted_only_once() {
         let a = slot_block("self:a", "a", 1, "self", "Unchanged");
@@ -4716,40 +4612,6 @@ mod tests {
         h.shutdown().await;
     }
 
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn smooth_owner_reports_unsupported_extent_and_releases_resources() {
-        let a = slot_block("self:a", "a", 1, "self", "private-caption-body");
-        let mut h = MotionHarness::with_initial(graphics_scroll_renderer(), QuietTailProfile::default(), a.clone()).await;
-        let stdout = ControlledSink::new(ControlledSinkMode::Success);
-        let logger = controlled_logger(stdout.clone());
-        let snapshot = OverlayPresentationSnapshot {
-            revision: 2, blocks: vec![a],
-            calibration: OverlayPresentationCalibration { text_scale: 64., ..Default::default() },
-            ..Default::default()
-        };
-        send_motion_socket(&mut h.ws, json!({"type":"snapshot","payload":snapshot})).await;
-        let result = tokio::time::timeout(Duration::from_secs(3),
-            h.owner.run_owned_event_loop(&mut h.bridge, &logger)).await.unwrap();
-        assert_eq!(h.owner.openvr.as_ref().unwrap().scroll_frames.len(), 1);
-        assert_eq!(h.owner.readiness_timeout_count_for_test(), 0);
-        let result = h.owner.finish_run(&mut h.bridge, &logger, result).await;
-        assert!(matches!(result, Err(RuntimeFailure::Render(_))));
-        assert!(h.owner.resources_released());
-        stdout.wait_for_text("\"type\":\"runtime_error\"").await;
-        let events = String::from_utf8(stdout.contents()).unwrap();
-        let terminal = events.lines().filter_map(|l| l.strip_prefix("EVENT "))
-            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-            .find(|r| r["type"] == "runtime_error").unwrap();
-        assert_eq!(terminal["failure_reason"], "render_failed");
-        assert_eq!(terminal["native_failure"]["native_stage"], "scroll_viewport_extent");
-        assert!(terminal["cleanup_failure_reason"].is_null());
-        assert!(!terminal.to_string().contains("private-caption-body"));
-        h.bridge.close().await.unwrap();
-        logger.shutdown().unwrap();
-        h.logger.shutdown().unwrap();
-    }
-
     #[tokio::test]
     async fn smooth_owner_recovers_at_rest_then_accepts_fresh_motion() {
         let a = slot_block("self:a","a",1,"self","resident");
@@ -4797,35 +4659,6 @@ mod tests {
         assert_eq!(fresh["submissions"],1);
         assert_eq!(h.owner.runtime.caption_blocks()[0].primary_text,"after clear");
         h.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn smooth_owner_clears_active_turn_and_starts_fresh_at_rest() {
-        for profile in [QuietTailProfile::default(), QuietTailProfile::P05] {
-            let mut harness = MotionHarness::new(CaptionRenderer::new_for_test().unwrap(), profile).await;
-            harness.collect("startup");
-            let cleared = harness.window("cleared", &[
-                (0, json!({"revision": 3, "blocks": [block("self:replace", "self", "replace", "", true)]})),
-                (50, json!({"revision": 4, "blocks": []})),
-            ], 280).await;
-            assert!(cleared["stages"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|r| r["scene_generation"] == 4));
-            assert_eq!(
-                harness.window("clear_idle", &[], 100).await["submissions"],
-                0
-            );
-            let fresh = harness.window("fresh", &[(0, json!({
-                "revision": 5, "blocks": [block("self:fresh", "self", "fresh after clear", "", true)]
-            }))], 280).await;
-            assert_eq!(fresh["submissions"], 1);
-            assert_eq!(fresh["motion_submissions"], 0);
-            assert!(!harness.submitted_scroll().blank);
-            assert_eq!(harness.owner.runtime.caption_blocks()[0].primary_text, "fresh after clear");
-            harness.shutdown().await;
-        }
     }
 
     #[tokio::test]

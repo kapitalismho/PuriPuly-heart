@@ -42,7 +42,7 @@ from tests.core.runtime.test_peer_capture_session import (
 )
 from tests.core.test_peer_caption_lifecycle import ControlledBackend, idle
 from tests.core.test_peer_caption_lifecycle import preview_timeline as preview_timeline
-from tests.core.test_peer_overlay_policy import Timeline
+from tests.helpers.caption_timeline import Timeline
 from tests.helpers.fakes import RecordingOscQueue
 from tests.helpers.scoped_provider_sessions import _gemini_message
 from tests.helpers.translation_owners import (

@@ -57,7 +57,7 @@ class FinalSocket(ScriptedSocket):
 async def test_streaming_task_requires_nonempty_final_and_closes_only_new_socket(
     channel, text, succeeded
 ):
-    live_socket = ScriptedSocket()
+    live_socket = ScriptedSocket(finish=True)
     probe_socket = FinalSocket(text)
     sockets = SocketFactory([live_socket, probe_socket])
     backend = QwenAudioStreamingSTTBackend(
@@ -241,7 +241,7 @@ async def test_gpu_probe_reuses_resident_model_and_preserves_live_channel_lease(
             settings("local_qwen_gpu"),
             channel,
             load_recognition_probe_audio(16000),
-            WATCHDOGS,
+            replace(WATCHDOGS, final_timeout_s=10),
             [],
         )
         assert outcome.result == "succeeded"

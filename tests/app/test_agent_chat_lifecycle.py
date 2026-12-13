@@ -24,9 +24,9 @@ from tests.app.test_agent_chat import (
     context_of,
     tool,
 )
-from tests.app.test_agent_chat_routing import decision
 from tests.app.test_agent_chat_tools import Control
 from tests.app.test_agent_chat_tools import catalog as catalog
+from tests.helpers.agent_chat import decision
 
 
 def call(name, arguments, identity="change"):

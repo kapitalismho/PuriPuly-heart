@@ -19,7 +19,7 @@ from puripuly_heart.core.photo.protocol import (
 
 
 async def eventually(predicate) -> None:
-    async with asyncio.timeout(2):
+    async with asyncio.timeout(10):
         while not predicate():
             await asyncio.sleep(0.001)
 

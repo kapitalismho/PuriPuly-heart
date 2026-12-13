@@ -54,11 +54,11 @@ from tests.core.test_self_translation_low_latency import (
     FakeLLMProvider,
     RecordingOverlaySink,
 )
-from tests.core.test_translation_owner_branch_coverage import (
-    _make_runtime_logging_capture,
-    _runtime_log_messages,
-)
 from tests.helpers.fakes import FakeSender, RecordingOscQueue
+from tests.helpers.runtime_log_capture import (
+    make_runtime_logging_capture,
+    runtime_log_messages,
+)
 from tests.helpers.translation_owners import (
     compose_translation_test_harness,
 )
@@ -959,7 +959,7 @@ async def test_native_latency_uses_frozen_anchor_without_waiting_for_local_end(
     channel: Literal["self", "peer"], wait_ms: int, endpoint: str, speech_at: float | None
 ) -> None:
     clock = FakeClock(_now=10.0)
-    logging, log_stream = _make_runtime_logging_capture()
+    logging, log_stream = make_runtime_logging_capture()
     sender = FakeSender()
     paginator = ChatboxPaginator(sender=sender, clock=clock)
     overlay = OverlayPresenter(calibration=OverlayCalibration(), clock=clock)
@@ -989,7 +989,7 @@ async def test_native_latency_uses_frozen_anchor_without_waiting_for_local_end(
         await owner.handle_recognition_unit(unit)
         await asyncio.wait_for(llm.started.wait(), timeout=1.0)
         assert not any(
-            "[Basic][Latency]" in message for message in _runtime_log_messages(log_stream)
+            "[Basic][Latency]" in message for message in runtime_log_messages(log_stream)
         )
         clock.advance(1.0)
         llm.release.set()
@@ -1006,7 +1006,7 @@ async def test_native_latency_uses_frozen_anchor_without_waiting_for_local_end(
             ] == [("translated", "source")]
         summaries = [
             dict(field.split("=", 1) for field in message.split()[1:])
-            for message in _runtime_log_messages(log_stream)
+            for message in runtime_log_messages(log_stream)
             if message.startswith("[Basic][Latency]")
         ]
         expected = (
@@ -1034,7 +1034,7 @@ async def test_native_latency_uses_frozen_anchor_without_waiting_for_local_end(
 @pytest.mark.parametrize("scoped", [False, True])
 async def test_late_speech_end_measures_already_committed_translation(scoped: bool) -> None:
     clock = FakeClock(_now=10.0)
-    logging, stream = _make_runtime_logging_capture()
+    logging, stream = make_runtime_logging_capture()
     sender = FakeSender()
     paginator = ChatboxPaginator(sender=sender, clock=clock, max_chars=24)
     harness = compose_translation_test_harness(
@@ -1105,12 +1105,12 @@ async def test_late_speech_end_measures_already_committed_translation(scoped: bo
             assert sender.sent[-2:] == ["hello (translated)", "world (translated)"]
         summaries = [
             message
-            for message in _runtime_log_messages(stream)
+            for message in runtime_log_messages(stream)
             if message.startswith("[Basic][Latency]")
         ]
         assert len(summaries) == (2 if scoped else 1)
         assert all("last_speech_to_chatbox_send_ms=3500" in summary for summary in summaries)
-        assert not any("[Metric]" in message for message in _runtime_log_messages(stream))
+        assert not any("[Metric]" in message for message in runtime_log_messages(stream))
         assert not harness.translation_diagnostics.snapshot().timeline_keys
     finally:
         await harness.stop()
@@ -1497,7 +1497,7 @@ async def test_local_scoped_final_preserves_capture_timing_through_preview_accep
     monkeypatch, tmp_path
 ) -> None:
     clock = FakeClock(_now=12.0)
-    logging, log_stream = _make_runtime_logging_capture()
+    logging, log_stream = make_runtime_logging_capture()
     sender = FakeSender()
     paginator = ChatboxPaginator(sender=sender, clock=clock)
     settings = AudioSegmentSettingsSnapshot(
@@ -1605,7 +1605,7 @@ async def test_local_scoped_final_preserves_capture_timing_through_preview_accep
         await asyncio.wait_for(preview_ready.wait(), timeout=1.0)
         assert sender.sent == ["captured source (translated)"]
         assert not any(
-            message.startswith("[Basic][Latency]") for message in _runtime_log_messages(log_stream)
+            message.startswith("[Basic][Latency]") for message in runtime_log_messages(log_stream)
         )
         clock.advance(2.0)
         harness.self_owner._cancel_finalize_wait(buffer)
@@ -1613,7 +1613,7 @@ async def test_local_scoped_final_preserves_capture_timing_through_preview_accep
         await asyncio.wait_for(harness.translation_turns.wait_for_idle(), timeout=1.0)
         summaries = [
             message
-            for message in _runtime_log_messages(log_stream)
+            for message in runtime_log_messages(log_stream)
             if message.startswith("[Basic][Latency]")
         ]
         assert len(summaries) == 1
