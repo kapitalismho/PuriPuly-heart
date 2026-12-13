@@ -46,8 +46,7 @@ from tests.core.runtime.test_local_asr_provider_runtime import (
     _resolved_config,
     _wait_until,
 )
-from tests.core.test_peer_caption_fragments import own_speech
-from tests.core.test_peer_overlay_policy import Surface, Timeline, caption
+from tests.helpers.caption_timeline import Surface, Timeline, caption, own_speech
 from tests.helpers.fakes import RecordingOscQueue
 from tests.helpers.translation_owners import compose_translation_test_harness, owned_peer_speech_end
 
@@ -3005,7 +3004,7 @@ async def test_local_revision_zero_overflow_enters_fragments_without_extra_reque
     monkeypatch, self_contention
 ):
     from puripuly_heart.core.overlay.peer_caption_layout import peer_translation_fragments
-    from tests.core.test_peer_caption_fragments import own_speech
+    from tests.helpers.caption_timeline import own_speech
 
     timeline, surface = Timeline(), Surface()
     presenter = OverlayPresenter(
@@ -3262,7 +3261,7 @@ async def test_early_local_overlay_is_not_republished_after_predecessor_recovery
 
 @pytest.mark.asyncio
 async def test_g4_owner_full_revisions_keep_one_logical_history_contribution():
-    from tests.core.test_peer_caption_fragments import own_speech
+    from tests.helpers.caption_timeline import own_speech
 
     timeline = Timeline()
     presenter = OverlayPresenter(

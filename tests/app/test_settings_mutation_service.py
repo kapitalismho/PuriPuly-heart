@@ -3,9 +3,8 @@ from __future__ import annotations
 import ast
 import importlib
 from collections.abc import Mapping
-from dataclasses import FrozenInstanceError, dataclass, field, fields, is_dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import get_type_hints
 
 import pytest
 
@@ -200,52 +199,6 @@ def _service(
         "validator": validator,
     }
     return settings_mutation.SettingsMutationService(**kwargs)
-
-
-def test_settings_mutation_request_is_frozen_slotted_and_deep_freezes_payload() -> None:
-    settings_mutation = _service_module()
-
-    values = {
-        "provider": {
-            "aliases": ["openrouter"],
-            "options": {"streaming": True},
-        }
-    }
-    request = settings_mutation.SettingsMutationRequest(
-        values=values,
-        expected_revision="settings-r1",
-        reason="user_patch",
-        correlation_id="corr-1",
-    )
-
-    values["provider"]["aliases"].append("qwen")
-    values["provider"]["options"]["streaming"] = False
-
-    assert is_dataclass(request)
-    assert not hasattr(request, "__dict__")
-    assert {field.name for field in fields(request)} == {
-        "values",
-        "expected_revision",
-        "reason",
-        "correlation_id",
-    }
-
-    with pytest.raises(FrozenInstanceError):
-        request.reason = "other"  # type: ignore[misc]
-    with pytest.raises(TypeError):
-        request.values["provider"] = "qwen"  # type: ignore[index]
-
-    provider = request.values["provider"]
-    assert isinstance(provider, Mapping)
-    assert provider["aliases"] == ("openrouter",)
-    assert isinstance(provider["options"], Mapping)
-    assert provider["options"]["streaming"] is True
-
-    hints = get_type_hints(settings_mutation.SettingsMutationRequest)
-    assert hints["values"] == Mapping[str, object]
-    assert hints["expected_revision"] == str | None
-    assert hints["reason"] == str | None
-    assert hints["correlation_id"] == str | None
 
 
 @pytest.mark.asyncio

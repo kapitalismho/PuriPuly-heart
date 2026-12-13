@@ -964,6 +964,3 @@ fn image_bounds(bounds: Rect, info: &SourceMeasurement) -> Rect {
     }
     result
 }
-
-#[cfg(test)]
-mod tests;

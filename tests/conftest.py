@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 import sys
+import zlib
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,31 @@ SRC_PATH = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC_PATH))
 
 _GLOBAL_LOGGER_NAMES = ("", "puripuly_heart", "puripuly_heart.runtime.session")
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--shard",
+        metavar="INDEX/COUNT",
+        help="Run only the test files assigned to this 1-based shard.",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    shard = config.getoption("--shard")
+    if shard is None:
+        return
+    match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", shard)
+    if match is None or int(match[1]) > int(match[2]):
+        raise pytest.UsageError(f"--shard must be INDEX/COUNT with 1 <= INDEX <= COUNT: {shard}")
+    index, count = int(match[1]) - 1, int(match[2])
+    selected, deselected = [], []
+    for item in items:
+        path = item.path.relative_to(config.rootpath).as_posix()
+        (selected if zlib.crc32(path.encode()) % count == index else deselected).append(item)
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+    items[:] = selected
 
 
 @pytest.fixture

@@ -17,8 +17,8 @@ from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
 from puripuly_heart.ui.i18n import available_locales, t_for_locale
 from tests.app.test_agent_chat import Records, Responses, Tokens, answer, context_of, tool
 from tests.app.test_agent_chat_control_execution import ExecutionControl
-from tests.app.test_agent_chat_routing import decision
 from tests.app.test_agent_chat_tools import catalog as catalog
+from tests.helpers.agent_chat import decision
 
 
 class RoutedResponses(Responses):

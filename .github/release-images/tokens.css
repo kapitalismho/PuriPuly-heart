@@ -1,0 +1,72 @@
+:root {
+  --bg: #FDF1F0;
+  --surface: #FFFFFF;
+  --inset: #FDF1F0;
+  --text: #554847;
+  --neutral: #746665;
+  --primary: #FF6B6B;
+  --old: #EDE2DF;
+  --on-primary: #FFFFFF;
+  --shadow: 0 6px 24px rgba(85, 72, 71, 0.08);
+  --radius-panel: 32px;
+  --radius-card: 16px;
+  --display-stroke: 1.2px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 1200px; height: 596px; background: transparent; overflow: hidden; }
+body { font-family: "Nanum", "PuriJA", "PuriZH", sans-serif; font-weight: normal; color: var(--text); }
+#layout-report { display: none; }
+
+.panel { position: absolute; left: 0; top: 0; width: 1200px; height: 596px; background: var(--bg); border-radius: var(--radius-panel); }
+.title { position: absolute; left: 56px; top: 44px; font-size: 46px; line-height: 1; white-space: nowrap; -webkit-text-stroke: var(--display-stroke) currentColor; }
+
+.stats { position: absolute; right: 56px; top: 34px; display: flex; gap: 40px; }
+.stat .num { font-size: 52px; line-height: 1; color: var(--primary); letter-spacing: -1px; white-space: nowrap; -webkit-text-stroke: var(--display-stroke) currentColor; }
+.stat .label { font-size: 13px; color: var(--neutral); margin-top: 6px; white-space: nowrap; }
+
+.head { position: absolute; font-size: 18px; line-height: 1; color: var(--primary); white-space: nowrap; }
+.head .vs { font-size: 14px; color: var(--neutral); margin-left: 6px; }
+
+.card { position: absolute; background: var(--surface); border-radius: var(--radius-card); box-shadow: var(--shadow); padding: 20px 24px; display: flex; flex-direction: column; }
+.card-title { font-size: 17px; line-height: 1.2; white-space: nowrap; }
+.card-title .vs { font-size: 12px; color: var(--neutral); margin-left: 6px; }
+.stage { flex: 1; display: flex; align-items: center; justify-content: center; }
+
+.metric { margin-top: 13px; }
+.metric .name { font-size: 12px; line-height: 1; color: var(--neutral); margin-bottom: 7px; }
+.pair { display: flex; align-items: center; gap: 8px; height: 13px; }
+.pair + .pair { margin-top: 4px; }
+.bar { height: 9px; border-radius: 4.5px; flex: none; }
+.bar.old { background: var(--old); }
+.bar.new { background: var(--primary); }
+.val { font-size: 12px; line-height: 1; white-space: nowrap; }
+.val.old { color: var(--neutral); }
+.val.new { color: var(--text); }
+
+.legend { position: absolute; display: flex; flex-direction: column; gap: 10px; font-size: 14px; color: var(--neutral); }
+.legend .row { display: flex; align-items: center; gap: 10px; }
+.legend .bar { width: 32px; }
+
+.stat-card { justify-content: center; gap: 10px; }
+.stat-card .num { font-size: 48px; }
+
+.readings { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 26px; padding-bottom: 8px; }
+.reading-line { font-size: 46px; line-height: 1.1; white-space: nowrap; }
+.reading-line.ko { font-family: "Nanum"; }
+.reading-line.zh { font-family: "PuriZH"; }
+.reading-line.ja { font-family: "PuriJA"; }
+ruby { ruby-position: under; ruby-align: center; }
+rt { font-size: 17px; color: var(--primary); padding-top: 4px; font-family: "Nanum", "PuriJA", sans-serif; }
+.reading-line.ja rt { font-family: "PuriJA"; }
+
+.pill { height: 28px; border-radius: 14px; display: flex; align-items: center; padding: 0 14px; font-size: 13px; white-space: nowrap; background: var(--old); color: var(--neutral); }
+.pill.faded { opacity: 0.6; }
+.pill.accent { background: var(--primary); color: var(--on-primary); }
+.inset { background: var(--inset); border-radius: 12px; padding: 12px 16px; font-size: 15px; line-height: 1.5; }
+.inset .muted { color: var(--neutral); }
+.balloon { position: relative; background: var(--inset); border: 2px solid var(--old); border-radius: 30px; display: flex; align-items: center; justify-content: center; font-size: 15px; }
+.balloon::after { content: ""; position: absolute; left: 24px; bottom: -9px; width: 14px; height: 14px; background: var(--inset); border-right: 2px solid var(--old); border-bottom: 2px solid var(--old); transform: rotate(45deg); }
+.badge { background: var(--primary); color: var(--on-primary); border-radius: 9px; display: flex; align-items: center; justify-content: center; font-size: 14px; letter-spacing: 0.5px; }
+.wave { display: flex; align-items: center; gap: 6px; height: 70px; }
+.wave i { display: block; width: 9px; border-radius: 4.5px; background: var(--primary); }

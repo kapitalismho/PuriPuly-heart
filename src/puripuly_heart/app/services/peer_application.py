@@ -13,6 +13,8 @@ from puripuly_heart.app.services.provider.provider_runtime_apply import (
     ProviderRuntimeConvergenceError,
 )
 from puripuly_heart.config.provider_values import LOCAL_GPU_PROVIDERS
+from puripuly_heart.config.translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+from puripuly_heart.config.voice_routing import DirectVoiceCredentialStatus
 from puripuly_heart.core.peer_capture import (
     PeerCaptureDiagnostic,
     PeerCaptureFailureReason,
@@ -105,6 +107,7 @@ class PeerApplicationOwner:
         repr=False,
     )
     mutation_settled: PeerApplicationEffect | None = field(default=None, repr=False)
+    retry_direct_voice_credential: Callable[[], DirectVoiceCredentialStatus] | None = None
     _runtime: PeerCaptureSessionOwner | None = field(init=False, default=None, repr=False)
     _last_runtime_signature: tuple[object, ...] | None = field(
         init=False,
@@ -436,6 +439,7 @@ class PeerApplicationOwner:
         if not state.settings_available or self._ingress_stopped or state.ingress_frozen:
             return
         enabled = bool(enabled)
+        direct_voice = state.peer_provider_id == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
         self._activation_generation += 1
         generation = self._activation_generation
         self._mutation_observations[asyncio.current_task()] = _MutationObservation(
@@ -446,6 +450,20 @@ class PeerApplicationOwner:
             self.sync_effective_flags()
             self.presentation_changed()
             return
+        if enabled and direct_voice and not state.peer_provider_available:
+            credential = (
+                self.retry_direct_voice_credential()
+                if self.retry_direct_voice_credential is not None
+                else "missing"
+            )
+            if credential != "available":
+                self._activation_starting = False
+                self.log_failure(
+                    "[PeerCapture] Cannot read the Gemini API key. Check the credential store and retry."
+                    if credential == "unknown"
+                    else "[PeerCapture] Gemini Live Translate requires a Gemini API key."
+                )
+                return
         if enabled and enable_captions and not state.overlay_intent_enabled:
             self.overlay_intent_sink(True)
         self.peer_intent_sink(enabled)
@@ -462,9 +480,10 @@ class PeerApplicationOwner:
                 if generation != self._activation_generation:
                     return
         self.presentation_changed()
-        self._notify_translation_demand()
-        ready = False
-        if enabled:
+        if not direct_voice:
+            self._notify_translation_demand()
+        ready = enabled and direct_voice
+        if enabled and not direct_voice:
             current = self.state_provider()
             if self.local_stt_requested(current):
                 self._runtime_refresh_hold_generation = generation
@@ -481,7 +500,7 @@ class PeerApplicationOwner:
                 self._activation_starting = False
                 if self._runtime_refresh_hold_generation == generation:
                     self._runtime_refresh_hold_generation = None
-        else:
+        elif not enabled:
             self.clear_cpu_pending()
             self.clear_gpu_pending()
         self.clear_switched_pending()

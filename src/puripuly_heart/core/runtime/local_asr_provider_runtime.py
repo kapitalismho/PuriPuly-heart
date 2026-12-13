@@ -47,7 +47,7 @@ from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRProvisi
 from puripuly_heart.core.local_asr.local_stt_assets import LOCAL_QWEN_GPU_MODEL_ID
 from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
 from puripuly_heart.core.messages import ErrorDiagnostics
-from puripuly_heart.core.runtime.gpu_asr import GpuASRDiagnostic
+from puripuly_heart.core.runtime.gpu_asr import GpuASRDiagnostic, physical_gpu_id
 from puripuly_heart.core.runtime.provider_handle import ProviderRuntimeHandle
 from puripuly_heart.core.stt.diagnostics import (
     recognition_cleanup_failure,
@@ -234,6 +234,7 @@ class LocalASRProviderRuntimeOwner:
         channel_states = tuple(self._channel_snapshot(channel) for channel in _CHANNELS)
         runtime_state = _enum_value(getattr(self._gpu_runtime, "state", "idle"))
         worker_pid = getattr(self._gpu_runtime, "worker_pid", None)
+        activation = getattr(self._gpu_runtime, "activation", None)
         active_channels = frozenset(getattr(self._gpu_runtime, "active_channels", ()))
         failure_code = self._gpu_failure_code or getattr(
             self._gpu_runtime,
@@ -258,6 +259,8 @@ class LocalASRProviderRuntimeOwner:
                 retry_required=bool(runtime_state == "failed" or self._gpu_phase == "failed"),
                 failure_code=failure_code,
                 startup_cleanup=self._gpu_runtime.startup_cleanup_snapshot,
+                resolved_device_id=activation.device.device_id if activation else None,
+                effective_backend=(activation.backend or "Vulkan") if activation else None,
             ),
             revision=self._revision,
             closed=self._closed,
@@ -390,7 +393,8 @@ class LocalASRProviderRuntimeOwner:
                 if self._gpu_phase == "failed":
                     return self.snapshot
                 return await settle("unsupported", "no_supported_gpu")
-            if device_id != "auto" and device_id not in known_devices:
+            physical_id = physical_gpu_id(device_id, self._gpu_devices)
+            if physical_id != "auto" and physical_id not in known_devices:
                 return await settle(
                     "failed",
                     "saved_device_missing",
@@ -1802,8 +1806,12 @@ class LocalASRProviderRuntimeOwner:
         fields = diagnostic.fields
         if diagnostic.kind == "worker_lifecycle":
             phase = str(fields.get("phase") or "")
-            if phase in {"validating", "loading", "warming", "ready"}:
+            if phase in {"validating", "loading", "warming"}:
                 self._gpu_phase = phase
+        elif diagnostic.kind == "cuda_preparation":
+            self._gpu_phase = "installing"
+        elif diagnostic.kind == "cuda_fallback":
+            self._gpu_phase = "loading"
         elif diagnostic.kind == "discovery_pending":
             self._gpu_phase = "discovery_pending"
         elif diagnostic.kind == "activation_ready":
@@ -1824,6 +1832,7 @@ class LocalASRProviderRuntimeOwner:
                 phase=_optional_string(fields.get("phase")) or self._gpu_phase,
                 model_id=_optional_string(fields.get("model")),
                 device_id=_optional_string(fields.get("device")),
+                backend=_optional_string(fields.get("backend")),
                 failure_code=_optional_string(fields.get("failure")),
                 progress_percent=_optional_int(fields.get("progress_percent")),
                 model_load_seconds=_optional_float(fields.get("model_load_seconds")),

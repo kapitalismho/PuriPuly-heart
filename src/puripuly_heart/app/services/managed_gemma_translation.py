@@ -60,6 +60,11 @@ class ManagedGemmaTranslationSnapshot:
     recovery_diagnostics_truncated: bool = False
     secondary_diagnostics_truncated: bool = False
     model_id: str | None = None
+    effective_backend: str | None = None
+    device_id: str | None = None
+    device_name: str | None = None
+    backend_reason: str | None = None
+    runtime_download: str | None = None
 
 
 ManagedGemmaTranslationStatusSink = Callable[[ManagedGemmaTranslationSnapshot], None]
@@ -129,6 +134,7 @@ class ManagedGemmaTranslationOwner:
         self._diagnostics_truncated = False
         self._residue_cleanup_lock = threading.Lock()
         self._residue_cleanup_complete = False
+        self._runtime.on_request_ready = self._on_request_ready
 
     @property
     def diagnostics(self) -> tuple[ErrorDiagnostics, ...]:
@@ -285,6 +291,7 @@ class ManagedGemmaTranslationOwner:
                     state,
                     backend=backend,
                     progress_percent=update.percent,
+                    runtime_download="cuda" if update.filename == "cuda" else None,
                 )
 
             spec = resolve_gemma_spec(selection.model_id)
@@ -296,7 +303,7 @@ class ManagedGemmaTranslationOwner:
                     source_language=selection.source_language,
                     target_language=selection.target_language,
                     system_prompt=selection.system_prompt,
-                    vulkan_device=selection.vulkan_device,
+                    gpu_device=selection.gpu_device,
                     spec=spec,
                     provision_kwargs={
                         "downloader": self._downloader,
@@ -358,21 +365,40 @@ class ManagedGemmaTranslationOwner:
                 await self._runtime.release()
                 raise GemmaProvisioningCancelled("Gemma model activation was superseded")
             self._active_generation = generation
-            self._publish(
-                "ready",
-                backend=backend,
-                progress_percent=100,
-                recovery_diagnostics=readiness.recovery_diagnostics,
-                secondary_diagnostics=readiness.secondary_diagnostics,
-                recovery_diagnostics_truncated=readiness.recovery_diagnostics_truncated,
-                secondary_diagnostics_truncated=readiness.secondary_diagnostics_truncated,
-            )
+            self._publish_ready(readiness)
             return ManagedGemmaActivation(
                 readiness=readiness,
                 runtime=self._runtime,
                 backend=backend,
                 release=lambda: self._release_generation(generation),
             )
+
+    def _on_request_ready(self, readiness: ManagedGemmaReadiness) -> None:
+        snapshot = self._snapshot
+        if (
+            not self._closed
+            and self._active_generation == self._generation
+            and snapshot.state == "ready"
+            and snapshot.backend == readiness.requested_backend
+            and (
+                snapshot.effective_backend != readiness.effective_backend
+                or snapshot.device_id != readiness.device_id
+                or snapshot.backend_reason != readiness.backend_reason
+            )
+        ):
+            self._publish_ready(readiness)
+
+    def _publish_ready(self, readiness: ManagedGemmaReadiness) -> None:
+        self._publish(
+            "ready",
+            backend=readiness.requested_backend,
+            progress_percent=100,
+            readiness=readiness,
+            recovery_diagnostics=readiness.recovery_diagnostics,
+            secondary_diagnostics=readiness.secondary_diagnostics,
+            recovery_diagnostics_truncated=readiness.recovery_diagnostics_truncated,
+            secondary_diagnostics_truncated=readiness.secondary_diagnostics_truncated,
+        )
 
     def cancel(self) -> bool:
         cancel_event = self._cancel_event
@@ -710,8 +736,15 @@ class ManagedGemmaTranslationOwner:
         secondary_diagnostics: tuple[ErrorDiagnostics, ...] = (),
         recovery_diagnostics_truncated: bool = False,
         secondary_diagnostics_truncated: bool = False,
+        readiness: ManagedGemmaReadiness | None = None,
+        runtime_download: str | None = None,
     ) -> None:
         snapshot = ManagedGemmaTranslationSnapshot(
+            runtime_download=runtime_download,
+            effective_backend=readiness.effective_backend if readiness else None,
+            device_id=readiness.device_id if readiness else None,
+            device_name=readiness.device_name if readiness else None,
+            backend_reason=readiness.backend_reason if readiness else None,
             state=state,
             backend=backend,
             progress_percent=progress_percent,

@@ -44,6 +44,7 @@ async def apply_llm_connection_mode(
 class LlmConnectionReadinessOwner:
     llm_provider: Callable[[], object | None]
     translation_enabled: Callable[[], bool]
+    idle_connections_needed: Callable[[], bool] = lambda: True
     _task: asyncio.Task[bool] | None = field(init=False, default=None, repr=False)
     _task_provider: object | None = field(init=False, default=None, repr=False)
     _task_mode: Literal["inactive", "standby", "active"] | None = field(
@@ -59,7 +60,13 @@ class LlmConnectionReadinessOwner:
             return
         provider = _connection_mode_provider(self.llm_provider())
         mode: Literal["inactive", "standby", "active"] = (
-            "inactive" if self._suspended else "active" if self.translation_enabled() else "standby"
+            "inactive"
+            if self._suspended
+            else (
+                "active"
+                if self.translation_enabled()
+                else "standby" if self.idle_connections_needed() else "inactive"
+            )
         )
         if self._task_provider is provider and self._task_mode == mode:
             return

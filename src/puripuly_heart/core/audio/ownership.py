@@ -12,6 +12,7 @@ import numpy as np
 
 from puripuly_heart.core.audio.format import AudioCaptureSpan
 from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.domain.readings import ReadingContext
 
 SegmentTerminalOutcome = Literal[
     "final",
@@ -43,6 +44,12 @@ class AudioSegmentSettingsSnapshot:
     delivery_threshold: float | None = None
     delivery_input_revision: str | None = None
     provider_activation: object | None = field(default=None, repr=False)
+
+    @property
+    def reading_context(self) -> ReadingContext:
+        return ReadingContext.selection(
+            self.source_mode, self.source_language, self.expected_languages
+        )
 
     @property
     def provider_configuration_scope(self) -> tuple[object, ...]:

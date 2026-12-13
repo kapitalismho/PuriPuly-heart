@@ -24,4 +24,29 @@ class PuriListView(ft.LayoutControl, ScrollableControl):
     padding: PaddingValue | None = None
 
 
-__all__ = ["PuriListView", "PuriScrollView"]
+@ft.control("PuriReadingText")
+class PuriReadingText(ft.Text):
+    reading_runs: list[tuple[str, str | None]] = field(default_factory=list)
+    reading_size: float = 14
+    reading_band: int = 18
+    reserve_readings: bool = False
+
+
+@ft.control("PuriCaptionSlot")
+class PuriCaptionSlot(ft.Column):
+    compact: bool = False
+
+
+@ft.control("PuriCaptionColumn")
+class PuriCaptionColumn(ft.Column):
+    turns: list[tuple[int, float, int | None]] = field(default_factory=list)
+    reset_epoch: int = 0
+
+
+__all__ = [
+    "PuriCaptionColumn",
+    "PuriCaptionSlot",
+    "PuriListView",
+    "PuriReadingText",
+    "PuriScrollView",
+]

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import relay from '../src/index';
-import { decider, muse, museBase } from '../src/providers';
+import { decider, google, muse, museBase } from '../src/providers';
 import { terraDailyTokens } from '../src/usage';
 import { accountingDatabase, authHeaders, decisionResult, relayEvents, responseEvents, testEnv } from './fixtures';
 
@@ -23,7 +23,7 @@ it.each(['invalid_prompt', 'data_residency_mismatch', 'unrecognized_explicit_rej
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
-it.each([[401, 'disconnect'], [403, 'stall']] as const)('uses Decider after Google %s even on body %s', async (status, failure) => {
+it.each([[401, 'disconnect'], [403, 'stall']] as const)('falls back to Google after Decider %s with a body %s within the reserved deadline', async (status, failure) => {
   vi.useFakeTimers();
   const reading = Promise.withResolvers<void>();
   const body = new ReadableStream<Uint8Array>({ pull(controller) {
@@ -32,17 +32,18 @@ it.each([[401, 'disconnect'], [403, 'stall']] as const)('uses Decider after Goog
   } }, { highWaterMark: 0 });
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(body, { status }))
-    .mockResolvedValueOnce(Response.json({ ...decisionResult(), model: decider }));
+    .mockResolvedValueOnce(Response.json(decisionResult(google)));
   const pending = relay.fetch(request(true), testEnv());
   await reading.promise;
-  await vi.advanceTimersByTimeAsync(1000);
+  const started = Date.now();
+  if (failure === 'stall') await vi.advanceTimersByTimeAsync(3800);
   const response = await pending;
+  expect(Date.now() - started).toBe(failure === 'stall' ? 3800 : 0);
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ requested_model: decider });
-  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-    'https://generativelanguage.googleapis.com/v1beta/decisions', 'https://openrouter.ai/api/alpha/decisions',
-  ]);
-  expect(warn.mock.calls).toEqual([['relay_classifier_configuration_error', { model: 'gemini-decision-1', stage: 'http', http_status: status }]]);
+  expect(await response.json()).toMatchObject({ requested_model: google });
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(
+    ['https://openrouter.ai/api/alpha/decisions', 'https://generativelanguage.googleapis.com/v1beta/decisions']);
+  expect(warn.mock.calls).toEqual([['relay_classifier_configuration_error', { model: decider, stage: 'http', http_status: status }]]);
 });
 
 it.each(['returned', 'selected', 'charge'] as const)('emits only safe Decider %s contradiction evidence through the actual classifier', async (kind) => {

@@ -9,8 +9,14 @@ from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.core.overlay.presenter import OverlayPresenter
 from puripuly_heart.core.runtime.output import OutputRuntime
 from tests.core.runtime.test_output_runtime import RecordingChatbox, _publish_peer_overlay
-from tests.core.test_peer_caption_fragments import fragment_id, identity, own_speech
-from tests.core.test_peer_overlay_policy import Surface, Timeline, caption
+from tests.helpers.caption_timeline import (
+    Surface,
+    Timeline,
+    caption,
+    fragment_id,
+    identity,
+    own_speech,
+)
 
 
 class HoldingSurface(Surface):

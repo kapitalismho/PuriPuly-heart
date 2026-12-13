@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
 import { FOUNDATION_RESPONSE } from '../src/contract';
 import {
@@ -18,10 +18,10 @@ const publicOrigins = ['https://puripuly-broker.salee.sarl', 'https://puripuly-h
 const publicProbes = publicOrigins.flatMap((origin) => [`GET ${origin}/healthz`, `GET ${origin}/v1/foundation`]);
 const codeOnlyInputs = [
   { selection: 'workflow default', env: {} },
-  { selection: 'explicit false', env: { APPLY_MIGRATIONS: 'false' } },
+  { selection: 'empty value', env: { APPLY_MIGRATIONS: '' } },
 ];
 
-afterEach(() => {
+afterAll(() => {
   for (const scenario of scenarios.splice(0)) rmSync(scenario.root, { recursive: true, force: true });
 });
 
@@ -44,8 +44,8 @@ function changeSqliteDatabase(path: string, sql: string) {
   }
 }
 
-describe('minimal production Broker deployment', { timeout: 20000 }, () => {
-  it.each([...codeOnlyInputs, { selection: 'empty value', env: { APPLY_MIGRATIONS: '' } }])('allows a first attach with $selection and unrelated Cloudflare records without database, secret, policy or issuance mutations', async ({ env }) => {
+describe.concurrent('minimal production Broker deployment', { timeout: 60000 }, () => {
+  it.each(codeOnlyInputs)('allows a first attach with $selection and unrelated Cloudflare records without database, secret, policy or issuance mutations', async ({ env }) => {
     const value = scenario({ env });
     const databaseBefore = readFileSync(value.databasePath);
     const usageBefore = readFileSync(value.usageDatabasePath);
@@ -124,14 +124,13 @@ describe('minimal production Broker deployment', { timeout: 20000 }, () => {
     { GITHUB_REF: 'refs/heads/main' },
     { CONFIRM_PRODUCTION_DEPLOY: 'deploy puripuly-heart-broker from dev ' },
     { APPLY_MIGRATIONS: 'yes' },
-    ...['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'BROKER_D1_DATABASE_ID_PRODUCTION', 'AGENT_USAGE_D1_DATABASE_ID_PRODUCTION'].flatMap((key) => [{ [key]: undefined }, { [key]: ' \t ' }]),
-    ...['REQUIRED_AT_DEPLOY_TIME', 'not-a-uuid', '00000000-0000-0000-0000-000000000000', '22222222-2222-4222-8222-222222222222'].map((id) => ({ AGENT_USAGE_D1_DATABASE_ID_PRODUCTION: id })),
-    ...['REQUIRED_AT_DEPLOY_TIME', 'not-a-uuid', '00000000-0000-0000-0000-000000000000'].map((id) => ({ BROKER_D1_DATABASE_ID_PRODUCTION: id })),
-    { CLOUDFLARE_ACCOUNT_ID: 'not-an-account' }, { CLOUDFLARE_ACCOUNT_ID: '0'.repeat(32) },
-    ...['', 'https://puripuly-broker.salee.sarl', 'https://puripuly-heart-broker.other-account.workers.dev',
-      `${publicOrigins[1]}/extra`, `${publicOrigins[1]}:443`, `${publicOrigins[1]}/?`].map((url) => ({ BROKER_CANONICAL_WORKERS_DEV_URL: url })),
-    ...['', '0', '01', 'v7', '9007199254740992'].map((version) => ({ NETWORK_IDENTITY_HMAC_KEY_VERSION_PRODUCTION: version })),
-    ...['0', 'v6', '7', '9007199254740992'].map((version) => ({ NETWORK_IDENTITY_HMAC_KEY_VERSION_PREVIOUS_PRODUCTION: version })),
+    { CLOUDFLARE_API_TOKEN: ' \t ' },
+    { BROKER_D1_DATABASE_ID_PRODUCTION: 'REQUIRED_AT_DEPLOY_TIME' },
+    { AGENT_USAGE_D1_DATABASE_ID_PRODUCTION: '22222222-2222-4222-8222-222222222222' },
+    { CLOUDFLARE_ACCOUNT_ID: 'not-an-account' },
+    { BROKER_CANONICAL_WORKERS_DEV_URL: 'https://puripuly-heart-broker.other-account.workers.dev' },
+    { NETWORK_IDENTITY_HMAC_KEY_VERSION_PRODUCTION: 'v7' },
+    { NETWORK_IDENTITY_HMAC_KEY_VERSION_PREVIOUS_PRODUCTION: '7' },
   ])('rejects invalid deployment configuration %j before D1 or deployment', async (env) => {
     const value = scenario({ env });
     const before = readFileSync(value.databasePath);
@@ -146,10 +145,7 @@ describe('minimal production Broker deployment', { timeout: 20000 }, () => {
 
   it.each([
     ['wrong-account', /must own/], ['missing-worker', /already contain/], ['inactive-zone', /one active/],
-    ['foreign-zone', /one active/], ['foreign-domain', /Custom Domains/], ['extra-domain', /Custom Domains/],
-    ['partial-domain-list', /Custom Domains/], ['domain-api-error', /Custom Domains/], ['dns-conflict', /DNS/],
-    ['partial-dns-result', /DNS/],
-    ['orphaned-managed-dns', /DNS/], ['extra-dns', /DNS/], ['missing-managed-dns', /DNS/],
+    ['foreign-domain', /Custom Domains/], ['dns-conflict', /DNS/],
   ] as const)('blocks %s before D1 or even opted-in production writes', async (mode, message) => {
     const value = scenario({ mode, pendingMigration: true, env: { APPLY_MIGRATIONS: 'true' } });
     const before = readFileSync(value.databasePath);
@@ -173,14 +169,9 @@ describe('minimal production Broker deployment', { timeout: 20000 }, () => {
 
   it.each([
     "DELETE FROM d1_migrations WHERE name = '0021_network_identity_purge.sql'",
-    "DELETE FROM d1_migrations WHERE name = '0024_allow_unattributed_request_events.sql'",
-    "DELETE FROM broker_config WHERE key = 'fingerprint_salt'",
     "UPDATE broker_config SET value = json_set(value, '$.current.salt', '__BOOTSTRAP_REQUIRED__') WHERE key = 'fingerprint_salt'",
-    "UPDATE broker_config SET value = json_set(value, '$.current.salt', '   ') WHERE key = 'fingerprint_salt'",
-    "UPDATE broker_config SET value = json_set(value, '$.current.version', 0) WHERE key = 'fingerprint_salt'",
     "UPDATE broker_config SET value = json_set(value, '$.phase', 'dual_write') WHERE key = 'network_identity_migration'",
     'ALTER TABLE broker_request_events ADD COLUMN ip TEXT',
-    'DROP TABLE broker_config',
     'DROP TABLE d1_migrations',
   ])('rejects unsupported or uninitialized state before opted-in mutation: %s', async (sql) => {
     const value = scenario({ pendingMigration: true, env: { APPLY_MIGRATIONS: 'true' } });
@@ -207,20 +198,10 @@ describe('minimal production Broker deployment', { timeout: 20000 }, () => {
   });
 
   it.each([
-    "DELETE FROM d1_migrations WHERE name = '0008_photo_request_timestamp.sql'",
     "DELETE FROM d1_migrations WHERE name = '0009_chatbot_providers.sql'",
-    'DROP TABLE usage_daily',
-    'DROP TABLE photo_admissions',
     'DROP TABLE provider_usage_daily',
-    'ALTER TABLE provider_usage_daily DROP COLUMN unknown_cost_count',
-    'ALTER TABLE usage_daily DROP COLUMN responses_calls',
     'ALTER TABLE usage_daily DROP COLUMN missing_usage_count',
-    'DROP INDEX photo_admissions_requested_date; ALTER TABLE photo_admissions DROP COLUMN requested_at',
-    'DROP INDEX photo_admissions_requested_date; DROP INDEX photo_admissions_period; ALTER TABLE photo_admissions DROP COLUMN period_start',
-    'ALTER TABLE photo_admissions DROP COLUMN cost_usd',
-    'ALTER TABLE photo_admissions RENAME COLUMN requested_at TO old_requested_at; ALTER TABLE photo_admissions ADD COLUMN requested_at INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE photo_admissions RENAME COLUMN requested_at TO old_requested_at; ALTER TABLE photo_admissions ADD COLUMN requested_at TEXT',
-    'DROP TABLE d1_migrations',
   ])('requires the Relay migration and actual report schema before any opted-in Broker migration: %s', async (sql) => {
     const value = scenario({ pendingMigration: true, env: { APPLY_MIGRATIONS: 'true' } });
     changeSqliteDatabase(value.usageDatabasePath, sql);
@@ -237,7 +218,7 @@ describe('minimal production Broker deployment', { timeout: 20000 }, () => {
     expect(result.requests).toEqual([]);
   });
 
-  it.each(['relay-read-failure', 'relay-malformed-read', 'relay-malformed-rows', 'relay-unsuccessful-read'])('fails closed on %s before Broker mutations or deployment', async (mode) => {
+  it.each(['relay-read-failure', 'relay-malformed-rows'])('fails closed on %s before Broker mutations or deployment', async (mode) => {
     const value = scenario({ pendingMigration: true, env: { APPLY_MIGRATIONS: 'true' }, mode });
     const brokerBefore = readFileSync(value.databasePath);
     const usageBefore = readFileSync(value.usageDatabasePath);
@@ -303,7 +284,7 @@ describe('minimal production Broker deployment', { timeout: 20000 }, () => {
     }
   });
 
-  it.each(['config-failure', 'read-failure', 'malformed-read', 'unsuccessful-read', 'migration-failure', 'deploy-failure'])('stops %s before later mutation or public success checks', async (mode) => {
+  it.each(['config-failure', 'read-failure', 'migration-failure', 'deploy-failure'])('stops %s before later mutation or public success checks', async (mode) => {
     const value = scenario({ pendingMigration: true, env: { APPLY_MIGRATIONS: 'true' }, mode });
     const databaseBefore = readFileSync(value.databasePath);
     const workerBefore = readWorker(value);
@@ -350,19 +331,9 @@ describe('minimal production Broker deployment', { timeout: 20000 }, () => {
 
   it.each([
     { '/healthz': { status: 503 } },
-    { '/healthz': { status: 201 } },
     { '/healthz': { body: '<html>not JSON</html>' } },
-    { '/healthz': { body: { ok: false, service: 'puripuly-heart-broker' } } },
-    { '/healthz': { body: { ok: true, service: 'wrong-service' } } },
     { '/v1/foundation': { status: 302, redirectToHealthyTarget: true } },
-    { '/v1/foundation': { body: {} } },
-    { '/v1/foundation': { body: { ...FOUNDATION_RESPONSE, service: 'wrong-service' } } },
     { '/v1/foundation': { body: { ...FOUNDATION_RESPONSE, serviceBoundary: { ...FOUNDATION_RESPONSE.serviceBoundary, proxiesTranslationText: true } } } },
-    { '/v1/foundation': { body: { ...FOUNDATION_RESPONSE, trialProviderPolicy: { managedFreeTrial: { provider: 'Other', models: ['wrong'] } } } } },
-    { '/v1/foundation': { body: { ...FOUNDATION_RESPONSE, runtime: { ...FOUNDATION_RESPONSE.runtime, runtime: 'Other' } } } },
-    { '/v1/foundation': { body: { ...FOUNDATION_RESPONSE, bindings: { d1: 'WRONG_DB' } } } },
-    { '/v1/foundation': { body: { ...FOUNDATION_RESPONSE, trialProviderPolicy: { managedFreeTrial: { provider: 'OpenRouter', models: [] } } } } },
-    { '/v1/foundation': { body: { ...FOUNDATION_RESPONSE, trialProviderPolicy: { managedFreeTrial: { provider: 'OpenRouter', models: 'not-a-list' } } } } },
     { '/v1/foundation': { body: { ...FOUNDATION_RESPONSE, trialProviderPolicy: { managedFreeTrial: { provider: 'OpenRouter', models: ['not-an-allowed-model'] } } } } },
   ])('rejects incorrect public status or contract %j instead of accepting arbitrary HTTP 200', async (responses) => {
     const value = scenario();

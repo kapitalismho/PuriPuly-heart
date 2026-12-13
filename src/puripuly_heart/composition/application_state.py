@@ -15,6 +15,7 @@ from puripuly_heart.app.wiring.wiring_audio_test import AudioTestRuntime
 from puripuly_heart.app.wiring.wiring_managed_account import ManagedAccountComponents
 from puripuly_heart.app.wiring.wiring_runtime_pipeline import RuntimePipelineHandle
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.config.voice_routing import uses_direct_voice
 
 
 @dataclass(slots=True)
@@ -39,6 +40,10 @@ class ApplicationUiStateAdapter:
 
     @property
     def translation_runtime_ready(self) -> bool | None:
+        if uses_direct_voice(self.settings.canonical, "self"):
+            voice = self.pipeline.direct_voice
+            status = voice.credential_status() if voice is not None else "unknown"
+            return None if status == "unknown" else status == "available"
         runtime = self.pipeline.llm_runtime
         if runtime is None:
             return None

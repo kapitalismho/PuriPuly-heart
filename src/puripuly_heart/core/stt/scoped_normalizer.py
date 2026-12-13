@@ -219,6 +219,7 @@ class STTScopedTurnNormalizer:
             outcome=outcome,
             text=text,
             final_language_runs=runs,
+            reading_detected_language=terminal.reading_detected_language,
             final_speaker_runs=speaker_runs,
             text_authority=authority,
             failure_reason=failure_reason,

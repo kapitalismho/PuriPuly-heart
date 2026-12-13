@@ -41,6 +41,7 @@ from puripuly_heart.core.overlay.process import (
     OverlayProcessManager,
     OverlayProcessRunner,
 )
+from puripuly_heart.core.readings import ReadingService
 from puripuly_heart.core.runtime.overlay import OverlayRuntimeHandle
 from puripuly_heart.core.runtime.overlay_session_fallback import (
     OverlaySessionFallbackOwner,
@@ -211,6 +212,8 @@ class OverlayApplicationOwner:
     log_basic: OverlayBasicLogSink = field(repr=False)
     log_diagnostic: OverlayDiagnosticLogSink = field(repr=False)
     translation_enabled_provider: OverlayTranslationEnabledProvider = field(repr=False)
+    reading_service: ReadingService | None = field(default=None, repr=False)
+    _reading_refresh_task: asyncio.Task[None] | None = field(init=False, default=None, repr=False)
     _runtime: OverlayRuntimeHandle | None = field(init=False, default=None, repr=False)
     _state: str = field(init=False, default="off", repr=False)
     _failure_reason: str | None = field(init=False, default=None, repr=False)
@@ -246,6 +249,7 @@ class OverlayApplicationOwner:
         )
         self._generation_owner = OverlayGenerationStartOwner(
             diagnostic_sink=self._on_generation_diagnostic,
+            reading_service=self.reading_service,
         )
         self._fallback_owner = OverlaySessionFallbackOwner(
             can_start=self._can_start_fallback,
@@ -649,6 +653,27 @@ class OverlayApplicationOwner:
         if runtime is None or self._state not in {"starting", "recovering", "connected"}:
             return None
         return cast(OverlayPresenter | None, runtime.current_presenter_for_ingress())
+
+    def notify_readings_changed(self) -> None:
+        runtime = self._runtime
+        presenter = self.current_presenter()
+        service = self.reading_service
+        if self._ingress_stopped or runtime is None or presenter is None or service is None:
+            return
+        task = self._reading_refresh_task
+        if task is not None and not task.done() and "reading-refresh" in runtime.child_task_names:
+            return
+
+        async def refresh() -> None:
+            while not self._ingress_stopped and self.current_presenter() is presenter:
+                generation = service.generation
+                await presenter.refresh_readings()
+                if service.generation == generation:
+                    return
+
+        self._reading_refresh_task = runtime.create_child_task(
+            refresh(), task_name="reading-refresh"
+        )
 
     def notify_translation_runtime_state_changed(self) -> None:
         if self._ingress_stopped:

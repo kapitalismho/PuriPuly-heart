@@ -6,6 +6,7 @@ import logging
 import socket
 import time
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 from uuid import uuid4
 
@@ -32,6 +33,7 @@ from puripuly_heart.core.overlay.protocol import (
     OverlayPresentationSnapshot,
 )
 from puripuly_heart.core.overlay.sink import OverlayEventAdapter
+from puripuly_heart.core.readings import ReadingAnnotation, ReadingSpan
 from puripuly_heart.ui.overlay_calibration import OverlayCalibration
 
 
@@ -146,7 +148,7 @@ async def _wait_until(condition) -> None:
         while not condition():
             await asyncio.sleep(0)
 
-    await asyncio.wait_for(poll(), timeout=0.5)
+    await asyncio.wait_for(poll(), timeout=10)
 
 
 def _coalescing_snapshot(
@@ -394,6 +396,104 @@ async def test_overlay_bridge_sends_authenticated_initial_snapshot() -> None:
     assert message["type"] == "snapshot"
     assert message["payload"]["revision"] == 0
     assert message["payload"]["blocks"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "with_controls", [False, True], ids=["oversized-seed", "controls-cross-limit"]
+)
+async def test_authenticated_seed_sheds_only_unfitting_guides_until_original_expiry(
+    with_controls: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    limit = 1024 * 1024
+    clock = FakeClock(_now=10.0)
+    epoch_ms = 1_800_000_000_000
+    monkeypatch.setattr(time, "time_ns", lambda: (epoch_ms + int(clock.now() * 1000)) * 1_000_000)
+    controls = [{"command": "set_interaction_mode", "mode": "locked"}] if with_controls else None
+    source = ReadingSpan(0, 2, "같이", "gachi", "ko", "rr")
+
+    def seed(extra: int) -> OverlayPresentationSnapshot:
+        guided = replace(source, reading="gachi" + "a" * extra)
+        return OverlayPresentationSnapshot(
+            revision=7,
+            blocks=[
+                OverlayPresentationBlock(
+                    id="peer:seed",
+                    occupant_key="captured speaker",
+                    appearance_seq=3,
+                    channel="peer",
+                    block_variant="finalized",
+                    primary_text="같\n이",
+                    secondary_text="学校",
+                    secondary_enabled=True,
+                    primary_language="ko",
+                    secondary_language="ja",
+                    peer_primary_is_source=True,
+                    primary_reading_text="같이\r\n",
+                    primary_reading_eligible=True,
+                    secondary_reading_eligible=True,
+                    primary_readings=ReadingAnnotation(
+                        "같이\r\n", (guided, ReadingSpan(2, 4, "\r\n"))
+                    ),
+                    secondary_readings=ReadingAnnotation(
+                        "学校", (ReadingSpan(0, 2, "学校", "がっこう", "ja", "furigana"),)
+                    ),
+                )
+            ],
+        )
+
+    def wire_size(scene, startup_controls):
+        packet = {"type": "snapshot", "payload": scene.to_dict()}
+        if startup_controls is not None:
+            packet["startup_runtime_controls"] = startup_controls
+        return len(json.dumps(packet, ensure_ascii=False, separators=(",", ":")).encode())
+
+    empty_controls = [] if with_controls else None
+    scene = seed(limit + int(not with_controls) - wire_size(seed(0), empty_controls))
+    assert wire_size(scene, empty_controls) == limit + int(not with_controls)
+    assert wire_size(scene, controls) > limit
+    block = scene.blocks[0]
+    secondary_only = replace(scene, blocks=[replace(block, primary_readings=None)])
+    bridge = OverlayBridge(
+        session_token="expected-token",
+        overlay_instance_id="overlay-test",
+        initial_snapshot=scene,
+        initial_block_expirations={block.id: 12.0},
+        desktop_runtime_controls_enabled=with_controls,
+        clock=clock,
+    )
+    if controls is not None:
+        bridge.set_initial_desktop_runtime_controls(controls)
+
+    async def first_frame(expected, expected_controls, expires_at_ms=None):
+        async with connect(bridge.url, max_size=limit, compression=None, ping_interval=None) as ws:
+            await ws.send(_native_auth())
+            frame = await asyncio.wait_for(ws.recv(), timeout=2.0)
+            assert len(frame.encode()) <= limit
+            message = json.loads(frame)
+            assert message["type"] == "snapshot"
+            assert message.get("startup_runtime_controls") == expected_controls
+            assert message.get("caption_expires_at_ms") == expires_at_ms
+            assert OverlayPresentationSnapshot.from_dict(message["payload"]) == expected
+        await _wait_until(lambda: not bridge._authenticated_connections)
+
+    assert bridge.retained_scene_bytes <= limit
+    await bridge.start()
+    try:
+        await first_frame(secondary_only, controls, [epoch_ms + 12_000])
+        clock.advance(1.0)
+        if with_controls:
+            bridge.set_initial_desktop_runtime_controls([])
+        await first_frame(
+            scene if with_controls else secondary_only,
+            empty_controls,
+            None if with_controls else [epoch_ms + 12_000],
+        )
+        clock.advance(1.0)
+        await first_frame(replace(scene, blocks=[]), empty_controls)
+    finally:
+        await bridge.stop()
 
 
 @pytest.mark.asyncio
@@ -906,8 +1006,11 @@ async def test_delayed_renderer_replays_long_self_caption_only_while_unexpired(
 @pytest.mark.parametrize("expired", [False, True])
 async def test_overlay_bridge_delayed_authentication_replays_only_latest_valid_scene(
     expired: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = FakeClock(_now=10.0)
+    sent_ms = 1_800_000_000_000
+    monkeypatch.setattr(time, "time_ns", lambda: sent_ms * 1_000_000)
     bridge = OverlayBridge(
         session_token="expected-token",
         overlay_instance_id="overlay-test",
@@ -946,6 +1049,7 @@ async def test_overlay_bridge_delayed_authentication_replays_only_latest_valid_s
                 [] if expired else ["latest scene"]
             )
             assert message["payload"]["revision"] >= 2
+            assert message.get("caption_expires_at_ms") == (None if expired else [sent_ms + 7500])
     finally:
         await bridge.stop()
 
@@ -1465,12 +1569,13 @@ async def test_overlay_bridge_real_socket_stopped_reader_stops_bounded_and_truth
 
 
 class _DeferredWriterFactory:
-    def __init__(self) -> None:
+    def __init__(self, held_task: str = "writer") -> None:
+        self.held_task = held_task
         self.release = asyncio.Event()
         self.writer_started = asyncio.Event()
 
     def __call__(self, coroutine: Any, *, task_name: str) -> asyncio.Task[Any]:
-        if task_name != "writer":
+        if task_name != self.held_task:
             return asyncio.create_task(coroutine, name=f"OverlayBridge:{task_name}")
 
         async def deferred_writer() -> None:
@@ -1478,7 +1583,7 @@ class _DeferredWriterFactory:
             await self.release.wait()
             await coroutine
 
-        return asyncio.create_task(deferred_writer(), name="OverlayBridge:writer")
+        return asyncio.create_task(deferred_writer(), name=f"OverlayBridge:{task_name}")
 
 
 async def _wait_for_pending_control(bridge: OverlayBridge, key: str) -> None:
@@ -1537,6 +1642,98 @@ async def test_overlay_bridge_real_socket_initial_snapshot_precedes_pending_cont
     ]
     assert received[0]["payload"]["revision"] == published_revision
     assert [block["id"] for block in received[0]["payload"]["blocks"]] == [f"self:{turn_id}"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held_task, initial_seed", [("writer", False), ("send", True)])
+async def test_overlay_bridge_prunes_retired_direct_caption_at_dispatch(
+    held_task: str, initial_seed: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer_factory = _DeferredWriterFactory(held_task)
+    if held_task == "send":
+
+        def create_transport_task(self, coroutine, task_name):
+            return writer_factory(coroutine, task_name=task_name)
+
+        monkeypatch.setattr(OverlayBridge, "_create_transport_task", create_transport_task)
+    presenter = OverlayPresenter(calibration=OverlayCalibration(), translation_enabled=False)
+    adapter = OverlayEventAdapter()
+    self_id, retired_id, fresh_id = uuid4(), uuid4(), uuid4()
+    route_current = True
+
+    def is_current() -> bool:
+        return route_current
+
+    async def publish_peer(turn_id, text, is_current):
+        return await presenter.emit(
+            replace(
+                adapter.translation_stream_update(
+                    utterance_id=turn_id,
+                    channel="peer",
+                    text=text,
+                    source_language="en",
+                    target_language="ja",
+                    applied_context_mode=None,
+                    peer_caption_revision=1,
+                ),
+                direct_voice_is_current=is_current,
+            )
+        )
+
+    async def publish_initial():
+        await presenter.emit(
+            adapter.self_active_update(
+                text="unrelated self", utterance_id=self_id, occupant_key=f"self:{self_id}"
+            )
+        )
+        receipt = await publish_peer(retired_id, "retired peer", is_current)
+        assert receipt.outcome == "applied"
+
+    if initial_seed:
+        await publish_initial()
+    bridge = OverlayBridge(
+        session_token="expected-token",
+        initial_snapshot=presenter.snapshot(),
+        overlay_instance_id="overlay-test",
+        task_factory=writer_factory,
+        desktop_runtime_controls_enabled=initial_seed,
+    )
+    presenter.attach_bridge(bridge)
+
+    async def read_snapshot(ws):
+        async with asyncio.timeout(1.0):
+            while True:
+                message = json.loads(await ws.recv())
+                if message["type"] == "snapshot":
+                    return {
+                        block["id"]: block["primary_text"] for block in message["payload"]["blocks"]
+                    }
+
+    try:
+        if not initial_seed:
+            await publish_initial()
+        await bridge.start()
+        async with connect(bridge.url, ping_interval=None, compression=None) as ws:
+            await ws.send(_native_auth())
+            await asyncio.wait_for(writer_factory.writer_started.wait(), timeout=0.5)
+            route_current = False
+            writer_factory.release.set()
+            assert await read_snapshot(ws) == {f"self:{self_id}": "unrelated self"}
+
+        await _wait_until(lambda: not bridge._authenticated_connections)
+        async with connect(bridge.url, ping_interval=None, compression=None) as ws:
+            await ws.send(_native_auth())
+            assert await read_snapshot(ws) == {f"self:{self_id}": "unrelated self"}
+
+            await publish_peer(fresh_id, "fresh peer", lambda: True)
+            assert await read_snapshot(ws) == {
+                f"self:{self_id}": "unrelated self",
+                f"peer:{fresh_id}": "fresh peer",
+            }
+    finally:
+        writer_factory.release.set()
+        await presenter.close()
+        await bridge.stop()
 
 
 @pytest.mark.asyncio

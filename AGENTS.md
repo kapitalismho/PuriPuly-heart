@@ -1,7 +1,7 @@
 ## General
 
 - Add code comments only when explicitly requested.
-- Do not modify README files, `docs/architecture.md`, `PRIVACY.md`, `CONTRIBUTING.md`, `docs/cli.md`, `docs/vrchat-osc.md`, or `.github/release-template.md` unless explicitly requested. Report resulting drift by file and mismatch.
+- Do not modify README files, `docs/architecture.md`, `PRIVACY.md`, `CONTRIBUTING.md`, `docs/cli.md`, `docs/verification.md`, `docs/vrchat-osc.md`, or `.github/release-template.md` unless explicitly requested. Report resulting drift by file and mismatch.
 - [Architecture](docs/architecture.md) maps symptoms to the components that own the result.
 
 ## Verification
@@ -15,4 +15,4 @@
 - Read the current issue and governing decisions before work or GitHub updates. Preserve scope and exclusions.
 - Issue Types and area labels narrow current work. The [Project queue](https://github.com/users/kapitalismho/projects/2/views/8) shows priority, severity, effort and stage; its [README](https://github.com/users/kapitalismho/projects/2/views/8?pane=info) defines them. Membership is not authorization.
 - For prior decisions, search open and closed issues: lexical for names or errors, GitHub hybrid for symptoms. Older work may lack today's metadata. Confirm the decision in the original discussion or evidence.
-- Publish GitHub updates in English without sensitive data. Keep decisions and results with their issue or PR. Correct the existing guide when its interface, prerequisites or evidence boundaries change; link the evidence rather than adding a case history.
+- Publish GitHub updates in English without sensitive data. Keep decisions, verification scenarios and results with their issue or PR. Correct inaccurate guidance in unprotected documents.

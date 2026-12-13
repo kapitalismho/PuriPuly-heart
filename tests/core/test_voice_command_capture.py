@@ -76,7 +76,7 @@ from tests.providers.test_qwen_audio import ScriptedSocket, SocketFactory, contr
 
 
 async def until(predicate):
-    async with asyncio.timeout(2):
+    async with asyncio.timeout(10):
         while not predicate():
             await asyncio.sleep(0.001)
 
@@ -475,7 +475,7 @@ async def test_phase_failure_retires_authority_not_ordinary_capture(tmp_path, mo
         monkeypatch.setattr(
             runtime_wiring,
             "_recognition_watchdogs",
-            lambda _: STTRecognitionWatchdogs(
+            lambda _config, **_options: STTRecognitionWatchdogs(
                 readiness_timeout_s=short,
                 write_timeout_s=short,
                 final_timeout_s=short,

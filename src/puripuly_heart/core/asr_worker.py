@@ -99,7 +99,7 @@ class ASRWorkerClientPort(Protocol):
         *,
         model_path: Path,
         device_id: str,
-        backend: Literal["cpu", "vulkan"] = "vulkan",
+        backend: Literal["cpu", "vulkan", "cuda"] = "vulkan",
         channel: Literal["self", "peer"] | None = None,
         n_threads: int = 2,
     ) -> ASRWorkerActivation: ...
@@ -128,6 +128,7 @@ class ASRWorkerProcessFactoryPort(Protocol):
         self,
         *,
         mode: ASRWorkerMode,
+        cuda_dir: Path | None = None,
         operation_id: str | None = None,
         request_id: str | None = None,
     ) -> ASRWorkerClientPort: ...

@@ -24,6 +24,7 @@ from puripuly_heart.config.provider_values import (
 from puripuly_heart.config.resolved import normalize_legacy_vad_onset_threshold
 from puripuly_heart.config.service_endpoints import DEFAULT_OPENROUTER_BROKER_BASE_URL
 from puripuly_heart.config.settings_vnext.preset_schema import PresetSettings
+from puripuly_heart.config.translation_values import ASR_LLM_VOICE_ROUTE, VOICE_TRANSLATION_ROUTES
 from puripuly_heart.config.vad_defaults import DEFAULT_LOW_LATENCY_VAD_HANGOVER_MS
 from puripuly_heart.core.chatbox_format import (
     DEFAULT_CHATBOX_CUSTOM_FORMAT,
@@ -340,16 +341,25 @@ class TranslationIntent:
     deepseek: DeepSeekTranslationIntent = field(default_factory=DeepSeekTranslationIntent)
     qwen: QwenTranslationIntent = field(default_factory=QwenTranslationIntent)
     gpu_device_id: str = "auto"
+    self_voice_route: str = ASR_LLM_VOICE_ROUTE
+    peer_voice_route: str = ASR_LLM_VOICE_ROUTE
 
     def __post_init__(self) -> None:
+        if self.self_voice_route not in VOICE_TRANSLATION_ROUTES:
+            raise ValueError("Unsupported Self voice translation route")
+        if self.peer_voice_route not in VOICE_TRANSLATION_ROUTES:
+            raise ValueError("Unsupported Peer voice translation route")
         if self.model == "managed_gemma_26b":
             object.__setattr__(self, "connection", "gpu")
         history = dict(self.connection_history)
         if "managed_gemma_26b" in history:
             history["managed_gemma_26b"] = "gpu"
         object.__setattr__(self, "connection_history", history)
-        device_id = self.gpu_device_id if isinstance(self.gpu_device_id, str) else "auto"
-        object.__setattr__(self, "gpu_device_id", device_id.strip() or "auto")
+        device_id = self.gpu_device_id.strip() if isinstance(self.gpu_device_id, str) else ""
+        backend, _, adapter = device_id.partition(":")
+        if adapter.startswith("Vulkan") and backend != "vulkan":
+            device_id = adapter
+        object.__setattr__(self, "gpu_device_id", device_id or "auto")
 
 
 @dataclass(frozen=True, slots=True)
@@ -850,6 +860,13 @@ class PhotoIntent:
 
 
 @dataclass(frozen=True, slots=True)
+class ReadingsIntent:
+    japanese_furigana: bool = False
+    korean_romanization: bool = False
+    mandarin_pinyin: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class UserIntentSettings:
     translation: TranslationIntent = field(default_factory=TranslationIntent)
     local_llm: LocalLLMIntent = field(default_factory=LocalLLMIntent)
@@ -859,6 +876,7 @@ class UserIntentSettings:
     audio: AudioIntent = field(default_factory=AudioIntent)
     desktop_audio: DesktopAudioIntent = field(default_factory=DesktopAudioIntent)
     overlay: OverlayIntent = field(default_factory=OverlayIntent)
+    readings: ReadingsIntent = field(default_factory=ReadingsIntent)
     osc: OscIntent = field(default_factory=OscIntent)
     secrets: SecretsIntent = field(default_factory=SecretsIntent)
     ui: UiIntent = field(default_factory=UiIntent)
@@ -1209,6 +1227,7 @@ __all__ = [
     "ProviderVerificationEntry",
     "ProviderVerificationState",
     "QwenTranslationIntent",
+    "ReadingsIntent",
     "RUNTIME_ONLY_LEGACY_SETTINGS_PATHS",
     "STTIntent",
     "SecretsIntent",

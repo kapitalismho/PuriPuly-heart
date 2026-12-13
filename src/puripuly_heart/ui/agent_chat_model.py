@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from puripuly_heart.app.control_presentation import (
     command_field_kind,
@@ -19,6 +19,9 @@ from puripuly_heart.app.ports.agent_chat import (
 )
 from puripuly_heart.app.services.agent_chat.presentation import completed_sentences
 from puripuly_heart.ui.i18n import t
+
+if TYPE_CHECKING:
+    from puripuly_heart.core.readings import ReadingAnnotation
 
 APP_NOTICE_PREFIX = "[app notice]"
 MANUAL_RESET = "새 대화로 시작했어요"
@@ -485,6 +488,8 @@ TranslationTarget = tuple[int | str | None, int]
 class HistoryTarget:
     key: TranslationTarget
     language: str | None
+    readings: ReadingAnnotation | None = None
+    reading_eligible: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -498,6 +503,8 @@ class HistoryRow:
     translation_languages: tuple[str | None, ...] = ()
     key: str = ""
     translation_targets: tuple[tuple[HistoryTarget, ...], ...] = ()
+    source_readings: tuple[tuple[int, ReadingAnnotation], ...] = ()
+    source_reading_eligible: bool = False
 
 
 def _minute_label(label: str) -> str:
@@ -530,6 +537,8 @@ def _history_row(key: tuple[object, object], group: list[object]) -> HistoryRow:
         source = getattr(first, "source_text", None)
         translation = getattr(first, "translated_text", None)
         language = getattr(first, "target_language", None)
+        source_readings = getattr(first, "source_readings", None)
+        targets = ((_history_target(first, 0),),) if translation else ()
         return HistoryRow(
             mine,
             source or None,
@@ -539,42 +548,76 @@ def _history_row(key: tuple[object, object], group: list[object]) -> HistoryRow:
             getattr(first, "source_language", None) if source else None,
             (language,) if translation else (),
             row_key,
-            ((HistoryTarget((_translation_slot(first), 0), language),),) if translation else (),
+            targets,
+            ((0, source_readings),) if source_readings is not None else (),
+            getattr(first, "source_reading_eligible", False),
         )
 
-    sources = []
+    sources: dict[str, ReadingAnnotation | None] = {}
     source_language = None
-    translations: dict[str, list[HistoryTarget]] = {}
+    source_eligible = False
+    translations: dict[tuple[str, str | None, ReadingAnnotation | None], list[HistoryTarget]] = {}
     target_counts: dict[int | str | None, int] = {}
     failed = False
     for record in group:
         source = getattr(record, "source_text", None)
         translation = getattr(record, "translated_text", None)
-        if source and source not in sources:
-            sources.append(source)
+        source_eligible |= getattr(record, "source_reading_eligible", False)
+        if source and sources.get(source) is None:
+            sources[source] = getattr(record, "source_readings", None)
             source_language = source_language or getattr(record, "source_language", None)
         if translation:
             slot = _translation_slot(record)
             position = target_counts.get(slot, 0)
-            targets = translations.get(translation)
-            if targets is None:
-                targets = translations[translation] = []
-            targets.append(
-                HistoryTarget((slot, position), getattr(record, "target_language", None))
+            target = _history_target(record, position)
+            reading_language = (
+                getattr(record, "reading_target_language", None) or target.language
+                if target.reading_eligible or target.readings
+                else None
             )
+            group_key = (translation, reading_language, target.readings)
+            targets = translations.get(group_key)
+            if targets is None:
+                targets = translations[group_key] = []
+            targets.append(target)
             target_counts[slot] = position + 1
         if not translation and _history_record_failed(record):
             failed = True
+    offset = 0
+    source_readings = []
+    for source, reading in sources.items():
+        if reading is not None:
+            source_readings.append((offset, reading))
+        offset += len(source) + 1
     return HistoryRow(
         mine,
         " ".join(sources) or None,
-        tuple(translations),
+        tuple(text for text, _, _ in translations),
         failed and not translations,
         time_label,
         source_language,
         tuple(targets[0].language for targets in translations.values()),
         row_key,
         tuple(tuple(targets) for targets in translations.values()),
+        tuple(source_readings),
+        source_eligible,
+    )
+
+
+def _history_target(record: object, position: int) -> HistoryTarget:
+    annotation = getattr(record, "translation_readings", None)
+    eligible = getattr(record, "translation_reading_eligible", False)
+    if (
+        annotation is not None
+        and not eligible
+        and not any(span.reading for span in annotation.spans)
+    ):
+        annotation = None
+    return HistoryTarget(
+        (_translation_slot(record), position),
+        getattr(record, "target_language", None),
+        annotation,
+        eligible,
     )
 
 

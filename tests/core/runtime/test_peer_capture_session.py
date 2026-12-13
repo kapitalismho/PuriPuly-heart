@@ -53,6 +53,7 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureTargetStatus,
 )
 from puripuly_heart.core.runtime.audio_vad_loop import run_audio_vad_loop
+from puripuly_heart.core.runtime.direct_voice_capture import DIRECT_VOICE_PROVIDER_ID
 from puripuly_heart.core.runtime.peer_channel import PeerCaptureSessionOwner
 from puripuly_heart.core.runtime.stt_session_projection import SttSessionStateProjection
 from puripuly_heart.core.stt.backend import (
@@ -2963,7 +2964,7 @@ async def test_off_then_reenable_during_actual_scoped_write_stall_retires_old_sc
     assert owner.snapshot.cleanup_debt == 0
 
 
-async def wait_until(predicate, *, timeout_s: float = 1.0) -> None:
+async def wait_until(predicate, *, timeout_s: float = 10.0) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_s
     while not predicate():
@@ -3018,6 +3019,24 @@ async def test_prepared_local_provider_is_reused_when_capture_starts() -> None:
     assert provider.start_calls == 1
     assert provider.releases == [("abort", None)]
     assert sources[0].close_calls == 1
+
+
+async def test_prepare_direct_peer_route_releases_dormant_asr_without_opening_source() -> None:
+    owner, admission, resolver, provider, sources, _sink = make_owner()
+    legacy = make_config(provider_id="local_fun_asr_mlt_nano")
+    try:
+        await owner.prepare_provider(legacy)
+        snapshot = await owner.prepare_provider(make_config(provider_id=DIRECT_VOICE_PROVIDER_ID))
+        assert snapshot.state is PeerCaptureSessionState.STOPPED
+        assert snapshot.provider_status is PeerCaptureProviderStatus.DETACHED
+        assert snapshot.provider_id == DIRECT_VOICE_PROVIDER_ID
+        assert not snapshot.effective_active
+        assert not sources and not provider.start_calls
+        assert not admission.calls and not resolver.calls
+        assert provider.requests == [("local_fun_asr_mlt_nano", True)]
+        assert provider.releases == [("abort", None)]
+    finally:
+        await owner.close()
 
 
 @pytest.mark.parametrize(

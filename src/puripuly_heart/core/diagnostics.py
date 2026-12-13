@@ -28,6 +28,7 @@ from puripuly_heart.core.diagnostic_validation import (
     stt_startup_failure_code,
 )
 from puripuly_heart.core.first_party_http import is_cf_ray
+from puripuly_heart.core.language import SUPPORTED_LANGUAGES
 from puripuly_heart.core.lifecycle import LIFECYCLE_SHUTDOWN_PHASE_ORDER
 from puripuly_heart.core.local_asr.local_stt_assets import (
     LOCAL_GPU_MODEL_IDS,
@@ -195,6 +196,7 @@ _ENUM_FIELDS = {
     **OPENAI_FAILURE_ENUM_FIELDS,
     **QWEN_FAILURE_ENUM_FIELDS,
     **{key: frozenset(values) for key, values in QQ_ENUM_FIELDS.items()},
+    "target_language": frozenset(SUPPORTED_LANGUAGES),
     "retry_outcome": frozenset({"succeeded", "failed", "cancelled"}),
     "agent_endpoint": frozenset(
         {"broker_token", "relay_classify", "relay_response", "relay_support"}
@@ -225,7 +227,7 @@ _ENUM_FIELDS = {
         }
     ),
     "source_kind": frozenset({"huggingface", "huggingface_mirror", "modelscope", "local"}),
-    "backend": frozenset({"cpu", "gpu"}),
+    "backend": frozenset({"cpu", "gpu", "vulkan", "cuda"}),
     "channel": frozenset({"self", "peer"}),
     "channel_availability": frozenset({"continue", "recovering", "unavailable"}),
     "audio_failure_code": AUDIO_DIAGNOSE_FAILURE_CODES | {"none"},
@@ -247,7 +249,7 @@ _ENUM_FIELDS = {
     ),
     "remote_delivery": frozenset({"unacknowledged"}),
     "evidence_state": frozenset({"retained", "incomplete", "unavailable", "unknown"}),
-    "action": frozenset({"set", "clear", "sign_in", "refresh", "sign_out"}),
+    "action": frozenset({"set", "clear", "sign_in", "refresh", "sign_out", "retry_capture_stop"}),
     "cleanup_stage": frozenset(
         {
             "process_terminate",
@@ -457,6 +459,7 @@ _COMPONENTS = frozenset(
         "application_runtime_logging",
         "provider.stt",
         "provider.llm",
+        "provider.gemini_live_translate",
         "provider.photo",
         "provider.openrouter.auth",
         "provider.runtime",
@@ -544,6 +547,7 @@ _BOUNDARIES = (
             "source_read",
             "probe",
             "translate",
+            "voice_translate",
             "translation_probe",
             "agent_tool",
             "support_report",

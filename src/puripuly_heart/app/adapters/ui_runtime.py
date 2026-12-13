@@ -89,7 +89,7 @@ from puripuly_heart.core.http_extensions import (
     LoadedHttpExtension,
     http_extension_secret_key_prefix,
 )
-from puripuly_heart.core.local_translation.devices import list_llama_vulkan_devices
+from puripuly_heart.core.local_translation.devices import gemma_device_choices
 from puripuly_heart.core.messages import TransactionResult
 from puripuly_heart.core.openrouter.openrouter_handoff import is_effectively_exhausted
 from puripuly_heart.core.orchestrator.self_translation_channel import TextSubmissionAdmission
@@ -106,9 +106,9 @@ def _llama_gpu_device_options() -> tuple[GpuDeviceOption, ...]:
         GpuDeviceOption(
             device_id=device.device_id,
             display_name=device.display_name,
-            backend_name=device.device_id,
+            backend_name=device.native_id,
         )
-        for device in list_llama_vulkan_devices()
+        for device in gemma_device_choices()
     )
 
 
@@ -520,6 +520,7 @@ class UiProviderRuntimeAdapter:
     chatgpt: ChatGptAccountOwner | None = None
     connection_readiness: LlmConnectionReadinessOwner | None = None
     model_assets: ModelAssetsApplication | None = None
+    gemini_key_changed: Callable[[], Awaitable[None]] | None = None
     _alibaba_workspace: AlibabaWorkspaceOwner | None = field(default=None, init=False)
 
     def alibaba_workspace(self) -> AlibabaWorkspaceOwner:
@@ -726,6 +727,8 @@ class UiProviderRuntimeAdapter:
 
     async def persist_provider_secret_change(self, key: str, value: str) -> bool:
         succeeded = await self.provider_settings.change_secret(key, value)
+        if succeeded and key == "gemini_api_key" and self.gemini_key_changed is not None:
+            await self.gemini_key_changed()
         if succeeded and key in {"alibaba_api_key_beijing", "alibaba_api_key_singapore"}:
             await self.apply_providers(persist_settings=False)
         current = self.settings.canonical

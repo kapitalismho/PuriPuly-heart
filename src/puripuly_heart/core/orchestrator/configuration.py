@@ -22,6 +22,7 @@ TranslationRuntimeConfigField = Literal[
     "fallback_transcript_only",
     "translation_enabled",
     "peer_translation_enabled",
+    "self_direct_voice",
     "concurrency_limit",
     "integrated_context_enabled",
     "hangover_s",
@@ -77,6 +78,7 @@ class TranslationRuntimeConfig:
     low_latency_spec_retry_max: int = 1
     low_latency_finalize_wait_ms: int = 400
     low_latency_awaiting_vad_timeout_s: float = 3.0
+    self_direct_voice: bool = False
 
     def __post_init__(self) -> None:
         if isinstance(self.concurrency_limit, bool) or not isinstance(self.concurrency_limit, int):
@@ -122,6 +124,7 @@ def translation_configs_match(
         left.system_prompt,
         left.translation_enabled,
         left.peer_translation_enabled,
+        left.self_direct_voice,
         left.integrated_context_enabled,
         left.context_time_window_s,
         left.context_max_entries,
@@ -138,6 +141,7 @@ def translation_configs_match(
         right.system_prompt,
         right.translation_enabled,
         right.peer_translation_enabled,
+        right.self_direct_voice,
         right.integrated_context_enabled,
         right.context_time_window_s,
         right.context_max_entries,
@@ -229,6 +233,7 @@ _FIELDS_BY_CATEGORY: dict[
         {
             "translation_enabled",
             "peer_translation_enabled",
+            "self_direct_voice",
             "integrated_context_enabled",
         }
     ),

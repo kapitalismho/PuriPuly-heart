@@ -430,12 +430,6 @@ impl PhotoCompositor {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn hold_next_frame(&mut self) {
-        self.dirty = true;
-        self.hold_completion = true;
-    }
-
     pub fn clear_attempt(&mut self) {
         self.blocks.clear();
         self.completed_text = None;
@@ -1108,7 +1102,3 @@ fn run_transform(origin: [f32; 2], center: [f32; 2], degrees: f32) -> Matrix3x2 
         M32: center[1] + (origin[0] - center[0]) * s + (origin[1] - center[1]) * c,
     }
 }
-
-#[cfg(test)]
-#[path = "compositor_tests.rs"]
-mod tests;

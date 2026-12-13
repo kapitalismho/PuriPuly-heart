@@ -30,7 +30,6 @@ from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart, 
 from tests.core.runtime.test_local_asr_provider_runtime import _resolved_config
 from tests.core.runtime.test_peer_capture_session import FakeProvider, make_config, make_owner
 from tests.core.test_peer_caption_lifecycle import setup
-from tests.core.test_peer_overlay_policy import Surface, Timeline
 from tests.core.test_stt_scoped_engine import (
     ControlledScopedSession,
     settings,
@@ -38,6 +37,7 @@ from tests.core.test_stt_scoped_engine import (
     wait_until,
     watchdogs,
 )
+from tests.helpers.caption_timeline import Surface, Timeline
 from tests.helpers.vad import SequenceVadEngine
 
 

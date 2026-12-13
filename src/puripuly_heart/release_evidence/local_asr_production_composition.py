@@ -476,7 +476,9 @@ async def _execute(
         settings,
         intent=replace(
             settings.intent,
-            stt=replace(settings.intent.stt, provider="local_qwen_gpu", gpu_device_id="auto"),
+            stt=replace(
+                settings.intent.stt, provider="local_qwen_gpu", gpu_device_id="vulkan:auto"
+            ),
             peer_stt=replace(settings.intent.peer_stt, provider="local_qwen_gpu"),
             translation=replace(settings.intent.translation, model="local_llm"),
             secrets=replace(
@@ -528,11 +530,12 @@ async def _execute(
             for item in discovery.gpu.devices
             if expected_gpu_name.casefold() in f"{item.name} {item.description}".casefold()
         )
+        requested_device = f"vulkan:{physical.device_id}"
         settings = replace(
             settings,
             intent=replace(
                 settings.intent,
-                stt=replace(settings.intent.stt, gpu_device_id=physical.device_id),
+                stt=replace(settings.intent.stt, gpu_device_id=requested_device),
             ),
         )
         report["selected_device"] = dataclasses.asdict(physical)
@@ -568,7 +571,7 @@ async def _execute(
         self_pid = _require_gpu_session(
             owner,
             channel="self",
-            expected_device_id=physical.device_id,
+            expected_device_id=requested_device,
             stage="production Self inference",
         )
         peer_final = await _run_stage(
@@ -586,9 +589,15 @@ async def _execute(
         shared_pid = _require_gpu_session(
             owner,
             channel="peer",
-            expected_device_id=physical.device_id,
+            expected_device_id=requested_device,
             expected_pid=self_pid,
             stage="production Peer inference",
+        )
+        report["resolved_activation"] = _require_activation_device(
+            owner,
+            diagnostics_start=0,
+            expected_device_id=physical.device_id,
+            stage="production shared inference",
         )
         report["shared_residency"] = _snapshot_fact(owner)
         report["initial_inference"] = {

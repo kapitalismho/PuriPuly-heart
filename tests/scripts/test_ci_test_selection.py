@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -96,6 +98,51 @@ def test_declared_matrix_and_folded_node_commands_are_read(project: Path) -> Non
         encoding="utf-8",
     )
     assert checker.check_selection(project).selected == {"tests/unit/test_selected.py"}
+
+
+def _sharded_workflow(root: Path, *shards: str) -> None:
+    rows = "".join(
+        f"          - name: Unit {shard}\n            pytest-args: --shard={shard} tests/unit\n"
+        for shard in shards
+    )
+    (root / checker.WORKFLOW).write_text(
+        "jobs:\n  offline:\n    strategy:\n      matrix:\n        include:\n"
+        + rows
+        + "    steps:\n      - run: uv run --locked pytest -ra ${{ matrix.pytest-args }}\n",
+        encoding="utf-8",
+    )
+
+
+def test_complete_shard_partition_selects_its_targets(project: Path) -> None:
+    _sharded_workflow(project, "1/2", "2/2")
+    assert checker.check_selection(project).selected == {"tests/unit/test_selected.py"}
+
+
+@pytest.mark.parametrize("shards", [("1/2",), ("1/3", "2/3"), ("1/2", "2/3", "3/3")])
+def test_incomplete_shard_partition_is_an_error(project: Path, shards: tuple[str, ...]) -> None:
+    _sharded_workflow(project, *shards)
+    with pytest.raises(checker.SelectionError, match="Incomplete pytest shard partition"):
+        checker.check_selection(project)
+
+
+def test_pytest_shards_partition_collected_tests() -> None:
+    def collected(*arguments: str) -> set[str]:
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", "--collect-only", "-p", "no:cacheprovider"]
+            + list(arguments)
+            + ["tests/config"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return {line for line in result.stdout.splitlines() if "::" in line}
+
+    everything = collected()
+    first, second = collected("--shard=1/2"), collected("--shard=2/2")
+    assert first and second
+    assert first.isdisjoint(second)
+    assert first | second == everything
 
 
 def test_workflow_edit_changes_selection_without_another_manifest(project: Path) -> None:
@@ -199,6 +246,10 @@ def test_missing_supplemental_test_node_is_an_error(project: Path) -> None:
         "uv run --locked pytest ${{ inputs.tests }}",
         "uv run --locked pytest tests/unit 'unterminated",
         "uv run --locked pytest ../tests/unit",
+        "uv run --locked pytest --shard=0/2 tests/unit",
+        "uv run --locked pytest --shard=3/2 tests/unit",
+        "uv run --locked pytest --shard=1/2 --shard=2/2 tests/unit",
+        "uv run --locked pytest --shard=1/1 tests/unit/test_selected.py::test_example",
     ],
 )
 def test_unrecognized_command_forms_fail_closed(project: Path, command: str) -> None:

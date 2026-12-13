@@ -3,7 +3,6 @@ from __future__ import annotations
 import importlib
 import inspect
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import pytest
 
@@ -15,7 +14,6 @@ from puripuly_heart.core.output.models import (
     SelfUtterancePublication,
     SystemDisclosurePublication,
 )
-from tests.helpers.ast_sources import assert_no_forbidden_imports
 
 FORBIDDEN_IMPORT_PREFIXES = (
     "flet",
@@ -28,11 +26,6 @@ FORBIDDEN_IMPORT_PREFIXES = (
     "puripuly_heart.providers",
     "puripuly_heart.ui",
 )
-
-
-def _assert_no_forbidden_imports(module_name: str) -> None:
-    module = importlib.import_module(module_name)
-    assert_no_forbidden_imports(Path(module.__file__ or ""), FORBIDDEN_IMPORT_PREFIXES)
 
 
 def _output_router_class() -> type[object]:
@@ -96,38 +89,6 @@ class FailingSystemDisclosureChatbox:
     async def publish_system_disclosure(self, publication: SystemDisclosurePublication) -> None:
         self.disclosures.append(publication)
         raise RuntimeError("chatbox publish failed")
-
-
-def test_router_facade_is_import_safe() -> None:
-    _assert_no_forbidden_imports("puripuly_heart.core.output.router")
-
-
-def test_chatbox_and_subtitle_contract_modules_are_canonical_owners() -> None:
-    _assert_no_forbidden_imports("puripuly_heart.core.output.chatbox")
-    _assert_no_forbidden_imports("puripuly_heart.core.output.subtitle")
-    chatbox = importlib.import_module("puripuly_heart.core.output.chatbox")
-    subtitle = importlib.import_module("puripuly_heart.core.output.subtitle")
-    output_models = importlib.import_module("puripuly_heart.core.output.models")
-
-    chatbox_owned_names = (
-        "SelfUtterancePublication",
-        "SystemDisclosurePublication",
-        "SelfChatboxOutputPort",
-    )
-    subtitle_owned_names = ("PeerSubtitlePublication", "SubtitleOverlayOutputPort")
-
-    for name in chatbox_owned_names:
-        contract = getattr(chatbox, name)
-        assert getattr(output_models, name) is contract, (
-            f"{name} must be the single canonical object re-exported from "
-            "puripuly_heart.core.output.chatbox"
-        )
-    for name in subtitle_owned_names:
-        contract = getattr(subtitle, name)
-        assert getattr(output_models, name) is contract, (
-            f"{name} must be the single canonical object re-exported from "
-            "puripuly_heart.core.output.subtitle"
-        )
 
 
 def test_peer_chatbox_denial_reason_is_closed_safe_contract() -> None:

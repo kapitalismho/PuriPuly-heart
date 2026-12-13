@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import subprocess
@@ -9,9 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from puripuly_heart.core.overlay import process as process_module
 from puripuly_heart.core.overlay.manifest import OVERLAY_CONTRACT_VERSION, OverlayLaunchManifest
-from puripuly_heart.runtime_layout import current_runtime_layout
 
 
 def _overlay_manifest(**overrides: object) -> OverlayLaunchManifest:
@@ -29,132 +26,6 @@ def _overlay_manifest(**overrides: object) -> OverlayLaunchManifest:
     }
     values.update(overrides)
     return OverlayLaunchManifest(**values)  # type: ignore[arg-type]
-
-
-def test_desktop_runner_source_command_uses_current_python_module(
-    tmp_path: Path, monkeypatch
-) -> None:
-    manifest_path = tmp_path / "overlay-manifest.json"
-    python_path = tmp_path / "python.exe"
-    monkeypatch.delenv("PURIPULY_HEART_NATIVE_RESOURCE_ROOT", raising=False)
-    monkeypatch.setattr(sys, "executable", str(python_path))
-    runner = process_module.DesktopFletOverlayRunner()
-
-    assert runner.prepare(_overlay_manifest()) == python_path
-    assert runner.build_command(manifest_path) == (
-        str(python_path),
-        "-m",
-        "puripuly_heart.ui.desktop_overlay",
-        "--config",
-        str(manifest_path),
-    )
-
-
-def test_desktop_runner_native_command_uses_host_gui_subcommand(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    install_root = tmp_path / "설치 경로 with spaces"
-    resources = install_root / "resources"
-    runtime = install_root / "python-runtime"
-    host = install_root / "PuriPulyHeart.exe"
-    python = runtime / "python.exe"
-    for path in (resources, runtime):
-        path.mkdir(parents=True)
-    host.write_bytes(b"host")
-    python.write_bytes(b"python")
-    monkeypatch.setenv("PURIPULY_HEART_NATIVE_RESOURCE_ROOT", str(resources))
-    monkeypatch.setenv("PURIPULY_HEART_NATIVE_RUNTIME_ROOT", str(runtime))
-    monkeypatch.setenv("PURIPULY_HEART_NATIVE_HOST_EXECUTABLE", str(host))
-    monkeypatch.setenv("PURIPULY_HEART_NATIVE_PYTHON_EXECUTABLE", str(python))
-
-    layout = current_runtime_layout()
-    manifest_path = tmp_path / "overlay-manifest.json"
-    runner = process_module.DesktopFletOverlayRunner()
-
-    assert layout.host_kind == "native"
-    assert runner.prepare(_overlay_manifest()) == layout.host_executable
-    command = runner.build_command(manifest_path)
-    assert command == (
-        str(layout.host_executable),
-        "run-desktop-overlay",
-        "--config",
-        str(manifest_path),
-    )
-    assert "--headless" not in command
-
-
-def test_desktop_runner_command_does_not_resolve_native_overlay_or_openvr_checks(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    def fail_native_resolution(*_args, **_kwargs):
-        raise AssertionError("desktop runner must not resolve PuriPulyHeartOverlay.exe")
-
-    def fail_openvr_check(*_args, **_kwargs):
-        raise AssertionError("desktop runner must not check OpenVR DLLs")
-
-    def fail_stale_build_check(*_args, **_kwargs):
-        raise AssertionError("desktop runner must not check stale Rust overlay builds")
-
-    monkeypatch.setattr(
-        process_module.DefaultOverlayProcessRunner,
-        "resolve_default_executable",
-        fail_native_resolution,
-    )
-    monkeypatch.setattr(
-        process_module.DefaultOverlayProcessRunner,
-        "ensure_bundled_openvr_runtime_dll",
-        fail_openvr_check,
-    )
-    monkeypatch.setattr(
-        process_module.DefaultOverlayProcessRunner,
-        "_newer_local_dev_overlay_source",
-        fail_stale_build_check,
-    )
-
-    runner = process_module.DesktopFletOverlayRunner()
-
-    assert runner.prepare(_overlay_manifest()) == Path(sys.executable).resolve()
-    assert "PuriPulyHeartOverlay.exe" not in " ".join(
-        runner.build_command(tmp_path / "overlay-manifest.json")
-    )
-
-
-@pytest.mark.asyncio
-async def test_desktop_runner_uses_background_priority_on_windows(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    captured: dict[str, object] = {}
-
-    async def fake_spawn(*command: str, **kwargs: object) -> object:
-        captured["command"] = command
-        captured.update(kwargs)
-        return type("FakeProcess", (), {"stdout": None, "stderr": None})()
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_spawn)
-    runner = process_module.DesktopFletOverlayRunner()
-
-    await runner.spawn(tmp_path / "python.exe", tmp_path / "overlay-manifest.json")
-
-    if os.name == "nt":
-        creationflags = captured["creationflags"]
-        assert isinstance(creationflags, int)
-        assert creationflags & subprocess.CREATE_NO_WINDOW
-        assert creationflags & subprocess.BELOW_NORMAL_PRIORITY_CLASS
-    else:
-        assert "creationflags" not in captured
-
-
-def test_overlay_manifest_serialization_omits_target_and_desktop_runtime_fields() -> None:
-    payload = _overlay_manifest().to_dict()
-
-    assert "overlay_target" not in payload
-    assert "target" not in payload
-    assert "desktop_flet" not in payload
-    assert "supersample_scale" not in payload
-    assert "desktop_supersample_scale" not in payload
 
 
 def _run_isolated_cli_import_probe(

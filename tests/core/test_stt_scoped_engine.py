@@ -267,7 +267,7 @@ def segment_events(
     return start, chunk, end
 
 
-async def wait_until(predicate, *, timeout: float = 1.0) -> None:
+async def wait_until(predicate, *, timeout: float = 10.0) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while not predicate():

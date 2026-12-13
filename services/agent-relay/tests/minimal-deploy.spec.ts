@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createDeployScenario, readEvents, readWorker, runDeployWorkflow, type DeployScenario } from './test-support/deploy-scenario';
 
@@ -11,10 +11,10 @@ const codeOnlyInputs = [
   { selection: 'explicit false', env: { APPLY_MIGRATIONS: 'false' } },
 ];
 
-beforeEach(() => {
+beforeAll(() => {
   vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('External networking is forbidden.'));
 });
-afterEach(() => {
+afterAll(() => {
   vi.restoreAllMocks();
   for (const value of scenarios.splice(0)) rmSync(value.root, { recursive: true, force: true });
 });
@@ -71,7 +71,7 @@ function deployed(before: ReturnType<typeof readWorker>, vars: Record<string, st
     vars: { ...before.vars, AGENT_DECISION_MODE: 'chain', AGENT_MUSE_MODE: 'qualified', GEMINI_DECISION_TIER: 'free', ...vars } };
 }
 
-describe('minimal production Relay deployment', () => {
+describe.concurrent('minimal production Relay deployment', { timeout: 60000 }, () => {
   it.each(codeOnlyInputs)('deploys code only with $selection while preserving database bytes and deployed secrets', async ({ env }) => {
     const value = scenario({ env });
     const databaseBefore = readFileSync(value.databasePath);

@@ -7,6 +7,7 @@ from typing import Literal, Protocol
 from uuid import UUID
 
 from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.core.runtime.direct_voice_capture import DIRECT_VOICE_PROVIDER_ID
 
 
 class PeerCaptureSessionState(str, Enum):
@@ -154,7 +155,11 @@ class PeerCaptureSessionConfig:
             and not self.invalidates_provider(previous)
             and (
                 previous.runtime_signature == self.runtime_signature
-                or previous.capture_signature == self.capture_signature
+                or (
+                    self.provider_id != DIRECT_VOICE_PROVIDER_ID
+                    and previous.provider_id != DIRECT_VOICE_PROVIDER_ID
+                    and previous.capture_signature == self.capture_signature
+                )
             )
         )
 

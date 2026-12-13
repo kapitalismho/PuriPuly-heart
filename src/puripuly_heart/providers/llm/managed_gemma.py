@@ -392,7 +392,7 @@ class HttpxManagedGemmaTransport:
 class ManagedGemmaLLMProvider:
     runtime: ManagedGemmaRuntimeOwner
     backend: GemmaBackend
-    vulkan_device: str = "Vulkan0"
+    gpu_device: str = "auto"
     release_runtime: Callable[[], Awaitable[None]] | None = None
     runtime_logging: ProviderObservationPort | None = None
     spec: GemmaModelSpec | None = None
@@ -427,7 +427,7 @@ class ManagedGemmaLLMProvider:
                 context=context,
                 scene_participant_count=scene_participant_count,
             ),
-            "vulkan_device": self.vulkan_device,
+            "gpu_device": self.gpu_device,
         }
         if max_output_tokens is not None:
             runtime_kwargs["max_output_tokens"] = max_output_tokens

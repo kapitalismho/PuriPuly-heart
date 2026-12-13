@@ -69,13 +69,14 @@ describe('daily model usage delivery', () => {
         env.DISCORD_DAILY_REPORT_WEBHOOK_URL = url;
         vi.spyOn(globalThis, 'fetch').mockImplementation(async (target, init) => {
           if (String(target) === url) return networkFetch(target, init);
-          if (String(target) === 'https://generativelanguage.googleapis.com/v1beta/decisions') return Response.json(decisionResult());
+          if (String(target) === 'https://openrouter.ai/api/alpha/decisions') return Response.json(decisionResult());
           const photo = new Headers(init?.headers).get('authorization') === 'Bearer synthetic-photo-key';
           expect(String(target)).toBe(photo ? 'https://api.openai.com/v1/responses' : 'https://openrouter.ai/api/v1/responses');
           return responseEvents({ model: JSON.parse(init?.body as string).model, object: 'response', status: 'completed', output: [],
             usage: { input_tokens: photo ? 3000 : 2000, output_tokens: photo ? 1000 : 500, cost: 0 } });
         });
-        expect((await invoke('/v1/classify', { agent_protocol: 6, turn_id: turnId, input })).status).toBe(200);
+        const classified = await invoke('/v1/classify', { agent_protocol: 6, turn_id: turnId, input });
+        expect(classified.status, await classified.text()).toBe(200);
         for (const [path, body] of [
           ['/v1/respond', { agent_protocol: 6, turn_id: turnId,
             input: [{ type: 'configuration_update', reasoning: { effort: 'high' } }, ...input],

@@ -128,7 +128,8 @@ describe('app protocol contracts', () => {
       const sent = JSON.parse(wireBody);
       if (path === '/v1/classify') {
         expect(Object.keys(sent.questions)).toEqual(expect.arrayContaining(contract.contextModules.map(({ name }) => `context_${name}`)));
-        expect(sent).toEqual({ model: 'gemini-decision-1', input: body.input[0].content, questions: classifierQuestions(contract) });
+        expect(sent).toEqual({ model: 'perplexity/pplx-decider-v1.3:free', state: body.input[0].content,
+          provider: { data_collection: 'deny' }, questions: classifierQuestions(contract) });
       } else if (body.route === 'work' || body.route === 'unclear') {
         expectCurrentDiagnosis(sent.input[0], `protocol ${protocol} ${path} ${body.route}`);
         expect(wireBody).toBe(JSON.stringify({

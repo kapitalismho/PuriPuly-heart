@@ -25,7 +25,8 @@ from puripuly_heart.core.messages import ErrorDiagnostics, UserErrorReport, User
 from puripuly_heart.core.openrouter.managed_openrouter_release import (
     ManagedOpenRouterUserFacingError,
 )
-from puripuly_heart.domain.events import SelfTurnPresentation, STTSessionState, UIEvent
+from puripuly_heart.core.readings import ReadingService
+from puripuly_heart.domain.events import SelfTurnPresentation, STTSessionState, UIEvent, UIEventType
 from puripuly_heart.domain.models import OSCMessage, Transcript, Translation
 from puripuly_heart.ui.event_mapping import map_ui_event
 from puripuly_heart.ui.event_projection import (
@@ -162,6 +163,14 @@ class AppHistoryEventDestination:
         self._append_history_entry = append_history_entry
         self._conversation_history = conversation_history
 
+    def bind_readings(self, service: ReadingService | None) -> None:
+        if self._conversation_history is not None:
+            self._conversation_history.bind_readings(service)
+
+    def refresh_readings(self) -> None:
+        if self._conversation_history is not None:
+            self._conversation_history.refresh_readings()
+
     def append_entry(
         self,
         source: str,
@@ -191,6 +200,7 @@ class AppHistoryEventDestination:
                 target_language=history.language_code if history.translated else None,
                 target_index=0 if history.translated else None,
                 peer_caption_revision=history.peer_caption_revision,
+                reading_context=history.reading_context,
             )
 
 
@@ -322,6 +332,7 @@ class UIEventBridge:
         on_github_star_translation_success: object | None = None,
         on_overlay_state_changed: object | None = None,
         on_error_presented: object | None = None,
+        reading_service: ReadingService | None = None,
     ):
         self.event_queue = event_queue
         self.runtime_logging = runtime_logging
@@ -342,6 +353,15 @@ class UIEventBridge:
         self._closed = False
         self._started = asyncio.Event()
         self.presentation_observer_failure: ErrorDiagnostics | None = None
+        self._reading_service = reading_service
+        if reading_service is not None and isinstance(
+            history_destination, AppHistoryEventDestination
+        ):
+            history_destination.bind_readings(reading_service)
+
+    def refresh_readings(self) -> None:
+        if not self._closed and isinstance(self.history_destination, AppHistoryEventDestination):
+            self.history_destination.refresh_readings()
 
     def _get_language_codes(self) -> tuple[str | None, str | None]:
         if callable(self._get_language_codes_callback):
@@ -457,6 +477,10 @@ class UIEventBridge:
     def close(self) -> None:
         self._closed = True
         self._running = False
+        if self._reading_service is not None and isinstance(
+            self.history_destination, AppHistoryEventDestination
+        ):
+            self.history_destination.bind_readings(None)
         self.projection_service.close()
 
     async def _handle_event(self, event: UIEvent) -> None:
@@ -464,6 +488,15 @@ class UIEventBridge:
             return
         authority = getattr(event, "delivery_authority", None)
         if authority is not None and not authority.claim_delivery():
+            return
+        if event.type is UIEventType.DIRECT_VOICE_UPDATED:
+            if isinstance(event.payload, SelfTurnPresentation) and (
+                authority is None or authority.claim_presentation()
+            ):
+                try:
+                    self.dashboard_destination.publish_self_turn(event.payload)
+                except Exception as exc:
+                    self._record_output_failure(event, "dashboard", exc)
             return
         mapped = map_ui_event(event)
         if mapped is None:

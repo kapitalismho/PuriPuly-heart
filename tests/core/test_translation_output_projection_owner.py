@@ -47,10 +47,10 @@ from puripuly_heart.domain.events import (
     UIEventType,
 )
 from puripuly_heart.domain.models import OSCMessage, Transcript, Translation
-from tests.core.test_translation_owner_branch_coverage import (
-    _make_runtime_logging_capture,
-    _runtime_log_messages,
-    _RuntimeLogSinks,
+from tests.helpers.runtime_log_capture import (
+    RuntimeLogSinks,
+    make_runtime_logging_capture,
+    runtime_log_messages,
 )
 from tests.helpers.self_stream import until
 
@@ -366,7 +366,7 @@ async def wait_for_overlay_event_count(
 async def test_peer_latency_waits_for_paced_presenter_application_receipt() -> None:
     overlay = BlockingPeerOverlay()
     owner, _chatbox, _ui, config_owner = make_owner(overlay=overlay)
-    runtime_logging, stream = _make_runtime_logging_capture()
+    runtime_logging, stream = make_runtime_logging_capture()
     owner.diagnostics.runtime_logging = runtime_logging
     translation = Translation(
         utterance_id=uuid4(),
@@ -394,14 +394,14 @@ async def test_peer_latency_waits_for_paced_presenter_application_receipt() -> N
     try:
         await admit_and_project_single_translation(owner, output)
         await overlay.started.wait()
-        assert not any("[Basic][Latency]" in message for message in _runtime_log_messages(stream))
+        assert not any("[Basic][Latency]" in message for message in runtime_log_messages(stream))
 
         owner.clock.advance(4.0)
         overlay.release.set()
         await owner.output_runtime.wait_for_peer_output_idle()
 
         summary = next(
-            message for message in _runtime_log_messages(stream) if "[Basic][Latency]" in message
+            message for message in runtime_log_messages(stream) if "[Basic][Latency]" in message
         )
         assert "endpoint=overlay_applied" in summary
         assert "last_speech_to_overlay_applied_ms=6000" in summary
@@ -910,7 +910,7 @@ def test_unsubmitted_manual_terminal_records_configured_source_language(outcome)
     owner, _chatbox, _ui, config_owner = make_owner(
         configuration=TranslationRuntimeConfig(source_language="ko", self_source_mode="auto")
     )
-    runtime_logging, _stream = _make_runtime_logging_capture()
+    runtime_logging, _stream = make_runtime_logging_capture()
     history = ConversationHistory()
     runtime_logging.set_conversation_history_observer(history.observe_conversation)
     owner.diagnostics.runtime_logging = runtime_logging
@@ -933,7 +933,7 @@ def test_unsubmitted_manual_terminal_records_configured_source_language(outcome)
 
 def test_peer_segment_conversation_sources_keep_distinct_semantic_identity() -> None:
     owner, _chatbox, _ui_messages, config_owner = make_owner()
-    runtime_logging, log_stream = _make_runtime_logging_capture()
+    runtime_logging, log_stream = make_runtime_logging_capture()
     owner.diagnostics.runtime_logging = runtime_logging
     parent_id = uuid4()
 
@@ -971,7 +971,7 @@ def test_peer_segment_conversation_sources_keep_distinct_semantic_identity() -> 
 
         conversation = [
             message
-            for message in _runtime_log_messages(log_stream)
+            for message in runtime_log_messages(log_stream)
             if message.startswith("[Conversation]")
         ]
         assert len(conversation) == 4
@@ -987,7 +987,7 @@ def test_conversation_source_identity_dedupes_dual_target_per_semantic_segment()
         self_target_languages=("zh-CN", "ja"),
     )
     owner, _chatbox, _ui_messages, config_owner = make_owner(configuration=configuration)
-    runtime_logging, log_stream = _make_runtime_logging_capture()
+    runtime_logging, log_stream = make_runtime_logging_capture()
     owner.diagnostics.runtime_logging = runtime_logging
     children = self_children(config_owner)
 
@@ -997,7 +997,7 @@ def test_conversation_source_identity_dedupes_dual_target_per_semantic_segment()
 
         conversation = [
             message
-            for message in _runtime_log_messages(log_stream)
+            for message in runtime_log_messages(log_stream)
             if message.startswith("[Conversation]")
         ]
         assert len(conversation) == 3
@@ -1011,7 +1011,7 @@ def test_conversation_source_identity_dedupes_dual_target_per_semantic_segment()
 def _conversation_messages(log_stream) -> list[str]:
     return [
         message
-        for message in _runtime_log_messages(log_stream)
+        for message in runtime_log_messages(log_stream)
         if message.startswith("[Conversation]")
     ]
 
@@ -1038,7 +1038,7 @@ def test_self_conversation_uses_configured_source_only_for_auto_speech(
             source_language="ko", target_language="ja", self_source_mode=source_mode
         )
     )
-    runtime_logging, _stream = _make_runtime_logging_capture()
+    runtime_logging, _stream = make_runtime_logging_capture()
     observed = []
     runtime_logging.set_conversation_history_observer(observed.append)
     owner.diagnostics.runtime_logging = runtime_logging
@@ -1081,7 +1081,7 @@ def test_self_terminal_conversation_preserves_source_language_for_speech_mode(
             source_language="ko", target_language="ja", self_source_mode=source_mode
         )
     )
-    runtime_logging, log_stream = _make_runtime_logging_capture()
+    runtime_logging, log_stream = make_runtime_logging_capture()
     owner.diagnostics.runtime_logging = runtime_logging
     child = replace(self_children(config_owner)[0], detected_language=detected_language)
 
@@ -1103,7 +1103,7 @@ def test_peer_auto_conversation_without_detected_language_stays_unknown() -> Non
             peer_source_mode="auto",
         )
     )
-    runtime_logging, log_stream = _make_runtime_logging_capture()
+    runtime_logging, log_stream = make_runtime_logging_capture()
     owner.diagnostics.runtime_logging = runtime_logging
     child_id = uuid4()
 
@@ -1156,7 +1156,7 @@ def test_conversation_source_writes_file_only_context_once_for_dual_target(tmp_p
     runtime_logging = SessionRuntimeLoggingService(
         root_logger=root_logger,
         session_logger=session_logger,
-        sinks=_RuntimeLogSinks(
+        sinks=RuntimeLogSinks(
             stream_handler=stream_handler,
             file_handler=file_handler,
             log_file=log_file,
@@ -1214,7 +1214,7 @@ def test_child_terminal_original_writes_file_only_context(tmp_path) -> None:
     runtime_logging = SessionRuntimeLoggingService(
         root_logger=root_logger,
         session_logger=session_logger,
-        sinks=_RuntimeLogSinks(
+        sinks=RuntimeLogSinks(
             stream_handler=stream_handler,
             file_handler=file_handler,
             log_file=log_file,

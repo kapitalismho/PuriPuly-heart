@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from puripuly_heart.app.ports.settings_view import READING_SETTINGS
 from puripuly_heart.core.language import get_language_info
 
 
@@ -97,6 +98,16 @@ _DEFINITIONS = {
     "audio.input_device": ("settings.section.microphone_audio", "device", "general"),
     "audio.output_device": ("settings.section.loopback_audio", "device", "general"),
     "translation.model": ("settings.section.translation", "provider", "api"),
+    "translation.self_voice_route": (
+        "settings.voice_translation.self",
+        "voice_route",
+        "api",
+    ),
+    "translation.peer_voice_route": (
+        "settings.voice_translation.peer",
+        "voice_route",
+        "api",
+    ),
     "translation.connection": ("settings.translation_connection", "connection", "api"),
     "translation.connection_history": ("settings.translation_connection", "connections", "api"),
     "translation.previous_llm_model": ("settings.section.translation", "provider", "api"),
@@ -108,6 +119,8 @@ _DEFINITIONS = {
     "audio": ("settings.section.microphone_audio", "device", "general"),
     "translation": ("settings.section.translation", "provider", "api"),
 }
+for _reading in READING_SETTINGS:
+    _DEFINITIONS[f"readings.{_reading}"] = (f"settings.readings.{_reading}", "boolean", "overlay")
 _LANGUAGE_CODE_FIELDS = (
     "source",
     "secondary_source",
@@ -126,6 +139,7 @@ for _name in (*_LANGUAGE_CODE_FIELDS, *_LANGUAGE_MODE_FIELDS):
     )
 
 _CANONICAL_PATHS = {
+    **{f"readings.{key}": f"readings.{key}" for key in READING_SETTINGS},
     "locale": "ui.locale",
     "clipboard.enabled": "clipboard.auto_translate_enabled",
     "photo.enabled": "photo.enabled",
@@ -174,6 +188,8 @@ for _field in (
     "audio.input_host_api",
     "audio.input_device",
     "translation.model",
+    "translation.self_voice_route",
+    "translation.peer_voice_route",
     "translation.connection",
     "translation.connection_history",
     "translation.previous_llm_model",
@@ -361,6 +377,7 @@ def setting_value_text(
         "connection": "settings.translation_connection",
         "region": "region",
         "realtime_profile": "settings.custom_stt.realtime_profile",
+        "voice_route": "settings.voice_translation",
     }
     if kind in prefixes:
         return _translated(f"{prefixes[kind]}.{text}", text, localize)

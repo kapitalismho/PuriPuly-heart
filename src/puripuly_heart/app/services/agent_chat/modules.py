@@ -54,6 +54,8 @@ MODULE_FIELDS = {
     ),
     "translation": (
         "translation.model",
+        "translation.self_voice_route",
+        "translation.peer_voice_route",
         "translation.connection",
         "translation.connection_history",
         "translation.previous_llm_model",
@@ -86,6 +88,9 @@ MODULE_FIELDS = {
         "overlay.background_alpha",
         "overlay.swap_caption_languages",
         "overlay.desktop_size",
+        "readings.japanese_furigana",
+        "readings.korean_romanization",
+        "readings.mandarin_pinyin",
         "osc.connection",
         "chatbox.source.enabled",
         "chatbox.source.format",

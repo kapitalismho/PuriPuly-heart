@@ -182,7 +182,7 @@ class ModelAdapter:
                     channel=channel,
                     model_path=root / artifact["path"],
                     model_id=config["model_id"],
-                    device_id=device,
+                    device_id=f"vulkan:{device}",
                     language_hint=language,
                 )
                 for channel in ("self", "peer")

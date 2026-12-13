@@ -24,6 +24,7 @@ from puripuly_heart.app.services.peer_application import (
     PeerApplicationState,
 )
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.config.voice_routing import DirectVoiceCredentialStatus
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import LocalASRProviderRuntimePort
 from puripuly_heart.core.messages import TransactionResult
 from puripuly_heart.core.orchestrator.configuration import (
@@ -74,12 +75,15 @@ def compose_peer_application(
     translation_demand_sink: Callable[[], None] | None = None,
     mutation_settled: Callable[[], None] | None = None,
     transaction_result_sink: Callable[[TransactionResult], None] | None = None,
+    direct_voice_ready: Callable[[], bool] | None = None,
+    retry_direct_voice_credential: Callable[[], DirectVoiceCredentialStatus] | None = None,
 ) -> PeerApplicationRuntime:
     state = PeerApplicationStateAdapter(
         settings_provider=settings_provider,
         runtime_provider=runtime_provider,
         overlay_owner_provider=overlay_provider,
         ingress_frozen_provider=ingress_frozen,
+        direct_voice_ready=direct_voice_ready,
     )
 
     def require_canonical() -> AppSettingsVNext:
@@ -122,6 +126,7 @@ def compose_peer_application(
         ),
         translation_demand_sink=translation_demand_sink,
         mutation_settled=mutation_settled,
+        retry_direct_voice_credential=retry_direct_voice_credential,
     )
     target = PeerCaptureTargetApplicationOwner(
         settings=settings_owner,

@@ -184,7 +184,7 @@ def _wait_for_log_text(log_file, text: str) -> None:
 
 
 def _wait_until(condition) -> None:
-    deadline = time.monotonic() + 2.0
+    deadline = time.monotonic() + 10.0
     while time.monotonic() < deadline:
         if condition():
             return

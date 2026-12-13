@@ -1,0 +1,227 @@
+{
+  "donor": "dbab6e655618f571a02b9330d8bf437ede9e070d",
+  "sources": {
+    "converted-wire.json": "e5c4784ee6aa4ca317488d6573e16863a55c30bd6544bb3eab55927b919faf7e",
+    "producer-snapshots/secondary/ja-secondary-ready.json": "7025840c90896b006cb7e71793f5e414ae5c30b5a2988faf97ff72b94e9c6fd4",
+    "producer-snapshots/secondary/ko-crcrlf-secondary-ready.json": "d38994a5af310a820ced67ee1f1e75cc70bd28b383fa18bc5a5cddaa93b90c2a",
+    "producer-snapshots/secondary/ko-two-cr.json": "c4cb5d1d835e07a15caedac42385333933844c04d0c5351e2e17b771673ce51c",
+    "native-secondary-source/ja.json": "5273d8d7a674072d0da1f00d23ef611c090cd02ea8f5549774ed32c69253ece0"
+  },
+  "observed_school_source": "あああああああああああああああああああああああああああ学校へ行く",
+  "roles": {
+    "tokyo": {
+      "source_file": "converted-wire.json",
+      "selector": "[1].blocks[0].secondary",
+      "ordinary": "東京駅で会いましょう。",
+      "language": "ja",
+      "reading_text": null,
+      "units": [
+        {
+          "start": 0,
+          "end": 2,
+          "text": "東京",
+          "reading": "とうきょう",
+          "language": "ja",
+          "scheme": "furigana"
+        },
+        {
+          "start": 2,
+          "end": 3,
+          "text": "駅",
+          "reading": "えき",
+          "language": "ja",
+          "scheme": "furigana"
+        },
+        {
+          "start": 3,
+          "end": 4,
+          "text": "で"
+        },
+        {
+          "start": 4,
+          "end": 5,
+          "text": "会",
+          "reading": "あ",
+          "language": "ja",
+          "scheme": "furigana"
+        },
+        {
+          "start": 5,
+          "end": 11,
+          "text": "いましょう。"
+        }
+      ]
+    },
+    "gachi": {
+      "source_file": "converted-wire.json",
+      "selector": "[1].blocks[1].primary",
+      "ordinary": "같이 VRChat! ㅋㅋ 한 👩‍💻",
+      "language": "ko",
+      "reading_text": null,
+      "units": [
+        {
+          "start": 0,
+          "end": 2,
+          "text": "같이",
+          "reading": "gachi",
+          "language": "ko",
+          "scheme": "rr"
+        },
+        {
+          "start": 2,
+          "end": 21,
+          "text": " VRChat! ㅋㅋ 한 👩‍💻"
+        }
+      ]
+    },
+    "beijing": {
+      "source_file": "converted-wire.json",
+      "selector": "[1].blocks[1].secondary",
+      "ordinary": "北京的女儿",
+      "language": "zh",
+      "reading_text": null,
+      "units": [
+        {
+          "start": 0,
+          "end": 1,
+          "text": "北",
+          "reading": "běi",
+          "language": "zh",
+          "scheme": "pinyin"
+        },
+        {
+          "start": 1,
+          "end": 2,
+          "text": "京",
+          "reading": "jīng",
+          "language": "zh",
+          "scheme": "pinyin"
+        },
+        {
+          "start": 2,
+          "end": 3,
+          "text": "的",
+          "reading": "de",
+          "language": "zh",
+          "scheme": "pinyin"
+        },
+        {
+          "start": 3,
+          "end": 4,
+          "text": "女",
+          "reading": "nǚ",
+          "language": "zh",
+          "scheme": "pinyin"
+        },
+        {
+          "start": 4,
+          "end": 5,
+          "text": "儿",
+          "reading": "ér",
+          "language": "zh",
+          "scheme": "pinyin"
+        }
+      ]
+    },
+    "school": {
+      "source_file": "producer-snapshots/secondary/ja-secondary-ready.json",
+      "selector": "blocks[0].secondary",
+      "ordinary": "あああああああああああああああああああああああああああ学\n校へ行く",
+      "language": "ko",
+      "reading_text": "あああああああああああああああああああああああああああ学校へ行く",
+      "units": [
+        {
+          "start": 0,
+          "end": 27,
+          "text": "あああああああああああああああああああああああああああ"
+        },
+        {
+          "start": 27,
+          "end": 29,
+          "text": "学校",
+          "reading": "がっこう",
+          "language": "ja",
+          "scheme": "furigana"
+        },
+        {
+          "start": 29,
+          "end": 30,
+          "text": "へ"
+        },
+        {
+          "start": 30,
+          "end": 31,
+          "text": "行",
+          "reading": "い",
+          "language": "ja",
+          "scheme": "furigana"
+        },
+        {
+          "start": 31,
+          "end": 32,
+          "text": "く"
+        }
+      ]
+    },
+    "hard": {
+      "source_file": "producer-snapshots/secondary/ko-crcrlf-secondary-ready.json",
+      "selector": "blocks[0].secondary",
+      "ordinary": "같이\n학교",
+      "language": "ko",
+      "reading_text": "같이\r\n학교",
+      "units": [
+        {
+          "start": 0,
+          "end": 2,
+          "text": "같이",
+          "reading": "gachi",
+          "language": "ko",
+          "scheme": "rr"
+        },
+        {
+          "start": 2,
+          "end": 4,
+          "text": "\r\n"
+        },
+        {
+          "start": 4,
+          "end": 6,
+          "text": "학교",
+          "reading": "hakgyo",
+          "language": "ko",
+          "scheme": "rr"
+        }
+      ]
+    },
+    "double_cr": {
+      "source_file": "producer-snapshots/secondary/ko-two-cr.json",
+      "selector": "blocks[0].primary",
+      "ordinary": "같이\r\r학교",
+      "language": "ko",
+      "reading_text": null,
+      "units": [
+        {
+          "start": 0,
+          "end": 2,
+          "text": "같이",
+          "reading": "gachi",
+          "language": "ko",
+          "scheme": "rr"
+        },
+        {
+          "start": 2,
+          "end": 4,
+          "text": "\r\r"
+        },
+        {
+          "start": 4,
+          "end": 6,
+          "text": "학교",
+          "reading": "hakgyo",
+          "language": "ko",
+          "scheme": "rr"
+        }
+      ]
+    }
+  }
+}

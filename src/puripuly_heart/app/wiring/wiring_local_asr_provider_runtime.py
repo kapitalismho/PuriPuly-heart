@@ -36,7 +36,11 @@ from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRProvisi
 from puripuly_heart.core.local_asr.local_gpu_assets import local_gpu_model_path
 from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
 from puripuly_heart.core.owned_thread import run_owned_thread_call
-from puripuly_heart.core.runtime.gpu_asr import SharedGpuASRRuntime
+from puripuly_heart.core.runtime.gpu_asr import (
+    GPU_CUDA_ACTIVATION_SECONDS,
+    GPU_CUDA_PREPARATION_SECONDS,
+    SharedGpuASRRuntime,
+)
 from puripuly_heart.core.runtime.local_asr_provider_runtime import (
     LocalASRProviderRuntimeOwner,
     ProviderRuntimeDiagnosticSink,
@@ -331,7 +335,11 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
                 vad_hangover_ms=config.vad_hangover_ms,
                 vad_pre_roll_ms=config.vad_pre_roll_ms,
             ),
-            watchdog_resolver=lambda _settings: _recognition_watchdogs(config),
+            watchdog_resolver=lambda _settings: _recognition_watchdogs(
+                config,
+                preparing_gpu=isinstance(backend, LocalGpuSTTBackend)
+                and backend.runtime.preparing_cuda(backend.device_id),
+            ),
             monotonic_clock=self.clock.now,
             accepted_settings_scope=(
                 config.provider,
@@ -358,12 +366,16 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
         )
 
 
-def _recognition_watchdogs(config: object) -> STTRecognitionWatchdogs:
+def _recognition_watchdogs(
+    config: object, *, preparing_gpu: bool = False
+) -> STTRecognitionWatchdogs:
     provider_id = str(getattr(config, "provider"))
     drain_timeout_s = float(getattr(config, "drain_timeout_s"))
     local_provider_ids = _LOCAL_PROVIDER_IDS
     if provider_id in local_provider_ids:
         readiness_timeout_s = 60.0
+        if preparing_gpu:
+            readiness_timeout_s += GPU_CUDA_PREPARATION_SECONDS + GPU_CUDA_ACTIVATION_SECONDS
         final_timeout_s = 12.0
     elif provider_id == STTProviderName.CUSTOM_OFFLINE.value:
         readiness_timeout_s = 30.0

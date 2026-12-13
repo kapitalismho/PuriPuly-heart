@@ -34,6 +34,7 @@ from puripuly_heart.domain.models import (
     Transcript,
     Translation,
 )
+from puripuly_heart.domain.readings import ReadingContext
 from puripuly_heart.domain.recognition import slice_recognition_origins
 
 if TYPE_CHECKING:
@@ -296,6 +297,9 @@ def _final_transcript_fragment(
         is_final=True,
         created_at=transcript.created_at,
         channel=transcript.channel,
+        reading_context=transcript.reading_context.sliced(
+            transcript.text, segment.source_text_start, segment.source_text_end
+        ),
         final_language_runs=(FinalLanguageRun(segment.text, segment.language),),
         final_speaker_runs=speaker_runs,
         publication_generation=transcript.publication_generation,
@@ -441,6 +445,7 @@ class TranslationOutputSubmission:
     peer_history_after: UUID | None = None
     peer_history_removals: tuple[UUID, ...] = ()
     failure_diagnostics: ErrorDiagnostics | None = None
+    reading_context: ReadingContext = ReadingContext()
 
     def __post_init__(self) -> None:
         if self.outcome == "translated" and self.translation is None:
@@ -681,6 +686,14 @@ class TranslationTurnLifecycleOwner:
         await self._cancel_channel(channel)
         self._blocked_channels.add(channel)
 
+    def reserve_direct_voice_turn(self, channel: ChannelId) -> tuple[int, int]:
+        return self._reserve_turn_order(channel)
+
+    def _reserve_turn_order(self, channel: ChannelId) -> tuple[int, int]:
+        order = self._channel_next_turn_orders[channel]
+        self._channel_next_turn_orders[channel] = order + 1
+        return self._channel_turn_generations[channel], order
+
     async def revise_draft(
         self,
         request: TranslationTurnRequest,
@@ -696,9 +709,7 @@ class TranslationTurnLifecycleOwner:
             return
         parent = self._parents.get(parent_id)
         if parent is None:
-            generation = self._channel_turn_generations["self"]
-            order = self._channel_next_turn_orders["self"]
-            self._channel_next_turn_orders["self"] = order + 1
+            generation, order = self._reserve_turn_order("self")
             parent = _TranslationTurnParent(
                 parent_id,
                 "self",
@@ -995,6 +1006,7 @@ class TranslationTurnLifecycleOwner:
                 status,
                 tuple(targets),
                 request.transcript.created_at,
+                request.transcript.reading_context,
             ),
             request,
         )
@@ -1159,9 +1171,7 @@ class TranslationTurnLifecycleOwner:
             await self._reject_parent(request)
             return ()
         channel = request.transcript.channel
-        turn_generation = self._channel_turn_generations[channel]
-        turn_order = self._channel_next_turn_orders[channel]
-        self._channel_next_turn_orders[channel] = turn_order + 1
+        turn_generation, turn_order = self._reserve_turn_order(channel)
         children = self._build_children(
             request,
             turn_generation=turn_generation,
@@ -1886,6 +1896,14 @@ class TranslationTurnLifecycleOwner:
             )
         if isinstance(result, str):
             return TranslationTurnProcessResult(result)
+        if (
+            result.output is not None
+            and result.output.reading_context != child.transcript.reading_context
+        ):
+            return replace(
+                result,
+                output=replace(result.output, reading_context=child.transcript.reading_context),
+            )
         return result
 
     def _record_child_failure(
@@ -2072,6 +2090,7 @@ class TranslationTurnLifecycleOwner:
                                 channel=child.channel,
                                 source=child.source,
                                 source_text=child.transcript.text,
+                                reading_context=child.transcript.reading_context,
                                 source_language=child.detected_language,
                                 target_language=child.target_language,
                                 outcome="source_only",

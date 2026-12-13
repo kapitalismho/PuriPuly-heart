@@ -23,24 +23,25 @@ function sse(...events: object[]) {
 }
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
-it('retains a Google quota failure in the fixed arm, falls back in production, and forces exact-free Decider in replay', async () => {
+it('retains Google quota failure in the fixed arm, prefers configured Decider in production, and forces free Decider in replay', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
     const { model } = JSON.parse(init?.body as string);
     return model === google ? providerError(429, 'RequestsPerDay quota exceeded')
-      : Response.json({ ...decisionResult(), model });
+      : Response.json(decisionResult(model));
   });
   for (const [mode, expected] of [
     [{ AGENT_MUSE_MODE: 'benchmark-only' }, [google]],
-    [{ AGENT_MUSE_MODE: 'qualified' }, [google, decider]],
+    [{ AGENT_MUSE_MODE: 'qualified' }, [decider]],
+    [{ AGENT_MUSE_MODE: 'qualified', OPENROUTER_DECIDER_MODEL: deciderBase }, [deciderBase]],
     [{ AGENT_MUSE_MODE: 'benchmark-only', AGENT_DECISION_MODE: 'decider-only', OPENROUTER_DECIDER_MODEL: deciderBase }, [decider]],
   ] as const) {
     const { sqlite, db } = accountingDatabase();
     try {
       fetch.mockClear();
       const res = await relay.fetch(request(1, true), { ...testEnv(), AGENT_USAGE_DB: db, ...mode });
-      const failed = expected.length === 1 && expected[0] === google;
+      const failed = expected[0] === google;
       expect(res.status).toBe(failed ? 502 : 200);
-      expect(await res.json()).toMatchObject(failed ? { error: { code: 'upstream_unavailable' } } : { requested_model: decider });
+      expect(await res.json()).toMatchObject(failed ? { error: { code: 'upstream_unavailable' } } : { requested_model: expected[0] });
       expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual(expected);
       expect(sqlite.prepare('SELECT model FROM provider_usage_daily ORDER BY model').all()).toEqual(expected.map((model) => ({ model })));
     } finally { sqlite.close(); }
@@ -85,20 +86,20 @@ it('promotes only the exhausted free pool, retains a paid pin, and recovers new 
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-11T23:59:58Z'));
   const { sqlite, db } = accountingDatabase();
   const env = { ...testEnv(), AGENT_USAGE_DB: db, AGENT_MUSE_MODE: 'qualified' };
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(providerError(503, 'Unavailable'))
+  const fetch = vi.spyOn(globalThis, 'fetch')
     .mockResolvedValueOnce(Response.json({ error: { code: 429, message: 'Rate limit exceeded', metadata: { error_type: 'rate_limit_exceeded' } } },
       { status: 429, headers: { 'X-RateLimit-Limit': '1000', 'X-RateLimit-Remaining': '0',
         'X-RateLimit-Reset': String(Date.parse('2026-11-12T00:00:00Z')) } }))
-    .mockResolvedValueOnce(Response.json({ ...decisionResult(), model: 'perplexity/pplx-decider-v1.3-20261112', usage: { input_tokens: 7, output_tokens: 1, cost: 0.003 } }))
+    .mockResolvedValueOnce(Response.json({ ...decisionResult(deciderBase), model: 'perplexity/pplx-decider-v1.3-20261112' }))
     .mockImplementation(async (_url, init) => {
       const model = JSON.parse(init?.body as string).model;
-      return model === google ? Response.json(decisionResult()) : responseEvents({ ...completed, model,
+      return model === decider ? Response.json(decisionResult()) : responseEvents({ ...completed, model,
         usage: { input_tokens: 3, output_tokens: 2, ...(model === muse ? { cost: 0 } : {}) } });
     });
   const models = () => fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model);
   try {
     expect((await relay.fetch(request(1, true), env)).status).toBe(200);
-    expect(models()).toEqual([google, decider, deciderBase]);
+    expect(models()).toEqual([decider, deciderBase]);
     sqlite.prepare('INSERT INTO terra_daily VALUES (?,?)').run('2026-11-11', terraDailyTokens);
     expect(await relayEvents(await relay.fetch(request(1, false), env))).toMatchObject([{ type: 'completed', response: { model: museBase } }]);
     expect(sqlite.prepare('SELECT response_route FROM prompt_turns').get()).toEqual({ response_route: 'muse-paid' });
@@ -107,7 +108,7 @@ it('promotes only the exhausted free pool, retains a paid pin, and recovers new 
     expect(await relayEvents(await relay.fetch(request(1, false), env))).toMatchObject([{ type: 'completed', response: { model: museBase } }]);
     expect(await relayEvents(await relay.fetch(request(2, false), env))).toMatchObject([{ type: 'completed', response: { model: muse } }]);
     expect((await relay.fetch(request(2, true), env)).status).toBe(200);
-    expect(models()).toEqual([google, decider, deciderBase, museBase, museBase, muse, google]);
+    expect(models()).toEqual([decider, deciderBase, museBase, museBase, muse, decider]);
     expect(sqlite.prepare('SELECT unknown_cost_count FROM provider_usage_daily WHERE model=?').all(museBase))
       .toEqual([{ unknown_cost_count: 1 }, { unknown_cost_count: 1 }]);
   } finally { sqlite.close(); }
@@ -128,24 +129,35 @@ it.each([
     if (promote) expect(await relayEvents(response)).toMatchObject([{ type: 'completed', response: { model: museBase } }]);
     else expect(await response.json()).toMatchObject({ error: { code: 'service_shutdown' } });
     expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual(promote ? [muse, museBase] : [muse]);
-    fetch.mockReset().mockResolvedValueOnce(Response.json(decisionResult()));
-    expect((await relay.fetch(request(2, true), env)).status).toBe(200);
-    expect(fetch.mock.calls[0][0]).toBe('https://generativelanguage.googleapis.com/v1beta/decisions');
+    const classifier = status === 402 ? google : decider;
+    fetch.mockReset().mockResolvedValueOnce(Response.json(decisionResult(classifier)));
+    const decision = await relay.fetch(request(2, true), env);
+    expect(decision.status).toBe(200);
+    expect(await decision.json()).toMatchObject({ requested_model: classifier });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([classifier === google
+      ? 'https://generativelanguage.googleapis.com/v1beta/decisions' : 'https://openrouter.ai/api/alpha/decisions']);
   } finally { sqlite.close(); }
 });
 
 it('resets Google project daily quota at Pacific midnight and never changes its key or tier', async () => {
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-07-01T06:59:58Z'));
   const { sqlite, db } = accountingDatabase();
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(providerError(429, 'RequestsPerDay quota exceeded'))
-    .mockImplementation(async (url) => String(url).includes('openrouter') ? Response.json({ ...decisionResult(), model: decider }) : Response.json(decisionResult()));
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(providerError(503, 'Unavailable'))
+    .mockResolvedValueOnce(providerError(429, 'RequestsPerDay quota exceeded'))
+    .mockResolvedValueOnce(Response.json(decisionResult(google)));
   try {
     const env = { ...testEnv(), AGENT_USAGE_DB: db, GEMINI_DECISION_TIER: 'free' };
     for (let i = 1; i <= 3; i++) {
       if (i === 3) vi.advanceTimersByTime(2000);
-      expect((await relay.fetch(request(i, true), env)).status).toBe(200);
+      const response = await relay.fetch(request(i, true), env);
+      expect(response.status).toBe(i === 3 ? 200 : 502);
+      expect(await response.json()).toMatchObject(i === 3 ? { requested_model: google } : { error: { code: 'upstream_unavailable' } });
+      expect(fetch).toHaveBeenCalledTimes(i === 3 ? 3 : 2);
     }
-    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([google, decider, decider, google]);
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([decider, google, google]);
+    for (const [, init] of fetch.mock.calls.slice(1)) expect(init?.headers).toMatchObject({ 'x-goog-api-key': env.GEMINI_DECISION_API_KEY });
+    expect(sqlite.prepare('SELECT attempts, cost_usd, unknown_cost_count FROM provider_usage_daily WHERE model=?').get(google))
+      .toEqual({ attempts: 2, cost_usd: 0, unknown_cost_count: 0 });
   } finally { sqlite.close(); }
 });
 
@@ -167,7 +179,7 @@ it('does not substitute paid or Terra in benchmark-only mode; defaults to unavai
 it('rejects upstream redirects rather than sending credentials to the redirected location', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.redirect('https://untrusted.invalid/decisions', 307));
   expect(await (await relay.fetch(request(1, true), testEnv())).json()).toMatchObject({ error: { code: 'service_shutdown' } });
-  expect(fetch.mock.calls).toMatchObject([['https://generativelanguage.googleapis.com/v1beta/decisions', { redirect: 'manual' }]]);
+  expect(fetch.mock.calls).toMatchObject([['https://openrouter.ai/api/alpha/decisions', { redirect: 'manual' }]]);
 });
 
 it('retains the paid Muse route chosen by server config after switching the configured preference back to free', async () => {
@@ -192,8 +204,9 @@ it.each([
 ] as const)('keeps an ambiguous or upstream %s model failure out of shared health and paid routing (%s)', async (status, message, metadata) => {
   const { sqlite, db } = accountingDatabase();
   const headers = metadata ? { 'X-RateLimit-Limit': '100', 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': String(Date.now() + 60_000) } : undefined;
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(providerError(503, 'Unavailable'))
+  const fetch = vi.spyOn(globalThis, 'fetch')
     .mockResolvedValueOnce(Response.json({ error: { code: status, message, metadata } }, { status, headers }))
+    .mockResolvedValueOnce(providerError(503, 'Unavailable'))
     .mockResolvedValueOnce(responseEvents({ ...completed, model: muse, openrouter_metadata: { endpoints: { available: [
       { selected: true, provider: 'Meta', model: 'meta/muse-ember-1.1-20261208:free' },
     ] } } }));
@@ -204,7 +217,7 @@ it.each([
     const output = await relayEvents(await relay.fetch(request(1, false), env));
     expect(output).toMatchObject([{ type: 'completed', response: { model: muse, requested_model: muse,
       provider: 'Meta', selected_model: 'meta/muse-ember-1.1-20261208:free' } }]);
-    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([google, decider, muse]);
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([decider, google, muse]);
   } finally { sqlite.close(); }
 });
 
@@ -215,10 +228,11 @@ it.each([
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   const { sqlite, db } = accountingDatabase();
   const reset = new Date(Date.now() + 60_000);
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(providerError(503, 'Unavailable'))
+  const fetch = vi.spyOn(globalThis, 'fetch')
     .mockResolvedValueOnce(Response.json({ error: { code: 403, message: 'Not permitted', metadata: {
       limit_source, resets_at: reset.toISOString(),
     } } }, { status: 403 }))
+    .mockResolvedValueOnce(providerError(503, 'Unavailable'))
     .mockResolvedValueOnce(responseEvents({ ...completed, model: terra }))
     .mockResolvedValueOnce(responseEvents({ ...completed, model: muse }));
   try {
@@ -233,21 +247,19 @@ it.each([
       sqlite.prepare('UPDATE terra_daily SET tokens = ?').run(terraDailyTokens);
       expect(await relayEvents(await relay.fetch(request(2, false), env))).toMatchObject([{ type: 'completed', response: { model: muse } }]);
     }
-    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual(status === 502 ? [google, decider, terra, muse] : [google, decider]);
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual(status === 502 ? [decider, google, terra, muse] : [decider]);
   } finally { sqlite.close(); }
 });
 
 it.each([
   ['a data-policy routing denial', () => providerError(404, 'No endpoints match your data policy')],
   ['a refusal with no serving model', () => Response.json({ answers: { route: { type: 'refusal' } } })],
-] as const)('keeps Decider terminal after Gemini fails and Decider returns %s', async (_kind, denied) => {
-  const fetch = vi.spyOn(globalThis, 'fetch')
-    .mockResolvedValueOnce(providerError(503, 'Unavailable'))
-    .mockResolvedValueOnce(denied());
+] as const)('does not try paid Decider or Google when free Decider returns %s', async (_kind, denied) => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(denied());
   const response = await relay.fetch(request(1, true), testEnv());
   expect(response.status).toBe(503);
   expect(await response.json()).toMatchObject({ error: { code: 'service_shutdown' } });
-  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([google, decider]);
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init?.body as string).model)).toEqual([decider]);
 });
 
 it.each([

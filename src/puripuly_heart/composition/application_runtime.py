@@ -135,6 +135,7 @@ from puripuly_heart.app.services.provider.provider_settings import (
 from puripuly_heart.app.services.provider.provider_verification_binding import (
     ProviderVerificationBindingOwner,
 )
+from puripuly_heart.app.services.reading_application import ReadingApplicationOwner
 from puripuly_heart.app.services.settings.settings_application import (
     SettingsApplicationOwner,
     osc_control_presentation_state,
@@ -233,6 +234,7 @@ from puripuly_heart.app.wiring.wiring_vrc_mic_sync import compose_vrc_mic_sync
 from puripuly_heart.composition.application_startup import (
     ApplicationStartupAdapter,
     compose_application_startup,
+    stt_provider_key_verified,
 )
 from puripuly_heart.composition.application_state import ApplicationUiStateAdapter
 from puripuly_heart.config.alibaba_connection import resolve_alibaba_connection
@@ -245,19 +247,22 @@ from puripuly_heart.config.provider_values import (
     STTProviderName,
 )
 from puripuly_heart.config.resolved import OVERLAY_TARGET_STEAMVR
-from puripuly_heart.config.runtime_resolution import (
-    stt_secondary_source_language_codes,
-    stt_supports_auto_language_detection,
-)
+from puripuly_heart.config.runtime_resolution import stt_supports_auto_language_detection
 from puripuly_heart.config.service_endpoints import DEFAULT_PHOTO_RELAY_ENDPOINT
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationModel
+from puripuly_heart.config.voice_routing import (
+    DirectVoiceCredentialStatus,
+    self_secondary_source_language_codes,
+    uses_direct_voice,
+)
 from puripuly_heart.core.chatgpt.session import ChatGptSession
 from puripuly_heart.core.clipboard.watcher import create_clipboard_watcher
 from puripuly_heart.core.clock import SystemClock
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry
 from puripuly_heart.core.installation_auth import InstallationAuth
 from puripuly_heart.core.lifecycle import (
+    SHUTDOWN_PHASE_CLOSE_PROVIDERS_OUTPUT_ADAPTERS,
     SHUTDOWN_PHASE_FREEZE_INGRESS,
     SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL,
     SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
@@ -280,6 +285,8 @@ from puripuly_heart.core.orchestrator.configuration import (
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.peer_capture import PeerCaptureSessionSnapshot
 from puripuly_heart.core.photo.recycle import recycle_captured_photo
+from puripuly_heart.core.readings import ReadingService
+from puripuly_heart.core.readings.assets import READING_DICTIONARY_ID
 from puripuly_heart.core.runtime.gpu_asr import GpuASRChannel
 from puripuly_heart.core.runtime.local_asr_provider_runtime import (
     LocalASRProviderRuntimeOwner,
@@ -302,6 +309,7 @@ from puripuly_heart.core.translation_policy import FIXED_TRANSLATION_POLICY
 from puripuly_heart.core.voice_input import VoiceInputRuntime
 from puripuly_heart.core.voice_input.capture import VoiceCommandCapture, VoiceCommandOutcome
 from puripuly_heart.core.voice_input.decision import VoiceDecisionOutcome
+from puripuly_heart.domain.models import ChannelId
 from puripuly_heart.runtime_layout import current_runtime_layout
 
 STT_RESET_DEADLINE_S = 300.0
@@ -484,6 +492,7 @@ def compose_application_runtime(
     clock = SystemClock()
     ingress = ApplicationIngressGate()
     pipeline = RuntimePipelineHandle()
+    reading_service = ReadingService()
     control_events = ControlEvents()
     signatures = ProviderRuntimeSignatures(http_extensions=http_extensions)
     effects_state = SettingsRuntimeEffectsState()
@@ -537,8 +546,54 @@ def compose_application_runtime(
             intent_enabled=settings.peer_translation_enabled(),
             eula_accepted=canonical.state.peer_translation.eula_accepted,
             overlay_intent_enabled=settings.overlay_enabled(),
-            provider_id=canonical.intent.peer_stt.provider,
+            provider_id=(
+                canonical.intent.translation.peer_voice_route
+                if uses_direct_voice(canonical, "peer")
+                else canonical.intent.peer_stt.provider
+            ),
         )
+
+    def direct_voice_ready() -> bool:
+        voice = pipeline.direct_voice
+        return voice is not None and voice.ready()
+
+    def retry_voice_credential(channel: ChannelId) -> DirectVoiceCredentialStatus:
+        voice = pipeline.direct_voice
+        if voice is None:
+            return "unknown"
+        status = voice.retry_credential(channel)
+        if channel == "self":
+            presentation.set_dashboard_translation_needs_key(status == "missing")
+        else:
+            presentation.set_dashboard_peer_needs_key(status == "missing")
+        return status
+
+    def sync_voice_authority() -> None:
+        voice = pipeline.direct_voice
+        if voice is None:
+            return
+        voice.retire_obsolete()
+        canonical = settings.canonical
+        llm = pipeline.llm_runtime
+        if canonical is not None and llm is not None:
+            on_llm_availability_changed(llm.provider is None)
+            peer_provider = canonical.intent.peer_stt.provider
+            presentation.set_dashboard_peer_needs_key(
+                voice.credential_status() == "missing"
+                if uses_direct_voice(canonical, "peer")
+                else (
+                    stt_requires_secret(STTProviderName(peer_provider))
+                    and not stt_provider_key_verified(
+                        canonical, peer_provider, alibaba_verified_key()
+                    )
+                )
+            )
+
+    def set_peer_listen_intent(enabled: bool) -> None:
+        settings.set_peer_translation_enabled(enabled)
+        voice = pipeline.direct_voice
+        if not enabled and voice is not None:
+            voice.retire("peer")
 
     def current_canonical() -> AppSettingsVNext:
         canonical = settings.canonical
@@ -575,7 +630,7 @@ def compose_application_runtime(
         retired_asset_cleanup_logging=runtime_logging,
     )
 
-    managed_gemma_basic_state: tuple[str, str | None, str | None] | None = None
+    managed_gemma_basic_state: tuple[str | None, ...] | None = None
 
     def managed_gemma_status(snapshot: ManagedGemmaTranslationSnapshot) -> None:
         nonlocal managed_gemma_basic_state
@@ -583,6 +638,9 @@ def compose_application_runtime(
         basic_state = (
             snapshot.state,
             snapshot.backend,
+            snapshot.effective_backend,
+            snapshot.backend_reason,
+            snapshot.device_id,
             diagnostics.diagnostic_id if diagnostics is not None else None,
         )
         if basic_state != managed_gemma_basic_state:
@@ -591,6 +649,17 @@ def compose_application_runtime(
                 fields = [f"state={snapshot.state}"]
                 if snapshot.backend is not None:
                     fields.append(f"backend={snapshot.backend}")
+                if snapshot.effective_backend:
+                    fields.append(f"effective={snapshot.effective_backend}")
+                if snapshot.device_id:
+                    fields.append(f"device={snapshot.device_id}")
+                if snapshot.backend_reason:
+                    fields.append(f"reason={snapshot.backend_reason}")
+                    if snapshot.backend_reason.endswith(("_failed", "_unavailable")):
+                        presentation.show_message(
+                            "dashboard.managed_gemma_notice.fallback",
+                            backend={"vulkan": "Vulkan", "cpu": "CPU"}[snapshot.effective_backend],
+                        )
                 if (
                     diagnostics is not None
                     and diagnostics.fields.get("exception_class") is not None
@@ -616,6 +685,7 @@ def compose_application_runtime(
                 status=snapshot.state,
                 backend=snapshot.backend,
                 progress_percent=snapshot.progress_percent,
+                runtime_download=snapshot.runtime_download,
                 gpu_only=snapshot.model_id == GEMMA_26B_MODEL_ID,
                 failure_phase=(
                     {
@@ -648,13 +718,21 @@ def compose_application_runtime(
 
     def optional_demand_key() -> tuple | None:
         current = current_settings()
+        if current is None or ingress.frozen:
+            return None
+        self_direct = uses_direct_voice(current, "self")
         if (
-            current is None
-            or ingress.frozen
-            or (managed_account is not None and managed_account.translation.intent_enabled)
+            not self_direct
+            and managed_account is not None
+            and managed_account.translation.intent_enabled
         ):
             return None
-        if settings.peer_translation_enabled() and current.state.peer_translation.eula_accepted:
+        if (
+            settings.peer_translation_enabled()
+            and current.state.peer_translation.eula_accepted
+            and not uses_direct_voice(current, "peer")
+            and (not self_direct or translation_runtime_enabled())
+        ):
             return (True, build_llm_provider_signature(current, http_extensions=http_extensions))
         return (False,)
 
@@ -803,6 +881,7 @@ def compose_application_runtime(
                 renderer_event_consumer=desktop_owner.consume_renderer_events,
                 edit_interaction_mode=DESKTOP_INTERACTION_MODE_EDIT,
                 clock=clock,
+                reading_service=reading_service,
                 log_basic=lambda message, level: log_basic(message, level=level),
                 log_diagnostic=lambda message, level, exception: log_diagnostic(
                     message,
@@ -852,7 +931,7 @@ def compose_application_runtime(
                 settings_provider=peer_application_settings,
                 settings_owner=settings,
                 canonical_settings=current_canonical,
-                peer_intent_sink=settings.set_peer_translation_enabled,
+                peer_intent_sink=set_peer_listen_intent,
                 overlay_intent_sink=settings.set_overlay_enabled,
                 runtime_provider=lambda: pipeline.local_asr_runtime,
                 translation_runtime_configuration_provider=(
@@ -878,6 +957,8 @@ def compose_application_runtime(
                 log_basic=log_basic,
                 log_diagnostic=log_diagnostic,
                 translation_demand_sink=schedule_local_translation_demand,
+                direct_voice_ready=direct_voice_ready,
+                retry_direct_voice_credential=lambda: retry_voice_credential("peer"),
                 stop_audio_test=lambda: require_audio_test().stop(),
                 transaction_result_sink=lambda result: require_settings_application().results.set(
                     result
@@ -893,7 +974,14 @@ def compose_application_runtime(
                 tuple(
                     dict.fromkeys(
                         LOCAL_GPU_MODEL_BY_PROVIDER[provider]
-                        for provider in (value.intent.stt.provider, value.intent.peer_stt.provider)
+                        for provider in (
+                            "" if uses_direct_voice(value, "self") else value.intent.stt.provider,
+                            (
+                                ""
+                                if uses_direct_voice(value, "peer")
+                                else value.intent.peer_stt.provider
+                            ),
+                        )
                         if provider in LOCAL_GPU_PROVIDERS
                     )
                 )
@@ -1053,8 +1141,16 @@ def compose_application_runtime(
                 if canonical is None:
                     return None
                 languages = canonical.intent.languages
-                self_provider = canonical.intent.stt.provider
-                peer_provider = canonical.intent.peer_stt.provider
+                self_provider = (
+                    canonical.intent.translation.self_voice_route
+                    if uses_direct_voice(canonical, "self")
+                    else canonical.intent.stt.provider
+                )
+                peer_provider = (
+                    canonical.intent.translation.peer_voice_route
+                    if uses_direct_voice(canonical, "peer")
+                    else canonical.intent.peer_stt.provider
+                )
                 return LocalASRApplicationSettings(
                     locale=canonical.intent.ui.locale,
                     self_provider=self_provider,
@@ -1106,6 +1202,8 @@ def compose_application_runtime(
         value = current_settings()
         if value is None:
             return not stt_available
+        if uses_direct_voice(value, "self"):
+            return False
         return stt_requires_secret(STTProviderName(value.intent.stt.provider)) and not stt_available
 
     def publish_osc_state_from_runtime() -> None:
@@ -1178,7 +1276,11 @@ def compose_application_runtime(
                 settings_provider=lambda: (
                     SelfCaptureApplicationSettings(
                         config=build_self_capture_session_config_from_vnext(canonical),
-                        provider_id=canonical.intent.stt.provider,
+                        provider_id=(
+                            canonical.intent.translation.self_voice_route
+                            if uses_direct_voice(canonical, "self")
+                            else canonical.intent.stt.provider
+                        ),
                         qwen_region=canonical.intent.translation.qwen.region,
                     )
                     if (canonical := settings.canonical) is not None
@@ -1402,10 +1504,7 @@ def compose_application_runtime(
             peer_source_mode=languages.peer_source_mode,
             recent_source_languages=languages.recent_source_languages,
             recent_target_languages=languages.recent_target_languages,
-            self_secondary_source_language_codes=stt_secondary_source_language_codes(
-                canonical.intent.stt.provider,
-                rolling_members=canonical.intent.stt.cloud_free_tier_providers,
-            ),
+            self_secondary_source_language_codes=self_secondary_source_language_codes(canonical),
             peer_auto_detect_available=(
                 stt_supports_auto_language_detection(
                     canonical.intent.peer_stt.provider,
@@ -1428,6 +1527,8 @@ def compose_application_runtime(
         self_changed = (
             self_owner is not None
             and self_owner.snapshot.desired_active
+            and not uses_direct_voice(base, "self")
+            and not uses_direct_voice(next_value, "self")
             and (
                 base.intent.stt.provider in local_providers
                 or next_value.intent.stt.provider in local_providers
@@ -1437,6 +1538,8 @@ def compose_application_runtime(
         )
         peer_changed = (
             peer_runtime_desired()
+            and not uses_direct_voice(base, "peer")
+            and not uses_direct_voice(next_value, "peer")
             and (
                 base.intent.peer_stt.provider in local_providers
                 or next_value.intent.peer_stt.provider in local_providers
@@ -1481,6 +1584,7 @@ def compose_application_runtime(
                     ),
                     rebuild_managed_gemma=lambda: provider_runtime.llm_rebuild.rebuild(),
                     sync_photo=lambda: sync_photo_policy(),
+                    sync_voice_authority=sync_voice_authority,
                 ),
                 sync_ui=sync_ui_from_settings,
                 mutation_service_provider=lambda: None,
@@ -1716,8 +1820,14 @@ def compose_application_runtime(
         return GpuProviderRecoveryApplicationRequest(
             device_id=gpu_device_id,
             reason=reason,
-            self_gpu_selected=(canonical.intent.stt.provider in LOCAL_GPU_PROVIDERS),
-            peer_gpu_selected=(canonical.intent.peer_stt.provider in LOCAL_GPU_PROVIDERS),
+            self_gpu_selected=(
+                not uses_direct_voice(canonical, "self")
+                and canonical.intent.stt.provider in LOCAL_GPU_PROVIDERS
+            ),
+            peer_gpu_selected=(
+                not uses_direct_voice(canonical, "peer")
+                and canonical.intent.peer_stt.provider in LOCAL_GPU_PROVIDERS
+            ),
             self_desired=bool(
                 pipeline.self_capture is not None and pipeline.self_capture.snapshot.desired_active
             ),
@@ -1988,16 +2098,86 @@ def compose_application_runtime(
         owner = pipeline.translation_runtime_configuration
         return owner.snapshot().value.translation_enabled if owner is not None else False
 
+    def legacy_text_voice_requested() -> bool:
+        if not translation_runtime_enabled():
+            return False
+        current = settings.canonical
+        return not uses_direct_voice(current, "self") or (
+            not uses_direct_voice(current, "peer") and peer_activation_requested()
+        )
+
+    def direct_voice_state() -> tuple[bool, bool]:
+        selected = uses_direct_voice(settings.canonical, "self")
+        return selected, selected and direct_voice_ready()
+
+    async def sync_self_direct_voice() -> None:
+        voice = pipeline.direct_voice
+        if voice is None or not voice.selected("self"):
+            return
+        if not translation_runtime_enabled():
+            previous = voice.retire("self")
+            if previous is not None:
+                await previous.close()
+        elif (
+            not voice.active("self")
+            and pipeline.self_capture is not None
+            and pipeline.self_capture.snapshot.desired_active
+        ):
+            await require_self_application().replace_provider()
+
+    async def on_gemini_key_changed() -> None:
+        voice = pipeline.direct_voice
+        value = settings.canonical
+        if voice is None or value is None:
+            return
+        voice.credentials_changed()
+        if uses_direct_voice(value, "self"):
+            on_llm_availability_changed(False)
+        if uses_direct_voice(value, "peer"):
+            presentation.set_dashboard_peer_needs_key(voice.credential_status() == "missing")
+            peer_owner = require_peer().owner
+            runtime = peer_owner.runtime
+            if runtime is not None and peer_activation_requested():
+                config = build_peer_capture_session_config_from_vnext(value)
+
+                async def sync_peer_direct_voice() -> None:
+                    await runtime.apply_policy(
+                        config=config, desired_active=False, stop_mode="release"
+                    )
+                    if voice.ready():
+                        await peer_owner.refresh_dependencies()
+                    else:
+                        peer_owner.sync_effective_flags()
+                        refresh_overlay_presentation()
+
+                outcomes = await asyncio.gather(
+                    sync_self_direct_voice(), sync_peer_direct_voice(), return_exceptions=True
+                )
+                failures = [item for item in outcomes if isinstance(item, BaseException)]
+                if failures:
+                    raise BaseExceptionGroup("Gemini voice credential rebind failed", failures)
+                return
+        await sync_self_direct_voice()
+
     llm_connection_readiness = LlmConnectionReadinessOwner(
         llm_provider=lambda: (
             pipeline.llm_runtime.provider if pipeline.llm_runtime is not None else None
         ),
-        translation_enabled=translation_runtime_enabled,
+        translation_enabled=legacy_text_voice_requested,
+        idle_connections_needed=lambda: not uses_direct_voice(settings.canonical, "self"),
     )
 
     def on_llm_availability_changed(needs_key: bool) -> None:
         current = settings.canonical
         if current is not None:
+            if uses_direct_voice(current, "self"):
+                presentation.set_dashboard_stt_needs_key(False)
+                voice = pipeline.direct_voice
+                presentation.set_dashboard_translation_needs_key(
+                    voice is not None and voice.credential_status() == "missing"
+                )
+                llm_connection_readiness.sync()
+                return
             translation = current.intent.translation
             provider = provider_llm_for_translation(translation.model, translation.connection)
             verification_provider = None
@@ -2060,6 +2240,7 @@ def compose_application_runtime(
         managed_gemma=managed_gemma,
         signatures=signatures,
         chatgpt_session=chatgpt_session,
+        sync_voice_authority=sync_voice_authority,
         translation_intent_enabled=lambda: bool(
             managed_account is not None and managed_account.translation.intent_enabled
         ),
@@ -2132,6 +2313,9 @@ def compose_application_runtime(
         ),
         managed_gemma=managed_gemma,
         sync_local_translation_demand=sync_local_translation_demand,
+        direct_voice_state=direct_voice_state,
+        sync_direct_voice=sync_self_direct_voice,
+        retry_direct_voice_credential=lambda: retry_voice_credential("self"),
     )
 
     provider_application = ProviderApplicationOwner(
@@ -2182,6 +2366,8 @@ def compose_application_runtime(
         managed_gemma=managed_gemma,
         http_extensions=http_extensions,
         chatgpt_session=chatgpt_session,
+        voice_settings=lambda: None if ingress.frozen else settings.canonical,
+        peer_voice_allowed=peer_activation_requested,
     )
 
     runtime_components = RuntimeCompositionComponents(
@@ -2234,6 +2420,7 @@ def compose_application_runtime(
         return presentation.create_ui_event_bridge(
             event_queue=ObservedEventQueue(event_queue, control_events),
             runtime_logging=active_runtime_logging,
+            reading_service=reading_service,
         )
 
     def start_event_bridge(bridge: UIEventBridgePort) -> None:
@@ -2332,6 +2519,9 @@ def compose_application_runtime(
                 active.add(snapshot.gpu.configured_model_id)
         if managed_gemma.active_model_id is not None:
             active.add(managed_gemma.active_model_id)
+        committed = settings.committed_settings
+        if committed is not None and committed.intent.readings.japanese_furigana:
+            active.add(READING_DICTIONARY_ID)
         return frozenset(active)
 
     model_assets = ModelAssetsApplication(
@@ -2343,6 +2533,17 @@ def compose_application_runtime(
         active_model_ids=model_assets_active_ids,
     )
     overlay_owner = require_overlay()
+
+    def refresh_reading_consumers() -> None:
+        overlay_owner.notify_readings_changed()
+        if event_bridge is not None:
+            event_bridge.refresh_readings()
+
+    readings = ReadingApplicationOwner(
+        reading_service, model_assets, refresh_consumers=refresh_reading_consumers
+    )
+    model_assets.reading_dictionary_will_change = readings.retire_dictionary
+    model_assets.reading_dictionary_changed = readings.dictionary_changed
     peer_runtime = require_peer()
     audio_test_runtime = require_audio_test()
     desktop_owner = require_desktop()
@@ -2407,6 +2608,7 @@ def compose_application_runtime(
             chatgpt=chatgpt_account,
             connection_readiness=llm_connection_readiness,
             model_assets=model_assets,
+            gemini_key_changed=on_gemini_key_changed,
             llm_devices_sink=lambda devices: presentation.set_dashboard_llm_gpu_devices(
                 devices=devices
             ),
@@ -2474,6 +2676,12 @@ def compose_application_runtime(
         ),
     )
 
+    def on_settings_committed(snapshot: AppSettingsVNext) -> None:
+        managed_gemma.retire_obsolete_demand()
+        photo_owner.notify_policy_changed()
+        readings.apply(snapshot.intent.readings)
+        control._publish_committed(snapshot)
+
     def on_decision(outcome: VoiceDecisionOutcome) -> None:
         control_events.publish({"topic": "voice_input", **outcome.metadata()})
         control.voice_execution.decision(outcome)
@@ -2523,7 +2731,12 @@ def compose_application_runtime(
         return (
             managed_account.translation.intent_enabled,
             enabled,
-            enabled and provider_runtime.translation_provider_ready(settings.require_committed()),
+            enabled
+            and (
+                direct_voice_ready()
+                if uses_direct_voice(settings.require_committed(), "self")
+                else provider_runtime.translation_provider_ready(settings.require_committed())
+            ),
         )
 
     control = ApplicationControlOwner(
@@ -2561,6 +2774,7 @@ def compose_application_runtime(
             )
         ),
         osc_discovery_retry=lambda: require_vrc_mic_sync().retry_automatic_discovery(),
+        committed_observer=on_settings_committed,
     )
 
     def translation_intent_recorded() -> None:
@@ -2579,11 +2793,6 @@ def compose_application_runtime(
     )
     application.attach_agent_chat(agent_chat)
 
-    def on_settings_committed(snapshot: AppSettingsVNext) -> None:
-        managed_gemma.retire_obsolete_demand()
-        photo_owner.notify_policy_changed()
-        control._publish_committed(snapshot)
-
     settings.observe_commits(on_settings_committed)
     application.register_application_shutdown_callbacks(
         (
@@ -2592,6 +2801,18 @@ def compose_application_runtime(
                 owner_name="ManagedGemmaTranslationOwner",
                 callback_name="retire_demand_sync",
                 callback=managed_gemma.retire_demand_sync,
+            ),
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_FREEZE_INGRESS,
+                owner_name="ReadingApplicationOwner",
+                callback_name="freeze",
+                callback=readings.freeze,
+            ),
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL,
+                owner_name="ReadingApplicationOwner",
+                callback_name="drain_assets",
+                callback=readings.drain_assets,
             ),
             application_shutdown_callback(
                 phase=SHUTDOWN_PHASE_FREEZE_INGRESS,
@@ -2653,6 +2874,14 @@ def compose_application_runtime(
                 callback_name="wait_pending",
                 callback=calibration_owner.wait_pending,
             ),
+        )
+    )
+    application.application_lifecycle().register_callback(
+        application_shutdown_callback(
+            phase=SHUTDOWN_PHASE_CLOSE_PROVIDERS_OUTPUT_ADAPTERS,
+            owner_name="ReadingService",
+            callback_name="aclose",
+            callback=reading_service.aclose,
         )
     )
 

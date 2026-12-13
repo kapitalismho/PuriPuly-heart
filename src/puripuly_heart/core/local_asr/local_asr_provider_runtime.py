@@ -187,6 +187,8 @@ class ProviderRuntimeGpuSnapshot:
     failure_code: str | None
     configured_model_id: str | None = None
     startup_cleanup: Mapping[str, object] | None = None
+    resolved_device_id: str | None = None
+    effective_backend: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +226,7 @@ class ProviderRuntimeDiagnostic:
     previous_model_id: str | None = None
     source_language: str | None = None
     previous_source_language: str | None = None
+    backend: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

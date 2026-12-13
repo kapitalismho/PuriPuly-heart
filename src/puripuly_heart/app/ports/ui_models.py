@@ -36,6 +36,7 @@ class ManagedGemmaDashboardNotice:
     backend: str | None = None
     progress_percent: int | None = None
     action: ManagedGemmaNoticeAction | None = None
+    runtime_download: str | None = None
     gpu_only: bool = False
     failure_phase: str | None = None
 

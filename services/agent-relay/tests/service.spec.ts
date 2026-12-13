@@ -20,10 +20,15 @@ async function settled(request: Request, env: Parameters<typeof relay.fetch>[1])
 }
 
 function result() {
-  return { object: 'response', status: 'completed', output: [], answers: decisionResult().answers, usage: {
-    ...decisionResult().usage, input_tokens: 100,
+  return { object: 'response', status: 'completed', output: [], usage: {
+    input_tokens: 100,
     input_tokens_details: { cached_tokens: 20, cache_write_tokens: 10 }, output_tokens: 20,
     output_tokens_details: { reasoning_tokens: 15 }, total_tokens: 120 } };
+}
+
+function mockProviders() {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+    String(url).endsWith('/decisions') ? Response.json(decisionResult()) : responseEvents(result()));
 }
 
 function seedTurns(sqlite: DatabaseSync, installation: string, day: string, count: number): void {
@@ -87,7 +92,7 @@ describe('bounded relay service', () => {
     const alternate = 'synthetic-rotated-relay-token-secret-32-bytes';
     const originalToken = signToken();
     const alternateToken = signToken({}, undefined, alternate);
-    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(result()));
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(decisionResult()));
     for (const [secret, token, status] of [
       [tokenSecret, originalToken, 200],
       [alternate, originalToken, 401],
@@ -113,7 +118,7 @@ describe('bounded relay service', () => {
   it('recovers after a verification-key preparation failure without retaining a failed key', async () => {
     const secret = 'synthetic-transient-import-failure-secret-32-bytes';
     const token = signToken({}, undefined, secret);
-    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(result()));
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(decisionResult()));
     const env = { ...testEnv(), PURI_TOKEN_SECRET: secret };
     vi.spyOn(crypto.subtle, 'importKey').mockRejectedValueOnce(new Error('Synthetic key preparation failure'));
     const failed = await relay.fetch(request('/v1/classify', classify, `Bearer ${token}`), env);
@@ -137,8 +142,7 @@ describe('bounded relay service', () => {
   });
 
   it('accumulates D and M with mutually exclusive cache categories and output charged once', async () => {
-    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
-      String(url).endsWith('/decisions') ? Response.json(result()) : responseEvents(result()));
+    const upstream = mockProviders();
     const database = usageDatabase();
     const env = { ...testEnv(), AGENT_USAGE_DB: database.db };
     expect((await relay.fetch(request('/v1/classify', classify), env)).status).toBe(200);
@@ -146,7 +150,7 @@ describe('bounded relay service', () => {
     expect(database.admission).toHaveBeenCalledTimes(2);
     expect(database.writes).toHaveLength(2);
     const [d, m] = database.writes;
-    expect(d.slice(0, 10)).toEqual([installationHash, new Date().toISOString().slice(0, 10), 100, 0, 0, 0, 0, 1, 0, 0]);
+    expect(d.slice(0, 10)).toEqual([installationHash, new Date().toISOString().slice(0, 10), 100, 0, 0, 2, 0, 1, 0, 0]);
     expect(m.slice(0, 10)).toEqual([installationHash, new Date().toISOString().slice(0, 10), 70, 20, 10, 0, 20, 0, 1, 0]);
     expect(d[10]).toBe(0);
     expect(m[10]).toBeCloseTo(0.000409, 12);
@@ -203,8 +207,7 @@ describe('bounded relay service', () => {
     'admits the 30th prompt through %s independently of dollars and keeps D, M, tools and notices on that turn', async (path, body) => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-10-30T12:00:00Z'));
-      const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
-        String(url).endsWith('/decisions') ? Response.json(result()) : responseEvents(result()));
+      const upstream = mockProviders();
       const { sqlite, db } = accountingDatabase();
       const env = { ...testEnv(), AGENT_USAGE_DB: db };
       const count = sqlite.prepare('SELECT COUNT(*) AS total FROM prompt_turns WHERE installation_hash = ? AND utc_date = ?');
@@ -222,7 +225,7 @@ describe('bounded relay service', () => {
         expect(count.get(installationHash, '2026-10-30')).toEqual({ total: 30 });
         const row = storedUsage.get(installationHash, '2026-10-30');
         expect(row).toMatchObject({ decisions_calls: 101, responses_calls: 101, uncached_input_tokens: 170,
-          cache_read_tokens: 20, cache_write_tokens: 10, decisions_output_tokens: 0, responses_output_tokens: 20,
+          cache_read_tokens: 20, cache_write_tokens: 10, decisions_output_tokens: 2, responses_output_tokens: 20,
           missing_usage_count: 0 });
         expect(row?.cost_usd).toBeCloseTo(2.000409, 12);
         expect(sqlite.prepare('SELECT agent_protocol, requests FROM protocol_daily WHERE installation_hash = ? AND utc_date = ?')
@@ -258,8 +261,7 @@ describe('bounded relay service', () => {
   it('resets new prompt admission at UTC midnight without charging an old turn again and records each call on its current day', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-30T23:59:59Z'));
-    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
-      String(url).endsWith('/decisions') ? Response.json(result()) : responseEvents(result()));
+    const upstream = mockProviders();
     const { sqlite, db } = accountingDatabase();
     const env = { ...testEnv(), AGENT_USAGE_DB: db };
     const count = sqlite.prepare('SELECT COUNT(*) AS total FROM prompt_turns WHERE installation_hash = ? AND utc_date = ?');
@@ -278,11 +280,11 @@ describe('bounded relay service', () => {
       expect(count.get(installationHash, '2026-10-31')).toEqual({ total: 1 });
       const rows = sqlite.prepare('SELECT * FROM usage_daily WHERE installation_hash = ? ORDER BY utc_date').all(installationHash);
       expect(rows[0]).toMatchObject({ utc_date: '2026-10-30', decisions_calls: 1, responses_calls: 0,
-        uncached_input_tokens: 100, cache_read_tokens: 0, cache_write_tokens: 0, decisions_output_tokens: 0,
+        uncached_input_tokens: 100, cache_read_tokens: 0, cache_write_tokens: 0, decisions_output_tokens: 2,
         responses_output_tokens: 0, missing_usage_count: 0 });
       expect(rows[0].cost_usd).toBe(0);
       expect(rows[1]).toMatchObject({ utc_date: '2026-10-31', decisions_calls: 1, responses_calls: 2,
-        uncached_input_tokens: 240, cache_read_tokens: 40, cache_write_tokens: 20, decisions_output_tokens: 0,
+        uncached_input_tokens: 240, cache_read_tokens: 40, cache_write_tokens: 20, decisions_output_tokens: 2,
         responses_output_tokens: 40, missing_usage_count: 0 });
       expect(rows[1].cost_usd).toBeCloseTo(0.000818, 12);
       expect(upstream).toHaveBeenCalledTimes(4);
@@ -298,8 +300,7 @@ describe('bounded relay service', () => {
   ])('atomically admits concurrent $name turn IDs at the 29-to-30 boundary', async ({ turns }) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-30T12:00:00Z'));
-    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
-      String(url).endsWith('/decisions') ? Response.json(result()) : responseEvents(result()));
+    const upstream = mockProviders();
     const { sqlite, db } = accountingDatabase();
     const env = { ...testEnv(), AGENT_USAGE_DB: db };
     try {

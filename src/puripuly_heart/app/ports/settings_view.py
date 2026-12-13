@@ -16,7 +16,11 @@ from puripuly_heart.config.provider_values import (
     QwenRegion,
     STTProviderName,
 )
-from puripuly_heart.config.translation_values import TranslationConnection, TranslationModel
+from puripuly_heart.config.translation_values import (
+    ASR_LLM_VOICE_ROUTE,
+    TranslationConnection,
+    TranslationModel,
+)
 from puripuly_heart.core.chatbox_format import (
     DEFAULT_CHATBOX_CUSTOM_FORMAT,
     DEFAULT_CHATBOX_SOURCE_FORMAT,
@@ -128,6 +132,8 @@ class ProviderSettingsSnapshot:
     verified: ProviderVerificationSnapshot
     qwen_api_host_beijing: str = ""
     qwen_api_host_singapore: str = ""
+    self_voice_route: str = ASR_LLM_VOICE_ROUTE
+    peer_voice_route: str = ASR_LLM_VOICE_ROUTE
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +162,9 @@ class GeneralSettingsSnapshot:
     photo_delete_translated: bool = False
     chatbox_source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT
     chatbox_custom_format: str = DEFAULT_CHATBOX_CUSTOM_FORMAT
+    japanese_furigana: bool = False
+    korean_romanization: bool = False
+    mandarin_pinyin: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,6 +275,20 @@ class ClipboardSettingsIntent:
     enabled: bool
 
 
+ReadingSetting = Literal["japanese_furigana", "korean_romanization", "mandarin_pinyin"]
+READING_SETTINGS: tuple[ReadingSetting, ...] = (
+    "japanese_furigana",
+    "korean_romanization",
+    "mandarin_pinyin",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingSettingsIntent:
+    setting: ReadingSetting
+    enabled: bool
+
+
 @dataclass(frozen=True, slots=True)
 class PhotoEnabledSettingsIntent:
     enabled: bool
@@ -359,6 +382,7 @@ ImmediateSettingsIntent: TypeAlias = (
     | ChatboxSourceFormatSettingsIntent
     | ActivationNoticeSettingsIntent
     | ClipboardSettingsIntent
+    | ReadingSettingsIntent
     | PhotoEnabledSettingsIntent
     | PhotoRouteSettingsIntent
     | PhotoDeleteTranslatedSettingsIntent
@@ -399,6 +423,16 @@ class ScribeSpeakerDiarizationEdit:
 @dataclass(frozen=True, slots=True)
 class PeerSttProviderEdit:
     provider: STTProviderName
+
+
+@dataclass(frozen=True, slots=True)
+class SelfVoiceRouteEdit:
+    route: str
+
+
+@dataclass(frozen=True, slots=True)
+class PeerVoiceRouteEdit:
+    route: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -483,6 +517,8 @@ ProviderSettingsEdit: TypeAlias = (
     | SonioxSpeakerDiarizationEdit
     | ScribeSpeakerDiarizationEdit
     | PeerSttProviderEdit
+    | SelfVoiceRouteEdit
+    | PeerVoiceRouteEdit
     | SttGpuDeviceEdit
     | LlmGpuDeviceEdit
     | TranslationSelectionEdit
@@ -564,6 +600,7 @@ __all__ = [
     "PeerVadHangoverIntent",
     "PeerVadPreRollIntent",
     "PeerVadSpeechThresholdIntent",
+    "PeerVoiceRouteEdit",
     "PhotoDeleteTranslatedSettingsIntent",
     "PhotoEnabledSettingsIntent",
     "PhotoRouteSettingsIntent",
@@ -577,8 +614,12 @@ __all__ = [
     "QwenBeijingApiHostEdit",
     "QwenRegionEdit",
     "QwenSingaporeApiHostEdit",
+    "READING_SETTINGS",
+    "ReadingSetting",
+    "ReadingSettingsIntent",
     "SelfSttProviderEdit",
     "SelfVadSettingsIntent",
+    "SelfVoiceRouteEdit",
     "SettingsApplyOutcome",
     "SttGpuDeviceEdit",
     "SystemPromptEdit",

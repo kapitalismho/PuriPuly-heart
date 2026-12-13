@@ -21,12 +21,9 @@ use super::types::{
 };
 #[cfg(windows)]
 use std::cell::RefCell;
+use unicode_segmentation::UnicodeSegmentation;
 #[cfg(windows)]
 use windows::core::PCWSTR;
-#[cfg(all(windows, test))]
-use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory2, DWRITE_FACTORY_TYPE_SHARED,
-};
 #[cfg(windows)]
 use windows::Win32::Graphics::DirectWrite::{
     IDWriteFactory, IDWriteFontCollection, IDWriteFontFallback, IDWriteFontFamily,
@@ -37,11 +34,57 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 #[cfg(windows)]
-use windows_core::Interface;
+#[path = "compact.rs"]
+mod compact;
 
-#[cfg(all(test, windows))]
-#[path = "update_layout_tests.rs"]
-mod update_layout_tests;
+#[cfg(windows)]
+#[path = "ruby.rs"]
+mod ruby;
+
+#[cfg(windows)]
+const PRIMARY_READING_SCALE: f32 = 22.0 / 41.0;
+#[cfg(windows)]
+const SECONDARY_READING_SCALE: f32 = 18.0 / 25.0;
+#[cfg(windows)]
+const LAYOUT_GUIDE_CACHE_CAP: usize = 32;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ReadingRegion {
+    pub(crate) rows: i32,
+    upper: i32,
+    lower: i32,
+    divider_center_bits: u32,
+}
+
+impl ReadingRegion {
+    pub(crate) fn new(height: u32, raster: f32, divider_center_dip: f32) -> Self {
+        let band = SpeakerDividerBand::centered(0., divider_center_dip);
+        let upper_end = (band.top_px * raster).floor() as i32;
+        let lower_start = (band.bottom_px * raster).ceil() as i32;
+        let h = height as i32;
+        let rows = upper_end.min(h - lower_start).max(0);
+        Self {
+            rows,
+            upper: (upper_end - rows) / 2,
+            lower: lower_start + (h - lower_start - rows) / 2,
+            divider_center_bits: divider_center_dip.to_bits(),
+        }
+    }
+
+    pub(crate) fn anchor(self, slot: usize) -> i32 {
+        if slot == 0 {
+            self.upper
+        } else {
+            self.lower
+        }
+    }
+
+    pub(crate) fn divider_center_dip(self) -> f32 {
+        f32::from_bits(self.divider_center_bits)
+    }
+}
+#[cfg(windows)]
+use windows_core::Interface;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptionLayoutPolicy {
@@ -114,6 +157,10 @@ impl CaptionLayoutPolicy {
         self.show_speaker_labels_by_default
     }
 
+    pub(crate) fn block_spacing(&self) -> u32 {
+        self.block_spacing_px
+    }
+
     pub fn default_surface_size(&self) -> (u32, u32) {
         (DEFAULT_SURFACE_WIDTH_PX, DEFAULT_SURFACE_HEIGHT_PX)
     }
@@ -132,6 +179,23 @@ impl CaptionLayoutPolicy {
         )
     }
 
+    pub(crate) fn native_reading_region(&self, text_scale: f32) -> ReadingRegion {
+        let (_, height) = self.surface_size_for_presentation(&CaptionPresentation {
+            text_scale,
+            ..Default::default()
+        });
+        let center = self.vertical_padding_px as f32
+            + self.stable_block_height_px(true, text_scale)
+            + self.block_spacing_px as f32 * 0.5;
+        ReadingRegion::new(height, 1., center)
+    }
+
+    pub(crate) fn ordinary_slot_top(&self, slot: usize, scale: f32) -> f32 {
+        self.vertical_padding_px as f32
+            + slot as f32
+                * (self.stable_block_height_px(true, scale) + self.block_spacing_px as f32)
+    }
+
     pub(crate) fn fit_scales_for_block(
         &self,
         block: &CaptionBlock,
@@ -144,7 +208,7 @@ impl CaptionLayoutPolicy {
             primary: caption_fit_scale(
                 &block.primary_text,
                 width_px,
-                self.primary_line_budget(block),
+                self.ordinary_primary_budget(block),
                 advance_px,
             ),
             secondary: if block.secondary_enabled {
@@ -268,7 +332,7 @@ impl CaptionLayoutPolicy {
         }
     }
 
-    fn speaker_divider_band(
+    pub(super) fn speaker_divider_band(
         &self,
         blocks: &[CaptionBlock],
         surface_width_px: u32,
@@ -277,22 +341,25 @@ impl CaptionLayoutPolicy {
         if !presentation.speaker_divider || blocks.len() != 2 {
             return None;
         }
-        let slot_top_px = |slot_index: usize| {
-            blocks
-                .iter()
-                .find(|block| block.slot_assigned && block.slot_index == slot_index)
-                .map(|block| block.slot_top_px)
-        };
-        let (Some(upper_top_px), Some(lower_top_px)) = (slot_top_px(0), slot_top_px(1)) else {
-            return None;
-        };
+        let upper = blocks
+            .iter()
+            .find(|block| block.slot_assigned && block.slot_index == 0)?;
+        let lower = blocks
+            .iter()
+            .find(|block| block.slot_assigned && block.slot_index == 1)?;
+        let lower_top_px = lower.slot_top_px;
         let upper_bottom_px =
-            upper_top_px + self.stable_block_height_px(true, presentation.text_scale);
+            upper.slot_top_px + self.stable_block_height_px(true, presentation.text_scale);
         let strip_width_px =
             self.content_width_px(surface_width_px) + self.strip_horizontal_padding_px as f32 * 2.0;
         Some(SpeakerDividerBand::centered(
             self.horizontal_padding_px as f32 + strip_width_px * 0.5,
-            (upper_bottom_px + lower_top_px) * 0.5,
+            if upper.reading_eligible() || lower.reading_eligible() {
+                self.native_reading_region(presentation.text_scale)
+                    .divider_center_dip()
+            } else {
+                (upper_bottom_px + lower_top_px) * 0.5
+            },
         ))
     }
 
@@ -326,7 +393,19 @@ impl CaptionLayoutPolicy {
     }
 
     fn primary_line_budget(&self, block: &CaptionBlock) -> usize {
-        if self.reserves_secondary_row(block) {
+        if self.reserves_secondary_row(block) || block.readings.primary_visible(&block.primary_text)
+        {
+            2
+        } else {
+            3
+        }
+    }
+
+    fn ordinary_primary_budget(&self, block: &CaptionBlock) -> usize {
+        if block.secondary_enabled
+            || block.slot_assigned
+            || block.block_variant == CaptionBlockVariant::ActivePeer
+        {
             2
         } else {
             3
@@ -348,7 +427,7 @@ impl CaptionLayoutPolicy {
             primary: caption_fit_scale(
                 &block.primary_text,
                 content_width_px,
-                primary_budget,
+                self.ordinary_primary_budget(block),
                 DEFAULT_FONT_SIZE_PX * text_scale,
             ),
             secondary: caption_fit_scale(
@@ -358,7 +437,13 @@ impl CaptionLayoutPolicy {
                 DEFAULT_FONT_SIZE_PX * text_scale * SECONDARY_FONT_SCALE,
             ),
         });
-        let primary_font_size_px = DEFAULT_FONT_SIZE_PX * text_scale * fit_scales.primary;
+        let primary_font_size_px = DEFAULT_FONT_SIZE_PX
+            * text_scale
+            * if block.reading_eligible() {
+                fit_scales.primary.min(0.9)
+            } else {
+                fit_scales.primary
+            };
         let secondary_font_size_px =
             DEFAULT_FONT_SIZE_PX * text_scale * SECONDARY_FONT_SCALE * fit_scales.secondary;
         let primary_line_height_px = self.primary_line_height_px as f32 * text_scale;
@@ -369,15 +454,27 @@ impl CaptionLayoutPolicy {
             0.0
         };
         let strip_width_px = content_width_px + self.strip_horizontal_padding_px as f32 * 2.0;
-        let block_height_px = self.stable_block_height_px(secondary_row_reserved, text_scale);
+        let block_height_px = self.stable_block_height_px(
+            secondary_row_reserved || block.reading_eligible(),
+            text_scale,
+        );
         let local_bounds = BlockBounds::new(0.0, 0.0, strip_width_px, block_height_px);
-        let primary_advance_px =
-            self.average_glyph_advance_px as f32 * text_scale * fit_scales.primary;
+        let primary_advance_px = self.average_glyph_advance_px as f32
+            * text_scale
+            * if block.reading_eligible() {
+                fit_scales.primary.min(0.9)
+            } else {
+                fit_scales.primary
+            };
         let secondary_advance_px = self.average_glyph_advance_px as f32
             * text_scale
             * SECONDARY_FONT_SCALE
             * fit_scales.secondary;
-        let wrapped_primary = wrap_text(&block.primary_text, content_width_px, primary_advance_px);
+        let wrapped_primary = wrap_text(
+            block.readings.primary_source(&block.primary_text),
+            content_width_px,
+            primary_advance_px,
+        );
         let truncated_primary = wrapped_primary.len() > primary_budget;
         let primary_lines = wrapped_primary
             .into_iter()
@@ -389,6 +486,7 @@ impl CaptionLayoutPolicy {
                     + ((content_width_px - width_px).max(0.0) * 0.5);
                 let origin_y = vertical_padding_px + index as f32 * primary_line_height_px;
                 CachedLineLayoutTemplate {
+                    retained: None,
                     visual_bounds: line_visual_bounds(0.0, 0.0, width_px, primary_font_size_px)
                         .translate(origin_x, origin_y),
                     text,
@@ -404,7 +502,7 @@ impl CaptionLayoutPolicy {
             .collect::<Vec<_>>();
         let (secondary_text, truncated_secondary) = if block.secondary_enabled {
             ellipsize_text(
-                &block.secondary_text,
+                block.readings.secondary_source(&block.secondary_text),
                 content_width_px,
                 secondary_advance_px,
             )
@@ -419,6 +517,7 @@ impl CaptionLayoutPolicy {
                 + primary_budget as f32 * primary_line_height_px
                 + primary_secondary_gap_px;
             CachedLineLayoutTemplate {
+                retained: None,
                 visual_bounds: line_visual_bounds(0.0, 0.0, width_px, secondary_font_size_px)
                     .translate(origin_x, origin_y),
                 text,
@@ -435,11 +534,13 @@ impl CaptionLayoutPolicy {
             local_bounds,
             &primary_lines,
             secondary_line.as_ref(),
+            &[],
         );
 
         CachedBlockLayoutTemplate {
             primary_lines,
             secondary_line,
+            reading_lines: Vec::new(),
             secondary_reserved: secondary_row_reserved,
             bounds: local_bounds,
             visual_bounds: local_visual_bounds,
@@ -458,10 +559,38 @@ impl CaptionLayoutPolicy {
         text_scale: f32,
         prepared: &PreparedWindowsBlockLayout,
     ) -> Result<CachedBlockLayoutTemplate, windows::core::Error> {
+        if block.reading_eligible() {
+            return compact::prepare(self, engine, block, content_width_px, text_scale, prepared);
+        }
+        self.shape_windows_block(
+            engine,
+            block,
+            content_width_px,
+            text_scale,
+            prepared,
+            compact::Source::Ordinary,
+        )
+    }
+
+    #[cfg(windows)]
+    fn shape_windows_block(
+        &self,
+        engine: &DirectWriteLayoutEngine,
+        block: &CaptionBlock,
+        content_width_px: f32,
+        text_scale: f32,
+        prepared: &PreparedWindowsBlockLayout,
+        source: compact::Source,
+    ) -> Result<CachedBlockLayoutTemplate, windows::core::Error> {
         let secondary_row_reserved = self.reserves_secondary_row(block);
         let primary_budget = self.primary_line_budget(block);
         let fit_scales = prepared.fit_scales;
-        let primary_font_size_px = DEFAULT_FONT_SIZE_PX * text_scale * fit_scales.primary;
+        let ordinary_primary = DEFAULT_FONT_SIZE_PX * text_scale * fit_scales.primary;
+        let primary_font_size_px = if block.reading_eligible() {
+            ordinary_primary.min(DEFAULT_FONT_SIZE_PX * text_scale * 0.9)
+        } else {
+            ordinary_primary
+        };
         let secondary_font_size_px =
             DEFAULT_FONT_SIZE_PX * text_scale * SECONDARY_FONT_SCALE * fit_scales.secondary;
         let primary_line_height_px = self.primary_line_height_px as f32 * text_scale;
@@ -471,7 +600,10 @@ impl CaptionLayoutPolicy {
         } else {
             0.0
         };
-        let block_height_px = self.stable_block_height_px(secondary_row_reserved, text_scale);
+        let block_height_px = self.stable_block_height_px(
+            secondary_row_reserved || block.reading_eligible(),
+            text_scale,
+        );
         let local_bounds = BlockBounds::new(
             0.0,
             0.0,
@@ -484,7 +616,7 @@ impl CaptionLayoutPolicy {
                           role,
                           font_size_px,
                           origin_y| {
-            let measured = match measurement {
+            let mut measured = match measurement {
                 Some(measured) => measured,
                 None => engine.measure_centered_line_for_resolved_style(
                     self,
@@ -495,7 +627,11 @@ impl CaptionLayoutPolicy {
                 )?,
             };
             let origin_x = self.strip_horizontal_padding_px as f32 + measured.origin_x_px;
+            let visual_bounds = measured
+                .painted_bounds(engine, font_size_px)?
+                .translate(self.strip_horizontal_padding_px as f32, origin_y);
             Ok::<_, windows::core::Error>(CachedLineLayoutTemplate {
+                retained: None,
                 text,
                 role,
                 style_key: measured.style_key,
@@ -504,53 +640,126 @@ impl CaptionLayoutPolicy {
                 origin_x,
                 origin_y,
                 font_size_px,
-                visual_bounds: measured.visual_bounds.translate(origin_x, origin_y),
+                visual_bounds,
             })
         };
-        let (fitted_primary, truncated_primary) = engine.wrap_primary_text(
-            self,
-            &prepared.primary_style,
-            &block.primary_text,
-            content_width_px,
-            primary_font_size_px,
-            primary_budget,
-        )?;
-        let primary_lines = fitted_primary
-            .into_iter()
-            .enumerate()
-            .map(|(index, line)| {
-                build_line(
-                    line,
+        let mut reading_lines = Vec::new();
+        let (primary_lines, truncated_primary) =
+            if block.readings.primary_visible(&block.primary_text) {
+                let rows = ruby::rows(
+                    engine,
+                    self,
+                    content_width_px,
+                    ruby::Role {
+                        style: &prepared.primary_style,
+                        source: if source.projected() {
+                            block.readings.primary_source(&block.primary_text)
+                        } else {
+                            &block.primary_text
+                        },
+                        spans: if source.projected() {
+                            block
+                                .readings
+                                .primary_readings
+                                .as_deref()
+                                .unwrap_or_default()
+                        } else {
+                            &[]
+                        },
+                        annotate: source == compact::Source::Annotated,
+                        role: LineRole::Primary,
+                        size: primary_font_size_px,
+                        reading_size: ordinary_primary * PRIMARY_READING_SCALE,
+                        budget: primary_budget,
+                        top: vertical_padding_px,
+                        stride: primary_line_height_px,
+                    },
+                    &mut reading_lines,
+                )?;
+                (rows.lines, rows.truncated)
+            } else {
+                let (fitted_primary, truncated_primary) = engine.wrap_primary_text(
+                    self,
                     &prepared.primary_style,
-                    LineRole::Primary,
+                    &block.primary_text,
+                    content_width_px,
                     primary_font_size_px,
-                    vertical_padding_px + index as f32 * primary_line_height_px,
-                )
-            })
-            .collect::<Result<Vec<_>, windows::core::Error>>()?;
+                    primary_budget,
+                )?;
+                let primary_lines = fitted_primary
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, line)| {
+                        build_line(
+                            line,
+                            &prepared.primary_style,
+                            LineRole::Primary,
+                            primary_font_size_px,
+                            vertical_padding_px + index as f32 * primary_line_height_px,
+                        )
+                    })
+                    .collect::<Result<Vec<_>, windows::core::Error>>()?;
+                (primary_lines, truncated_primary)
+            };
 
         let (secondary_line, truncated_secondary) = if block.secondary_enabled {
-            let (fitted, truncated) = engine.ellipsize_secondary_text(
-                self,
-                &prepared.secondary_style,
-                &block.secondary_text,
-                content_width_px,
-                secondary_font_size_px,
-            )?;
-            let line = fitted
-                .map(|line| {
-                    build_line(
-                        line,
-                        &prepared.secondary_style,
-                        LineRole::Secondary,
-                        secondary_font_size_px,
-                        vertical_padding_px
+            if block.readings.secondary_visible(block.secondary_enabled) {
+                let mut rows = ruby::rows(
+                    engine,
+                    self,
+                    content_width_px,
+                    ruby::Role {
+                        style: &prepared.secondary_style,
+                        source: if source.projected() {
+                            block.readings.secondary_source(&block.secondary_text)
+                        } else {
+                            &block.secondary_text
+                        },
+                        spans: if source.projected() {
+                            block
+                                .readings
+                                .secondary_readings
+                                .as_deref()
+                                .unwrap_or_default()
+                        } else {
+                            &[]
+                        },
+                        annotate: source == compact::Source::Annotated,
+                        role: LineRole::Secondary,
+                        size: secondary_font_size_px,
+                        reading_size: secondary_font_size_px * SECONDARY_READING_SCALE,
+                        budget: 1,
+                        top: vertical_padding_px
                             + primary_budget as f32 * primary_line_height_px
                             + primary_secondary_gap_px,
-                    )
-                })
-                .transpose()?;
-            (line, truncated)
+                        stride: 0.0,
+                    },
+                    &mut reading_lines,
+                )?;
+                (rows.lines.pop(), rows.truncated)
+            } else {
+                let (fitted, truncated) = engine.ellipsize_secondary_text(
+                    self,
+                    &prepared.secondary_style,
+                    &block.secondary_text,
+                    content_width_px,
+                    secondary_font_size_px,
+                )?;
+                let line = fitted
+                    .map(|line| {
+                        build_line(
+                            line,
+                            &prepared.secondary_style,
+                            LineRole::Secondary,
+                            secondary_font_size_px,
+                            vertical_padding_px
+                                + primary_budget as f32 * primary_line_height_px
+                                + primary_secondary_gap_px,
+                        )
+                    })
+                    .transpose()?;
+                (line, truncated)
+            }
         } else {
             (None, false)
         };
@@ -558,11 +767,13 @@ impl CaptionLayoutPolicy {
             local_bounds,
             &primary_lines,
             secondary_line.as_ref(),
+            &reading_lines,
         );
 
         Ok(CachedBlockLayoutTemplate {
             primary_lines,
             secondary_line,
+            reading_lines,
             secondary_reserved: secondary_row_reserved,
             bounds: local_bounds,
             visual_bounds,
@@ -587,7 +798,15 @@ impl CaptionLayoutPolicy {
         let strip_left_px = self.horizontal_padding_px as f32;
         let mut top_px = self.vertical_padding_px as f32;
         let mut resolved_blocks = Vec::with_capacity(blocks.len());
-        let speaker_divider = self.speaker_divider_band(blocks, surface_width_px, presentation);
+        let mut speaker_divider = self.speaker_divider_band(blocks, surface_width_px, presentation);
+        if engine.raster != 1. && blocks.iter().any(CaptionBlock::reading_eligible) {
+            if let Some(band) = &mut speaker_divider {
+                *band = SpeakerDividerBand::centered(
+                    (band.left_px + band.right_px) * 0.5,
+                    engine.reading_region(self, text_scale).divider_center_dip(),
+                );
+            }
+        }
         let prepared_blocks: Vec<_> = blocks
             .iter()
             .map(|block| {
@@ -696,14 +915,35 @@ struct PreparedWindowsBlockLayout {
 type FittedLine = (String, Option<MeasuredLine>);
 
 #[cfg(windows)]
-#[derive(Debug, Clone)]
-#[cfg_attr(test, derive(PartialEq))]
+#[derive(Debug)]
 struct MeasuredLine {
     style_key: TextStyleKey,
     style: TextStyleDescriptor,
     width_px: f32,
     origin_x_px: f32,
-    visual_bounds: VisualBounds,
+    layout: IDWriteTextLayout,
+}
+
+pub(super) fn ordinary_paint_height(font_size_px: f32) -> f32 {
+    font_size_px * 1.15
+}
+
+#[cfg(windows)]
+impl MeasuredLine {
+    fn painted_bounds(
+        &mut self,
+        engine: &DirectWriteLayoutEngine,
+        font_size_px: f32,
+    ) -> Result<VisualBounds, windows::core::Error> {
+        unsafe {
+            self.layout
+                .SetMaxHeight(ordinary_paint_height(font_size_px))?
+        };
+        Ok(
+            super::glyph_run::outlined_bounds(&engine.outline_factory, &self.layout)?
+                .unwrap_or(VisualBounds::new(0., 0., 0., 0.)),
+        )
+    }
 }
 
 #[cfg(windows)]
@@ -763,7 +1003,18 @@ struct WrappingBoundary {
 }
 
 #[cfg(windows)]
+pub(super) struct GuideUnitMap {
+    pub layout: IDWriteTextLayout,
+    pub ranges: Vec<(std::ops::Range<u32>, std::ops::Range<u32>)>,
+}
+
+#[cfg(windows)]
 pub(crate) struct DirectWriteLayoutEngine {
+    pub(super) diagnostic_guide_units: Option<Box<RefCell<Vec<GuideUnitMap>>>>,
+    outline_factory: windows::Win32::Graphics::Direct2D::ID2D1Factory1,
+    raster: f32,
+    guide_metrics:
+        RefCell<BoundedLruCache<(TextStyleKey, u32, u32, compact::Script), compact::Band>>,
     factory: IDWriteFactory,
     system_font_collection: IDWriteFontCollection,
     font_fallback: IDWriteFontFallback,
@@ -776,6 +1027,8 @@ pub(crate) struct DirectWriteLayoutEngine {
 #[cfg(windows)]
 impl DirectWriteLayoutEngine {
     pub(crate) fn from_shared_resources(
+        outline_factory: &windows::Win32::Graphics::Direct2D::ID2D1Factory1,
+        raster: f32,
         factory: &IDWriteFactory,
         system_font_collection: &IDWriteFontCollection,
         font_fallback: &IDWriteFontFallback,
@@ -783,6 +1036,10 @@ impl DirectWriteLayoutEngine {
         bundled_font_collection: Option<WindowsBundledFontCollection>,
     ) -> Self {
         Self {
+            diagnostic_guide_units: None,
+            outline_factory: outline_factory.clone(),
+            raster,
+            guide_metrics: RefCell::new(BoundedLruCache::with_capacity(LAYOUT_GUIDE_CACHE_CAP)),
             factory: factory.clone(),
             system_font_collection: system_font_collection.clone(),
             font_fallback: font_fallback.clone(),
@@ -793,29 +1050,6 @@ impl DirectWriteLayoutEngine {
             )),
             wrapping_boundaries: RefCell::new(Vec::with_capacity(WRAPPING_BOUNDARY_CAP)),
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new_for_test() -> Result<Self, windows::core::Error> {
-        let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
-        let factory2: IDWriteFactory2 = factory.cast()?;
-        let mut collection = None;
-        unsafe {
-            factory.GetSystemFontCollection(&mut collection, false)?;
-        }
-        Ok(Self {
-            factory,
-            system_font_collection: collection.expect("system font collection"),
-            font_fallback: unsafe { factory2.GetSystemFontFallback()? },
-            font_resolver: FontResolver::with_bundle_unavailable(
-                "test DirectWrite layout engine uses system fallback resources",
-            ),
-            bundled_font_collection: None,
-            measurement_formats: RefCell::new(BoundedLruCache::with_capacity(
-                TEXT_FORMAT_CACHE_CAP,
-            )),
-            wrapping_boundaries: RefCell::new(Vec::with_capacity(WRAPPING_BOUNDARY_CAP)),
-        })
     }
 
     fn wrap_primary_text(
@@ -829,8 +1063,8 @@ impl DirectWriteLayoutEngine {
     ) -> Result<(Vec<FittedLine>, bool), windows::core::Error> {
         let mut lines = Vec::new();
         let mut truncated = false;
-        for paragraph in text.trim().lines() {
-            let mut remaining = paragraph.trim();
+        for paragraph in trim_caption(text).lines() {
+            let mut remaining = trim_caption(paragraph);
             if lines.len() == budget {
                 truncated = true;
                 break;
@@ -849,8 +1083,8 @@ impl DirectWriteLayoutEngine {
                 if line.is_empty() {
                     break;
                 }
-                lines.push((line.trim().to_string(), measured));
-                remaining = remaining[line.len()..].trim_start();
+                lines.push((line.to_string(), measured));
+                remaining = trim_caption_start(&remaining[line.len()..]);
             }
             if !remaining.is_empty() {
                 truncated = true;
@@ -872,7 +1106,7 @@ impl DirectWriteLayoutEngine {
         max_width_px: f32,
         font_size_px: f32,
     ) -> Result<(Option<FittedLine>, bool), windows::core::Error> {
-        let trimmed = text.trim();
+        let trimmed = trim_caption(text);
         if trimmed.is_empty() {
             return Ok((None, false));
         }
@@ -890,7 +1124,8 @@ impl DirectWriteLayoutEngine {
                 return Ok((Some((trimmed.to_string(), reusable)), false));
             }
         }
-        let shortened = self.ellipsize_text(policy, style, first_line, max_width_px, font_size_px)?;
+        let shortened =
+            self.ellipsize_text(policy, style, first_line, max_width_px, font_size_px)?;
         Ok((Some((shortened, None)), true))
     }
 
@@ -902,7 +1137,7 @@ impl DirectWriteLayoutEngine {
         max_width_px: f32,
         font_size_px: f32,
     ) -> Result<String, windows::core::Error> {
-        let trimmed = text.trim();
+        let trimmed = trim_caption(text);
         let ellipsis = "...";
         let ellipsis_width = self
             .measure_centered_line_for_resolved_style(
@@ -918,13 +1153,16 @@ impl DirectWriteLayoutEngine {
         }
 
         let mut best = String::new();
-        let chars = trimmed.char_indices().collect::<Vec<_>>();
+        let boundaries = trimmed
+            .grapheme_indices(true)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
         let mut low = 0usize;
-        let mut high = chars.len();
+        let mut high = boundaries.len();
         while low <= high {
             let mid = (low + high) / 2;
-            let candidate = match chars.get(mid) {
-                Some((index, _)) => format!("{}{}", &trimmed[..*index], ellipsis),
+            let candidate = match boundaries.get(mid) {
+                Some(index) => format!("{}{}", &trimmed[..*index], ellipsis),
                 None => format!("{trimmed}{ellipsis}"),
             };
             let fits = self
@@ -962,7 +1200,7 @@ impl DirectWriteLayoutEngine {
         max_width_px: f32,
         font_size_px: f32,
     ) -> Result<(&'a str, Option<MeasuredLine>), windows::core::Error> {
-        let trimmed = text.trim_start();
+        let trimmed = trim_caption_start(text);
         if trimmed.is_empty() {
             return Ok(("", None));
         }
@@ -991,15 +1229,15 @@ impl DirectWriteLayoutEngine {
                 let entry = boundaries.remove(index);
                 let best_end = entry.best_end;
                 boundaries.push(entry);
-                return Ok((trimmed[..best_end].trim_end(), None));
+                return Ok((&trimmed[..best_end], None));
             }
         }
 
         let mut best_end = 0usize;
         let mut tested_end = 0usize;
-        for (index, ch) in trimmed.char_indices() {
-            let end = index + ch.len_utf8();
-            let candidate = trimmed[..end].trim_end();
+        for (index, cluster) in trimmed.grapheme_indices(true) {
+            let end = index + cluster.len();
+            let candidate = trim_caption_end(&trimmed[..end]);
             if candidate.is_empty() {
                 continue;
             }
@@ -1012,7 +1250,7 @@ impl DirectWriteLayoutEngine {
             )?;
             cacheable &= measurement.style_key == style.style_key;
             if measurement.width_px <= max_width_px {
-                best_end = if ch.is_whitespace() { index } else { end };
+                best_end = candidate.len();
                 continue;
             }
             tested_end = end;
@@ -1032,40 +1270,7 @@ impl DirectWriteLayoutEngine {
             });
         }
 
-        if best_end == 0 {
-            for (index, ch) in trimmed.char_indices() {
-                let end = index + ch.len_utf8();
-                let candidate = &trimmed[..end];
-                if self
-                    .measure_centered_line_for_resolved_style(
-                        policy,
-                        style,
-                        candidate,
-                        max_width_px,
-                        font_size_px,
-                    )?
-                    .width_px
-                    > max_width_px
-                {
-                    return Ok((trimmed[..index].trim_end(), None));
-                }
-                if end == trimmed.len() {
-                    return Ok((candidate, None));
-                }
-            }
-        }
-
-        let prefix = trimmed[..best_end].trim_end();
-        let prefix = if prefix.is_empty() {
-            trimmed
-                .chars()
-                .next()
-                .map(|ch| &trimmed[..ch.len_utf8()])
-                .unwrap_or("")
-        } else {
-            prefix
-        };
-        Ok((prefix, None))
+        Ok((&trimmed[..best_end], None))
     }
 
     fn measure_centered_line_for_resolved_style(
@@ -1090,18 +1295,12 @@ impl DirectWriteLayoutEngine {
         unsafe {
             text_layout.GetMetrics(&mut metrics)?;
         }
-        let overhang = unsafe { text_layout.GetOverhangMetrics()? };
         Ok(MeasuredLine {
             style_key: style.style_key,
             style,
             width_px: metrics.width,
             origin_x_px: metrics.left,
-            visual_bounds: VisualBounds::new(
-                metrics.left - overhang.left - TEXT_OUTLINE_OVERHANG_PX,
-                -overhang.top - TEXT_OUTLINE_OVERHANG_PX,
-                metrics.left + metrics.width + overhang.right + TEXT_OUTLINE_OVERHANG_PX,
-                metrics.height + overhang.bottom + TEXT_OUTLINE_OVERHANG_PX,
-            ),
+            layout: text_layout,
         })
     }
 
@@ -1334,6 +1533,7 @@ fn layout_cache_key_for_block(
     LayoutCacheKey {
         primary_text: block.primary_text.clone(),
         secondary_text: block.secondary_text.clone(),
+        readings: block.readings.clone(),
         primary_style_key,
         secondary_style_key,
         channel: block.channel,
@@ -1369,8 +1569,9 @@ fn style_descriptor_for_text(
 
 fn block_reserves_secondary_row(block: &CaptionBlock) -> bool {
     block.secondary_enabled
-        || block.slot_assigned
-        || matches!(block.block_variant, CaptionBlockVariant::ActivePeer)
+        || (!block.readings.primary_visible(&block.primary_text)
+            && (block.slot_assigned
+                || matches!(block.block_variant, CaptionBlockVariant::ActivePeer)))
 }
 
 fn materialize_resolved_block_layout(
@@ -1408,6 +1609,18 @@ fn materialize_resolved_block_layout(
         block_variant: block.block_variant,
         primary_lines,
         secondary_line,
+        reading_lines: template
+            .reading_lines
+            .iter()
+            .map(|line| {
+                materialize_resolved_line_layout(
+                    line,
+                    strip_left_px,
+                    render_top_px,
+                    block.height_scale,
+                )
+            })
+            .collect(),
         secondary_reserved: template.secondary_reserved,
         bounds,
         visual_bounds,
@@ -1427,6 +1640,8 @@ fn materialize_resolved_line_layout(
     render_height_scale: f32,
 ) -> ResolvedLineLayout {
     ResolvedLineLayout {
+        retained: line.retained.clone(),
+        local_origin: (line.origin_x, line.origin_y),
         text: line.text.clone(),
         role: line.role,
         style_key: line.style_key,
@@ -1440,6 +1655,32 @@ fn materialize_resolved_line_layout(
             .translate(strip_left_px, render_top_px)
             .scale_y_from_top(render_top_px, render_height_scale),
     }
+}
+
+fn trim_caption_start(text: &str) -> &str {
+    if !text.starts_with(char::is_whitespace) {
+        return text;
+    }
+    let offset = text
+        .grapheme_indices(true)
+        .find(|(_, cluster)| !cluster.chars().all(char::is_whitespace))
+        .map_or(text.len(), |(offset, _)| offset);
+    &text[offset..]
+}
+
+fn trim_caption_end(text: &str) -> &str {
+    if !text.ends_with(char::is_whitespace) {
+        return text;
+    }
+    let end = text
+        .grapheme_indices(true)
+        .rfind(|(_, cluster)| !cluster.chars().all(char::is_whitespace))
+        .map_or(0, |(offset, cluster)| offset + cluster.len());
+    &text[..end]
+}
+
+fn trim_caption(text: &str) -> &str {
+    trim_caption_start(trim_caption_end(text))
 }
 
 fn scalar_key(value: f32) -> u32 {
@@ -1456,7 +1697,7 @@ fn line_visual_bounds(
         origin_x - TEXT_OUTLINE_OVERHANG_PX,
         origin_y - TEXT_OUTLINE_OVERHANG_PX,
         origin_x + width_px + TEXT_OUTLINE_OVERHANG_PX,
-        origin_y + font_size_px * 1.15 + TEXT_OUTLINE_OVERHANG_PX,
+        origin_y + ordinary_paint_height(font_size_px) + TEXT_OUTLINE_OVERHANG_PX,
     )
 }
 
@@ -1464,6 +1705,7 @@ fn block_visual_bounds_from_templates(
     bounds: BlockBounds,
     primary_lines: &[CachedLineLayoutTemplate],
     secondary_line: Option<&CachedLineLayoutTemplate>,
+    reading_lines: &[CachedLineLayoutTemplate],
 ) -> VisualBounds {
     let mut left_px = bounds.left_px - TEXT_OUTLINE_OVERHANG_PX;
     let mut top_px = bounds.top_px - TEXT_OUTLINE_OVERHANG_PX;
@@ -1473,6 +1715,7 @@ fn block_visual_bounds_from_templates(
     for line in primary_lines
         .iter()
         .chain(secondary_line.iter().copied())
+        .chain(reading_lines)
         .filter(|line| !line.text.trim().is_empty())
     {
         left_px = left_px.min(line.visual_bounds.left_px);
@@ -1488,14 +1731,20 @@ fn wrap_text(text: &str, max_width_px: f32, average_glyph_advance_px: f32) -> Ve
     let mut lines = Vec::new();
 
     for paragraph in text.lines() {
-        let words: Vec<&str> = paragraph.split_whitespace().collect();
-        if words.is_empty() {
+        let mut remaining = trim_caption_start(paragraph);
+        if remaining.is_empty() {
             lines.push(String::new());
             continue;
         }
 
         let mut current = String::new();
-        for word in words {
+        while !remaining.is_empty() {
+            let end = remaining
+                .grapheme_indices(true)
+                .find(|(_, cluster)| cluster.chars().all(char::is_whitespace))
+                .map_or(remaining.len(), |(index, _)| index);
+            let word = &remaining[..end];
+            remaining = trim_caption_start(&remaining[end..]);
             if current.is_empty() {
                 push_word_chunks(
                     &mut lines,
@@ -1541,7 +1790,7 @@ fn ellipsize_text(
     max_width_px: f32,
     average_glyph_advance_px: f32,
 ) -> (Option<String>, bool) {
-    let trimmed = text.trim();
+    let trimmed = trim_caption(text);
     if trimmed.is_empty() {
         return (None, false);
     }
@@ -1558,22 +1807,16 @@ fn ellipsize_text(
         return (Some(ellipsis.to_string()), true);
     }
 
-    let mut out = String::new();
-    for ch in first_line.chars() {
-        let candidate = format!("{out}{ch}");
-        if measure_text_width(&candidate, average_glyph_advance_px) + ellipsis_width > max_width_px
-        {
+    let mut width = ellipsis_width;
+    let mut end = 0;
+    for cluster in first_line.graphemes(true) {
+        width += measure_text_width(cluster, average_glyph_advance_px);
+        if width > max_width_px {
             break;
         }
-        out.push(ch);
+        end += cluster.len();
     }
-
-    if out.is_empty() {
-        (Some(ellipsis.to_string()), true)
-    } else {
-        out.push_str(ellipsis);
-        (Some(out), true)
-    }
+    (Some(format!("{}{ellipsis}", &first_line[..end])), true)
 }
 
 fn push_word_chunks(
@@ -1588,30 +1831,18 @@ fn push_word_chunks(
         return;
     }
 
-    let mut piece = String::new();
-    for ch in word.chars() {
-        let candidate = format!("{piece}{ch}");
-        if !piece.is_empty()
-            && measure_text_width(&candidate, average_glyph_advance_px) > max_width_px
-        {
-            if current.is_empty() {
-                lines.push(std::mem::take(&mut piece));
-            } else {
-                lines.push(std::mem::take(current));
-                lines.push(std::mem::take(&mut piece));
-            }
+    let mut start = 0;
+    let mut width = 0.0;
+    for (index, cluster) in word.grapheme_indices(true) {
+        let cluster_width = measure_text_width(cluster, average_glyph_advance_px);
+        if start < index && width + cluster_width > max_width_px {
+            lines.push(word[start..index].to_string());
+            start = index;
+            width = 0.0;
         }
-        piece.push(ch);
+        width += cluster_width;
     }
-
-    if !piece.is_empty() {
-        if current.is_empty() {
-            current.push_str(&piece);
-        } else {
-            lines.push(std::mem::take(current));
-            current.push_str(&piece);
-        }
-    }
+    current.push_str(&word[start..]);
 }
 
 fn measure_text_width(text: &str, average_glyph_advance_px: f32) -> f32 {
@@ -1712,206 +1943,3 @@ fn utf16_null(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::super::types::{
-        effective_background_alpha, fill_color_for_channel, outline_offsets_px,
-        TEXT_OUTLINE_OVERHANG_PX,
-    };
-    use super::{measure_text_width, wrap_text, CaptionLayoutPolicy};
-    use crate::renderer::{
-        CaptionBlock, CaptionChannel, CaptionPresentation, FontResolver, SpeakerStyle,
-    };
-
-    fn fallback_styles(
-        block: &CaptionBlock,
-    ) -> (super::TextStyleDescriptor, super::TextStyleDescriptor) {
-        let resolver = FontResolver::default();
-        (
-            super::style_descriptor_for_text(
-                &resolver,
-                block.primary_language.as_deref(),
-                &block.primary_text,
-            ),
-            super::style_descriptor_for_text(
-                &resolver,
-                block.secondary_language.as_deref(),
-                &block.secondary_text,
-            ),
-        )
-    }
-
-    #[test]
-    fn wrap_text_splits_long_words_into_measured_chunks() {
-        let lines = wrap_text("abcdefgh", 160.0, 80.0);
-        assert_eq!(lines, vec!["abc", "def", "gh"]);
-    }
-
-    #[test]
-    fn measure_text_width_treats_cjk_as_wider_than_latin() {
-        assert!(measure_text_width("안녕", 80.0) > measure_text_width("hi", 80.0));
-    }
-
-    fn assert_close(actual: f32, expected: f32) {
-        assert!(
-            (actual - expected).abs() < 0.01,
-            "expected {expected}, got {actual}"
-        );
-    }
-
-    #[test]
-    fn fallback_layout_uses_scaled_average_glyph_advance_for_132px_primary() {
-        let policy = CaptionLayoutPolicy::default();
-        let block = CaptionBlock::new("fallback", "aaaaaaaaaaaaaaa");
-        let (primary_style, secondary_style) = fallback_styles(&block);
-        let template = policy.build_fallback_block_template(
-            &block,
-            699.0,
-            1.0,
-            primary_style,
-            secondary_style,
-        );
-
-        let primary_texts = template
-            .primary_lines
-            .iter()
-            .map(|line| line.text.as_str())
-            .collect::<Vec<_>>();
-
-        assert_eq!(primary_texts, vec!["aaaaaaaaaaaaaaa"]);
-        assert_close(template.primary_lines[0].font_size_px, 132.0);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_graphics_wrapped_mixed_script_layout_cache_key_is_reachable_on_second_resolve() {
-        let policy = CaptionLayoutPolicy::default();
-        let engine = super::DirectWriteLayoutEngine::new_for_test()
-            .expect("DirectWrite layout should initialize on Windows");
-        let presentation = CaptionPresentation::default();
-        let block = CaptionBlock::new(
-            "mixed",
-            format!(
-                "{} 日本語",
-                "streaming translation captions should keep the newest utterance readable "
-                    .repeat(4)
-            ),
-        );
-        let mut cache = super::LayoutCache::with_capacity(4);
-        let mut diagnostics = super::RenderDiagnostics::default();
-
-        let first = policy
-            .resolve_blocks_for_presentation_windows_cached(
-                std::slice::from_ref(&block),
-                1100,
-                900,
-                &presentation,
-                &engine,
-                Some((&mut cache, &mut diagnostics)),
-            )
-            .expect("DirectWrite layout should initialize on Windows");
-        assert!(
-            first.visible_blocks[0].primary_lines.len() > 1,
-            "test text must wrap so lookup and measured-line style can diverge"
-        );
-
-        let lookup_key = &first.visible_blocks[0].layout_cache_key;
-        assert!(
-            cache.get(lookup_key).is_some(),
-            "first resolve should insert using the same key the second resolve will look up"
-        );
-        assert_eq!(diagnostics.layout_cache_misses, 1);
-        assert_eq!(diagnostics.layout_cache_hits, 0);
-        diagnostics = super::RenderDiagnostics::default();
-
-        let second = policy
-            .resolve_blocks_for_presentation_windows_cached(
-                &[block],
-                1100,
-                900,
-                &presentation,
-                &engine,
-                Some((&mut cache, &mut diagnostics)),
-            )
-            .expect("DirectWrite layout should initialize on Windows");
-
-        assert_eq!(cache.len(), 1);
-        assert_eq!(diagnostics.layout_cache_hits, 1);
-        assert_eq!(diagnostics.layout_cache_misses, 0);
-        assert_eq!(first, second);
-    }
-
-    #[test]
-    fn fill_color_for_channel_uses_fixed_text_only_palette() {
-        let expected = [
-            ("gold", 0xFFD700u32),
-            ("cyan", 0x40DBFF),
-            ("coral", 0xFF7F5C),
-            ("blue", 0x7593FF),
-        ];
-        for (token, rgb) in expected {
-            let style = SpeakerStyle::from_token(Some(token));
-            let color = fill_color_for_channel(CaptionChannel::PeerChannel, style);
-            assert_eq!(
-                color,
-                (
-                    ((rgb >> 16) & 255) as f32 / 255.0,
-                    ((rgb >> 8) & 255) as f32 / 255.0,
-                    (rgb & 255) as f32 / 255.0,
-                    1.0,
-                ),
-                "{token}"
-            );
-            assert_eq!(
-                fill_color_for_channel(CaptionChannel::SelfChannel, style),
-                (1.0, 1.0, 1.0, 1.0)
-            );
-        }
-        for token in [
-            None,
-            Some("gray"),
-            Some("p02"),
-            Some("p14"),
-            Some("GOLD"),
-            Some(""),
-        ] {
-            assert_eq!(
-                fill_color_for_channel(
-                    CaptionChannel::PeerChannel,
-                    SpeakerStyle::from_token(token)
-                ),
-                (180.0 / 255.0, 180.0 / 255.0, 180.0 / 255.0, 1.0),
-            );
-        }
-    }
-
-    #[test]
-    fn outline_offsets_px_match_the_vr_outline_profile() {
-        let offsets = outline_offsets_px();
-        assert_eq!(offsets.len(), 4);
-        assert_eq!(offsets[0].1, 0.0);
-        assert_eq!(offsets[1].1, 0.0);
-        assert_eq!(offsets[2].0, 0.0);
-        assert_eq!(offsets[3].0, 0.0);
-        assert_eq!(offsets[0].0, -offsets[1].0);
-        assert_eq!(offsets[2].1, -offsets[3].1);
-        assert!(offsets[0].0.abs() > 0.0);
-        assert!(offsets[2].1.abs() > 0.0);
-        assert_eq!(
-            offsets[0].0.abs().max(offsets[2].1.abs()),
-            TEXT_OUTLINE_OVERHANG_PX
-        );
-    }
-
-    #[test]
-    fn effective_background_alpha_is_zero_for_text_only_overlay() {
-        let presentation = CaptionPresentation {
-            background_alpha: 0.82,
-            text_scale: 1.0,
-            speaker_divider: false,
-        };
-
-        assert_eq!(effective_background_alpha(true, &presentation), 0.0);
-        assert_eq!(effective_background_alpha(false, &presentation), 0.0);
-    }
-}

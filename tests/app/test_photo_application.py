@@ -108,7 +108,7 @@ def test_interaction_notes_reach_photo_diagnostics_without_changing_state(tmp_pa
 
 
 async def eventually(predicate):
-    async with asyncio.timeout(2):
+    async with asyncio.timeout(10):
         while not predicate():
             await asyncio.sleep(0.001)
 

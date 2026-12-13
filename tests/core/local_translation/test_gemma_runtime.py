@@ -23,7 +23,11 @@ from puripuly_heart.core.local_translation.runtime import (
     ManagedGemmaRuntimeError,
     ManagedGemmaRuntimeOwner,
 )
-from puripuly_heart.core.local_translation.runtime_profile import GemmaRuntimePaths
+from puripuly_heart.core.local_translation.runtime_profile import (
+    LLAMA_CPP_BUILD,
+    LLAMA_CPP_COMMIT,
+    GemmaRuntimePaths,
+)
 from puripuly_heart.core.translation_backend import (
     TranslationProbePreparationRequired,
     translation_probe_scope,
@@ -403,14 +407,14 @@ async def test_gpu_start_failure_falls_back_internally_to_cpu(tmp_path: Path) ->
         source_language="ko",
         target_language="en",
         system_prompt="translate",
-        vulkan_device="Vulkan1",
+        gpu_device="Vulkan1",
     )
     repeated = await owner.prepare(
         backend="gpu",
         source_language="ko",
         target_language="en",
         system_prompt="translate",
-        vulkan_device="Vulkan1",
+        gpu_device="Vulkan1",
     )
 
     assert repeated == readiness
@@ -699,8 +703,8 @@ async def test_gpu_device_change_restarts_runtime_with_new_device(tmp_path: Path
         "system_prompt": "translate",
     }
 
-    await owner.prepare(**arguments, vulkan_device="Vulkan0")
-    await owner.prepare(**arguments, vulkan_device="Vulkan1")
+    await owner.prepare(**arguments, gpu_device="Vulkan0")
+    await owner.prepare(**arguments, gpu_device="Vulkan1")
 
     assert len(commands) == 2
     assert len(provision_calls) == 2
@@ -1161,10 +1165,124 @@ async def _started(transport: ControlledTransport) -> tuple[str, int]:
     return await asyncio.wait_for(transport.started.get(), timeout=1.0)
 
 
+def _accelerator(tmp_path, monkeypatch):
+    from puripuly_heart.core.local_translation import cuda_package
+    from puripuly_heart.core.local_translation.devices import GpuSelection, LlamaDevice
+
+    server = tmp_path / "accelerator.exe"
+    server.write_bytes(b"accelerator")
+    selection = GpuSelection(LlamaDevice("Vulkan1", "GPU"), cuda_package.PACKAGE)
+    monkeypatch.setattr(runtime_module, "select_gpu", lambda *_: selection)
+    native = LlamaDevice("CUDA3", "GPU")
+    monkeypatch.setattr(runtime_module, "match_gpu", lambda *_: native)
+
+    async def ensure(*args, **kwargs):
+        return server
+
+    monkeypatch.setattr(runtime_module, "ensure_gpu_package", ensure)
+    return native.device_id
+
+
+@pytest.mark.parametrize("failure", ["timeout", "exited"])
+async def test_cuda_request_failure_switches_next_turn_and_publishes_status(
+    tmp_path, monkeypatch, failure
+):
+    from puripuly_heart.app.ports.managed_gemma_translation import ManagedGemmaTranslationSelection
+    from puripuly_heart.app.services.managed_gemma_translation import ManagedGemmaTranslationOwner
+
+    _accelerator(tmp_path, monkeypatch)
+    owner, commands, processes, transports, _, _ = _runtime(tmp_path)
+    events = []
+    service = ManagedGemmaTranslationOwner(runtime=owner, status_sink=events.append)
+    args = dict(
+        backend="gpu", source_language="ko", target_language="en", system_prompt="translate"
+    )
+    try:
+        await service.prepare(ManagedGemmaTranslationSelection(**args, locale="en"))
+        assert events[-1].effective_backend == "cuda"
+        if failure == "timeout":
+
+            async def timeout(*, completion, **kwargs):
+                completion.unconfirmed = True
+                raise TimeoutError
+
+            transports[0].translate = timeout
+            with pytest.raises(TimeoutError):
+                await owner.translate(**args, user_message="first")
+            assert processes[0].returncode is None
+        else:
+            processes[0].returncode = 1
+        assert (await owner.translate(**args, user_message="next")).text == "translated"
+        assert events[-1].effective_backend == service.snapshot.effective_backend == "vulkan"
+        assert service.snapshot.backend_reason == "optimized_process_failed"
+        assert len(commands) == 2 and processes[0].returncode is not None
+        assert transports[1].translations[0][1] == "next"
+    finally:
+        await service.close()
+
+
+async def test_preset_without_cuda_reconsiders_download_only_at_explicit_preparation(
+    tmp_path, monkeypatch
+):
+    _accelerator(tmp_path, monkeypatch)
+    owner, commands, processes, _, _, _ = _runtime(tmp_path)
+    args = dict(
+        backend="gpu", source_language="ko", target_language="en", system_prompt="translate"
+    )
+    ensure = runtime_module.ensure_gpu_package
+
+    async def cached(package, **kwargs):
+        if not kwargs["allow_download"]:
+            raise runtime_module.GpuDownloadDeferred("missing")
+        return await ensure(package, **kwargs)
+
+    monkeypatch.setattr(runtime_module, "ensure_gpu_package", cached)
+    try:
+        ready = await owner.prepare(**args, provision_kwargs={"allow_download": False})
+        assert ready.backend_reason == "cuda_download_deferred"
+        assert ready.effective_backend == "vulkan" and not ready.recovery_diagnostics
+        await owner.translate(**args, user_message="no implicit download")
+        assert len(commands) == 1
+        assert (await owner.prepare(**args)).effective_backend == "cuda"
+        assert processes[0].terminated and len(commands) == 2
+    finally:
+        await owner.close()
+
+
+@pytest.mark.parametrize("spec", [e4b_gemma_spec(), gemma_26b_spec()])
+async def test_accelerator_prefill_retires_child_and_stays_on_vulkan(tmp_path, monkeypatch, spec):
+    device_id = _accelerator(tmp_path, monkeypatch)
+    owner, commands, processes, transports, _, _ = _runtime(
+        tmp_path, transport_failures=(RuntimeError("prefill failed"), None)
+    )
+    arguments = dict(
+        backend="gpu",
+        spec=spec,
+        source_language="en",
+        target_language="ko",
+        system_prompt="translate",
+    )
+    try:
+        ready = await owner.prepare(**arguments)
+        assert ready.effective_backend == "vulkan"
+        assert ready.backend_reason == "cuda_prefill_failed"
+        assert processes[0].terminated and transports[0].closed
+        assert ready.device_id == "Vulkan1"
+        assert (await owner.translate(**arguments, user_message="hello")).text == "translated"
+        assert [cmd[cmd.index("--device") + 1] for cmd in commands] == [device_id, "Vulkan1"]
+    finally:
+        await owner.close()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("spec", [e4b_gemma_spec(), gemma_26b_spec()], ids=["e4b", "26b"])
 @pytest.mark.parametrize("reverse", [False, True], ids=["same-pair", "opposite-pair"])
-async def test_gpu_overlaps_two_requests_and_reuses_only_idle_slots(tmp_path, spec, reverse):
+@pytest.mark.parametrize("engine", ["vulkan", "cuda"])
+async def test_gpu_overlaps_two_requests_and_reuses_only_idle_slots(
+    tmp_path, spec, reverse, engine, monkeypatch
+):
+    if engine != "vulkan":
+        _accelerator(tmp_path, monkeypatch)
     owner, commands, processes, transports, _calls, _logs = _runtime(
         tmp_path, transport_builder=ControlledTransport
     )
@@ -1175,6 +1293,7 @@ async def test_gpu_overlaps_two_requests_and_reuses_only_idle_slots(tmp_path, sp
         target_language="en",
         system_prompt="Translate {source_language} to {target_language}",
     )
+    assert owner.readiness.effective_backend == engine
     transport = transports[0]
     first = _request(owner, "self", spec=spec)
     _, first_slot = await _started(transport)
@@ -1375,7 +1494,7 @@ async def test_26b_rejects_cpu_before_assets_and_never_falls_back_on_gpu_failure
     arguments = dict(
         spec=gemma_26b_spec(), source_language="ko", target_language="en", system_prompt="translate"
     )
-    with pytest.raises(ManagedGemmaRuntimeError, match="requires a working Vulkan GPU"):
+    with pytest.raises(ManagedGemmaRuntimeError, match="requires a working GPU"):
         await owner.prepare(backend="cpu", **arguments)
     assert calls == commands == []
     with pytest.raises(ManagedGemmaRuntimeError, match="startup failed"):
@@ -1403,29 +1522,26 @@ async def test_26b_prefix_failure_never_substitutes_cpu_or_e4b(tmp_path):
     assert owner.readiness is None
 
 
+def _version_banner(
+    build: str = LLAMA_CPP_BUILD.removeprefix("b"), commit: str = LLAMA_CPP_COMMIT[:9]
+) -> str:
+    return f"version: 1.1.0-dev (build {build}, commit {commit})"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "version,returncode,valid",
     [
-        (
-            "version: 1.1.0-dev (build 12774, commit 171527522)\r\n"
-            "built with Clang 22.1.8 for Windows x86_64\r\n",
-            0,
-            True,
-        ),
-        (
-            "version: 1.1.0-dev (build 12774, commit 171527522610996f5f0acf12334e185156ca8f44)",
-            0,
-            True,
-        ),
+        (_version_banner() + "\r\nbuilt with Clang 22.1.8 for Windows x86_64\r\n", 0, True),
+        (_version_banner(commit=LLAMA_CPP_COMMIT), 0, True),
         ("version: 0.6.0-dev (build 11537, commit 8e2d31e0e)", 0, False),
-        ("version: 1.1.0-dev (build 12775, commit 171527522)", 0, False),
-        ("version: 1.1.0-dev (build 12774, commit a94d563ed)", 0, False),
-        ("version: 1.1.0-dev (build 12774, commit 17152752)", 0, False),
-        ("version: 1.1.0-dev (build 12774, commit 171527522-dirty)", 0, False),
-        ("version: 1.1.0-dev (build 12774, commit 171527522)", 1, False),
+        (_version_banner(build="11537"), 0, False),
+        (_version_banner(commit="a94d563ed"), 0, False),
+        (_version_banner(commit=LLAMA_CPP_COMMIT[:8]), 0, False),
+        (_version_banner(commit=LLAMA_CPP_COMMIT[:9] + "-dirty"), 0, False),
+        (_version_banner(), 1, False),
         ("unknown", 0, False),
-        ("version: 1.1.0-dev (build " + "9" * 5000 + ", commit 171527522)", 0, False),
+        (_version_banner(build="9" * 5000), 0, False),
     ],
 )
 async def test_runtime_gate_rejects_unpinned_executable_without_fallback(

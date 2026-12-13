@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import time
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Literal
 from uuid import UUID, uuid4
 
+from puripuly_heart.domain.readings import ReadingContext
 from puripuly_heart.domain.recognition import RecognitionTextOrigin
 
 ChannelId = Literal["self", "peer"]
@@ -117,6 +118,7 @@ class Transcript:
     source_text_range: tuple[int, int] | None = None
     source_text_revision: str | None = None
     recognition_origins: tuple[RecognitionTextOrigin, ...] = ()
+    reading_context: ReadingContext = ReadingContext()
 
     def __post_init__(self) -> None:
         _validate_channel(self.channel)
@@ -126,6 +128,45 @@ class Transcript:
             raise ValueError("partial transcripts cannot have final speaker runs")
         if not self.is_final and self.recognition_origins:
             raise ValueError("partial transcripts cannot have recognition origins")
+        if self.is_final and not self.reading_context.language_runs:
+            runs = self.final_language_runs
+            if (
+                runs
+                and any(run.language for run in runs)
+                and "".join(r.text for r in runs) == self.text
+            ):
+                object.__setattr__(
+                    self, "reading_context", replace(self.reading_context, language_runs=runs)
+                )
+            elif any(
+                origin.native and origin.native.language_code for origin in self.recognition_origins
+            ):
+                native_runs = []
+                cursor = 0
+                for origin in self.recognition_origins:
+                    if origin.text_start < cursor or origin.text_end > len(self.text):
+                        break
+                    if origin.text_start > cursor:
+                        native_runs.append(
+                            FinalLanguageRun(self.text[cursor : origin.text_start], "")
+                        )
+                    language = origin.native.language_code if origin.native else None
+                    native_runs.append(
+                        FinalLanguageRun(
+                            self.text[origin.text_start : origin.text_end], language or ""
+                        )
+                    )
+                    cursor = origin.text_end
+                else:
+                    if any(run.language for run in native_runs):
+                        if cursor < len(self.text):
+                            native_runs.append(FinalLanguageRun(self.text[cursor:], ""))
+                        evidence = (
+                            replace(self.reading_context, detected_language=native_runs[0].language)
+                            if len(native_runs) == 1
+                            else replace(self.reading_context, language_runs=tuple(native_runs))
+                        )
+                        object.__setattr__(self, "reading_context", evidence)
         if (self.publication_generation is None) != (self.source_order is None):
             raise ValueError("publication generation and source order must be provided together")
         if self.publication_generation is not None:
@@ -156,6 +197,7 @@ class Translation:
     source_text: str
     source_language: str | None
     target_language: str | None
+    reading_target_language: str | None
     channel: ChannelId
     created_at: float | None = None  # monotonic seconds (Clock)
     update_id: str
@@ -179,6 +221,7 @@ class Translation:
         source_text: str = "",
         source_language: str | None = None,
         target_language: str | None = None,
+        reading_target_language: str | None = None,
         channel: ChannelId = "self",
         created_at: float | None = None,
         update_id: str | None = None,
@@ -207,6 +250,9 @@ class Translation:
         object.__setattr__(self, "source_text", source_text)
         object.__setattr__(self, "source_language", source_language)
         object.__setattr__(self, "target_language", target_language)
+        object.__setattr__(
+            self, "reading_target_language", reading_target_language or target_language
+        )
         object.__setattr__(self, "channel", channel)
         object.__setattr__(self, "created_at", created_at)
         object.__setattr__(self, "update_id", update_id or _new_update_id())
@@ -256,6 +302,9 @@ class Translation:
         return self.translated_text
 
 
+ChatboxPageCoverage = tuple[int, str, tuple[int, ...], tuple[str, ...]]
+
+
 @dataclass(frozen=True, slots=True)
 class ChatboxRetention:
     template: str
@@ -278,6 +327,8 @@ class OSCMessage:
     self_speech: bool = False
     operation_id: str | None = None
     request_id: str | None = None
+    is_current: Callable[[], bool] | None = field(default=None, compare=False, repr=False)
+    page_coverage: ChatboxPageCoverage | None = field(default=None, repr=False)
     retention: ChatboxRetention | None = None
 
     def __post_init__(self) -> None:

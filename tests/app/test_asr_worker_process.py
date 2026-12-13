@@ -58,6 +58,38 @@ async def test_authenticated_local_process_discovers_and_shuts_down() -> None:
     assert not temporary_root.exists()
 
 
+async def test_cuda_search_path_is_private_to_the_selected_worker(tmp_path, monkeypatch):
+    directory = tmp_path / "cuda"
+    directory.mkdir()
+    launches = []
+    spawn = asyncio.create_subprocess_exec
+
+    async def record(*args, **kwargs):
+        launches.append(kwargs["env"])
+        return await spawn(*args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", record)
+    monkeypatch.setenv("PURIPULY_ASR_CUDA_DIR", "foreign-runtime")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "7")
+    monkeypatch.setenv("GGML_BACKEND_PATH", "foreign-backend")
+    monkeypatch.setenv("TRANSCRIBE_BACKENDS", "cuda")
+    original_path = os.environ["PATH"]
+    factory = _factory()
+    for mode, cuda_dir in (("discovery", None), ("persistent", directory), ("persistent", None)):
+        client = await factory.start(mode=mode, cuda_dir=cuda_dir)
+        await client.close()
+
+    discovery, cuda, fallback = launches
+    for env in launches:
+        assert not {"CUDA_VISIBLE_DEVICES", "GGML_BACKEND_PATH", "TRANSCRIBE_BACKENDS"} & env.keys()
+    assert "PURIPULY_ASR_CUDA_DIR" not in discovery
+    assert "PURIPULY_ASR_CUDA_DIR" not in fallback
+    assert cuda["PURIPULY_ASR_CUDA_DIR"] == str(directory.resolve())
+    assert cuda["PATH"] == str(directory.resolve()) + os.pathsep + fallback["PATH"]
+    assert os.environ["PURIPULY_ASR_CUDA_DIR"] == "foreign-runtime"
+    assert os.environ["PATH"] == original_path
+
+
 async def test_cancel_response_preserves_decode_only_failure_fields(
     tmp_path: Path,
 ) -> None:
@@ -342,9 +374,11 @@ async def test_disable_during_worker_authentication_cleans_started_process_witho
         await asyncio.gather(preparing, return_exceptions=True)
 
 
+@pytest.mark.parametrize("stuck", [False, True])
 async def test_disabling_gpu_during_started_load_drains_before_replacement(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    stuck: bool,
 ) -> None:
     gate = tmp_path / "release-load"
     monkeypatch.setenv("FAKE_ASR_WORKER_BLOCK_ACTIVATION", str(gate))
@@ -366,7 +400,9 @@ async def test_disabling_gpu_during_started_load_drains_before_replacement(
             loading.set()
 
     runtime = SharedGpuASRRuntime(
-        process_factory=_factory(cooperative_shutdown_s=60, request_timeout_s=60),
+        process_factory=_factory(
+            cooperative_shutdown_s=0.25 if stuck else 60, request_timeout_s=60
+        ),
         diagnostic_sink=observe,
         force_close_seconds=5,
     )
@@ -388,7 +424,8 @@ async def test_disabling_gpu_during_started_load_drains_before_replacement(
         await asyncio.sleep(0.05)
         assert not closing.done()
         assert clients[0].returncode is None
-        gate.touch()
+        if not stuck:
+            gate.touch()
         await asyncio.wait_for(closing, timeout=3)
         with pytest.raises(asyncio.CancelledError):
             await preparing

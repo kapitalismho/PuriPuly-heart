@@ -14,10 +14,8 @@ from puripuly_heart.app.ports.osc_control import (
     translation_model_id_for_selection,
     validate_control_value,
 )
-from puripuly_heart.config.runtime_resolution import (
-    effective_secondary_source_language,
-    stt_secondary_source_language_codes,
-)
+from puripuly_heart.config.runtime_resolution import effective_secondary_source_language
+from puripuly_heart.config.voice_routing import self_secondary_source_language_codes
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,9 +232,7 @@ def state_from_settings(
         self_secondary_source_language=effective_secondary_source_language(
             languages.source_language,
             languages.secondary_source_language,
-            stt_secondary_source_language_codes(
-                intent.stt.provider, rolling_members=intent.stt.cloud_free_tier_providers
-            ),
+            self_secondary_source_language_codes(settings),
         ),
         self_target_language=languages.target_language,
         self_secondary_target_language=languages.secondary_target_language,

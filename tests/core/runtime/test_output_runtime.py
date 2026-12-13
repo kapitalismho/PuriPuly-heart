@@ -827,6 +827,66 @@ async def test_output_runtime_accepts_distinct_parent_presentation_revisions_onc
     ]
 
 
+@pytest.mark.parametrize("sealed, fail_correction", [(True, False), (True, True), (False, False)])
+async def test_revised_tail_releases_successor_after_one_sealed_correction_opportunity(
+    sealed, fail_correction
+):
+    class Sender(FakeSender):
+        def send_chatbox(self, text):
+            if fail_correction and text == "new!":
+                raise OSError("correction send failed")
+            super().send_chatbox(text)
+
+    clock, sender = FakeClock(), Sender()
+    chatbox = ChatboxPaginator(sender, clock, max_chars=4)
+    owner = _output_runtime_class()(chatbox=chatbox, clock=clock)
+    config = TranslationRuntimeConfig(chatbox_include_source=False)
+    parent_id = uuid4()
+
+    def snapshot(order, revision, text, *, final=False):
+        uid = uuid4() if order else parent_id
+        return SelfTurnPresentation(
+            utterance_id=uid,
+            turn_generation=0,
+            turn_order=order,
+            revision=revision,
+            source_revision=1,
+            source_text="source",
+            source_language="ko",
+            source_closed=final,
+            status="complete" if final else "active",
+            targets=(SelfTurnTargetPresentation("en", 1, "ready", Translation(uid, text)),),
+            created_at=clock.now(),
+        )
+
+    await owner.start()
+    try:
+        await owner.publish_self_turn(snapshot(0, 1, "HEADold!"), config)
+        clock.advance(1)
+        await owner.publish_self_turn(snapshot(0, 2, "HEADnew!tail"), config)
+        if sealed:
+            await owner.publish_self_turn(snapshot(0, 3, "HEADnew!tail", final=True), config)
+        await owner.publish_self_turn(snapshot(1, 1, "HEAD", final=True), config)
+        assert sender.sent == (["HEAD"] if sealed else ["HEAD", "HEAD"])
+        clock.advance(2)
+        chatbox.process_due()
+        expected = ["HEAD", "new!", "HEAD"] if sealed and not fail_correction else ["HEAD", "HEAD"]
+        async with asyncio.timeout(1):
+            while sender.sent != expected:
+                await asyncio.sleep(0)
+        if fail_correction:
+            assert any(
+                decision.reason == "output_send_failed"
+                and decision.publication_id == str(parent_id)
+                for decision in owner.routing_decisions
+            )
+        clock.advance(3)
+        chatbox.process_due()
+        assert sender.sent == expected
+    finally:
+        await owner.close()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("queued", [False, True], ids=["immediate", "behind-pagination"])
 @pytest.mark.parametrize(
@@ -1082,9 +1142,9 @@ async def test_output_runtime_close_settles_blocked_self_caption_and_waiting_pat
         turn_order=0,
     )
 
-    await asyncio.wait_for(owner.submit_self_overlay_event(original), timeout=1.0)
+    await asyncio.wait_for(owner.submit_caption_overlay_event(original), timeout=1.0)
     await asyncio.wait_for(overlay.started.wait(), timeout=1.0)
-    await asyncio.wait_for(owner.submit_self_overlay_event(patch), timeout=1.0)
+    await asyncio.wait_for(owner.submit_caption_overlay_event(patch), timeout=1.0)
     assert owner.overlay_admission_snapshot()["active"] == 1
     assert owner.overlay_admission_snapshot()["unsent"] == 1
     chatbox_result = await owner.publish_chatbox(
@@ -1340,9 +1400,9 @@ async def test_output_runtime_replacement_settles_waiting_self_patch_without_rev
             "chatbox": frozenset({0}),
         },
     ) == frozenset({"overlay", "ui", "chatbox"})
-    await asyncio.wait_for(owner.submit_self_overlay_event(original), timeout=1.0)
+    await asyncio.wait_for(owner.submit_caption_overlay_event(original), timeout=1.0)
     await asyncio.wait_for(old_overlay.started.wait(), timeout=1.0)
-    await asyncio.wait_for(owner.submit_self_overlay_event(patch), timeout=1.0)
+    await asyncio.wait_for(owner.submit_caption_overlay_event(patch), timeout=1.0)
 
     async with asyncio.timeout(1.0):
         assert await owner.replace_overlay_sink(replacement)

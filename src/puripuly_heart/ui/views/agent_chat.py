@@ -10,7 +10,7 @@ from math import inf
 from typing import Protocol
 
 import flet as ft
-from puri_scroll import PuriScrollView
+from puri_scroll import PuriReadingText, PuriScrollView
 
 from puripuly_heart.app.ports.agent_chat import AgentChatPort, AgentChatSnapshot
 from puripuly_heart.core.conversation_history import ConversationHistory
@@ -41,6 +41,7 @@ from puripuly_heart.ui.flet_runtime import (
 from puripuly_heart.ui.fonts import font_for_language
 from puripuly_heart.ui.i18n import provider_label, t
 from puripuly_heart.ui.motion import press
+from puripuly_heart.ui.reading_text import apply_reading_parts, apply_readings
 from puripuly_heart.ui.theme import (
     COLOR_DISPLAY_SOURCE,
     COLOR_DIVIDER,
@@ -1435,31 +1436,42 @@ class AgentChatView(ft.Row):
         if row.source:
             if entry.source is None:
                 entry.source = self._history_text(
-                    ft.Text(size=16, color=COLOR_DISPLAY_SOURCE), animated=False
+                    PuriReadingText(size=16, color=COLOR_DISPLAY_SOURCE), animated=False
                 )
             entry.source.content.value = row.source
             entry.source.content.font_family = font_for_language(row.source_language)
+            apply_reading_parts(
+                entry.source.content,
+                row.source_readings,
+                eligible=row.source_reading_eligible,
+                reading_size=13,
+            )
             texts.append(entry.source)
         else:
             entry.source = None
         old_translations = entry.translations
-        retained = {
-            control.content.value: (key, control)
-            for key, control in old_translations.items()
-            if control.content.value in row.translations
-        }
-        for key, _ in retained.values():
-            del old_translations[key]
+        retained: dict[int, tuple[TranslationTarget, ft.Container]] = {}
+        for index, candidates in enumerate(row.translation_targets):
+            for candidate in candidates:
+                control = old_translations.get(candidate.key)
+                if control is not None and control.content.value == row.translations[index]:
+                    retained[index] = (candidate.key, old_translations.pop(candidate.key))
+                    break
+        by_body: dict[str, list[TranslationTarget]] = {}
+        for key, control in old_translations.items():
+            by_body.setdefault(control.content.value, []).append(key)
+        for index, body in enumerate(row.translations):
+            if index not in retained and (keys := by_body.get(body)):
+                key = keys.pop()
+                retained[index] = (key, old_translations.pop(key))
         translations = {}
-        for candidates, body in zip(row.translation_targets, row.translations, strict=True):
+        for index, candidates in enumerate(row.translation_targets):
+            body = row.translations[index]
             target = candidates[0]
-            match = retained.get(body)
+            match = retained.get(index)
             if match is not None:
                 old_key, control = match
-                for candidate in candidates:
-                    if candidate.key == old_key:
-                        target = candidate
-                        break
+                target = next((item for item in candidates if item.key == old_key), target)
             else:
                 control = None
                 for candidate in candidates:
@@ -1469,15 +1481,18 @@ class AgentChatView(ft.Row):
                         break
             if control is None:
                 control = self._history_text(
-                    ft.Text(
+                    PuriReadingText(
                         body, size=20, color=COLOR_TRANS_ON if row.mine else COLOR_ON_BACKGROUND
                     ),
                     animated=True,
                 )
-                if entrances is not None:
+                if entrances is not None and body not in entry.model.translations:
                     entrances.append((control, HISTORY_TRANSLATION_RISE))
             control.content.value = body
             control.content.font_family = font_for_language(target.language)
+            apply_readings(
+                control.content, target.readings, eligible=target.reading_eligible, reading_size=14
+            )
             translations[target.key] = control
         for control in old_translations.values():
             motion.cancel(control, update=False)

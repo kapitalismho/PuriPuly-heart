@@ -16,4 +16,4 @@ packages = ["puri_scroll", "flutter"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-flutter = ["puri_scroll/pubspec.yaml", "puri_scroll/lib/puri_scroll.dart"]
+flutter = ["puri_scroll/pubspec.yaml", "puri_scroll/lib/*.dart"]

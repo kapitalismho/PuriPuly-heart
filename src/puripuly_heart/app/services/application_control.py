@@ -18,6 +18,7 @@ from puripuly_heart.app.language_selection import LanguageSelectionChange
 from puripuly_heart.app.ports.managed_gemma_translation import ManagedGemmaTranslationSelection
 from puripuly_heart.app.ports.settings_secrets import SettingsSecretValuesSnapshot
 from puripuly_heart.app.ports.settings_view import (
+    READING_SETTINGS,
     ActivationNoticeSettingsIntent,
     AudioInputSettingsIntent,
     AudioSettingsIntent,
@@ -49,6 +50,7 @@ from puripuly_heart.app.ports.settings_view import (
     PeerVadHangoverIntent,
     PeerVadPreRollIntent,
     PeerVadSpeechThresholdIntent,
+    PeerVoiceRouteEdit,
     PhotoDeleteTranslatedSettingsIntent,
     PhotoEnabledSettingsIntent,
     PhotoRouteSettingsIntent,
@@ -58,9 +60,11 @@ from puripuly_heart.app.ports.settings_view import (
     QwenBeijingApiHostEdit,
     QwenRegionEdit,
     QwenSingaporeApiHostEdit,
+    ReadingSettingsIntent,
     ScribeSpeakerDiarizationEdit,
     SelfSttProviderEdit,
     SelfVadSettingsIntent,
+    SelfVoiceRouteEdit,
     SonioxSpeakerDiarizationEdit,
     SttGpuDeviceEdit,
     SystemPromptEdit,
@@ -112,11 +116,14 @@ from puripuly_heart.config.settings_vnext.preset_schema import (
 )
 from puripuly_heart.config.settings_vnext.schema import PHOTO_ROUTES, AppSettingsVNext, PhotoIntent
 from puripuly_heart.config.translation_values import (
+    GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+    VOICE_TRANSLATION_ROUTES,
     TranslationConnection,
     TranslationModel,
     provider_llm_for_translation,
     supported_translation_connections,
 )
+from puripuly_heart.config.voice_routing import uses_direct_voice
 from puripuly_heart.core.chatbox_format import (
     DEFAULT_CHATBOX_SOURCE_FORMAT,
     valid_chatbox_source_format,
@@ -133,6 +140,7 @@ from puripuly_heart.core.diagnostics import (
 from puripuly_heart.core.http_extensions import HttpExtensionRegistrySnapshot, LoadedHttpExtension
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
 from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
+from puripuly_heart.core.local_translation.devices import gemma_device_choices
 from puripuly_heart.core.local_translation.provisioning import (
     GemmaProvisioningCancelled,
     GemmaProvisioningError,
@@ -197,7 +205,7 @@ COMMANDS = {
     "models.install": "Install or repair selected CPU/GPU ASR assets",
     "models.prepare": "Inspect CPU or GPU model readiness and integrity",
     "models.cancel": "Cancel an active CPU/GPU model installation or one model download",
-    "models.download": "Download or repair one local model (ASR or Gemma)",
+    "models.download": "Download or repair an ASR model, translation model, or reading dictionary",
     "models.import": "Import one Gemma model from a folder with the pinned files",
     "models.delete": "Delete one installed local model",
     "gemma.prepare": "Prepare managed local Gemma model assets",
@@ -318,7 +326,7 @@ COMMAND_ARGUMENTS = {
     },
     "models.download": {
         "model_id": "models.status assets ID",
-        "source": "optional auto, huggingface, modelscope or hf-mirror (default auto)",
+        "source": "auto (default); ASR and translation models also accept huggingface, modelscope or hf-mirror",
     },
     "models.import": {
         "model_id": "importable models.status assets ID",
@@ -340,6 +348,7 @@ COMMAND_ARGUMENTS = {
 IMMEDIATE = {
     "locale": lambda v: LocaleSettingsIntent(v),
     "clipboard.enabled": lambda v: ClipboardSettingsIntent(v),
+    **{f"readings.{key}": lambda v, k=key: ReadingSettingsIntent(k, v) for key in READING_SETTINGS},
     "photo.enabled": lambda v: PhotoEnabledSettingsIntent(v),
     "photo.route": lambda v: PhotoRouteSettingsIntent(v),
     "photo.delete_translated": lambda v: PhotoDeleteTranslatedSettingsIntent(v),
@@ -366,6 +375,8 @@ PROVIDER_EDITS = {
     "translation.qwen.beijing.api_host": QwenBeijingApiHostEdit,
     "translation.qwen.singapore.api_host": QwenSingaporeApiHostEdit,
     "translation.http_extension_id": TranslationHttpExtensionEdit,
+    "translation.self_voice_route": SelfVoiceRouteEdit,
+    "translation.peer_voice_route": PeerVoiceRouteEdit,
     "local_llm.base_url": LocalLlmBaseUrlEdit,
     "local_llm.model": LocalLlmModelEdit,
     "local_llm.extra_body_json": LocalLlmExtraBodyEdit,
@@ -404,6 +415,7 @@ SETTINGS_FIELDS = (
 BOOLEAN_FIELDS = frozenset(
     {
         "clipboard.enabled",
+        *(f"readings.{key}" for key in READING_SETTINGS),
         "photo.enabled",
         "photo.delete_translated",
         "chatbox.source.enabled",
@@ -820,6 +832,7 @@ class ApplicationControlOwner:
     translation_control_state: Callable[[], tuple[bool, bool, bool]] | None = None
     voice_peer_config: Callable[[AppSettingsVNext], PeerCaptureSessionConfig] | None = None
     voice_execution: VoiceCommandExecution = field(init=False)
+    committed_observer: Callable[[AppSettingsVNext], None] | None = None
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resource_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _stop_requested: asyncio.Event = field(default_factory=asyncio.Event)
@@ -1051,7 +1064,7 @@ class ApplicationControlOwner:
         runtime_logging = getattr(self.application, "_runtime_logging", None)
         if runtime_logging is not None:
             runtime_logging.bind_instance(instance_id)
-        self.settings.observe_commits(self._publish_committed)
+        self.settings.observe_commits(self.committed_observer or self._publish_committed)
 
     async def wait_for_stop_request(self) -> None:
         await self._stop_requested.wait()
@@ -1194,6 +1207,7 @@ class ApplicationControlOwner:
         for channel, capture in captures.items():
             state = capture.snapshot if capture is not None else None
             provider = runtime_channels.get(channel)
+            direct = uses_direct_voice(canonical, channel)
             selected = (
                 (
                     canonical.intent.stt.provider
@@ -1203,9 +1217,13 @@ class ApplicationControlOwner:
                 if canonical is not None
                 else None
             )
+            voice = getattr(self.pipeline, "direct_voice", None) if direct else None
+            runtime_provider = provider.provider_id if provider is not None else None
+            if direct and state is not None and state.effective_active:
+                runtime_provider = state.provider_id
             channels[channel] = {
-                "selected_provider": selected,
-                "runtime_provider": provider.provider_id if provider is not None else None,
+                "selected_provider": GEMINI_LIVE_TRANSLATE_VOICE_ROUTE if direct else selected,
+                "runtime_provider": runtime_provider,
                 "capture_attached_provider": (
                     state.provider_id if state is not None and state.has_source else None
                 ),
@@ -1219,6 +1237,18 @@ class ApplicationControlOwner:
                     self._snapshot_json(provider) if details and provider is not None else None
                 ),
             }
+            if direct:
+                credential = voice.credential_status() if voice is not None else "unknown"
+                channels[channel]["credential_status"] = credential
+                channels[channel]["credential_available"] = (
+                    None if credential == "unknown" else credential == "available"
+                )
+                channels[channel]["voice_channel_active"] = voice is not None and voice.active(
+                    channel
+                )
+                channels[channel]["voice_target_failures"] = (
+                    _json(voice.target_failures(channel)) if voice is not None else []
+                )
         return channels
 
     async def _settings_choice_catalog(self, base: dict, canonical: object | None) -> dict:
@@ -1347,14 +1377,23 @@ class ApplicationControlOwner:
             }
             for device in getattr(gpu_snapshot, "devices", ())
         ]
-        gpu_device_ids = {item["value"] for item in gpu_devices}
-        selected_gpu_ids = {
-            getattr(getattr(settings, "stt", None), "gpu_device_id", "auto"),
-            getattr(getattr(settings, "translation", None), "gpu_device_id", "auto"),
-        }
-        gpu_choices = [{"value": "auto", "available": True}, *gpu_devices]
-        for selected in sorted(selected_gpu_ids - {"auto"} - gpu_device_ids):
-            gpu_choices.append({"value": selected, "available": False})
+
+        def device_choices(section, devices, native_ids=()):
+            choices = [{"value": "auto", "available": True}, *devices]
+            selected = getattr(section, "gpu_device_id", "auto")
+            if not any(item["value"] == selected for item in choices):
+                physical = selected.removeprefix("vulkan:")
+                available = physical in native_ids or any(
+                    item["value"] == physical for item in devices
+                )
+                choices.append({"value": selected, "available": available})
+            return choices
+
+        adapters = await asyncio.to_thread(gemma_device_choices)
+        translation_devices = [
+            {"value": device.device_id, "display_name": device.display_name, "available": True}
+            for device in adapters
+        ]
         provisioning_owner = self.provisioning()
         model_snapshot = getattr(provisioning_owner, "snapshot", None)
         local_models = [
@@ -1386,6 +1425,8 @@ class ApplicationControlOwner:
             "stt.cloud_free_tier_providers": [item.value for item in CLOUD_FREE_TIER_STT_PROVIDERS],
             "stt.custom.realtime_profile": list(CUSTOM_STT_REALTIME_PROFILES),
             "translation.model": [item.value for item in TranslationModel],
+            "translation.self_voice_route": list(VOICE_TRANSLATION_ROUTES),
+            "translation.peer_voice_route": list(VOICE_TRANSLATION_ROUTES),
             "translation.connection": {
                 model.value: [
                     connection.value for connection in supported_translation_connections(model)
@@ -1401,8 +1442,12 @@ class ApplicationControlOwner:
             },
             "translation.qwen.region": [item.value for item in QwenRegion],
             "translation.http_extension_id": ["", *extension_ids],
-            "stt.gpu_device_id": gpu_choices,
-            "translation.gpu_device_id": gpu_choices,
+            "stt.gpu_device_id": device_choices(getattr(settings, "stt", None), gpu_devices),
+            "translation.gpu_device_id": device_choices(
+                getattr(settings, "translation", None),
+                translation_devices,
+                (d.native_id for d in adapters),
+            ),
             "audio.input_host_api": input_hosts,
             "audio.input_device": input_devices,
             "audio.output_device": output_devices,
@@ -1623,7 +1668,7 @@ class ApplicationControlOwner:
             },
             "gpu": {
                 "backends": list(MODEL_BACKENDS),
-                "devices": gpu_choices,
+                "devices": finite_choices["stt.gpu_device_id"],
                 "discovery": {
                     "attempted": getattr(gpu_snapshot, "discovery_attempted", False),
                     "failed": getattr(gpu_snapshot, "discovery_failed", False),
@@ -1811,6 +1856,7 @@ class ApplicationControlOwner:
         if name in {"capture.channels", "providers.status"}:
             return {**base, "channels": self._channels()}
         if name == "app.status":
+            text_runtime = getattr(self.pipeline, "llm_runtime", None)
             return {
                 **base,
                 "host_pid": os.getpid(),
@@ -1818,6 +1864,9 @@ class ApplicationControlOwner:
                 "audio_test": self.application.audio_test_snapshot(),
                 "translation_enabled": self.application.state().translation_enabled,
                 "translation_runtime_ready": self.application.state().translation_runtime_ready,
+                "text_translation_runtime_ready": (
+                    text_runtime.provider is not None if text_runtime is not None else None
+                ),
                 "overlay_target": self.application.state().overlay_target,
                 "stopping": self._stop_requested.is_set(),
                 "scene_observation": self.application.scene_observation(),
@@ -2912,6 +2961,18 @@ class ApplicationControlOwner:
                 transaction_data = (
                     {"transaction": consent_transaction} if consent_transaction is not None else {}
                 )
+                credential = state.get("credential_status")
+                if enabled and channel == "peer" and credential in {"missing", "unknown"}:
+                    return {
+                        "status": "action_required",
+                        "action": (
+                            "retry_gemini_credential_read"
+                            if credential == "unknown"
+                            else "set_gemini_api_key"
+                        ),
+                        "channel": state,
+                        **transaction_data,
+                    }
                 if not enabled:
                     if not state["desired_active"] and not state["effective_active"]:
                         return {"status": "applied", "channel": state, **transaction_data}
@@ -2955,6 +3016,17 @@ class ApplicationControlOwner:
             )
             if matched:
                 return {"status": "applied", "translation_enabled": state.translation_enabled}
+            if enabled and uses_direct_voice(app.compatibility_settings(), "self"):
+                if state.translation_runtime_ready is False:
+                    return {"status": "action_required", "action": "set_gemini_api_key"}
+                voice = getattr(self.pipeline, "direct_voice", None)
+                if voice is not None and voice.credential_status() == "unknown":
+                    return {"status": "action_required", "action": "retry_gemini_credential_read"}
+                return {
+                    "status": "degraded",
+                    "translation_enabled": state.translation_enabled,
+                    "runtime_ready": state.translation_runtime_ready,
+                }
             if enabled and app.dashboard_managed_auth_prompt_kind() not in ("none", ""):
                 return {
                     "status": "action_required",
@@ -3466,7 +3538,11 @@ class ApplicationControlOwner:
                 and translation.openrouter_selected_source == "byok"
             )
         )
-        stopped = active_route and app.state().translation_enabled
+        stopped = (
+            active_route
+            and not uses_direct_voice(current, "self")
+            and app.state().translation_enabled
+        )
         if stopped:
             await app.set_translation_enabled(False)
             if app.state().translation_enabled:
@@ -3834,14 +3910,15 @@ class ApplicationControlOwner:
                 if not actual_host_api or item["host_api"] == actual_host_api
             }
             dynamic_choices["audio.output_device"] = {""} | set(devices["loopback_outputs"])
-        if changes.keys() & {"stt.gpu_device_id", "translation.gpu_device_id"}:
-            owner = self.gpu()
-            snapshot = getattr(owner, "snapshot", None)
-            available_gpu_ids = {
+        if "stt.gpu_device_id" in changes:
+            snapshot = getattr(self.gpu(), "snapshot", None)
+            dynamic_choices["stt.gpu_device_id"] = {
                 str(device.device_id) for device in getattr(snapshot, "devices", ())
             }
-            for field in ("stt.gpu_device_id", "translation.gpu_device_id"):
-                dynamic_choices[field] = available_gpu_ids
+        if changes.get("translation.gpu_device_id", "auto") != "auto":
+            dynamic_choices["translation.gpu_device_id"] = {
+                device.device_id for device in await asyncio.to_thread(gemma_device_choices)
+            }
         if "translation.http_extension_id" in changes:
             dynamic_choices["translation.http_extension_id"] = set(_extension_ids(self.application))
 
@@ -4490,6 +4567,8 @@ def _validate_settings_field(
         valid = bool(value) and len(value) == len(set(value)) and set(value) <= allowed
     elif name == "stt.custom.realtime_profile":
         valid = value in CUSTOM_STT_REALTIME_PROFILES
+    elif name in {"translation.self_voice_route", "translation.peer_voice_route"}:
+        valid = value in VOICE_TRANSLATION_ROUTES
     elif name == "translation.model":
         valid = value in {item.value for item in TranslationModel}
     elif name == "translation.connection":
@@ -4606,7 +4685,12 @@ def _validate_settings_field(
     elif name == "translation.http_extension_id":
         valid = value == "" or choices is None or value in choices.get(name, set())
     elif name in {"stt.gpu_device_id", "translation.gpu_device_id"}:
-        valid = value == "auto" or choices is None or value in choices.get(name, set())
+        valid = (
+            value == "auto"
+            or choices is None
+            or value in choices.get(name, set())
+            or value.removeprefix("vulkan:") in choices.get(name, set())
+        )
     elif name in {"audio.input_host_api", "audio.input_device", "audio.output_device"}:
         valid = choices is None or value in choices.get(name, set())
     if not valid:

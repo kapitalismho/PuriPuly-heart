@@ -27,6 +27,7 @@ from puripuly_heart.app.ports.settings_secrets import (
     SettingsSecretsPort,
 )
 from puripuly_heart.app.ports.settings_view import (
+    READING_SETTINGS,
     ActivationNoticeSettingsIntent,
     AudioInputSettingsIntent,
     AudioSettingsIntent,
@@ -62,6 +63,7 @@ from puripuly_heart.app.ports.settings_view import (
     PeerExpectedLanguagesIntent,
     PeerSttProviderEdit,
     PeerVadSpeechThresholdIntent,
+    PeerVoiceRouteEdit,
     PhotoDeleteTranslatedSettingsIntent,
     PhotoEnabledSettingsIntent,
     PhotoRouteSettingsIntent,
@@ -74,9 +76,11 @@ from puripuly_heart.app.ports.settings_view import (
     QwenBeijingApiHostEdit,
     QwenRegionEdit,
     QwenSingaporeApiHostEdit,
+    ReadingSettingsIntent,
     ScribeSpeakerDiarizationEdit,
     SelfSttProviderEdit,
     SelfVadSettingsIntent,
+    SelfVoiceRouteEdit,
     SonioxSpeakerDiarizationEdit,
     SttGpuDeviceEdit,
     SystemPromptEdit,
@@ -136,6 +140,8 @@ from puripuly_heart.config.resolved import (
 )
 from puripuly_heart.config.settings_vnext.schema import PHOTO_ROUTES
 from puripuly_heart.config.translation_values import (
+    ASR_LLM_VOICE_ROUTE,
+    GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
     MANAGED_GEMMA_MODELS,
     TranslationConnection,
     TranslationModel,
@@ -230,6 +236,8 @@ logger = logging.getLogger(__name__)
 _DRAFT_PROVIDER_FIELDS: dict[type, str] = {
     SelfSttProviderEdit: "stt_provider",
     PeerSttProviderEdit: "peer_stt_provider",
+    SelfVoiceRouteEdit: "self_voice_route",
+    PeerVoiceRouteEdit: "peer_voice_route",
     CloudFreeTierProvidersEdit: "cloud_free_tier_providers",
     SonioxSpeakerDiarizationEdit: "soniox_speaker_diarization_enabled",
     ScribeSpeakerDiarizationEdit: "scribe_speaker_diarization_enabled",
@@ -283,9 +291,9 @@ _DESKTOP_OVERLAY_BACKGROUND_ALPHA_STEP = 0.1
 _OVERLAY_RESET_STAGGER_S = 0.067
 _OVERLAY_RESET_CASCADE = "overlay_reset"
 _OVERLAY_TEXT_SCALE_PRESETS = (
-    ("large", 1.2),
+    ("large", 1.05),
     ("normal", 1.0),
-    ("small", 0.8),
+    ("small", 0.95),
 )
 _DESKTOP_OVERLAY_REOPEN_FAILURE_REASONS = frozenset(
     {
@@ -316,6 +324,7 @@ _STT_SECTION_ORDER = (
     "settings.stt.section.recommended_local",
     "settings.stt.section.cloud",
     "settings.stt.section.gpu_inference",
+    "settings.stt.section.all_in_one",
     "settings.stt.section.cpu_inference",
     "settings.stt.section.custom",
 )
@@ -417,6 +426,7 @@ _TRANSLATION_MODELS = (
 _TRANSLATION_MODEL_SECTION_ORDER = (
     "settings.translation_model.section.recommended_cloud",
     "settings.translation_model.section.local",
+    "settings.translation_model.section.all_in_one",
     "settings.translation_model.section.user_settings",
     "settings.translation_model.section.others",
 )
@@ -530,7 +540,7 @@ class SettingsView(ft.Column):
         self.on_open_agent: Callable[[], None] | None = None
         self.on_start_audio_test: Callable[[], None] | None = None
         self.on_gpu_discovery_requested: Callable[[], object] | None = None
-        self.on_open_model_assets: Callable[[], None] | None = None
+        self.on_open_model_assets: Callable[[str | None], None] | None = None
         self.on_telemetry_enabled_change: Callable[[bool], None] | None = None
         self.on_list_loopback_capture_options: Callable[[], object] | None = None
         self.on_list_loopback_process_options: Callable[[], object] | None = None
@@ -585,6 +595,8 @@ class SettingsView(ft.Column):
         self._overlay_peer_contract: OverlayPeerConsumerContract | None = None
         self._gpu_devices: tuple[GpuDeviceOption, ...] = ()
         self._llm_gpu_devices: tuple[GpuDeviceOption, ...] = ()
+        self._asr_gpu_modal: SettingsModal | None = None
+        self._llm_gpu_modal: SettingsModal | None = None
 
         # Build UI components
         self._build_ui()
@@ -946,6 +958,8 @@ class SettingsView(ft.Column):
             self._chatbox_source_text,
             self._osc_connection_text,
             self._clipboard_auto_translate_text,
+            *(button for _, button in self._readings_views),
+            *(button for _, button in self._model_assets_labels),
             self._activation_notice_button,
             self._audio_test_text,
             self._vrc_mic_text,
@@ -1287,10 +1301,13 @@ class SettingsView(ft.Column):
         # === API provider surfaces: Self STT + Peer STT + Shared Translation ===
         self._stt_text = self._build_clickable_text(
             provider_label(STTProviderName.LOCAL_CPU_AUTO.value),
-            self._on_stt_click,
+            lambda _: self._open_voice_picker(peer=False),
         )
         self._stt_title = ft.Text(
-            t("settings.section.stt"), size=24, weight=ft.FontWeight.BOLD, color=COLOR_SECONDARY
+            t("settings.section.stt"),
+            size=24,
+            weight=ft.FontWeight.BOLD,
+            color=COLOR_SECONDARY,
         )
         self._self_stt_card = self._wrap_unit_card(
             title=self._stt_title,
@@ -1613,6 +1630,9 @@ class SettingsView(ft.Column):
             value=self._clipboard_auto_translate_text,
         )
 
+        self._model_assets_labels: list[tuple[ft.Text, ft.Container]] = []
+        self._readings_views: list[tuple[ft.Text, ft.Container]] = []
+
         self._telemetry_enabled_text = self._build_clickable_text(
             t("settings.telemetry.state.off"),
             self._on_telemetry_enabled_click,
@@ -1845,7 +1865,7 @@ class SettingsView(ft.Column):
         )
         self._peer_stt_text = self._build_clickable_text(
             provider_label(STTProviderName.LOCAL_CPU_AUTO.value),
-            self._on_peer_stt_click,
+            lambda _: self._open_voice_picker(peer=True),
         )
         self._peer_stt_card = self._wrap_unit_card(
             title=self._peer_provider_title,
@@ -1886,20 +1906,7 @@ class SettingsView(ft.Column):
             title=self._gpu_llm_title,
             value=self._gpu_llm_text,
         )
-        self._model_assets_title = ft.Text(
-            t("settings.model_assets"),
-            size=24,
-            weight=ft.FontWeight.BOLD,
-            color=COLOR_SECONDARY,
-        )
-        self._model_assets_text = self._build_clickable_text(
-            t("settings.model_assets.action"),
-            self._on_model_assets_click,
-        )
-        self._model_assets_card = self._wrap_unit_card(
-            title=self._model_assets_title,
-            value=self._model_assets_text,
-        )
+        self._model_assets_card = self._build_model_assets_card()
 
         self._overlay_translation_title = ft.Text(
             t("settings.overlay.show_translation"),
@@ -2233,7 +2240,10 @@ class SettingsView(ft.Column):
             actions=(self._desktop_overlay_primary_action, self._desktop_overlay_open_agent_action),
         )
         self._overlay_empty_card = self._wrap_empty_unit_card()
-        self._overlay_desktop_reset_spacer = self._wrap_empty_unit_card()
+        self._overlay_vr_readings_card, self._overlay_vr_readings_text = self._build_readings_card()
+        self._overlay_desktop_readings_card, self._overlay_desktop_readings_text = (
+            self._build_readings_card()
+        )
 
         self._overlay_surface = compose_settings_overlay_surface(
             SettingsOverlaySurfaceSlots(
@@ -2246,12 +2256,13 @@ class SettingsView(ft.Column):
                 offset_y=self._overlay_offset_y_card,
                 text_scale=self._overlay_text_scale_card,
                 vr_reset=self._overlay_vr_reset_card,
+                vr_readings=self._overlay_vr_readings_card,
                 desktop_size=self._desktop_overlay_size_card,
                 desktop_lock=self._desktop_overlay_lock_card,
                 desktop_background_alpha=self._desktop_overlay_background_alpha_card,
                 desktop_swap_caption_languages=self._desktop_overlay_swap_caption_languages_card,
+                desktop_readings=self._overlay_desktop_readings_card,
                 desktop_reset=self._overlay_desktop_reset_card,
-                desktop_reset_spacer=self._overlay_desktop_reset_spacer,
                 desktop_status=self._desktop_overlay_status_card,
                 desktop_status_trailing=self._overlay_empty_card,
             ),
@@ -2947,11 +2958,21 @@ class SettingsView(ft.Column):
         return bool(
             current is not None
             and (
-                current.stt_provider in _LOCAL_STT_PROVIDERS
-                or current.peer_stt_provider in _LOCAL_STT_PROVIDERS
+                self._active_stt_provider(current) in _LOCAL_STT_PROVIDERS
+                or self._active_stt_provider(current, peer=True) in _LOCAL_STT_PROVIDERS
                 or current.translation.model in MANAGED_GEMMA_MODELS
             )
         )
+
+    @staticmethod
+    def _physical_gpu_id(selected: str, devices: tuple[GpuDeviceOption, ...]) -> str:
+        if any(device.device_id == selected for device in devices):
+            return selected
+        physical = selected.removeprefix("vulkan:")
+        for device in devices:
+            if device.device_id.startswith("gpu:") and device.backend_name == physical:
+                return device.device_id
+        return physical
 
     def _gpu_column_label(
         self,
@@ -2960,12 +2981,15 @@ class SettingsView(ft.Column):
     ) -> str:
         if selected == "auto":
             return t("settings.gpu_device.auto")
+        physical_id = self._physical_gpu_id(selected, devices)
         selected_device = next(
-            (device for device in devices if device.device_id == selected),
-            None,
+            (device for device in devices if device.device_id == physical_id), None
         )
         if selected_device is not None:
-            return selected_device.display_name
+            prefix = (
+                "Vulkan · " if selected.startswith("vulkan:") and selected != physical_id else ""
+            )
+            return prefix + selected_device.display_name
         return t("settings.gpu_device.unavailable", device=selected)
 
     def _sync_gpu_device_card(self) -> None:
@@ -2990,8 +3014,20 @@ class SettingsView(ft.Column):
     ) -> None:
         if devices is not None:
             self._gpu_devices = devices
+            modal = self._asr_gpu_modal
+            if modal is not None and devices:
+                self._asr_gpu_modal = None
+                settings = self._build_settings_with_provider_draft()
+                selected = settings.stt_gpu_device_id if settings else "auto"
+                modal.replace_options(self._gpu_column_options(selected, devices))
         if llm_devices is not None:
             self._llm_gpu_devices = llm_devices
+            modal = self._llm_gpu_modal
+            self._llm_gpu_modal = None
+            if modal is not None:
+                settings = self._build_settings_with_provider_draft()
+                selected = settings.translation.gpu_device_id if settings else "auto"
+                modal.replace_options(self._gpu_column_options(selected, llm_devices))
         self._sync_gpu_device_card()
 
     @staticmethod
@@ -3016,10 +3052,15 @@ class SettingsView(ft.Column):
             OptionItem(
                 value=device.device_id,
                 label=device.display_name,
-                description=self._gpu_backend_label(device.backend_name),
+                description=(
+                    self._gpu_backend_label(device.backend_name)
+                    if sum(d.display_name == device.display_name for d in devices) > 1
+                    else None
+                ),
             )
             for device in devices
         )
+        selected = self._physical_gpu_id(selected, devices)
         if selected != "auto" and all(device.device_id != selected for device in devices):
             options.append(
                 OptionItem(
@@ -3036,23 +3077,25 @@ class SettingsView(ft.Column):
         selected: str,
         devices: tuple[GpuDeviceOption, ...],
         on_select,
-    ) -> None:
-        if self.on_gpu_discovery_requested is not None:
-            self.on_gpu_discovery_requested()
-        SettingsModal(
+    ) -> SettingsModal:
+        modal = SettingsModal(
             self.page,
             title,
             self._gpu_column_options(selected, devices),
             on_select,
             show_description=True,
-        ).open(selected)
+        )
+        modal.open(self._physical_gpu_id(selected, devices))
+        if self.on_gpu_discovery_requested is not None:
+            self.on_gpu_discovery_requested()
+        return modal
 
     def _on_gpu_device_click(self, _event) -> None:
         if not is_control_mounted(self):
             return
         settings = self._build_settings_with_provider_draft()
         selected = settings.stt_gpu_device_id if settings is not None else "auto"
-        self._open_gpu_column_modal(
+        self._asr_gpu_modal = self._open_gpu_column_modal(
             title=t("settings.gpu_device.asr"),
             selected=selected,
             devices=self._gpu_devices,
@@ -3064,16 +3107,26 @@ class SettingsView(ft.Column):
             return
         settings = self._build_settings_with_provider_draft()
         selected = settings.translation.gpu_device_id if settings is not None else "auto"
-        self._open_gpu_column_modal(
+        self._llm_gpu_modal = self._open_gpu_column_modal(
             title=t("settings.gpu_device.llm"),
             selected=selected,
             devices=self._llm_gpu_devices,
             on_select=self._on_llm_gpu_device_selected,
         )
 
-    def _on_model_assets_click(self, _event) -> None:
+    def _build_model_assets_card(self, model_id: str | None = None) -> SettingsUnitCard:
+        title = ft.Text(
+            t("settings.model_assets"), size=24, weight=ft.FontWeight.BOLD, color=COLOR_SECONDARY
+        )
+        button = self._build_clickable_text(
+            t("settings.model_assets.action"), lambda e: self._on_model_assets_click(e, model_id)
+        )
+        self._model_assets_labels.append((title, button))
+        return self._wrap_unit_card(title=title, value=button)
+
+    def _on_model_assets_click(self, _event, model_id: str | None = None) -> None:
         if self.on_open_model_assets is not None:
-            self.on_open_model_assets()
+            self.on_open_model_assets(model_id)
 
     def _on_gpu_device_selected(self, value: str) -> None:
         if self._provider_snapshot is None:
@@ -3304,6 +3357,8 @@ class SettingsView(ft.Column):
         return pending
 
     def _get_llm_modal_value(self, settings: ProviderSettingsSnapshot) -> str:
+        if settings.self_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+            return GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
         model = settings.translation.model
         if model == TranslationModel.MANAGED_GEMMA:
             connection = settings.translation.connection
@@ -3331,7 +3386,11 @@ class SettingsView(ft.Column):
         title = getattr(self, "_translation_connection_title", None)
         if title is None:
             return
-        title.value = t("settings.translation_connection")
+        title.value = t(
+            "settings.voice_translation.keyboard_connection"
+            if settings.self_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+            else "settings.translation_connection"
+        )
 
     def _stored_openrouter_selection_alias(
         self, settings: ProviderSettingsSnapshot
@@ -3377,6 +3436,8 @@ class SettingsView(ft.Column):
             return None
 
     def _get_llm_display_label(self, settings: ProviderSettingsSnapshot) -> str:
+        if settings.self_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+            return t("settings.voice_translation.gemini-4-live-translate")
         model = settings.translation.model
         if model == TranslationModel.MANAGED_GEMMA:
             if settings.translation.connection == TranslationConnection.GPU:
@@ -3665,55 +3726,15 @@ class SettingsView(ft.Column):
             ),
         )
 
-    def _stt_provider_display_label(
-        self,
-        provider: STTProviderName,
-        *,
-        custom_mode: str = "offline",
-    ) -> str:
-        return provider_label(
-            display_stt_provider(
-                provider,
-                custom_mode=custom_mode,
-            ).value
-        )
-
-    def _display_stt_choice(
-        self,
-        settings: ProviderSettingsSnapshot,
-        *,
-        peer: bool = False,
-    ) -> STTProviderName:
-        provider = self._effective_peer_stt_provider(settings) if peer else settings.stt_provider
+    def _active_stt_provider(
+        self, settings: ProviderSettingsSnapshot, *, peer: bool = False
+    ) -> STTProviderName | None:
+        route = settings.peer_voice_route if peer else settings.self_voice_route
+        if route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+            return None
         return display_stt_provider(
-            provider,
+            settings.peer_stt_provider if peer else settings.stt_provider,
             custom_mode=settings.custom_stt_mode,
-        )
-
-    def _normalized_peer_stt_provider(self, provider: STTProviderName) -> STTProviderName:
-        return provider
-
-    def _effective_peer_stt_provider(
-        self,
-        settings: ProviderSettingsSnapshot | None,
-    ) -> STTProviderName:
-        if settings is None:
-            return STTProviderName.LOCAL_CPU_AUTO
-        return self._normalized_peer_stt_provider(settings.peer_stt_provider)
-
-    def _peer_stt_option_item(self, provider: STTProviderName) -> OptionItem:
-        return self._stt_option_item(provider)
-
-    def _classified_peer_stt_option_item(self, provider: STTProviderName) -> OptionItem:
-        item = self._peer_stt_option_item(provider)
-        section_key = _STT_SECTION_BY_PROVIDER.get(provider, "")
-        section = t(section_key) if section_key else ""
-        return OptionItem(
-            value=item.value,
-            label=item.label,
-            description=item.description,
-            disabled=item.disabled,
-            section=section,
         )
 
     def _stt_option_item(self, provider: STTProviderName) -> OptionItem:
@@ -3721,18 +3742,7 @@ class SettingsView(ft.Column):
             value=provider.value,
             label=provider_label(provider.value).replace("\n", " "),
             description=t(f"provider.{provider.value}.description", default=""),
-        )
-
-    def _classified_stt_option_item(self, provider: STTProviderName) -> OptionItem:
-        item = self._stt_option_item(provider)
-        section_key = _STT_SECTION_BY_PROVIDER.get(provider, "")
-        section = t(section_key) if section_key else ""
-        return OptionItem(
-            value=item.value,
-            label=item.label,
-            description=item.description,
-            disabled=item.disabled,
-            section=section,
+            section=t(_STT_SECTION_BY_PROVIDER[provider]),
         )
 
     def _local_llm_extra_body_error_message(
@@ -4059,23 +4069,7 @@ class SettingsView(ft.Column):
         # UI Language
         self._ui_text.content.value = locale_label(general.locale)
 
-        # STT Provider
-        self._set_unit_card_value_text(
-            self._stt_text,
-            self._stt_provider_display_label(
-                display_provider.stt_provider,
-                custom_mode=display_provider.custom_stt_mode,
-            ),
-        )
-        self._set_unit_card_value_text(
-            self._peer_stt_text,
-            self._stt_provider_display_label(
-                self._effective_peer_stt_provider(display_provider),
-                custom_mode=display_provider.custom_stt_mode,
-            ),
-        )
-        self._sync_cloud_free_tier_card(display_provider)
-        self._sync_speaker_diarization_card(display_provider)
+        self._sync_stt_provider_labels(display_provider)
         self._update_api_visibility()
         self._sync_gpu_device_card()
 
@@ -4125,6 +4119,7 @@ class SettingsView(ft.Column):
             if general.clipboard_auto_translate_enabled
             else "settings.clipboard_auto_translate.off"
         )
+        self._sync_readings_card()
         self._sync_telemetry_enabled_card(general)
         self._sync_activation_notice_card()
         self._sync_photo_setting_cards()
@@ -4186,13 +4181,8 @@ class SettingsView(ft.Column):
         self._desktop_overlay_pending_locked = None
         self._desktop_overlay_captions_locked = False
 
-        self._set_unit_card_value_text(
-            self._llm_text,
-            self._get_llm_display_label(provider),
-        )
-        self._set_translation_connection_text(
-            self._get_translation_connection_display_label(provider),
-        )
+        self._sync_stt_provider_labels(provider)
+        self._sync_translation_selection_controls(provider)
         self._update_api_visibility()
 
         provider_name = self._active_prompt_key()
@@ -4618,12 +4608,12 @@ class SettingsView(ft.Column):
 
     def _sync_speech_hint_cards(
         self,
-        stt: STTProviderName,
-        peer_stt: STTProviderName,
+        stt: STTProviderName | None,
+        peer_stt: STTProviderName | None,
     ) -> None:
-        self._custom_vocab_card.visible = (
-            stt in _CUSTOM_VOCABULARY_STT_PROVIDERS
-            or local_asr_uses_kanaria_hotwords(stt.value, self._current_source_language())
+        self._custom_vocab_card.visible = stt in _CUSTOM_VOCABULARY_STT_PROVIDERS or (
+            stt is not None
+            and local_asr_uses_kanaria_hotwords(stt.value, self._current_source_language())
         )
         self._peer_auto_languages_card.visible = peer_stt in _PEER_LANGUAGE_HINT_STT_PROVIDERS
         _update_control_if_mounted(self._custom_vocab_card)
@@ -4638,10 +4628,10 @@ class SettingsView(ft.Column):
         def show_key(field: ApiKeyField, visible: bool) -> None:
             field.set_visible(visible or field._provider == self._agent_settings_provider)
 
-        stt = settings.stt_provider
+        stt = self._active_stt_provider(settings)
         llm = settings.llm_provider
         is_custom_http = settings.translation.model == TranslationModel.CUSTOM_HTTP
-        peer_stt = self._effective_peer_stt_provider(settings)
+        peer_stt = self._active_stt_provider(settings, peer=True)
         active_stt_providers = {stt, peer_stt}
         visible_cloud_free_tier: set[STTProviderName] = set()
         if self._uses_cloud_free_tier_auto_select(settings):
@@ -4654,7 +4644,14 @@ class SettingsView(ft.Column):
         show_key(self._deepgram_key, STTProviderName.DEEPGRAM in visible_cloud_free_tier)
         gemini_key = getattr(self, "_gemini_key", None)
         if gemini_key is not None:
-            show_key(gemini_key, STTProviderName.GEMINI_TRANSCRIBE in visible_cloud_free_tier)
+            direct_voice = None in active_stt_providers
+            gemini_key.set_label_key(
+                "settings.voice_translation.api_key" if direct_voice else "settings.gemini_api_key"
+            )
+            show_key(
+                gemini_key,
+                direct_voice or STTProviderName.GEMINI_TRANSCRIBE in visible_cloud_free_tier,
+            )
         elevenlabs_scribe_key = getattr(self, "_elevenlabs_scribe_key", None)
         if elevenlabs_scribe_key is not None:
             show_key(
@@ -4739,43 +4736,69 @@ class SettingsView(ft.Column):
         self._sync_cloud_free_tier_card(settings)
         self._sync_speaker_diarization_card(settings)
 
-    # --- Event Handlers ---
-    def _on_stt_click(self, e) -> None:
-        """Open STT provider selection modal."""
-        if not is_control_mounted(self):
-            return
-        ordered_providers = [
-            provider
-            for section_key in _STT_SECTION_ORDER
-            for provider in _STT_UI_PROVIDERS
-            if _STT_SECTION_BY_PROVIDER.get(provider) == section_key
-        ]
-        options = [self._classified_stt_option_item(provider) for provider in ordered_providers]
-        display_settings = self._build_settings_with_provider_draft()
-        current = (
-            self._display_stt_choice(display_settings).value
-            if display_settings is not None
-            else STTProviderName.LOCAL_CPU_AUTO.value
+    def _live_translate_option(self, section: str) -> OptionItem:
+        return OptionItem(
+            value=GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+            label=t("settings.voice_translation.gemini-4-live-translate"),
+            section=t(section),
         )
-        modal = SettingsModal(
+
+    def _open_voice_picker(self, *, peer: bool) -> None:
+        settings = self._build_settings_with_provider_draft()
+        if settings is None or not is_control_mounted(self):
+            return
+        options = []
+        for section in _STT_SECTION_ORDER:
+            if section == "settings.stt.section.all_in_one":
+                options.append(self._live_translate_option(section))
+                continue
+            options.extend(
+                self._stt_option_item(provider)
+                for provider in _STT_UI_PROVIDERS
+                if _STT_SECTION_BY_PROVIDER[provider] == section
+            )
+        provider = self._active_stt_provider(settings, peer=peer)
+        SettingsModal(
             self.page,
-            t("settings.section.stt"),
+            t("settings.section.peer_stt" if peer else "settings.section.stt"),
             options,
-            self._on_stt_selected,
+            self._on_peer_stt_selected if peer else self._on_stt_selected,
             show_description=True,
             two_column=True,
             left_column_sections=2,
-        )
-        modal.open(current)
+        ).open(provider.value if provider is not None else GEMINI_LIVE_TRANSLATE_VOICE_ROUTE)
+
+    def _set_voice_route(self, route: str) -> None:
+        settings = self._build_settings_with_provider_draft()
+        if settings is None or settings.self_voice_route == settings.peer_voice_route == route:
+            return
+        if settings.self_voice_route != route:
+            self._record_provider_edit(SelfVoiceRouteEdit(route))
+        if settings.peer_voice_route != route:
+            self._record_provider_edit(PeerVoiceRouteEdit(route))
+        self._provider_draft = replace(settings, self_voice_route=route, peer_voice_route=route)
+        self.has_provider_changes = True
+        self._sync_stt_provider_labels(self._provider_draft)
+        self._sync_translation_selection_controls(self._provider_draft)
+        self._update_api_visibility()
+        self._sync_gpu_device_card()
+        _update_control_if_mounted(self._stt_text)
+        _update_control_if_mounted(self._peer_stt_text)
+        _update_control_if_mounted(self._llm_text)
+        _update_control_if_mounted(self._translation_connection_row)
 
     def _on_stt_selected(self, value: str) -> None:
         """Handle STT provider selection from modal."""
         if self._provider_snapshot is None:
             return
+        if value == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+            self._set_voice_route(value)
+            return
+        selected = STTProviderName(value)
+        self._set_voice_route(ASR_LLM_VOICE_ROUTE)
         current_settings = self._build_settings_with_provider_draft()
         assert current_settings is not None
-        selected = STTProviderName(value)
-        if self._display_stt_choice(current_settings) == selected:
+        if self._active_stt_provider(current_settings) == selected:
             return
         old_provider = current_settings.stt_provider.value
         self._emit_runtime_basic(
@@ -4818,41 +4841,17 @@ class SettingsView(ft.Column):
             self._stt_text.update()
             self._peer_stt_text.update()
 
-    def _on_peer_stt_click(self, e) -> None:
-        if not is_control_mounted(self):
-            return
-        ordered_providers = [
-            provider
-            for section_key in _STT_SECTION_ORDER
-            for provider in _STT_UI_PROVIDERS
-            if _STT_SECTION_BY_PROVIDER.get(provider) == section_key
-        ]
-        options = [
-            self._classified_peer_stt_option_item(provider) for provider in ordered_providers
-        ]
-        display_settings = self._build_settings_with_provider_draft()
-        current = (
-            self._display_stt_choice(display_settings, peer=True).value
-            if display_settings is not None
-            else STTProviderName.LOCAL_CPU_AUTO.value
-        )
-        SettingsModal(
-            self.page,
-            t("settings.section.peer_stt"),
-            options,
-            self._on_peer_stt_selected,
-            show_description=True,
-            two_column=True,
-            left_column_sections=2,
-        ).open(current)
-
     def _on_peer_stt_selected(self, value: str) -> None:
         if self._provider_snapshot is None:
             return
+        if value == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+            self._set_voice_route(value)
+            return
+        selected = STTProviderName(value)
+        self._set_voice_route(ASR_LLM_VOICE_ROUTE)
         current_settings = self._build_settings_with_provider_draft()
         assert current_settings is not None
-        selected = STTProviderName(value)
-        if self._display_stt_choice(current_settings, peer=True) == selected:
+        if self._active_stt_provider(current_settings, peer=True) == selected:
             return
         draft = self._ensure_provider_settings_draft()
         self._provider_draft = replace(
@@ -4890,8 +4889,8 @@ class SettingsView(ft.Column):
         if settings is None:
             return False
         return (
-            settings.stt_provider == STTProviderName.ROLLING_FREE
-            or self._effective_peer_stt_provider(settings) == STTProviderName.ROLLING_FREE
+            self._active_stt_provider(settings) == STTProviderName.ROLLING_FREE
+            or self._active_stt_provider(settings, peer=True) == STTProviderName.ROLLING_FREE
         )
 
     def _cloud_free_tier_display_label(
@@ -4931,7 +4930,7 @@ class SettingsView(ft.Column):
     ) -> STTProviderName | None:
         if settings is None:
             return None
-        provider = self._effective_peer_stt_provider(settings)
+        provider = self._active_stt_provider(settings, peer=True)
         return provider if provider in _SPEAKER_DIARIZATION_EDITS else None
 
     def _sync_speaker_diarization_card(
@@ -5041,20 +5040,14 @@ class SettingsView(ft.Column):
             self.on_providers_changed()
 
     def _sync_stt_provider_labels(self, settings: ProviderSettingsSnapshot) -> None:
-        self._set_unit_card_value_text(
-            self._stt_text,
-            self._stt_provider_display_label(
-                settings.stt_provider,
-                custom_mode=settings.custom_stt_mode,
-            ),
-        )
-        self._set_unit_card_value_text(
-            self._peer_stt_text,
-            self._stt_provider_display_label(
-                self._effective_peer_stt_provider(settings),
-                custom_mode=settings.custom_stt_mode,
-            ),
-        )
+        for peer, control in ((False, self._stt_text), (True, self._peer_stt_text)):
+            provider = self._active_stt_provider(settings, peer=peer)
+            label = (
+                provider_label(provider.value)
+                if provider is not None
+                else t("settings.voice_translation.gemini-4-live-translate")
+            )
+            self._set_unit_card_value_text(control, label)
 
     def _show_stt_selection_notice(self, message: str) -> None:
         if self.show_snackbar:
@@ -5078,6 +5071,9 @@ class SettingsView(ft.Column):
             return
         options: list[OptionItem] = []
         for section_key in _TRANSLATION_MODEL_SECTION_ORDER:
+            if section_key == "settings.translation_model.section.all_in_one":
+                options.append(self._live_translate_option(section_key))
+                continue
             for model in _TRANSLATION_MODELS:
                 if model == TranslationModel.MANAGED_GEMMA:
                     if section_key == "settings.translation_model.section.local":
@@ -5292,9 +5288,14 @@ class SettingsView(ft.Column):
                 model == TranslationModel.INDEX_TRANSLATE_35B
                 or old_model == TranslationModel.INDEX_TRANSLATE_35B
             ):
-                self._immediate_provider_apply_intent = ProviderApplyIntent(
-                    (self._translation_selection_edit(selection),)
+                edits: tuple[ProviderSettingsEdit, ...] = (
+                    self._translation_selection_edit(selection),
                 )
+                if self._provider_snapshot.self_voice_route != current_settings.self_voice_route:
+                    edits += (SelfVoiceRouteEdit(current_settings.self_voice_route),)
+                if self._provider_snapshot.peer_voice_route != current_settings.peer_voice_route:
+                    edits += (PeerVoiceRouteEdit(current_settings.peer_voice_route),)
+                self._immediate_provider_apply_intent = ProviderApplyIntent(edits)
             self.on_providers_changed()
 
         display_settings = self._build_settings_with_provider_draft()
@@ -5323,8 +5324,9 @@ class SettingsView(ft.Column):
         """Handle LLM provider selection from modal."""
         if self._provider_snapshot is None:
             return
-        current_settings = self._build_settings_with_provider_draft()
-        assert current_settings is not None
+        if value == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+            self._set_voice_route(value)
+            return
         if value in ("managed_gemma_cpu", "managed_gemma_gpu"):
             model = TranslationModel.MANAGED_GEMMA
             connection = (
@@ -5342,6 +5344,9 @@ class SettingsView(ft.Column):
                     return
             connection = None
 
+        self._set_voice_route(ASR_LLM_VOICE_ROUTE)
+        current_settings = self._build_settings_with_provider_draft()
+        assert current_settings is not None
         if current_settings.translation.model == model:
             if connection is not None:
                 if current_settings.translation.connection == connection:
@@ -5769,9 +5774,8 @@ class SettingsView(ft.Column):
         if current is None:
             return
         self._custom_stt_profile_btn.visible = any(
-            display_stt_provider(provider, custom_mode=current.custom_stt_mode)
-            is STTProviderName.CUSTOM_REALTIME
-            for provider in (current.stt_provider, self._effective_peer_stt_provider(current))
+            self._active_stt_provider(current, peer=peer) is STTProviderName.CUSTOM_REALTIME
+            for peer in (False, True)
         )
         self._sync_custom_stt_profile_label(current.custom_stt_realtime_profile)
         self._custom_stt_endpoint.value = current.custom_stt_endpoint
@@ -7200,6 +7204,96 @@ class SettingsView(ft.Column):
             )
         )
 
+    def _build_readings_card(self) -> tuple[SettingsUnitCard, ft.Container]:
+        title = ft.Text(
+            t("settings.readings"),
+            size=24,
+            weight=ft.FontWeight.BOLD,
+            color=COLOR_SECONDARY,
+        )
+        button = self._build_clickable_text(
+            t("settings.option.off"),
+            self._on_readings_click,
+            max_lines=2,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        button.disabled = True
+        self._readings_views.append((title, button))
+        return self._wrap_unit_card(title=title, value=button), button
+
+    def _selected_reading_settings(self) -> tuple[str, ...]:
+        if self._general_snapshot is None:
+            return ()
+        return tuple(
+            setting for setting in READING_SETTINGS if getattr(self._general_snapshot, setting)
+        )
+
+    def _readings_display_label(self) -> str:
+        selected = self._selected_reading_settings()
+        if not selected:
+            return t("settings.option.off")
+        if len(selected) == 1:
+            return t(f"settings.readings.{selected[0]}")
+        return t("settings.readings.count", count=len(selected))
+
+    def _on_readings_click(self, e) -> None:
+        if (
+            not is_control_mounted(self)
+            or self._general_snapshot is None
+            or (e is not None and getattr(getattr(e, "control", None), "disabled", False))
+            or all(button.disabled for _, button in self._readings_views)
+        ):
+            return
+        options = [
+            OptionItem(
+                value=setting,
+                label=t(f"settings.readings.{setting}"),
+            )
+            for setting in READING_SETTINGS
+        ]
+        SettingsModal(
+            self.page,
+            t("settings.readings.modal_title"),
+            options,
+            lambda _value: None,
+            show_description=False,
+            multi_select=True,
+            min_selected=0,
+            on_selection_change=self._on_readings_changed,
+        ).open(self._selected_reading_settings())
+
+    def _on_readings_changed(self, values: tuple[str, ...]) -> None:
+        if self._general_snapshot is None:
+            return
+        selected = set(values)
+        changes = [
+            (setting, setting in selected)
+            for setting in READING_SETTINGS
+            if getattr(self._general_snapshot, setting) != (setting in selected)
+        ]
+        if not changes:
+            return
+        self._invalidate_overlay_cascade()
+        self._general_snapshot = replace(
+            self._general_snapshot,
+            **{setting: enabled for setting, enabled in changes},
+        )
+        self._sync_readings_card()
+        for setting, enabled in changes:
+            self._emit_settings_changed(ReadingSettingsIntent(setting, enabled))
+
+    def _sync_readings_card(self) -> None:
+        title_text = t("settings.readings")
+        value_text = self._readings_display_label()
+        disabled = self._general_snapshot is None
+        for title, button in self._readings_views:
+            title.value = title_text
+            self._set_unit_card_value_text(button, value_text)
+            button.disabled = disabled
+            if disabled:
+                self._disable_card_hover(button)
+            _update_control_if_mounted(button)
+
     def _on_clipboard_auto_translate_click(self, e) -> None:
         """Toggle clipboard auto-translate immediately from the unit card."""
         if self._general_snapshot is None:
@@ -7445,6 +7539,7 @@ class SettingsView(ft.Column):
         self._osc_connection_title.value = t("settings.osc.connection.title")
         self._chatbox_source_title.value = t("settings.chatbox_include_source")
         self._clipboard_auto_translate_title.value = t("settings.clipboard_auto_translate")
+        self._sync_readings_card()
         self._photo_enabled_title.value = t("settings.photo.enabled.title")
         self._photo_model_title.value = t("settings.photo.model.title")
         self._photo_route_title.value = t("settings.photo.route.title")
@@ -7457,11 +7552,9 @@ class SettingsView(ft.Column):
         self._peer_provider_title.value = t("settings.section.peer_stt")
         self._gpu_device_title.value = t("settings.gpu_device.asr")
         self._gpu_llm_title.value = t("settings.gpu_device.llm")
-        self._model_assets_title.value = t("settings.model_assets")
-        self._set_unit_card_value_text(
-            self._model_assets_text,
-            t("settings.model_assets.action"),
-        )
+        for title, button in self._model_assets_labels:
+            title.value = t("settings.model_assets")
+            self._set_unit_card_value_text(button, t("settings.model_assets.action"))
         self._overlay_target_title.value = t("settings.overlay.caption_location")
         self._overlay_translation_title.value = t("settings.overlay.show_translation")
         self._overlay_peer_original_title.value = t("settings.overlay.show_peer_original")

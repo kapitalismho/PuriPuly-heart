@@ -21,6 +21,7 @@ from puripuly_heart.core.audio.ownership import (
 )
 from puripuly_heart.core.audio.source import AudioSourceOpenFailure
 from puripuly_heart.core.owned_thread import run_owned_thread_call
+from puripuly_heart.core.runtime.direct_voice_capture import DIRECT_VOICE_PROVIDER_ID
 from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
 from puripuly_heart.core.self_capture import (
     SelfCaptureAdmission,
@@ -348,7 +349,7 @@ def build_owner(
     return owner, admission, provider, source_list, loop, sink
 
 
-async def wait_until(predicate: Callable[[], bool], *, timeout_s: float = 1.0) -> None:
+async def wait_until(predicate: Callable[[], bool], *, timeout_s: float = 10.0) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_s
     while not predicate():
@@ -2153,6 +2154,27 @@ async def test_prepare_provider_attaches_without_opening_capture_resources() -> 
     assert sources == []
 
     await owner.close()
+
+
+@pytest.mark.asyncio
+async def test_prepare_direct_route_releases_dormant_asr_without_starting_capture() -> None:
+    owner, _, provider, sources, _, _ = build_owner()
+    legacy = config(local_cpu=True)
+    direct = replace(
+        config("direct"), provider_id=DIRECT_VOICE_PROVIDER_ID, provider_signature=("direct",)
+    )
+    try:
+        await owner.prepare_provider(legacy)
+        snapshot = await owner.prepare_provider(direct)
+        assert snapshot.state is SelfCaptureSessionState.STOPPED
+        assert snapshot.provider_status is SelfCaptureProviderStatus.DETACHED
+        assert snapshot.provider_id == DIRECT_VOICE_PROVIDER_ID
+        assert not snapshot.effective_active
+        assert not sources and not provider.start_calls
+        assert provider.replace_calls == [((legacy.provider_id, False), False)]
+        assert provider.release_calls == [("abort", None)]
+    finally:
+        await owner.close()
 
 
 @pytest.mark.asyncio

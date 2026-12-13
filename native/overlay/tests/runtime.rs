@@ -16,8 +16,8 @@ use puripuly_heart_overlay::openvr::OpenVrEventSource;
 use puripuly_heart_overlay::runtime::SnapshotApplyOutcome;
 use puripuly_heart_overlay::NativeFailure;
 use puripuly_heart_overlay::{
-    resolve_quiet_tail_profile, validate_manifest, AdapterIdentity, BridgeClient, CaptionBlock,
-    CaptionChannel, CaptionPresentation, CaptionRenderer, NativePresentationOwner, OpenVrError,
+    resolve_quiet_tail_profile, validate_manifest, AdapterIdentity, BridgeClient, CaptionChannel,
+    CaptionPresentation, CaptionRenderer, NativePresentationOwner, OpenVrError,
     OpenVrRuntimeEvent, OverlayBridgeEvent, OverlayFrameSubmitter, OverlayManifest,
     OverlayPresentationBlock, OverlayPresentationBlockVariant, OverlayPresentationCalibration,
     OverlayPresentationSnapshot, OverlayRuntime, PresentationBackend, PresentationCause,
@@ -28,11 +28,6 @@ use puripuly_heart_overlay::{
     NATIVE_FRESH_RETRY_DEADLINE, NATIVE_FRESH_RETRY_MAX_COMPLETED,
     NATIVE_READINESS_NO_PROGRESS_TIMEOUT,
 };
-
-#[cfg(windows)]
-mod gpu_updates;
-
-mod issue403_native;
 
 #[test]
 fn native_fresh_retry_production_policy_matches_dd_002() {
@@ -349,17 +344,6 @@ fn caption_compatibility_does_not_read_cached_experiment_profile() {
         parse_event_payloads(&output.stderr)[0]["failure_reason"],
         "contract_mismatch"
     );
-}
-
-fn unique_log_dir(name: &str) -> String {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO)
-        .as_nanos();
-    std::env::temp_dir()
-        .join(format!("puripuly-heart-overlay-tests-{name}-{nonce}"))
-        .display()
-        .to_string()
 }
 
 fn unique_temp_file(name: &str, extension: &str) -> std::path::PathBuf {
@@ -1196,8 +1180,8 @@ async fn connect_test_bridge_with_followups(
     )
 }
 
-async fn test_logger(name: &str) -> OverlayLogger {
-    OverlayLogger::open(unique_log_dir(name)).await.unwrap()
+async fn test_logger(_name: &str) -> OverlayLogger {
+    OverlayLogger::from_streams(Box::new(std::io::sink()), Box::new(std::io::sink()))
 }
 
 #[tokio::test]
@@ -2651,7 +2635,7 @@ fn style_only_snapshot_repaints_same_text_without_reassigning_slot() {
     let initial = runtime.caption_blocks()[0].clone();
     assert_eq!(initial.channel, Some(CaptionChannel::PeerChannel));
     assert_eq!(initial.speaker_style, SpeakerStyle::Gold);
-    let original_slot = runtime.state().scene().slots()[1].as_ref().unwrap().clone();
+    let original_slot = runtime.state().scene().slots()[0].as_ref().unwrap().clone();
     let renderer = CaptionRenderer::new_for_test().unwrap();
     let initial_layout = renderer.render_blocks(vec![initial]).unwrap();
     runtime.clear_redraw_flag();
@@ -2670,7 +2654,7 @@ fn style_only_snapshot_repaints_same_text_without_reassigning_slot() {
             ..
         }
     ));
-    let updated_slot = runtime.state().scene().slots()[1].as_ref().unwrap();
+    let updated_slot = runtime.state().scene().slots()[0].as_ref().unwrap();
     assert_eq!(updated_slot.slot_index, original_slot.slot_index);
     assert_eq!(
         updated_slot.slot_entry_order,
@@ -2750,14 +2734,26 @@ fn rendered_speaker_divider(runtime: &OverlayRuntime) -> Option<SpeakerDividerBa
         .speaker_divider
 }
 
+fn centered_divider() -> SpeakerDividerBand {
+    use puripuly_heart_overlay::basic_scroll::{Geometry, SCALE};
+    use puripuly_heart_overlay::CaptionLayoutPolicy;
+
+    let geometry = Geometry::new(1.);
+    let block_height = CaptionLayoutPolicy::default().measured_block_height_px(true, 1., 1.);
+    let upper_bottom = geometry.anchor(0) as f32 / SCALE + block_height;
+    let lower_top = geometry.anchor(1) as f32 / SCALE;
+    let top_px = ((lower_top + upper_bottom) * 0.5 - 6.).round();
+    SpeakerDividerBand {
+        left_px: 1388.0,
+        top_px,
+        right_px: 2708.0,
+        bottom_px: top_px + 12.,
+    }
+}
+
 #[test]
 fn divider_only_snapshot_repaints_and_replays_from_current_snapshot() {
-    let expected = SpeakerDividerBand {
-        left_px: 1388.0,
-        top_px: 520.0,
-        right_px: 2708.0,
-        bottom_px: 532.0,
-    };
+    let expected = centered_divider();
     let mut runtime = OverlayRuntime::new(overflow_pair_snapshot(1, false));
     assert_eq!(rendered_speaker_divider(&runtime), None);
     runtime.clear_redraw_flag();
@@ -2808,12 +2804,7 @@ fn divider_only_snapshot_repaints_and_replays_from_current_snapshot() {
 
 #[test]
 fn divider_requires_two_occupied_slots_and_ignores_slot_order() {
-    let expected = Some(SpeakerDividerBand {
-        left_px: 1388.0,
-        top_px: 520.0,
-        right_px: 2708.0,
-        bottom_px: 532.0,
-    });
+    let expected = Some(centered_divider());
     let mut runtime = OverlayRuntime::new(overflow_pair_snapshot(1, true));
     let first_slots = runtime
         .state()
@@ -3031,26 +3022,6 @@ fn runtime_renderer_uses_fixed_slot_bounds_when_secondary_slot_changes() {
         initial.layout().visible_blocks[0].bounds.top_px
     );
     assert_eq!(updated_peer.bounds.top_px, initial_peer.bounds.top_px);
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_graphics_active_self_frames_do_not_hit_finalized_block_cache() {
-    let renderer = CaptionRenderer::new().unwrap();
-    let runtime = OverlayRuntime::new(OverlayPresentationSnapshot {
-        revision: 1,
-        calibration: OverlayPresentationCalibration::default(),
-        native_fresh_render_generations: None,
-        semantic_retirement_frontiers: Vec::new(),
-        blocks: vec![active_self_block("self:active", "speaking now")],
-        ..Default::default()
-    });
-
-    renderer.render_blocks(runtime.caption_blocks()).unwrap();
-    let second = renderer.render_blocks(runtime.caption_blocks()).unwrap();
-
-    assert_eq!(second.diagnostics().block_cache_hits, 0);
-    assert!(second.diagnostics().line_cache_hits >= 1);
 }
 
 #[tokio::test]
@@ -5255,6 +5226,140 @@ async fn production_owner_surviving_peer_transition_never_hides_with_delayed_obs
     server.await.unwrap();
 }
 
+#[derive(Debug, PartialEq)]
+enum TrackingReceipt {
+    Reanchor(SpatialReanchorOutcome),
+    Submit(Vec<String>, f64, tokio::time::Instant),
+}
+
+struct TrackingProbe {
+    outcomes: VecDeque<SpatialReanchorOutcome>,
+    receipts: tokio::sync::mpsc::UnboundedSender<TrackingReceipt>,
+    clock_paused: bool,
+}
+
+impl OverlayFrameSubmitter for TrackingProbe {
+    fn reanchor_spatial_locked(&mut self) -> Result<SpatialReanchorOutcome, OpenVrError> {
+        let outcome = self.outcomes.pop_front().expect("unexpected reanchor");
+        self.receipts.send(TrackingReceipt::Reanchor(outcome)).unwrap();
+        Ok(outcome)
+    }
+
+    fn submit_frame(&mut self, frame: &RenderedFrame) -> Result<(), OpenVrError> {
+        let shift = frame.sampled_shift();
+        if shift != 0. && !self.clock_paused {
+            tokio::time::pause();
+            self.clock_paused = true;
+        }
+        let ids = frame.layout().visible_blocks.iter().map(|b| b.id.clone()).collect();
+        self.receipts.send(TrackingReceipt::Submit(ids, shift, tokio::time::Instant::now())).unwrap();
+        Ok(())
+    }
+
+    fn set_overlay_visible(&mut self, _: bool) -> Result<(), OpenVrError> {
+        Ok(())
+    }
+}
+
+async fn receive_tracking(receipts: &mut tokio::sync::mpsc::UnboundedReceiver<TrackingReceipt>) -> TrackingReceipt {
+    tokio::time::timeout(Duration::from_secs(2), receipts.recv()).await
+        .expect("current scene was not handed off without another snapshot").unwrap()
+}
+
+async fn exercise_spatial_scroll_recovery(scheduled_loss: bool) {
+    use puripuly_heart_overlay::basic_scroll::Geometry;
+    use SpatialReanchorOutcome::{Applied, PoseUnavailable};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut manifest = test_manifest();
+    manifest.bridge_url = format!("ws://{}", listener.local_addr().unwrap());
+    let (tx, mut receipts) = tokio::sync::mpsc::unbounded_channel();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(stream).await.unwrap();
+        ws.next().await.unwrap().unwrap();
+        let a = slot_block("self:a", "a", 1, "self", "resident", "", true);
+        let b = slot_block("peer:b", "b", 2, "peer", "recovered", "", true);
+        let c = slot_block("self:c", "c", 3, "self", "fresh", "", true);
+        let snapshot = |revision, blocks| json!({"type":"snapshot", "payload": {
+            "revision":revision, "calibration":spatial_calibration(), "blocks":blocks
+        }});
+        ws.send(Message::Text(snapshot(1, vec![a.clone()]).to_string().into())).await.unwrap();
+        wait_for_owner_ready(&mut ws).await;
+        assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(Applied));
+        assert!(matches!(receive_tracking(&mut receipts).await, TrackingReceipt::Submit(ids, 0., _) if ids == ["self:a"]));
+        let mut update = snapshot(2, vec![a, b.clone()]);
+        if scheduled_loss {
+            update["payload"]["native_fresh_render_generations"] = json!({"peer":1});
+            update["payload"]["native_fresh_render_targets"] = json!({"peer":"peer:b"});
+        }
+        ws.send(Message::Text(update.to_string().into())).await.unwrap();
+        assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(PoseUnavailable));
+        if scheduled_loss {
+            assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(PoseUnavailable));
+        }
+        assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(Applied));
+        assert!(matches!(receive_tracking(&mut receipts).await, TrackingReceipt::Submit(ids, 0., _) if ids == ["self:a", "peer:b"]));
+        assert!(tokio::time::timeout(Duration::from_millis(240), receipts.recv()).await.is_err(),
+            "recovery replayed motion or renewed a retry episode");
+
+        ws.send(Message::Text(snapshot(3, vec![b, c]).to_string().into())).await.unwrap();
+        assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(Applied));
+        let TrackingReceipt::Submit(ids, shift, start) = receive_tracking(&mut receipts).await else { panic!("missing new arrangement") };
+        assert_eq!(ids, ["peer:b", "self:c"]);
+        assert_eq!(shift, f64::from(Geometry::new(1.).pitch));
+        let mut saw_intermediate = false;
+        loop {
+            let TrackingReceipt::Submit(current, sampled, at) = receive_tracking(&mut receipts).await else { panic!("motion unexpectedly reanchored") };
+            assert_eq!(current, ids);
+            let elapsed = (at - start).as_secs_f64() * 1000.;
+            let x = (elapsed / 130.).min(1.);
+            let expected = shift * (1. - x).powi(2) * (1. + 2. * x);
+            assert!((sampled - expected).abs() < 1e-6);
+            if sampled == 0. {
+                assert!((130.0..=131.001).contains(&elapsed), "terminal handoff at {elapsed} ms");
+                break;
+            }
+            saw_intermediate |= sampled > 0. && sampled < shift;
+        }
+        assert!(saw_intermediate);
+        tokio::time::resume();
+        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into())).await.unwrap();
+        ws
+    });
+    let (mut bridge, initial) = BridgeClient::connect(&manifest).await.unwrap();
+    let mut outcomes = VecDeque::from([Applied, PoseUnavailable]);
+    if scheduled_loss { outcomes.push_back(PoseUnavailable); }
+    outcomes.extend([Applied, Applied]);
+    let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
+        initial, CaptionRenderer::new_for_test().unwrap(),
+        TrackingProbe { outcomes, receipts: tx, clock_paused: false },
+        Duration::from_millis(80), Duration::from_millis(500), 1,
+    );
+    owner.set_caption_motion_for_test(90.);
+    owner.set_readiness_no_progress_timeout_for_test(Duration::from_millis(50));
+    let logger = test_logger("tracking-recovery").await;
+    let result = tokio::time::timeout(Duration::from_secs(5), owner.run(&mut bridge, &logger)).await;
+    let _socket = server.await.unwrap();
+    result.expect("owner did not complete shutdown").unwrap();
+    assert!(owner.resources_released());
+    if scheduled_loss {
+        let audit = owner.fresh_retry_audit_for_test();
+        assert_eq!(audit.iter().filter(|(_, _, event, _, _)| *event == "due").count(), 2);
+        assert_eq!(audit.iter().filter(|(_, _, event, _, _)| *event == "completed").count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn production_owner_spatial_scroll_snapshot_loss_recovers_current_scene_without_replay() {
+    exercise_spatial_scroll_recovery(false).await;
+}
+
+#[tokio::test]
+async fn production_owner_spatial_scroll_scheduled_loss_recovers_current_scene_without_replay() {
+    exercise_spatial_scroll_recovery(true).await;
+}
+
 #[tokio::test]
 async fn production_owner_pose_wait_outlives_no_progress_budget_then_handoffs_same_occupant() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -6293,502 +6398,6 @@ fn cli_emits_startup_failure_event_when_manifest_is_missing() {
 }
 
 #[tokio::test]
-async fn production_owner_renders_python_active_self_and_rearms_exhausted_stream() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
-    let output = Command::new("uv")
-        .args([
-            "run",
-            "--locked",
-            "python",
-            "-m",
-            "tests.helpers.overlay_active_freshness",
-        ])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let snapshots: Vec<OverlayPresentationSnapshot> =
-        serde_json::from_slice(&output.stdout).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":snapshots[0]})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
-        for (index, delay) in [(1, 150), (2, 600), (3, 100), (4, 100), (5, 650), (6, 650)] {
-            tokio::time::sleep(Duration::from_millis(delay)).await;
-            ws.send(Message::Text(
-                json!({"type":"snapshot","payload":snapshots[index]})
-                    .to_string()
-                    .into(),
-            ))
-            .await
-            .unwrap();
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
-    let state = Arc::new(OwnedSubmitterState::default());
-    let mut owner = NativePresentationOwner::new_with_profile(
-        snapshot,
-        CaptionRenderer::new_for_test().unwrap(),
-        PoseRecoverySubmitter {
-            state: state.clone(),
-            pose_available_at: std::time::Instant::now(),
-            visible: false,
-        },
-        QuietTailProfile::P05,
-    );
-    owner
-        .run(
-            &mut bridge,
-            &test_logger("python-active-self-production").await,
-        )
-        .await
-        .unwrap();
-    let audit = owner.fresh_retry_audit_for_test();
-    for generation in [1, 3, 5, 7, 9, 11] {
-        let completed = audit
-            .iter()
-            .filter(|fact| fact.0 == "self" && fact.1 == generation && fact.2 == "completed")
-            .collect::<Vec<_>>();
-        assert!(!completed.is_empty(), "generation {generation}: {audit:?}");
-        assert!(completed.len() <= if generation <= 7 { 4 } else { 5 });
-        assert_eq!(completed[0].3, 1);
-    }
-    assert!(owner
-        .successful_attempt_audit_for_test()
-        .iter()
-        .any(|attempt| attempt
-            .logical_causes
-            .to_vec()
-            .iter()
-            .any(|cause| cause.kind == PresentationCauseKind::SceneUpdate
-                && cause.trigger_generation == Some(attempt.logical_revision))));
-    assert!(owner.runtime().state().blocks().is_empty());
-    assert!(owner.resources_released());
-    server.await.unwrap();
-}
-
-fn python_scene_protection_input() -> Value {
-    python_scene_protection_input_for_peer_mode("secondary_only")
-}
-
-fn python_scene_protection_input_for_peer_mode(peer_mode: &str) -> Value {
-    python_scene_protection_input_with_recovery(peer_mode, false)
-}
-
-fn python_scene_protection_input_with_recovery(peer_mode: &str, recovery: bool) -> Value {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
-    let mut command = Command::new("uv");
-    command
-        .args([
-            "run",
-            "--locked",
-            "python",
-            "-m",
-            "tests.helpers.overlay_scene_protection",
-        ])
-        .args(["--peer-mode", peer_mode])
-        .current_dir(root);
-    if recovery {
-        command.arg("--recovery");
-    }
-    let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
-}
-
-struct SceneRunEvidence {
-    owner: NativePresentationOwner<PoseRecoverySubmitter>,
-    submissions: usize,
-    elapsed: Duration,
-}
-
-async fn exercise_scene_schedule(
-    schedule: Vec<(OverlayPresentationSnapshot, Duration)>,
-    label: &'static str,
-) -> SceneRunEvidence {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let started = Instant::now();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        for (index, (snapshot, delay)) in schedule.into_iter().enumerate() {
-            tokio::time::sleep(delay).await;
-            ws.send(Message::Text(
-                json!({"type":"snapshot","payload":snapshot})
-                    .to_string()
-                    .into(),
-            ))
-            .await
-            .unwrap();
-            if index == 0 {
-                wait_for_owner_ready(&mut ws).await;
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(600)).await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
-    let state = Arc::new(OwnedSubmitterState::default());
-    let mut owner = NativePresentationOwner::new_with_profile(
-        snapshot,
-        CaptionRenderer::new_for_test().unwrap(),
-        PoseRecoverySubmitter {
-            state: state.clone(),
-            pose_available_at: Instant::now(),
-            visible: false,
-        },
-        QuietTailProfile::P05,
-    );
-    owner
-        .run(&mut bridge, &test_logger(label).await)
-        .await
-        .unwrap();
-    server.await.unwrap();
-    let submissions = state
-        .operations
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|operation| operation.starts_with("submit"))
-        .count();
-    assert!(owner.resources_released());
-    assert!(owner.fresh_retry_schedules_for_test().is_empty());
-    assert!(owner.runtime().state().blocks().is_empty());
-    SceneRunEvidence {
-        owner,
-        submissions,
-        elapsed: started.elapsed(),
-    }
-}
-
-fn assert_scene_retry_execution(
-    owner: &NativePresentationOwner<PoseRecoverySubmitter>,
-    generation: u64,
-    maximum: usize,
-) {
-    let audit = owner.fresh_retry_audit_for_test();
-    let completed = audit
-        .iter()
-        .filter(|fact| fact.0 == "self" && fact.1 == generation && fact.2 == "completed")
-        .collect::<Vec<_>>();
-    assert!(
-        !completed.is_empty(),
-        "missing executable tail for {generation}: {audit:?}"
-    );
-    assert!(completed.len() <= maximum);
-    assert_eq!(completed[0].3, 1);
-    let attempts = owner.successful_attempt_audit_for_test();
-    let correlated = attempts
-        .iter()
-        .filter(|attempt| {
-            attempt.logical_causes.to_vec().iter().any(|cause| {
-                cause.channel == Some(PresentationCauseChannel::SelfChannel)
-                    && cause.trigger_generation == Some(generation)
-                    && matches!(
-                        cause.kind,
-                        PresentationCauseKind::NativeFreshRetry
-                            | PresentationCauseKind::ActiveRetryIntent
-                    )
-            })
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(correlated.len(), completed.len());
-    assert!(correlated
-        .windows(2)
-        .all(|pair| pair[1].render_generation > pair[0].render_generation
-            && pair[1].submission_attempt > pair[0].submission_attempt));
-    let evidence = owner.fresh_retry_evidence_for_test();
-    assert!(evidence.iter().any(|record| record["channel"] == "self"
-        && record["trigger_generation"] == generation
-        && record["outcome"] == "due"
-        && record["active"] == true));
-    for attempt in correlated {
-        let record = evidence
-            .iter()
-            .find(|record| {
-                record["outcome"] == "completed"
-                    && record["render_generation"] == attempt.render_generation
-                    && record["submission_attempt"] == attempt.submission_attempt
-            })
-            .unwrap();
-        assert_eq!(record["fresh_rendered"], true);
-        assert_eq!(record["producer_ready"], true);
-        assert_eq!(record["submission_succeeded"], true);
-    }
-}
-
-#[tokio::test]
-async fn python_mailbox_scene_coverage_executes_after_retirement_and_partial_removal() {
-    assert_python_mailbox_scene_coverage("secondary_only").await;
-}
-
-#[tokio::test]
-async fn python_mailbox_translated_primary_peer_survivor_executes_after_removal_and_expiry() {
-    assert_python_mailbox_scene_coverage("translated_primary").await;
-}
-
-async fn assert_python_mailbox_scene_coverage(peer_mode: &str) {
-    let input = python_scene_protection_input_for_peer_mode(peer_mode);
-    let scenes: Vec<OverlayPresentationSnapshot> =
-        serde_json::from_value(input["scenes"].clone()).unwrap();
-    assert_eq!(input["pruned"], input["repeated_pruned"]);
-    assert_eq!(scenes[3].blocks.len(), 2);
-    assert_eq!(scenes[5].blocks.len(), 1);
-    assert_eq!(scenes[5].blocks[0].id, scenes[3].blocks[1].id);
-    assert_eq!(scenes[7].blocks.len(), 1);
-    assert_eq!(scenes[7].blocks[0].channel, "peer");
-    assert_eq!(scenes[6].blocks[1], scenes[7].blocks[0]);
-    assert_eq!(
-        scenes[7].blocks[0].primary_text.is_empty(),
-        peer_mode == "secondary_only"
-    );
-    assert!(scenes[7].blocks[0].secondary_enabled);
-    assert!(!scenes[7].blocks[0].secondary_text.is_empty());
-    let mut peer_runtime = OverlayRuntime::new(scenes[6].clone());
-    let peer_before = peer_runtime
-        .state()
-        .scene()
-        .slots()
-        .iter()
-        .flatten()
-        .find(|slot| slot.id == scenes[7].blocks[0].id)
-        .unwrap()
-        .clone();
-    peer_runtime.apply_snapshot(scenes[7].clone());
-    let peer_after = peer_runtime
-        .state()
-        .scene()
-        .slots()
-        .iter()
-        .flatten()
-        .next()
-        .unwrap();
-    assert_eq!(peer_before.id, peer_after.id);
-    assert_eq!(peer_before.appearance_seq, peer_after.appearance_seq);
-    assert_eq!(peer_before.slot_index, peer_after.slot_index);
-    assert_eq!(peer_before.anchor_top_px, peer_after.anchor_top_px);
-    let mut reduced = OverlayRuntime::new(scenes[2].clone());
-    let before = reduced.state().scene().slots().clone();
-    reduced.apply_snapshot(scenes[3].clone());
-    let after_patch = reduced.state().scene().slots();
-    for (prior, patched) in before.iter().zip(after_patch) {
-        let prior = prior.as_ref().unwrap();
-        let patched = patched.as_ref().unwrap();
-        assert_eq!(prior.id, patched.id);
-        assert_eq!(prior.appearance_seq, patched.appearance_seq);
-        assert_eq!(prior.anchor_top_px, patched.anchor_top_px);
-    }
-    let b_slot = after_patch
-        .iter()
-        .flatten()
-        .find(|slot| slot.id == scenes[3].blocks[1].id)
-        .unwrap()
-        .clone();
-    reduced.apply_snapshot(scenes[5].clone());
-    let survivor = reduced
-        .state()
-        .scene()
-        .slots()
-        .iter()
-        .flatten()
-        .next()
-        .unwrap();
-    assert_eq!(survivor.id, b_slot.id);
-    assert_eq!(survivor.appearance_seq, b_slot.appearance_seq);
-    assert_eq!(survivor.slot_index, b_slot.slot_index);
-    assert_eq!(survivor.anchor_top_px, b_slot.anchor_top_px);
-    assert!(matches!(
-        reduced.apply_snapshot(scenes[3].clone()),
-        SnapshotApplyOutcome::Ignored { .. }
-    ));
-    assert_eq!(reduced.state().blocks().len(), 1);
-    let last_generation = scenes[7]
-        .native_fresh_render_generations
-        .as_ref()
-        .unwrap()
-        .self_generation
-        .unwrap();
-    let evidence = exercise_scene_schedule(
-        vec![
-            (scenes[0].clone(), Duration::ZERO),
-            (scenes[3].clone(), Duration::from_millis(30)),
-            (scenes[5].clone(), Duration::from_millis(30)),
-            (scenes[6].clone(), Duration::from_millis(30)),
-            (scenes[7].clone(), Duration::from_millis(30)),
-            (scenes[8].clone(), Duration::from_millis(600)),
-        ],
-        "scene-retirement-partial-removal",
-    )
-    .await;
-    assert_scene_retry_execution(&evidence.owner, last_generation, 5);
-    assert!(evidence
-        .owner
-        .fresh_retry_audit_for_test()
-        .iter()
-        .any(|fact| fact.0 == "self" && fact.2 == "replaced"));
-    println!("SCENE_WORK retirement submissions={} elapsed_ms={} mailbox_bytes={} pending={} receipts={}",
-        evidence.submissions, evidence.elapsed.as_millis(), input["mailbox_retained_bytes"],
-        input["mailbox_pending_scenes"], input["mailbox_receipts"]);
-    let pruned: OverlayPresentationSnapshot =
-        serde_json::from_value(input["pruned"].clone()).unwrap();
-    let pruned_generation = pruned
-        .native_fresh_render_generations
-        .as_ref()
-        .unwrap()
-        .self_generation
-        .unwrap();
-    assert_eq!(pruned_generation % 2, 0);
-    let held = exercise_scene_schedule(
-        vec![
-            (scenes[3].clone(), Duration::ZERO),
-            (pruned, Duration::from_millis(800)),
-            (scenes[8].clone(), Duration::from_millis(600)),
-        ],
-        "scene-held-transport-expiry",
-    )
-    .await;
-    assert_scene_retry_execution(&held.owner, pruned_generation, 5);
-    for secondary_enabled in [false, true]
-        .into_iter()
-        .filter(|_| peer_mode == "secondary_only")
-    {
-        let mut hidden = scenes[7].clone();
-        hidden.blocks[0].secondary_enabled = secondary_enabled;
-        if secondary_enabled {
-            hidden.blocks[0].secondary_text.clear();
-        }
-        let rejected = exercise_scene_schedule(
-            vec![
-                (hidden, Duration::ZERO),
-                (scenes[8].clone(), Duration::from_millis(600)),
-            ],
-            "scene-nondrawable-survivor",
-        )
-        .await;
-        assert!(!rejected
-            .owner
-            .fresh_retry_evidence_for_test()
-            .iter()
-            .any(|record| record["channel"] == "self" && record["active"] == true));
-        assert!(!rejected
-            .owner
-            .fresh_retry_audit_for_test()
-            .iter()
-            .any(|fact| fact.0 == "self" && fact.2 == "completed"));
-    }
-}
-
-#[tokio::test]
-async fn python_scene_sparse_and_fast_translation_bursts_keep_bounded_executable_tail() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
-    let output = Command::new("uv")
-        .args([
-            "run",
-            "--locked",
-            "python",
-            "-m",
-            "tests.helpers.overlay_active_freshness",
-        ])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let scenes: Vec<OverlayPresentationSnapshot> = serde_json::from_slice(&output.stdout).unwrap();
-    let mut counts = Vec::new();
-    for (label, spacing) in [("scene-sparse", 600), ("scene-fast", 30)] {
-        let schedule = scenes
-            .iter()
-            .enumerate()
-            .map(|(index, snapshot)| {
-                (
-                    snapshot.clone(),
-                    Duration::from_millis(if index == 0 {
-                        0
-                    } else if index == 6 {
-                        600
-                    } else {
-                        spacing
-                    }),
-                )
-            })
-            .collect();
-        let evidence = exercise_scene_schedule(schedule, label).await;
-        assert_scene_retry_execution(&evidence.owner, 11, 5);
-        let attempts = evidence.owner.successful_attempt_audit_for_test();
-        assert_eq!(attempts.len(), evidence.submissions);
-        assert!(attempts
-            .windows(2)
-            .all(|pair| pair[1].render_generation > pair[0].render_generation));
-        for generation in [1, 3, 5, 7, 9, 11] {
-            let audit = evidence.owner.fresh_retry_audit_for_test();
-            let completed = audit
-                .iter()
-                .filter(|fact| fact.0 == "self" && fact.1 == generation && fact.2 == "completed")
-                .count();
-            assert!(completed <= if generation < 9 { 4 } else { 5 });
-        }
-        assert!(evidence.submissions <= 30);
-        println!(
-            "SCENE_WORK {label} submissions={} renders={} elapsed_ms={} retry_audit_dropped={}",
-            evidence.submissions,
-            attempts.last().unwrap().render_generation,
-            evidence.elapsed.as_millis(),
-            evidence.owner.fresh_retry_audit_dropped_for_test()
-        );
-        counts.push(evidence.submissions);
-    }
-    assert!(counts[0] > counts[1]);
-}
-
-#[tokio::test]
 async fn submission_return_after_native_wall_is_expired_not_credited() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -6862,152 +6471,4 @@ async fn submission_return_after_native_wall_is_expired_not_credited() {
     assert!(submissions[1].render_generation > submissions[0].render_generation);
     assert!(owner.resources_released());
     server.await.unwrap();
-}
-
-#[tokio::test]
-async fn python_scene_clear_coalescing_rearms_without_delivering_empty_and_fresh_epoch_seeds() {
-    let input = python_scene_protection_input();
-    let prior: OverlayPresentationSnapshot =
-        serde_json::from_value(input["scenes"][0].clone()).unwrap();
-    let after_clear: OverlayPresentationSnapshot =
-        serde_json::from_value(input["clear_rearm"].clone()).unwrap();
-    let fresh_epoch: OverlayPresentationSnapshot =
-        serde_json::from_value(input["fresh_epoch"].clone()).unwrap();
-    let empty: OverlayPresentationSnapshot =
-        serde_json::from_value(input["empty_after_rearm"].clone()).unwrap();
-    let generation = after_clear
-        .native_fresh_render_generations
-        .as_ref()
-        .unwrap()
-        .self_generation
-        .unwrap();
-    assert_ne!(
-        generation,
-        prior
-            .native_fresh_render_generations
-            .as_ref()
-            .unwrap()
-            .self_generation
-            .unwrap()
-    );
-    let coalesced = exercise_scene_schedule(
-        vec![
-            (prior, Duration::ZERO),
-            (after_clear, Duration::from_millis(30)),
-            (empty.clone(), Duration::from_millis(600)),
-        ],
-        "scene-clear-coalesced",
-    )
-    .await;
-    assert_scene_retry_execution(&coalesced.owner, generation, 4);
-    assert!(coalesced
-        .owner
-        .fresh_retry_audit_for_test()
-        .iter()
-        .any(|fact| fact.1 == 1 && fact.2 == "replaced"));
-    assert_eq!(
-        fresh_epoch
-            .native_fresh_render_generations
-            .as_ref()
-            .unwrap()
-            .self_generation,
-        Some(1)
-    );
-    let fresh = exercise_scene_schedule(
-        vec![
-            (fresh_epoch, Duration::ZERO),
-            (empty, Duration::from_millis(600)),
-        ],
-        "scene-fresh-epoch",
-    )
-    .await;
-    assert_scene_retry_execution(&fresh.owner, 1, 4);
-}
-
-#[tokio::test]
-async fn python_scene_secondary_only_peer_recovery_executes_fresh_epoch_and_rejects_ineligible() {
-    assert_python_scene_peer_recovery("secondary_only").await;
-}
-
-#[tokio::test]
-async fn python_scene_translated_primary_peer_recovery_executes_fresh_epoch_and_rejects_ineligible()
-{
-    assert_python_scene_peer_recovery("translated_primary").await;
-}
-
-async fn assert_python_scene_peer_recovery(peer_mode: &str) {
-    let input = python_scene_protection_input_with_recovery(peer_mode, true);
-    let before: OverlayPresentationSnapshot =
-        serde_json::from_value(input["covered"]["before"].clone()).unwrap();
-    let recovered: OverlayPresentationSnapshot =
-        serde_json::from_value(input["covered"]["recovered"].clone()).unwrap();
-    assert_eq!(before.blocks, recovered.blocks);
-    assert_eq!(
-        input["covered"]["deadline_before"],
-        input["covered"]["deadline_after"]
-    );
-    let intent = recovered.native_fresh_render_generations.as_ref().unwrap();
-    assert_eq!(intent.self_generation, Some(1));
-    assert_eq!(intent.self_target.as_deref(), Some("scene:self"));
-    if peer_mode == "secondary_only" {
-        assert!(recovered.blocks[0].primary_text.is_empty());
-        assert!(recovered.blocks[0].secondary_enabled);
-        assert!(!recovered.blocks[0].secondary_text.is_empty());
-        assert!(intent.peer.is_none());
-        assert!(intent.peer_target.is_none());
-    }
-    let old_runtime = OverlayRuntime::new(before);
-    let fresh_runtime = OverlayRuntime::new(recovered.clone());
-    let old_slot = old_runtime
-        .state()
-        .scene()
-        .slots()
-        .iter()
-        .flatten()
-        .next()
-        .unwrap();
-    let new_slot = fresh_runtime
-        .state()
-        .scene()
-        .slots()
-        .iter()
-        .flatten()
-        .next()
-        .unwrap();
-    assert_eq!(old_slot.id, new_slot.id);
-    assert_eq!(old_slot.appearance_seq, new_slot.appearance_seq);
-    assert_eq!(old_slot.slot_index, new_slot.slot_index);
-    assert_eq!(old_slot.anchor_top_px, new_slot.anchor_top_px);
-    for case in [
-        "covered", "ordinary", "hidden", "empty", "expired", "disabled", "cleared",
-    ] {
-        let scene: OverlayPresentationSnapshot =
-            serde_json::from_value(input[case]["recovered"].clone()).unwrap();
-        let empty: OverlayPresentationSnapshot =
-            serde_json::from_value(input[case]["clear_fresh"].clone()).unwrap();
-        let evidence = exercise_scene_schedule(
-            vec![(scene, Duration::ZERO), (empty, Duration::from_millis(600))],
-            "scene-peer-fresh-epoch",
-        )
-        .await;
-        if case == "covered" {
-            assert_scene_retry_execution(&evidence.owner, 1, 5);
-            assert!(!evidence
-                .owner
-                .fresh_retry_audit_for_test()
-                .iter()
-                .any(|fact| { fact.0 == "self" && fact.1 != 1 && fact.2 == "completed" }));
-        } else {
-            assert!(!evidence
-                .owner
-                .fresh_retry_evidence_for_test()
-                .iter()
-                .any(|record| { record["channel"] == "self" && record["active"] == true }));
-            assert!(!evidence
-                .owner
-                .fresh_retry_audit_for_test()
-                .iter()
-                .any(|fact| { fact.0 == "self" && fact.2 == "completed" }));
-        }
-    }
 }

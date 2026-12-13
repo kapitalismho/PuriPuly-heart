@@ -50,6 +50,7 @@ from puripuly_heart.app.ports.settings_view import (
     PeerVadHangoverIntent,
     PeerVadPreRollIntent,
     PeerVadSpeechThresholdIntent,
+    PeerVoiceRouteEdit,
     PhotoDeleteTranslatedSettingsIntent,
     PhotoEnabledSettingsIntent,
     PhotoRouteSettingsIntent,
@@ -61,9 +62,11 @@ from puripuly_heart.app.ports.settings_view import (
     QwenBeijingApiHostEdit,
     QwenRegionEdit,
     QwenSingaporeApiHostEdit,
+    ReadingSettingsIntent,
     ScribeSpeakerDiarizationEdit,
     SelfSttProviderEdit,
     SelfVadSettingsIntent,
+    SelfVoiceRouteEdit,
     SonioxSpeakerDiarizationEdit,
     SttGpuDeviceEdit,
     SystemPromptEdit,
@@ -117,7 +120,6 @@ from puripuly_heart.config.resolved import (
     VAD_ONSET_MIN,
     is_valid_vad_onset_threshold,
 )
-from puripuly_heart.config.runtime_resolution import stt_secondary_source_language_codes
 from puripuly_heart.config.settings_vnext.preset_projection import preset_configuration_equal
 from puripuly_heart.config.settings_vnext.schema import (
     AppSettingsVNext,
@@ -130,6 +132,7 @@ from puripuly_heart.config.translation_values import (
     TranslationModel,
     provider_llm_for_translation,
 )
+from puripuly_heart.config.voice_routing import self_secondary_source_language_codes
 from puripuly_heart.core.http_extensions import LoadedHttpExtension
 from puripuly_heart.core.messages import (
     RUNTIME_APPLY_STATUS_APPLIED,
@@ -267,6 +270,8 @@ def provider_settings_snapshot(settings: object) -> ProviderSettingsSnapshot:
     return ProviderSettingsSnapshot(
         stt_provider=STTProviderName(intent.stt.provider),
         peer_stt_provider=STTProviderName(intent.peer_stt.provider),
+        self_voice_route=translation.self_voice_route,
+        peer_voice_route=translation.peer_voice_route,
         cloud_free_tier_providers=normalize_cloud_free_tier_providers(
             intent.stt.cloud_free_tier_providers
         ),
@@ -352,6 +357,9 @@ def general_settings_snapshot(settings: object) -> GeneralSettingsSnapshot:
         photo_delete_translated=intent.photo.delete_translated,
         chatbox_source_format=intent.osc.chatbox_source_format,
         chatbox_custom_format=intent.osc.chatbox_custom_format,
+        japanese_furigana=intent.readings.japanese_furigana,
+        korean_romanization=intent.readings.korean_romanization,
+        mandarin_pinyin=intent.readings.mandarin_pinyin,
     )
 
 
@@ -435,11 +443,7 @@ def osc_control_presentation_state(
         peer_source_mode=intent.languages.peer_source_mode,
         self_secondary_source_language=intent.languages.secondary_source_language,
         self_secondary_source_language_codes=tuple(
-            sorted(
-                stt_secondary_source_language_codes(
-                    intent.stt.provider, rolling_members=intent.stt.cloud_free_tier_providers
-                )
-            )
+            sorted(self_secondary_source_language_codes(settings))
         ),
         mute_sync=canonical_state.mute_sync,
         chatbox_source=canonical_state.chatbox_source,
@@ -625,6 +629,10 @@ def materialize_immediate_settings_intent(
         updated = _with_intent(
             updated,
             clipboard=replace(updated.intent.clipboard, auto_translate_enabled=intent.enabled),
+        )
+    elif isinstance(intent, ReadingSettingsIntent):
+        updated = _with_intent(
+            updated, readings=replace(updated.intent.readings, **{intent.setting: intent.enabled})
         )
     elif isinstance(intent, PhotoEnabledSettingsIntent):
         updated = _with_intent(updated, photo=replace(updated.intent.photo, enabled=intent.enabled))
@@ -819,6 +827,16 @@ def materialize_provider_apply_intent(
                     updated.intent.peer_stt,
                     provider=str(getattr(edit.provider, "value", edit.provider)),
                 ),
+            )
+        elif isinstance(edit, SelfVoiceRouteEdit):
+            updated = _with_intent(
+                updated,
+                translation=replace(updated.intent.translation, self_voice_route=edit.route),
+            )
+        elif isinstance(edit, PeerVoiceRouteEdit):
+            updated = _with_intent(
+                updated,
+                translation=replace(updated.intent.translation, peer_voice_route=edit.route),
             )
         elif isinstance(edit, SttGpuDeviceEdit):
             updated = _with_intent(

@@ -73,6 +73,7 @@ def _adapter_for_apply(
     owner: TranslationRuntimeConfigurationOwner, *, self_owner=None
 ) -> SettingsRuntimeEffectsAdapter:
     adapter = object.__new__(SettingsRuntimeEffectsAdapter)
+    adapter._sync_voice_authority = None
     adapter._desktop_overlay = _AsyncNoop()
     adapter._clipboard = SimpleNamespace(strict_runtime_errors=False, sync=_AsyncNoop().sync)
     adapter._provisioning = _AsyncNoop()
@@ -361,6 +362,7 @@ async def test_failed_self_runtime_apply_does_not_write_target_signature_cache_f
         events.append("peer_refresh")
 
     adapter = object.__new__(SettingsRuntimeEffectsAdapter)
+    adapter._sync_voice_authority = None
     adapter._desktop_overlay = _AsyncNoop()
     adapter._clipboard = SimpleNamespace(strict_runtime_errors=False, sync=_AsyncNoop().sync)
     adapter._provisioning = _AsyncNoop()
@@ -444,6 +446,7 @@ async def test_peer_refresh_recomputes_activation_after_eula_transition() -> Non
     events: list[str] = []
     activation_calls: list[tuple[bool, bool]] = []
     adapter = object.__new__(SettingsRuntimeEffectsAdapter)
+    adapter._sync_voice_authority = None
     adapter._desktop_overlay = _AsyncNoop()
     adapter._clipboard = SimpleNamespace(strict_runtime_errors=False, sync=_AsyncNoop().sync)
     adapter._provisioning = _AsyncNoop()
@@ -530,6 +533,7 @@ async def test_stale_active_peer_with_matching_cache_retries_without_caching_non
     target = AppSettingsVNext()
     events: list[str] = []
     adapter = object.__new__(SettingsRuntimeEffectsAdapter)
+    adapter._sync_voice_authority = None
     adapter._desktop_overlay = _AsyncNoop()
     adapter._clipboard = SimpleNamespace(strict_runtime_errors=False, sync=_AsyncNoop().sync)
     adapter._provisioning = _AsyncNoop()

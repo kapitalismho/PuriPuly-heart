@@ -11,7 +11,7 @@ from puripuly_heart.app.adapters.agent_relay_transport import AgentRelayTranspor
 from puripuly_heart.app.ports.agent_chat import AGENT_CHAT_PROTOCOL
 from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
 from tests.app.test_agent_chat import Records, Tokens, answer, tool
-from tests.app.test_agent_chat_routing import selected_decision
+from tests.helpers.agent_chat import selected_decision
 
 FIXTURES = Path(__file__).resolve().parents[2] / "services/agent-relay/tests/app-requests"
 _VALUES = frozenset(

@@ -28,8 +28,12 @@ from puripuly_heart.config.prompts import resolve_system_prompt
 from puripuly_heart.config.runtime_resolution import resolve_llm_config
 from puripuly_heart.config.settings_vnext.preset_projection import preset_configuration_equal
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
-from puripuly_heart.config.translation_values import MANAGED_GEMMA_MODELS
+from puripuly_heart.config.translation_values import (
+    GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+    MANAGED_GEMMA_MODELS,
+)
 from puripuly_heart.config.vad_defaults import DEFAULT_STABLE_VAD_HANGOVER_MS
+from puripuly_heart.config.voice_routing import uses_direct_voice
 from puripuly_heart.core.chatgpt.session import ChatGptAccessTokenPort
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry, LoadedHttpExtension
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import LocalASRProviderRuntimePort
@@ -119,6 +123,7 @@ def project_translation_runtime_settings_from_vnext(
         low_latency_mode=FIXED_TRANSLATION_POLICY.fast_translation_enabled,
         low_latency_merge_gap_ms=stt.low_latency_merge_gap_ms,
         low_latency_spec_retry_max=stt.low_latency_spec_retry_max,
+        self_direct_voice=uses_direct_voice(settings, "self"),
     )
 
 
@@ -257,6 +262,7 @@ class ProviderRuntimeEffects:
     self_availability: Callable[[SelfCaptureSessionSnapshot], bool]
     gpu_recovery: Callable[[AppSettingsVNext, ProviderRuntimeApplyPlan], Awaitable[None]]
     failure_sink: Callable[[str], None]
+    sync_voice_authority: Callable[[], None] | None = None
 
     def state(self, settings: AppSettingsVNext) -> ProviderRuntimeState:
         llm_runtime = self.llm_runtime_provider()
@@ -267,11 +273,15 @@ class ProviderRuntimeEffects:
             runtime_available=llm_runtime is not None and local_asr_runtime is not None,
             llm_available=llm_runtime is not None and llm_runtime.provider is not None,
             self_stt_available=(
-                local_asr_runtime is not None
+                (self_owner is not None and self_owner.snapshot.effective_active)
+                if uses_direct_voice(settings, "self")
+                else local_asr_runtime is not None
                 and local_asr_runtime.snapshot.channel_for("self").provider_id is not None
             ),
             peer_stt_available=(
-                local_asr_runtime is not None
+                (peer_owner is not None and peer_owner.snapshot.effective_active)
+                if uses_direct_voice(settings, "peer")
+                else local_asr_runtime is not None
                 and local_asr_runtime.snapshot.channel_for("peer").provider_id is not None
             ),
             self_stt_desired=bool(self_owner is not None and self_owner.snapshot.desired_active),
@@ -292,6 +302,16 @@ class ProviderRuntimeEffects:
         expected = build_self_capture_session_config_from_vnext(
             self.canonical_settings(settings),
         )
+        if expected.provider_id == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+            capture = owner.snapshot
+            if not capture.desired_active:
+                return None
+            return bool(
+                capture.effective_active
+                and capture.provider_id == expected.provider_id
+                and capture.runtime_signature == expected.runtime_signature
+                and capture.failure_reason is None
+            )
         if not owner.snapshot.desired_active:
             channel = runtime.snapshot.channel_for("self") if runtime is not None else None
             return (
@@ -329,6 +349,8 @@ class ProviderRuntimeEffects:
         capture_convergence = owner.capture_runtime_convergence(config, self.peer_state(settings))
         if capture_convergence is not True:
             return capture_convergence
+        if config.provider_id == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+            return True
         runtime = self.local_asr_runtime_provider()
         if runtime is None:
             return False
@@ -356,6 +378,8 @@ class ProviderRuntimeEffects:
             self.dashboard_managed_pending_sink(self.managed_pending_provider())
 
     def apply_common(self, settings: AppSettingsVNext) -> None:
+        if self.sync_voice_authority is not None:
+            self.sync_voice_authority()
         canonical = self.canonical_settings(settings)
         self.sync_provider_selection(canonical)
         config_owner = self.translation_runtime_configuration_provider()
@@ -377,7 +401,7 @@ class ProviderRuntimeEffects:
     async def refresh_self_stt(self, settings: AppSettingsVNext) -> None:
         owner = self.self_capture_provider()
         if owner is not None and owner.snapshot.desired_active:
-            await self.replace_self_stt(settings, True)
+            await self.replace_self_stt(settings, not uses_direct_voice(settings, "self"))
             return
         await self.rebuild_self_stt(settings)
 
@@ -391,7 +415,8 @@ class ProviderRuntimeEffects:
         else:
             snapshot = await owner.prepare_provider(config)
         self.self_state_sink(snapshot)
-        if not self.self_availability(snapshot):
+        available = self.self_availability(snapshot)
+        if not available and config.provider_id != GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
             self.failure_sink("STT backend not available")
 
 
@@ -451,6 +476,7 @@ def compose_provider_runtime(
     managed_gemma: ManagedGemmaTranslationOwner | None = None,
     signatures: ProviderRuntimeSignatures | None = None,
     chatgpt_session: ChatGptAccessTokenPort | None = None,
+    sync_voice_authority: Callable[[], None] | None = None,
     translation_intent_enabled: Callable[[], bool] = lambda: False,
     reconcile_prepared_translation: Callable[[], bool] = lambda: True,
 ) -> ProviderRuntimeComponents:
@@ -484,6 +510,7 @@ def compose_provider_runtime(
         self_availability=self_availability,
         gpu_recovery=gpu_recovery,
         failure_sink=failure_sink,
+        sync_voice_authority=sync_voice_authority,
     )
 
     def llm_signature(
@@ -569,7 +596,7 @@ def compose_provider_runtime(
         return managed_gemma.active_model_id == selection.model_id and managed_gemma.runtime.serves(
             model_id=selection.model_id,
             backend=selection.backend,
-            vulkan_device=selection.vulkan_device,
+            gpu_device=selection.gpu_device,
         )
 
     def llm_context(
@@ -688,11 +715,15 @@ def compose_provider_runtime(
             if managed_gemma is None:
                 raise RuntimeError("managed Gemma translation runtime is unavailable")
             config = translation_runtime_configuration_provider()
+            translation_enabled = config is not None and config.snapshot().value.translation_enabled
+            self_direct = uses_direct_voice(canonical, "self")
             translation_on = managed_gemma_translation_desired(
-                translation_enabled=bool(
-                    config is not None and config.snapshot().value.translation_enabled
+                translation_enabled=translation_enabled and not self_direct,
+                peer_translation_enabled=(
+                    settings.peer_translation_enabled()
+                    and not uses_direct_voice(canonical, "peer")
+                    and (translation_enabled or not self_direct)
                 ),
-                peer_translation_enabled=settings.peer_translation_enabled(),
             )
             if not (translation_on or preset_activation):
                 return _translation_backend_from_canonical(
@@ -861,6 +892,10 @@ def compose_provider_runtime(
             peer=peer(),
         )
 
+    def retry_missing_llm(current: AppSettingsVNext) -> bool:
+        canonical = canonical_settings(current)
+        return not (uses_direct_voice(canonical, "self") or uses_direct_voice(canonical, "peer"))
+
     runtime = ProviderRuntimeOwner(
         state_provider=effects.state,
         common_effect=effects.apply_common,
@@ -885,6 +920,7 @@ def compose_provider_runtime(
         gpu_restart_decision=settings_gpu_restart_required,
         self_runtime_convergence=effects.self_runtime_convergence,
         peer_runtime_convergence=effects.peer_runtime_convergence,
+        retry_missing_llm=retry_missing_llm,
         preset_translation_converged=lambda current: translation_converged(
             cast(AppSettingsVNext, current)
         ),

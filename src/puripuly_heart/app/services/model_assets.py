@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+import threading
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from puripuly_heart.app.ports.preset_readiness import ModelAssetReadinessSnapsho
 from puripuly_heart.app.services.model_assets_catalog import ModelAssetChoice, model_asset_choices
 from puripuly_heart.core.diagnostics import serialize_diagnostics
 from puripuly_heart.core.feature_diagnostics import log_feature
+from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRInstallRequest
 from puripuly_heart.core.local_asr.local_stt_assets import (
     LOCAL_GPU_MODEL_IDS,
@@ -23,6 +25,17 @@ from puripuly_heart.core.model_asset_diagnostics import (
     model_asset_failure_diagnostics,
 )
 from puripuly_heart.core.model_download_sources import MODEL_DOWNLOAD_SOURCES
+from puripuly_heart.core.owned_thread import run_owned_thread_call, wait_for_owned_future
+from puripuly_heart.core.readings.assets import (
+    READING_DICTIONARY_ID,
+    UNIDIC_LITE,
+    japanese_dictionary_dir,
+)
+from puripuly_heart.core.readings.provisioning import (
+    delete_dictionary,
+    inspect_dictionary,
+    install_dictionary,
+)
 
 MODEL_ASSETS_ORIGIN = "model_assets"
 _INTEGRITY_STATUS = {"ready": "installed", "missing": "missing", "invalid": "invalid"}
@@ -92,6 +105,8 @@ class _Operation:
     model_id: str
     kind: str
     progress_percent: int | None = None
+    done: asyncio.Event = field(default_factory=asyncio.Event)
+    reading_cancel: threading.Event | None = None
 
 
 def _failure_code(error: BaseException) -> str:
@@ -106,6 +121,10 @@ class ModelAssetsApplication:
     active_model_ids: Callable[[], frozenset[str]] = field(default=lambda: frozenset())
     model_root: Path | None = None
     choices: tuple[ModelAssetChoice, ...] = field(default_factory=model_asset_choices)
+    reading_dictionary_changed: Callable[[], None] | None = None
+    reading_dictionary_will_change: Callable[[], Awaitable[None]] | None = None
+    _reading_withdrawn: bool = field(init=False, default=False)
+    _reading_revision: int = field(init=False, default=0)
     _integrity: dict[str, str] = field(init=False, default_factory=dict)
     _failures: dict[str, str] = field(init=False, default_factory=dict)
     _failure_diagnostics: dict[str, ErrorDiagnostics] = field(init=False, default_factory=dict)
@@ -171,10 +190,60 @@ class ModelAssetsApplication:
     def busy(self) -> bool:
         return self._operation is not None
 
+    def verified_reading_dictionary_dir(self) -> Path | None:
+        if (
+            not self._reading_withdrawn
+            and self._integrity.get(READING_DICTIONARY_ID) == "installed"
+        ):
+            return japanese_dictionary_dir(self.model_root)
+        return None
+
+    async def _withdraw_reading_dictionary(self, operation: _Operation) -> None:
+        self._reading_withdrawn = True
+        if self.reading_dictionary_will_change is not None:
+            await self.reading_dictionary_will_change()
+        operation.reading_cancel = None
+
+    def _set_integrity(self, model_id: str, status: str) -> None:
+        was_installed = self._integrity.get(model_id) == "installed"
+        self._integrity[model_id] = status
+        if model_id == READING_DICTIONARY_ID:
+            changed = self._reading_withdrawn or (status == "installed") != was_installed
+            self._reading_withdrawn = False
+            if changed and self.reading_dictionary_changed is not None:
+                self.reading_dictionary_changed()
+
+    async def ensure_reading_dictionary(self) -> ModelAssetEntry:
+        choice = self._choice(READING_DICTIONARY_ID)
+        while (operation := self._operation) is not None:
+            await operation.done.wait()
+            if operation.model_id == choice.model_id and operation.kind != "delete":
+                entry = self.entry(choice.model_id)
+                if entry.status == "installed":
+                    return entry
+                raise ModelAssetsError(
+                    "Dictionary not installed",
+                    failure_code=entry.failure_code or "cancelled",
+                    failure_diagnostics=entry.failure_diagnostics,
+                )
+        return await self._run(choice, "ensure")
+
+    async def cancel_reading_dictionary_and_wait(self) -> None:
+        operation = self._operation
+        if operation is not None and operation.model_id == READING_DICTIONARY_ID:
+            await self.cancel(READING_DICTIONARY_ID)
+            await operation.done.wait()
+
     async def refresh(self) -> tuple[ModelAssetEntry, ...]:
+        revision = self._reading_revision
         inspections = await asyncio.to_thread(self._inspect_all)
         for model_id, (status, diagnostics) in inspections.items():
-            self._integrity[model_id] = status
+            if model_id == READING_DICTIONARY_ID and (
+                revision != self._reading_revision
+                or (self._operation is not None and self._operation.model_id == model_id)
+            ):
+                continue
+            self._set_integrity(model_id, status)
             if diagnostics is not None:
                 self._inspection_diagnostics[model_id] = diagnostics
             else:
@@ -183,7 +252,9 @@ class ModelAssetsApplication:
 
     async def download(self, model_id: str, *, source: str | None = None) -> ModelAssetEntry:
         choice = self._choice(model_id)
-        if source is not None and source not in MODEL_DOWNLOAD_SOURCES:
+        if source is not None and (
+            choice.purpose == "reading" or source not in MODEL_DOWNLOAD_SOURCES
+        ):
             raise ModelAssetsError("Unsupported model source", failure_code="unsupported_source")
         return await self._run(choice, "download", source=source)
 
@@ -209,9 +280,13 @@ class ModelAssetsApplication:
         operation = self._operation
         if operation is None or operation.model_id != model_id or operation.kind == "delete":
             return False
-        self._cancel_requested = True
         choice = self._choice(model_id)
-        if choice.purpose == "translation":
+        if choice.purpose == "reading" and operation.reading_cancel is None:
+            return False
+        self._cancel_requested = True
+        if operation.reading_cancel is not None:
+            operation.reading_cancel.set()
+        elif choice.purpose == "translation":
             owner = self.gemma()
             if owner is not None:
                 owner.cancel_assets(model_id)
@@ -240,11 +315,41 @@ class ModelAssetsApplication:
     ) -> ModelAssetEntry:
         if self._operation is not None:
             raise ModelAssetsError("Another model task is active", failure_code="task_busy")
-        self._operation = _Operation(choice.model_id, kind, 0 if kind != "delete" else None)
+        operation = _Operation(choice.model_id, kind, 0 if kind != "delete" else None)
+        self._operation = operation
         self._asset_generations[choice.model_id] = (
             self._asset_generations.get(choice.model_id, 0) + 1
         )
         self._cancel_requested = False
+        if choice.purpose == "reading":
+            self._reading_revision += 1
+            cancel = operation.reading_cancel = threading.Event()
+            scope = LifecycleScope("ModelAssetsApplication")
+
+            async def transaction() -> ModelAssetEntry | ModelAssetsError:
+                try:
+                    return await self._execute(operation, choice, source, files)
+                except ModelAssetsError as failure:
+                    return failure
+
+            task = start_lifecycle_task(scope, transaction(), name=f"reading-dictionary-{kind}")
+            try:
+                result = await wait_for_owned_future(task, on_cancel=cancel.set)
+            finally:
+                await scope.close()
+            if isinstance(result, ModelAssetsError):
+                raise result
+            return result
+        return await self._execute(operation, choice, source, files)
+
+    async def _execute(
+        self,
+        operation: _Operation,
+        choice: ModelAssetChoice,
+        source: str | None,
+        files: tuple[Path, ...],
+    ) -> ModelAssetEntry:
+        kind = operation.kind
         self._failures.pop(choice.model_id, None)
         self._failure_diagnostics.pop(choice.model_id, None)
         self._recoveries.pop(choice.model_id, None)
@@ -253,7 +358,24 @@ class ModelAssetsApplication:
         failure: ModelAssetsError | None = None
         try:
             if kind == "delete":
+                if choice.purpose == "reading":
+                    await self._withdraw_reading_dictionary(operation)
                 await self._delete(choice)
+            elif choice.purpose == "reading":
+                assert operation.reading_cancel is not None
+
+                def progress(percent: int) -> None:
+                    operation.progress_percent = percent
+
+                await install_dictionary(
+                    japanese_dictionary_dir(self.model_root),
+                    UNIDIC_LITE,
+                    locale=self.locale(),
+                    cancel=operation.reading_cancel,
+                    progress=progress,
+                    reuse=kind == "ensure",
+                    before_promote=lambda: self._withdraw_reading_dictionary(operation),
+                )
             elif choice.purpose == "translation":
                 await self._install_gemma(choice, source=source, files=files)
             else:
@@ -274,7 +396,11 @@ class ModelAssetsApplication:
                 failure_code=code,
                 failure_diagnostics=model_asset_failure_diagnostics(
                     error,
-                    operation="remove" if kind == "delete" else "gemma_install",
+                    operation=(
+                        "remove"
+                        if kind == "delete"
+                        else "download" if choice.purpose == "reading" else "gemma_install"
+                    ),
                     code=(
                         "model_assets.remove_failed"
                         if kind == "delete"
@@ -290,11 +416,9 @@ class ModelAssetsApplication:
                 log_feature("ModelDownload", kind, code, error=error)
             raise failure from error
         finally:
-            self._operation = None
-            self._cancel_requested = False
             try:
                 status, diagnostics = await asyncio.to_thread(self._inspect_one, choice)
-                self._integrity[choice.model_id] = status
+                self._set_integrity(choice.model_id, status)
                 if diagnostics is not None:
                     self._inspection_diagnostics[choice.model_id] = diagnostics
                     if failure is not None:
@@ -316,6 +440,12 @@ class ModelAssetsApplication:
                     error=error,
                     level=logging.WARNING,
                 )
+            finally:
+                if choice.purpose == "reading":
+                    self._reading_revision += 1
+                self._operation = None
+                self._cancel_requested = False
+                operation.done.set()
         return self.entry(choice.model_id)
 
     async def _install_asr(self, choice: ModelAssetChoice, *, source: str | None) -> None:
@@ -392,6 +522,11 @@ class ModelAssetsApplication:
         self._secondaries[choice.model_id] = result.secondary_diagnostics
 
     async def _delete(self, choice: ModelAssetChoice) -> None:
+        if choice.purpose == "reading":
+            await run_owned_thread_call(
+                lambda: delete_dictionary(japanese_dictionary_dir(self.model_root), UNIDIC_LITE)
+            )
+            return
         if choice.purpose == "translation":
             owner = self.gemma()
             if owner is None:
@@ -412,6 +547,9 @@ class ModelAssetsApplication:
 
     def _inspect_one(self, choice: ModelAssetChoice) -> tuple[str, ErrorDiagnostics | None]:
         try:
+            if choice.purpose == "reading":
+                directory = japanese_dictionary_dir(self.model_root)
+                return inspect_dictionary(directory, UNIDIC_LITE), None
             if choice.purpose == "translation":
                 owner = self.gemma()
                 if owner is None:

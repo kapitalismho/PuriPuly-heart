@@ -405,6 +405,28 @@ def finalize_soxr_wheel(wheel_path: Path, dll_path: Path, destination: Path) -> 
     return {"wheel": str(destination)}
 
 
+def stage_mecab_runtime(site_packages: Path) -> dict[str, str]:
+    destination = Path("MeCab/libmecab.dll")
+    source = Path("lib/site-packages") / destination
+    (record,) = site_packages.glob("mecab_python3-*.dist-info/RECORD")
+    with record.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.reader(stream))
+    (entry,) = (row for row in rows if row[0] == source.as_posix())
+    dll = site_packages / source
+    with dll.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").digest()
+    expected = "sha256=" + base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+    if entry[1:] != [expected, str(dll.stat().st_size)]:
+        raise ValueError("Staged MeCab DLL does not match its wheel RECORD")
+    if (site_packages / destination).exists():
+        raise FileExistsError("Staged MeCab DLL destination is occupied")
+    dll.rename(site_packages / destination)
+    entry[0] = destination.as_posix()
+    with record.open("w", encoding="utf-8", newline="") as stream:
+        csv.writer(stream, lineterminator="\n").writerows(rows)
+    return {"source": source.as_posix(), "destination": entry[0], "record_hash": entry[1]}
+
+
 def stage_sounddevice_portaudio_runtime(site_packages: Path) -> dict[str, list[str]]:
     standard = site_packages.joinpath(*_SOUNDDEVICE_STANDARD_DLL.parts)
     asio = site_packages.joinpath(*_SOUNDDEVICE_ASIO_DLL.parts)
@@ -1334,6 +1356,9 @@ def _parser() -> argparse.ArgumentParser:
     sounddevice = commands.add_parser("stage-sounddevice-runtime")
     sounddevice.add_argument("--site-packages", type=Path, required=True)
     sounddevice.add_argument("--output", type=Path)
+    mecab = commands.add_parser("stage-mecab-runtime")
+    mecab.add_argument("--site-packages", type=Path, required=True)
+    mecab.add_argument("--output", type=Path)
     pruning = commands.add_parser("prune-runtime")
     pruning.add_argument("--target-root", type=Path, required=True)
     pruning.add_argument("--output", type=Path, required=True)
@@ -1398,6 +1423,8 @@ def main(argv: list[str] | None = None) -> int:
             args.output,
             stage_sounddevice_portaudio_runtime(args.site_packages),
         )
+    elif args.command == "stage-mecab-runtime":
+        _write_json(args.output, stage_mecab_runtime(args.site_packages))
     elif args.command == "prune-runtime":
         _write_json(args.output, prune_runtime_dependencies(args.target_root))
     elif args.command == "stage-vc-runtime":
