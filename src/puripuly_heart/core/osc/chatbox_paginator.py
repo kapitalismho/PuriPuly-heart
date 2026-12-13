@@ -595,7 +595,7 @@ class ChatboxPaginator:
         self, message: OSCMessage, parts: list[str]
     ) -> tuple[list[str], list[tuple[UUID, ChatboxRetention, float]]]:
         retention = message.retention
-        if retention is None or len(parts) != 1:
+        if retention is None:
             return parts, []
         now = self.clock.now()
         current = (message.utterance_id, retention, now)
@@ -603,6 +603,8 @@ class ChatboxPaginator:
         if not others or now - others[-1][2] > retention.seconds:
             return parts, [current]
         previous = others[-1]
+        if len(parts) != 1:
+            return parts, [previous, current]
         stacked = compose_chatbox_with_previous(retention, parts[0], previous[1])
         if len(stacked) > self.max_chars or stacked.count("\n") >= CHATBOX_MAX_LINES:
             return parts, [previous, current]
