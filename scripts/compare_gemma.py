@@ -84,12 +84,20 @@ def pod_gpu(server, info):
         driver=nv.nvmlSystemGetDriverVersion(),
         cuda_driver_api=nv.nvmlSystemGetCudaDriverVersion_v2(),
     )
-    if (
-        "GeForce" not in info["gpu"]
-        or int(info["driver"].split(".")[0]) < 620
-        or info["cuda_driver_api"] < 13050
+    driver_branch = int(info["driver"].split(".")[0])
+    full_driver = driver_branch >= 620 and info["cuda_driver_api"] >= 13050
+    info["compute_capability"] = nv.nvmlDeviceGetCudaComputeCapability(gpu)
+    if "GeForce" not in info["gpu"] or not (
+        full_driver
+        or (
+            info["gpu"] == "NVIDIA GeForce RTX 4090"
+            and info["compute_capability"] == (8, 9)
+            and driver_branch >= 595
+            and info["cuda_driver_api"] >= 13020
+        )
     ):
-        raise RuntimeError("Require a GeForce with full CUDA 13.5 driver support (R620 or newer)")
+        raise RuntimeError("Require a CUDA 13.5 driver or a native SM89 RTX 4090 on R595+")
+    info["cuda_minor_compatibility"] = not full_driver
     for library in ("libcublas.so.13", "libcublasLt.so.13"):
         if not (server.parent / library).is_file():
             raise RuntimeError(f"Missing CUDA 13.5 companion library {library}")
@@ -98,9 +106,59 @@ def pod_gpu(server, info):
     if runtime.cudaRuntimeGetVersion(ctypes.byref(version)) or version.value != 13050:
         raise RuntimeError("Expected the matching CUDA 13.5 runtime beside llama-server")
     info["cuda_runtime_api"] = version.value
+    if not full_driver:
+        subprocess.run(
+            [sys.executable, "-c", "from compare_gemma import probe_blas; probe_blas()"],
+            cwd=Path(__file__).resolve().parent,
+            env=environment(server),
+            check=True,
+            timeout=45,
+        )
+        info["cuda_native_gemm"] = True
     if gpu_processes(gpu):
         raise RuntimeError("Use an idle Pod with no other GPU processes")
     return gpu
+
+
+def probe_blas():
+    runtime = ctypes.CDLL("libcudart.so.13")
+    blas = ctypes.CDLL("libcublas.so.13")
+
+    def check(status):
+        if status:
+            raise RuntimeError(f"CUDA 13.5 GEMM preflight failed with status {status}")
+
+    handle = ctypes.c_void_p()
+    check(blas.cublasCreate_v2(ctypes.byref(handle)))
+    size = 64
+    data = (ctypes.c_float * (size * size))(*([1.0] * (size * size)))
+    src, dst = ctypes.c_void_p(), ctypes.c_void_p()
+    length = ctypes.c_size_t(ctypes.sizeof(data))
+    check(runtime.cudaMalloc(ctypes.byref(src), length))
+    check(runtime.cudaMalloc(ctypes.byref(dst), length))
+    check(runtime.cudaMemcpy(src, data, length, 1))
+    alpha, beta = ctypes.c_float(1), ctypes.c_float(0)
+    check(
+        blas.cublasSgemm_v2(
+            handle,
+            0,
+            0,
+            size,
+            size,
+            size,
+            ctypes.byref(alpha),
+            src,
+            size,
+            src,
+            size,
+            ctypes.byref(beta),
+            dst,
+            size,
+        )
+    )
+    check(runtime.cudaMemcpy(data, dst, length, 2))
+    if any(value != size for value in data):
+        raise RuntimeError("CUDA 13.5 GEMM preflight returned incorrect values")
 
 
 def gpu_processes(gpu):
@@ -133,6 +191,7 @@ async def sample_gpu(gpu, process, result):
 def environment(server):
     env = managed_process_environment(server)
     if os.name != "nt":
+        env["CUDA_DISABLE_PTX_JIT"] = "1"
         env["LD_LIBRARY_PATH"] = os.pathsep.join(
             filter(None, (str(server.parent), env.get("LD_LIBRARY_PATH")))
         )
