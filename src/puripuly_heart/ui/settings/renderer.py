@@ -164,7 +164,12 @@ def compose_settings_photo_surface(
             slots.remaining,
             *(
                 control
-                for control in (slots.chatgpt_account, slots.openai_key, slots.gemini_key)
+                for control in (
+                    slots.chatgpt_account,
+                    slots.openai_key,
+                    slots.gemini_key,
+                    slots.custom_server,
+                )
                 if control is not None
             ),
         )

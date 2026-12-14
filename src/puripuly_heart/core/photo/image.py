@@ -8,6 +8,8 @@ from pathlib import Path
 
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 
+from .coordinates import to_pixels
+
 _SEND_LONG = 1280
 _SEND_SHORT = 720
 
@@ -43,23 +45,21 @@ class PreparedPhoto:
     def send_size(self) -> tuple[int, int]:
         return send_size(self.source_width, self.source_height)
 
-    def map_box(self, box: tuple[int, int, int, int], *, google: bool) -> MappedPhotoBox:
+    def map_box(
+        self, box: tuple[int, int, int, int], *, google: bool, coordinates: str | None = None
+    ) -> MappedPhotoBox:
         if len(box) != 4 or any(type(value) is not int for value in box):
             raise PhotoImageError("photo_box_invalid")
         send_width, send_height = self.send_size
-        if google:
-            y0, x0, y1, x1 = box
-            try:
-                left, top, right, bottom = (
-                    x0 * send_width / 1000,
-                    y0 * send_height / 1000,
-                    x1 * send_width / 1000,
-                    y1 * send_height / 1000,
-                )
-            except OverflowError:
-                raise PhotoImageError("photo_box_invalid") from None
-        else:
-            left, top, right, bottom = box
+        mode = coordinates or ("normalized_yxyx" if google else "pixel_xyxy")
+        try:
+            left, top, right, bottom = to_pixels(box, mode, send_width, send_height)
+        except OverflowError:
+            raise PhotoImageError("photo_box_invalid") from None
+        if coordinates and (
+            left < -2 or top < -2 or right > send_width + 2 or bottom > send_height + 2
+        ):
+            raise PhotoImageError("photo_coordinate_space_mismatch")
         if left >= right or top >= bottom:
             raise PhotoImageError("photo_box_invalid")
         clipped = (

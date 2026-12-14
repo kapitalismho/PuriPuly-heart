@@ -6,7 +6,7 @@ from typing import Literal, Protocol, TypedDict
 
 from puripuly_heart.core.messages import DiagnosticCategory, DiagnosticFieldValue, ErrorDiagnostics
 
-AGENT_CHAT_PROTOCOL = 10
+AGENT_CHAT_PROTOCOL = 11
 
 AgentEffort = Literal["low", "medium", "high"]
 AgentRoute = Literal["work", "social", "out_of_scope", "unclear"]

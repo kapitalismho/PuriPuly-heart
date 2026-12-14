@@ -61,8 +61,9 @@ _PUNCTUATION = {
 
 
 class PhotoBlockParser:
-    def __init__(self, *, google: bool = False) -> None:
-        self._fields = ("box_2d" if google else "bbox", "source", "layout", "translation")
+    def __init__(self, *, google: bool = False, custom: bool = False) -> None:
+        self._boxes = ("bbox_2d", "box_2d", "bbox") if custom else ("box_2d" if google else "bbox",)
+        self._fields = (*self._boxes, "source", "layout", "translation")
         self._state = "preamble"
         self._depth = 0
         self._string: list[str] | None = None
@@ -191,7 +192,7 @@ class PhotoBlockParser:
             self._state = "block_key"
             return
         if self._state == "field_value":
-            if self._field_name == self._fields[0]:
+            if self._field_name in self._boxes:
                 if char != "[":
                     self._fail("bbox must be an array")
                 self._depth += 1
@@ -260,7 +261,7 @@ class PhotoBlockParser:
         elif self._state == "block_key":
             if value not in self._fields:
                 self._fail(f"unexpected block field {value!r}")
-            if value in self._seen_fields:
+            if value in self._seen_fields or (value in self._boxes and self._bbox is not None):
                 self._fail(f"duplicate block field {value!r}")
             self._seen_fields.add(value)
             self._field_name = value

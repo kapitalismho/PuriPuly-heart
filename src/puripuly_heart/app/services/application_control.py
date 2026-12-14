@@ -54,6 +54,7 @@ from puripuly_heart.app.ports.settings_view import (
     PhotoDeleteTranslatedSettingsIntent,
     PhotoEnabledSettingsIntent,
     PhotoRouteSettingsIntent,
+    PhotoServerSettingsIntent,
     PhotoStatusSnapshot,
     PromptApplyIntent,
     ProviderApplyIntent,
@@ -88,6 +89,11 @@ from puripuly_heart.app.services.translation_probe import (
     TRANSLATION_PROBE_METADATA,
     run_translation_probe,
     translation_probe_direction,
+)
+from puripuly_heart.config.photo_server import (
+    PHOTO_COORDINATES,
+    parse_photo_extra_body,
+    photo_endpoint,
 )
 from puripuly_heart.config.provider_values import (
     CUSTOM_STT_REALTIME_PROFILES,
@@ -213,6 +219,7 @@ COMMANDS = {
     "overlay.lock": "Lock/unlock desktop caption positioning",
     "overlay.size": "Select desktop overlay size",
     "overlay.position.reset": "Reset desktop overlay position",
+    "photo.test_coordinates": "Calibrate automatic coordinates on the custom photo server using synthetic text",
     "overlay.calibrate": "Begin, change, apply or cancel overlay calibration",
     "osc.discovery.retry": "Refresh or recover automatic OSC discovery without changing settings",
     "accounts.managed.refresh": "Re-read the managed credential's allowance without a translation request",
@@ -327,6 +334,7 @@ COMMAND_ARGUMENTS = {
     "gemma.prepare": {},
     "gemma.cancel": {},
     "overlay.position.reset": {},
+    "photo.test_coordinates": {},
     "osc.discovery.retry": {},
     "accounts.managed.refresh": {},
     "overlay.calibrate": {
@@ -342,6 +350,10 @@ IMMEDIATE = {
     **{f"readings.{key}": lambda v, k=key: ReadingSettingsIntent(k, v) for key in READING_SETTINGS},
     "photo.enabled": lambda v: PhotoEnabledSettingsIntent(v),
     "photo.route": lambda v: PhotoRouteSettingsIntent(v),
+    "photo.base_url": lambda v: PhotoServerSettingsIntent(base_url=v),
+    "photo.model": lambda v: PhotoServerSettingsIntent(model=v),
+    "photo.extra_body_json": lambda v: PhotoServerSettingsIntent(extra_body_json=v),
+    "photo.coordinates": lambda v: PhotoServerSettingsIntent(coordinates=v),
     "photo.delete_translated": lambda v: PhotoDeleteTranslatedSettingsIntent(v),
     "chatbox.source.enabled": lambda v: ChatboxSourceSettingsIntent(v),
     "chatbox.activation_notice.enabled": lambda v: ActivationNoticeSettingsIntent(v),
@@ -446,6 +458,9 @@ FREE_FORM_SETTINGS_FIELDS = frozenset(
         "local_llm.base_url",
         "local_llm.model",
         "local_llm.extra_body_json",
+        "photo.base_url",
+        "photo.model",
+        "photo.extra_body_json",
         "stt.custom.endpoint",
         "stt.custom.model",
         "stt.custom.extra_json",
@@ -535,6 +550,8 @@ def _photo_availability(photo: PhotoIntent | None, status: PhotoStatusSnapshot) 
     else:
         availability = "allowance_exhausted" if remaining == 0 else "ready"
     result = {"enabled": photo.enabled, "route": photo.route, "availability": availability}
+    if connected == "custom":
+        result["coordinates"] = status.coordinates
     if connected == "managed" and remaining is not None:
         result["remaining"] = remaining
         result["allowance"] = allowance
@@ -1037,6 +1054,10 @@ class ApplicationControlOwner:
         if not initial:
             self.events.publish({"topic": "settings", "revision": self._revision})
 
+    def notify_secret_change(self) -> None:
+        self._revision += 1
+        self.events.publish({"topic": "settings", "revision": self._revision})
+
     def _current_revision(self) -> int:
         return self._revision
 
@@ -1369,6 +1390,7 @@ class ApplicationControlOwner:
             "audio.output_device": output_devices,
             "overlay.target": list(OVERLAY_TARGETS),
             "photo.route": list(PHOTO_ROUTES),
+            "photo.coordinates": list(PHOTO_COORDINATES),
             "overlay.desktop_size": list(DESKTOP_FLET_SIZE_PRESET_ORDER),
             "osc.connection.mode": list(OSC_CONNECTION_MODES),
         }
@@ -2297,7 +2319,13 @@ class ApplicationControlOwner:
                 or operation.runtime_toggle is not None
                 or safe_capture_off
                 or safe_locale
-                or command in {"secrets.verify", "translation.probe", "recognition.probe"}
+                or command
+                in {
+                    "secrets.verify",
+                    "translation.probe",
+                    "recognition.probe",
+                    "photo.test_coordinates",
+                }
                 else self._resource_lock
             )
             if resource_lock is not None:
@@ -2397,6 +2425,11 @@ class ApplicationControlOwner:
                             command, arguments, locale_choices=self.locale_choices
                         )
                         deferred = ("recognition_probe", arguments["channel"])
+                    elif command == "photo.test_coordinates":
+                        _validate_command_args(
+                            command, arguments, locale_choices=self.locale_choices
+                        )
+                        deferred = ("photo_probe", None)
                     elif command == "text.submit":
                         _validate_command_args(
                             command, arguments, locale_choices=self.locale_choices
@@ -2433,6 +2466,16 @@ class ApplicationControlOwner:
                                 target_languages=deferred[1][1],
                                 channel=deferred[1][2],
                             )
+                        elif deferred[0] == "photo_probe":
+                            try:
+                                mode = await self.application.test_photo_coordinates()
+                            except ValueError:
+                                result = {
+                                    "status": "failed",
+                                    "error": {"code": "photo_calibration_failed"},
+                                }
+                            else:
+                                result = {"status": "applied", "coordinates": mode}
                         elif deferred[0] == "recognition_probe":
                             result = await run_recognition_probe(
                                 lambda: getattr(self.pipeline, "local_asr_runtime", None),
@@ -4480,6 +4523,16 @@ def _validate_settings_field(
         valid = value in OVERLAY_TARGETS
     elif name == "photo.route":
         valid = value in PHOTO_ROUTES
+    elif name == "photo.coordinates":
+        valid = value in PHOTO_COORDINATES
+    elif name in {"photo.base_url", "photo.extra_body_json"}:
+        try:
+            if name == "photo.base_url":
+                photo_endpoint(value)
+            else:
+                parse_photo_extra_body(value)
+        except ValueError:
+            valid = False
     elif name == "overlay.desktop_size":
         valid = value in DESKTOP_FLET_SIZE_PRESET_ORDER
     elif name == "overlay.background_alpha":

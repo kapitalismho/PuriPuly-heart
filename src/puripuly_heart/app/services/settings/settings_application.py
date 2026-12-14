@@ -54,6 +54,7 @@ from puripuly_heart.app.ports.settings_view import (
     PhotoDeleteTranslatedSettingsIntent,
     PhotoEnabledSettingsIntent,
     PhotoRouteSettingsIntent,
+    PhotoServerSettingsIntent,
     PromptApplyIntent,
     PromptSettingsSnapshot,
     ProviderApplyIntent,
@@ -355,6 +356,10 @@ def general_settings_snapshot(settings: object) -> GeneralSettingsSnapshot:
         photo_enabled=intent.photo.enabled,
         photo_route=intent.photo.route,
         photo_delete_translated=intent.photo.delete_translated,
+        photo_base_url=intent.photo.base_url,
+        photo_model=intent.photo.model,
+        photo_extra_body_json=json.dumps(intent.photo.extra_body, ensure_ascii=False, indent=2),
+        photo_coordinates=intent.photo.coordinates,
         chatbox_source_format=intent.osc.chatbox_source_format,
         chatbox_custom_format=intent.osc.chatbox_custom_format,
         japanese_furigana=intent.readings.japanese_furigana,
@@ -638,6 +643,27 @@ def materialize_immediate_settings_intent(
         updated = _with_intent(updated, photo=replace(updated.intent.photo, enabled=intent.enabled))
     elif isinstance(intent, PhotoRouteSettingsIntent):
         updated = _with_intent(updated, photo=replace(updated.intent.photo, route=intent.route))
+    elif isinstance(intent, PhotoServerSettingsIntent):
+        from puripuly_heart.config.photo_server import (
+            PHOTO_COORDINATES,
+            parse_photo_extra_body,
+            photo_endpoint,
+        )
+
+        photo = updated.intent.photo
+        if intent.base_url is not None:
+            if intent.base_url:
+                photo_endpoint(intent.base_url)
+            photo = replace(photo, base_url=intent.base_url.strip())
+        if intent.model is not None:
+            photo = replace(photo, model=intent.model.strip())
+        if intent.extra_body_json is not None:
+            photo = replace(photo, extra_body=parse_photo_extra_body(intent.extra_body_json))
+        if intent.coordinates is not None:
+            if intent.coordinates not in PHOTO_COORDINATES:
+                raise ValueError("invalid photo coordinates")
+            photo = replace(photo, coordinates=intent.coordinates)
+        updated = _with_intent(updated, photo=photo)
     elif isinstance(intent, PhotoDeleteTranslatedSettingsIntent):
         updated = _with_intent(
             updated,

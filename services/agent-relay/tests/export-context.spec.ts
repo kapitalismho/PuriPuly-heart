@@ -31,6 +31,15 @@ describe('offline emitted relay context export', () => {
       instructions: 'Exact emitted social instructions.', tools: [], reasoning: { effort: 'low' } });
   });
 
+  it('keeps the Decider questions and privacy policy but never exports per-turn state', () => {
+    const [user] = input.slice(-1);
+    const context = { model: 'perplexity/pplx-decider-v1.3:free', provider: { data_collection: 'deny' },
+      questions: { route: { type: 'choice', instructions: 'Classify.', criteria: { work: '' } } } };
+    expect(extractContext({ ...context, state: user.content }, [user])).toEqual({ ...context, input_prefix: [] });
+    expect(() => extractContext({ ...context, state: 'changed' }, [user])).toThrow('changed client input');
+    expect(() => extractContext({ ...context, state: user.content, input: 'private' }, [user])).toThrow('Unrecognized');
+  });
+
   it('never treats sampled allow_tools-dependent choice as static context', () => {
     const body = { model: 'gpt-5.6-terra', input: [prefix, ...input], tools: [{ type: 'function', name: 'synthetic_tool' }] };
     expect(extractContext({ ...body, tool_choice: 'auto' }, input))

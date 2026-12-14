@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
@@ -11,13 +15,25 @@ import httpx
 from puripuly_heart.app.adapters.photo_access import PhotoManagedCredentialOwner, photo_token_error
 from puripuly_heart.app.ports.agent_chat import AgentTokenPort, AgentTransportError
 from puripuly_heart.app.ports.settings_secrets import SettingsSecretStorePort
+from puripuly_heart.config.photo_server import (
+    PHOTO_COORDINATES,
+    photo_endpoint,
+    validate_photo_extra_body,
+)
 from puripuly_heart.config.service_endpoints import DEFAULT_PHOTO_RELAY_ENDPOINT
+from puripuly_heart.config.settings_vnext.schema import PhotoIntent
 from puripuly_heart.core import network_clients
 from puripuly_heart.core.chatgpt.session import ChatGptSession
 from puripuly_heart.core.external_network import NetworkConfigurationError
 from puripuly_heart.core.first_party_http import response_evidence
 from puripuly_heart.core.owned_thread import run_owned_thread_call
+from puripuly_heart.core.photo.coordinates import (
+    calibrated_coordinates,
+    calibration_request,
+    inferred_coordinates,
+)
 from puripuly_heart.core.photo.lifecycle import PhotoRoute
+from puripuly_heart.core.photo.parsing import PhotoBlockParser, PhotoParseError
 from puripuly_heart.core.photo.protocol import PhotoProviderError
 from puripuly_heart.providers.photo import (
     OpenAIPhotoConnection,
@@ -27,6 +43,7 @@ from puripuly_heart.providers.photo import (
     make_photo_connection,
     report_first_party_photo_transport_failure,
 )
+from puripuly_heart.providers.photo_custom import CustomPhotoConnection, PhotoChatClient
 
 
 def photo_route_kind(route: PhotoRoute | None) -> str | None:
@@ -38,7 +55,22 @@ def photo_route_kind(route: PhotoRoute | None) -> str | None:
         return "gemini"
     if route.identity.startswith("openai-"):
         return "openai"
-    return "managed"
+    if route.identity.startswith("custom-"):
+        return "custom"
+    if route.identity in ("managed-luna", "benchmark-managed-openrouter-luna"):
+        return "managed"
+    return None
+
+
+_CALIBRATION_TIMEOUT = 300.0
+
+
+@dataclass(slots=True)
+class _CustomServer:
+    identity: str
+    client: PhotoChatClient
+    coordinates: str | None
+    calibration_revision: int = 0
 
 
 @dataclass(slots=True)
@@ -52,12 +84,24 @@ class PhotoProviderAdapter:
     broker_base_url: Callable[[], str] = lambda: ""
     installation_id: Callable[[], Awaitable[str]] | None = None
     selected_route: Callable[[], str] = lambda: "managed"
+    photo_settings: Callable[[], PhotoIntent] = PhotoIntent
+    calibration_path: Path | None = None
+    _custom: _CustomServer | None = field(default=None, init=False, repr=False)
     _comparison_access: PhotoManagedCredentialOwner | None = field(default=None, init=False)
     _http: httpx.AsyncClient | None = field(default=None, init=False)
     _allowance_seen: tuple[int, int, date] | None = field(default=None, init=False)
 
     async def resolve_route(self) -> PhotoRoute | None:
         route = self.benchmark_route or self.selected_route()
+        if route == "custom":
+            settings = self.photo_settings()
+            try:
+                key = await run_owned_thread_call(lambda: self.secret_store().get("photo_api_key"))
+            except Exception:
+                return None
+            if settings != self.photo_settings() or self.selected_route() != "custom":
+                return None
+            return self._custom_route(settings, (key or "").strip())
         if route == "chatgpt":
             return await run_owned_thread_call(self._chatgpt_route)
         if route == "gemini":
@@ -84,6 +128,99 @@ class PhotoProviderAdapter:
         if route != "personal":
             raise ValueError("unsupported photo access")
         return await run_owned_thread_call(self._observe_route)
+
+    def _custom_route(self, settings: PhotoIntent, key: str) -> PhotoRoute | None:
+        model = settings.model.strip()
+        mode = settings.coordinates
+        if (
+            not model
+            or mode not in PHOTO_COORDINATES
+            or (key and not (key.isascii() and key.isprintable()))
+        ):
+            return None
+        try:
+            endpoint = photo_endpoint(settings.base_url)
+            validate_photo_extra_body(settings.extra_body)
+        except ValueError:
+            return None
+        digest = hashlib.sha256(
+            json.dumps(
+                [settings.base_url, settings.model, key, mode, settings.extra_body], sort_keys=True
+            ).encode()
+        ).hexdigest()
+        identity = "custom-" + digest
+        server = self._custom
+        if server is None or server.identity != identity:
+            coordinates = inferred_coordinates(model) if mode == "auto" else mode
+            if coordinates is None and self.calibration_path is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    saved = json.loads(self.calibration_path.read_text(encoding="utf-8"))
+                    if (
+                        isinstance(saved, dict)
+                        and saved.get("identity") == identity
+                        and saved.get("coordinates") in PHOTO_COORDINATES[1:]
+                    ):
+                        coordinates = saved["coordinates"]
+            server = _CustomServer(
+                identity, PhotoChatClient(endpoint, model, key, settings.extra_body), coordinates
+            )
+            self._custom = server
+        return PhotoRoute(
+            identity,
+            lambda _: CustomPhotoConnection(server.client, lambda: self._coordinates(server)),
+        )
+
+    @property
+    def custom_coordinates(self) -> str | None:
+        return self._custom.coordinates if self._custom is not None else None
+
+    async def _coordinates(self, server: _CustomServer, *, force: bool = False) -> str:
+        if not force and server.coordinates is not None:
+            return server.coordinates
+        revision = server.calibration_revision
+        jpeg, prompt = calibration_request()
+        parser = PhotoBlockParser(custom=True)
+        try:
+            async with asyncio.timeout(_CALIBRATION_TIMEOUT):
+                async with contextlib.aclosing(server.client.stream(jpeg, prompt)) as stream:
+                    async for text in stream:
+                        parser.feed(text)
+                result = calibrated_coordinates(parser.finish())
+                current = await self.resolve_route()
+        except TimeoutError:
+            raise PhotoProviderError("photo_timeout", retryable=False) from None
+        except PhotoParseError:
+            raise PhotoProviderError("photo_coordinates_uncertain", retryable=False) from None
+        if current is None or current.identity != server.identity or server is not self._custom:
+            raise PhotoProviderError("photo_route_changed", retryable=False)
+        if revision != server.calibration_revision:
+            if server.coordinates != result:
+                raise PhotoProviderError("photo_coordinates_uncertain", retryable=False)
+            return result
+        server.calibration_revision += 1
+        server.coordinates = result
+        if self.calibration_path is not None:
+            with contextlib.suppress(OSError):
+                self.calibration_path.write_text(
+                    json.dumps({"identity": server.identity, "coordinates": result}),
+                    encoding="utf-8",
+                )
+        return result
+
+    async def test_coordinates(self) -> str:
+        route = await self.resolve_route()
+        settings = self.photo_settings()
+        if (
+            photo_route_kind(route) != "custom"
+            or self._custom is None
+            or settings.coordinates != "auto"
+            or inferred_coordinates(settings.model) is not None
+        ):
+            raise ValueError("photo calibration unavailable")
+        try:
+            return await self._coordinates(self._custom, force=True)
+        except PhotoProviderError, OSError:
+            raise ValueError("photo calibration failed") from None
 
     async def allowance(self) -> tuple[int, int] | None:
         endpoint = urlsplit(self.relay_endpoint)

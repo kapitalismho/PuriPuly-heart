@@ -121,3 +121,22 @@ def render_photo_prompt(
         _coordinate_field="box_2d" if google else "bbox",
         _layout=layout,
     )
+
+
+def custom_photo_prompt(target_language: str, width: int, height: int, mode: str) -> PhotoPrompt:
+    prompt = render_photo_prompt(target_language, width, height)
+    field, order, units = {
+        "normalized_xyxy": ("bbox_2d", "xmin, ymin, xmax, ymax", "normalized to 0-1000"),
+        "normalized_yxyx": ("box_2d", "ymin, xmin, ymax, xmax", "normalized to 0-1000"),
+        "pixel_xyxy": (
+            "bbox_2d",
+            "xmin, ymin, xmax, ymax",
+            f"in pixels of the {width}x{height} image",
+        ),
+    }[mode]
+    instructions = prompt.instructions.replace(
+        "Follow the supplied JSON schema.",
+        'Return only a JSON object {"blocks":[...]} with one object per block. '
+        'If there is no text, return {"blocks":[]}.',
+    ).replace(_BBOX_LINE, f"{field}: [{order}] as four integers tightly around its text, {units};")
+    return PhotoPrompt(instructions, prompt.user_message, field, True)
