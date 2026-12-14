@@ -12,7 +12,7 @@
 
 ## Shared work context
 
-- Read the current issue and governing decisions before work or GitHub updates. Preserve scope and exclusions.
-- Issue Types and area labels narrow current work. The [Project queue](https://github.com/users/kapitalismho/projects/2/views/8) shows priority, severity, effort and stage; its [README](https://github.com/users/kapitalismho/projects/2/views/8?pane=info) defines them. Membership is not authorization.
-- For prior decisions, search open and closed issues: lexical for names or errors, GitHub hybrid for symptoms. Older work may lack today's metadata. Confirm the decision in the original discussion or evidence.
-- Publish GitHub updates in English without sensitive data. Keep decisions, verification scenarios and results with their issue or PR. Correct inaccurate guidance in unprotected documents.
+- Use this GitHub repository (issues, PRs, Project) as the shared knowledge base; read the current issue and governing decisions before acting, and preserve scope and exclusions.
+- Narrow current work with Issue Types, area labels, and the [Project queue](https://github.com/users/kapitalismho/projects/2/views/8) ([README](https://github.com/users/kapitalismho/projects/2/views/8?pane=info)); membership is not authorization.
+- For prior decisions, search open and closed issues (lexical for names/errors, hybrid for symptoms) and confirm in the source thread; older work may lack current metadata.
+- Publish GitHub updates in English without sensitive data, keeping decisions, verification scenarios, and results on their issue or PR. Fix inaccurate guidance in unprotected docs.
