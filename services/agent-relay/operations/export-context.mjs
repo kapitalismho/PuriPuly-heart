@@ -12,6 +12,7 @@ const migrationsDefault = fileURLToPath(new URL('../migrations/', import.meta.ur
 const tokenSecret = 'puri-context-export-synthetic-token-secret-only';
 const installation = createHash('sha256').update('puri-context-export-synthetic-installation').digest('hex');
 const dummyKey = 'synthetic-context-export-no-provider-access';
+const decider = 'perplexity/pplx-decider-v1.3:free';
 const staticFields = new Set(['model', 'instructions', 'tools', 'questions', 'reasoning',
   'prompt_cache_options', 'store', 'stream', 'parallel_tool_calls', 'max_output_tokens', 'include', 'provider']);
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -52,15 +53,15 @@ async function emittedModules(entry) {
 }
 
 export function extractContext(upstream, input) {
-  const direct = upstream?.model === 'gemini-decision-1';
-  if (direct ? input.length !== 1 || upstream.input !== input[0].content
+  const decisionField = upstream?.model === decider ? 'state' : upstream?.model === 'gemini-decision-1' ? 'input' : null;
+  if (decisionField ? input.length !== 1 || upstream[decisionField] !== input[0].content
     : !Array.isArray(upstream?.input) || upstream.input.length < input.length
       || !isDeepStrictEqual(upstream.input.slice(upstream.input.length - input.length), input)) {
     throw new Error('The emitted Worker changed client input instead of prepending a static context.');
   }
-  const context = { input_prefix: direct ? [] : upstream.input.slice(0, upstream.input.length - input.length) };
+  const context = { input_prefix: decisionField ? [] : upstream.input.slice(0, upstream.input.length - input.length) };
   for (const [key, value] of Object.entries(upstream)) {
-    if (['input', 'safety_identifier', 'tool_choice'].includes(key)) continue;
+    if (key === (decisionField ?? 'input') || key === 'safety_identifier' || key === 'tool_choice') continue;
     if (!staticFields.has(key)) throw new Error(`Unrecognized outbound static field ${key}; extend the manifest explicitly.`);
     context[key] = value;
   }
@@ -86,7 +87,7 @@ function samples() {
 }
 
 export async function exportRelayContext({ emitted, relayBuild, migrations = migrationsDefault,
-  compatibilityDate, compatibilityFlags = [], protocol = 10, museBenchmark = false }) {
+  compatibilityDate, compatibilityFlags = [], protocol = 11, museBenchmark = false }) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(compatibilityDate ?? '')
     || !Array.isArray(compatibilityFlags) || compatibilityFlags.some((flag) => typeof flag !== 'string')) {
     throw new Error('Supply the measured Worker compatibility date and flags explicitly.');
@@ -114,8 +115,10 @@ export async function exportRelayContext({ emitted, relayBuild, migrations = mig
         AGENT_MUSE_MODE: museBenchmark ? 'benchmark-only' : 'disabled', PURI_TOKEN_SECRET: tokenSecret, AGENT_SERVICE_ENABLED: 'true' },
       d1Databases: ['AGENT_USAGE_DB'],
       async outboundService(request) {
-        const direct = pending?.sample.id === 'classify';
-        const expected = direct ? 'https://generativelanguage.googleapis.com/v1beta/decisions'
+        const classification = pending?.sample.id === 'classify';
+        const direct = classification && museBenchmark;
+        const expected = classification
+          ? direct ? 'https://generativelanguage.googleapis.com/v1beta/decisions' : 'https://openrouter.ai/api/alpha/decisions'
           : museBenchmark ? 'https://openrouter.ai/api/v1/responses' : 'https://api.openai.com/v1/responses';
         if (!pending || request.url !== expected || request.method !== 'POST'
           || (direct ? request.headers.get('x-goog-api-key') !== dummyKey : request.headers.get('authorization') !== `Bearer ${dummyKey}`)) {
@@ -125,8 +128,10 @@ export async function exportRelayContext({ emitted, relayBuild, migrations = mig
         const outbound = await request.json();
         pending.bodies.push(outbound);
         const usage = { input_tokens: 0, output_tokens: 0 };
-        if (direct) return Response.json({ answers: Object.fromEntries(Object.entries(outbound.questions).map(([name, q]) =>
-          [name, { type: 'choice', choice: Object.keys(q.criteria)[0] }])), usage: { total_input_tokens: 0, total_output_tokens: 0 } });
+        if (classification) return Response.json({ model: outbound.model,
+          answers: Object.fromEntries(Object.entries(outbound.questions).map(([name, q]) =>
+            [name, { type: 'choice', choice: Object.keys(q.criteria)[0] }])),
+          usage: direct ? { total_input_tokens: 0, total_output_tokens: 0 } : { ...usage, cost: 0 } });
         const response = { id: 'controlled-context-export', model: outbound.model, object: 'response', status: 'completed', output: [], usage };
         return new Response(`data: ${JSON.stringify({ type: 'response.completed', response })}\n\n`, {
           headers: { 'content-type': 'text/event-stream' },
@@ -157,7 +162,8 @@ export async function exportRelayContext({ emitted, relayBuild, migrations = mig
         throw new Error(`Controlled ${sample.route ?? sample.id} capture failed (${response.status}); no manifest was exported.`);
       }
       const upstream = pending.bodies[0];
-      const expectedModel = classification ? 'gemini-decision-1' : museBenchmark ? 'meta/muse-ember-1.1:free' : 'gpt-5.6-terra';
+      const expectedModel = classification ? (museBenchmark ? 'gemini-decision-1' : decider)
+        : museBenchmark ? 'meta/muse-ember-1.1:free' : 'gpt-5.6-terra';
       const identity = classification || museBenchmark ? undefined : installation;
       if (upstream.model !== expectedModel || upstream.safety_identifier !== identity) throw new Error('Unexpected model or identity boundary.');
       const tools = sample.allow_tools && sample.id === 'work';
@@ -206,12 +212,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       migrations: { type: 'string' }, 'compatibility-date': { type: 'string' },
       'compatibility-flag': { type: 'string', multiple: true },
       'muse-benchmark': { type: 'boolean' },
-      protocol: { type: 'string', default: '10' },
+      protocol: { type: 'string' },
     } });
     if (!values.emitted || !values.output) throw new Error('Use --emitted <Wrangler index.js> --output <new manifest.json> --compatibility-date <date> [--compatibility-flag <flag>] [--relay-build <expected entry SHA256>] [--migrations <directory>].');
     const manifest = await exportRelayContext({ emitted: values.emitted, relayBuild: values['relay-build'],
       migrations: values.migrations, compatibilityDate: values['compatibility-date'], compatibilityFlags: values['compatibility-flag'],
-      protocol: Number(values.protocol), museBenchmark: values['muse-benchmark'] });
+      protocol: values.protocol === undefined ? undefined : Number(values.protocol), museBenchmark: values['muse-benchmark'] });
     await writeFile(values.output, `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' });
     console.log(JSON.stringify({ status: 'controlled_context_exported', diagnostic_only: true,
       external_model_calls: 0, relay_build: manifest.relay_build, output: values.output }));

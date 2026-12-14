@@ -32,6 +32,8 @@ PHOTO_FAILURE_CODES = frozenset(
         "photo_incomplete",
         "photo_parse_failed",
         "photo_no_usable_blocks",
+        "photo_coordinates_uncertain",
+        "photo_coordinate_space_mismatch",
         "photo_request_failed",
         "photo_preparation_failed",
     }
@@ -41,6 +43,7 @@ PHOTO_FAILURE_CODES = frozenset(
 @dataclass(frozen=True, slots=True)
 class PhotoRequestSent:
     monotonic_time: float
+    coordinates: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

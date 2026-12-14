@@ -67,6 +67,7 @@ from puripuly_heart.app.ports.settings_view import (
     PhotoDeleteTranslatedSettingsIntent,
     PhotoEnabledSettingsIntent,
     PhotoRouteSettingsIntent,
+    PhotoServerSettingsIntent,
     PhotoStatusSnapshot,
     PromptApplyIntent,
     PromptSettingsSnapshot,
@@ -110,6 +111,11 @@ from puripuly_heart.config.llm_profiles import (
 from puripuly_heart.config.overlay_calibration import (
     OVERLAY_CALIBRATION_ANCHORS,
     OverlayCalibration,
+)
+from puripuly_heart.config.photo_server import (
+    PHOTO_COORDINATES,
+    parse_photo_extra_body,
+    photo_endpoint,
 )
 from puripuly_heart.config.prompts import load_prompt_for_provider
 from puripuly_heart.config.provider_values import (
@@ -156,6 +162,7 @@ from puripuly_heart.core.chatbox_format import (
 from puripuly_heart.core.diagnostics import exception_diagnostics
 from puripuly_heart.core.http_extensions import http_extension_secret_key
 from puripuly_heart.core.language import get_stt_compatibility_warning
+from puripuly_heart.core.photo.coordinates import inferred_coordinates
 from puripuly_heart.core.stt.custom import (
     CustomSTTConfigurationError,
     normalize_custom_stt_extra,
@@ -267,8 +274,9 @@ _SPEAKER_DIARIZATION_EDITS: dict[STTProviderName, type] = {
 _CENTER_ALIGNMENT = ft.Alignment(0, 0)
 _SETTINGS_SUBTAB_ORDER = ("api", "photo", "general", "overlay")
 _PHOTO_MODEL_ROUTES = {
-    "luna": tuple(route for route in PHOTO_ROUTES if route != "gemini"),
+    "luna": ("managed", "chatgpt", "openai"),
     "gemini": ("gemini",),
+    "custom": ("custom",),
 }
 
 
@@ -280,7 +288,7 @@ def _chatbox_source_label(include_source: bool, settings: GeneralSettingsSnapsho
 
 
 def _photo_model_for_route(route: str) -> str:
-    return "gemini" if route == "gemini" else "luna"
+    return route if route in {"gemini", "custom"} else "luna"
 
 
 _OVERLAY_MODE_STEAMVR_COMPATIBILITY = "steamvr_compatibility"
@@ -766,6 +774,8 @@ class SettingsView(ft.Column):
         self.on_loopback_capture_summary = general.loopback_capture_summary
         self.on_osc_effective_ports = general.osc_effective_ports
         self.photo_status = general.photo_status
+        self.test_photo_coordinates = general.test_photo_coordinates
+        self.save_photo_key = general.save_photo_key
         self.on_prompt_apply_settings = prompt.prompt_apply_settings
         self.on_pending_prompt_changed = prompt.pending_prompt_changed
         self.on_desktop_overlay_lock_change = overlay.desktop_overlay_lock_change
@@ -2643,7 +2653,7 @@ class SettingsView(ft.Column):
                 self._custom_stt_api_key,
                 self._local_llm_api_key,
             ),
-            "photo": (self._photo_gemini_key, self._photo_openai_key),
+            "photo": (self._photo_gemini_key, self._photo_openai_key, self._photo_server_key),
         }
 
         self._settings_subtab_shell = self._build_settings_subtab_shell(
@@ -2693,9 +2703,144 @@ class SettingsView(ft.Column):
                 _update_control_if_mounted(field)
         return self._on_secret_change(key, value)
 
+    def _build_photo_server(self) -> ft.Control:
+        self._photo_testing = False
+        self._photo_fields = {
+            name: ft.TextField(
+                label=t(f"settings.local_llm.{name}"),
+                border_radius=12,
+                border_color=COLOR_DIVIDER,
+                focused_border_color=COLOR_PRIMARY,
+                text_size=20,
+                color=COLOR_NEUTRAL_DARK,
+                multiline=name == "extra_body",
+                min_lines=2 if name == "extra_body" else 1,
+                max_lines=5 if name == "extra_body" else 1,
+                on_blur=self._save_photo_server,
+                on_submit=self._save_photo_server,
+            )
+            for name in ("base_url", "model", "extra_body")
+        }
+        self._photo_server_key = ApiKeyField(
+            "settings.local_llm.api_key",
+            "photo_api_key",
+            "photo",
+            on_verify=None,
+            on_save=self._save_photo_key,
+            show_status=False,
+            show_snackbar=lambda msg, bg: (
+                self.show_snackbar(msg, bg) if self.show_snackbar else None
+            ),
+        )
+        self._photo_coordinates = self._build_action_button("", self._choose_photo_coordinates)
+        self._photo_test = self._build_action_button(
+            "", self._test_photo_server, default_color=COLOR_PRIMARY
+        )
+        self._photo_hint = ft.Text(size=16, color=COLOR_SECONDARY)
+        return self._wrap_card(
+            ft.Column(
+                [
+                    self._photo_fields["base_url"],
+                    self._photo_fields["model"],
+                    self._photo_server_key,
+                    ft.Row([self._photo_coordinates, self._photo_test], wrap=True),
+                    self._photo_hint,
+                    self._photo_fields["extra_body"],
+                ],
+                spacing=10,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
+            height=None,
+            expand=False,
+        )
+
+    def _save_photo_key(self, key: str, value: str) -> None:
+        self._photo_status = None
+        self._sync_photo_status_cards()
+        if self.save_photo_key is not None:
+            self.save_photo_key(key, value.strip())
+
+    def _save_photo_server(self, _event=None, *, coordinates: str | None = None) -> bool:
+        general = self._general_snapshot
+        if general is None or general.photo_route != "custom":
+            return False
+        url, model, body = self._photo_fields.values()
+        url.error = model.error = body.error = None
+        try:
+            photo_endpoint(url.value or "")
+        except ValueError:
+            url.error = t("settings.local_llm.base_url.invalid")
+        try:
+            parsed = parse_photo_extra_body(body.value or "")
+        except ValueError:
+            body.error = t("settings.photo.invalid_body")
+        if body.error and not url.error:
+            _update_control_if_mounted(self._photo_server)
+            return False
+        valid = not url.error
+        updated = replace(
+            general,
+            photo_base_url=url.value.strip() if valid else "",
+            photo_model=(model.value or "").strip(),
+            photo_extra_body_json=(
+                json.dumps(parsed, ensure_ascii=False, indent=2)
+                if valid
+                else general.photo_extra_body_json
+            ),
+            photo_coordinates=coordinates or general.photo_coordinates,
+        )
+        if updated != general:
+            self._general_snapshot = updated
+            self._photo_status = None
+            self._emit_settings_changed(
+                PhotoServerSettingsIntent(
+                    updated.photo_base_url,
+                    updated.photo_model,
+                    updated.photo_extra_body_json,
+                    updated.photo_coordinates,
+                )
+            )
+        if not updated.photo_model:
+            model.error = t("settings.local_llm.model.required")
+        self._sync_photo_status_cards()
+        return valid and bool(updated.photo_model)
+
+    def _choose_photo_coordinates(self, _event) -> None:
+        SettingsModal(
+            self.page,
+            t("settings.photo.coordinates.title"),
+            [
+                OptionItem(value=mode, label=t(f"settings.photo.coordinates.{mode}"))
+                for mode in PHOTO_COORDINATES
+            ],
+            lambda value: self._save_photo_server(coordinates=value),
+        ).open(self._general_snapshot.photo_coordinates)
+
+    async def _test_photo_server(self, _event) -> None:
+        if (
+            self._photo_testing
+            or not self._save_photo_server()
+            or self.test_photo_coordinates is None
+        ):
+            return
+        general = self._general_snapshot
+        self._photo_testing = True
+        self._sync_photo_status_cards()
+        try:
+            mode = await self.test_photo_coordinates()
+            if general == self._general_snapshot:
+                self._photo_status = PhotoStatusSnapshot("custom", coordinates=mode)
+        except ValueError:
+            if self.show_snackbar:
+                self.show_snackbar(t("settings.photo.test_failed"), COLOR_ERROR)
+        finally:
+            self._photo_testing = False
+            self._sync_photo_status_cards()
+
     def _build_photo_surface_slots(self) -> SettingsPhotoSurfaceSlots:
         self._photo_status: PhotoStatusSnapshot | None = None
         self._photo_status_pending = False
+        self._photo_server = self._build_photo_server()
         self._photo_enabled_title = self._unit_card_title(t("settings.photo.enabled.title"))
         self._photo_enabled_text = self._build_clickable_text(
             t("settings.photo.state.on"),
@@ -2760,6 +2905,7 @@ class SettingsView(ft.Column):
             chatgpt_account=self._photo_chatgpt_view.card,
             openai_key=self._photo_openai_card,
             gemini_key=self._photo_gemini_card,
+            custom_server=self._photo_server,
             enabled=self._wrap_unit_card(
                 title=self._photo_enabled_title,
                 value=self._photo_enabled_text,
@@ -2799,6 +2945,26 @@ class SettingsView(ft.Column):
             control.disabled = general is None
         route = self._photo_route()
         self._photo_chatgpt_view.card.visible = general is not None and route == "chatgpt"
+        self._photo_server_key.set_visible(route == "custom", surface=self._photo_server)
+        if general is not None and route == "custom":
+            for name, value in zip(
+                self._photo_fields,
+                (general.photo_base_url, general.photo_model, general.photo_extra_body_json),
+                strict=True,
+            ):
+                control = self._photo_fields[name]
+                control.label = t(f"settings.local_llm.{name}")
+                if not general.photo_base_url and (
+                    self._photo_fields["base_url"].error or self._photo_fields["extra_body"].error
+                ):
+                    continue
+                control.value = value
+                control.error = (
+                    t("settings.local_llm.model.required")
+                    if name == "model" and not value
+                    else None
+                )
+        _update_control_if_mounted(self._photo_server)
         self._photo_openai_key.set_visible(
             general is not None and route == "openai", surface=self._photo_openai_card
         )
@@ -2829,6 +2995,31 @@ class SettingsView(ft.Column):
     def _sync_photo_status_cards(self) -> None:
         status = self._photo_status
         managed = self._photo_route() == "managed"
+        if self._photo_route() == "custom":
+            general = self._general_snapshot
+            mode = general.photo_coordinates
+            inferred = inferred_coordinates(general.photo_model)
+            auto = mode == "auto"
+            effective = inferred or (
+                status.coordinates if status and status.route == "custom" else None
+            )
+            label = t(f"settings.photo.coordinates.{mode}")
+            if auto and effective:
+                label += f" · {t(f'settings.photo.coordinates.{effective}')}"
+            _set_text_button_label(
+                self._photo_coordinates, f"{t('settings.photo.coordinates.title')}: {label}"
+            )
+            self._photo_test.visible = auto and inferred is None
+            self._photo_test.disabled = self._photo_testing
+            _set_text_button_label(
+                self._photo_test,
+                t("settings.photo.testing" if self._photo_testing else "settings.photo.test"),
+            )
+            self._photo_hint.visible = self._photo_test.visible
+            self._photo_hint.value = t(
+                "settings.photo.tested" if effective else "settings.photo.test_hint"
+            )
+            _update_control_if_mounted(self._photo_server)
         self._photo_remaining_card.visible = managed
         if status is None:
             self._photo_remaining_bar.set_percent(None)
@@ -2846,7 +3037,8 @@ class SettingsView(ft.Column):
         if (
             getattr(self, "photo_status", None) is None
             or self._photo_status_pending
-            or self._photo_route() != "managed"
+            or self._photo_testing
+            or self._photo_route() not in {"managed", "custom"}
         ):
             return
         self._photo_status_pending = True
@@ -2855,13 +3047,15 @@ class SettingsView(ft.Column):
             self._photo_status_pending = False
 
     async def _refresh_photo_status(self) -> None:
+        general = self._general_snapshot
         try:
             status = await self.photo_status()
         except Exception:
             status = PhotoStatusSnapshot(None)
         finally:
             self._photo_status_pending = False
-        self.set_photo_status(status)
+        if general == self._general_snapshot:
+            self.set_photo_status(status)
 
     def _on_photo_enabled_click(self, e) -> None:
         if self._general_snapshot is None:
@@ -2932,7 +3126,8 @@ class SettingsView(ft.Column):
         self._photo_status = None
         self._sync_photo_setting_cards()
         self._emit_settings_changed(PhotoRouteSettingsIntent(value))
-        self.refresh_photo_status()
+        if value == "managed":
+            self.refresh_photo_status()
 
     def _on_photo_delete_translated_click(self, e) -> None:
         if self._general_snapshot is None:
@@ -4425,6 +4620,8 @@ class SettingsView(ft.Column):
                 elevenlabs_scribe_key.value = snapshot.elevenlabs_scribe_api_key
         if snapshot.soniox_api_key is not None:
             self._soniox_key.value = snapshot.soniox_api_key
+        if snapshot.photo_api_key is not None:
+            self._photo_server_key.value = snapshot.photo_api_key
         if snapshot.local_llm_api_key is not None:
             self._local_llm_api_key.value = snapshot.local_llm_api_key
         if snapshot.custom_stt_api_key is not None:

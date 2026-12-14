@@ -703,11 +703,12 @@ async def test_cli_photo_settings_apply_and_survive_restart(tmp_path, monkeypatc
         await app.start()
         control = app.control()
         control.bind_instance("photo-settings-control")
-        assert (await control.query("settings.current", {}))["settings"]["intent"]["photo"] == {
-            "enabled": True,
-            "route": "managed",
-            "delete_translated": False,
-        }
+        initial = (await control.query("settings.current", {}))["settings"]["intent"]["photo"]
+        assert (
+            initial["enabled"]
+            and initial["route"] == "managed"
+            and not initial["delete_translated"]
+        )
         submitted = await control.submit(
             "settings.apply",
             {
@@ -736,9 +737,97 @@ async def test_cli_photo_settings_apply_and_survive_restart(tmp_path, monkeypatc
         restored = restarted.control()
         restored.bind_instance("photo-settings-restarted")
         photo = (await restored.query("settings.current", {}))["settings"]["intent"]["photo"]
-        assert photo == {"enabled": False, "route": "gemini", "delete_translated": True}
+        assert not photo["enabled"] and photo["route"] == "gemini" and photo["delete_translated"]
     finally:
         await restarted.stop()
+
+
+@pytest.mark.asyncio
+async def test_cli_custom_photo_configuration_is_local_and_fails_closed(tmp_path, monkeypatch):
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(path)
+    app = compose_headless_application(path)
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("custom-photo-control")
+
+        async def apply(request_id, **changes):
+            submitted = await control.submit(
+                "settings.apply",
+                {"changes": {f"photo.{key}": value for key, value in changes.items()}},
+                request_id=request_id,
+            )
+            return await control.wait(submitted["operation_id"], timeout=10)
+
+        await apply("incomplete", route="custom")
+        missing = await control.query("photo.status", {"refresh": True})
+        assert missing["route"] == "custom" and missing["availability"] == "not_connected"
+        assert "allowance" not in missing and "remaining" not in missing
+        for key, value in (
+            ("base_url", "https://private:credentials@host"),
+            ("coordinates", "unknown"),
+            ("extra_body_json", '{"Authorization":"private-bearer"}'),
+        ):
+            rejected = await apply(key, **{key: value})
+            assert rejected["status"] == "rejected"
+            assert "private" not in json.dumps(rejected)
+        await apply(
+            "configured",
+            base_url="http://private-host",
+            model="private-model",
+            coordinates="pixel_xyxy",
+            extra_body_json='{"temperature":0.3}',
+        )
+        available = await control.query("photo.status", {"refresh": True})
+        assert available["availability"] == "ready" and available["coordinates"] == "pixel_xyxy"
+        assert "private" not in json.dumps(available)
+    finally:
+        await app.stop()
+
+
+async def test_coordinate_test_allows_key_change_and_rejects_stale_deletion(tmp_path, monkeypatch):
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    path = tmp_path / "settings.json"
+    isolated_settings(path, photo=PhotoIntent(route="custom", model="my-alias"))
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_test():
+        started.set()
+        await release.wait()
+        raise ValueError("calibration failed")
+
+    app = compose_headless_application(path)
+    monkeypatch.setattr(app, "test_photo_coordinates", slow_test)
+    try:
+        await app.start()
+        control = app.control()
+        control.bind_instance("photo-key-control")
+        assert await app.persist_provider_secret_change("photo_api_key", "original")
+        revision = (await control.query("settings.current", {}))["revision"]
+        probe = await control.submit("photo.test_coordinates", {}, request_id="probe")
+        await asyncio.wait_for(started.wait(), timeout=3)
+        replace_key = await control.submit(
+            "secrets.set", {"name": "photo_api_key", "value": "replacement"}, request_id="replace"
+        )
+        saved = await control.wait(replace_key["operation_id"], timeout=3)
+        assert saved["status"] == "applied"
+        delete = await control.submit(
+            "secrets.delete",
+            {"name": "photo_api_key"},
+            expected_revision=revision,
+            request_id="stale-delete",
+        )
+        rejected = await control.wait(delete["operation_id"], timeout=3)
+        assert rejected["status"] == "rejected" and rejected["error"]["code"] == "revision_conflict"
+        assert (await control.query("secrets.presence", {}))["presence"]["photo_api_key"]
+        release.set()
+        assert (await control.wait(probe["operation_id"], timeout=3))["status"] == "failed"
+    finally:
+        release.set()
+        await app.stop()
 
 
 @pytest.mark.asyncio

@@ -87,6 +87,7 @@ CLI_ONLY_COMMANDS = frozenset(
         "overlay.lock",
         "overlay.size",
         "overlay.calibrate",
+        "photo.test_coordinates",
     }
 )
 CLI_ONLY_QUERIES = frozenset(

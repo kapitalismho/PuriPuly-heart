@@ -42,7 +42,7 @@ OSC_DEFAULT_HOST: Final = "127.0.0.1"
 OSC_DEFAULT_SEND_PORT: Final = 9000
 OSC_DEFAULT_RECEIVE_PORT: Final = 9001
 OSC_CONNECTION_MODES: Final = ("automatic", "manual", "off")
-PHOTO_ROUTES: Final = ("managed", "chatgpt", "openai", "gemini")
+PHOTO_ROUTES: Final = ("managed", "chatgpt", "openai", "gemini", "custom")
 
 DEFAULT_CUSTOM_VOCAB_TERMS: Final[Mapping[str, tuple[str, ...]]] = {}
 MANAGED_AUTH_CLAIM_SOURCE_DISCORD: Final = "discord"
@@ -849,12 +849,16 @@ class PhotoIntent:
     enabled: bool = True
     route: str = "managed"
     delete_translated: bool = False
+    base_url: str = field(default="http://127.0.0.1:11434/v1", repr=False)
+    model: str = field(default="", repr=False)
+    extra_body: dict[str, object] = field(default_factory=dict, repr=False)
+    coordinates: str = "auto"
 
     def __post_init__(self) -> None:
         if not isinstance(self.enabled, bool):
             raise ValueError("photo enabled must be a boolean")
         if self.route not in PHOTO_ROUTES:
-            raise ValueError("photo route must be managed, chatgpt, openai or gemini")
+            raise ValueError("unsupported photo route")
         if not isinstance(self.delete_translated, bool):
             raise ValueError("photo delete_translated must be a boolean")
 

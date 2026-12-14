@@ -1990,6 +1990,8 @@ def compose_application_runtime(
         selected_route=lambda: (
             settings.canonical.intent.photo.route if settings.canonical is not None else "managed"
         ),
+        photo_settings=lambda: settings.require_canonical().intent.photo,
+        calibration_path=Path(config_path).with_suffix(".photo-coordinates.json"),
     )
 
     def photo_diagnostic(stage: str, fields: dict) -> None:
@@ -2045,6 +2047,8 @@ def compose_application_runtime(
 
     async def photo_status(*, refresh: bool = True) -> PhotoStatusSnapshot:
         kind = photo_route_kind(await photo_provider.resolve_route())
+        if kind == "custom":
+            return PhotoStatusSnapshot(kind, coordinates=photo_provider.custom_coordinates)
         if kind != "managed":
             return PhotoStatusSnapshot(kind)
         allowance = (
@@ -2072,6 +2076,11 @@ def compose_application_runtime(
 
     async def sync_photo_policy() -> None:
         photo_owner.notify_policy_changed()
+        await photo_owner.wait_policy_applied()
+
+    async def photo_key_changed() -> None:
+        control.notify_secret_change()
+        photo_owner.notify_policy_changed(route_changed=photo_provider.selected_route() == "custom")
         await photo_owner.wait_policy_applied()
 
     def translation_runtime_enabled() -> bool:
@@ -2638,6 +2647,8 @@ def compose_application_runtime(
         runtime_control_authority=runtime_control_authority,
         runtime_control_activity=runtime_control_activity,
         photo_status_provider=photo_status,
+        photo_coordinate_tester=photo_provider.test_coordinates,
+        photo_policy_changed=photo_key_changed,
         output_status_provider=lambda: {
             "overlay": {
                 **overlay_owner.output_snapshot(),
@@ -2656,8 +2667,23 @@ def compose_application_runtime(
         ),
     )
 
+    previous_photo = None
+
     def on_settings_committed(snapshot: AppSettingsVNext) -> None:
-        photo_owner.notify_policy_changed()
+        nonlocal previous_photo
+        photo = snapshot.intent.photo
+        route_changed = previous_photo is not None and (
+            previous_photo.route != photo.route
+            or photo.route == "custom"
+            and (
+                previous_photo.base_url != photo.base_url
+                or previous_photo.model != photo.model
+                or previous_photo.coordinates != photo.coordinates
+                or previous_photo.extra_body != photo.extra_body
+            )
+        )
+        previous_photo = photo
+        photo_owner.notify_policy_changed(route_changed=route_changed)
         readings.apply(snapshot.intent.readings)
         control._publish_committed(snapshot)
 
