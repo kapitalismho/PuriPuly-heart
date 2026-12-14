@@ -44,6 +44,7 @@ class PhotoApplicationOwner:
         self._terminal_error: Exception | None = None
         self._policy_revision = 0
         self._capture_generation = 0
+        self._route_changed = False
         self._disable_requested = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ready: asyncio.Future | None = None
@@ -113,13 +114,14 @@ class PhotoApplicationOwner:
             return None
         return {"wrist_calibration": calibration} if valid_wrist_calibration(calibration) else None
 
-    def notify_policy_changed(self) -> None:
+    def notify_policy_changed(self, *, route_changed: bool = False) -> None:
         disabled = not self._enabled()
         with self._policy_lock:
             self._policy_revision += 1
-            if disabled:
+            if disabled or route_changed:
                 self._capture_generation += 1
-                self._disable_requested = True
+            self._route_changed |= route_changed
+            self._disable_requested |= disabled
             loop = self._loop
         if loop is not None and not self._frozen:
             loop.call_soon_threadsafe(self._policy_changed.set)
@@ -194,10 +196,16 @@ class PhotoApplicationOwner:
         with self._policy_lock:
             disable_requested = self._disable_requested
             self._disable_requested = False
-        if disable_requested or not self._enabled():
-            await self._close_watcher()
+            route_changed = self._route_changed
+            self._route_changed = False
+        stop_watcher = disable_requested or not self._enabled()
+        if stop_watcher or route_changed:
             self._route = None
             await self.lifecycle.refresh(None)
+            if stop_watcher:
+                await self._close_watcher()
+            else:
+                await self._cancel_capture()
         if self._frozen or not self._enabled():
             return
         if not self._watching:

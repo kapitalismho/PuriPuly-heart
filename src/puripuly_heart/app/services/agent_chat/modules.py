@@ -103,6 +103,10 @@ MODULE_FIELDS = {
         "telemetry.enabled",
         "photo.enabled",
         "photo.route",
+        "photo.base_url",
+        "photo.model",
+        "photo.extra_body_json",
+        "photo.coordinates",
         "photo.delete_translated",
     ),
 }

@@ -103,7 +103,7 @@ def candidate_exclusion(call: dict, requested: str) -> str | None:
     return None
 
 
-def _google_questions(questions: object) -> bool:
+def _decision_questions(questions: object) -> bool:
     options = {
         "route": {"work", "social", "out_of_scope", "unclear"},
         "effort": {"medium", "high"},
@@ -182,13 +182,20 @@ def validate_relay_context(value: object, *, relay_build: str | None) -> dict:
                 ),
                 f"{identity}.tools must contain tool objects",
             )
-        if context["model"] == GOOGLE:
+        if context["model"] in (GOOGLE, DECIDER):
+            fields = {"model", "questions", "input_prefix"}
+            if context["model"] == DECIDER:
+                fields.add("provider")
+                _require(
+                    context.get("provider") == {"data_collection": "deny"},
+                    "Decider requires the emitted data collection policy",
+                )
             _require(
                 identity == "classify"
-                and context.keys() == {"model", "questions", "input_prefix"}
+                and context.keys() == fields
                 and prefix == []
-                and _google_questions(context["questions"]),
-                "direct Google requires emitted named questions and an empty prefix",
+                and _decision_questions(context["questions"]),
+                "classification requires emitted named questions and an empty prefix",
             )
         elif "questions" in context:
             questions = context["questions"]
@@ -265,7 +272,7 @@ def validate_relay_context(value: object, *, relay_build: str | None) -> dict:
                 and context.get("provider") == {"data_collection": "deny"},
                 f"{identity} requires the stateless Muse Responses context",
             )
-        else:
+        elif context["model"] != DECIDER:
             _require("provider" not in context, f"{identity} unexpected provider options")
         if identity == "classify":
             _require("questions" in context, "classify.questions are required")

@@ -319,12 +319,13 @@ class PhotoLifecycle:
         parsed: PhotoParseEvent,
         google: bool,
         elapsed: float,
+        coordinates: str | None,
     ) -> None:
         if parsed.index in photo.excluded:
             return
         if parsed.kind == "bbox_ready":
             try:
-                mapped = image.map_box(parsed.bbox, google=google)
+                mapped = image.map_box(parsed.bbox, google=google, coordinates=coordinates)
             except PhotoImageError as error:
                 self._exclude(photo, parsed.index, error.code)
                 return
@@ -455,7 +456,7 @@ class PhotoLifecycle:
             photo.target_language = target_language
             for execution in range(2):
                 assert connection is not None
-                parser = PhotoBlockParser(google=connection.google)
+                parser = None
                 sent: float | None = None
                 completed = False
                 first_text = True
@@ -471,12 +472,16 @@ class PhotoLifecycle:
                                 if sent is not None or photo.starts >= 2:
                                     raise PhotoProviderError("photo_send_contract", retryable=False)
                                 sent = event.monotonic_time
+                                coordinates = event.coordinates
+                                parser = PhotoBlockParser(
+                                    google=connection.google, custom=coordinates is not None
+                                )
                                 photo.starts += 1
                                 photo.phase = "requesting"
                                 self._measure(photo, "request_sent", model=connection.model)
                                 self._changed()
                             elif isinstance(event, PhotoTextDelta):
-                                if sent is None:
+                                if parser is None or sent is None:
                                     raise PhotoProviderError("photo_send_contract", retryable=False)
                                 elapsed = (self._clock() - sent) * 1000
                                 if first_text:
@@ -484,10 +489,15 @@ class PhotoLifecycle:
                                     first_text = False
                                 for parsed in parser.feed(event.text):
                                     self._accept_parsed(
-                                        photo, image, parsed, connection.google, elapsed
+                                        photo,
+                                        image,
+                                        parsed,
+                                        connection.google,
+                                        elapsed,
+                                        coordinates,
                                     )
                             elif isinstance(event, PhotoStreamCompleted):
-                                if sent is None or completed:
+                                if parser is None or sent is None or completed:
                                     raise PhotoProviderError("photo_send_contract", retryable=False)
                                 parser.finish()
                                 completed = True
@@ -509,7 +519,12 @@ class PhotoLifecycle:
                         raise PhotoProviderError("photo_incomplete")
                     if photo.excluded:
                         if not photo.blocks:
-                            raise PhotoProviderError("photo_no_usable_blocks", retryable=False)
+                            code = (
+                                "photo_coordinate_space_mismatch"
+                                if "photo_coordinate_space_mismatch" in photo.excluded.values()
+                                else "photo_no_usable_blocks"
+                            )
+                            raise PhotoProviderError(code, retryable=False)
                         photo.phase = "partial"
                     elif not photo.blocks:
                         photo.phase = "no_text"

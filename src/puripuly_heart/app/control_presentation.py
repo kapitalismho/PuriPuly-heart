@@ -22,6 +22,10 @@ _DEFINITIONS = {
     "clipboard.enabled": ("settings.clipboard_auto_translate", "boolean", "general"),
     "photo.enabled": ("settings.photo.enabled.title", "boolean", "photo"),
     "photo.route": ("settings.photo.route.title", "photo_route", "photo"),
+    "photo.base_url": ("settings.local_llm.base_url", "private", "photo"),
+    "photo.model": ("settings.local_llm.model", "private", "photo"),
+    "photo.extra_body_json": ("settings.local_llm.extra_body", "private", "photo"),
+    "photo.coordinates": ("settings.photo.coordinates.title", "photo_coordinates", "photo"),
     "photo.delete_translated": ("settings.photo.delete_translated.title", "boolean", "photo"),
     "chatbox.source.enabled": ("settings.chatbox_include_source", "chatbox", "general"),
     "chatbox.source.format": (
@@ -144,6 +148,10 @@ _CANONICAL_PATHS = {
     "clipboard.enabled": "clipboard.auto_translate_enabled",
     "photo.enabled": "photo.enabled",
     "photo.route": "photo.route",
+    "photo.base_url": "photo.base_url",
+    "photo.model": "photo.model",
+    "photo.extra_body_json": "photo.extra_body",
+    "photo.coordinates": "photo.coordinates",
     "photo.delete_translated": "photo.delete_translated",
     "chatbox.source.enabled": "osc.chatbox_include_source",
     "chatbox.source.format": "osc.chatbox_source_format",
@@ -219,6 +227,7 @@ _SECRET_OWNERS = {
     "alibaba_api_key_beijing": "provider.alibaba_beijing",
     "alibaba_api_key_singapore": "provider.alibaba_singapore",
     "custom_stt_api_key": "settings.custom_stt.title",
+    "photo_api_key": "settings.photo.model.custom",
 }
 _BRAND_NAMES = {"openai": "OpenAI", "qq": "QQ", "discord": "Discord", "chatgpt": "ChatGPT"}
 COMMAND_CHANGES = {
@@ -373,6 +382,7 @@ def setting_value_text(
         "locale": "locale",
         "overlay": "settings.overlay.target",
         "photo_route": "settings.photo.route",
+        "photo_coordinates": "settings.photo.coordinates",
         "size": "settings.overlay.desktop.size.option",
         "connection": "settings.translation_connection",
         "region": "region",

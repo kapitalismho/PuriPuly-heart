@@ -104,6 +104,7 @@ class SettingsSecretsOwner:
             snapshot = replace(
                 snapshot,
                 local_llm_api_key=store.get("local_llm_api_key") or "",
+                photo_api_key=store.get("photo_api_key") or "",
             )
             snapshot = replace(
                 snapshot,

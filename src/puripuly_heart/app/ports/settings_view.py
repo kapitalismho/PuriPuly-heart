@@ -160,6 +160,10 @@ class GeneralSettingsSnapshot:
     photo_enabled: bool = True
     photo_route: str = "managed"
     photo_delete_translated: bool = False
+    photo_base_url: str = "http://127.0.0.1:11434/v1"
+    photo_model: str = ""
+    photo_extra_body_json: str = "{}"
+    photo_coordinates: str = "auto"
     chatbox_source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT
     chatbox_custom_format: str = DEFAULT_CHATBOX_CUSTOM_FORMAT
     japanese_furigana: bool = False
@@ -299,6 +303,14 @@ class PhotoRouteSettingsIntent:
     route: str
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class PhotoServerSettingsIntent:
+    base_url: str | None = None
+    model: str | None = None
+    extra_body_json: str | None = None
+    coordinates: str | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class PhotoDeleteTranslatedSettingsIntent:
     enabled: bool
@@ -309,6 +321,7 @@ class PhotoStatusSnapshot:
     route: str | None
     remaining: int | None = None
     allowance: int | None = None
+    coordinates: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,6 +398,7 @@ ImmediateSettingsIntent: TypeAlias = (
     | ReadingSettingsIntent
     | PhotoEnabledSettingsIntent
     | PhotoRouteSettingsIntent
+    | PhotoServerSettingsIntent
     | PhotoDeleteTranslatedSettingsIntent
     | PeerExpectedLanguagesIntent
     | CustomVocabularySettingsIntent
@@ -604,6 +618,7 @@ __all__ = [
     "PhotoDeleteTranslatedSettingsIntent",
     "PhotoEnabledSettingsIntent",
     "PhotoRouteSettingsIntent",
+    "PhotoServerSettingsIntent",
     "PhotoStatusSnapshot",
     "PromptApplyIntent",
     "PromptSettingsSnapshot",

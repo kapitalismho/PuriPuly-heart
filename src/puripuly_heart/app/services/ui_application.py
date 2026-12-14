@@ -28,7 +28,11 @@ from puripuly_heart.app.ports.chatgpt_account import (
     ChatGptSignOutResult,
 )
 from puripuly_heart.app.ports.provider_verifier import ProviderCredentialVerificationOutcome
-from puripuly_heart.app.ports.settings_secrets import SettingsSecretsPort
+from puripuly_heart.app.ports.settings_secrets import (
+    SettingsSecretKey,
+    SettingsSecretMutation,
+    SettingsSecretsPort,
+)
 from puripuly_heart.app.ports.settings_view import (
     AlibabaConnectionApplyResult,
     AlibabaConnectionDraftSnapshot,
@@ -308,6 +312,8 @@ class UiApplicationBoundary:
         osc_state_publisher: Callable[[], object] | None = None,
         output_status_provider: Callable[[], dict[str, dict[str, object]]] | None = None,
         photo_status_provider: Callable[..., Awaitable[PhotoStatusSnapshot]] | None = None,
+        photo_coordinate_tester: Callable[[], Awaitable[str]] | None = None,
+        photo_policy_changed: Callable[[], Awaitable[None]] | None = None,
         http_extension_registry: object | None = None,
         scene_observation_provider: Callable[[], dict[str, object] | None] | None = None,
         runtime_control_authority: Callable[[str, asyncio.Task | None], bool | None] | None = None,
@@ -335,6 +341,8 @@ class UiApplicationBoundary:
         self._osc_state_publisher = osc_state_publisher
         self._output_status_provider = output_status_provider
         self._photo_status_provider = photo_status_provider
+        self._photo_coordinate_tester = photo_coordinate_tester
+        self._photo_policy_changed = photo_policy_changed
         self._scene_observation_provider = scene_observation_provider
         self._runtime_control_authority = runtime_control_authority
         self._runtime_control_activity = runtime_control_activity
@@ -450,6 +458,11 @@ class UiApplicationBoundary:
         if self._photo_status_provider is None:
             return PhotoStatusSnapshot(None)
         return await self._photo_status_provider(refresh=refresh)
+
+    async def test_photo_coordinates(self) -> str:
+        if self._photo_coordinate_tester is None:
+            raise ValueError("photo calibration unavailable")
+        return await self._photo_coordinate_tester()
 
     def output_status(self) -> dict[str, dict[str, object]]:
         if self._output_status_provider is None:
@@ -1165,6 +1178,13 @@ class UiApplicationBoundary:
         self._provider.persist_api_key_verification(provider, key, success)
 
     async def persist_provider_secret_change(self, key: str, value: str) -> bool:
+        if key == SettingsSecretKey.PHOTO_API_KEY:
+            result = self._settings_secrets.mutate(
+                SettingsSecretMutation(SettingsSecretKey.PHOTO_API_KEY, value.strip())
+            )
+            if result.succeeded and self._photo_policy_changed is not None:
+                await self._photo_policy_changed()
+            return result.succeeded
         return bool(await self._provider.persist_provider_secret_change(key, value))
 
     def clear_provider_verification(self, provider: str) -> None:
