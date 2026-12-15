@@ -1,0 +1,19 @@
+{
+  "name": "puripuly-heart-homepage",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./public"
+  },
+  "routes": [
+    {
+      "pattern": "puripulyheart.salee.sarl",
+      "zone_name": "salee.sarl",
+      "custom_domain": true
+    }
+  ],
+  "observability": {
+    "enabled": false
+  }
+}

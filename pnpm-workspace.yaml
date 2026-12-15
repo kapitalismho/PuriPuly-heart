@@ -1,6 +1,7 @@
 packages:
   - services/broker
   - services/agent-relay
+  - services/homepage
 
 overrides:
   miniflare>ws: 8.23.1
