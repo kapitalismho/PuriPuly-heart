@@ -22,7 +22,7 @@ from puripuly_heart.core.openrouter.authentication import (
 
 OPENROUTER_AUTH_URL = "https://openrouter.ai/auth"
 OPENROUTER_AUTH_EXCHANGE_URL = "https://openrouter.ai/api/v1/auth/keys"
-OPENROUTER_PKCE_RELAY_URL = f"{network_clients.OPENROUTER_APP_URL}/callback"
+OPENROUTER_PKCE_RELAY_URL = network_clients.OPENROUTER_APP_URL
 PKCE_CHALLENGE_METHOD = "S256"
 CALLBACK_TIMEOUT_SECONDS = 180
 _LISTENER_CLOSED_SENTINEL = object()
