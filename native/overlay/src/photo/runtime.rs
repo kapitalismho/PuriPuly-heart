@@ -952,7 +952,7 @@ impl PhotoRuntime {
                     "{}",
                     json!({
                         "type":"photo_image_stage","stage":"typesetter_ready",
-                        "family":font.family,"source":font.source,"hangul_ink_ratio":font.hangul_ink_ratio,
+                        "family":font.family,"source":font.source,"ink_ratio":font.ink_ratio,
                     })
                 );
                 #[cfg(windows)]

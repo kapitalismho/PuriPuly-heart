@@ -30,10 +30,16 @@ class PhotoApplicationOwner:
         enabled: Callable[[], bool] = lambda: True,
         wrist_calibration_path: Path | None = None,
         discard_translated: Callable[[PhotoCapture], Awaitable[None]] | None = None,
+        provision_fonts: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._resolve_route = resolve_route
         self._wrist_calibration_path = wrist_calibration_path
         self._diagnostic = diagnostic
+        self._target_language = target_language
+        self._provision_fonts = provision_fonts
+        self._font_language: str | None = None
+        self._font_request = 0
+        self._font_task: asyncio.Task[None] | None = None
         self._watcher = watcher or PhotoCaptureWatcher()
         self._enabled = enabled
         self._policy_lock = threading.Lock()
@@ -76,6 +82,23 @@ class PhotoApplicationOwner:
         )
         self.bridge.abort_preparation = self.supervisor.abort_preparation
 
+    def _request_fonts(self, *, retry: bool = False) -> None:
+        if self._provision_fonts is None or self._frozen:
+            return
+        language = self._target_language() if self._enabled() else None
+        if language == self._font_language and (
+            not retry or (self._font_task is not None and not self._font_task.done())
+        ):
+            return
+        if self._font_task is not None:
+            self._font_task.cancel()
+        self._font_language = language
+        if language:
+            self._font_request += 1
+            self._font_task = self._scope.create_task(
+                self._provision_fonts(language), name=f"photo-fonts-{self._font_request}"
+            )
+
     async def _prepare(
         self,
         photo_id: str,
@@ -85,6 +108,7 @@ class PhotoApplicationOwner:
         *,
         expected_file_id: tuple[int, int],
     ) -> PreparedPhoto:
+        self._request_fonts(retry=True)
         result = await self.bridge.prepare(
             photo_id,
             attempt_id,
@@ -148,6 +172,8 @@ class PhotoApplicationOwner:
             return
         if not self._started:
             self._started = True
+            if self._provision_fonts is not None and self._enabled():
+                self._font_language = self._target_language()
             with self._policy_lock:
                 self._loop = asyncio.get_running_loop()
             self._ready = self._loop.create_future()
@@ -199,6 +225,7 @@ class PhotoApplicationOwner:
             route_changed = self._route_changed
             self._route_changed = False
         stop_watcher = disable_requested or not self._enabled()
+        self._request_fonts()
         if stop_watcher or route_changed:
             self._route = None
             await self.lifecycle.refresh(None)

@@ -608,7 +608,7 @@ async def test_every_block_accumulates_and_stage_timing_starts_at_send_not_pull(
                 PhotoTextDelta('"source":"one\\ntwo",'),
                 complete,
                 PhotoTextDelta(
-                    '"layout":"center","translation":"translated"},'
+                    '"layout":"center","font":"hand","translation":"translated"},'
                     '{"bbox":[100,100,200,200],"source":"second","translation":"second translated"}]}'
                 ),
                 PhotoStreamCompleted({}, "gpt-6-luna"),
@@ -633,6 +633,8 @@ async def test_every_block_accumulates_and_stage_timing_starts_at_send_not_pull(
         await eventually(lambda: h.photo["phase"] == "completed")
         assert [b["block_id"] for b in h.photo["blocks"]] == [0, 1]
         assert h.photo["blocks"][0]["layout"] == "center"
+        assert h.photo["blocks"][0]["font"] == "hand"
+        assert "font" not in h.photo["blocks"][1]
         assert "layout" not in h.photo["blocks"][1]
         assert (
             next(fields["duration_ms"] for stage, fields in h.measurements if stage == "ttft")

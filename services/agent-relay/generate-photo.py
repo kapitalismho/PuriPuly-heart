@@ -17,6 +17,10 @@ if __name__ == "__main__":
         "instructions": photo_instructions(layout=False),
         "schema": render_photo_prompt("en", layout=False).schema,
         "layout": {
+            "instructions": photo_instructions(layout=True, font=False),
+            "schema": render_photo_prompt("en", font=False).schema,
+        },
+        "font": {
             "instructions": photo_instructions(layout=True),
             "schema": render_photo_prompt("en").schema,
         },

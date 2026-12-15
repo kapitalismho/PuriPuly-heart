@@ -820,6 +820,20 @@ Copyright 2022 The Noto Project Authors (https://github.com/notofonts/thai)
 
 ----
 
+Optional photo translation fonts (not bundled)
+License: SIL Open Font License 1.1 (text below)
+Source: https://github.com/notofonts/noto-cjk/tree/f8d157532fbfaeda587e826d4cd5b21a49186f7c
+Noto Sans JP, KR, SC, TC Bold: Copyright 2014-2021 Adobe (http://www.adobe.com/).
+Source: https://github.com/notofonts/noto-fonts/tree/ffebf8c1ee449e544955a7e813c54f9b73848eac
+Noto Sans Bold, Noto Sans Arabic Bold: Copyright 2015-2021 Google LLC.
+Noto Sans Devanagari Bold: Copyright 2015-2022 Google Inc.
+Noto Sans Thai Bold: Copyright 2016 Google Inc.
+All Rights Reserved.
+Per-file origins, byte lengths and SHA256: app\puripuly_heart\data\photo-fonts.txt
+Download sources: https://raw.githubusercontent.com/ and https://gh-proxy.com/ .
+
+----
+
 NanumSquareRound
 Source: https://help.naver.com/service/30016/contents/18088?osType=PC&lang=ko
 License: SIL Open Font License 1.1

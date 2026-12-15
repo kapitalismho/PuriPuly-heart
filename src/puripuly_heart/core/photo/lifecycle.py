@@ -357,6 +357,7 @@ class PhotoLifecycle:
                         "source": parsed.source,
                         "translation": parsed.translation,
                         **({"layout": parsed.layout} if parsed.layout else {}),
+                        **({"font": parsed.font} if parsed.font else {}),
                     }
                 )
                 if len(photo.blocks) == 1:

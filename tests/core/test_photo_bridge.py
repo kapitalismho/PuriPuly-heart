@@ -420,15 +420,19 @@ def test_interaction_notes_accept_only_bounded_attempt_diagnostics():
         assert not bridge._valid_control({**note, **change}), change
 
 
-@pytest.mark.parametrize("supported", [False, True])
-async def test_layout_wire_extension_is_negotiated_for_initial_and_incremental_snapshots(supported):
+@pytest.mark.parametrize("layout, font", [(False, False), (True, False), (True, True)])
+async def test_layout_wire_extension_is_negotiated_for_initial_and_incremental_snapshots(
+    layout, font
+):
     bridge = PhotoBridge(control=lambda value, generation: None)
     await bridge.start()
     manifest = await bridge.activate(1, backend="probe")
-    block = {"block_id": 0, "layout": "strip", "translation": "Book fair"}
+    block = {"block_id": 0, "layout": "strip", "font": "round", "translation": "Book fair"}
     snapshot = {"type": "photo_snapshot", "revision": 1, "photo": {"blocks": [block]}}
     bridge.publish(snapshot)
-    headers = {"X-Puripuly-Photo-Layout": "1"} if supported else {}
+    headers = {"X-Puripuly-Photo-Layout": "1"} if layout else {}
+    if font:
+        headers["X-Puripuly-Photo-Font"] = "1"
     try:
         async with connect(manifest["bridge_url"], additional_headers=headers) as connection:
             await connection.send(json.dumps(auth(manifest)))
@@ -438,7 +442,8 @@ async def test_layout_wire_extension_is_negotiated_for_initial_and_incremental_s
                 sent = await receive(connection, "photo_snapshot")
                 assert sent["revision"] == index
                 result = sent["photo"]["blocks"][0]
-                assert result.get("layout") == ("strip" if supported else None)
+                assert result.get("layout") == ("strip" if layout else None)
+                assert result.get("font") == ("round" if font else None)
                 assert result["translation"] == "Book fair"
                 assert block["layout"] == "strip"
     finally:

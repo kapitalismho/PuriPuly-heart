@@ -6,18 +6,21 @@ use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFactory2, IDWriteFontCollection,
     IDWriteFontFallback, IDWriteTextFormat, IDWriteTextFormat1, IDWriteTextLayout,
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_TEXT_METRICS,
+    DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 
 use super::processing::{PreparedRegion, Rect, WorkingPhoto};
-use super::state::LayoutHint;
+use super::state::{FontHint, LayoutHint};
 use crate::renderer::{
     load_bundled_fonts, runtime_bundled_font_dirs, system_ui_language_hint, BundledFaceSet,
     FontResolver, FontSource, ResolvedFontStyle, TextStyleKey, WindowsBundledFontCollection,
 };
+use fonts::Face;
 
 mod fit;
 mod flow;
+mod fonts;
 mod layout;
 mod measurement;
 mod space;
@@ -66,6 +69,7 @@ pub struct TextStyle {
 
 #[derive(Clone, Debug)]
 pub struct TypesetBlock {
+    pub font: FontMetrics,
     pub runs: Vec<PositionedTextRun>,
     pub collision_boxes: Vec<Rect>,
     pub angle_degrees: f32,
@@ -85,8 +89,9 @@ pub struct TypesetBlock {
 #[derive(Clone, Debug)]
 pub struct FontMetrics {
     pub family: String,
-    pub source: FontSource,
-    pub hangul_ink_ratio: f32,
+    pub source: String,
+    pub weight: i32,
+    pub ink_ratio: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -96,6 +101,7 @@ pub struct TextMetrics {
 }
 
 struct RowGuide {
+    face: Option<Face>,
     extent: Rect,
     glyph: f32,
     size: f32,
@@ -118,6 +124,7 @@ impl RowGuide {
                 LayoutHint::Strip | LayoutHint::Heading | LayoutHint::Bubble
             ))
         .then_some(Self {
+            face: None,
             extent: info.extent,
             glyph: info.glyph_size,
             size: 0.0,
@@ -183,6 +190,9 @@ impl PhotoTypesetter {
     pub fn reset(&mut self) {
         self.placed.clear();
         self.row = None;
+        self.metrics.extras.clear();
+        self.metrics.style_key = None;
+        self.metrics.active_collection = None;
         self.metrics.cache.clear();
         self.metrics.formats.clear();
         self.metrics.layouts.clear();
@@ -206,7 +216,14 @@ impl PhotoTypesetter {
         region: &PreparedRegion,
         translation: &str,
     ) -> Result<TypesetBlock, String> {
-        self.typeset_with_hint(photo, region, translation, LayoutHint::Auto, &[])
+        self.typeset_with_hint(
+            photo,
+            region,
+            translation,
+            LayoutHint::Auto,
+            FontHint::Legacy,
+            &[],
+        )
     }
 
     pub fn typeset_with_hint(
@@ -215,6 +232,7 @@ impl PhotoTypesetter {
         region: &PreparedRegion,
         translation: &str,
         hint: LayoutHint,
+        font: FontHint,
         preserved: &[Rect],
     ) -> Result<TypesetBlock, String> {
         self.metrics.cache.clear();
@@ -224,17 +242,31 @@ impl PhotoTypesetter {
         let long = photo.pixels.width().max(photo.pixels.height()) as f32;
         let floor = FLOOR_RATIO * long;
         let hard_floor = (HARD_FLOOR_RATIO * long).min(floor);
+        let (hint, heading_edge) = match hint {
+            LayoutHint::HeadingLeft => (LayoutHint::Heading, Some(layout::Alignment::Left)),
+            LayoutHint::HeadingRight => (LayoutHint::Heading, Some(layout::Alignment::Right)),
+            _ => (hint, None),
+        };
         let mut info = SourceMeasurement::for_region(photo, region, hint);
-        let cap = info.glyph_size / self.metrics.font_metrics.hangul_ink_ratio;
         let text = translation.trim();
-        self.metrics.select(self.language.as_deref(), text)?;
+        let row = RowGuide::new(region, &info, hint);
+        let prior = row
+            .as_ref()
+            .zip(self.row.as_ref())
+            .filter(|(current, previous)| current.follows(previous))
+            .and_then(|(_, previous)| previous.face);
+        let face = fonts::choose(font, hint, &info, region, prior);
+        self.metrics
+            .select(self.language.as_deref(), text, face, info.direction)?;
+        let cap = info.glyph_size / self.metrics.font_metrics.ink_ratio;
         if text.is_empty() {
             return Ok(TypesetBlock {
+                font: self.metrics.font_metrics.clone(),
                 runs: Vec::new(),
                 collision_boxes: Vec::new(),
                 angle_degrees: info.angle_degrees,
                 center: info.center,
-                style: tone::style(photo, region, &[], floor, hint),
+                style: tone::style(photo, region, &[], floor),
                 selected_size: 0.0,
                 source_cap: cap,
                 floor,
@@ -302,7 +334,6 @@ impl PhotoTypesetter {
                 }
             }
         }
-        let row = RowGuide::new(region, &info, hint);
         if let (Some(current), Some(prior)) = (&row, &self.row) {
             if current.follows(prior) && prior.size >= floor {
                 limit = limit.min(prior.size.max(0.52 * cap));
@@ -406,6 +437,19 @@ impl PhotoTypesetter {
         {
             info = wider;
             choice = single;
+        } else if let Some(edge) = heading_edge {
+            if region.source_lines == 1 && flow.lines.len() == 1 && !choice.collision {
+                let size = choice.best.size;
+                choice.align_heading(
+                    edge,
+                    fit::Frame {
+                        info: &upright,
+                        model_box: region.bbox,
+                        ..frame
+                    },
+                    |ink| tone::style(photo, region, &[ink], size),
+                );
+            }
         }
         let Placement {
             best,
@@ -425,11 +469,13 @@ impl PhotoTypesetter {
             });
         }
         self.row = row.filter(|_| !collision).map(|guide| RowGuide {
+            face: (font != FontHint::Legacy && region.erase.is_some()).then_some(face),
             size: best.size,
             ..guide
         });
         self.placed.extend_from_slice(&collision_boxes);
         Ok(TypesetBlock {
+            font: self.metrics.font_metrics.clone(),
             runs,
             collision_boxes,
             angle_degrees: info.angle_degrees,
@@ -579,7 +625,7 @@ impl Placement {
                 best.avoid_balloon_edge(photo, region, space);
             }
             let mut collision_boxes = best.boxes(frame.info);
-            let style = tone::style(photo, region, &collision_boxes, best.size, flow.hint);
+            let style = tone::style(photo, region, &collision_boxes, best.size);
             if region.erase.is_some() {
                 if let Some(stroke) = &style.outline {
                     for b in &mut collision_boxes {
@@ -631,10 +677,12 @@ struct DirectWriteMetrics {
     system: IDWriteFontCollection,
     collection: Option<WindowsBundledFontCollection>,
     resolver: FontResolver,
-    style_key: TextStyleKey,
-    family: String,
+    style_key: Option<(TextStyleKey, Face)>,
+    extras: HashMap<(crate::renderer::FontLanguageBucket, Face), Option<fonts::Font>>,
+    ratios: HashMap<(TextStyleKey, Face), f32>,
+    font_dir: Option<std::path::PathBuf>,
+    active_collection: Option<IDWriteFontCollection>,
     locale: String,
-    bundled: bool,
     normalized_format: IDWriteTextFormat,
     cache: HashMap<String, TextMetrics>,
     formats: HashMap<u32, IDWriteTextFormat>,
@@ -669,12 +717,17 @@ impl DirectWriteMetrics {
         };
         let style = resolver.resolve(None, "한글");
         let (family, source, bundled) = style_font(&system, &style).map_err(dwrite_error)?;
+        let active_collection = collection
+            .as_ref()
+            .filter(|_| bundled)
+            .map(|c| c.collection().clone());
         let normalized_format = create_format(
             &factory,
             &fallback,
-            collection.as_ref().filter(|_| bundled),
+            active_collection.as_ref(),
             &family,
             &style.locale,
+            DWRITE_FONT_WEIGHT_MEDIUM,
             METRIC_EM,
         )?;
         let mut result = Self {
@@ -683,53 +736,125 @@ impl DirectWriteMetrics {
             system,
             collection,
             resolver,
-            style_key: style.style_key(),
-            family: family.clone(),
+            style_key: Some((style.style_key(), Face::Base)),
+            extras: HashMap::new(),
+            ratios: HashMap::new(),
+            font_dir: std::env::var_os("PURIPULY_PHOTO_FONT_DIR").map(Into::into),
+            active_collection,
             locale: style.locale,
-            bundled,
             normalized_format,
             cache: HashMap::new(),
             formats: HashMap::new(),
             layouts: HashMap::new(),
             font_metrics: FontMetrics {
                 family,
-                source,
-                hangul_ink_ratio: 1.0,
+                source: format!("{source:?}"),
+                weight: DWRITE_FONT_WEIGHT_MEDIUM.0,
+                ink_ratio: 1.0,
             },
         };
-        result.font_metrics.hangul_ink_ratio = result.measure("한글가나다라", 1.0)?.ink.height();
-        if result.font_metrics.hangul_ink_ratio <= 0.0 {
-            return Err("photo Hangul ink measurement is empty".into());
-        }
-        result.cache.clear();
+        result.update_ratio()?;
         Ok(result)
     }
 
-    fn select(&mut self, language: Option<&str>, text: &str) -> Result<(), String> {
+    fn update_ratio(&mut self) -> Result<(), String> {
+        let key = self.style_key.unwrap();
+        let ratio = if let Some(&cached) = self.ratios.get(&key) {
+            cached
+        } else {
+            let ratio = self.measure(fonts::sample(key.0.bucket), 1.0)?.ink.height();
+            if ratio <= 0.0 {
+                return Err("photo ink measurement is empty".into());
+            }
+            self.ratios.insert(key, ratio);
+            ratio
+        };
+        self.font_metrics.ink_ratio = ratio;
+        Ok(())
+    }
+
+    fn select(
+        &mut self,
+        language: Option<&str>,
+        text: &str,
+        requested: Face,
+        direction: Direction,
+    ) -> Result<(), String> {
         let style = self.resolver.resolve(language, text);
-        let style_key = style.style_key();
-        if style_key == self.style_key {
+        let mut face = if direction == Direction::Vertical && !style.bucket.is_cjk() {
+            Face::Base
+        } else {
+            requested
+        };
+        let extra = if face == Face::Base {
+            None
+        } else {
+            self.extras
+                .entry((style.bucket, face))
+                .or_insert_with(|| {
+                    fonts::load(
+                        &self.factory,
+                        self.collection.as_ref()?.dir(),
+                        self.font_dir.as_deref(),
+                        style.bucket,
+                        face,
+                    )
+                })
+                .as_ref()
+        };
+        if extra.is_none() {
+            face = Face::Base;
+        }
+        let key = (style.style_key(), face);
+        if self.style_key == Some(key) {
             return Ok(());
         }
-        let (family, source, bundled) = style_font(&self.system, &style).map_err(dwrite_error)?;
+        let (family, source, collection, weight) = if let Some(font) = extra {
+            let source = if face == Face::Round {
+                "BundledRounded"
+            } else {
+                "PhotoPack"
+            };
+            (
+                font.family.to_owned(),
+                source.to_owned(),
+                Some(font.collection.clone()),
+                font.weight,
+            )
+        } else {
+            let (family, source, bundled) =
+                style_font(&self.system, &style).map_err(dwrite_error)?;
+            let collection = self
+                .collection
+                .as_ref()
+                .filter(|_| bundled)
+                .map(|c| c.collection().clone());
+            (
+                family,
+                format!("{source:?}"),
+                collection,
+                DWRITE_FONT_WEIGHT_MEDIUM,
+            )
+        };
         self.normalized_format = create_format(
             &self.factory,
             &self.fallback,
-            self.collection.as_ref().filter(|_| bundled),
+            collection.as_ref(),
             &family,
             &style.locale,
+            weight,
             METRIC_EM,
         )?;
-        self.style_key = style_key;
-        self.font_metrics.family = family.clone();
+        self.style_key = Some(key);
+        self.active_collection = collection;
+        self.font_metrics.family = family;
         self.font_metrics.source = source;
-        self.family = family;
+        self.font_metrics.weight = weight.0;
         self.locale = style.locale;
-        self.bundled = bundled;
         self.cache.clear();
         self.formats.clear();
         self.layouts.clear();
-        Ok(())
+        self.update_ratio()
     }
 
     fn normalized_layout(&self, utf16: &[u16]) -> Result<IDWriteTextLayout, String> {
@@ -789,9 +914,10 @@ impl DirectWriteMetrics {
             let format = create_format(
                 &self.factory,
                 &self.fallback,
-                self.collection.as_ref().filter(|_| self.bundled),
-                &self.family,
+                self.active_collection.as_ref(),
+                &self.font_metrics.family,
                 &self.locale,
+                DWRITE_FONT_WEIGHT(self.font_metrics.weight),
                 size,
             )?;
             self.formats.insert(size.to_bits(), format.clone());
@@ -845,9 +971,10 @@ fn style_font(
 fn create_format(
     factory: &IDWriteFactory,
     fallback: &IDWriteFontFallback,
-    collection: Option<&WindowsBundledFontCollection>,
+    collection: Option<&IDWriteFontCollection>,
     family: &str,
     locale: &str,
+    weight: DWRITE_FONT_WEIGHT,
     size: f32,
 ) -> Result<IDWriteTextFormat, String> {
     let family = utf16(family);
@@ -855,8 +982,8 @@ fn create_format(
     let format = unsafe {
         factory.CreateTextFormat(
             PCWSTR::from_raw(family.as_ptr()),
-            collection.map(WindowsBundledFontCollection::collection),
-            DWRITE_FONT_WEIGHT_MEDIUM,
+            collection,
+            weight,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
             size,

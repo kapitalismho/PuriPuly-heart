@@ -163,6 +163,7 @@ Source: "{#InstallerPrivacyDir}\ja.txt"; Flags: dontcopy noencryption
 Source: "{#InstallerPrivacyDir}\zh-CN.txt"; Flags: dontcopy noencryption
 Source: "{#InstallerPrivacyDir}\zh-TW.txt"; Flags: dontcopy noencryption
 Source: "installer\native-cleanup.ps1"; Flags: dontcopy noencryption
+Source: "{#MyPackagedAppDir}\app\puripuly_heart\data\photo-fonts.txt"; Flags: dontcopy noencryption
 Source: "{#MyPackagedAppDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyPackagedAppDir}\{#MyCliExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyStagedOverlayDir}\{#MyOverlayExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -380,6 +381,7 @@ end;
 
 #include "installer\local-asr.iss"
 #include "installer\photo-model.iss"
+#include "installer\photo-fonts.iss"
 
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -389,7 +391,7 @@ var
 begin
   if CurPageID = wpReady then begin
     PrepareLocalSttDownloadPlan();
-    RequiredDownloadBytes := LocalSttRequiredDownloadBytes + PreparePhotoModelDownloadPlan();
+    RequiredDownloadBytes := LocalSttRequiredDownloadBytes + PreparePhotoModelDownloadPlan() + PlanPhotoFonts();
     if RequiredDownloadBytes > 0 then begin
       DownloadSizeText := FormatByteSize(RequiredDownloadBytes);
       if WizardIsTaskSelected('redownloadasr') then begin
@@ -571,4 +573,5 @@ begin
   ResetSuspiciousInstallDir();
   Result := RunSetupLocalSttProvisioning();
   if Result = '' then Result := RunSetupPhotoModelProvisioning();
+  if Result = '' then RunSetupPhotoFonts();
 end;

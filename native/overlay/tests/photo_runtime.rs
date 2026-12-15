@@ -77,6 +77,7 @@ fn block(id: u64) -> PhotoBlock {
         bbox: [1.25, 2.5, 300.0, 100.0],
         source: "A\nB".into(),
         layout: Default::default(),
+        font: Default::default(),
         translation: "가\n나".into(),
     }
 }
@@ -146,6 +147,13 @@ fn photo_block_layout_handles_old_and_unknown_values() {
     assert_eq!(decode(&wire).layout, LayoutHint::Auto);
     wire["layout"] = json!("center");
     assert_eq!(decode(&wire).layout, LayoutHint::Center);
+    let legacy = decode(&wire);
+    wire["font"] = json!("future");
+    assert_eq!(decode(&wire), legacy);
+    wire["font"] = json!("serif");
+    assert_eq!(decode(&wire), legacy);
+    wire["font"] = json!("round");
+    assert_eq!(serde_json::to_value(decode(&wire)).unwrap()["font"], "round");
 }
 
 #[test]
@@ -889,6 +897,7 @@ async fn actual_native_pipeline() {
         bbox: current.preparations[0].bbox,
         source: "SOURCE".into(),
         layout: LayoutHint::Left,
+        font: Default::default(),
         translation: "Translated".into(),
     });
     send(
@@ -908,6 +917,7 @@ async fn actual_native_pipeline() {
             ],
             source: format!("SOURCE {id}"),
             layout: LayoutHint::Center,
+            font: Default::default(),
             translation: format!("Result {id}"),
         });
         send(
@@ -940,7 +950,7 @@ async fn actual_native_pipeline() {
     assert!(metadata["composition_gpu_ms"].is_number());
     assert_eq!(metadata["font"]["family"], "Noto Sans");
     assert_eq!(metadata["font"]["source"], "BundledNotoMedium");
-    assert!(metadata["font"]["hangul_ink_ratio"].as_f64().unwrap() > 0.0);
+    assert!(metadata["font"]["ink_ratio"].as_f64().unwrap() > 0.0);
     current.phase = PhotoPhase::Completed;
     current.visible = true;
     send(
@@ -1027,6 +1037,7 @@ async fn actual_native_pipeline() {
         bbox: [25.0, 35.0, 200.0, 80.0],
         source: "Fresh source".into(),
         layout: Default::default(),
+        font: Default::default(),
         translation: "Fresh result".into(),
     });
     send(

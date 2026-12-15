@@ -330,26 +330,19 @@ impl ImagePipeline {
                         patch.protect(protected);
                     }
                     let typeset = typesetter
-                        .typeset_with_hint(&working, &region, text, hint, protected)
+                        .typeset_with_hint(&working, &region, text, hint, block.font, protected)
                         .map_err(|_| "typeset_failed")?;
                     let typeset_ms = start.elapsed().as_secs_f64() * 1000.0;
                     if !is_current() {
                         return Ok(());
                     }
                     if !self.font_reported {
-                        if let Some(run) = typeset.runs.first() {
-                            let mut length = 0;
-                            unsafe { run.layout.GetFontFamilyNameLength(0, &mut length, None) }
-                                .map_err(|_| "font_metrics_unavailable")?;
-                            let mut name = vec![0; length as usize + 1];
-                            unsafe { run.layout.GetFontFamilyName(0, &mut name, None) }
-                                .map_err(|_| "font_metrics_unavailable")?;
-                            let metrics = self.typesetter.as_ref().unwrap().font_metrics();
+                        if !typeset.runs.is_empty() {
+                            let metrics = &typeset.font;
                             let font = super::image::PhotoFont {
-                                family: String::from_utf16(&name[..length as usize])
-                                    .map_err(|_| "font_metrics_unavailable")?,
-                                source: format!("{:?}", metrics.source),
-                                hangul_ink_ratio: metrics.hangul_ink_ratio,
+                                family: metrics.family.clone(),
+                                source: metrics.source.clone(),
+                                ink_ratio: metrics.ink_ratio,
                             };
                             if !emit(PhotoImageOutput::FontReady { font }) {
                                 return Ok(());

@@ -59,7 +59,9 @@ export async function receivePhoto(
     || typeof body.target_language !== 'string' || !Object.hasOwn(contract.languages, body.target_language)) {
     return error(400, 'invalid_photo_request');
   }
-  const prompt = sized && request.headers.get('X-Puripuly-Photo-Layout') === '1' ? contract.layout : contract;
+  const layout = sized && request.headers.get('X-Puripuly-Photo-Layout') === '1';
+  const prompt = !layout ? contract
+    : request.headers.get('X-Puripuly-Photo-Font') === '1' ? contract.font : contract.layout;
   const language = contract.languages[body.target_language as keyof typeof contract.languages];
   let admission;
   try { admission = await checkPhotoAllowance(env, installation, body.request_id, policy); }

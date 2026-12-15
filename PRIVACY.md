@@ -28,6 +28,8 @@ The app checks GitHub for updates at startup and downloads models from services 
 
 Caption reading aids run on your device. Japanese furigana downloads UniDic-lite if needed from PyPI's file service (`files.pythonhosted.org`) or its Tsinghua (`pypi.tuna.tsinghua.edu.cn`) and Aliyun (`mirrors.aliyun.com`) mirrors; Chinese locales try mirrors first, others the file service first. No caption text is sent.
 
+Image translation downloads a bold font for your language if needed from GitHub (`raw.githubusercontent.com`) or its GH-Proxy mirror (`gh-proxy.com`); Chinese locales try the mirror first. Setup can download it for the installer language. No image or text is sent.
+
 Update/download requests contain no statistics identifier, conversations, or audio, but recipients and Cloudflare process IP addresses and ordinary request metadata. Deleting current records does not remove backups immediately or erase earlier-version records.
 
 ## 5. Local information and deletion
