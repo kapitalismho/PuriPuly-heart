@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
+from puripuly_heart.app import wiring
+from puripuly_heart.app.ports.settings_secrets import SettingsSecretKey
+from puripuly_heart.config import runtime_resolution
 from puripuly_heart.config.llm_profiles import (
     OPENROUTER_MAIN_SELECTION_ALIASES,
     get_openrouter_llm_profile,
@@ -17,18 +22,28 @@ from puripuly_heart.config.provider_values import (
     OpenRouterCredentialSource,
     OpenRouterLLMModel,
     OpenRouterSelectionAlias,
+    QwenRegion,
     parse_openrouter_llm_model,
 )
+from puripuly_heart.config.settings_vnext import serialization
+from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import (
     TranslationConnection,
     TranslationModel,
     default_translation_connection,
     supported_translation_connections,
 )
+from puripuly_heart.core.openrouter import openrouter_credentials
 from puripuly_heart.core.storage.secrets import (
     EncryptedFileSecretStore,
+    InMemorySecretStore,
     KeyringSecretStore,
     mask_secret,
+)
+from puripuly_heart.providers.llm.local_openai import LocalOpenAICompatibleLLMProvider
+from tests.config.settings_migration_fixtures import (
+    maximal_v24_settings_fixture,
+    serialized_field_paths,
 )
 
 
@@ -279,3 +294,291 @@ def test_parse_openrouter_llm_model_rejects_retired_translation(model: str) -> N
 def test_parse_openrouter_llm_model_rejects_unknown_model() -> None:
     with pytest.raises(ValueError):
         parse_openrouter_llm_model("deepseek/deepseek-v4-pro")
+
+
+REQUIRED_SECRET_KEYS = (
+    "gemini_api_key",
+    "openrouter_api_key",
+    "openrouter_managed_api_key",
+    "openrouter_managed_qq_api_key",
+    "openrouter_managed_user_id",
+    "openrouter_managed_user_installation_id",
+    "openai_api_key",
+    "deepseek_api_key",
+    "deepgram_api_key",
+    "elevenlabs_scribe_api_key",
+    "soniox_api_key",
+    "alibaba_api_key_beijing",
+    "alibaba_api_key_singapore",
+    "alibaba_api_key",
+    "local_llm_api_key",
+    "custom_stt_api_key",
+    "managed_device_private_key",
+    "managed_device_public_key",
+    "managed_identity_binding",
+)
+EXPECTED_SECRET_ENV_LOOKUP_PATHS = (
+    {
+        "owner": "openrouter_byok_llm",
+        "lookup": "openrouter_byok",
+        "key": "openrouter_api_key",
+        "env_vars": ["OPENROUTER_API_KEY"],
+        "legacy_keys": [],
+    },
+    {
+        "owner": "deepseek_llm",
+        "lookup": "require_secret",
+        "key": "deepseek_api_key",
+        "env_vars": ["DEEPSEEK_API_KEY"],
+        "legacy_keys": [],
+    },
+    {
+        "owner": "qwen_beijing_llm_stt_peer_stt",
+        "lookup": "require_secret_any",
+        "key": "alibaba_api_key_beijing",
+        "env_vars": ["ALIBABA_API_KEY_BEIJING", "ALIBABA_API_KEY", "DASHSCOPE_API_KEY"],
+        "legacy_keys": ["alibaba_api_key"],
+    },
+    {
+        "owner": "qwen_singapore_llm_stt_peer_stt",
+        "lookup": "require_secret_any",
+        "key": "alibaba_api_key_singapore",
+        "env_vars": ["ALIBABA_API_KEY_SINGAPORE", "ALIBABA_API_KEY", "DASHSCOPE_API_KEY"],
+        "legacy_keys": ["alibaba_api_key"],
+    },
+    {
+        "owner": "deepgram_stt_peer_stt",
+        "lookup": "require_secret",
+        "key": "deepgram_api_key",
+        "env_vars": ["DEEPGRAM_API_KEY"],
+        "legacy_keys": [],
+    },
+    {
+        "owner": "soniox_stt_peer_stt",
+        "lookup": "require_secret",
+        "key": "soniox_api_key",
+        "env_vars": ["SONIOX_API_KEY"],
+        "legacy_keys": [],
+    },
+    {
+        "owner": "local_llm_optional",
+        "lookup": "optional_secret_store_only",
+        "key": "local_llm_api_key",
+        "env_vars": [],
+        "legacy_keys": [],
+        "ignored_env_vars": ["LOCAL_LLM_API_KEY"],
+    },
+)
+
+
+def _leaf_values(value: object) -> Iterator[object]:
+    if isinstance(value, dict):
+        for child in value.values():
+            yield from _leaf_values(child)
+        return
+    if isinstance(value, list):
+        for child in value:
+            yield from _leaf_values(child)
+        return
+    yield value
+
+
+def _clear_entry_env(monkeypatch: pytest.MonkeyPatch, entry: dict[str, Any]) -> None:
+    for env_var in [*entry["env_vars"], *entry.get("ignored_env_vars", [])]:
+        monkeypatch.delenv(env_var, raising=False)
+
+
+def _assert_required_secret_env_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+    entry: dict[str, Any],
+) -> None:
+    key = entry["key"]
+    env_vars = entry["env_vars"]
+    assert len(env_vars) == 1
+    env_var = env_vars[0]
+    _clear_entry_env(monkeypatch, entry)
+    monkeypatch.setenv(env_var, "fake-env-secret")
+
+    assert wiring.require_secret(InMemorySecretStore(), key=key, env_var=env_var) == (
+        "fake-env-secret"
+    )
+
+    store = InMemorySecretStore()
+    store.set(key, "fake-store-secret")
+    assert wiring.require_secret(store, key=key, env_var=env_var) == "fake-store-secret"
+
+
+def _assert_required_any_secret_env_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+    entry: dict[str, Any],
+) -> None:
+    key = entry["key"]
+    env_vars = tuple(entry["env_vars"])
+    legacy_keys = tuple(entry["legacy_keys"])
+
+    store = InMemorySecretStore()
+    store.set(key, "fake-store-secret")
+    for legacy_key in legacy_keys:
+        store.set(legacy_key, "fake-legacy-secret")
+    for env_var in env_vars:
+        monkeypatch.setenv(env_var, f"fake-{env_var}")
+    assert (
+        wiring.require_secret_any(
+            store,
+            key=key,
+            env_vars=env_vars,
+            legacy_keys=legacy_keys,
+        )
+        == "fake-store-secret"
+    )
+
+    legacy_store = InMemorySecretStore()
+    for legacy_key in legacy_keys:
+        legacy_store.set(legacy_key, "fake-legacy-secret")
+    assert (
+        wiring.require_secret_any(
+            legacy_store,
+            key=key,
+            env_vars=env_vars,
+            legacy_keys=legacy_keys,
+        )
+        == "fake-legacy-secret"
+    )
+    assert legacy_store.get(key) == "fake-legacy-secret"
+
+    for selected_env_var in env_vars:
+        _clear_entry_env(monkeypatch, entry)
+        monkeypatch.setenv(selected_env_var, f"fake-{selected_env_var}")
+        assert (
+            wiring.require_secret_any(
+                InMemorySecretStore(),
+                key=key,
+                env_vars=env_vars,
+                legacy_keys=legacy_keys,
+            )
+            == f"fake-{selected_env_var}"
+        )
+
+
+def _assert_openrouter_byok_env_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+    entry: dict[str, Any],
+) -> None:
+    env_var = entry["env_vars"][0]
+    _clear_entry_env(monkeypatch, entry)
+    monkeypatch.setenv(env_var, "fake-env-openrouter")
+
+    credential_config = openrouter_credentials.OpenRouterCredentialRuntimeConfig(
+        selected_source=OpenRouterCredentialSource.BYOK,
+        installation_id="",
+    )
+    env_resolution = openrouter_credentials.resolve_openrouter_credentials(
+        credential_config,
+        secrets=InMemorySecretStore(),
+    )
+    assert env_resolution.api_key == "fake-env-openrouter"
+
+    store = InMemorySecretStore()
+    store.set(entry["key"], "fake-store-openrouter")
+    store_resolution = openrouter_credentials.resolve_openrouter_credentials(
+        credential_config, secrets=store
+    )
+    assert store_resolution.api_key == "fake-store-openrouter"
+
+
+def _local_llm_runtime_input() -> runtime_resolution.RuntimeResolutionInput:
+    return runtime_resolution.RuntimeResolutionInput(
+        translation=runtime_resolution.normalize_translation_runtime_intent(
+            model="local_llm",
+            connection="ollama",
+            concurrency_limit=1,
+        ),
+        openrouter=runtime_resolution.normalize_openrouter_runtime_intent(
+            model="google/gemma-4-26b-a4b-it",
+            selected_source=OpenRouterCredentialSource.NONE,
+            selection_alias=None,
+            routing_mode=None,
+            provider_routing=None,
+            managed_credential_kind="standard",
+            broker_base_url=None,
+        ),
+        direct=runtime_resolution.DirectProviderRuntimeIntent(
+            qwen_38_flash_model="qwen3.8-flash",
+            qwen_region=QwenRegion.BEIJING,
+            local_llm_backend="openai",
+            local_llm_base_url="http://127.0.0.1:11434/v1",
+            local_llm_model="llama3.1:8b",
+            local_llm_extra_body={},
+        ),
+    )
+
+
+def _assert_local_llm_optional_secret_store_only(
+    monkeypatch: pytest.MonkeyPatch,
+    entry: dict[str, Any],
+) -> None:
+    runtime_input = _local_llm_runtime_input()
+
+    assert entry["env_vars"] == []
+    assert entry["ignored_env_vars"] == ["LOCAL_LLM_API_KEY"]
+
+    monkeypatch.setenv("LOCAL_LLM_API_KEY", "fake-env-local-key")
+    empty_store_provider = wiring.create_llm_provider(
+        runtime_input,
+        secrets=InMemorySecretStore(),
+    )
+    assert isinstance(empty_store_provider.inner, LocalOpenAICompatibleLLMProvider)
+    assert empty_store_provider.inner.api_key == ""
+
+    populated_store = InMemorySecretStore()
+    populated_store.set("local_llm_api_key", "fake-store-local-key")
+    store_provider = wiring.create_llm_provider(
+        runtime_input,
+        secrets=populated_store,
+    )
+    assert isinstance(store_provider.inner, LocalOpenAICompatibleLLMProvider)
+    assert store_provider.inner.api_key == "fake-store-local-key"
+
+
+def test_secret_store_env_lookup_preserves_precedence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entries = EXPECTED_SECRET_ENV_LOOKUP_PATHS
+    for entry in entries:
+        _clear_entry_env(monkeypatch, entry)
+        lookup = entry["lookup"]
+        if lookup == "require_secret":
+            _assert_required_secret_env_lookup(monkeypatch, entry)
+        elif lookup == "require_secret_any":
+            _assert_required_any_secret_env_lookup(monkeypatch, entry)
+        elif lookup == "openrouter_byok":
+            _assert_openrouter_byok_env_lookup(monkeypatch, entry)
+        elif lookup == "optional_secret_store_only":
+            _assert_local_llm_optional_secret_store_only(monkeypatch, entry)
+        else:  # pragma: no cover - snapshot guard should fail before this branch matters.
+            raise AssertionError(f"unknown SecretStore lookup snapshot type: {lookup!r}")
+
+
+def test_settings_serialization_excludes_secret_store_registry_keys() -> None:
+    registry_keys = (
+        {key.value for key in SettingsSecretKey}
+        | set(REQUIRED_SECRET_KEYS)
+        | {"google_api_key", "alibaba_api_key"}
+    )
+    serialized_settings = (
+        serialization.to_dict(AppSettingsVNext()),
+        maximal_v24_settings_fixture(),
+    )
+
+    for data in serialized_settings:
+        paths = set(serialized_field_paths(data))
+        forbidden_paths = sorted(
+            path
+            for path in paths
+            if not path.startswith("api_key_verified.")
+            and any(part in registry_keys for part in path.split("."))
+        )
+        string_values = {value for value in _leaf_values(data) if isinstance(value, str)}
+
+        assert forbidden_paths == []
+        assert registry_keys.isdisjoint(string_values)

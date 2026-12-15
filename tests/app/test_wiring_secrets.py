@@ -96,6 +96,30 @@ def test_create_secret_store_encrypted_file_requires_passphrase(tmp_path, monkey
     assert captured.value.diagnostics.fields["phase"] == "create_store"
 
 
+def test_create_secret_store_encrypted_file_uses_env_passphrase(tmp_path, monkeypatch):
+    monkeypatch.setenv(
+        wiring_secrets_factory.SECRETS_PASSPHRASE_ENV, "fixture-passphrase-not-secret"
+    )
+    config_path = tmp_path / "config" / "settings.json"
+    config_path.parent.mkdir()
+
+    store = create_secret_store(
+        SecretsIntent(
+            backend=SecretsBackend.ENCRYPTED_FILE.value,
+            encrypted_file_path="fixture-secrets.json",
+        ),
+        config_path=config_path,
+    )
+
+    assert isinstance(store, EncryptedFileSecretStore)
+    assert store.path == config_path.parent / "fixture-secrets.json"
+    raw = json.loads(store.path.read_text(encoding="utf-8"))
+    assert tuple(raw) == ("version", "salt", "items")
+    assert raw["version"] == 1
+    assert isinstance(raw["salt"], str)
+    assert raw["items"] == {}
+
+
 def test_create_secret_store_native_failure_retains_numeric_cause(tmp_path, monkeypatch):
     def fail(**kwargs):
         raise PermissionError(13, "synthetic_secret_path_password")
