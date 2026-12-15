@@ -17,6 +17,7 @@ from puripuly_heart.core.overlay.process_adapter import (
 )
 from puripuly_heart.core.overlay.process_runners import DefaultOverlayProcessRunner
 from puripuly_heart.core.owned_thread import run_owned_thread_call, wait_for_owned_future
+from puripuly_heart.core.photo.fonts import photo_font_dir
 from puripuly_heart.runtime_layout import current_runtime_layout
 
 from .bridge import PhotoBridge
@@ -54,6 +55,7 @@ class PhotoProcessRunner:
             "photo",
             "--config",
             str(manifest_path),
+            env={**os.environ, "PURIPULY_PHOTO_FONT_DIR": str(photo_font_dir())},
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             **kwargs,
@@ -76,7 +78,7 @@ class PhotoProcessSupervisor:
         restart_limit: int = 2,
         temporary_root: Path | None = None,
     ) -> None:
-        if backend not in ("openvr", "probe"):
+        if backend not in ("openvr", "probe", "offscreen"):
             raise ValueError("unsupported photo backend")
         self.bridge = bridge
         self._renderer_changed = renderer_changed

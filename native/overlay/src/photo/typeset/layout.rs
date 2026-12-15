@@ -236,10 +236,52 @@ pub(super) fn horizontal_lines(
 }
 
 #[derive(Clone, Copy)]
-enum Alignment {
+pub(super) enum Alignment {
     Left,
     Center,
     Right,
+}
+
+impl super::Placement {
+    pub(super) fn align_heading(
+        &mut self,
+        edge: Alignment,
+        frame: super::fit::Frame<'_>,
+        paint: impl FnOnce(Rect) -> super::TextStyle,
+    ) {
+        let [run] = self.best.runs.as_slice() else {
+            return;
+        };
+        let info = frame.info;
+        if info.direction != Direction::Horizontal || info.angle_degrees != 0.0 {
+            return;
+        }
+        let row = match info.slots.as_slice() {
+            [] => info.extent,
+            [slot] => *slot,
+            _ => return,
+        };
+        let ink = run.ink;
+        let dx = edge.origin(row, self.collision_boxes[0]);
+        if dx.abs() < 1.0 || ink.left < row.left || ink.right > row.right {
+            return;
+        }
+        let next = translated(ink, dx, 0.0);
+        let style = paint(next);
+        let bounds = super::expanded(next, style.outline.as_ref().map_or(0.0, |s| s.width));
+        if contains(union(frame.model_box, row), bounds)
+            && contains(frame.photo_bounds, super::expanded(bounds, 1.0))
+            && frame
+                .placed
+                .iter()
+                .all(|&b| super::overlap(bounds, b) == 0.0)
+        {
+            self.best.shift(dx, 0.0);
+            self.style = style;
+            self.collision_boxes[0] = bounds;
+            self.overlap_area = 0.0;
+        }
+    }
 }
 
 impl Alignment {
@@ -498,4 +540,122 @@ fn vertical_columns(text: &str, per_column: usize) -> Vec<Vec<String>> {
         columns.push(current);
     }
     columns
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::photo::typeset::{fit::Frame, OutlineStyle, Placement, TextStyle};
+
+    #[test]
+    fn heading_edges_move_only_a_single_run_still_in_its_row() {
+        let area = rect(20.0, 30.0, 180.0, 60.0);
+        let info = SourceMeasurement {
+            angle_degrees: 0.0,
+            direction: Direction::Horizontal,
+            extent: area,
+            slots: vec![area],
+            glyph_size: 30.0,
+            center: [100.0, 45.0],
+        };
+        let frame = Frame {
+            info: &info,
+            model_box: rect(18.0, 27.0, 182.0, 65.0),
+            floor: 19.2,
+            hard_floor: 16.1,
+            cap: 32.0,
+            placed: &[],
+            photo_bounds: rect(0.0, 0.0, 240.0, 120.0),
+        };
+        let ink = rect(70.0, 31.0, 130.0, 62.0);
+        let run = Run {
+            text: "체험".into(),
+            size: 32.0,
+            origin: [69.0, 28.0],
+            ink,
+        };
+        let original = Candidate {
+            runs: vec![run.clone()],
+            collision: vec![ink],
+            size: run.size,
+            kind: LayoutKind::Horizontal,
+            overflow: false,
+        };
+        let plain = |_| TextStyle {
+            fill: [0; 3],
+            outline: None,
+        };
+        let title = || Placement {
+            best: original.clone(),
+            style: plain(ink),
+            collision_boxes: vec![ink],
+            collision: false,
+            overlap_area: 0.0,
+        };
+        let mut aligned = title();
+        aligned.align_heading(Alignment::Left, frame, plain);
+        assert_eq!(aligned.best.runs[0].origin, [19.0, 28.0]);
+        assert_eq!(aligned.collision_boxes, [rect(20.0, 31.0, 80.0, 62.0)]);
+        aligned.align_heading(Alignment::Right, frame, plain);
+        assert_eq!(aligned.best.runs[0].ink, rect(120.0, 31.0, 180.0, 62.0));
+
+        let mut outlined = title();
+        outlined.collision_boxes[0] = rect(68.0, 29.0, 132.0, 64.0);
+        outlined.align_heading(Alignment::Left, frame, |_| TextStyle {
+            fill: [255; 3],
+            outline: Some(OutlineStyle {
+                color: [0; 3],
+                width: 2.0,
+            }),
+        });
+        assert_eq!(outlined.best.runs[0].ink.left, 22.0);
+        assert_eq!(outlined.collision_boxes[0].left, area.left);
+
+        let mut blocked = title();
+        blocked.align_heading(Alignment::Left, frame, |_| TextStyle {
+            fill: [255; 3],
+            outline: Some(OutlineStyle {
+                color: [0; 3],
+                width: 3.0,
+            }),
+        });
+        assert_eq!(blocked.best.runs[0].ink, ink);
+        assert_eq!(blocked.style.fill, [0; 3]);
+        blocked.align_heading(
+            Alignment::Left,
+            Frame {
+                placed: &[rect(15.0, 20.0, 45.0, 50.0)],
+                ..frame
+            },
+            plain,
+        );
+        assert_eq!(blocked.collision_boxes, [ink]);
+
+        let mut displaced = title();
+        displaced.best.shift(0.0, 34.0);
+        displaced.align_heading(Alignment::Left, frame, plain);
+        assert_eq!(displaced.best.runs[0].ink.left, ink.left);
+
+        let mut wrapped = title();
+        wrapped.best.runs.push(displaced.best.runs.remove(0));
+        wrapped.best.collision.push(displaced.best.collision[0]);
+        wrapped.align_heading(Alignment::Right, frame, plain);
+        assert_eq!(wrapped.best.runs[0].ink, ink);
+        assert_eq!(wrapped.best.runs[1].ink.left, ink.left);
+
+        let split = SourceMeasurement {
+            slots: vec![area, rect(200.0, 30.0, 230.0, 60.0)],
+            ..info.clone()
+        };
+        let mut pane = title();
+        pane.align_heading(
+            Alignment::Right,
+            Frame {
+                info: &split,
+                ..frame
+            },
+            plain,
+        );
+        assert_eq!(pane.best.runs[0].ink, ink);
+    }
 }

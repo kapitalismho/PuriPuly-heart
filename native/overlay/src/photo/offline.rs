@@ -152,7 +152,7 @@ pub async fn run(path: &Path) -> Result<(), PhotoError> {
                     "{}",
                     json!({
                         "type":"photo_image_stage","stage":"typesetter_ready",
-                        "family":font.family,"source":font.source,"hangul_ink_ratio":font.hangul_ink_ratio,
+                        "family":font.family,"source":font.source,"ink_ratio":font.ink_ratio,
                     })
                 );
                 compositor.set_font(font);

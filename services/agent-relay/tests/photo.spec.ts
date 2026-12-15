@@ -143,7 +143,7 @@ The image is ${text} pixels.`);
     }
   });
 
-  it('adds lettering hints only when a sized client requests them', async () => {
+  it.each([false, true])('negotiates lettering hints for sized clients (font: %s)', async font => {
     const { db, sqlite } = accountingDatabase();
     const text = JSON.stringify({ blocks: [{ bbox: [0, 0, 90, 200], source: '入口', layout: 'strip', translation: '입구' }] });
     const upstream = vi.fn().mockResolvedValue(responseEvents(result, [delta(text)]));
@@ -151,12 +151,20 @@ The image is ${text} pixels.`);
     try {
       const sized = request({ ...body, photo_protocol: 2, image_size: [720, 1280] });
       sized.headers.set('X-Puripuly-Photo-Layout', '1');
+      if (font) sized.headers.set('X-Puripuly-Photo-Font', '1');
       const events = await relayEvents(await relay.fetch(sized, environment(db)));
       expect(events[0]).toMatchObject({ type: 'text_delta', text });
       expect(upstream).toHaveBeenCalledTimes(1);
       const sent = JSON.parse(upstream.mock.calls[0][1].body);
-      expect(sent.text.format.schema.properties.blocks.items.required).toEqual(['bbox', 'source', 'layout', 'translation']);
-      expect(sent.instructions).toBe(legacyContract.layout.instructions.replaceAll('${targetName}', 'Korean'));
+      expect(sent.text.format.schema.properties.blocks.items.required).toEqual(
+        ['bbox', 'source', 'layout', ...(font ? ['font'] : []), 'translation'],
+      );
+      expect(sent.text.format.schema.properties.blocks.items.properties.font).toEqual(
+        font ? { type: 'string', enum: ['sans', 'round', 'hand', 'auto'] } : undefined,
+      );
+      expect(sent.instructions).not.toContain('serif');
+      const contract = font ? legacyContract.font : legacyContract.layout;
+      expect(sent.instructions).toBe(contract.instructions.replaceAll('${targetName}', 'Korean'));
       expect(sent.input[0].content[1].text).toContain('720x1280');
     } finally {
       sqlite.close();

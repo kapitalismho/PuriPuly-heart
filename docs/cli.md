@@ -56,8 +56,10 @@ puripuly.exe settings apply --file .\changes.json --expected-revision <revision>
 | Change | How to interpret it |
 | --- | --- |
 | Translation | Choose a compatible model and connection together from `settings choices`. `translation set on` requests activation, not model preparation. |
+| Voice route | `translation.self_voice_route` and `translation.peer_voice_route` choose `asr_llm` (recognition then text translation) or `gemini-4-live-translate` (direct speech translation, requiring `gemini_api_key`). |
 | Second Self language | Apply `{"changes":{"languages":{"secondary_source":"en"}}}`. An empty string or the primary language clears it. Read `settings.intent.languages.secondary_source_language` in `settings current`. A provider that cannot use both languages ignores the saved hint. |
 | SteamVR compatibility | Apply `{"changes":{"overlay.vr_compatibility_mode":true}}` to resubmit the settled image once. This does not turn captions on. `overlay status` reports `effective_vr_compatibility_mode`, null unless SteamVR captions are ready. |
+| Photo translation | Set `photo.enabled`, `photo.route`, and route fields (`photo.base_url`, `photo.model`, `photo.extra_body_json`, `photo.coordinates`, `photo.delete_translated`); store a custom server key with `secrets set photo_api_key`. |
 | Presets | `presets inspect` lists slots. `presets apply` accepts a slot or alias; `--slot-revision` guards the selected preset separately from the settings revision. |
 
 ### Readiness
@@ -68,7 +70,7 @@ puripuly.exe settings apply --file .\changes.json --expected-revision <revision>
 | `models status`, `gpu status` | Installed assets and GPU runtime state. Neither a saved model nor a downloaded file proves recognition. |
 | `app status` | `translation_runtime_ready` means a provider is attached. It does not mean translation is enabled or a managed model is prepared. |
 | `overlay status`, `osc status` | Local resource state, not remote receipt or physical display. |
-| `query photo.status` | Availability distinguishes off, missing connection, exhausted or unknown allowance, and ready. Managed `remaining`/`allowance` reflect today's last answer. Use `--arguments '{"refresh":true}'` to query the service again. |
+| `query photo.status` | Availability distinguishes off, missing connection, exhausted or unknown allowance, and ready. Connected custom routes include `coordinates`; managed `remaining`/`allowance` reflect today's last answer. Use `--arguments '{"refresh":true}'` to query the service again. |
 
 ### Independent Component Checks
 
@@ -78,6 +80,8 @@ puripuly.exe command translation.probe --arguments '{"channel":"peer"}'
 ```
 
 Both accept `self` or `peer`; translation defaults to Self. Success establishes a final recognition or translation of synthetic input through that backend. Probes do not enable capture, sign in, install models or publish conversation text. They bypass physical audio and normal delivery. Provider requests may incur charges.
+
+With a custom photo route and `photo.coordinates` set to `auto` for a model without a known convention, `command photo.test_coordinates` sends a synthetic calibration image to that server and saves the coordinate format.
 
 ### Peer Capture and Audio Tests
 

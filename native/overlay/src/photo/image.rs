@@ -37,7 +37,7 @@ impl PhotoTexture {
 pub struct PhotoFont {
     pub family: String,
     pub source: String,
-    pub hangul_ink_ratio: f32,
+    pub ink_ratio: f32,
 }
 
 pub enum PhotoImageOutput {

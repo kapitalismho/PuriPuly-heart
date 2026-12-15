@@ -267,6 +267,7 @@ async def test_luna_dedicated_preopen_send_timing_partial_blocks_and_completion(
             "bbox",
             "source",
             "layout",
+            "font",
             "translation",
         ]
         assert (
@@ -324,7 +325,7 @@ async def test_google_metadata_only_preopen_and_selected_body_thought_filtering_
         assert config["mediaResolution"] == "MEDIA_RESOLUTION_HIGH"
         assert not {"temperature", "topP", "topK"}.intersection(config)
         schema = config["responseJsonSchema"]["properties"]["blocks"]["items"]
-        assert schema["required"] == ["box_2d", "source", "layout", "translation"]
+        assert schema["required"] == ["box_2d", "source", "layout", "font", "translation"]
         assert schema["properties"]["box_2d"]["items"] == {"type": "integer"}
         assert "normalized to 0-1000" in body["systemInstruction"]["parts"][0]["text"]
         assert not server.gate.is_set()
@@ -645,7 +646,7 @@ async def test_api_baseline_streams_partial_blocks_without_setup_requests_or_pai
         assert "prompt_cache_breakpoint" not in json.dumps(server.requests[0][2]["input"])
         assert server.requests[0][2]["text"]["format"]["schema"]["properties"]["blocks"]["items"][
             "required"
-        ] == ["bbox", "source", "layout", "translation"]
+        ] == ["bbox", "source", "layout", "font", "translation"]
         assert server.requests[0][3]["authorization"] == "Bearer synthetic-api-key"
         assert server.requests[0][3]["user-agent"] != first_party_user_agent()
         assert "http-referer" not in server.requests[0][3]
@@ -735,6 +736,7 @@ async def test_relay_uses_dedicated_photo_contract_without_per_photo_coordinatio
             "target_language",
         }
         assert server.requests[0][3]["x-puripuly-photo-layout"] == "1"
+        assert server.requests[0][3]["x-puripuly-photo-font"] == "1"
         assert sent["photo_protocol"] == 2
         assert sent["image_size"] == [1280, 720]
         assert sent["image_base64"] == photo.jpeg_base64
@@ -1027,6 +1029,7 @@ async def test_openrouter_one_bbox_translation_request_reaches_consumer_without_
             "bbox",
             "source",
             "layout",
+            "font",
             "translation",
         ]
         assert (

@@ -250,8 +250,10 @@ async def _settle(task: asyncio.Task[Any]) -> None:
         task.result()
 
 
-def _luna_payload(image: PreparedPhoto, target_language: str) -> dict:
-    prompt = render_photo_prompt(target_language, *image.send_size)
+def _luna_payload(
+    image: PreparedPhoto, target_language: str, *, layout: bool = True, font: bool = True
+) -> dict:
+    prompt = render_photo_prompt(target_language, *image.send_size, layout=layout, font=font)
     return {
         "model": "gpt-6-luna",
         "store": False,
@@ -388,12 +390,16 @@ class LunaPhotoConnection(_PhotoConnection):
         model: str = "gpt-6-luna",
         endpoint: str = "wss://api.openai.com/v1/responses",
         timeout: float = 240.0,
+        layout: bool = True,
+        font: bool = True,
     ) -> None:
         super().__init__()
         self.model = model
         self._session = session
         self._endpoint = endpoint
         self._timeout = timeout
+        self._layout = layout
+        self._font = font
         self._socket: Any = None
         self._token: str | None = None
 
@@ -429,7 +435,12 @@ class LunaPhotoConnection(_PhotoConnection):
         self, image: PreparedPhoto, target_language: str
     ) -> AsyncIterator[PhotoStreamEvent]:
         await self.preopen()
-        payload = json.dumps({"type": "response.create", **_luna_payload(image, target_language)})
+        payload = json.dumps(
+            {
+                "type": "response.create",
+                **_luna_payload(image, target_language, layout=self._layout, font=self._font),
+            }
+        )
         answer = PhotoResponseOutput()
         async with asyncio.timeout(self._timeout):
             self._sent()
@@ -487,12 +498,16 @@ class GooglePhotoConnection(_PhotoConnection):
         base_url: str = "https://generativelanguage.googleapis.com/v1beta/models",
         timeout: float = 240.0,
         http_factory: Callable[[], httpx.AsyncClient] | None = None,
+        layout: bool = True,
+        font: bool = True,
     ) -> None:
         super().__init__()
         self.model = model
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
+        self._layout = layout
+        self._font = font
         self._http_factory = http_factory or (
             lambda: network_clients.external_async_client(
                 timeout=httpx.Timeout(timeout, connect=20),
@@ -534,7 +549,13 @@ class GooglePhotoConnection(_PhotoConnection):
         self, image: PreparedPhoto, target_language: str
     ) -> AsyncIterator[PhotoStreamEvent]:
         await self.preopen()
-        prompt = render_photo_prompt(target_language, *image.send_size, google=True)
+        prompt = render_photo_prompt(
+            target_language,
+            *image.send_size,
+            google=True,
+            layout=self._layout,
+            font=self._font,
+        )
         body = {
             "systemInstruction": {"parts": [{"text": prompt.instructions}]},
             "contents": [
@@ -647,12 +668,16 @@ class OpenAIPhotoConnection(_PhotoConnection):
         *,
         client: httpx.AsyncClient | None = None,
         timeout: float = 240.0,
+        layout: bool = True,
+        font: bool = True,
     ) -> None:
         super().__init__()
         self._api_key = api_key
         self._http = client
         self._owns_http = client is None
         self._timeout = timeout
+        self._layout = layout
+        self._font = font
         self.request_bytes = 0
         self._invalidate: Callable[[str], None] | None = None
 
@@ -677,11 +702,12 @@ class OpenAIPhotoConnection(_PhotoConnection):
         if self._relayed:
             headers["User-Agent"] = network_clients.first_party_user_agent()
             headers["X-Puripuly-Photo-Layout"] = "1"
+            headers["X-Puripuly-Photo-Font"] = "1"
         return headers
 
     def _body(self, image: PreparedPhoto, target_language: str) -> dict:
         return {
-            **_luna_payload(image, target_language),
+            **_luna_payload(image, target_language, layout=self._layout, font=self._font),
             "stream": True,
             "max_output_tokens": 8192,
         }
