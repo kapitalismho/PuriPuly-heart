@@ -888,6 +888,82 @@ async def test_revised_tail_releases_successor_after_one_sealed_correction_oppor
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("preview_length", "expired"),
+    [(144, False), (145, False), (145, True)],
+    ids=["one-page-preview", "paginated-preview", "expired-predecessor"],
+)
+async def test_paginated_self_preview_keeps_previous_for_shorter_revision(
+    preview_length: int, expired: bool
+) -> None:
+    OutputRuntime = _output_runtime_class()
+    clock = FakeClock()
+    sender = FakeSender()
+    chatbox = ChatboxPaginator(sender=sender, clock=clock)
+    owner = OutputRuntime(chatbox=chatbox, clock=clock)
+    config = TranslationRuntimeConfig(
+        chatbox_include_source=True,
+        chatbox_source_format="{previous_original:15} ({previous_translation})\\n{translation}",
+    )
+    seed_id, turn_id, next_id = uuid4(), uuid4(), uuid4()
+
+    def snapshot(
+        utterance_id,
+        turn_order: int,
+        revision: int,
+        source_text: str,
+        translation_text: str,
+        *,
+        final: bool = False,
+    ) -> SelfTurnPresentation:
+        return SelfTurnPresentation(
+            utterance_id=utterance_id,
+            turn_generation=0,
+            turn_order=turn_order,
+            revision=revision,
+            source_revision=revision,
+            source_text=source_text,
+            source_language="ko",
+            source_closed=final,
+            status="complete" if final else "active",
+            targets=(
+                SelfTurnTargetPresentation(
+                    "en", revision, "ready", Translation(utterance_id, translation_text)
+                ),
+            ),
+            created_at=clock.now(),
+        )
+
+    preview = "d" * preview_length
+    await owner.start()
+    try:
+        await owner.publish_self_turn(snapshot(seed_id, 0, 1, "prior", "seed", final=True), config)
+        if expired:
+            clock.advance(16)
+        await owner.publish_self_turn(snapshot(turn_id, 1, 1, "alpha", preview), config)
+        await owner.publish_self_turn(
+            snapshot(turn_id, 1, 2, "alpha beta", "corrected", final=True), config
+        )
+
+        correction = "corrected" if expired else "prior (seed)\ncorrected"
+        assert sender.sent == ["seed", preview[:144], correction]
+
+        clock.advance(chatbox.page_interval_s)
+        chatbox.process_due()
+        assert sender.sent == ["seed", preview[:144], correction]
+
+        await owner.publish_self_turn(snapshot(next_id, 2, 1, "after", "next", final=True), config)
+        assert sender.sent == [
+            "seed",
+            preview[:144],
+            correction,
+            "alpha beta (corrected)\nnext",
+        ]
+    finally:
+        await owner.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("queued", [False, True], ids=["immediate", "behind-pagination"])
 @pytest.mark.parametrize(
     "text", ["", " \t\r\n", "\u3000"], ids=["empty", "whitespace", "ideographic-space"]
