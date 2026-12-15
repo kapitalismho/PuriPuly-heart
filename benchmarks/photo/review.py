@@ -4,8 +4,6 @@ import contextlib
 import json
 from pathlib import Path
 
-from PIL import Image
-
 from .common import (
     ledger_guard,
     new_stage_dir,
@@ -178,6 +176,8 @@ def review_round(
                 crop_dir = review_dir / "crops" / row["id"]
                 crop_dir.mkdir(parents=True, exist_ok=True)
                 crop_paths = {}
+                from PIL import Image
+
                 for label, source in (
                     ("original", original_path),
                     ("baseline", baseline_path),

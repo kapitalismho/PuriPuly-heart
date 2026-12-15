@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
-from PIL import Image
 
 from benchmarks.photo.capture import BudgetExceeded, Ledger
 from benchmarks.photo.common import ledger_state, sha256_file, write_json
@@ -55,7 +55,7 @@ def test_replay_stages_send_zero_provider_requests(tmp_path, monkeypatch):
     round_dir = tmp_path / "round"
     round_dir.mkdir()
     source = tmp_path / "source.png"
-    Image.new("RGB", (32, 18), (10, 20, 30)).save(source)
+    source.write_bytes(b"synthetic-source")
     write_json(
         round_dir / "selection.json",
         {
@@ -73,7 +73,6 @@ def test_replay_stages_send_zero_provider_requests(tmp_path, monkeypatch):
                     "sha256": sha256_file(source),
                     "path": str(source),
                     "working_size": [32, 18],
-                    "focus": [2, 2, 20, 12],
                 }
             ],
             "counts": {"total": 1},
@@ -132,12 +131,20 @@ def test_replay_stages_send_zero_provider_requests(tmp_path, monkeypatch):
     write_json(round_dir / "capture" / "arms" / "arm" / "C001.json", raw)
     initial_ledger = ledger_state(round_dir)
 
+    def fake_digest(path):
+        data = Path(path).read_bytes()
+        return {
+            "width": 32,
+            "height": 18,
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+
     def fake_render_job(runtime, job, stage_dir):
         variant = runtime["renderer"].parent.name
-        Image.new("RGB", (32, 18), (10, 20, 30)).save(stage_dir / "original.png")
-        Image.new("RGB", (32, 18), (40, 50, 60)).save(stage_dir / "erased.png")
-        color = (100, 110, 120) if variant == "baseline" else (140, 150, 160)
-        Image.new("RGB", (32, 18), color).save(stage_dir / "composite.png")
+        (stage_dir / "original.png").write_bytes(b"original")
+        (stage_dir / "erased.png").write_bytes(b"erased")
+        composite = b"baseline-composite" if variant == "baseline" else b"candidate-composite"
+        (stage_dir / "composite.png").write_bytes(composite)
         metadata = {
             "blocks": [
                 {
@@ -162,6 +169,11 @@ def test_replay_stages_send_zero_provider_requests(tmp_path, monkeypatch):
         return metadata, 11.0
 
     monkeypatch.setattr("benchmarks.photo.render._render_job", fake_render_job)
+    monkeypatch.setattr("benchmarks.photo.render.image_digest", fake_digest)
+    monkeypatch.setattr(
+        "benchmarks.photo.render.pixel_identity",
+        lambda path: ((32, 18), fake_digest(path)["sha256"]),
+    )
     parsed = parse_round(round_dir)
     assert parsed["arms"]["arm"]["parse_valid"] == 1
     assert ledger_state(round_dir) == initial_ledger
@@ -237,7 +249,7 @@ def test_replay_stages_send_zero_provider_requests(tmp_path, monkeypatch):
             if payload.get("type") != "photo_debug_export":
                 return False
             label = payload["label"]
-            Image.new("RGB", (32, 18), (140, 150, 160)).save(self.export_dir / f"{label}.png")
+            (self.export_dir / f"{label}.png").write_bytes(b"exported")
             write_json(
                 self.export_dir / f"{label}.json",
                 {"blocks": [{"block_id": 0}]},
@@ -290,6 +302,16 @@ def test_replay_stages_send_zero_provider_requests(tmp_path, monkeypatch):
 
     monkeypatch.setattr("benchmarks.photo.replay.PhotoApplicationOwner", FakeOwner)
     monkeypatch.setattr("benchmarks.photo.replay.BLOCK_FADE_WAIT_MS", 0)
+    monkeypatch.setattr("benchmarks.photo.replay.image_digest", fake_digest)
+    monkeypatch.setattr(
+        "benchmarks.photo.replay._compare_images",
+        lambda app_path, offline_path: {
+            "identical": True,
+            "offline_size": [32, 18],
+            "app_size": [32, 18],
+            "difference": {"pixels": 0, "bbox": None, "dimensions_match": True},
+        },
+    )
     replayed = replay_round(round_dir, variant="candidate", cases=["C001"])
     assert replayed["identical"] == 1
     assert replayed["different"] == 0

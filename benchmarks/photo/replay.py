@@ -9,7 +9,6 @@ import time
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
 
 from puripuly_heart.app.services.photo_application import PhotoApplicationOwner
 from puripuly_heart.core.overlay.process_adapter import _AsyncioOverlayProcess
@@ -350,6 +349,8 @@ async def _replay_case_async(
 
 
 def _compare_images(app_path: Path, offline_path: Path) -> dict:
+    from PIL import Image
+
     with Image.open(app_path) as app_image:
         app = np.asarray(app_image.convert("RGB"))
     with Image.open(offline_path) as offline_image:

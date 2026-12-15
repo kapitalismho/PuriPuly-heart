@@ -10,8 +10,6 @@ import statistics
 import time
 from pathlib import Path
 
-from PIL import Image
-
 from puripuly_heart.core.photo.image import PreparedPhoto, send_size
 
 WORKING_MAX_SIZE = (1920, 1080)
@@ -36,6 +34,8 @@ def sha256_file(path: Path) -> str:
 
 
 def image_digest(path: Path) -> dict:
+    from PIL import Image
+
     with Image.open(path) as image:
         rgb = image.convert("RGB")
         return {
@@ -101,6 +101,8 @@ def prepared_for_geometry(source_path: Path, width: int, height: int) -> Prepare
 
 
 def prepare_capture_photo(source_path: Path, width: int, height: int) -> PreparedPhoto:
+    from PIL import Image
+
     geometry = send_geometry(width, height)
     with Image.open(source_path) as source:
         image = source.convert("RGB")
