@@ -211,6 +211,12 @@ jobs:
           pnpm --filter @puripuly-heart/agent-relay exec wrangler deploy --dry-run --config wrangler.jsonc --outdir "${{ runner.temp }}/agent-relay-bundle"
           test -s "${{ runner.temp }}/agent-relay-bundle/index.js"
 
+      - name: Build homepage bundle offline
+        env:
+          WRANGLER_SEND_METRICS: "false"
+          CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false"
+        run: pnpm --filter @puripuly-heart/homepage exec wrangler deploy --dry-run --config wrangler.jsonc
+
   native-overlay:
     name: Overlay
     runs-on: windows-latest

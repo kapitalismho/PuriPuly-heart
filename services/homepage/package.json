@@ -1,0 +1,12 @@
+{
+  "name": "@puripuly-heart/homepage",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local --ip 127.0.0.1 --port 8789 --config wrangler.jsonc"
+  },
+  "devDependencies": {
+    "wrangler": "^4.170.0"
+  }
+}

@@ -26,6 +26,8 @@ Discord, QQ, and managed services process authentication data, account reference
 
 The app checks GitHub for updates at startup and downloads models from services such as Hugging Face or ModelScope. Authentication and external features communicate independently of usage statistics; local models and disabled statistics do not make the app fully offline.
 
+OpenRouter sign-in returns through the project homepage (`puripulyheart.salee.sarl`), which passes the one-time authorization code to the app on your device; Cloudflare processes ordinary request metadata, and the project does not store the code. OpenRouter requests name the app by that address without adding user data.
+
 Caption reading aids run on your device. Japanese furigana downloads UniDic-lite if needed from PyPI's file service (`files.pythonhosted.org`) or its Tsinghua (`pypi.tuna.tsinghua.edu.cn`) and Aliyun (`mirrors.aliyun.com`) mirrors; Chinese locales try mirrors first, others the file service first. No caption text is sent.
 
 Image translation downloads a bold font for your language if needed from GitHub (`raw.githubusercontent.com`) or its GH-Proxy mirror (`gh-proxy.com`); Chinese locales try the mirror first. Setup can download it for the installer language. No image or text is sent.

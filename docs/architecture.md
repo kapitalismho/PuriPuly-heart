@@ -20,7 +20,7 @@ flowchart LR
     accounts --> broker["Broker"]
 ```
 
-Python decides which results are current and where they go. Native workers handle local inference, gesture input and SteamVR rendering. The [cloud services](../services/README.md) have distinct roles: Broker issues credentials without proxying speech traffic; Relay owns Puri's instructions and model requests. See the [Privacy Policy](../PRIVACY.md) for what leaves the device.
+Python decides which results are current and where they go. Native workers handle local inference, gesture input and SteamVR rendering. The [cloud services](../services/README.md) have distinct roles: Broker issues credentials without proxying speech traffic; Relay owns Puri's instructions and model requests; Homepage identifies the app to OpenRouter and returns OpenRouter sign-in to the app. See the [Privacy Policy](../PRIVACY.md) for what leaves the device.
 
 ## Runtime Ownership
 

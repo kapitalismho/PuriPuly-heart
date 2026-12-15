@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import socket
 import ssl
+import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -394,6 +395,48 @@ async def test_missing_callback_times_out_and_closes_real_listener(
     assert caught.value.reason == "callback_timeout"
     with socket.socket() as released:
         released.bind(("127.0.0.1", port))
+
+
+@pytest.mark.asyncio
+async def test_relay_callback_is_sent_to_openrouter_while_local_listener_receives_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with socket.socket() as available:
+        available.bind(("127.0.0.1", 0))
+        port = available.getsockname()[1]
+    issued = asyncio.Event()
+    urls: list[str] = []
+
+    def capture(url: str) -> None:
+        urls.append(url)
+        issued.set()
+
+    client = OpenRouterPKCEClient(
+        callback_origin=f"http://127.0.0.1:{port}",
+        relay_callback_url="https://relay.example/callback",
+        open_browser=False,
+        authorization_url_sink=capture,
+    )
+    exchanged: list[str] = []
+
+    async def exchange(*, code: str, code_verifier: str, code_challenge_method: str):
+        exchanged.append(code)
+        return OpenRouterPKCEExchangeResult(api_key=SECRET, user_id=None)
+
+    monkeypatch.setattr(client, "exchange_code", exchange)
+    flow = asyncio.create_task(client.run_desktop_flow())
+    await asyncio.wait_for(issued.wait(), 5)
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(urls[0]).query)
+    assert query["callback_url"] == ["https://relay.example/callback"]
+    response = await asyncio.to_thread(
+        httpx.get,
+        f"http://127.0.0.1:{port}/callback",
+        params={"code": "relayed-code", "state": query["state"][0]},
+    )
+
+    assert response.status_code == 200
+    assert (await asyncio.wait_for(flow, 5)).api_key == SECRET
+    assert exchanged == ["relayed-code"]
 
 
 @pytest.mark.asyncio

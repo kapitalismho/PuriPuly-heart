@@ -22,6 +22,7 @@ from puripuly_heart.core.openrouter.authentication import (
 
 OPENROUTER_AUTH_URL = "https://openrouter.ai/auth"
 OPENROUTER_AUTH_EXCHANGE_URL = "https://openrouter.ai/api/v1/auth/keys"
+OPENROUTER_PKCE_RELAY_URL = network_clients.OPENROUTER_APP_URL
 PKCE_CHALLENGE_METHOD = "S256"
 CALLBACK_TIMEOUT_SECONDS = 180
 _LISTENER_CLOSED_SENTINEL = object()
@@ -94,10 +95,12 @@ class OpenRouterPKCEClient:
         self,
         *,
         callback_origin: str,
+        relay_callback_url: str | None = None,
         open_browser: bool = True,
         authorization_url_sink: Callable[[str], None] | None = None,
     ):
         self.callback_origin = callback_origin.rstrip("/")
+        self.relay_callback_url = relay_callback_url
         self.current_authorization_url: str | None = None
         self.open_browser = open_browser
         self.authorization_url_sink = authorization_url_sink
@@ -106,7 +109,7 @@ class OpenRouterPKCEClient:
         code_verifier = secrets.token_urlsafe(64)
         code_challenge = _code_challenge(code_verifier)
         state = secrets.token_urlsafe(24)
-        callback_url = f"{self.callback_origin}/callback"
+        callback_url = self.relay_callback_url or f"{self.callback_origin}/callback"
         authorization_url = f"{OPENROUTER_AUTH_URL}?" f"{urllib.parse.urlencode({
                 'callback_url': callback_url,
                 'code_challenge': code_challenge,
@@ -184,7 +187,7 @@ class OpenRouterPKCEClient:
         self, session: OpenRouterPKCESession
     ) -> _OpenRouterPKCECallbackListener:
         result_queue: queue.Queue[str | object] = queue.Queue(maxsize=1)
-        parsed_callback = urllib.parse.urlsplit(session.callback_url)
+        parsed_callback = urllib.parse.urlsplit(f"{self.callback_origin}/callback")
         host = parsed_callback.hostname or "127.0.0.1"
         port = parsed_callback.port or 80
         callback_path = parsed_callback.path or "/callback"

@@ -47,7 +47,10 @@ from puripuly_heart.core.openrouter.openrouter_credentials import (
     resolve_openrouter_credentials,
 )
 from puripuly_heart.core.openrouter.openrouter_handoff import should_auto_show_founder_letter
-from puripuly_heart.core.openrouter.openrouter_pkce import OpenRouterPKCEClient
+from puripuly_heart.core.openrouter.openrouter_pkce import (
+    OPENROUTER_PKCE_RELAY_URL,
+    OpenRouterPKCEClient,
+)
 from puripuly_heart.core.orchestrator.configuration import (
     TranslationRuntimeConfigurationPort,
 )
@@ -544,6 +547,7 @@ def compose_managed_account(
     pkce_flow = OpenRouterPkceFlowOwner(
         client_factory=lambda: OpenRouterPKCEClient(
             callback_origin="http://localhost:3000",
+            relay_callback_url=OPENROUTER_PKCE_RELAY_URL,
         )
     )
     pkce = OpenRouterPkceApplicationOwner(

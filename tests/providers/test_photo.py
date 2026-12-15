@@ -649,6 +649,7 @@ async def test_api_baseline_streams_partial_blocks_without_setup_requests_or_pai
         ] == ["bbox", "source", "layout", "font", "translation"]
         assert server.requests[0][3]["authorization"] == "Bearer synthetic-api-key"
         assert server.requests[0][3]["user-agent"] != first_party_user_agent()
+        assert "http-referer" not in server.requests[0][3]
 
 
 @pytest.mark.parametrize(
@@ -742,6 +743,7 @@ async def test_relay_uses_dedicated_photo_contract_without_per_photo_coordinatio
         assert sent["target_language"] == "ko"
         assert server.requests[0][3]["authorization"] == "Bearer synthetic-puri-token"
         assert server.requests[0][3]["user-agent"] == first_party_user_agent()
+        assert "http-referer" not in server.requests[0][3]
 
 
 @pytest.mark.parametrize(
@@ -1013,6 +1015,8 @@ async def test_openrouter_one_bbox_translation_request_reaches_consumer_without_
         assert not mapped.corrected
         assert len(server.requests) == len(credentials) == 1
         assert server.requests[0][3]["user-agent"] != first_party_user_agent()
+        assert server.requests[0][3]["http-referer"] == "https://puripulyheart.salee.sarl"
+        assert server.requests[0][3]["x-openrouter-title"] == "PuriPuly-heart"
         sent = server.requests[0][2]
         assert sent["prompt_cache_options"] == {"mode": "explicit"}
         assert "prompt_cache_breakpoint" not in json.dumps(sent["input"])
