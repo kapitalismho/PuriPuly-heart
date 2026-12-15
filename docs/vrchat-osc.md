@@ -11,6 +11,7 @@
 
 - Self translations update the chatbox as speech is recognized, even when the VR overlay is off.
 - Later results can correct earlier previews.
+- **Settings > General > Chatbox Output Format** selects Translation Only, Original + Translation, or Custom. Custom templates accept `{original}`, `{translation}`, and `\n` for a new line, up to 120 characters; `{translation}` must appear on a line without previous placeholders.
 - In a Custom format, `{previous_original}` and `{previous_translation}` show your previous message above the next one if it follows within 10 seconds; `:N` sets N seconds (1–60). Their lines are dropped when there is no previous message or the text would exceed the chatbox.
 - Not every intermediate update or page is shown. Text already read by others cannot be retracted.
 - A successful local OSC send does not confirm that VRChat received or displayed the text.
@@ -116,7 +117,6 @@
 | ID | Model |
 | ---: | --- |
 | 0 | Gemma 4 26B + 31B |
-| 3 | DeepSeek V4 Flash |
 | 7 | Qwen 3.8 Flash |
 | 8 | OpenAI-compatible API |
 | 9 | Custom HTTP API |
@@ -128,6 +128,7 @@
 | 16 | Index-Translate 35B |
 
 - Used by: `PuriPuly_Translator`
-- IDs `5` and `6` are retired and rejected. Existing IDs are not renumbered.
+- IDs `1` and `2` are legacy aliases for Gemma 4 26B + 31B; published state uses `0`.
+- IDs `3`, `5` and `6` are retired and rejected. Existing IDs are not renumbered.
 
 Implementation: [parameter schema](../src/puripuly_heart/core/osc/control_schema.py), [control runtime](../src/puripuly_heart/app/services/osc/control_runtime.py).
