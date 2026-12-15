@@ -60,7 +60,7 @@ To observe the app, import `null_headset` from [scripts.steamvr_null](../scripts
 
 ## Image translation
 
-Offer a synthetic image. The offer alone must not upload it. Pull to authorize upload, then match the provider request and headset card to the same photo attempt.
+Offer a synthetic image. The offer alone must not upload it. Pull to authorize upload, then match the provider request and headset card to the same photo attempt. For a custom server, verify that `photo.test_coordinates` or the first automatic-coordinate photo sends a synthetic calibration image and that `photo.status` reports the saved coordinates.
 
 [Offline rendering](../native/overlay/README.md#offline-rendering) isolates masking and typesetting. Compare the original with `erased.png` for leftover source text, then `erased.png` with `composite.png` for translation placement. Check legibility in the headset.
 
