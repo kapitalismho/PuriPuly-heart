@@ -697,6 +697,7 @@ class OpenAIPhotoConnection(_PhotoConnection):
         if self._relayed:
             headers["User-Agent"] = network_clients.first_party_user_agent()
             headers["X-Puripuly-Photo-Layout"] = "1"
+            headers["X-Puripuly-Photo-Font"] = "1"
         try:
             async with asyncio.timeout(self._timeout):
                 assert self._http is not None

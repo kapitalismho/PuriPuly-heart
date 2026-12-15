@@ -19,7 +19,7 @@ Discord, QQ, and managed services process authentication data, account reference
 
 4. Network activity even with statistics off
 
-The app checks GitHub for updates at startup and downloads models from services such as Hugging Face or ModelScope. Authentication and external features communicate independently of statistics. Local models and disabled statistics do not make the app fully offline.
+The app checks GitHub for updates at startup and downloads models from services such as Hugging Face or ModelScope. Authentication and external features communicate independently of statistics. Local models and disabled statistics do not make the app fully offline. Image translation downloads a bold font for your language from GitHub or the gh-proxy.com mirror if needed.
 
 Update/download requests contain no statistics identifier, conversations, or audio, but recipients and Cloudflare infrastructure process IP addresses and ordinary request metadata. Deleting server records does not immediately remove backups or records from earlier versions.
 

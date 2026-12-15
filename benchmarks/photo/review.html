@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>사진 번역 · 블라인드 평가</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f4;color:#172c32;font:15px/1.5 'Malgun Gothic',sans-serif;word-break:keep-all}main{width:min(96%,1600px);margin:14px auto 32px}h1,h2,p{margin:0}h1{font-size:21px}h2{font-size:18px}p,small{color:#516469}small{font-size:13px}button,input{font:inherit;color:inherit}button{background:white;border:1px solid #ccd7d6;border-radius:7px;cursor:pointer;padding:6px 12px}button:hover{border-color:#087563}button:disabled{opacity:.45;cursor:default}button[aria-pressed=true],.primary{background:#066456;color:white;border-color:#066456}button:focus-visible{outline:3px solid #d2882d;outline-offset:2px}.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.apart{justify-content:space-between}header{border-bottom:1px solid #d2dbd8;padding-bottom:10px}nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(29px,1fr));gap:4px;margin:12px 0}nav button{padding:4px 0;font-size:13px;color:#506366;border:1px solid transparent}nav .done{background:#d2e9e2;color:#17594f}nav .here{color:white;background:#213d45}#cards{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:10px;margin:12px 0}article{background:white;border:2px solid #dbe3e1;border-radius:10px;overflow:hidden}article.chosen{border-color:#077360}article.chosen .head{background:#dbf4ea;color:#035245}.head{display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:42px;padding:5px 10px}.head button{font-weight:bold;padding:3px 14px}.image{background:#132128;border:none;border-radius:0;display:block;width:100%;padding:0;cursor:zoom-in;height:clamp(156px,24vh,350px)}.one .image{height:clamp(215px,44vh,540px)}canvas{display:block;width:100%;height:100%}.bar{background:white;border:1px solid #d2dbd8;padding:12px;border-radius:10px}.bar input{min-width:130px;flex:1;border:1px solid #d2dbd8;border-radius:6px;padding:7px 9px}.bar>div+div{margin-top:9px}#save{color:#056454}#save.error{color:#983c17}dialog{width:min(96vw,1680px);padding:0;border:0;border-radius:10px;max-height:96vh}dialog::backdrop{background:#0e1f26de}dialog .row{padding:8px}#big{height:78vh;background:#122129;cursor:crosshair}#summary{overflow:auto;padding:12px 0}table{width:100%;border-collapse:collapse;background:white;margin:14px 0}th,td{padding:8px 12px;border-bottom:1px solid #d9e0e0;text-align:left}th{background:#d8e8e5}tbody tr:hover{background:#e6f3f0}#summary td:last-child{overflow-wrap:anywhere}#summary button{padding:2px 9px}footer{margin-top:10px}.warn{color:#a13c1e}#load{display:none}[hidden]{display:none!important}
+@media(max-width:850px){#cards{grid-template-columns:repeat(2,minmax(0,1fr))}.head{font-size:13px;padding:4px 6px}.head button{padding:3px 7px}.one .image,.image{height:24vh}button{padding:5px 8px;font-size:14px}.row{gap:5px}h1{font-size:18px}nav{grid-template-columns:repeat(10,1fr)}body{font-size:14px}#big{height:68vh}}
+</style>
+<main>
+<header class="row apart"><div class="row"><h1>사진 번역 · 블라인드 평가</h1><b id="progress"></b><small id="save" role="status"></small></div>
+<div class="row"><button id="backup">평가 저장</button><button id="restore">불러오기</button><input type="file" id="load" accept=".json"><button id="reveal">결과 공개</button></div></header>
+<section id="review">
+<nav id="nav" aria-label="사진 이동"></nav>
+<div class="row apart"><div><h2 id="title"></h2><p id="hint"></p></div>
+<div class="row"><button id="crop">추천 부분</button><button id="whole">전체 사진</button><button id="minus" aria-label="축소">−</button><button id="plus" aria-label="확대">＋</button></div></div>
+<div id="cards"></div>
+<div class="bar"><div class="row apart"><div class="row"><button id="equal">차이 없음</button><button id="reject">모두 아쉬움</button><button id="undo">선택 해제</button></div><b id="decision" aria-live="polite"></b></div>
+<div class="row"><input id="note" aria-label="평가 메모" placeholder="메모 (선택) · 어색한 글꼴, 읽기 어려움, 침범 등"><button id="prev">이전</button><button id="next">다음</button><button id="nextOpen" class="primary">다음 미평가</button></div></div>
+<footer><small>원본과 비교해 가장 자연스럽고 읽기 좋은 번역을 고르세요. 공동 1위는 여러 개 선택하세요. 같은 픽셀은 한 번만 표시합니다.<br>그림을 누르면 크게 볼 수 있고, 큰 그림을 누르면 같은 지점을 모두 확대합니다. 숫자키: 후보 선택 · ← →: 사진 이동 · Esc: 확대 닫기. 개인용 파일이므로 외부에 공유하지 마세요.</small></footer>
+</section>
+<section id="summary" hidden><div class="row apart"><h2>선호 결과</h2><button id="back">사진별 결과 보기</button></div><p id="totals"></p><div id="scores"></div><p>공동 1위에는 픽셀이 같은 후보도 각각 포함됩니다. ‘차이 없음’과 ‘모두 아쉬움’은 선호 수에 넣지 않습니다. 선택하지 않은 후보끼리의 순위는 추정하지 않습니다.</p><div id="records"></div></section>
+</main>
+<dialog id="viewer"><div class="row apart"><strong id="caption"></strong><div class="row" id="switch"></div><button id="close">닫기</button></div><canvas id="big" title="누른 위치를 모든 사진에서 확대"></canvas></dialog>
+<script src="deck.js"></script>
+<script>
+const $=id=>document.getElementById(id), cases=deck.cases, key='photo:'+deck.run;
+const pad=n=>String(n+1).padStart(2,'0');
+const initial=()=>({run:deck.run,index:0,revealed:false,votes:cases.map(()=>({pick:[],note:''}))});
+let state=initial(), images=[], area=null, showing=0, exposed=false, loadingKey=false;
+const ready=()=>images.length>0&&images.every(img=>img.complete&&img.naturalWidth);
+const decided=v=>typeof v.pick==='string'||v.pick.length>0;
+const isBest=(v,j)=>Array.isArray(v.pick)&&v.pick.includes(j);
+const count=()=>state.votes.filter(decided).length;
+const current=()=>state.votes[state.index];
+const nameOf=j=>j<0?'원본':exposed?answer.groups[state.index][j].join(' / '):`후보 ${j+1}`;
+const button=(text,fn)=>{const b=document.createElement('button');b.textContent=text;b.onclick=fn;return b};
+function save(){
+ try{localStorage.setItem(key,JSON.stringify(state));$('save').textContent='이 브라우저에 자동 저장됨'}
+ catch{$('save').className='error';$('save').textContent='자동 저장 불가 · 평가 저장을 이용하세요'}
+}
+function fit(canvas,img){
+ const [x,y,r,b]=area||[0,0,img.naturalWidth,img.naturalHeight];
+ const scale=Math.min(canvas.width/(r-x),canvas.height/(b-y));
+ const w=(r-x)*scale,h=(b-y)*scale;
+ return [x,y,r-x,b-y,(canvas.width-w)/2,(canvas.height-h)/2,w,h]
+}
+function draw(canvas,img){
+ if(!img?.naturalWidth||!canvas.clientWidth)return;
+ canvas.width=Math.round(canvas.clientWidth*devicePixelRatio);canvas.height=Math.round(canvas.clientHeight*devicePixelRatio);
+ const ctx=canvas.getContext('2d');ctx.imageSmoothingQuality='high';ctx.drawImage(img,...fit(canvas,img))
+}
+function paint(){
+ document.querySelectorAll('article canvas').forEach((c,j)=>draw(c,images[j]));
+ if($('viewer').open)draw($('big'),images[showing]);
+ $('whole').ariaPressed=String(!area);$('crop').ariaPressed=String(!!area&&area===cases[state.index].focus)
+}
+function zoom(factor,point){
+ const w=images[0].naturalWidth,h=images[0].naturalHeight;if(!w)return;
+ const [l,t,r,b]=area||[0,0,w,h], [x,y]=point||[(l+r)/2,(t+b)/2];
+ const width=Math.min(w,Math.max(Math.min(70,w),(r-l)*factor)),height=Math.min(h,Math.max(Math.min(50,h),(b-t)*factor));
+ const left=Math.max(0,Math.min(w-width,x-width/2)),top=Math.max(0,Math.min(h-height,y-height/2));
+ area=width===w&&height===h?null:[left,top,left+width,top+height];paint()
+}
+function enlarge(j){
+ showing=j;$('caption').textContent=nameOf(j-1);
+ $('switch').replaceChildren(...images.map((_,i)=>button(i?String(i):'원본',()=>enlarge(i))));
+ $('switch').children[j].ariaPressed='true';if(!$('viewer').open)$('viewer').showModal();paint()
+}
+$('big').onclick=e=>{
+ const c=$('big'), img=images[showing];if(!img.naturalWidth)return;
+ const [l,t,w,h,x,y,dw,dh]=fit(c,img),u=(e.offsetX*c.width/c.clientWidth-x)/dw,v=(e.offsetY*c.height/c.clientHeight-y)/dh;
+ if(u>=0&&v>=0&&u<=1&&v<=1){$('viewer').close();zoom(.55,[l+w*u,t+h*v])}
+};
+function status(){
+ const v=current(),locked=state.revealed||!ready();$('progress').textContent=`${count()} / ${cases.length}`;
+ for(const [i,b] of [...$('nav').children].entries())b.className=i===state.index?'here':decided(state.votes[i])?'done':'';
+ document.querySelectorAll('article[data-slot]').forEach((el,j)=>{
+  const chosen=isBest(v,j);el.classList.toggle('chosen',chosen);const b=el.querySelector('button');
+  b.ariaPressed=String(chosen);b.textContent=chosen?'선택됨':'선택';b.disabled=locked||cases[state.index].count===1
+ });
+ for(const k of ['equal','reject']){$(k).ariaPressed=String(v.pick===k);$(k).disabled=locked}
+ $('decision').textContent=v.pick==='equal'?$('equal').textContent:v.pick==='reject'?'모두 아쉬움':decided(v)?'선택: '+v.pick.map(nameOf).join(', '):'미평가';
+ $('reveal').disabled=loadingKey||count()!==cases.length;$('restore').disabled=state.revealed;$('note').readOnly=state.revealed;$('undo').disabled=state.revealed;
+ $('nextOpen').textContent=count()===cases.length?'결과 공개':'다음 미평가';$('nextOpen').onclick=count()===cases.length?reveal:nextOpen;
+}
+function choose(pick){
+ if(state.revealed||!ready())return;const v=current();
+ if(typeof pick==='number'){
+  if(cases[state.index].count===1||pick>=cases[state.index].count)return;
+  const selected=Array.isArray(v.pick)?v.pick:[];
+  v.pick=selected.includes(pick)?selected.filter(j=>j!==pick):[...selected,pick];
+  if(v.pick.length===cases[state.index].count)v.pick='equal'
+ }else v.pick=pick;
+ save();status()
+}
+function show(index){
+ state.index=(index+cases.length)%cases.length;const s=cases[state.index];area=s.focus;
+ $('review').hidden=false;$('summary').hidden=true;$('note').value=current().note;
+ $('title').textContent=`사진 ${pad(state.index)} · ${deck.variants}가지 방식 / 서로 다른 결과 ${s.count}개`;
+ $('hint').textContent=s.count===1?'모든 결과가 같습니다. 그대로 괜찮은지 평가하세요.':'가장 좋은 결과를 하나 이상 선택하세요. 판단이 어려우면 다음 사진으로 넘어가도 됩니다.';
+ $('equal').textContent=s.count===1?'동일 · 괜찮음':'차이 없음';$('crop').disabled=!s.focus;
+ const grid=$('cards');grid.className=s.count<3?'one':'';grid.style.setProperty('--cols',s.count===1||s.count===3?2:3);grid.replaceChildren();
+ images=Array.from({length:s.count+1},(_,i)=>{
+  const j=i-1,card=document.createElement('article'),head=document.createElement('div'),label=document.createElement('b');
+  head.className='head';label.textContent=nameOf(j);head.append(label);
+  if(i){card.dataset.slot=j;head.append(button('선택',()=>choose(j)))}
+  const target=button('',()=>enlarge(i)),canvas=document.createElement('canvas'),img=new Image();
+  target.className='image';target.ariaLabel=nameOf(j)+' 확대';target.append(canvas);card.append(head,target);grid.append(card);
+  img.onload=()=>{
+   if(images[i]!==img)return;
+   draw(canvas,img);if($('viewer').open&&images[showing]===img)draw($('big'),img);
+   if(ready())status()
+  };
+  img.onerror=()=>{if(images[i]===img){$('hint').textContent='이미지를 읽을 수 없습니다. 평가 폴더를 확인하세요.'}};
+  img.src=`${state.index}/${i?j:'original'}.png`;return img
+ });
+ save();status()
+}
+function nextOpen(){for(let i=1;i<=cases.length;i++){const j=(state.index+i)%cases.length;if(!decided(state.votes[j]))return show(j)}}
+function table(id,headers,rows){
+ const el=document.createElement('table');
+ for(const [r,values] of [headers,...rows].entries()){
+  const tr=el.insertRow();for(const value of values){const td=document.createElement(r?'td':'th');td.append(value);tr.append(td)}
+ }
+ $(id).replaceChildren(el)
+}
+function winners(v,i){return Array.isArray(v.pick)?v.pick.flatMap(j=>answer.groups[i][j]):[]}
+function summarize(){
+ exposed=true;$('summary').hidden=false;$('review').hidden=true;$('restore').disabled=true;
+ const votes=state.votes, tops=votes.map(winners),total=tops.filter(t=>t.length).length;
+ $('totals').textContent=`선호 선택 ${total}장 · 차이 없음 ${votes.filter(v=>v.pick==='equal').length}장 · 모두 아쉬움 ${votes.filter(v=>v.pick==='reject').length}장`;
+ const scores=answer.variants.map(name=>{
+  const best=tops.filter(t=>t.includes(name)),sole=best.filter(t=>t.length===1).length;
+  return [name,sole,best.length-sole,best.length]
+ });
+ table('scores',['후보','단독 1위','공동 1위','선호 포함'],scores.sort((a,b)=>b[3]-a[3]));
+ table('records',['사진','평가','메모'],votes.map((v,i)=>[button(pad(i),()=>show(i)),tops[i].join(' / ')||(v.pick==='equal'?'차이 없음':'모두 아쉬움'),v.note]));
+ $('reveal').textContent='평가 결과';$('backup').textContent='결과 저장';window.scrollTo(0,0)
+}
+function reveal(){
+ if(exposed)return summarize();
+ if(loadingKey||count()!==cases.length)return;
+ if(!state.revealed&&!confirm('후보 이름과 결과를 공개하면 이 브라우저에서 평가가 잠깁니다. 공개할까요?'))return;
+ loadingKey=true;state.revealed=true;save();status();
+ const script=document.createElement('script');script.src='answer.js';
+ script.onload=()=>{loadingKey=false;status();summarize()};
+ script.onerror=()=>{loadingKey=false;status();alert('answer.js를 찾을 수 없습니다.')};
+ document.head.append(script)
+}
+$('backup').onclick=()=>{
+ const data=exposed?{...state,variants:answer.variants,groups:answer.groups}:state;
+ const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+ const a=document.createElement('a');a.href=url;a.download=`photo-${exposed?'results':'ballot'}-${deck.run}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+};
+function loadState(data){
+ if(data.run!==deck.run||!Number.isInteger(data.index)||!cases[data.index]||data.votes.length!==cases.length||!data.votes.every(({pick,note},i)=>typeof note==='string'&&(['equal','reject'].includes(pick)||Array.isArray(pick)&&new Set(pick).size===pick.length&&pick.every(j=>Number.isInteger(j)&&j>=0&&j<cases[i].count))))throw Error();
+ state={run:deck.run,index:data.index,revealed:data.revealed===true&&data.votes.every(decided),votes:data.votes.map(({pick,note})=>({pick,note}))}
+}
+$('restore').onclick=()=>$('load').click();$('load').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;
+ try{
+  const data=JSON.parse(await file.text());
+  if(state.revealed)return;
+  if(data.revealed&&!confirm('이미 공개한 결과입니다. 평가를 잠그고 결과를 볼까요?'))return;
+  if(!data.revealed&&count()&&!confirm('현재 평가 대신 저장한 평가를 불러올까요?'))return;
+  loadState(data);show(state.index);if(state.revealed)reveal()
+ }
+ catch{alert('이 평가에 맞는 저장 파일이 아닙니다.')}finally{e.target.value=''}
+};
+$('nav').replaceChildren(...cases.map((_,i)=>button(pad(i),()=>show(i))));
+$('equal').onclick=()=>choose('equal');$('reject').onclick=()=>choose('reject');$('undo').onclick=()=>choose([]);
+$('note').oninput=e=>{current().note=e.target.value;save()};$('reveal').onclick=reveal;$('back').onclick=()=>show(state.index);
+$('next').onclick=()=>show(state.index+1);$('prev').onclick=()=>show(state.index-1);$('close').onclick=()=>$('viewer').close();
+$('whole').onclick=()=>{area=null;paint()};$('crop').onclick=()=>{area=cases[state.index].focus;paint()};$('plus').onclick=()=>zoom(.7);$('minus').onclick=()=>zoom(1/.7);
+window.addEventListener('resize',paint);window.addEventListener('keydown',e=>{
+ if(e.target.matches('input')||e.ctrlKey||e.altKey||e.metaKey||$('review').hidden)return;
+ const modal=$('viewer').open;
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+  const d=e.key==='ArrowRight'?1:-1;modal?enlarge((showing+d+images.length)%images.length):show(state.index+d)
+ }else if(/^[0-9]$/.test(e.key)&&+e.key<images.length){if(modal)enlarge(+e.key);else if(+e.key)choose(+e.key-1)}
+});
+try{const saved=localStorage.getItem(key);if(saved)loadState(JSON.parse(saved))}catch{$('save').textContent='저장된 평가를 열 수 없습니다.'}
+show(state.index);if(state.revealed)reveal()
+</script>
+</html>

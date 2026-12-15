@@ -4,7 +4,9 @@ from dataclasses import dataclass
 
 from puripuly_heart.core.language import get_llm_language_name
 
-LAYOUT_HINTS = ("auto", "bubble", "strip", "heading", "item", "left", "center", "right")
+_LAYOUT_HINTS = ("auto", "bubble", "strip", "heading", "item", "left", "center", "right")
+LAYOUT_HINTS = (*_LAYOUT_HINTS, "heading_left", "heading_right")
+FONT_HINTS = ("sans", "round", "hand", "auto")
 
 _TARGET = """You translate text seen in a VR world into ${targetName} for a VR user.
 
@@ -43,11 +45,21 @@ translation: translate the entire block into ${targetName}, not a rewrite in the
 _LEGACY_TRANSLATION = """translation: the ${targetName} translation of the whole block. If the block says the same thing in several languages, translate it once."""
 
 
-def photo_instructions(*, layout: bool) -> str:
+_FONT = "font: match visible letterforms: sans, round or hand. When unclear, use the medium and context; auto if still uncertain."
+
+
+def photo_instructions(*, layout: bool, font: bool = True) -> str:
     if layout:
         grouping = _BLOCKS
         fidelity = _FIDELITY + "\n" + _FIT
         translation = _LAYOUT_TRANSLATION
+        if font:
+            translation = translation.replace(
+                "\ntranslation:",
+                "\nUse heading_left or heading_right only for a single-line display heading "
+                "with a clear left or right alignment; otherwise use heading for display text."
+                f"\n{_FONT}\ntranslation:",
+            )
     else:
         grouping = "Follow reading order.\nLines of one sentence or paragraph form one block."
         fidelity = _FIDELITY
@@ -67,6 +79,7 @@ class PhotoPrompt:
     user_message: str
     _coordinate_field: str
     _layout: bool
+    _font: bool = True
 
     @property
     def schema(self) -> dict[str, object]:
@@ -81,7 +94,10 @@ class PhotoPrompt:
             "source": {"type": "string"},
         }
         if self._layout:
-            properties["layout"] = {"type": "string", "enum": list(LAYOUT_HINTS)}
+            layouts = LAYOUT_HINTS if self._font else _LAYOUT_HINTS
+            properties["layout"] = {"type": "string", "enum": list(layouts)}
+            if self._font:
+                properties["font"] = {"type": "string", "enum": list(FONT_HINTS)}
         properties["translation"] = {"type": "string"}
         return {
             "type": "object",
@@ -108,11 +124,14 @@ def render_photo_prompt(
     *,
     google: bool = False,
     layout: bool = True,
+    font: bool = True,
 ) -> PhotoPrompt:
     if type(width) is not int or type(height) is not int or width <= 0 or height <= 0:
         raise ValueError("image dimensions must be positive integers")
     target_name = get_llm_language_name(target_language)
-    instructions = photo_instructions(layout=layout).replace("${targetName}", target_name)
+    instructions = photo_instructions(layout=layout, font=font).replace(
+        "${targetName}", target_name
+    )
     if google:
         instructions = instructions.replace(_BBOX_LINE, _GOOGLE_BBOX_LINE)
     return PhotoPrompt(
@@ -120,6 +139,7 @@ def render_photo_prompt(
         user_message=f"Target language: {target_name}.\nThe image is {width}x{height} pixels.",
         _coordinate_field="box_2d" if google else "bbox",
         _layout=layout,
+        _font=font,
     )
 
 

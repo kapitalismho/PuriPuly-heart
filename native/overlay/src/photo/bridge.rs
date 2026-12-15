@@ -58,6 +58,9 @@ impl PhotoBridge {
         request
             .headers_mut()
             .insert("x-puripuly-photo-layout", HeaderValue::from_static("1"));
+        request
+            .headers_mut()
+            .insert("x-puripuly-photo-font", HeaderValue::from_static("1"));
         let (stream, _) = connect_async_with_config(request, Some(config), false)
             .await
             .map_err(|_| PhotoError::Bridge)?;

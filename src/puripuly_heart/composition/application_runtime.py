@@ -283,6 +283,7 @@ from puripuly_heart.core.orchestrator.configuration import (
 )
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.peer_capture import PeerCaptureSessionSnapshot
+from puripuly_heart.core.photo.fonts import provision_photo_fonts
 from puripuly_heart.core.photo.recycle import recycle_captured_photo
 from puripuly_heart.core.readings import ReadingService
 from puripuly_heart.core.readings.assets import READING_DICTIONARY_ID
@@ -2064,6 +2065,9 @@ def compose_application_runtime(
             settings.canonical is not None and settings.canonical.intent.photo.enabled
         ),
         discard_translated=discard_translated_photo,
+        provision_fonts=lambda language: provision_photo_fonts(
+            language, settings.require_canonical().intent.ui.locale, photo_diagnostic
+        ),
         target_language=lambda: (
             settings.canonical.intent.languages.source_language
             if settings.canonical is not None

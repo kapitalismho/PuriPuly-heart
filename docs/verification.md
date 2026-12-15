@@ -64,6 +64,8 @@ Offer a synthetic image. The offer alone must not upload it. Pull to authorize u
 
 [Offline rendering](../native/overlay/README.md#offline-rendering) isolates masking and typesetting. Compare the original with `erased.png` for leftover source text, then `erased.png` with `composite.png` for translation placement. Check legibility in the headset.
 
+For [photo fonts](../native/overlay/README.md#offline-rendering), switch the source language with the network blocked or a font file corrupted. Photos still render with the bundled face; after recovery, the next photo uses the downloaded one without a restart.
+
 ## Chatbot
 
 Ask Puri to change a caption setting. Compare the proposal with the request. After approval, check the tool result and effective setting, then send text to the affected surface. Declining a proposal is different from cancelling after the change took effect.

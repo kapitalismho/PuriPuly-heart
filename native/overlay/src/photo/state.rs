@@ -42,6 +42,8 @@ pub enum LayoutHint {
     Bubble,
     Strip,
     Heading,
+    HeadingLeft,
+    HeadingRight,
     Item,
     Left,
     Center,
@@ -49,6 +51,24 @@ pub enum LayoutHint {
     #[default]
     #[serde(other)]
     Auto,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontHint {
+    Sans,
+    Round,
+    Hand,
+    Auto,
+    #[default]
+    #[serde(other)]
+    Legacy,
+}
+
+impl FontHint {
+    fn is_legacy(&self) -> bool {
+        *self == Self::Legacy
+    }
 }
 
 impl LayoutHint {
@@ -65,6 +85,8 @@ pub struct PhotoBlock {
     pub source: String,
     #[serde(default, skip_serializing_if = "LayoutHint::is_auto")]
     pub layout: LayoutHint,
+    #[serde(default, skip_serializing_if = "FontHint::is_legacy")]
+    pub font: FontHint,
     pub translation: String,
 }
 
@@ -96,8 +118,12 @@ impl Photo {
             || (self.attempt_id > 0
                 && matches!(
                     self.phase,
-                    PhotoPhase::Preparing | PhotoPhase::Requesting | PhotoPhase::Completed
-                        | PhotoPhase::CompletedCorrected | PhotoPhase::Partial | PhotoPhase::NoText
+                    PhotoPhase::Preparing
+                        | PhotoPhase::Requesting
+                        | PhotoPhase::Completed
+                        | PhotoPhase::CompletedCorrected
+                        | PhotoPhase::Partial
+                        | PhotoPhase::NoText
                 ))
     }
 
@@ -273,7 +299,10 @@ fn validate_cumulative(current: &Photo, next: &Photo) -> Result<(), PhotoError> 
     if !next.blocks.starts_with(&current.blocks)
         || (current.first_block_drawn && !next.first_block_drawn)
         || (current.image.is_some() && current.image != next.image)
-        || current.excluded_blocks.iter().any(|id| !next.excluded_blocks.contains(id))
+        || current
+            .excluded_blocks
+            .iter()
+            .any(|id| !next.excluded_blocks.contains(id))
         || (matches!(current.phase, PhotoPhase::Expired) && next.phase != PhotoPhase::Expired)
     {
         return Err(PhotoError::Protocol);

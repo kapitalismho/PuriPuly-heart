@@ -24,6 +24,44 @@ from tests.core.test_photo_capture import Notifications
 from tests.core.test_photo_native_process import png
 
 
+async def test_photo_font_switch_does_not_wait_for_or_retain_a_stale_download(tmp_path):
+    language = "en"
+    enabled = True
+    started = []
+    stopped = []
+
+    async def download(code):
+        started.append(code)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.append(code)
+
+    owner = PhotoApplicationOwner(
+        resolve_route=AsyncMock(return_value=None),
+        target_language=lambda: language,
+        enabled=lambda: enabled,
+        diagnostic=lambda stage, fields: None,
+        watcher=PhotoCaptureWatcher(tmp_path, tmp_path / "logs"),
+        provision_fonts=download,
+    )
+    try:
+        await asyncio.wait_for(owner.start(), 3)
+        language = "ko"
+        owner.notify_policy_changed()
+        await eventually(lambda: started == ["ko"])
+        language = "ja"
+        owner.notify_policy_changed()
+        await owner.wait_policy_applied()
+        await eventually(lambda: stopped == ["ko"] and started == ["ko", "ja"])
+        enabled = False
+        owner.notify_policy_changed()
+        await owner.wait_policy_applied()
+        await eventually(lambda: stopped == ["ko", "ja"])
+    finally:
+        await owner.close()
+
+
 async def test_native_prepare_timings_keep_identity_and_ignore_invalid_values(
     tmp_path, monkeypatch
 ):

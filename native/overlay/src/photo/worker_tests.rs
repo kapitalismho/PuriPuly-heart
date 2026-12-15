@@ -478,7 +478,7 @@ fn hidden_erase_refresh_reuses_mask_and_only_current_successful_text_commits() {
                 }
                 if let PhotoImageOutput::FontReady { font } = output {
                     assert!(!font.family.is_empty());
-                    assert!(font.hangul_ink_ratio > 0.0);
+                    assert!(font.ink_ratio > 0.0);
                     return true;
                 }
                 let PhotoImageOutput::Block {
