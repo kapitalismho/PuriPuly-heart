@@ -89,7 +89,13 @@ from puripuly_heart.core.lifecycle import (
     SHUTDOWN_PHASE_FREEZE_INGRESS,
     SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
 )
-from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.core.messages import (
+    TRANSACTION_STATUS_SECRET_WRITE_FAILED,
+    TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_APPLIED,
+    TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_DEGRADED,
+    ErrorDiagnostics,
+    TransactionResult,
+)
 from puripuly_heart.core.orchestrator.self_translation_channel import TextSubmissionAdmission
 from puripuly_heart.core.runtime.github_star_prompt import GithubStarPromptRuntime
 from puripuly_heart.core.runtime.oauth import OAuthRuntime
@@ -1179,12 +1185,73 @@ class UiApplicationBoundary:
 
     async def persist_provider_secret_change(self, key: str, value: str) -> bool:
         if key == SettingsSecretKey.PHOTO_API_KEY:
+            stripped = value.strip()
+            action = "set" if stripped else "clear"
             result = self._settings_secrets.mutate(
-                SettingsSecretMutation(SettingsSecretKey.PHOTO_API_KEY, value.strip())
+                SettingsSecretMutation(SettingsSecretKey.PHOTO_API_KEY, stripped)
             )
-            if result.succeeded and self._photo_policy_changed is not None:
-                await self._photo_policy_changed()
-            return result.succeeded
+            if not result.succeeded:
+                failure = result.diagnostics
+                self._settings_results.set(
+                    TransactionResult(
+                        status=TRANSACTION_STATUS_SECRET_WRITE_FAILED,
+                        message=None,
+                        diagnostics=ErrorDiagnostics(
+                            component="ui_application",
+                            operation="secret_mutation",
+                            code="secret_write_failed",
+                            category="transaction",
+                            visibility="basic",
+                            content_policy="metadata_only",
+                            status_code=failure.status_code if failure is not None else None,
+                            retry_after_ms=(
+                                failure.retry_after_ms if failure is not None else None
+                            ),
+                            fields={
+                                **(dict(failure.fields) if failure is not None else {}),
+                                "action": action,
+                                "secret_write_succeeded": False,
+                                "phase": "secret_mutation",
+                            },
+                        ),
+                    )
+                )
+                return False
+            refresh_error: Exception | None = None
+            if self._photo_policy_changed is not None:
+                try:
+                    await self._photo_policy_changed()
+                except Exception as exc:
+                    refresh_error = exc
+            if refresh_error is None:
+                transaction = TransactionResult(
+                    status=TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_APPLIED,
+                    message=None,
+                    diagnostics=None,
+                )
+            else:
+                transaction = TransactionResult(
+                    status=TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_DEGRADED,
+                    message=None,
+                    diagnostics=ErrorDiagnostics(
+                        component="ui_application",
+                        operation="photo_capture_refresh",
+                        code="photo_capture_unavailable",
+                        category="lifecycle",
+                        visibility="basic",
+                        content_policy="metadata_only",
+                        status_code=None,
+                        retry_after_ms=None,
+                        fields={
+                            "action": action,
+                            "secret_write_succeeded": True,
+                            "phase": "photo_capture_refresh",
+                            **safe_exception_fields(refresh_error),
+                        },
+                    ),
+                )
+            self._settings_results.set(transaction)
+            return True
         return bool(await self._provider.persist_provider_secret_change(key, value))
 
     def clear_provider_verification(self, provider: str) -> None:

@@ -184,6 +184,7 @@ DOMAIN_CODES = (
             "settings_commit_failed_secret_restored",
             "settings_commit_failed_secret_restore_failed",
             "settings_secret_failed",
+            "photo_capture_unavailable",
             "provider_runtime_apply_unavailable",
             "stt_runtime_apply_unavailable",
             "peer_stt_runtime_apply_unavailable",
