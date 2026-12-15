@@ -37,15 +37,15 @@ _LIBSOXR_SOURCE = _SourceIdentity(
     f"https://sourceforge.net/projects/soxr/files/soxr-{_LIBSOXR_VERSION}-Source.tar.xz/download",
     "b111c15fdc8c029989330ff559184198c161100a59312f5dc19ddeb9b5a15889",
 )
-_ZEROCONF_VERSION = "0.154.0"
+_ZEROCONF_VERSION = "0.154.1"
 _ZEROCONF_SOURCE = _SourceIdentity(
     "python-zeroconf",
     "zeroconf_version",
     _ZEROCONF_VERSION,
     f"zeroconf-{_ZEROCONF_VERSION}.tar.gz",
-    "https://files.pythonhosted.org/packages/d6/dd/b1eb6a87dc0376289fb78c13231c4702797da49dd0da062c5d46a4cff865/"
+    "https://files.pythonhosted.org/packages/66/84/bfbf32f777495ff9d96aff380570cd1b38e05f8787c0d6d4cc6a144c2033/"
     f"zeroconf-{_ZEROCONF_VERSION}.tar.gz",
-    "830315497af9bbd75924c2218cd3b64f0bde0e808ee316aabb5d9288836c0c43",
+    "2fca3578ef75cbb4d623b35679849b7dfbb2ed956910153039354d297e1910b9",
 )
 
 PACKAGED_LICENSE_PATHS = (
