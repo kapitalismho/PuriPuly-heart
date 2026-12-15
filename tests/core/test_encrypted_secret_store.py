@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -13,6 +15,7 @@ import pytest
 
 from puripuly_heart.core.storage import secrets
 from puripuly_heart.core.storage.secrets import EncryptedFileSecretStore
+from tests.helpers.paths import REPO_ROOT
 
 
 def test_retained_stores_observe_new_keys_rotations_and_deletions(tmp_path: Path) -> None:
@@ -429,3 +432,60 @@ def test_failed_write_retains_cleanup_cause_without_replacing_primary(tmp_path, 
     assert path.read_bytes() == before
     assert "synthetic-private" not in repr(raised.value.diagnostics)
     path.with_suffix(".json.tmp").unlink(missing_ok=True)
+
+
+V1_FIXTURE_PATH = (
+    REPO_ROOT / "tests" / "config" / "fixtures" / "secret_store_encrypted_file_v1.json"
+)
+V1_FIXTURE_PASSPHRASE = "fixture-passphrase-not-secret"
+V1_FIXTURE_SALT_B64 = "dm5leHQtZ2F0ZTAtc2FsdA=="
+V1_FIXTURE_ITEM_KEYS = ("google_api_key", "alibaba_api_key")
+V1_FIXTURE_EXPECTED_VALUES = {
+    "google_api_key": "fixture-google-api-key",
+    "alibaba_api_key": "fixture-legacy-alibaba-api-key",
+}
+
+
+def test_secret_store_encrypted_file_fixture_decrypts_and_freezes_wire_format(
+    tmp_path: Path,
+) -> None:
+    fixture_path = tmp_path / "golden-secrets.json"
+    shutil.copyfile(V1_FIXTURE_PATH, fixture_path)
+    raw_fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+
+    assert tuple(raw_fixture) == ("version", "salt", "items")
+    assert raw_fixture["version"] == 1
+    assert raw_fixture["salt"] == V1_FIXTURE_SALT_B64
+    assert len(base64.b64decode(raw_fixture["salt"])) == 16
+    assert tuple(raw_fixture["items"]) == V1_FIXTURE_ITEM_KEYS
+    assert all(
+        isinstance(token, str) and token.startswith("gAAAAA")
+        for token in raw_fixture["items"].values()
+    )
+
+    rendered_fixture = json.dumps(raw_fixture, ensure_ascii=False)
+    for raw_secret in V1_FIXTURE_EXPECTED_VALUES.values():
+        assert raw_secret not in rendered_fixture
+
+    store = EncryptedFileSecretStore(fixture_path, passphrase=V1_FIXTURE_PASSPHRASE)
+    assert {key: store.get(key) for key in V1_FIXTURE_ITEM_KEYS} == V1_FIXTURE_EXPECTED_VALUES
+
+    wrong = EncryptedFileSecretStore(fixture_path, passphrase="wrong-fixture-passphrase")
+    with pytest.raises(ValueError, match="invalid passphrase"):
+        wrong.get(V1_FIXTURE_ITEM_KEYS[0])
+
+    working_path = tmp_path / "secrets.json"
+    shutil.copyfile(fixture_path, working_path)
+    working = EncryptedFileSecretStore(working_path, passphrase=V1_FIXTURE_PASSPHRASE)
+    working.set("deepseek_api_key", "fixture-deepseek-api-key")
+    updated = json.loads(working_path.read_text(encoding="utf-8"))
+
+    assert updated["version"] == raw_fixture["version"]
+    assert updated["salt"] == raw_fixture["salt"]
+    assert set(updated["items"]) == {*V1_FIXTURE_ITEM_KEYS, "deepseek_api_key"}
+    assert "fixture-deepseek-api-key" not in json.dumps(updated, ensure_ascii=False)
+    assert working.get("deepseek_api_key") == "fixture-deepseek-api-key"
+    reloaded = EncryptedFileSecretStore(working_path, passphrase=V1_FIXTURE_PASSPHRASE)
+    assert {key: reloaded.get(key) for key in V1_FIXTURE_ITEM_KEYS} == V1_FIXTURE_EXPECTED_VALUES
+    assert reloaded.get("deepseek_api_key") == "fixture-deepseek-api-key"
+    assert V1_FIXTURE_PATH.read_bytes() == fixture_path.read_bytes()
