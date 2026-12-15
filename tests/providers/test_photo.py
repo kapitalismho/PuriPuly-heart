@@ -1013,10 +1013,8 @@ async def test_openrouter_one_bbox_translation_request_reaches_consumer_without_
         assert not mapped.corrected
         assert len(server.requests) == len(credentials) == 1
         assert server.requests[0][3]["user-agent"] != first_party_user_agent()
-        assert server.requests[0][3]["http-referer"] == (
-            "https://github.com/kapitalismho/PuriPuly-heart"
-        )
-        assert server.requests[0][3]["x-openrouter-title"] == "PuriPuly <3"
+        assert server.requests[0][3]["http-referer"] == "https://puripulyheart.salee.sarl"
+        assert server.requests[0][3]["x-openrouter-title"] == "PuriPuly-heart"
         sent = server.requests[0][2]
         assert sent["prompt_cache_options"] == {"mode": "explicit"}
         assert "prompt_cache_breakpoint" not in json.dumps(sent["input"])

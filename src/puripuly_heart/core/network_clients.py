@@ -19,8 +19,8 @@ from .external_network import (
     validate_http_proxy,
 )
 
-OPENROUTER_APP_URL = "https://github.com/kapitalismho/PuriPuly-heart"
-OPENROUTER_APP_TITLE = "PuriPuly <3"
+OPENROUTER_APP_URL = "https://puripulyheart.salee.sarl"
+OPENROUTER_APP_TITLE = "PuriPuly-heart"
 
 
 def first_party_user_agent() -> str:

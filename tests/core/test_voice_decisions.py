@@ -150,8 +150,8 @@ def test_native_answers_preserve_actual_bound_effects(monkeypatch):
             request.headers["authorization"] == "Bearer synthetic"
             and "synthetic" not in data["state"]
         )
-        assert request.headers["http-referer"] == "https://github.com/kapitalismho/PuriPuly-heart"
-        assert request.headers["x-openrouter-title"] == "PuriPuly <3"
+        assert request.headers["http-referer"] == "https://puripulyheart.salee.sarl"
+        assert request.headers["x-openrouter-title"] == "PuriPuly-heart"
         assert set(data["questions"]) == set(replies[i])
         state = data["state"]
         seen.append(state)
