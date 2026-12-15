@@ -284,10 +284,19 @@ class CustomPhotoConnection(_PhotoConnection):
     google = False
     model = "custom"
 
-    def __init__(self, client: PhotoChatClient, coordinates: Callable[[], Awaitable[str]]) -> None:
+    def __init__(
+        self,
+        client: PhotoChatClient,
+        coordinates: Callable[[], Awaitable[str]],
+        *,
+        layout: bool = True,
+        font: bool = True,
+    ) -> None:
         super().__init__()
         self._client = client
         self._coordinates = coordinates
+        self._layout = layout
+        self._font = font
 
     async def preopen(self) -> None:
         if self._closed:
@@ -297,7 +306,13 @@ class CustomPhotoConnection(_PhotoConnection):
         self, image: PreparedPhoto, target_language: str
     ) -> AsyncIterator[PhotoStreamEvent]:
         coordinates = await self._coordinates()
-        prompt = custom_photo_prompt(target_language, *image.send_size, coordinates)
+        prompt = custom_photo_prompt(
+            target_language,
+            *image.send_size,
+            coordinates,
+            layout=self._layout,
+            font=self._font,
+        )
         yield PhotoRequestSent(time.monotonic(), coordinates)
         async with contextlib.aclosing(self._client.stream(image.jpeg_base64, prompt)) as stream:
             async for delta in stream:
