@@ -143,8 +143,16 @@ def render_photo_prompt(
     )
 
 
-def custom_photo_prompt(target_language: str, width: int, height: int, mode: str) -> PhotoPrompt:
-    prompt = render_photo_prompt(target_language, width, height)
+def custom_photo_prompt(
+    target_language: str,
+    width: int,
+    height: int,
+    mode: str,
+    *,
+    layout: bool = True,
+    font: bool = True,
+) -> PhotoPrompt:
+    prompt = render_photo_prompt(target_language, width, height, layout=layout, font=font)
     field, order, units = {
         "normalized_xyxy": ("bbox_2d", "xmin, ymin, xmax, ymax", "normalized to 0-1000"),
         "normalized_yxyx": ("box_2d", "ymin, xmin, ymax, xmax", "normalized to 0-1000"),
@@ -159,4 +167,4 @@ def custom_photo_prompt(target_language: str, width: int, height: int, mode: str
         'Return only a JSON object {"blocks":[...]} with one object per block. '
         'If there is no text, return {"blocks":[]}.',
     ).replace(_BBOX_LINE, f"{field}: [{order}] as four integers tightly around its text, {units};")
-    return PhotoPrompt(instructions, prompt.user_message, field, True)
+    return PhotoPrompt(instructions, prompt.user_message, field, layout, font)

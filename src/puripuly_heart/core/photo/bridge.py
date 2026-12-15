@@ -170,7 +170,7 @@ class PhotoBridge:
         self._url = f"ws://127.0.0.1:{port}"
 
     async def activate(self, generation: int, *, backend: str) -> dict:
-        if backend not in ("openvr", "probe"):
+        if backend not in ("openvr", "probe", "offscreen"):
             raise ValueError("unsupported photo backend")
         if self._connection is not None:
             await self._connection.close(code=1001)

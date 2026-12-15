@@ -78,7 +78,7 @@ class PhotoProcessSupervisor:
         restart_limit: int = 2,
         temporary_root: Path | None = None,
     ) -> None:
-        if backend not in ("openvr", "probe"):
+        if backend not in ("openvr", "probe", "offscreen"):
             raise ValueError("unsupported photo backend")
         self.bridge = bridge
         self._renderer_changed = renderer_changed

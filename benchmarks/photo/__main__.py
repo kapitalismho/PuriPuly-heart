@@ -1,144 +1,187 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import os
-import secrets
-import shutil
-import subprocess
-from concurrent.futures import ThreadPoolExecutor
+import sys
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from PIL import Image
-
-
-def read(path: Path):
-    return json.loads(path.read_bytes())
-
-
-def write(path: Path, data) -> None:
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+from .capture import capture_round
+from .parse import parse_round
+from .render import render_round
+from .replay import replay_round
+from .review import blind_summary, review_round, review_summary_round
+from .select import parse_focus, select_round
 
 
-def pixels(path: Path):
-    with Image.open(path) as image:
-        return image.size, hashlib.sha256(image.convert("RGB").tobytes()).digest()
+def _print(value) -> None:
+    print(json.dumps(value, ensure_ascii=False, indent=2))
 
 
-def render(folder: Path, job: dict, variant: dict) -> dict:
-    path = folder / "job.json"
-    write(path, {**job, "output_dir": str(folder)})
-    subprocess.run(
-        [variant["renderer"], "--role", "photo", "--offline", path],
-        env={**os.environ, **variant.get("env", {})},
-        stdout=subprocess.DEVNULL,
-        check=True,
+def parser() -> argparse.ArgumentParser:
+    command = argparse.ArgumentParser(
+        description="Reusable local photo translation benchmark. Rounds are private local directories."
     )
-    return read(folder / "metadata.json")
+    commands = command.add_subparsers(dest="command", required=True)
 
+    select = commands.add_parser("select", help="Select photos and verify manifest hashes")
+    select.add_argument("--round", type=Path, required=True)
+    select.add_argument("--manifest", type=Path)
+    select.add_argument("--study", type=Path)
+    select.add_argument("--set", action="append", dest="sets")
+    select.add_argument("--id", action="append", dest="ids")
+    select.add_argument("--type", action="append", dest="types")
+    select.add_argument("--target-language", action="append", dest="target_languages")
+    select.add_argument("--limit", type=int)
+    select.add_argument("--focus", action="append", default=[])
 
-def run_case(index: int, case: dict, common: dict, variants: dict, output: Path):
-    folder = output / str(index)
-    folder.mkdir()
-    groups = {}
-    results = {}
-    original = None
-    with TemporaryDirectory(dir=folder) as temp:
-        work = Path(temp)
-        for name, variant in variants.items():
-            blocks = variant["blocks"][case["id"]]
-            job = {**common, **variant["paths"], **case["job"], "blocks": blocks}
-            with TemporaryDirectory(dir=work) as staging:
-                stage = Path(staging)
-                results[name] = render(stage, job, variant)
-                source = pixels(stage / "original.png")
-                if original is None:
-                    original = source
-                    (stage / "original.png").replace(folder / "original.png")
-                elif original != source:
-                    raise ValueError(f"Different working photos for case {case['id']}")
-                image = stage / "composite.png"
-                key = pixels(image)
-                if key not in groups:
-                    saved = work / f"{len(groups)}.png"
-                    image.replace(saved)
-                    groups[key] = saved, []
-                groups[key][1].append(name)
-        options = list(groups.values())
-        secrets.SystemRandom().shuffle(options)
-        for slot, (image, _) in enumerate(options):
-            image.replace(folder / f"{slot}.png")
-    print(f"{case['id']}: {len(variants)} runs, {len(options)} distinct", flush=True)
-    return {
-        "id": case["id"],
-        "focus": case.get("focus"),
-        "groups": [members for _, members in options],
-        "results": results,
-    }
+    capture = commands.add_parser("capture", help="Capture provider responses once within a budget")
+    capture.add_argument("--round", type=Path, required=True)
+    capture.add_argument("--max-requests", type=int, required=True)
+    capture.add_argument("--arm", action="append", dest="arms")
+    capture.add_argument("--case", action="append", dest="cases")
 
+    parse = commands.add_parser("parse", help="Replay saved streams through PhotoBlockParser")
+    parse.add_argument("--round", type=Path, required=True)
 
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Render a private photo comparison from frozen native photo jobs.",
-        epilog=(
-            "Study JSON: common = shared native job fields (model_path, runtime_path); "
-            "cases = [{id, job: {source_path, target_language}, focus?: [x0,y0,x1,y1]}]; "
-            "variants = {name: {renderer, blocks, env?, model_path?, runtime_path?}}. "
-            "Each variant can override the common native model and runtime. "
-            "blocks points to JSON mapping "
-            "case IDs to PhotoBlock arrays in source pixels. focus uses working pixels. "
-            "Paths are relative to the study. Open output/index.html locally."
-        ),
+    render = commands.add_parser("render", help="Render offline variants and compare results")
+    render.add_argument("--round", type=Path, required=True)
+    render.add_argument("--workers", type=int, default=1)
+    render.add_argument("--baseline")
+    render.add_argument("--variant", action="append", dest="variants")
+    render.add_argument("--timing", type=int, default=0)
+    render.add_argument("--blind", action="store_true")
+
+    review = commands.add_parser("review", help="Generate the non-blind paired review page")
+    review.add_argument("--round", type=Path, required=True)
+    review.add_argument("--baseline")
+    review.add_argument("--candidate")
+    review.add_argument("--judgments", type=Path)
+
+    review_summary = commands.add_parser(
+        "review-summary", help="Summarize a saved non-blind review JSON"
     )
-    parser.add_argument("study", type=Path)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--workers", type=int, default=1)
-    args = parser.parse_args()
-    root = args.study.resolve().parent
-    study = read(args.study)
-    common = study["common"]
-    for field in ("model_path", "runtime_path"):
-        if common.get(field):
-            common[field] = str(root / common[field])
-    cases = study["cases"]
-    variants = study["variants"]
-    if not cases or len(variants) < 2 or len({case["id"] for case in cases}) != len(cases):
-        parser.error("Use unique case IDs and at least two variants")
-    for case in cases:
-        job = case["job"]
-        job["source_path"] = str(root / job["source_path"])
-    for variant in variants.values():
-        variant["paths"] = {
-            field: str(root / variant[field])
-            for field in ("model_path", "runtime_path")
-            if variant.get(field)
-        }
-        variant["renderer"] = root / variant["renderer"]
-        variant["blocks"] = read(root / variant["blocks"])
+    review_summary.add_argument("--round", type=Path, required=True)
+    review_summary.add_argument("--judgments", type=Path, required=True)
+    review_summary.add_argument("--output", type=Path)
 
-    output = args.output.resolve()
-    output.mkdir(parents=True)
-    with ThreadPoolExecutor(args.workers) as pool:
-        jobs = [
-            pool.submit(run_case, index, case, common, variants, output)
-            for index, case in enumerate(cases)
-        ]
-        rows = [job.result() for job in jobs]
-    run = secrets.token_hex(12)
-    write(output / "results.json", {"run": run, "cases": rows})
-    deck = {
-        "run": run,
-        "variants": len(variants),
-        "cases": [{"count": len(row["groups"]), "focus": row["focus"]} for row in rows],
-    }
-    answer = {"variants": list(variants), "groups": [row["groups"] for row in rows]}
-    for key, data in [("deck", deck), ("answer", answer)]:
-        (output / f"{key}.js").write_text(f"const {key} = {json.dumps(data)};\n", encoding="utf-8")
-    shutil.copyfile(Path(__file__).with_name("review.html"), output / "index.html")
-    print(output / "index.html")
+    blind = commands.add_parser(
+        "blind-summary", help="Summarize an exported blind ballot with answer.js and results.json"
+    )
+    blind.add_argument("export", type=Path)
+    blind.add_argument("--round", type=Path)
+    blind.add_argument("--answer", type=Path)
+    blind.add_argument("--results", type=Path)
+    blind.add_argument("--output", type=Path)
+
+    replay = commands.add_parser("replay", help="Replay cached responses through the app owner")
+    replay.add_argument("--round", type=Path, required=True)
+    replay.add_argument("--variant")
+    replay.add_argument("--case", action="append", dest="cases")
+    replay.add_argument("--count", type=int, default=3)
+    return command
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        if args.command == "select":
+            study_path = args.study.resolve() if args.study else None
+            study = json.loads(study_path.read_text(encoding="utf-8")) if study_path else None
+            base = study_path.parent if study_path else Path.cwd()
+            manifest = args.manifest
+            if manifest is None:
+                if not study or not study.get("manifest"):
+                    raise ValueError("select requires --manifest or study.manifest")
+                manifest = Path(study["manifest"])
+                if not manifest.is_absolute():
+                    manifest = base / manifest
+            focus = {}
+            for text in args.focus:
+                case_id, bounds = parse_focus(text)
+                focus[case_id] = bounds
+            result = select_round(
+                args.round,
+                manifest_path=manifest,
+                study=study,
+                study_base=base,
+                sets=args.sets,
+                ids=args.ids,
+                types=args.types,
+                target_languages=args.target_languages,
+                limit=args.limit,
+                focus=focus or None,
+            )
+            _print(result)
+            return 0
+        if args.command == "capture":
+            result = capture_round(
+                args.round,
+                max_requests=args.max_requests,
+                arms=args.arms,
+                case_ids=args.cases,
+            )
+            _print(result)
+            return (
+                0
+                if result["failed"] == 0
+                and result["cancelled_requests"] == 0
+                and not result["cancelled"]
+                else 1
+            )
+        if args.command == "parse":
+            _print(parse_round(args.round))
+            return 0
+        if args.command == "render":
+            _print(
+                render_round(
+                    args.round,
+                    workers=args.workers,
+                    baseline=args.baseline,
+                    timing=args.timing,
+                    blind=args.blind,
+                    variants=args.variants,
+                )
+            )
+            return 0
+        if args.command == "review":
+            _print(
+                review_round(
+                    args.round,
+                    baseline=args.baseline,
+                    candidate=args.candidate,
+                    judgments_file=args.judgments,
+                )
+            )
+            return 0
+        if args.command == "review-summary":
+            _print(review_summary_round(args.round, args.judgments, output_path=args.output))
+            return 0
+        if args.command == "blind-summary":
+            _print(
+                blind_summary(
+                    args.export,
+                    round_dir=args.round,
+                    answer_path=args.answer,
+                    results_path=args.results,
+                    output_path=args.output,
+                )
+            )
+            return 0
+        if args.command == "replay":
+            _print(
+                replay_round(
+                    args.round,
+                    variant=args.variant,
+                    cases=args.cases,
+                    count=args.count,
+                )
+            )
+            return 0
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 2
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
