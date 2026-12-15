@@ -20,7 +20,7 @@ dependencies = [
   "janus>=2.0",
   "cryptography==50.0.2",
   "python-osc==1.10.3",
-  "zeroconf==0.154.0",
+  "zeroconf==0.154.1",
   "PyAudioWPatch; platform_system == 'Windows'",
   "proc-tap==1.1.1; platform_system == 'Windows' and platform_python_implementation == 'CPython' and python_version == '3.14' and platform_machine == 'AMD64'",
   "psutil>=5.9; platform_system == 'Windows' and platform_python_implementation == 'CPython' and python_version == '3.14' and platform_machine == 'AMD64'",
