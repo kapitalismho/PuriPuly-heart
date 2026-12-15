@@ -596,6 +596,7 @@ _BOUNDARIES = (
             "gui_runtime",
             "gui_cleanup",
             "secret_save",
+            "photo_capture_refresh",
             "cpu_install",
             "gpu_install",
             "gemma_install",
