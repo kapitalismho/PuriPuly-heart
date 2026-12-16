@@ -257,6 +257,44 @@ class HttpManagedOpenRouterBrokerClient:
 
         status = payload.get("status")
         if not isinstance(status, str) or status not in {"issued", "delivery_pending"}:
+            if payload.get("state") is not None and payload.get("client_action") is not None:
+                try:
+                    _validate_operation_response_binding(
+                        payload,
+                        operation_id=request.operation_id,
+                        installation_id=request.installation_id,
+                        source="qq",
+                    )
+                    _parse_managed_operation_status(
+                        payload,
+                        operation="qq_assert",
+                        expected_source="qq",
+                    )
+                except ValueError:
+                    return _qq_assertion_failure(
+                        failure_subcode="key_unavailable",
+                        code="qq_malformed_success_payload",
+                        operation="qq_assert",
+                        category=messages.DIAGNOSTIC_CATEGORY_INVALID_RESPONSE,
+                        retry_after_ms=_header_retry_after(payload.response),
+                        fields=_response_fields(payload.response, shape="malformed_success"),
+                    )
+                return _qq_assertion_failure(
+                    failure_subcode="key_unavailable",
+                    code="qq_operation_state",
+                    operation="qq_assert",
+                    category=messages.DIAGNOSTIC_CATEGORY_SERVICE_UNAVAILABLE,
+                    retry_after_ms=_header_retry_after(payload.response),
+                    fields={
+                        **_response_fields(payload.response, shape="operation_binding"),
+                        **safe_fields(
+                            {
+                                "managed_operation_state": payload.get("state"),
+                                "status": status,
+                            }
+                        ),
+                    },
+                )
             return _qq_assertion_failure(
                 failure_subcode="key_unavailable",
                 code="qq_key_unavailable",
@@ -975,6 +1013,8 @@ def _qq_safe_failure_subcode(
         return "mismatch"
     if error.subcode == "qq_lifetime_used":
         return "lifetime_used"
+    if error.subcode in {"global_cap_reached", "qq_already_issuing"}:
+        return "rate_limited"
     if error.code == "rate_limited" or error.retry_after_ms is not None:
         return "rate_limited"
     if error.code in {"internal_error", "trial_unavailable"}:

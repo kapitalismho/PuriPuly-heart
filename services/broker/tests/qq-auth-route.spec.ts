@@ -6,6 +6,15 @@ import {
   updateAbuseRuntimeState,
 } from './test-support/abuse-controls';
 import { normalizedErrorEnvelope } from './test-support/errors';
+import {
+  buildManagedOperationId,
+  buildManagedOperationResumeToken,
+} from './test-support/managed-operation';
+import {
+  getManagedOperation,
+  listManagedOperationAttempts,
+  sweepStaleManagedOperations,
+} from '../src/managed-operation';
 import { sha256Base64Url } from './test-support/hash';
 import {
   createTestBrokerEnv,
@@ -1617,7 +1626,327 @@ describe('QQ auth assertion route', () => {
     expect(listQqAssertions(env)).toHaveLength(0);
     expect(await countQqRequestEvents(env, '203.0.113.88', new Date().toISOString())).toBe(1);
   });
+
+  it('releases a bound CREATING attempt when the daily issuance cap rejects issuance', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    updateAbuseControls(env, (controls) => {
+      controls.newActiveEntitlementsPerDay.maxCount = 1;
+    });
+    insertQqManagedEntitlement(env, {
+      qq_subject_ref: 'ph-qq-subject-v1_existing-day-cap-subject',
+      status: 'active',
+      issue_ref: 'qq-issue-v1_existing-day-cap-issue',
+      managed_credential_ref: 'hash_qq_existing_day_cap_child',
+      reserved_at: '2026-06-05T11:00:00.000Z',
+      issued_at: '2026-06-05T11:00:00.000Z',
+      expires_at: '2026-09-05T11:00:00.000Z',
+      delivered_at: '2026-06-05T11:00:00.000Z',
+    });
+    const qqIdentity = 'qq-openid-bound-cap-user';
+    const credential = await signQqCredential(env.QQ_AUTH_HMAC_PSK, qqIdentity);
+    const qqSubjectRef = await deriveExpectedQqSubjectRef(env.QQ_AUTH_HMAC_PSK, qqIdentity);
+    const operationId = buildManagedOperationId();
+    const resumeToken = buildManagedOperationResumeToken();
+    const installationId = 'install-qq-bound-cap';
+    const openRouter = mockOpenRouterManagementApi();
+    const operationBinding = {
+      operation_id: operationId,
+      resume_token: resumeToken,
+      installation_id: installationId,
+    };
+
+    const response = await postQqAssertion(env, {
+      qq_identity: qqIdentity,
+      credential,
+      asserted_at: '2026-06-05T12:03:00Z',
+      ...operationBinding,
+    });
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual(
+      normalizedErrorEnvelope({
+        code: 'issuance_suspended',
+        class: 'retryable',
+        subcode: 'global_cap_reached',
+        retryAfterMs: 43200000,
+        message: 'Daily managed issuance cap reached',
+      }),
+    );
+    expect(openRouter.openRouterCreateCalls).toHaveLength(0);
+    expect(readQqManagedEntitlement(env, qqSubjectRef)).toBeNull();
+    expect(await getManagedOperation(env.BROKER_DB, operationId)).toMatchObject({
+      issue_source: 'qq',
+      subject_ref: qqSubjectRef,
+      installation_id: installationId,
+      state: 'RETRY_READY',
+      client_action: 'retry_authorized',
+      failure_reason: null,
+      attempt_count: 0,
+      current_attempt_index: 0,
+    });
+    expect(await listManagedOperationAttempts(env.BROKER_DB, operationId)).toEqual([]);
+
+    const statusResponse = await postManagedOperationRoute(env, 'status', operationBinding);
+    expect(statusResponse.status).toBe(200);
+    await expect(statusResponse.json()).resolves.toMatchObject({
+      ok: true,
+      operation_id: operationId,
+      issue_source: 'qq',
+      state: 'RETRY_READY',
+      client_action: 'retry_authorized',
+      attempt_count: 0,
+      attempts: [],
+    });
+
+    const resumeResponse = await postManagedOperationRoute(env, 'resume', operationBinding);
+    expect(resumeResponse.status).toBe(503);
+    await expect(resumeResponse.json()).resolves.toEqual(
+      normalizedErrorEnvelope({
+        code: 'issuance_suspended',
+        class: 'retryable',
+        subcode: 'global_cap_reached',
+        retryAfterMs: 43200000,
+        message: 'Daily managed issuance cap reached',
+      }),
+    );
+    expect(await getManagedOperation(env.BROKER_DB, operationId)).toMatchObject({
+      state: 'RETRY_READY',
+      client_action: 'retry_authorized',
+      attempt_count: 0,
+      current_attempt_index: 0,
+    });
+    expect(await listManagedOperationAttempts(env.BROKER_DB, operationId)).toEqual([]);
+
+    await sweepStaleManagedOperations(env, new Date(Date.parse(NOW_ISO) + 6 * 60_000));
+    expect(
+      openRouter.fetchMock.mock.calls.filter(([input]) =>
+        String(input).startsWith(OPENROUTER_KEYS_URL),
+      ),
+    ).toEqual([]);
+
+    env.__db
+      .prepare('DELETE FROM qq_managed_entitlements WHERE qq_subject_ref = ?')
+      .run('ph-qq-subject-v1_existing-day-cap-subject');
+    const issuedResponse = await postQqAssertion(env, {
+      qq_identity: qqIdentity,
+      credential,
+      asserted_at: '2026-06-05T12:03:00Z',
+      ...operationBinding,
+    });
+    expect(issuedResponse.status).toBe(200);
+    await expect(issuedResponse.json()).resolves.toMatchObject({
+      ok: true,
+      status: 'issued',
+      qq_subject_ref: qqSubjectRef,
+    });
+  });
+
+  it('releases a bound CREATING attempt when a current QQ issuing reservation rejects issuance', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    const qqIdentity = 'qq-openid-bound-already-issuing-user';
+    const credential = await signQqCredential(env.QQ_AUTH_HMAC_PSK, qqIdentity);
+    const qqSubjectRef = await deriveExpectedQqSubjectRef(env.QQ_AUTH_HMAC_PSK, qqIdentity);
+    insertQqManagedEntitlement(env, {
+      qq_subject_ref: qqSubjectRef,
+      status: 'issuing',
+      issue_ref: 'qq-issue-v1_bound_already_issuing',
+      managed_credential_ref: null,
+      reserved_at: '2026-06-05T11:55:00.000Z',
+    });
+    const operationId = buildManagedOperationId();
+    const resumeToken = buildManagedOperationResumeToken();
+    const installationId = 'install-qq-bound-issuing';
+    const openRouter = mockOpenRouterManagementApi();
+    const operationBinding = {
+      operation_id: operationId,
+      resume_token: resumeToken,
+      installation_id: installationId,
+    };
+
+    const response = await postQqAssertion(env, {
+      qq_identity: qqIdentity,
+      credential,
+      asserted_at: '2026-06-05T12:03:00Z',
+      ...operationBinding,
+    });
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual(
+      normalizedErrorEnvelope({
+        code: 'trial_not_eligible',
+        class: 'retryable',
+        subcode: 'qq_already_issuing',
+        retryAfterMs: 600000,
+        message: 'QQ managed issuance is already in progress',
+      }),
+    );
+    expect(openRouter.openRouterCreateCalls).toHaveLength(0);
+    expect(await getManagedOperation(env.BROKER_DB, operationId)).toMatchObject({
+      issue_source: 'qq',
+      subject_ref: qqSubjectRef,
+      state: 'RETRY_READY',
+      client_action: 'retry_authorized',
+      attempt_count: 0,
+      current_attempt_index: 0,
+    });
+    expect(await listManagedOperationAttempts(env.BROKER_DB, operationId)).toEqual([]);
+
+    const statusResponse = await postManagedOperationRoute(env, 'status', operationBinding);
+    expect(statusResponse.status).toBe(200);
+    await expect(statusResponse.json()).resolves.toMatchObject({
+      ok: true,
+      state: 'RETRY_READY',
+      client_action: 'retry_authorized',
+      attempt_count: 0,
+      attempts: [],
+    });
+    await sweepStaleManagedOperations(env, new Date(Date.parse(NOW_ISO) + 20 * 60_000));
+    expect(
+      openRouter.fetchMock.mock.calls.filter(([input]) =>
+        String(input).startsWith(OPENROUTER_KEYS_URL),
+      ),
+    ).toEqual([]);
+
+    env.__db
+      .prepare('DELETE FROM qq_managed_entitlements WHERE qq_subject_ref = ?')
+      .run(qqSubjectRef);
+    const issuedResponse = await postQqAssertion(env, {
+      qq_identity: qqIdentity,
+      credential,
+      asserted_at: '2026-06-05T12:03:00Z',
+      ...operationBinding,
+    });
+    expect(issuedResponse.status).toBe(200);
+    await expect(issuedResponse.json()).resolves.toMatchObject({
+      ok: true,
+      status: 'issued',
+      qq_subject_ref: qqSubjectRef,
+    });
+  });
+
+  it('terminates a bound CREATING attempt on QQ lifetime rejection without later OpenRouter scans', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    const qqIdentity = 'qq-openid-bound-lifetime-user';
+    const credential = await signQqCredential(env.QQ_AUTH_HMAC_PSK, qqIdentity);
+    const qqSubjectRef = await deriveExpectedQqSubjectRef(env.QQ_AUTH_HMAC_PSK, qqIdentity);
+    insertQqManagedEntitlement(env, {
+      qq_subject_ref: qqSubjectRef,
+      status: 'issuing',
+      issue_ref: 'qq-issue-v1_bound_stale_key',
+      managed_credential_ref: 'hash_qq_bound_stale_key_candidate',
+      reserved_at: '2026-06-04T00:00:00.000Z',
+    });
+    const operationId = buildManagedOperationId();
+    const resumeToken = buildManagedOperationResumeToken();
+    const installationId = 'install-qq-bound-lifetime';
+    const openRouter = mockOpenRouterManagementApi();
+    const operationBinding = {
+      operation_id: operationId,
+      resume_token: resumeToken,
+      installation_id: installationId,
+    };
+
+    const response = await postQqAssertion(env, {
+      qq_identity: qqIdentity,
+      credential,
+      asserted_at: '2026-06-05T12:03:00Z',
+      ...operationBinding,
+    });
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual(
+      normalizedErrorEnvelope({
+        code: 'trial_not_eligible',
+        class: 'terminal',
+        subcode: 'qq_lifetime_used',
+        message: 'QQ subject has already used a managed trial',
+      }),
+    );
+    expect(openRouter.openRouterCreateCalls).toHaveLength(0);
+    expect(readQqManagedEntitlement(env, qqSubjectRef)).toEqual(
+      expect.objectContaining({
+        status: 'cleanup_required',
+        issue_ref: 'qq-issue-v1_bound_stale_key',
+        managed_credential_ref: 'hash_qq_bound_stale_key_candidate',
+      }),
+    );
+    expect(await getManagedOperation(env.BROKER_DB, operationId)).toMatchObject({
+      issue_source: 'qq',
+      subject_ref: qqSubjectRef,
+      state: 'FAILED',
+      client_action: 'action_required',
+      failure_reason: 'terminal_provider_failure',
+      attempt_count: 1,
+      current_attempt_index: 1,
+    });
+    expect(await listManagedOperationAttempts(env.BROKER_DB, operationId)).toEqual([
+      expect.objectContaining({
+        attempt_index: 1,
+        managed_credential_ref: null,
+        outcome: 'cleaned',
+      }),
+    ]);
+
+    const statusResponse = await postManagedOperationRoute(env, 'status', operationBinding);
+    expect(statusResponse.status).toBe(200);
+    await expect(statusResponse.json()).resolves.toMatchObject({
+      ok: true,
+      state: 'FAILED',
+      client_action: 'action_required',
+      failure_reason: 'terminal_provider_failure',
+      attempt_count: 1,
+      attempts: [
+        expect.objectContaining({
+          attempt_index: 1,
+          managed_credential_ref: null,
+          outcome: 'cleaned',
+        }),
+      ],
+    });
+    const resumeResponse = await postManagedOperationRoute(env, 'resume', operationBinding);
+    expect(resumeResponse.status).toBe(200);
+    await expect(resumeResponse.json()).resolves.toMatchObject({
+      ok: true,
+      state: 'FAILED',
+      client_action: 'action_required',
+      failure_reason: 'terminal_provider_failure',
+    });
+    await sweepStaleManagedOperations(env, new Date(Date.parse(NOW_ISO) + 61 * 60_000));
+    expect(
+      openRouter.fetchMock.mock.calls.filter(([input]) =>
+        String(input).startsWith(OPENROUTER_KEYS_URL),
+      ),
+    ).toEqual([]);
+    expect(await listManagedOperationAttempts(env.BROKER_DB, operationId)).toEqual([
+      expect.objectContaining({ attempt_index: 1, outcome: 'cleaned' }),
+    ]);
+  });
 });
+
+async function postManagedOperationRoute(
+  env: TestBrokerEnv,
+  action: 'status' | 'resume',
+  body: Record<string, unknown>,
+): Promise<Response> {
+  return app.request(
+    `http://broker.test/v1/providers/openrouter/managed-operation/${action}`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    env,
+  );
+}
 
 async function postQqAssertion(
   env: TestBrokerEnv,

@@ -649,6 +649,15 @@ async def test_acknowledge_managed_key_delivery_maps_broker_error(
         ),
         (
             {
+                "code": "trial_not_eligible",
+                "class": "retryable",
+                "subcode": "qq_already_issuing",
+                "message": "already issuing",
+            },
+            "rate_limited",
+        ),
+        (
+            {
                 "code": "internal_error",
                 "class": "retryable",
                 "subcode": None,
@@ -686,6 +695,99 @@ async def test_assert_qq_managed_identity_maps_recoverable_error_subcodes(
     rendered = repr(result)
     assert "qq-user-123" not in rendered
     assert "bbbb" not in rendered
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_assert_qq_managed_identity_maps_operation_binding_body_to_recoverable_state() -> (
+    None
+):
+    operation_id = "ph-mop-v1_0123456789abcdef0123456789abcdef"
+    resume_token = "resume-token-qq-operation"
+    installation_id = "install-qq-binding"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/auth/qq/assert"
+        payload = json.loads(request.content)
+        assert payload["operation_id"] == operation_id
+        assert payload["resume_token"] == resume_token
+        assert payload["installation_id"] == installation_id
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "operation_id": operation_id,
+                "issue_source": "qq",
+                "installation_id": installation_id,
+                "state": "RETRY_READY",
+                "client_action": "retry_authorized",
+                "failure_reason": None,
+                "attempt_count": 0,
+                "attempts": [],
+            },
+        )
+
+    client, _transport = _build_client(handler)
+    result = await client.assert_qq_managed_identity(
+        QqManagedAssertionRequest(
+            qq_identity="qq-user-123",
+            credential="d" * 64,
+            asserted_at="2026-07-03T06:00:00.000Z",
+            metadata={"flow": "qq_managed"},
+            installation_id=installation_id,
+            operation_id=operation_id,
+            resume_token=resume_token,
+        )
+    )
+
+    assert result.succeeded is False
+    assert result.failure_subcode == "key_unavailable"
+    assert result.diagnostics is not None
+    assert result.diagnostics.code == "qq_operation_state"
+    assert result.diagnostics.fields["managed_operation_state"] == "RETRY_READY"
+    assert result.diagnostics.fields["response_shape"] == "operation_binding"
+    assert result.diagnostics.fields["dispatch_certainty"] == "response_received"
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_assert_qq_managed_identity_rejects_mismatched_operation_binding_body() -> None:
+    operation_id = "ph-mop-v1_0123456789abcdef0123456789abcdef"
+
+    def handler_request(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "operation_id": "ph-mop-v1_other_operation_id",
+                "issue_source": "qq",
+                "installation_id": "install-qq-binding",
+                "state": "RETRY_READY",
+                "client_action": "retry_authorized",
+                "failure_reason": None,
+                "attempt_count": 0,
+                "attempts": [],
+            },
+        )
+
+    client, _transport = _build_client(handler_request)
+    result = await client.assert_qq_managed_identity(
+        QqManagedAssertionRequest(
+            qq_identity="qq-user-123",
+            credential="e" * 64,
+            asserted_at="2026-07-03T06:00:00.000Z",
+            metadata={},
+            installation_id="install-qq-binding",
+            operation_id=operation_id,
+            resume_token="resume-token-qq-operation",
+        )
+    )
+
+    assert result.succeeded is False
+    assert result.failure_subcode == "key_unavailable"
+    assert result.diagnostics is not None
+    assert result.diagnostics.code == "qq_malformed_success_payload"
+    assert result.diagnostics.fields["response_shape"] == "malformed_success"
     await client.close()
 
 
