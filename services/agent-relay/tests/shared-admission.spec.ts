@@ -107,7 +107,7 @@ describe('shared installation admission', () => {
     expect(await reply.json()).toMatchObject({ error: { code: 'service_shutdown' } });
     expect(sentModels(upstream)).toEqual([
       ['https://openrouter.ai/api/alpha/decisions', 'perplexity/pplx-decider-v1.3:free'],
-      ['https://generativelanguage.googleapis.com/v1beta/decisions', 'gemini-decision-1'],
+      ['https://generativelanguage.googleapis.com/v1beta/decisions', 'gemini-decision-2'],
       ['https://api.openai.com/v1/responses', 'gpt-5.6-terra'],
     ]);
   });

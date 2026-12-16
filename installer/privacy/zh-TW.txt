@@ -33,7 +33,7 @@ Discord、QQ 及代管服務會處理驗證資料、帳號參照值、安裝/裝
 
 助理請求
 
-Puri 在您傳送訊息時啟動，無需獨立的同意對話框。為了分類請求，專案的 relay 會將目前訊息、最多四則近期訊息的摘錄及簡短任務摘要直接傳送至 Google 的 Gemini Decision 1。Google 無法使用時，相同資料可能經由 OpenRouter 傳送至 Perplexity 的 Decider V1.3。
+Puri 在您傳送訊息時啟動，無需獨立的同意對話框。為了分類請求，專案的 relay 會將目前訊息、最多四則近期訊息的摘錄及簡短任務摘要直接傳送至 Google 的 Gemini Decision 2。Google 無法使用時，相同資料可能經由 OpenRouter 傳送至 Perplexity 的 Decider V1.3。
 
 回覆由 OpenAI 的 Terra 產生。Terra 達到每日路由門檻或無法使用時，Meta 的 Muse Ember 1.1 可能經由 OpenRouter 回覆。回覆模型會收到訊息、必要的對話/工具歷史，以及列入允許清單的應用程式狀態和診斷摘要。OpenRouter 免費服務無法使用時，可能以專案帳戶使用同一模型的付費服務。不會自動包含語音轉寫、翻譯、音訊、原始日誌、完整設定或金鑰。
 

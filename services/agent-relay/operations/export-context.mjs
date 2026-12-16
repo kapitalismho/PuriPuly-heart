@@ -53,7 +53,7 @@ async function emittedModules(entry) {
 }
 
 export function extractContext(upstream, input) {
-  const decisionField = upstream?.model === decider ? 'state' : upstream?.model === 'gemini-decision-1' ? 'input' : null;
+  const decisionField = upstream?.model === decider ? 'state' : upstream?.model === 'gemini-decision-2' ? 'input' : null;
   if (decisionField ? input.length !== 1 || upstream[decisionField] !== input[0].content
     : !Array.isArray(upstream?.input) || upstream.input.length < input.length
       || !isDeepStrictEqual(upstream.input.slice(upstream.input.length - input.length), input)) {
@@ -162,7 +162,7 @@ export async function exportRelayContext({ emitted, relayBuild, migrations = mig
         throw new Error(`Controlled ${sample.route ?? sample.id} capture failed (${response.status}); no manifest was exported.`);
       }
       const upstream = pending.bodies[0];
-      const expectedModel = classification ? (museBenchmark ? 'gemini-decision-1' : decider)
+      const expectedModel = classification ? (museBenchmark ? 'gemini-decision-2' : decider)
         : museBenchmark ? 'meta/muse-ember-1.1:free' : 'gpt-5.6-terra';
       const identity = classification || museBenchmark ? undefined : installation;
       if (upstream.model !== expectedModel || upstream.safety_identifier !== identity) throw new Error('Unexpected model or identity boundary.');

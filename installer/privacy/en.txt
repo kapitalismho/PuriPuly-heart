@@ -33,7 +33,7 @@ Credentials are stored in Windows Credential Manager or encrypted files. Removin
 
 Assistant requests
 
-Puri starts when you send a message, without a separate consent dialog. To classify a request, the project's relay sends your current message, excerpts of up to four recent messages, and short task summaries directly to Google's Gemini Decision 1. If Google is unavailable, the same data may go through OpenRouter to Perplexity's Decider V1.3.
+Puri starts when you send a message, without a separate consent dialog. To classify a request, the project's relay sends your current message, excerpts of up to four recent messages, and short task summaries directly to Google's Gemini Decision 2. If Google is unavailable, the same data may go through OpenRouter to Perplexity's Decider V1.3.
 
 Replies come from OpenAI's Terra. If Terra reaches the daily routing threshold or is unavailable, Meta's Muse Ember 1.1 may reply through OpenRouter. Reply providers receive messages, necessary conversation/tool history, and allowlisted app-state and diagnostic summaries. If a free OpenRouter offering is unavailable, the same model's paid offering may be used on the project's account. Voice transcripts, translations, audio, raw logs, complete settings, and keys are not automatically included.
 

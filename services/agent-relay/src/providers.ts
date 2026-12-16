@@ -1,6 +1,6 @@
 import { isRecord } from './type-guards';
 
-export const google = 'gemini-decision-1';
+export const google = 'gemini-decision-2';
 export const deciderBase = 'perplexity/pplx-decider-v1.3';
 export const decider = `${deciderBase}:free`;
 export const terra = 'gpt-5.6-terra';

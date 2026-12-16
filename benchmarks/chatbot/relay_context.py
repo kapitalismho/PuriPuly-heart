@@ -11,7 +11,7 @@ from puripuly_heart.app.ports.agent_chat import AGENT_CHAT_PROTOCOL
 from puripuly_heart.app.services.agent_chat.modules import MODULES
 
 FORMAT = "puri-agent-relay-context-1"
-GOOGLE = "gemini-decision-1"
+GOOGLE = "gemini-decision-2"
 DECIDER = "perplexity/pplx-decider-v1.3:free"
 MUSE = "meta/muse-ember-1.1:free"
 CONTEXT_IDS = frozenset({"classify", "work", "social", "out_of_scope"})

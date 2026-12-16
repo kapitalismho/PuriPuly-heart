@@ -23,8 +23,8 @@ describe('offline emitted relay context export', () => {
   it('retains server-owned classification questions and social instructions exactly', () => {
     const questions = { route: { type: 'choice', instructions: 'Exact emitted route instructions.', criteria: { work: '' } } };
     const [user] = input.slice(-1);
-    expect(extractContext({ model: 'gemini-decision-1', input: user.content, questions }, [user])).toEqual({
-      input_prefix: [], model: 'gemini-decision-1', questions,
+    expect(extractContext({ model: 'gemini-decision-2', input: user.content, questions }, [user])).toEqual({
+      input_prefix: [], model: 'gemini-decision-2', questions,
     });
     expect(extractContext({ model: 'gpt-5.6-terra', input, instructions: 'Exact emitted social instructions.',
       tools: [], reasoning: { effort: 'low' } }, input)).toEqual({ input_prefix: [], model: 'gpt-5.6-terra',

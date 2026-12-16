@@ -33,7 +33,7 @@ Discord、QQ 和托管服务会处理认证数据、账号引用值、安装/设
 
 助手请求
 
-Puri 在您发送消息时启动，无需单独的同意对话框。为对请求分类，项目的 relay 会将当前消息、最多四条近期消息的摘录及简短任务摘要直接发送至 Google 的 Gemini Decision 1。Google 不可用时，相同数据可能经 OpenRouter 发送至 Perplexity 的 Decider V1.3。
+Puri 在您发送消息时启动，无需单独的同意对话框。为对请求分类，项目的 relay 会将当前消息、最多四条近期消息的摘录及简短任务摘要直接发送至 Google 的 Gemini Decision 2。Google 不可用时，相同数据可能经 OpenRouter 发送至 Perplexity 的 Decider V1.3。
 
 回复由 OpenAI 的 Terra 生成。Terra 达到每日路由阈值或不可用时，Meta 的 Muse Ember 1.1 可能经 OpenRouter 回复。回复模型会收到消息、必要的对话/工具历史，以及列入允许清单的应用状态和诊断摘要。OpenRouter 免费服务不可用时，可能以项目账户使用同一模型的付费服务。不会自动包含语音转写、翻译、音频、原始日志、完整设置或密钥。
 
