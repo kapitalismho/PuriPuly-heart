@@ -203,6 +203,8 @@ export async function handleManagedOperationResume(c: Context<BrokerEnv>): Promi
       ok: false, code: 'invalid_request', message: 'operation installation binding changed',
     }, 409);
   }
+  const previousAttemptCount = operation.attempt_count;
+  const previousCurrentAttemptIndex = operation.current_attempt_index;
   const started = await startManagedOperationAttempt(
     db, operation, now,
     devicePublicKey && operation.installation_id
@@ -233,6 +235,8 @@ export async function handleManagedOperationResume(c: Context<BrokerEnv>): Promi
   return executeQqResumeIssuance(c, {
     operation,
     attemptIndex: attempt.attempt_index,
+    previousAttemptCount,
+    previousCurrentAttemptIndex,
     hasLiveDelivery,
     now,
     nowIso,

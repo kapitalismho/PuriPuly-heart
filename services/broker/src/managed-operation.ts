@@ -628,6 +628,122 @@ export async function releaseUnstartedOperationAttempt(
   return released?.state === 'RETRY_READY';
 }
 
+export async function restoreUnstartedOperationAttempt(
+  db: D1Database,
+  operationId: string,
+  attemptIndex: number,
+  input: {
+    previousAttemptCount: number;
+    previousCurrentAttemptIndex: number;
+    now: Date;
+    terminal?: boolean;
+  },
+): Promise<boolean> {
+  const nowIso = input.now.toISOString();
+  const attemptGuard = `operation_id = ?
+    AND attempt_index = ?
+    AND outcome = 'unknown'
+    AND managed_credential_ref IS NULL
+    AND cleanup_token IS NULL
+    AND create_in_flight = 0
+    AND EXISTS (
+      SELECT 1 FROM managed_operations
+       WHERE operation_id = managed_operation_attempts.operation_id
+         AND state IN ('CREATING', 'CREATE_UNKNOWN')
+         AND attempt_count = ?
+         AND current_attempt_index = ?
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM managed_key_deliveries
+       WHERE operation_id = ? AND attempt_index = ?
+    )`;
+  const results = input.terminal
+    ? await db.batch([
+        db
+          .prepare(
+            `UPDATE managed_operation_attempts
+                SET outcome = 'cleaned', legacy_cleanup_state = 'resolved', updated_at = ?
+              WHERE ${attemptGuard}`,
+          )
+          .bind(
+            nowIso,
+            operationId,
+            attemptIndex,
+            attemptIndex,
+            attemptIndex,
+            operationId,
+            attemptIndex,
+          ),
+        db
+          .prepare(
+            `UPDATE managed_operations
+                SET state = 'FAILED', client_action = 'action_required', failure_reason = 'terminal_provider_failure', updated_at = ?
+              WHERE changes() = 1
+                AND operation_id = ?
+                AND state IN ('CREATING', 'CREATE_UNKNOWN')
+                AND attempt_count = ?
+                AND current_attempt_index = ?`,
+          )
+          .bind(nowIso, operationId, attemptIndex, attemptIndex),
+      ])
+    : await db.batch([
+        db
+          .prepare(
+            `UPDATE managed_operations
+                SET state = 'RETRY_READY', client_action = 'retry_authorized', failure_reason = NULL,
+                    attempt_count = ?, current_attempt_index = ?, updated_at = ?
+              WHERE operation_id = ?
+                AND state IN ('CREATING', 'CREATE_UNKNOWN')
+                AND attempt_count = ?
+                AND current_attempt_index = ?
+                AND EXISTS (
+                  SELECT 1 FROM managed_operation_attempts
+                   WHERE operation_id = managed_operations.operation_id
+                     AND attempt_index = ?
+                     AND outcome = 'unknown'
+                     AND managed_credential_ref IS NULL
+                     AND cleanup_token IS NULL
+                     AND create_in_flight = 0
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM managed_key_deliveries
+                   WHERE operation_id = managed_operations.operation_id AND attempt_index = ?
+                )`,
+          )
+          .bind(
+            input.previousAttemptCount,
+            input.previousCurrentAttemptIndex,
+            nowIso,
+            operationId,
+            attemptIndex,
+            attemptIndex,
+            attemptIndex,
+            attemptIndex,
+          ),
+        db
+          .prepare(
+            `DELETE FROM managed_operation_attempts
+              WHERE changes() = 1
+                AND operation_id = ?
+                AND attempt_index = ?
+                AND outcome = 'unknown'
+                AND managed_credential_ref IS NULL
+                AND cleanup_token IS NULL
+                AND create_in_flight = 0`,
+          )
+          .bind(operationId, attemptIndex),
+      ]);
+  const restored =
+    Number(results[0]?.meta.changes ?? 0) === 1 && Number(results[1]?.meta.changes ?? 0) === 1;
+  if (restored && input.terminal) {
+    logManagedOperationEvent('managed_operation_failed', {
+      operation_id: operationId,
+      failure_reason: 'terminal_provider_failure',
+    });
+  }
+  return restored;
+}
+
 export async function listManagedOperationAttempts(db: D1Database, operationId: string): Promise<ManagedOperationAttemptRecord[]> {
   const result = await db
     .prepare(`SELECT * FROM managed_operation_attempts WHERE operation_id = ? ORDER BY attempt_index ASC`)

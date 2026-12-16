@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, replace
 
@@ -1513,6 +1514,391 @@ async def test_qq_delivery_failure_retains_commit_identity_and_projection_second
     assert state.active_managed_credential_ref == "previous-ref"
     assert store.values[OPENROUTER_MANAGED_QQ_API_KEY_SECRET] == RAW_MANAGED_KEY
     assert broker.ack_requests == []
+    _assert_no_raw_values(result)
+
+
+def _qq_operation_state_body(
+    *,
+    operation_id: str,
+    state: str,
+    client_action: str,
+    installation_id: str = "install-123",
+    failure_reason: str | None = None,
+) -> dict[str, object]:
+    return {
+        "ok": True,
+        "operation_id": operation_id,
+        "issue_source": "qq",
+        "installation_id": installation_id,
+        "state": state,
+        "client_action": client_action,
+        "failure_reason": failure_reason,
+        "attempt_count": 0,
+        "attempts": [],
+        "delivery": None,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    (
+        "status_code",
+        "error",
+        "expected_key",
+        "expected_subcode",
+        "expected_retry_after_ms",
+        "expected_broker_subcode",
+    ),
+    [
+        (
+            503,
+            {
+                "code": "issuance_suspended",
+                "class": "retryable",
+                "subcode": "global_cap_reached",
+                "retry_after_ms": 43200000,
+                "message": "Daily managed issuance cap reached",
+            },
+            "qq_managed_auth.rate_limited",
+            "rate_limited",
+            43200000,
+            "global_cap_reached",
+        ),
+        (
+            409,
+            {
+                "code": "trial_not_eligible",
+                "class": "retryable",
+                "subcode": "qq_already_issuing",
+                "retry_after_ms": 600000,
+                "message": "QQ managed issuance is already in progress",
+            },
+            "qq_managed_auth.rate_limited",
+            "rate_limited",
+            600000,
+            "qq_already_issuing",
+        ),
+        (
+            409,
+            {
+                "code": "trial_not_eligible",
+                "class": "terminal",
+                "subcode": "qq_lifetime_used",
+                "retry_after_ms": None,
+                "message": "QQ subject has already used a managed trial",
+            },
+            "qq_managed_auth.lifetime_used",
+            "lifetime_used",
+            None,
+            "qq_lifetime_used",
+        ),
+        (
+            500,
+            {
+                "code": "internal_error",
+                "class": "retryable",
+                "subcode": "entitlement_reservation_failed",
+                "retry_after_ms": None,
+                "message": "Managed entitlement reservation failed",
+            },
+            "qq_managed_auth.broker_unavailable",
+            "key_unavailable",
+            None,
+            "entitlement_reservation_failed",
+        ),
+    ],
+)
+async def test_http_qq_assert_precreation_rejections_clear_pending_operation(
+    status_code: int,
+    error: dict[str, object],
+    expected_key: str,
+    expected_subcode: str,
+    expected_retry_after_ms: int | None,
+    expected_broker_subcode: str,
+) -> None:
+    paths: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(status_code, json={"error": error})
+
+    broker = HttpManagedOpenRouterBrokerClient(
+        base_url="https://mock.invalid",
+        transport=httpx.MockTransport(respond),
+    )
+    store = RecordingSecretStore()
+    state = RecordingManagedState()
+    try:
+        result = await QqManagedAuthService(broker, store, state).authenticate(_request())
+    finally:
+        await broker.close()
+
+    assert result.status == messages.TRANSACTION_STATUS_PROVIDER_VERIFICATION_FAILED
+    assert result.message.key == expected_key
+    assert result.message.params.get("retry_after_ms") == expected_retry_after_ms
+    assert result.diagnostics is not None
+    assert result.diagnostics.retry_after_ms == expected_retry_after_ms
+    assert result.diagnostics.fields["qq_failure_subcode"] == expected_subcode
+    assert result.diagnostics.fields["broker_subcode"] == expected_broker_subcode
+    assert result.diagnostics.fields["dispatch_certainty"] == "response_received"
+    assert state.pending_managed_operation_id is None
+    assert state.pending_managed_operation_source is None
+    assert "openrouter_managed_operation_resume_token" not in store.values
+    assert OPENROUTER_MANAGED_QQ_API_KEY_SECRET not in store.values
+    assert paths == ["/v1/auth/qq/assert"]
+    _assert_no_raw_values(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    (
+        "status_code",
+        "error",
+        "expected_key",
+        "expected_retry_after_ms",
+        "expected_broker_subcode",
+    ),
+    [
+        (
+            503,
+            {
+                "code": "issuance_suspended",
+                "class": "retryable",
+                "subcode": "global_cap_reached",
+                "retry_after_ms": 43200000,
+                "message": "Daily managed issuance cap reached",
+            },
+            "qq_managed_auth.rate_limited",
+            43200000,
+            "global_cap_reached",
+        ),
+        (
+            409,
+            {
+                "code": "trial_not_eligible",
+                "class": "retryable",
+                "subcode": "qq_already_issuing",
+                "retry_after_ms": 600000,
+                "message": "QQ managed issuance is already in progress",
+            },
+            "qq_managed_auth.rate_limited",
+            600000,
+            "qq_already_issuing",
+        ),
+        (
+            500,
+            {
+                "code": "internal_error",
+                "class": "retryable",
+                "subcode": "entitlement_reservation_failed",
+                "retry_after_ms": None,
+                "message": "Managed entitlement reservation failed",
+            },
+            "qq_managed_auth.broker_unavailable",
+            None,
+            "entitlement_reservation_failed",
+        ),
+    ],
+)
+async def test_http_qq_pending_resume_rejection_clears_pending_operation(
+    status_code: int,
+    error: dict[str, object],
+    expected_key: str,
+    expected_retry_after_ms: int | None,
+    expected_broker_subcode: str,
+) -> None:
+    operation_id = SEEDED_OPERATION_ID
+    paths: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        paths.append(path)
+        if path == "/v1/providers/openrouter/managed-operation/status":
+            return httpx.Response(
+                200,
+                json=_qq_operation_state_body(
+                    operation_id=operation_id,
+                    state="RETRY_READY",
+                    client_action="retry_authorized",
+                ),
+            )
+        if path == "/v1/providers/openrouter/managed-operation/resume":
+            return httpx.Response(status_code, json={"error": error})
+        raise AssertionError(f"unexpected path {path}")
+
+    broker = HttpManagedOpenRouterBrokerClient(
+        base_url="https://mock.invalid",
+        transport=httpx.MockTransport(respond),
+    )
+    store = _seeded_operation_store()
+    state = _seeded_operation_state()
+    try:
+        result = await QqManagedAuthService(broker, store, state).authenticate(_request())
+    finally:
+        await broker.close()
+
+    assert result.status == messages.TRANSACTION_STATUS_PROVIDER_VERIFICATION_FAILED
+    assert result.message.key == expected_key
+    assert result.message.params.get("retry_after_ms") == expected_retry_after_ms
+    assert result.diagnostics is not None
+    assert result.diagnostics.retry_after_ms == expected_retry_after_ms
+    assert result.diagnostics.fields["qq_failure_subcode"] == (
+        "key_unavailable" if expected_key.endswith("broker_unavailable") else "rate_limited"
+    )
+    assert result.diagnostics.fields["broker_subcode"] == expected_broker_subcode
+    assert result.diagnostics.fields["phase"] == "remote_managed_operation_recovery"
+    assert result.diagnostics.fields["managed_operation_id"] == SEEDED_OPERATION_ID
+    assert state.pending_managed_operation_id is None
+    assert state.pending_managed_operation_source is None
+    assert "openrouter_managed_operation_resume_token" not in store.values
+    assert paths == [
+        "/v1/providers/openrouter/managed-operation/status",
+        "/v1/providers/openrouter/managed-operation/resume",
+    ]
+    _assert_no_raw_values(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("operation_state", "client_action"),
+    [
+        ("RETRY_READY", "retry_authorized"),
+        ("AUTHENTICATED", "wait"),
+        ("ISSUE_READY", "wait"),
+    ],
+)
+async def test_http_qq_assert_operation_binding_body_enters_recovery_and_resumes_key(
+    operation_state: str,
+    client_action: str,
+) -> None:
+    paths: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        paths.append(path)
+        payload = json.loads(request.content)
+        if path == "/v1/auth/qq/assert":
+            return httpx.Response(
+                200,
+                json=_qq_operation_state_body(
+                    operation_id=payload["operation_id"],
+                    installation_id=payload["installation_id"],
+                    state=operation_state,
+                    client_action=client_action,
+                ),
+            )
+        if path == "/v1/providers/openrouter/managed-operation/status":
+            return httpx.Response(
+                200,
+                json=_qq_operation_state_body(
+                    operation_id=payload["operation_id"],
+                    installation_id=payload["installation_id"],
+                    state=operation_state,
+                    client_action=client_action,
+                ),
+            )
+        if path == "/v1/providers/openrouter/managed-operation/resume":
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "status": "delivery_pending",
+                    "qq_subject_ref": "ph-qq-subject-v1_subject",
+                    "openrouter_api_key": RAW_MANAGED_KEY,
+                    "managed_credential_ref": "managed-ref-qq",
+                    "expires_at": "2099-07-07T00:15:00.000Z",
+                    "delivery_ack_required": True,
+                    "delivery_id": "delivery-qq-1",
+                    "delivery_ack_token": "delivery-token-qq-1",
+                    "delivery_ack_expires_at": "2099-07-07T00:15:00.000Z",
+                },
+            )
+        if path == "/v1/providers/openrouter/managed-key-delivery/ack":
+            return httpx.Response(200, json={"ok": True, "status": "acknowledged"})
+        raise AssertionError(f"unexpected path {path}")
+
+    broker = HttpManagedOpenRouterBrokerClient(
+        base_url="https://mock.invalid",
+        transport=httpx.MockTransport(respond),
+    )
+    store = RecordingSecretStore()
+    state = RecordingManagedState()
+    try:
+        result = await QqManagedAuthService(broker, store, state).authenticate(_request())
+    finally:
+        await broker.close()
+
+    assert result.status == messages.TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_APPLIED
+    assert result.message.key == "qq_managed_auth.success"
+    assert store.values[OPENROUTER_MANAGED_QQ_API_KEY_SECRET] == RAW_MANAGED_KEY
+    assert state.active_managed_credential_ref == "managed-ref-qq"
+    assert state.pending_managed_operation_id is None
+    assert "openrouter_managed_operation_resume_token" not in store.values
+    assert paths == [
+        "/v1/auth/qq/assert",
+        "/v1/providers/openrouter/managed-operation/status",
+        "/v1/providers/openrouter/managed-operation/resume",
+        "/v1/providers/openrouter/managed-key-delivery/ack",
+    ]
+    _assert_no_raw_values(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("operation_state", "client_action"),
+    [("AUTHENTICATED", "wait"), ("RETRY_READY", "retry_authorized")],
+)
+async def test_http_qq_assert_operation_binding_body_stalled_resume_clears_pending_as_conflict(
+    operation_state: str,
+    client_action: str,
+) -> None:
+    paths: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        paths.append(path)
+        payload = json.loads(request.content)
+        if path in {
+            "/v1/auth/qq/assert",
+            "/v1/providers/openrouter/managed-operation/status",
+            "/v1/providers/openrouter/managed-operation/resume",
+        }:
+            return httpx.Response(
+                200,
+                json=_qq_operation_state_body(
+                    operation_id=payload["operation_id"],
+                    installation_id=payload["installation_id"],
+                    state=operation_state,
+                    client_action=client_action,
+                ),
+            )
+        raise AssertionError(f"unexpected path {path}")
+
+    broker = HttpManagedOpenRouterBrokerClient(
+        base_url="https://mock.invalid",
+        transport=httpx.MockTransport(respond),
+    )
+    store = RecordingSecretStore()
+    state = RecordingManagedState()
+    try:
+        result = await QqManagedAuthService(broker, store, state).authenticate(_request())
+    finally:
+        await broker.close()
+
+    assert result.status == messages.TRANSACTION_STATUS_PROVIDER_VERIFICATION_FAILED
+    assert result.message.key == "qq_managed_auth.rate_limited"
+    assert result.diagnostics is not None
+    assert result.diagnostics.fields["qq_failure_subcode"] == "rate_limited"
+    assert result.diagnostics.fields["phase"] == "remote_managed_operation_recovery"
+    assert result.diagnostics.fields["managed_operation_state"] == operation_state
+    assert state.pending_managed_operation_id is None
+    assert state.pending_managed_operation_source is None
+    assert "openrouter_managed_operation_resume_token" not in store.values
+    assert paths == [
+        "/v1/auth/qq/assert",
+        "/v1/providers/openrouter/managed-operation/status",
+        "/v1/providers/openrouter/managed-operation/resume",
+    ]
     _assert_no_raw_values(result)
 
 

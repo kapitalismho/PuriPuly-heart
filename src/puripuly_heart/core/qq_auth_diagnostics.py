@@ -91,6 +91,7 @@ CODES = frozenset(
         "qq_key_unavailable",
         "qq_malformed_success_payload",
         "qq_assertion_missing_managed_key",
+        "qq_operation_state",
         "qq_managed_operation_installation_unavailable",
         "qq_managed_operation_token_store_failed_before_assert",
         "qq_managed_operation_persist_failed_before_assert",
