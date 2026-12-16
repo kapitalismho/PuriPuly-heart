@@ -1882,7 +1882,7 @@ async def test_declared_extension_secret_roundtrip_is_private_and_revision_safe(
         ]
         providers = catalog["providers"]
         assert "deepseek/deepseek-v4-flash-0731" not in providers["openrouter_models"]
-        assert "deepseek/deepseek-v4.1-flash-1017" in providers["openrouter_models"]
+        assert "deepseek/deepseek-v4.1-flash-1214" in providers["openrouter_models"]
         assert {
             "deepseek_v4_flash_managed",
             "deepseek_v4_flash_byok",

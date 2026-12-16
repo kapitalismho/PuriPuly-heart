@@ -267,6 +267,7 @@ def test_parse_openrouter_llm_model_rejects_retired_deepseek_40(model: str) -> N
         "deepseek/deepseek-v4.1-flash",
         "  deepseek/deepseek-v4.1-flash  ",
         "deepseek/deepseek-v4.1-flash-1017",
+        "deepseek/deepseek-v4.1-flash-1214",
         OpenRouterLLMModel.DEEPSEEK_V4_FLASH_41,
     ],
 )
@@ -274,7 +275,7 @@ def test_parse_openrouter_llm_model_upgrades_deepseek_41_snapshot(model: str) ->
     parsed = parse_openrouter_llm_model(model)
 
     assert parsed == OpenRouterLLMModel.DEEPSEEK_V4_FLASH_41
-    assert parsed.value == "deepseek/deepseek-v4.1-flash-1017"
+    assert parsed.value == "deepseek/deepseek-v4.1-flash-1214"
 
 
 @pytest.mark.parametrize(

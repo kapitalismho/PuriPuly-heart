@@ -63,7 +63,7 @@ def _llm_config(resolved: ModuleType, *, provider_options: dict[str, object] | N
         fallback=resolved.ResolvedLLMFallbackPlan(
             target=resolved.ResolvedLLMTarget(
                 provider="openrouter",
-                model="deepseek/deepseek-v4.1-flash-1017",
+                model="deepseek/deepseek-v4.1-flash-1214",
                 credential=_credential(resolved, required=False),
                 provider_routing="deepseek_v4_flash_41_strict",
             )
@@ -112,8 +112,11 @@ def test_raw_secret_bearing_names_are_excluded_from_dto_fields_and_options() -> 
     resolved = _resolved_module()
     dto_classes = (
         resolved.ResolvedCredentialRequirement,
+        resolved.ResolvedLLMAttemptPlan,
         resolved.ResolvedLLMConfig,
         resolved.ResolvedLLMFallbackPlan,
+        resolved.ResolvedLLMRoutePlan,
+        resolved.ResolvedLLMRouteState,
         resolved.ResolvedLLMTarget,
         resolved.ResolvedOverlayConfig,
         resolved.ResolvedRuntimePolicy,

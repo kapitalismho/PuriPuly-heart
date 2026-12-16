@@ -764,7 +764,7 @@ def test_deepseek_41_materialization_persists_routing_and_connection(connection:
 
     assert result.model == "deepseek_v4_flash_41"
     assert result.connection == connection
-    assert result.openrouter_model == "deepseek/deepseek-v4.1-flash-1017"
+    assert result.openrouter_model == "deepseek/deepseek-v4.1-flash-1214"
     assert result.openrouter_provider_routing == "deepseek_v4_flash_41_strict"
     expected_alias = (
         "deepseek_v4_flash_41_byok"
@@ -792,7 +792,7 @@ def test_official_deepseek_41_primary_materializes_as_direct() -> None:
     assert result.model == "deepseek_v4_flash_41"
     assert result.connection == "official_byok"
     assert result.deepseek.llm_model == "deepseek-flash"
-    assert result.openrouter_model == "deepseek/deepseek-v4.1-flash-1017"
+    assert result.openrouter_model == "deepseek/deepseek-v4.1-flash-1214"
 
 
 @pytest.mark.parametrize("connection", ["gpu", "cpu", "managed", "invalid"])

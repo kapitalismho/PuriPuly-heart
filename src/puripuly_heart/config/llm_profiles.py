@@ -12,7 +12,7 @@ OPENROUTER_CREDENTIAL_SOURCE_BYOK = "byok"
 OPENROUTER_MODEL_GEMMA_4_26B_A4B_IT = "google/gemma-4-26b-a4b-it"
 OPENROUTER_MODEL_GEMMA_4_31B_IT = "google/gemma-4-31b-it"
 OPENROUTER_MODEL_QWEN_35_FLASH_02_23 = "qwen/qwen3.5-flash-02-23"
-OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41 = "deepseek/deepseek-v4.1-flash-1017"
+OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41 = "deepseek/deepseek-v4.1-flash-1214"
 OPENROUTER_MODEL_GPT_6_LUNA = "openai/gpt-6-luna"
 
 OPENROUTER_SELECTION_ALIAS_GEMMA4_MANAGED = "gemma4_managed"
@@ -226,6 +226,7 @@ def get_openrouter_selection_alias_for_model_and_source(
 
 LEGACY_OPENROUTER_MODEL_BY_VALUE: dict[str, str] = {
     "deepseek/deepseek-v4.1-flash": OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41,
+    "deepseek/deepseek-v4.1-flash-1017": OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41,
 }
 
 

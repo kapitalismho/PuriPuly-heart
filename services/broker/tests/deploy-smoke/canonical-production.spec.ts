@@ -25,7 +25,7 @@ const POSITIVE_ROUTING_PROBE_MODELS = MANAGED_TRANSLATION_START_MODELS.filter(
   (model) => model !== ISSUE_MODEL,
 );
 const EMPTY_CONTENT_ALLOWED_POSITIVE_ROUTING_MODELS = new Set([
-  'deepseek/deepseek-v4.1-flash-1017',
+  'deepseek/deepseek-v4.1-flash-1214',
 ]);
 const BOOTSTRAP_PLACEHOLDER = '__BOOTSTRAP_REQUIRED__';
 const OPENROUTER_API_BASE_URL = new URL('https://openrouter.ai');
@@ -159,7 +159,7 @@ describe('broker deploy smoke helpers', () => {
     ).toThrow(/must differ from the managed allowlisted models/i);
     expect(() =>
       normalizeDisallowedModel(
-        'deepseek/deepseek-v4.1-flash-1017',
+        'deepseek/deepseek-v4.1-flash-1214',
         MANAGED_ALLOWLIST_MODELS,
         true,
       ),
@@ -182,7 +182,7 @@ describe('broker deploy smoke helpers', () => {
   it('keeps the positive routing probes pinned to the managed secondary models', () => {
     expect(POSITIVE_ROUTING_PROBE_MODELS).toEqual([
       'google/gemma-4-31b-it',
-      'deepseek/deepseek-v4.1-flash-1017',
+      'deepseek/deepseek-v4.1-flash-1214',
     ]);
   });
 

@@ -629,6 +629,17 @@ def provider_http_status(exc: BaseException | None) -> int | None:
         response_status = getattr(response, "status_code", None)
         if type(response_status) is int and 100 <= response_status <= 599:
             return response_status
+        for diagnostics_name in ("failure_diagnostics", "diagnostics"):
+            diagnostics = getattr(item, diagnostics_name, None)
+            if diagnostics is None:
+                continue
+            diagnostics_status = getattr(diagnostics, "status_code", None)
+            if type(diagnostics_status) is int and 100 <= diagnostics_status <= 599:
+                return diagnostics_status
+            nested = getattr(diagnostics, "failure_diagnostics", None)
+            nested_status = getattr(nested, "status_code", None)
+            if type(nested_status) is int and 100 <= nested_status <= 599:
+                return nested_status
         if type(item).__module__.startswith(("google.genai.errors", "google.api_core.exceptions")):
             sdk_status = getattr(item, "code", None)
             if type(sdk_status) is int and 100 <= sdk_status <= 599:

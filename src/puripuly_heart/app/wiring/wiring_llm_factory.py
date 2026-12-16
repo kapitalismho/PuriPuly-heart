@@ -29,6 +29,7 @@ from puripuly_heart.config.resolved import (
     CREDENTIAL_SOURCE_NONE,
     CREDENTIAL_SOURCE_SECRET_STORE,
     ResolvedCredentialRequirement,
+    ResolvedLLMAttemptPlan,
     ResolvedLLMConfig,
     ResolvedLLMTarget,
 )
@@ -63,7 +64,11 @@ from puripuly_heart.core.chatgpt.session import (
     ChatGptAccessTokenPort,
 )
 from puripuly_heart.core.llm import FallbackRacingLLMProvider
-from puripuly_heart.core.llm.fallback_racing import LLMProviderAttempt
+from puripuly_heart.core.llm.fallback_racing import (
+    LLMProviderAttempt,
+    LLMProviderRoutePlan,
+    LLMProviderRouteState,
+)
 from puripuly_heart.core.llm.provider import LLMProvider, SemaphoreLLMProvider
 from puripuly_heart.core.local_translation.assets import (
     GEMMA_26B_MODEL_ID,
@@ -912,6 +917,103 @@ def _fallback_attempt_log_summary(
     return ", ".join(fields)
 
 
+def _route_attempt_log_summary(
+    target: ResolvedLLMTarget,
+    attempt: ResolvedLLMAttemptPlan,
+) -> str:
+    fields = [f"provider={target.provider}"]
+    if len(target.models) == 1:
+        fields.append(f"model={target.models[0]}")
+    else:
+        fields.append(f"models=[{','.join(target.models)}]")
+    if target.routing_mode:
+        fields.append(f"mode={target.routing_mode}")
+    if target.provider_routing:
+        fields.append(f"route={target.provider_routing}")
+    if attempt.start_after_attempt_index is not None:
+        fields.append(
+            f"after_attempt={attempt.start_after_attempt_index}+{attempt.start_after_attempt_ms}ms"
+        )
+    else:
+        fields.append(f"delay={attempt.start_after_ms}ms")
+    if attempt.promote_route is not None:
+        fields.append(f"promote={attempt.promote_route}")
+    return ", ".join(fields)
+
+
+def _runtime_route_plan_from_resolved_config(
+    config: ResolvedLLMConfig,
+    *,
+    primary_provider: LLMProvider,
+    secrets: SecretStore,
+    managed_release_service: object | None,
+    managed_delegate_ready: Callable[[], object] | None,
+    runtime_logging: ProviderObservationPort | None,
+    extras: LlmFactoryResolvedExtras | None,
+    managed_gemma_runtime: ManagedGemmaRuntimeOwner | None,
+    managed_gemma_release: Callable[[], Awaitable[None]] | None,
+    qwen_low_latency_mode: bool,
+    chatgpt_session: ChatGptAccessTokenPort | None,
+) -> LLMProviderRoutePlan:
+    if config.route_plan is None:
+        raise ValueError("route plan is required")
+    fallback_release = _shared_managed_release_service_for_fallback(
+        primary_provider,
+        managed_release_service,
+    )
+    states: list[LLMProviderRouteState] = []
+    for state_index, state in enumerate(config.route_plan.states):
+        attempts: list[LLMProviderAttempt] = []
+        for attempt_index, attempt_plan in enumerate(state.attempts):
+            target = attempt_plan.target
+            if state_index == 0 and attempt_index == 0:
+                provider = primary_provider
+            else:
+                force_managed_wrapper = (
+                    target.provider == PROVIDER_OPENROUTER
+                    and target.credential.source == CREDENTIAL_SOURCE_MANAGED
+                )
+                provider = _LazyFactoryLLMProvider(
+                    factory=lambda target=target, force_managed_wrapper=force_managed_wrapper: (
+                        _provider_from_resolved_target(
+                            target,
+                            secrets=secrets,
+                            managed_release_service=fallback_release,
+                            managed_delegate_ready=managed_delegate_ready,
+                            runtime_logging=runtime_logging,
+                            extras=extras,
+                            managed_gemma_runtime=managed_gemma_runtime,
+                            managed_gemma_release=managed_gemma_release,
+                            qwen_low_latency_mode=qwen_low_latency_mode,
+                            force_managed_wrapper=force_managed_wrapper,
+                            include_selection_alias=False,
+                            chatgpt_session=chatgpt_session,
+                        )
+                    )
+                )
+            attempts.append(
+                LLMProviderAttempt(
+                    provider=provider,
+                    start_after_ms=attempt_plan.start_after_ms,
+                    start_on_primary_error=attempt_plan.start_on_primary_error,
+                    log_summary=_route_attempt_log_summary(target, attempt_plan),
+                    provider_name=target.provider,
+                    model=target.model,
+                    credential_source=target.credential.source,
+                    start_after_attempt_index=attempt_plan.start_after_attempt_index,
+                    start_after_attempt_ms=attempt_plan.start_after_attempt_ms,
+                    start_on_retryable_errors_from=attempt_plan.start_on_retryable_errors_from,
+                    promote_route=attempt_plan.promote_route,
+                )
+            )
+        states.append(LLMProviderRouteState(name=state.name, attempts=tuple(attempts)))
+    return LLMProviderRoutePlan(
+        states=tuple(states),
+        cooldown_ms=config.route_plan.cooldown_ms,
+        probe_window_ms=config.route_plan.probe_window_ms,
+    )
+
+
 def create_llm_provider_from_resolved_config(
     config: ResolvedLLMConfig,
     *,
@@ -939,7 +1041,27 @@ def create_llm_provider_from_resolved_config(
     )
     if extras is not None and extras.openrouter_credentials is not None:
         extras = replace(extras, openrouter_credentials=None)
-    if len(config.attempts) > 1:
+    if config.route_plan is not None:
+        runtime_route_plan = _runtime_route_plan_from_resolved_config(
+            config,
+            primary_provider=base,
+            secrets=secrets,
+            managed_release_service=managed_release_service,
+            managed_delegate_ready=managed_delegate_ready,
+            runtime_logging=runtime_logging,
+            extras=extras,
+            managed_gemma_runtime=managed_gemma_runtime,
+            managed_gemma_release=managed_gemma_release,
+            qwen_low_latency_mode=qwen_low_latency_mode,
+            chatgpt_session=chatgpt_session,
+        )
+        base = FallbackRacingLLMProvider(
+            primary=base,
+            route_plan=runtime_route_plan,
+            loser_grace_ms=config.loser_grace_ms,
+            runtime_logging=runtime_logging,
+        )
+    elif len(config.attempts) > 1:
         fallback_managed_release_service = _shared_managed_release_service_for_fallback(
             base,
             managed_release_service,

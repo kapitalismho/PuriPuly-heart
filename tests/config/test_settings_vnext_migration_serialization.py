@@ -471,7 +471,7 @@ def test_retired_deepseek_openrouter_model_migrates_and_reloads(
     assert translated.model == "deepseek_v4_flash_41"
     assert translated.connection == "openrouter"
     assert translated.connection_history == {"deepseek_v4_flash_41": "openrouter"}
-    assert translated.openrouter_model == "deepseek/deepseek-v4.1-flash-1017"
+    assert translated.openrouter_model == "deepseek/deepseek-v4.1-flash-1214"
     assert translated.openrouter_selection_alias == "deepseek_v4_flash_41_byok"
     assert translated.openrouter_selected_source == "byok"
     assert translated.openrouter_provider_routing == "deepseek_v4_flash_41_strict"
@@ -481,15 +481,22 @@ def test_retired_deepseek_openrouter_model_migrates_and_reloads(
     assert second.settings == first.settings
 
 
-def test_serialization_from_dict_normalizes_unpinned_deepseek_41() -> None:
+@pytest.mark.parametrize(
+    "saved_model",
+    [
+        "deepseek/deepseek-v4.1-flash",
+        "deepseek/deepseek-v4.1-flash-1017",
+    ],
+)
+def test_serialization_from_dict_normalizes_unpinned_deepseek_41(saved_model: str) -> None:
     from puripuly_heart.config.settings_vnext import serialization
 
     canonical = serialization.to_dict(AppSettingsVNext())
-    canonical["intent"]["translation"]["openrouter_model"] = "deepseek/deepseek-v4.1-flash"
+    canonical["intent"]["translation"]["openrouter_model"] = saved_model
 
     loaded = serialization.from_dict(canonical)
 
-    assert loaded.intent.translation.openrouter_model == "deepseek/deepseek-v4.1-flash-1017"
+    assert loaded.intent.translation.openrouter_model == "deepseek/deepseek-v4.1-flash-1214"
 
 
 def test_compat_load_upgrades_direct_deepseek_metadata(tmp_path: Path) -> None:
@@ -515,10 +522,10 @@ def test_compat_load_upgrades_direct_deepseek_metadata(tmp_path: Path) -> None:
     assert loaded["deepseek"]["llm_model"] == "deepseek-flash"
     assert loaded["model"] == "deepseek_v4_flash_41"
     assert loaded["connection"] == "official_byok"
-    assert loaded["openrouter_model"] == "deepseek/deepseek-v4.1-flash-1017"
+    assert loaded["openrouter_model"] == "deepseek/deepseek-v4.1-flash-1214"
     persisted_text = path.read_text(encoding="utf-8")
     assert '"llm_model": "deepseek-flash"' in persisted_text
-    assert "deepseek/deepseek-v4.1-flash-1017" in persisted_text
+    assert "deepseek/deepseek-v4.1-flash-1214" in persisted_text
 
 
 @pytest.mark.parametrize("version", [41, VNEXT_SETTINGS_SCHEMA_VERSION])
@@ -560,7 +567,7 @@ def test_saved_deepseek_41_snapshot_upgrade_persists_across_restart(
     assert result.settings is not None
     assert result.backup_path is not None
     assert result.backup_path.read_bytes() == original
-    expected = {**translation, "openrouter_model": "deepseek/deepseek-v4.1-flash-1017"}
+    expected = {**translation, "openrouter_model": "deepseek/deepseek-v4.1-flash-1214"}
     assert serialization.to_dict(result.settings)["intent"]["translation"] == expected
     persisted = path.read_bytes()
     assert json.loads(persisted)["intent"]["translation"] == expected
@@ -574,7 +581,7 @@ def test_saved_deepseek_41_snapshot_upgrade_persists_across_restart(
     assert path.read_bytes() == persisted
     config = resolve_llm_config(runtime_resolution_input_from_vnext(restarted.settings))
     expected_runtime_model = (
-        "deepseek-flash" if connection == "official_byok" else "deepseek/deepseek-v4.1-flash-1017"
+        "deepseek-flash" if connection == "official_byok" else "deepseek/deepseek-v4.1-flash-1214"
     )
     assert config.primary.provider == (
         "deepseek" if connection == "official_byok" else "openrouter"
@@ -692,7 +699,7 @@ def test_retired_deepseek_history_migrates_while_custom_http_is_active() -> None
     assert (translated.model, translated.connection) == ("custom_http", "custom_http")
     assert translated.previous_llm_model == "deepseek_v4_flash_41"
     assert translated.connection_history == {"deepseek_v4_flash_41": "openrouter"}
-    assert translated.openrouter_model == "deepseek/deepseek-v4.1-flash-1017"
+    assert translated.openrouter_model == "deepseek/deepseek-v4.1-flash-1214"
     assert translated.openrouter_selection_alias == "deepseek_v4_flash_41_byok"
     assert translated.openrouter_provider_routing == "default"
 
@@ -715,7 +722,7 @@ def test_v40_deepseek_official_upgrades_41_metadata() -> None:
 
     assert translated.model == "deepseek_v4_flash_41"
     assert translated.connection == "official_byok"
-    assert translated.openrouter_model == "deepseek/deepseek-v4.1-flash-1017"
+    assert translated.openrouter_model == "deepseek/deepseek-v4.1-flash-1214"
     assert translated.openrouter_provider_routing == "default"
 
 
@@ -740,7 +747,7 @@ def test_current_deepseek_v4_managed_choice_migrates_to_41(connection: str) -> N
     assert translated.model == "deepseek_v4_flash_41"
     assert translated.connection == connection
     assert translated.connection_history == {"deepseek_v4_flash_41": connection}
-    assert translated.openrouter_model == "deepseek/deepseek-v4.1-flash-1017"
+    assert translated.openrouter_model == "deepseek/deepseek-v4.1-flash-1214"
     assert translated.openrouter_selected_source == "managed"
     assert translated.openrouter_selection_alias == "deepseek_v4_flash_41_managed"
     assert translated.openrouter_provider_routing == "deepseek_v4_flash_41_strict"
@@ -796,7 +803,7 @@ def test_v40_hidden_managed_openrouter_alias_upgrades_using_original_source() ->
     assert translated.connection == "managed_china"
     assert translated.openrouter_selected_source == "managed"
     assert translated.openrouter_selection_alias == "deepseek_v4_flash_41_managed"
-    assert translated.openrouter_model == "deepseek/deepseek-v4.1-flash-1017"
+    assert translated.openrouter_model == "deepseek/deepseek-v4.1-flash-1214"
 
 
 def test_vnext_dict_retires_qwen_asr_per_channel_and_removes_nested_model() -> None:
