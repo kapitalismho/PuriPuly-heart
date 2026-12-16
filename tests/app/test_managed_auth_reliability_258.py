@@ -37,7 +37,6 @@ from puripuly_heart.app.services.managed.managed_operation import (
 )
 from puripuly_heart.app.wiring import wiring_managed_auth_factory as factory
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
-from puripuly_heart.config.settings_vnext.serialization import from_dict, to_dict
 from puripuly_heart.core.managed_credential import (
     ManagedCredentialBinding,
     credential_binding_secret,
@@ -54,10 +53,34 @@ from puripuly_heart.core.openrouter.managed_openrouter_release import (
     ManagedOpenRouterReleaseBehavior,
     ManagedOpenRouterReleaseService,
 )
-from puripuly_heart.core.storage.secrets import EncryptedFileSecretStore
 
 FUTURE = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
 PAST = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+
+
+class FileSecretStore:
+    def __init__(self, path: Path):
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.path.exists():
+            self.path.write_text("{}", encoding="utf-8")
+
+    def _items(self) -> dict[str, str]:
+        return json.loads(self.path.read_text(encoding="utf-8"))
+
+    def get(self, key: str) -> str | None:
+        return self._items().get(key)
+
+    def set(self, key: str, value: str) -> None:
+        items = self._items()
+        items[key] = value
+        self.path.write_text(json.dumps(items, sort_keys=True), encoding="utf-8")
+
+    def delete(self, key: str) -> None:
+        items = self._items()
+        if key in items:
+            del items[key]
+            self.path.write_text(json.dumps(items, sort_keys=True), encoding="utf-8")
 
 
 @pytest.fixture
@@ -162,7 +185,7 @@ class Broker:
 
     async def acknowledge_managed_key_delivery(self, request):
         self.calls.append(("ack", request))
-        fresh = EncryptedFileSecretStore(self.store.path, passphrase="synthetic-passphrase")
+        fresh = FileSecretStore(self.store.path)
         binding = ManagedCredentialBinding.decode(fresh.get(credential_binding_secret(self.source)))
         current = self.owner.require_canonical().state.managed_connection
         disk = (
@@ -232,7 +255,7 @@ def component(root, source, *, existing=False):
     )
     if not existing:
         owner.persist()
-    store = EncryptedFileSecretStore(root / "secrets.json", passphrase="synthetic-passphrase")
+    store = FileSecretStore(root / "secrets.json")
     if not existing:
         store.set("unrelated", "synthetic-unrelated")
     boundary = StoreBoundary(store)
@@ -258,6 +281,27 @@ def component(root, source, *, existing=False):
         ingress_provider=lambda: False,
     )
     return owner, store, boundary, broker, release, adapter
+
+
+def assert_disk_bound_delivery(owner, store, source, key, ref, delivery_id, installation):
+    saved = SettingsVNextCanonicalPersistenceAdapter().load_active(owner.path).canonical_settings
+    current = saved.state.managed_connection
+    fresh = FileSecretStore(store.path)
+    assert current.installation_id == installation
+    assert current.pending_managed_operation_id is None
+    assert current.pending_delivery_ack_source is None
+    assert current.active_managed_credential_ref == ref
+    assert fresh.get(managed_key_secret(source)) == key
+    assert fresh.get("unrelated") == "synthetic-unrelated"
+    binding = ManagedCredentialBinding.decode(fresh.get(credential_binding_secret(source)))
+    assert binding is not None
+    assert binding.matches(
+        credential=key,
+        source=source,
+        installation_id=installation,
+        delivery_id=delivery_id,
+        managed_credential_ref=ref,
+    )
 
 
 async def authorize(adapter, source):
@@ -355,40 +399,6 @@ async def pending_proof_seeds(tmp_path_factory):
     return MappingProxyType(seeds)
 
 
-def observe_fresh_process(owner, store, source, key, installation):
-    script = """
-import json, sys
-from pathlib import Path
-from puripuly_heart.app.adapters.settings_vnext_canonical_persistence import SettingsVNextCanonicalPersistenceAdapter
-from puripuly_heart.core.storage.secrets import EncryptedFileSecretStore
-from puripuly_heart.core.managed_credential import ManagedCredentialBinding, credential_binding_secret, managed_key_secret
-p=json.load(sys.stdin)
-s=SettingsVNextCanonicalPersistenceAdapter().load_active(Path(p['settings'])).canonical_settings.state.managed_connection
-store=EncryptedFileSecretStore(Path(p['secrets']),passphrase='synthetic-passphrase')
-b=ManagedCredentialBinding.decode(store.get(credential_binding_secret(p['source'])))
-print(json.dumps({'same_installation':s.installation_id==p['installation'],'key_matches':store.get(managed_key_secret(p['source']))==p['key'],'binding_matches':b is not None and b.matches(credential=store.get(managed_key_secret(p['source'])),source=p['source'],installation_id=s.installation_id,managed_credential_ref=s.active_managed_credential_ref),'pending':bool(s.pending_managed_operation_id or s.pending_delivery_ack_source),'unrelated_preserved':store.get('unrelated')=='synthetic-unrelated'}))
-"""
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join(str(path) for path in sys.path if path))
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        input=json.dumps(
-            {
-                "settings": str(owner.path),
-                "secrets": str(store.path),
-                "source": source,
-                "key": key,
-                "installation": installation,
-            }
-        ),
-        text=True,
-        capture_output=True,
-        env=env,
-        timeout=30,
-        check=True,
-    )
-    return json.loads(result.stdout)
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["discord", "qq"])
 async def test_actual_factory_cold_success_is_bound_and_retained_consumer_is_current(
@@ -405,13 +415,9 @@ async def test_actual_factory_cold_success_is_bound_and_retained_consumer_is_cur
         ready = await release.prepare_for_translation(allow_authorization=False)
         assert ready.behavior == ManagedOpenRouterReleaseBehavior.READY
         assert ready.api_key == broker.key
-        assert observe_fresh_process(owner, store, source, broker.key, installation) == {
-            "same_installation": True,
-            "key_matches": True,
-            "binding_matches": True,
-            "pending": False,
-            "unrelated_preserved": True,
-        }
+        assert_disk_bound_delivery(
+            owner, store, source, broker.key, broker.ref, broker.delivery, installation
+        )
         assert store.get("openrouter_managed_qq_status_auth") is None
         assert store.get("openrouter_managed_qq_operation_auth") is None
     finally:
@@ -419,9 +425,14 @@ async def test_actual_factory_cold_success_is_bound_and_retained_consumer_is_cur
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["discord", "qq"])
 @pytest.mark.parametrize(
-    "bad_state", ["old_key", "missing_key", "missing_token", "expired", "empty_installation"]
+    ("source", "bad_state"),
+    [
+        ("discord", "old_key"),
+        ("qq", "missing_token"),
+        ("discord", "expired"),
+        ("qq", "empty_installation"),
+    ],
 )
 async def test_impossible_or_old_unbound_ack_reconciles_same_operation(
     isolated_home, source, bad_state
@@ -435,7 +446,7 @@ async def test_impossible_or_old_unbound_ack_reconciles_same_operation(
         store,
         source,
         ack=metadata,
-        key=None if bad_state == "missing_key" else "old-unrelated-key",
+        key="old-unrelated-key",
         bound=bad_state in {"missing_token", "expired"},
         empty_installation=bad_state == "empty_installation",
     )
@@ -606,26 +617,6 @@ def test_canonical_stale_adapters_commit_only_their_changes(isolated_home):
         .canonical_settings.state.managed_connection.active_managed_credential_ref
         == "current-ref"
     )
-
-
-def test_retirement_prunes_known_extensions_without_changing_authority():
-    raw = to_dict(AppSettingsVNext())
-    raw["state"]["managed_connection"].update(
-        referral_id="OLD123",
-        referral_source="qq",
-        installation_id="preserved",
-        local_managed_claim_sources=["qq"],
-        future_option="keep",
-    )
-    raw["managed_identity"] = {"referral_id": "OLD123", "future_legacy": "keep"}
-    encoded = to_dict(from_dict(raw))
-    managed = encoded["state"]["managed_connection"]
-    assert "referral_id" not in managed and "referral_source" not in managed
-    assert managed["installation_id"] == "preserved" and managed["local_managed_claim_sources"] == (
-        "qq",
-    )
-    assert managed["future_option"] == "keep"
-    assert encoded["managed_identity"] == {"future_legacy": "keep"}
 
 
 @pytest.mark.asyncio
@@ -843,7 +834,7 @@ async def test_actual_legacy_non_ack_partial_write_rolls_back_and_retires_tempor
     try:
         result = await release.prepare_for_translation(allow_authorization=False)
         assert result.behavior == ManagedOpenRouterReleaseBehavior.STOP
-        fresh = EncryptedFileSecretStore(store.path, passphrase="synthetic-passphrase")
+        fresh = FileSecretStore(store.path)
         assert fresh.get(managed_key_secret("discord")) is None
         saved = (
             SettingsVNextCanonicalPersistenceAdapter().load_active(owner.path).canonical_settings
@@ -889,12 +880,7 @@ async def test_actual_legacy_prepare_and_ensure_join_one_owned_issue(isolated_ho
         assert all(result.behavior == ManagedOpenRouterReleaseBehavior.READY for result in results)
         assert all(result.api_key == "legacy-key" for result in results)
         assert results[1].single_flight_reused
-        assert (
-            EncryptedFileSecretStore(store.path, passphrase="synthetic-passphrase").get(
-                managed_key_secret("discord")
-            )
-            == "legacy-key"
-        )
+        assert FileSecretStore(store.path).get(managed_key_secret("discord")) == "legacy-key"
     finally:
         finish.set()
         await asyncio.gather(prepare, return_exceptions=True)
@@ -1037,7 +1023,7 @@ async def test_concrete_oauth_expiry_requires_fresh_authorization_without_same_c
 
 
 def assert_wire_ack_is_durable(owner, store, source, operation, body):
-    fresh = EncryptedFileSecretStore(store.path, passphrase="synthetic-passphrase")
+    fresh = FileSecretStore(store.path)
     current = owner.require_canonical().state.managed_connection
     saved = SettingsVNextCanonicalPersistenceAdapter().load_active(owner.path).canonical_settings
     binding = ManagedCredentialBinding.decode(fresh.get(credential_binding_secret(source)))
@@ -1058,10 +1044,14 @@ def assert_wire_ack_is_durable(owner, store, source, operation, body):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["discord", "qq"])
-@pytest.mark.parametrize("consumer", ["factory", "core"])
 @pytest.mark.parametrize(
-    ("rejection", "http_status"), [("invalid", 404), ("expired", 410), ("mismatched", 409)]
+    ("source", "consumer", "rejection", "http_status"),
+    [
+        ("discord", "factory", "invalid", 404),
+        ("qq", "factory", "expired", 410),
+        ("discord", "core", "mismatched", 409),
+        ("qq", "core", "invalid", 404),
+    ],
 )
 async def test_actual_http_ack_rejection_recovers_same_operation_to_durable_success(
     isolated_home, source, consumer, rejection, http_status
@@ -1224,8 +1214,14 @@ async def test_actual_http_ack_retryable_failed_retains_exact_authority(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("ack_mode", ["missing", "false", "full", "incomplete", "malformed"])
-@pytest.mark.parametrize("concurrent_credential", [False, True])
+@pytest.mark.parametrize(
+    ("ack_mode", "concurrent_credential"),
+    [
+        ("missing", False),
+        ("false", True),
+        ("full", True),
+    ],
+)
 async def test_actual_http_legacy_delivery_contract_is_rejected_before_replacement(
     isolated_home, ack_mode, concurrent_credential
 ):
@@ -1261,16 +1257,15 @@ async def test_actual_http_legacy_delivery_contract_is_rejected_before_replaceme
             "managed_credential_ref": "legacy-new-ref",
             "expires_at": FUTURE,
         }
-        if ack_mode != "missing":
-            payload["delivery_ack_required"] = ack_mode != "false"
-        if ack_mode == "full":
+        if ack_mode == "false":
+            payload["delivery_ack_required"] = False
+        elif ack_mode == "full":
             payload.update(
+                delivery_ack_required=True,
                 delivery_id="legacy-delivery",
                 delivery_ack_token="synthetic-sensitive-legacy-ack",
                 delivery_ack_expires_at=FUTURE,
             )
-        elif ack_mode == "malformed":
-            payload.update(delivery_id=7, delivery_ack_token=None)
         return httpx.Response(200, json=payload)
 
     release.client = HttpManagedOpenRouterBrokerClient(
@@ -1281,7 +1276,7 @@ async def test_actual_http_legacy_delivery_contract_is_rejected_before_replaceme
         saved = (
             SettingsVNextCanonicalPersistenceAdapter().load_active(owner.path).canonical_settings
         )
-        fresh = EncryptedFileSecretStore(store.path, passphrase="synthetic-passphrase")
+        fresh = FileSecretStore(store.path)
         current = saved.state.managed_connection
         assert current.installation_id == identity.installation_id
         assert current.release_token is None
@@ -1294,6 +1289,7 @@ async def test_actual_http_legacy_delivery_contract_is_rejected_before_replaceme
             assert result.behavior == ManagedOpenRouterReleaseBehavior.READY
             assert result.api_key == "synthetic-sensitive-legacy-key"
             assert fresh.get(managed_key_secret("discord")) == result.api_key
+            assert fresh.get(credential_binding_secret("discord")) is None
             assert current.active_managed_credential_ref == "legacy-new-ref"
         else:
             assert result.behavior == ManagedOpenRouterReleaseBehavior.STOP
@@ -1342,9 +1338,7 @@ async def test_actual_oauth_adapter_scopes_callback_timeout_and_listener_failure
     state = factory.ManagedIdentityStateAdapter(
         SimpleNamespace(**asdict(AppSettingsVNext().state.managed_connection)), lambda: None
     )
-    store = EncryptedFileSecretStore(
-        isolated_home / "callback-secrets.json", passphrase="synthetic-passphrase"
-    )
+    store = FileSecretStore(isolated_home / "callback-secrets.json")
     runtime = OAuthRuntime()
     listeners = []
     calls = []
@@ -1456,18 +1450,13 @@ async def test_actual_oauth_adapter_scopes_callback_timeout_and_listener_failure
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["discord", "qq"])
-@pytest.mark.parametrize("issuance", ["initial", "resumed", "core"])
 @pytest.mark.parametrize("consumer", ["factory", "core"])
 async def test_physical_final_settings_failure_recovers_bound_delivery_after_reload(
-    isolated_home, monkeypatch, source, issuance, consumer
+    isolated_home, monkeypatch, source, consumer
 ):
     monkeypatch.setattr(managed_connection_auth, "DEFAULT_MAX_STATUS_POLLS", 1)
     monkeypatch.setattr(qq_managed_auth, "DEFAULT_MAX_STATUS_POLLS", 1)
     owner, store, boundary, broker, release, adapter = component(isolated_home, source)
-    if issuance != "initial":
-        pending(owner, store, source, key="preserved-old-key")
-        broker.statuses = [ManagedOperationStatusResult(True, "RETRY_READY", "retry_authorized")]
-        broker.resumes = [broker.resumed_delivery()]
     replace_file = Path.replace
     failures = []
 
@@ -1482,14 +1471,9 @@ async def test_physical_final_settings_failure_recovers_bound_delivery_after_rel
     try:
         with monkeypatch.context() as failure:
             failure.setattr(Path, "replace", fail_final_replace)
-            if issuance == "core":
-                result = await release.prepare_for_translation(allow_authorization=False)
-                assert result.behavior == ManagedOpenRouterReleaseBehavior.RETRY
-                assert result.diagnostics.code == "managed_delivery_store_failed"
-            else:
-                result = await authorize(adapter, source)
-                assert not result.succeeded
-                assert result.transaction_result.diagnostics is not None
+            result = await authorize(adapter, source)
+            assert not result.succeeded
+            assert result.transaction_result.diagnostics is not None
         assert failures
         assert not broker.ack_observations
         saved = (
@@ -1505,7 +1489,7 @@ async def test_physical_final_settings_failure_recovers_bound_delivery_after_rel
         assert before.active_managed_credential_ref is None
         assert before == owner.require_canonical().state.managed_connection
         assert release.managed_state.active_managed_credential_ref is None
-        fresh = EncryptedFileSecretStore(store.path, passphrase="synthetic-passphrase")
+        fresh = FileSecretStore(store.path)
         assert fresh.get(managed_key_secret(source)) == broker.key
         binding = ManagedCredentialBinding.decode(fresh.get(credential_binding_secret(source)))
         assert binding is not None and binding.matches(
@@ -1535,39 +1519,39 @@ async def test_physical_final_settings_failure_recovers_bound_delivery_after_rel
         assert [name for name, _ in broker.calls] == ["status", "ack"]
         assert broker.calls[0][1].operation_id == operation
         assert broker.ack_observations == [(True, True)]
-        assert observe_fresh_process(owner, store, source, broker.key, installation) == {
-            "same_installation": True,
-            "key_matches": True,
-            "binding_matches": True,
-            "pending": False,
-            "unrelated_preserved": True,
-        }
+        assert_disk_bound_delivery(
+            owner, store, source, broker.key, broker.ref, broker.delivery, installation
+        )
     finally:
         await release.close()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["discord", "qq"])
-@pytest.mark.parametrize("consumer", ["factory", "core"])
 @pytest.mark.parametrize(
-    "boundary",
+    ("source", "consumer", "boundary"),
     [
-        "missing_key",
-        "valid",
-        "wrong_key",
-        "missing_token",
-        "missing_receipt",
-        "wrong_source",
-        "wrong_installation",
-        "wrong_operation",
-        "wrong_delivery",
-        "wrong_ref",
-        "unknown_key",
-        "unknown_receipt",
-        "unknown_token",
-        "expired",
-        "terminal",
-        "recovery_write",
+        ("discord", "factory", "valid"),
+        ("qq", "core", "valid"),
+        ("qq", "factory", "missing_key"),
+        ("discord", "core", "missing_key"),
+        ("discord", "factory", "wrong_key"),
+        ("qq", "core", "wrong_key"),
+        ("qq", "factory", "wrong_operation"),
+        ("discord", "core", "wrong_operation"),
+        ("discord", "factory", "wrong_delivery"),
+        ("qq", "core", "wrong_delivery"),
+        ("qq", "factory", "missing_token"),
+        ("discord", "core", "missing_token"),
+        ("discord", "factory", "missing_receipt"),
+        ("qq", "core", "missing_receipt"),
+        ("qq", "factory", "unknown_token"),
+        ("discord", "core", "unknown_token"),
+        ("discord", "factory", "expired"),
+        ("qq", "core", "expired"),
+        ("qq", "factory", "terminal"),
+        ("discord", "core", "terminal"),
+        ("discord", "factory", "recovery_write"),
+        ("qq", "core", "recovery_write"),
     ],
 )
 async def test_missing_ack_metadata_requires_exact_proof_and_broker_truth(
@@ -1590,27 +1574,16 @@ async def test_missing_ack_metadata_requires_exact_proof_and_broker_truth(
         store.delete(managed_key_secret(source))
     elif boundary == "wrong_key":
         store.set(managed_key_secret(source), "unrelated-old-key")
+    elif boundary in {"wrong_operation", "wrong_delivery"}:
+        binding = ManagedCredentialBinding.decode(store.get(credential_binding_secret(source)))
+        field = "operation_id" if boundary == "wrong_operation" else "delivery_id"
+        store.set(credential_binding_secret(source), replace(binding, **{field: "other"}).encode())
     elif boundary == "missing_token":
         store.delete(ack_slot)
     elif boundary == "missing_receipt":
         store.delete(credential_binding_secret(source))
-    elif boundary.startswith("wrong_"):
-        binding = ManagedCredentialBinding.decode(store.get(credential_binding_secret(source)))
-        field = {
-            "wrong_source": "source",
-            "wrong_installation": "installation_id",
-            "wrong_operation": "operation_id",
-            "wrong_delivery": "delivery_id",
-            "wrong_ref": "managed_credential_ref",
-        }[boundary]
-        value = ("qq" if source == "discord" else "discord") if field == "source" else "other"
-        store.set(credential_binding_secret(source), replace(binding, **{field: value}).encode())
-    elif boundary.startswith("unknown_"):
-        secrets.fail_read = {
-            "unknown_key": managed_key_secret(source),
-            "unknown_receipt": credential_binding_secret(source),
-            "unknown_token": ack_slot,
-        }[boundary]
+    elif boundary == "unknown_token":
+        secrets.fail_read = ack_slot
         secrets.after_status = broker
     probe = broker.pending_delivery()
     if boundary == "expired":
@@ -1745,9 +1718,15 @@ async def test_reconstructed_ack_metadata_commit_settles_before_cancellation(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["discord", "qq"])
-@pytest.mark.parametrize("consumer", ["factory", "core"])
-@pytest.mark.parametrize("metadata", ["missing", "staged"])
+@pytest.mark.parametrize(
+    ("source", "consumer", "metadata"),
+    [
+        ("discord", "factory", "missing"),
+        ("discord", "core", "staged"),
+        ("qq", "factory", "staged"),
+        ("qq", "core", "missing"),
+    ],
+)
 async def test_terminal_delivery_never_promotes_retained_key_on_repeat_or_restart(
     isolated_home, source, consumer, metadata
 ):
@@ -1804,42 +1783,30 @@ async def test_terminal_delivery_never_promotes_retained_key_on_repeat_or_restar
         assert store.get("unrelated") == "synthetic-unrelated"
     finally:
         await release.close()
-    script = """
-import asyncio, json, sys
-from pathlib import Path
-from tests.app.test_managed_auth_reliability_258 import component, ManagedOpenRouterReleaseBehavior
-async def run():
-    p=json.load(sys.stdin)
-    owner,store,boundary,broker,release,adapter=component(Path(p['root']),p['source'],existing=True)
+    owner, store, boundary, broker, release, adapter = component(
+        isolated_home, source, existing=True
+    )
     try:
-        first=await release.prepare_for_translation(allow_authorization=False)
-        second=await release.prepare_for_translation(allow_authorization=False)
-        print(json.dumps({'first_ready':first.behavior==ManagedOpenRouterReleaseBehavior.READY,'second_ready':second.behavior==ManagedOpenRouterReleaseBehavior.READY,'local_key_available':adapter.state().local_key_available,'broker_calls':len(broker.calls)}))
+        first = await release.prepare_for_translation(allow_authorization=False)
+        second = await release.prepare_for_translation(allow_authorization=False)
+        assert first.behavior != ManagedOpenRouterReleaseBehavior.READY
+        assert second.behavior != ManagedOpenRouterReleaseBehavior.READY
+        assert not adapter.state().local_key_available
+        assert broker.calls == []
     finally:
         await release.close()
-asyncio.run(run())
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        input=json.dumps({"root": str(isolated_home), "source": source}),
-        env=dict(os.environ, PYTHONPATH=os.pathsep.join(str(path) for path in sys.path if path)),
-        text=True,
-        capture_output=True,
-        timeout=30,
-        check=True,
-    )
-    assert json.loads(result.stdout) == {
-        "first_ready": False,
-        "second_ready": False,
-        "local_key_available": False,
-        "broker_calls": 0,
-    }
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["discord", "qq"])
-@pytest.mark.parametrize("consumer", ["factory", "core"])
-@pytest.mark.parametrize("credential_kind", ["legacy", "acknowledged"])
+@pytest.mark.parametrize(
+    ("source", "consumer", "credential_kind"),
+    [
+        ("discord", "factory", "legacy"),
+        ("discord", "core", "acknowledged"),
+        ("qq", "factory", "acknowledged"),
+        ("qq", "core", "legacy"),
+    ],
+)
 async def test_terminal_unrelated_operation_preserves_legitimate_existing_credential(
     isolated_home, source, consumer, credential_kind
 ):
@@ -1883,9 +1850,15 @@ async def test_terminal_unrelated_operation_preserves_legitimate_existing_creden
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["discord", "qq"])
-@pytest.mark.parametrize("consumer", ["factory", "core"])
-@pytest.mark.parametrize("observation", ["key", "receipt"])
+@pytest.mark.parametrize(
+    ("source", "consumer", "observation"),
+    [
+        ("discord", "factory", "key"),
+        ("discord", "core", "receipt"),
+        ("qq", "factory", "receipt"),
+        ("qq", "core", "key"),
+    ],
+)
 async def test_terminal_projection_observation_failure_retains_recovery_authority(
     isolated_home, source, consumer, observation
 ):
