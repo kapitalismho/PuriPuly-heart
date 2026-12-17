@@ -506,14 +506,18 @@ async def test_successor_begin_failure_drains_predecessor_terminal_from_retiring
         event_sink=lambda event: (
             emitted.append(event) if isinstance(event, STTProviderTurnTerminal) else None
         ),
-        watchdog_resolver=lambda _settings: watchdogs(final_timeout_s=0.1),
+        watchdog_resolver=lambda _settings: watchdogs(
+            final_timeout_s=10.0,
+            drain_timeout_s=0.5,
+        ),
     )
 
     await engine.handle_owned_vad_event(a_start)
     await engine.handle_owned_vad_event(a_end)
     await engine.handle_owned_vad_event(b_start)
-    await wait_until(lambda: len(emitted) == 2, timeout=0.5)
+    await wait_until(lambda: len(emitted) == 2, timeout=2.0)
 
+    assert ("stop",) in session.calls
     assert [(item.outcome, item.text, item.failure_reason) for item in emitted] == [
         ("final", "a-final-text", None),
         ("failed", "", "provider_begin_failed"),
