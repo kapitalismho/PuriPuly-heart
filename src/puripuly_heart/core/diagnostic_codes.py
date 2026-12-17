@@ -93,6 +93,7 @@ DOMAIN_CODES = (
             "discord_auth_exception",
             "discord_auth_failed",
             "discord_issue_transport_failure",
+            "discord_operation_state",
             "discord_loopback_unavailable",
             "discord_oauth_callback_closed",
             "discord_oauth_callback_error",

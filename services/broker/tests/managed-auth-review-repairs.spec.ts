@@ -9,6 +9,7 @@ import {
 import { readBrokerMigrationSql } from './test-support/migrations';
 import { ACK_PATH, RESUME_PATH, controlledProvider, seedRecoverableOperation, workerPost } from './test-support/managed-recovery';
 import { createTestBrokerEnv, type TestBrokerEnv } from './test-support/sqlite-d1';
+import { normalizedErrorEnvelope } from './test-support/errors';
 
 const now = new Date('2026-10-17T10:00:00.000Z');
 const sixMinutesLater = new Date(now.getTime() + 6 * 60_000);
@@ -141,8 +142,21 @@ describe('Discord durable policy through reconciliation', () => {
     const identity = env.__db.prepare('SELECT * FROM discord_identities WHERE discord_user_ref = ?').get(seeded.subjectRef);
     const response = await workerPost(env, RESUME_PATH, seeded.authority);
     const body = await response.json();
+    expect(response.status).toBe(409);
     expect(body).not.toHaveProperty('openrouter_api_key');
-    expect(body).toMatchObject({ state: 'FAILED', client_action: 'action_required', failure_reason: 'terminal_provider_failure' });
+    expect(body).toEqual(
+      normalizedErrorEnvelope({
+        code: 'trial_not_eligible',
+        class: 'terminal',
+        subcode: 'discord_lifetime_used',
+        message: 'Discord account has already used a managed trial',
+      }),
+    );
+    expect(await getManagedOperation(env.BROKER_DB, seeded.operationId)).toMatchObject({
+      state: 'FAILED',
+      client_action: 'action_required',
+      failure_reason: 'terminal_provider_failure',
+    });
     expect(provider.keys.has(seeded.hash)).toBe(false); expect(provider.creates).toBe(0);
     expect(env.__db.prepare('SELECT * FROM openrouter_entitlements WHERE installation_id = ?').get(seeded.installationId)).toEqual(before);
     expect(env.__db.prepare('SELECT * FROM discord_identities WHERE discord_user_ref = ?').get(seeded.subjectRef)).toEqual(identity);

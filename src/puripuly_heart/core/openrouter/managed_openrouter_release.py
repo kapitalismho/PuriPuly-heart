@@ -73,6 +73,11 @@ from puripuly_heart.core.managed_credential import (
 from puripuly_heart.core.managed_identity import ManagedIdentityBundle
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.openrouter.managed_operation_identity import is_valid_operation_id
+from puripuly_heart.core.openrouter.managed_operation_rejections import (
+    discord_message_key_for_rejection_fields,
+    is_operation_binding_fields,
+    is_precreation_rejection_fields,
+)
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.runtime.oauth import OAuthRuntime
 from puripuly_heart.core.storage.secrets import SecretStore
@@ -973,22 +978,27 @@ class ManagedOpenRouterReleaseService:
                 issue_response = await self.client.issue_discord_managed_key(issue_request)
             except ManagedOpenRouterReleaseError as exc:
                 _release_failure(exc, "managed_operation_recovery")
+                fields = (
+                    exc.failure_diagnostics.fields if exc.failure_diagnostics is not None else {}
+                )
+                if is_operation_binding_fields(fields):
+                    return await self._handle_discord_operation_binding_error(exc)
                 if (
                     exc.error_class == "retryable"
                     and exc.subcode
                     not in {"oauth_session_expired", "discord_oauth_session_expired"}
-                    and not (
-                        exc.failure_diagnostics is not None
-                        and exc.failure_diagnostics.fields.get("dispatch_certainty")
-                        == "not_dispatched"
-                    )
+                    and not (fields.get("dispatch_certainty") == "not_dispatched")
+                    and not is_precreation_rejection_fields(fields)
                 ):
                     return self._managed_operation_recovering_result(
                         operation="discord_issue",
                         code="discord_issue_transport_failure",
                     )
                 await run_owned_thread_call(self._clear_pending_managed_operation)
-                if exc.subcode in {"oauth_session_expired", "discord_oauth_session_expired"}:
+                if (
+                    exc.subcode in {"oauth_session_expired", "discord_oauth_session_expired"}
+                    or exc.code == "authorization_expired"
+                ):
                     clear_temporary_managed_release_state(self.managed_state)
                     await run_owned_thread_call(self.managed_state.persist)
                 return self._handle_release_error(exc, operation="discord_issue")
@@ -1276,9 +1286,13 @@ class ManagedOpenRouterReleaseService:
                         api_key=credential,
                         local_key_available=True,
                     )
-        if (
+        resumed: ManagedOperationStatusResult | None = None
+        if status.succeeded and (
             status.client_action in {"retry_authorized", "acknowledge_delivery"}
-            and status.succeeded
+            or (
+                status.client_action == "wait"
+                and status.operation_status in {"AUTHENTICATED", "ISSUE_READY"}
+            )
         ):
             converted = _operation_status_to_issue_success(status, source=source)
             if converted is not None:
@@ -1286,6 +1300,14 @@ class ManagedOpenRouterReleaseService:
             resumed = await self._resume_managed_operation(operation_id, token, installation_id)
             if resumed is not None:
                 status = resumed
+            if (
+                source == "discord"
+                and resumed is not None
+                and not status.succeeded
+                and status.diagnostics is not None
+                and is_precreation_rejection_fields(status.diagnostics.fields)
+            ):
+                return await self._managed_operation_discord_rejection_result(status=status)
         if status.operation_status == "FAILED" or status.client_action == "action_required":
             if status.operation_status == "FAILED":
                 await run_owned_thread_call(self._clear_pending_managed_operation)
@@ -1364,8 +1386,143 @@ class ManagedOpenRouterReleaseService:
         converted = _operation_status_to_issue_success(status, source=source)
         if converted is not None:
             return await self._persist_managed_issue_success(converted)
+        if (
+            source == "discord"
+            and resumed is not None
+            and resumed.succeeded
+            and status.operation_status in {"AUTHENTICATED", "ISSUE_READY", "RETRY_READY"}
+            and _operation_status_to_issue_success(status, source=source) is None
+        ):
+            return await self._managed_operation_discord_rejection_result(
+                status=status, stalled=True
+            )
         return self._managed_operation_recovering_result(
             operation="managed_operation_status", code="managed_operation_recovery_pending"
+        )
+
+    async def _managed_operation_discord_rejection_result(
+        self,
+        *,
+        status: ManagedOperationStatusResult,
+        stalled: bool = False,
+    ) -> ManagedOpenRouterReleaseResult:
+        await run_owned_thread_call(self._clear_pending_managed_operation)
+        self._clear_retry_after()
+        fields = status.diagnostics.fields if status.diagnostics is not None else {}
+        message_key = (
+            "discord_auth.error.retry"
+            if stalled
+            else discord_message_key_for_rejection_fields(fields)
+        )
+        retry_after_ms = _normalize_retry_after_ms(
+            status.diagnostics.retry_after_ms if status.diagnostics is not None else None
+        )
+        stop_keys = {
+            "discord_auth.error.action_required",
+            "discord_auth.error.lifetime_used",
+            "discord_auth.error.hardware_duplicate",
+            "discord_auth.error.email_unverified",
+            "discord_auth.error.account_too_new",
+        }
+        diagnostics = ManagedOpenRouterReleaseDiagnostics(
+            operation="managed_operation_recovery",
+            code="managed_operation_resume_failed",
+            error_class="terminal" if message_key in stop_keys else "retryable",
+            retry_after_ms=retry_after_ms if message_key not in stop_keys else None,
+            failure_diagnostics=status.diagnostics,
+        )
+        if message_key in stop_keys:
+            if message_key in {
+                "discord_auth.error.lifetime_used",
+                "discord_auth.error.hardware_duplicate",
+            }:
+                clear_temporary_managed_release_state(self.managed_state)
+                await run_owned_thread_call(self.managed_state.persist)
+            return ManagedOpenRouterReleaseResult(
+                behavior=ManagedOpenRouterReleaseBehavior.STOP,
+                message_key=message_key,
+                diagnostics=diagnostics,
+            )
+        if message_key == "discord_auth.error.expired":
+            clear_temporary_managed_release_state(self.managed_state)
+            await run_owned_thread_call(self.managed_state.persist)
+            return ManagedOpenRouterReleaseResult(
+                behavior=ManagedOpenRouterReleaseBehavior.RESTART,
+                message_key=message_key,
+                diagnostics=diagnostics,
+            )
+        if retry_after_ms is not None:
+            self._retry_after_deadline_ms = self.monotonic_ms_provider() + retry_after_ms
+            self._retry_after_diagnostics = diagnostics
+        return ManagedOpenRouterReleaseResult(
+            behavior=ManagedOpenRouterReleaseBehavior.RETRY,
+            message_key=message_key,
+            diagnostics=diagnostics,
+            retry_after_ms=retry_after_ms,
+        )
+
+    async def _handle_discord_operation_binding_error(
+        self, error: ManagedOpenRouterReleaseError
+    ) -> ManagedOpenRouterReleaseResult:
+        fields = error.failure_diagnostics.fields if error.failure_diagnostics is not None else {}
+        operation_binding_matches_request = (
+            fields.get("operation_binding_matches_request") is not False
+        )
+        state = fields.get("managed_operation_state")
+        client_action = fields.get("client_action")
+        failure_reason = fields.get("failure_reason")
+        terminal = (
+            operation_binding_matches_request
+            and (state == "FAILED" or client_action == "action_required")
+        ) or (
+            not operation_binding_matches_request
+            and (
+                state in {"ACTIVE", "DELIVERY_PENDING", "FAILED"}
+                or client_action == "action_required"
+            )
+        )
+        if terminal:
+            await run_owned_thread_call(self._clear_pending_managed_operation)
+            self._clear_retry_after()
+            if failure_reason == "authorization_expired":
+                clear_temporary_managed_release_state(self.managed_state)
+                await run_owned_thread_call(self.managed_state.persist)
+                return ManagedOpenRouterReleaseResult(
+                    behavior=ManagedOpenRouterReleaseBehavior.RESTART,
+                    message_key="discord_auth.error.expired",
+                    diagnostics=ManagedOpenRouterReleaseDiagnostics(
+                        operation="managed_operation_recovery",
+                        code="managed_operation_binding_state",
+                        error_class="terminal",
+                        failure_diagnostics=error.failure_diagnostics,
+                    ),
+                )
+            return ManagedOpenRouterReleaseResult(
+                behavior=ManagedOpenRouterReleaseBehavior.STOP,
+                message_key="discord_auth.error.action_required",
+                diagnostics=ManagedOpenRouterReleaseDiagnostics(
+                    operation="managed_operation_recovery",
+                    code="managed_operation_binding_state",
+                    error_class="terminal",
+                    failure_diagnostics=error.failure_diagnostics,
+                ),
+            )
+        if operation_binding_matches_request:
+            return self._managed_operation_recovering_result(
+                operation="discord_issue",
+                code="discord_issue_transport_failure",
+            )
+        await run_owned_thread_call(self._clear_pending_managed_operation)
+        self._clear_retry_after()
+        return ManagedOpenRouterReleaseResult(
+            behavior=ManagedOpenRouterReleaseBehavior.RETRY,
+            message_key="discord_auth.error.retry",
+            diagnostics=ManagedOpenRouterReleaseDiagnostics(
+                operation="managed_operation_recovery",
+                code="managed_operation_binding_conflict",
+                error_class="retryable",
+                failure_diagnostics=error.failure_diagnostics,
+            ),
         )
 
     def _managed_operation_recovering_result(
@@ -1662,7 +1819,11 @@ class ManagedOpenRouterReleaseService:
         diagnostics = error.to_diagnostics()
         if diagnostics.operation is None and operation is not None:
             diagnostics = replace(diagnostics, operation=operation)
-        if error.subcode in {"oauth_session_expired", "discord_oauth_session_expired"}:
+        if (
+            error.subcode
+            in {"oauth_session_expired", "discord_oauth_session_expired", "authorization_expired"}
+            or error.code == "authorization_expired"
+        ):
             self._clear_retry_after()
             return ManagedOpenRouterReleaseResult(
                 behavior=ManagedOpenRouterReleaseBehavior.RESTART,
@@ -1687,11 +1848,86 @@ class ManagedOpenRouterReleaseService:
                 ),
                 diagnostics=diagnostics,
             )
-        if error.error_class == "security_fail" and error.subcode in BINDING_MISMATCH_SUBCODES:
+        if error.subcode in BINDING_MISMATCH_SUBCODES | {
+            "installation_upgrade_required",
+            "discord_legacy_cleanup_required",
+        }:
             self._clear_retry_after()
             return ManagedOpenRouterReleaseResult(
                 behavior=ManagedOpenRouterReleaseBehavior.STOP,
                 message_key="discord_auth.error.action_required",
+                diagnostics=diagnostics,
+            )
+
+        if error.subcode in {
+            "discord_lifetime_used",
+            "hardware_duplicate",
+            "discord_email_unverified",
+            "discord_account_too_new",
+        }:
+            if error.subcode in {"discord_lifetime_used", "hardware_duplicate"}:
+                clear_temporary_managed_release_state(self.managed_state)
+                self.managed_state.persist()
+            self._clear_retry_after()
+            return ManagedOpenRouterReleaseResult(
+                behavior=ManagedOpenRouterReleaseBehavior.STOP,
+                message_key=discord_message_key_for_rejection_fields(
+                    {"broker_subcode": error.subcode}
+                ),
+                diagnostics=diagnostics,
+            )
+
+        if error.subcode == "global_cap_reached":
+            retry_after_ms = _normalize_retry_after_ms(error.retry_after_ms)
+            self._clear_retry_after()
+            if retry_after_ms is not None:
+                self._retry_after_deadline_ms = self.monotonic_ms_provider() + retry_after_ms
+                self._retry_after_diagnostics = diagnostics
+            return ManagedOpenRouterReleaseResult(
+                behavior=ManagedOpenRouterReleaseBehavior.RETRY,
+                message_key="discord_auth.error.daily_cap",
+                diagnostics=replace(diagnostics, retry_after_ms=retry_after_ms),
+                retry_after_ms=retry_after_ms,
+            )
+
+        if error.subcode == "discord_installation_already_issuing":
+            self._clear_retry_after()
+            return ManagedOpenRouterReleaseResult(
+                behavior=ManagedOpenRouterReleaseBehavior.RETRY,
+                message_key="discord_auth.error.retry",
+                diagnostics=diagnostics,
+            )
+
+        if error.code == "discord_operation_state":
+            self._clear_retry_after()
+            fields = (
+                error.failure_diagnostics.fields if error.failure_diagnostics is not None else {}
+            )
+            if fields.get("failure_reason") == "authorization_expired":
+                clear_temporary_managed_release_state(self.managed_state)
+                self.managed_state.persist()
+                return ManagedOpenRouterReleaseResult(
+                    behavior=ManagedOpenRouterReleaseBehavior.RESTART,
+                    message_key="discord_auth.error.expired",
+                    diagnostics=diagnostics,
+                )
+            state = fields.get("managed_operation_state")
+            if (
+                state == "FAILED"
+                or fields.get("client_action") == "action_required"
+                or (
+                    fields.get("operation_binding_matches_request") is False
+                    and state in {"ACTIVE", "DELIVERY_PENDING"}
+                )
+            ):
+                return ManagedOpenRouterReleaseResult(
+                    behavior=ManagedOpenRouterReleaseBehavior.STOP,
+                    message_key="discord_auth.error.action_required",
+                    diagnostics=diagnostics,
+                )
+            return ManagedOpenRouterReleaseResult(
+                behavior=ManagedOpenRouterReleaseBehavior.RETRY,
+                message_key="discord_auth.error.retry",
                 diagnostics=diagnostics,
             )
 

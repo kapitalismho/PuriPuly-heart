@@ -37,6 +37,7 @@ CODES = frozenset(
         "access_rejected",
         "authorization_expired",
         "resume_issuance_unavailable",
+        "oauth_session_expired",
         "discord_oauth_session_expired",
         "discord_oauth_failed",
         "challenge_expired",
@@ -62,6 +63,8 @@ CODES = frozenset(
         "global_cap_reached",
         "entitlement_reservation_failed",
         "discord_installation_already_issuing",
+        "installation_upgrade_required",
+        "discord_legacy_cleanup_required",
         "hardware_salt_mismatch",
         "timestamp_skew",
         "signature_mismatch",
@@ -92,6 +95,7 @@ CODES = frozenset(
         "qq_malformed_success_payload",
         "qq_assertion_missing_managed_key",
         "qq_operation_state",
+        "discord_operation_state",
         "qq_managed_operation_installation_unavailable",
         "qq_managed_operation_token_store_failed_before_assert",
         "qq_managed_operation_persist_failed_before_assert",
@@ -184,6 +188,17 @@ ENUM_FIELDS = {
         "broker_unavailable",
     },
     "broker_class": {"retryable", "terminal", "security_fail"},
+    "client_action": {
+        "wait",
+        "retry_authorized",
+        "acknowledge_delivery",
+        "action_required",
+    },
+    "failure_reason": {
+        "authorization_expired",
+        "terminal_provider_failure",
+        "cleanup_failed_terminal",
+    },
     "exception_type": {
         "TimeoutException",
         "ProxyError",
@@ -198,6 +213,7 @@ ENUM_FIELDS = {
     },
 }
 NUMBER_FIELDS = {"http_status", "retry_after_ms", "os_errno", "winerror", "tls_verify_code"}
+BOOLEAN_FIELDS = {"operation_binding_matches_request"}
 
 
 def exception_fields(exc: BaseException) -> dict[str, object]:
@@ -247,6 +263,10 @@ def safe_fields(fields: Mapping[str, object]) -> dict[str, object]:
     for key in NUMBER_FIELDS:
         value = fields.get(key)
         if type(value) is int and -100000 <= value <= 86400000:
+            result[key] = value
+    for key in BOOLEAN_FIELDS:
+        value = fields.get(key)
+        if type(value) is bool:
             result[key] = value
     ray = fields.get("cf_ray")
     if is_cf_ray(ray):
