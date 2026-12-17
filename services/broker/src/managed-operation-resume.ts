@@ -227,6 +227,8 @@ export async function handleManagedOperationResume(c: Context<BrokerEnv>): Promi
       operation,
       devicePublicKey,
       attemptIndex: attempt.attempt_index,
+      previousAttemptCount,
+      previousCurrentAttemptIndex,
       hasLiveDelivery,
       now,
       nowIso,

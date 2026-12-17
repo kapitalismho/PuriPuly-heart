@@ -25,6 +25,7 @@ import {
 } from './test-support/abuse-controls';
 import {
   getManagedOperation,
+  hashManagedOperationResumeToken,
   listManagedOperationAttempts,
 } from '../src/managed-operation';
 
@@ -2149,6 +2150,543 @@ describe('Discord issue gate', () => {
         pkce_code_verifier: null,
       }),
     );
+  });
+
+  it('restores bound Discord attempts across daily cap issue and resume rejections then retries', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    updateAbuseControls(env, (controls) => {
+      controls.newActiveEntitlementsPerDay.maxCount = 3;
+    });
+    env.__db
+      .prepare(
+        `INSERT INTO qq_managed_entitlements (
+            qq_subject_ref, status, issue_ref, managed_credential_ref,
+            budget_usd, reserved_at, issued_at, expires_at, delivered_at
+          ) VALUES (?, 'delivery_pending', ?, ?, ?, ?, ?, ?, NULL)`,
+      )
+      .run(
+        'ph-qq-subject-v1_bound_cap_existing',
+        'qq-issue-bound-cap-existing',
+        'hash_qq_bound_cap_existing',
+        0.07,
+        NOW_ISO,
+        NOW_ISO,
+        '2026-07-30T06:00:00.000Z',
+      );
+    insertInstallation(env, {
+      installationId: 'install-discord-bound-cap-revoked',
+      devicePublicKey: 'bound-cap-revoked-device-public-key',
+      hardwareHash: 'hardware-hash-bound-cap-revoked',
+      hardwareHashSaltVersion: 7,
+    });
+    insertEntitlement(env, {
+      installation_id: 'install-discord-bound-cap-revoked',
+      status: 'revoked',
+      budget_usd: 0.07,
+      managed_credential_ref: 'hash_discord_bound_cap_revoked',
+      issued_at: NOW_ISO,
+      expires_at: '2026-07-30T06:00:00.000Z',
+      discord_issue_status: 'active',
+      discord_issue_reserved_at: NOW_ISO,
+      discord_issue_delivered_at: NOW_ISO,
+    });
+    insertInstallation(env, {
+      installationId: 'install-discord-bound-cap-cleanup',
+      devicePublicKey: 'bound-cap-cleanup-device-public-key',
+      hardwareHash: 'hardware-hash-bound-cap-cleanup',
+      hardwareHashSaltVersion: 7,
+    });
+    insertEntitlement(env, {
+      installation_id: 'install-discord-bound-cap-cleanup',
+      status: 'pending_release',
+      budget_usd: 0.07,
+      managed_credential_ref: null,
+      issued_at: null,
+      expires_at: null,
+      discord_issue_status: 'cleanup_required',
+      discord_issue_reserved_at: NOW_ISO,
+      discord_issue_delivered_at: null,
+    });
+
+    const started = await startDiscordSession('install-discord-bound-cap-new', env);
+    const discordApi = mockDiscordApi();
+    const operationId = buildManagedOperationId();
+    const resumeToken = buildManagedOperationResumeToken();
+    const issueRequest = {
+      ...(await signedIssueRequest(started, {
+        code: 'discord-oauth-code-bound-cap',
+        hardware_hash: 'hardware-hash-bound-cap-new',
+      })),
+      operation_id: operationId,
+      resume_token: resumeToken,
+    };
+
+    const response = await postDiscordIssue(env, issueRequest);
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual(
+      normalizedErrorEnvelope({
+        code: 'issuance_suspended',
+        class: 'retryable',
+        subcode: 'global_cap_reached',
+        retryAfterMs: 64_800_000,
+        message: 'Daily managed issuance cap reached',
+      }),
+    );
+    expect(discordApi.openRouterCreateCalls).toHaveLength(0);
+    await expect(getManagedOperation(env.BROKER_DB, operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'RETRY_READY',
+        client_action: 'retry_authorized',
+        attempt_count: 0,
+        current_attempt_index: 0,
+      }),
+    );
+    await expect(listManagedOperationAttempts(env.BROKER_DB, operationId)).resolves.toEqual([]);
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const resumeResponse = await app.request(
+        'http://broker.test/v1/providers/openrouter/managed-operation/resume',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            operation_id: operationId,
+            resume_token: resumeToken,
+            installation_id: started.installationId,
+          }),
+        },
+        env,
+      );
+      expect(resumeResponse.status).toBe(503);
+      await expect(resumeResponse.json()).resolves.toEqual(
+        normalizedErrorEnvelope({
+          code: 'issuance_suspended',
+          class: 'retryable',
+          subcode: 'global_cap_reached',
+          retryAfterMs: 64_800_000,
+          message: 'Daily managed issuance cap reached',
+        }),
+      );
+      expect(discordApi.openRouterCreateCalls).toHaveLength(0);
+      await expect(getManagedOperation(env.BROKER_DB, operationId)).resolves.toEqual(
+        expect.objectContaining({
+          state: 'RETRY_READY',
+          client_action: 'retry_authorized',
+          attempt_count: 0,
+          current_attempt_index: 0,
+        }),
+      );
+      await expect(
+        listManagedOperationAttempts(env.BROKER_DB, operationId),
+      ).resolves.toEqual([]);
+    }
+
+    updateAbuseControls(env, (controls) => {
+      controls.newActiveEntitlementsPerDay.maxCount = 100;
+    });
+    const retryResponse = await app.request(
+      'http://broker.test/v1/providers/openrouter/managed-operation/resume',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          operation_id: operationId,
+          resume_token: resumeToken,
+          installation_id: started.installationId,
+        }),
+      },
+      env,
+    );
+    expect(retryResponse.status).toBe(200);
+    await expect(retryResponse.json()).resolves.toMatchObject({
+      managed_credential_ref: expect.any(String),
+    });
+    expect(discordApi.openRouterCreateCalls).toHaveLength(1);
+    await expect(getManagedOperation(env.BROKER_DB, operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'DELIVERY_PENDING',
+        attempt_count: 1,
+        current_attempt_index: 1,
+      }),
+    );
+    await expect(listManagedOperationAttempts(env.BROKER_DB, operationId)).resolves.toEqual([
+      expect.objectContaining({
+        attempt_index: 1,
+        outcome: 'created',
+      }),
+    ]);
+  });
+
+  it('terminalizes a bound Discord operation on hardware duplicate rejection', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    insertInstallation(env, {
+      installationId: 'install-discord-bound-hardware-existing',
+      devicePublicKey: 'bound-hardware-existing-device-public-key',
+      hardwareHash: 'hardware-hash-bound-hardware',
+      hardwareHashSaltVersion: 7,
+    });
+    insertEntitlement(env, {
+      installation_id: 'install-discord-bound-hardware-existing',
+      status: 'active',
+      budget_usd: 0.07,
+      managed_credential_ref: 'bound-hardware-existing-key',
+      issued_at: NOW_ISO,
+      expires_at: '2026-07-30T06:00:00.000Z',
+      verified_hardware_hash: 'hardware-hash-bound-hardware',
+      verified_hardware_hash_salt_version: 7,
+      discord_issue_status: 'active',
+      discord_issue_reserved_at: NOW_ISO,
+      discord_issue_delivered_at: NOW_ISO,
+    });
+    const started = await startDiscordSession('install-discord-bound-hardware-new', env);
+    const discordApi = mockDiscordApi({
+      user: {
+        id: discordSnowflakeForAgeDays(32),
+        verified: true,
+      },
+    });
+    const operationId = buildManagedOperationId();
+    const resumeToken = buildManagedOperationResumeToken();
+    const response = await postDiscordIssue(env, {
+      ...(await signedIssueRequest(started, {
+        code: 'discord-oauth-code-bound-hardware',
+        hardware_hash: 'hardware-hash-bound-hardware',
+      })),
+      operation_id: operationId,
+      resume_token: resumeToken,
+    });
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual(
+      normalizedErrorEnvelope({
+        code: 'trial_not_eligible',
+        class: 'terminal',
+        subcode: 'hardware_duplicate',
+        message: 'This device has already used a managed trial',
+      }),
+    );
+    expect(discordApi.openRouterCreateCalls).toHaveLength(0);
+    await expect(getManagedOperation(env.BROKER_DB, operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'FAILED',
+        client_action: 'action_required',
+        failure_reason: 'terminal_provider_failure',
+      }),
+    );
+    await expect(listManagedOperationAttempts(env.BROKER_DB, operationId)).resolves.toEqual([
+      expect.objectContaining({
+        attempt_index: 1,
+        outcome: 'cleaned',
+      }),
+    ]);
+  });
+
+  it('terminalizes a bound Discord operation on Discord lifetime rejection', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    const discordUserId = discordSnowflakeForAgeDays(32);
+    const first = await startDiscordSession('install-discord-bound-lifetime-first', env);
+    const discordApi = mockDiscordApi({
+      user: {
+        id: discordUserId,
+        verified: true,
+      },
+    });
+    const firstResponse = await postDiscordIssue(
+      env,
+      await signedIssueRequest(first, {
+        code: 'discord-oauth-code-bound-lifetime-first',
+        hardware_hash: 'hardware-hash-bound-lifetime-first',
+      }),
+    );
+    expect(firstResponse.status).toBe(200);
+
+    const second = await startDiscordSession('install-discord-bound-lifetime-second', env);
+    const operationId = buildManagedOperationId();
+    const resumeToken = buildManagedOperationResumeToken();
+    const secondResponse = await postDiscordIssue(env, {
+      ...(await signedIssueRequest(second, {
+        code: 'discord-oauth-code-bound-lifetime-second',
+        hardware_hash: 'hardware-hash-bound-lifetime-second',
+      })),
+      operation_id: operationId,
+      resume_token: resumeToken,
+    });
+
+    expect(secondResponse.status).toBe(409);
+    await expect(secondResponse.json()).resolves.toEqual(
+      normalizedErrorEnvelope({
+        code: 'trial_not_eligible',
+        class: 'terminal',
+        subcode: 'discord_lifetime_used',
+        message: 'Discord account has already used a managed trial',
+      }),
+    );
+    expect(discordApi.openRouterCreateCalls).toHaveLength(1);
+    await expect(getManagedOperation(env.BROKER_DB, operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'FAILED',
+        client_action: 'action_required',
+        failure_reason: 'terminal_provider_failure',
+      }),
+    );
+    await expect(listManagedOperationAttempts(env.BROKER_DB, operationId)).resolves.toEqual([
+      expect.objectContaining({
+        attempt_index: 1,
+        outcome: 'cleaned',
+      }),
+    ]);
+  });
+
+  it('restores a bound Discord installation issuing conflict to retry-ready', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    const installationId = 'install-discord-bound-issuing-conflict';
+    const keyPair = await createDeviceKeyPair();
+    const existingDiscordUserRef = await deriveExpectedDiscordUserRef(
+      env.DISCORD_USER_REF_SECRET,
+      discordSnowflakeForAgeDays(35),
+    );
+    insertInstallation(env, {
+      installationId,
+      devicePublicKey: keyPair.devicePublicKey,
+      hardwareHash: 'hardware-hash-bound-issuing-old',
+      hardwareHashSaltVersion: 7,
+      appVersion: '1.0-existing-issuing',
+      challenge: 'existing-bound-issuing-challenge',
+      challengeExpiresAt: '2026-04-30T06:15:00.000Z',
+      challengeSaltVersion: 7,
+    });
+    insertDiscordIdentity(env, {
+      discordUserRef: existingDiscordUserRef,
+      installationId,
+      status: 'issuing',
+    });
+    insertEntitlement(env, {
+      installation_id: installationId,
+      status: 'pending_release',
+      budget_usd: 0.07,
+      verified_hardware_hash: 'hardware-hash-bound-issuing-old',
+      verified_hardware_hash_salt_version: 7,
+      discord_user_ref: existingDiscordUserRef,
+      discord_issue_status: 'issuing',
+      discord_issue_reserved_at: NOW_ISO,
+    });
+    const started = await startDiscordSession(installationId, env, keyPair);
+    const discordApi = mockDiscordApi({
+      user: {
+        id: discordSnowflakeForAgeDays(31),
+        verified: true,
+      },
+    });
+    const operationId = buildManagedOperationId();
+    const resumeToken = buildManagedOperationResumeToken();
+    const response = await postDiscordIssue(env, {
+      ...(await signedIssueRequest(started, {
+        code: 'discord-oauth-code-bound-issuing-conflict',
+        hardware_hash: 'hardware-hash-bound-issuing-new',
+      })),
+      operation_id: operationId,
+      resume_token: resumeToken,
+    });
+
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toEqual(
+      normalizedErrorEnvelope({
+        code: 'challenge_expired',
+        class: 'retryable',
+        subcode: 'discord_installation_already_issuing',
+        retryAfterMs: 0,
+        message:
+          'Discord managed entitlement is already issuing for this installation; restart Discord OAuth onboarding',
+      }),
+    );
+    expect(discordApi.openRouterCreateCalls).toHaveLength(0);
+    await expect(getManagedOperation(env.BROKER_DB, operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'RETRY_READY',
+        client_action: 'retry_authorized',
+        attempt_count: 0,
+        current_attempt_index: 0,
+      }),
+    );
+    await expect(listManagedOperationAttempts(env.BROKER_DB, operationId)).resolves.toEqual([]);
+  });
+
+  it('restores a bound Discord issue attempt when entitlement reservation fails transiently', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    const installationId = 'install-discord-issue-transient';
+    const started = await startDiscordSession(installationId, env);
+    const discordApi = mockDiscordApi({
+      user: {
+        id: discordSnowflakeForAgeDays(32),
+        verified: true,
+      },
+    });
+    const operationId = buildManagedOperationId();
+    const resumeToken = buildManagedOperationResumeToken();
+    env.__db.exec(
+      `CREATE TRIGGER fail_transient_issue_binding
+       BEFORE UPDATE ON installations
+       WHEN OLD.installation_id = '${installationId}'
+       BEGIN SELECT RAISE(IGNORE); END;`,
+    );
+
+    const rejected = await postDiscordIssue(env, {
+      ...(await signedIssueRequest(started, {
+        code: 'discord-oauth-code-issue-transient',
+        hardware_hash: 'hardware-hash-issue-transient',
+      })),
+      operation_id: operationId,
+      resume_token: resumeToken,
+    });
+    expect(rejected.status).toBe(500);
+    await expect(rejected.json()).resolves.toEqual(
+      normalizedErrorEnvelope({
+        code: 'internal_error',
+        class: 'retryable',
+        subcode: 'entitlement_reservation_failed',
+        message: 'Managed entitlement reservation failed',
+      }),
+    );
+    expect(discordApi.openRouterCreateCalls).toHaveLength(0);
+    await expect(getManagedOperation(env.BROKER_DB, operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'RETRY_READY',
+        client_action: 'retry_authorized',
+        attempt_count: 0,
+        current_attempt_index: 0,
+      }),
+    );
+    await expect(listManagedOperationAttempts(env.BROKER_DB, operationId)).resolves.toEqual([]);
+
+    env.__db.exec('DROP TRIGGER fail_transient_issue_binding');
+    const retryStarted = await startDiscordSession(installationId, env, started.keyPair);
+    const retried = await postDiscordIssue(env, {
+      ...(await signedIssueRequest(retryStarted, {
+        code: 'discord-oauth-code-issue-transient-retry',
+        hardware_hash: 'hardware-hash-issue-transient',
+      })),
+      operation_id: operationId,
+      resume_token: resumeToken,
+    });
+    expect(retried.status).toBe(200);
+    await expect(retried.json()).resolves.toMatchObject({
+      openrouter_api_key: expect.any(String),
+    });
+    expect(discordApi.openRouterCreateCalls).toHaveLength(1);
+    await expect(getManagedOperation(env.BROKER_DB, operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'ACTIVE',
+        attempt_count: 1,
+        current_attempt_index: 1,
+      }),
+    );
+  });
+
+  it('returns a bound operation binding body when issue attempt admission is rejected', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    const installationId = 'install-discord-issue-binding';
+    const keyPair = await createDeviceKeyPair();
+    const started = await startDiscordSession(installationId, env, keyPair);
+    const rawDiscordUserId = discordSnowflakeForAgeDays(32);
+    const subjectRef = await deriveExpectedDiscordUserRef(
+      env.DISCORD_USER_REF_SECRET,
+      rawDiscordUserId,
+    );
+    const discordApi = mockDiscordApi({
+      user: {
+        id: rawDiscordUserId,
+        verified: true,
+      },
+    });
+    const operationId = buildManagedOperationId();
+    const resumeToken = buildManagedOperationResumeToken();
+    const deviceKeyRef = keyPair.devicePublicKey.startsWith('ml-dsa-44:')
+      ? `ph-mop-key-v1:${await sha256Base64Url(`puripuly-heart:managed-operation-key:v1\n${keyPair.devicePublicKey}`)}`
+      : keyPair.devicePublicKey;
+    env.__db
+      .prepare(
+        `INSERT INTO managed_operations (
+          operation_id, issue_source, subject_ref, installation_id, device_public_key,
+          state, attempt_count, current_attempt_index, resume_token_hash, auth_expires_at,
+          failure_reason, client_action,
+          hardware_hash, hardware_hash_salt_version, app_version,
+          created_at, updated_at, last_reconciled_at, cleanup_attempts
+        ) VALUES (?, 'discord', ?, ?, ?, 'RETRY_READY', 0, 0, ?, ?, NULL, 'retry_authorized',
+          ?, 1, ?, ?, ?, NULL, 0)`,
+      )
+      .run(
+        operationId,
+        subjectRef,
+        installationId,
+        deviceKeyRef,
+        await hashManagedOperationResumeToken(resumeToken),
+        new Date(Date.parse(NOW_ISO) + 60 * 60_000).toISOString(),
+        'hardware-hash-issue-binding',
+        APP_VERSION,
+        NOW_ISO,
+        NOW_ISO,
+      );
+    env.__db
+      .prepare(
+        `INSERT INTO managed_key_deliveries (
+          delivery_id, issue_source, subject_ref, installation_id, managed_credential_ref,
+          ack_token_hash, status, created_at, expires_at, operation_id, attempt_index
+        ) VALUES ('pending-delivery-issue-binding', 'discord', ?, ?, 'hash-issue-binding-delivered',
+          ?, 'pending', ?, ?, ?, 1)`,
+      )
+      .run(
+        subjectRef,
+        installationId,
+        `ph-delivery-ack-token-v1_${'b'.repeat(64)}`,
+        NOW_ISO,
+        new Date(Date.parse(NOW_ISO) + 15 * 60_000).toISOString(),
+        operationId,
+      );
+
+    const response = await postDiscordIssue(env, {
+      ...(await signedIssueRequest(started, {
+        code: 'discord-oauth-code-issue-binding',
+        hardware_hash: 'hardware-hash-issue-binding',
+      })),
+      operation_id: operationId,
+      resume_token: resumeToken,
+    });
+    expect(response.status).toBe(200);
+    const body = await response.json() as Record<string, unknown>;
+    expect(body).toMatchObject({
+      ok: true,
+      state: 'RETRY_READY',
+      client_action: 'retry_authorized',
+      attempt_count: 0,
+    });
+    expect(body).not.toHaveProperty('openrouter_api_key');
+    expect(discordApi.openRouterCreateCalls).toHaveLength(0);
+    await expect(getManagedOperation(env.BROKER_DB, operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'RETRY_READY',
+        attempt_count: 0,
+        current_attempt_index: 0,
+      }),
+    );
+    await expect(listManagedOperationAttempts(env.BROKER_DB, operationId)).resolves.toEqual([]);
   });
 });
 

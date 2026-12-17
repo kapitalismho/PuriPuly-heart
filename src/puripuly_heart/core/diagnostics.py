@@ -176,7 +176,9 @@ _BOOLEAN_FIELDS = frozenset(
 _BOOLEAN_FIELDS = _BOOLEAN_FIELDS | frozenset(
     {"remote_active", "broker_issue_succeeded", "settings_values_accepted", "diagnostics_present"}
 )
-_BOOLEAN_FIELDS = _BOOLEAN_FIELDS | frozenset({"drain_complete"})
+_BOOLEAN_FIELDS = _BOOLEAN_FIELDS | frozenset(
+    {"drain_complete", "operation_binding_matches_request"}
+)
 _ID_FIELDS = frozenset(
     {
         "publication_id",
@@ -412,6 +414,13 @@ _ENUM_FIELDS = {
     | {"UNKNOWN_OPERATION"},
     "client_action": frozenset(
         {"wait", "retry_authorized", "acknowledge_delivery", "action_required"}
+    ),
+    "failure_reason": frozenset(
+        {
+            "authorization_expired",
+            "terminal_provider_failure",
+            "cleanup_failed_terminal",
+        }
     ),
     "other_source": frozenset({"qq", "discord"}),
     "pending_kind": frozenset({"operation", "delivery_ack"}),

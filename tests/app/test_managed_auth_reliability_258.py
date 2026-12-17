@@ -970,6 +970,186 @@ async def test_factory_recovery_preserves_safe_http_cause_and_route(isolated_hom
         await release.close()
 
 
+@pytest.mark.parametrize(
+    ("subcode", "broker_code", "error_class", "expected_message_key"),
+    (
+        (
+            "global_cap_reached",
+            "issuance_suspended",
+            "retryable",
+            "discord_auth.error.daily_cap",
+        ),
+        (
+            "discord_installation_already_issuing",
+            "challenge_expired",
+            "retryable",
+            "discord_auth.error.retry",
+        ),
+        (
+            "hardware_duplicate",
+            "trial_not_eligible",
+            "terminal",
+            "discord_auth.error.hardware_duplicate",
+        ),
+        (
+            "discord_lifetime_used",
+            "trial_not_eligible",
+            "terminal",
+            "discord_auth.error.lifetime_used",
+        ),
+    ),
+)
+def test_discord_issue_failure_classification_keeps_precreation_rejections_definitive(
+    subcode: str,
+    broker_code: str,
+    error_class: str,
+    expected_message_key: str,
+) -> None:
+    from puripuly_heart.core import messages
+    from puripuly_heart.core.openrouter.managed_openrouter_release import (
+        ManagedOpenRouterReleaseError,
+    )
+
+    diagnostics = messages.ErrorDiagnostics(
+        component="managed_openrouter_broker_client",
+        operation="discord_issue",
+        code=broker_code,
+        category=messages.DIAGNOSTIC_CATEGORY_SERVICE_UNAVAILABLE,
+        visibility=messages.DIAGNOSTIC_VISIBILITY_DIAGNOSTIC_ONLY,
+        content_policy=messages.CONTENT_POLICY_METADATA_ONLY,
+        status_code=503,
+        retry_after_ms=2_000,
+        fields={
+            "stage": "protocol_parse",
+            "response_shape": "public_error_envelope",
+            "dispatch_certainty": "response_received",
+            "broker_code": broker_code,
+            "broker_subcode": subcode,
+            "broker_class": error_class,
+        },
+    )
+    error = ManagedOpenRouterReleaseError(
+        code=broker_code,
+        error_class=error_class,
+        message="broker rejection",
+        operation="discord_issue",
+        subcode=subcode,
+        retry_after_ms=2_000,
+        failure_diagnostics=diagnostics,
+    )
+
+    failure = factory._broker_issue_failure_from_release_error(error)
+
+    assert failure.succeeded is False
+    assert failure.unknown_outcome is False
+    assert failure.message is not None
+    assert failure.message.key == expected_message_key
+    assert failure.diagnostics is not None
+    assert failure.diagnostics.fields["broker_subcode"] == subcode
+    assert failure.diagnostics.fields["response_shape"] == "public_error_envelope"
+    assert failure.diagnostics.retry_after_ms == 2_000
+
+
+def test_discord_issue_failure_classification_treats_trial_unavailable_hook_as_precreation() -> (
+    None
+):
+    from puripuly_heart.core import messages
+    from puripuly_heart.core.openrouter.managed_openrouter_release import (
+        ManagedOpenRouterReleaseError,
+    )
+
+    diagnostics = messages.ErrorDiagnostics(
+        component="managed_openrouter_broker_client",
+        operation="discord_issue",
+        code="trial_unavailable",
+        category=messages.DIAGNOSTIC_CATEGORY_SERVICE_UNAVAILABLE,
+        visibility=messages.DIAGNOSTIC_VISIBILITY_DIAGNOSTIC_ONLY,
+        content_policy=messages.CONTENT_POLICY_METADATA_ONLY,
+        status_code=503,
+        retry_after_ms=None,
+        fields={
+            "stage": "protocol_parse",
+            "response_shape": "public_error_envelope",
+            "dispatch_certainty": "response_received",
+            "broker_code": "trial_unavailable",
+            "broker_subcode": None,
+            "broker_class": "retryable",
+        },
+    )
+    error = ManagedOpenRouterReleaseError(
+        code="trial_unavailable",
+        error_class="retryable",
+        message="controlled policy hook",
+        operation="discord_issue",
+        failure_diagnostics=diagnostics,
+    )
+
+    failure = factory._broker_issue_failure_from_release_error(error)
+
+    assert failure.succeeded is False
+    assert failure.unknown_outcome is False
+    assert failure.message is not None
+    assert failure.message.key == "discord_auth.error.retry"
+    assert failure.diagnostics is not None
+    assert failure.diagnostics.fields["broker_code"] == "trial_unavailable"
+
+
+@pytest.mark.parametrize(
+    ("state", "matches_request", "client_action", "expected_message_key"),
+    (
+        ("CREATING", True, "wait", "discord_auth.error.retry"),
+        ("ACTIVE", False, "wait", "discord_auth.error.action_required"),
+        ("FAILED", True, "action_required", "discord_auth.error.action_required"),
+    ),
+)
+def test_discord_issue_failure_classification_marks_operation_binding_definitive(
+    state: str,
+    matches_request: bool,
+    client_action: str,
+    expected_message_key: str,
+) -> None:
+    from puripuly_heart.core import messages
+    from puripuly_heart.core.openrouter.managed_openrouter_release import (
+        ManagedOpenRouterReleaseError,
+    )
+
+    diagnostics = messages.ErrorDiagnostics(
+        component="managed_openrouter_broker_client",
+        operation="discord_issue",
+        code="discord_operation_state",
+        category=messages.DIAGNOSTIC_CATEGORY_SERVICE_UNAVAILABLE,
+        visibility=messages.DIAGNOSTIC_VISIBILITY_DIAGNOSTIC_ONLY,
+        content_policy=messages.CONTENT_POLICY_METADATA_ONLY,
+        status_code=200,
+        retry_after_ms=None,
+        fields={
+            "response_shape": "operation_binding",
+            "dispatch_certainty": "response_received",
+            "managed_operation_state": state,
+            "operation_binding_matches_request": matches_request,
+            "client_action": client_action,
+        },
+    )
+    error = ManagedOpenRouterReleaseError(
+        code="discord_operation_state",
+        error_class="retryable",
+        message="broker returned an operation state",
+        operation="discord_issue",
+        failure_diagnostics=diagnostics,
+    )
+
+    failure = factory._broker_issue_failure_from_release_error(error)
+
+    assert failure.succeeded is False
+    assert failure.unknown_outcome is False
+    assert failure.message is not None
+    assert failure.message.key == expected_message_key
+    assert failure.diagnostics is not None
+    assert failure.diagnostics.fields["response_shape"] == "operation_binding"
+    assert failure.diagnostics.fields["managed_operation_state"] == state
+    assert failure.diagnostics.fields["operation_binding_matches_request"] is matches_request
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("consumer", ["factory", "core"])
 async def test_concrete_oauth_expiry_requires_fresh_authorization_without_same_code_reissue(
