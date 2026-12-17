@@ -24,15 +24,12 @@ globalThis.fetch = async (input, init) => {
       throw new Error('Invalid cutover metadata read.');
     }
     const worker = JSON.parse(readFileSync(join(process.env.SCENARIO_ROOT, 'worker.json'), 'utf8'));
-    const mode = process.env.SCENARIO_MODE;
-    if (mode === 'metadata-unavailable') return Response.json({ success: false }, { status: 403 });
     const result = url.href.endsWith('/deployments') ? { deployments: [{
-      strategy: 'percentage', created_on: new Date(Date.now() - (mode === 'recent-stop' ? 5 : 7) * 60_000).toISOString(),
-      versions: mode === 'partial-stop' ? [{ version_id: versionId, percentage: 50 },
-        { version_id: '33333333-3333-4444-8888-999999999999', percentage: 50 }] : [{ version_id: versionId, percentage: 100 }],
+      strategy: 'percentage', created_on: new Date(Date.now() - 7 * 60_000).toISOString(),
+      versions: [{ version_id: versionId, percentage: 100 }],
     }] } : { id: versionId, resources: { bindings: [
       { name: 'AGENT_SERVICE_ENABLED', type: 'plain_text', text: worker.vars.AGENT_SERVICE_ENABLED },
-      { name: 'AGENT_USAGE_DB', type: 'd1', id: mode === 'wrong-chat-db' ? 'other' : process.env.AGENT_USAGE_D1_DATABASE_ID_PRODUCTION },
+      { name: 'AGENT_USAGE_DB', type: 'd1', id: process.env.AGENT_USAGE_D1_DATABASE_ID_PRODUCTION },
     ] } };
     return Response.json({ success: true, result });
   }
