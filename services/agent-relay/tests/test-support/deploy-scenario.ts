@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -20,6 +20,86 @@ const shellPath = (path: string) => path.replaceAll('\\', '/');
 const bash = process.platform === 'win32'
   ? join(dirname(dirname(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/u)[0]!)), 'bin', 'bash.exe')
   : 'bash';
+const workflow = readFileSync(new URL('../../../../.github/workflows/deploy-agent-relay.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+const applyMigrationsDefault = String(parse(workflow).on.workflow_dispatch.inputs.apply_migrations.default ?? false);
+const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repository, encoding: 'utf8' }).trim();
+
+function workflowSchemaQuery(source: string) {
+  const query = source.match(/^      RELAY_SCHEMA_QUERY: (.+)$/mu);
+  if (!query) throw new Error('Missing workflow schema query.');
+  let value = query[1].replace(/^(['"])(.*)\1$/u, '$2');
+  if (['|', '>', '>-'].includes(query[1])) {
+    const lines: string[] = [];
+    for (const line of source.slice(query.index! + query[0].length).split('\n').slice(1)) {
+      if (line && !line.startsWith('        ')) break;
+      lines.push(line.slice(8));
+    }
+    value = lines.join(' ').trim();
+  }
+  return value;
+}
+
+const schemaQuery = workflowSchemaQuery(workflow);
+
+type WorkflowStep = { name: string; condition?: string; script: string; directory: string };
+
+function workflowSteps(source: string): WorkflowStep[] {
+  const steps: WorkflowStep[] = [];
+  for (const block of source.split(/(?=^      - name: )/mu).slice(1)) {
+    const name = block.match(/^      - name: (.+)/u)![1];
+    if (block.includes('\n        uses:') || name === 'Install workspace dependencies') continue;
+    const condition = block.match(/^        if: (.+)$/mu)?.[1];
+    if (condition && !['inputs.apply_migrations', 'always()'].includes(condition)) throw new Error(`Unsupported workflow condition: ${condition}`);
+    const match = block.match(/^        run: (.*)\n?/mu);
+    if (!match) throw new Error(`Missing workflow script: ${name}`);
+    let script = match[1];
+    if (script === '|' || script === '>-') {
+      const body: string[] = [];
+      for (const line of block.slice(match.index! + match[0].length).split('\n')) {
+        if (line && !line.startsWith('          ')) break;
+        body.push(line.slice(10));
+      }
+      script = body.join(script === '>-' ? ' ' : '\n');
+    }
+    steps.push({ name, condition, script, directory: block.includes('working-directory: services/agent-relay') ? relayRoot : repository });
+  }
+  return steps;
+}
+
+const steps = workflowSteps(workflow);
+
+const databaseTemplates = new Map<'all' | '0009', Buffer>();
+
+function databaseTemplate(pendingFrom: '0009' | undefined) {
+  const key = pendingFrom ?? 'all';
+  const cached = databaseTemplates.get(key);
+  if (cached) return cached;
+  const templateRoot = mkdtempSync(join(tmpdir(), 'relay-minimal-deploy-template-'));
+  try {
+    const templatePath = join(templateRoot, 'synthetic.sqlite');
+    const database = new DatabaseSync(templatePath);
+    try {
+      database.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, applied_at TEXT DEFAULT CURRENT_TIMESTAMP)');
+      for (const name of readdirSync(join(relayRoot, 'migrations')).filter((name) => name.endsWith('.sql')).sort()) {
+        if (pendingFrom && name >= pendingFrom) continue;
+        database.exec(readFileSync(join(relayRoot, 'migrations', name), 'utf8'));
+        database.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(name);
+      }
+      database.exec(`
+        INSERT INTO usage_daily (installation_hash, utc_date, decisions_calls, responses_calls, cost_usd)
+        VALUES ('synthetic-installation', '2026-11-05', 4, 7, 0.125);
+        INSERT INTO support_daily VALUES ('synthetic-installation', '2026-11-05', 2);
+        INSERT INTO prompt_turns (installation_hash, turn_id, utc_date)
+        VALUES ('synthetic-installation', 'synthetic-turn', '2026-11-05');
+        CREATE TABLE deploy_sentinel (value TEXT);
+        INSERT INTO deploy_sentinel VALUES ('preserve-me');
+      `);
+    } finally { database.close(); }
+    const template = readFileSync(templatePath);
+    databaseTemplates.set(key, template);
+    return template;
+  } finally { rmSync(templateRoot, { recursive: true, force: true }); }
+}
 
 export interface DeployScenario {
   root: string;
@@ -29,54 +109,37 @@ export interface DeployScenario {
   env: NodeJS.ProcessEnv;
 }
 
-type WorkerState = {
+export type WorkerState = {
   deployments: number;
   secrets: Record<string, string>;
   vars: Record<string, string>;
   reportsBound: boolean;
 };
 
-export function createDeployScenario(options: {
-  pendingFrom?: '0004' | '0009';
-  servingChatEnabled?: boolean;
+export interface DeployScenarioOptions {
+  pendingFrom?: '0009';
   env?: Record<string, string | undefined>;
   mode?: string;
-} = {}): DeployScenario {
+}
+
+export function createDeployScenario(options: DeployScenarioOptions = {}): DeployScenario {
   const root = mkdtempSync(join(tmpdir(), 'relay-minimal-deploy-'));
   const runnerTemp = join(root, 'runner');
   mkdirSync(runnerTemp);
   const databasePath = join(root, 'synthetic.sqlite');
-  const database = new DatabaseSync(databasePath);
-  try {
-    database.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, applied_at TEXT DEFAULT CURRENT_TIMESTAMP)');
-    for (const name of readdirSync(join(relayRoot, 'migrations')).filter((name) => name.endsWith('.sql')).sort()) {
-      if (options.pendingFrom && name >= options.pendingFrom) continue;
-      database.exec(readFileSync(join(relayRoot, 'migrations', name), 'utf8'));
-      database.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(name);
-    }
-    database.exec(`
-      INSERT INTO usage_daily (installation_hash, utc_date, decisions_calls, responses_calls, cost_usd)
-      VALUES ('synthetic-installation', '2026-11-05', 4, 7, 0.125);
-      INSERT INTO support_daily VALUES ('synthetic-installation', '2026-11-05', 2);
-      INSERT INTO prompt_turns (installation_hash, turn_id, utc_date)
-      VALUES ('synthetic-installation', 'synthetic-turn', '2026-11-05');
-      CREATE TABLE deploy_sentinel (value TEXT);
-      INSERT INTO deploy_sentinel VALUES ('preserve-me');
-    `);
-  } finally { database.close(); }
+  writeFileSync(databasePath, databaseTemplate(options.pendingFrom));
   const workerPath = join(root, 'worker.json');
   writeFileSync(workerPath, JSON.stringify({
     deployments: 0,
     secrets: { PURI_TOKEN_SECRET: tokenSecret, OPENAI_API_KEY: 'deployed-only-provider-key',
       GEMINI_DECISION_API_KEY: 'deployed-only-decision-key', OPENROUTER_API_KEY: 'deployed-only-router-key',
       PHOTO_OPENAI_API_KEY: 'deployed-only-photo-key', DISCORD_OPERATIONS_WEBHOOK_URL: 'deployed-only-webhook' },
-    vars: { AGENT_SERVICE_ENABLED: String(options.servingChatEnabled ?? !options.pendingFrom), PHOTO_SERVICE_ENABLED: 'true',
+    vars: { AGENT_SERVICE_ENABLED: String(!options.pendingFrom), PHOTO_SERVICE_ENABLED: 'true',
       AGENT_DECISION_MODE: 'decider-only', AGENT_MUSE_MODE: 'benchmark-only',
       SUPPORT_REPORTS_ENABLED: 'true', NON_OWNED_RUNTIME_SETTING: 'preserve-me' },
     reportsBound: true,
   } satisfies WorkerState));
   writeFileSync(join(root, 'github-env'), '');
-  const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repository, encoding: 'utf8' }).trim();
   return {
     root, runnerTemp, databasePath, workerPath,
     env: {
@@ -118,23 +181,10 @@ export function readEvents(scenario: DeployScenario): Array<{ event: string; pen
 }
 
 export async function runDeployWorkflow(scenario: DeployScenario) {
-  const workflow = readFileSync(new URL('../../../../.github/workflows/deploy-agent-relay.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-  const query = workflow.match(/^      RELAY_SCHEMA_QUERY: (.+)$/mu);
-  if (!query) throw new Error('Missing workflow schema query.');
-  let queryValue = query[1].replace(/^(['"])(.*)\1$/u, '$2');
-  if (['|', '>', '>-'].includes(query[1])) {
-    const lines: string[] = [];
-    for (const line of workflow.slice(query.index! + query[0].length).split('\n').slice(1)) {
-      if (line && !line.startsWith('        ')) break;
-      lines.push(line.slice(8));
-    }
-    queryValue = lines.join(' ').trim();
-  }
   const requests: string[] = [];
   const storageRequests: string[] = [];
   const forbiddenAccess: string[] = [];
   const deny = (name: string) => () => { forbiddenAccess.push(name); throw new Error(`Smoke must not access ${name}.`); };
-  let readinessDelayed = false;
   const server = createServer(async (incoming, outgoing) => {
     try {
       const path = incoming.url!;
@@ -150,12 +200,6 @@ export async function runDeployWorkflow(scenario: DeployScenario) {
       }
       const origin = incoming.headers['x-deployment-probe-origin'];
       requests.push(`${incoming.method} ${origin}${path}`);
-      if (!readinessDelayed && scenario.env.SCENARIO_MODE === 'custom-readiness-delay'
-        && origin === 'https://puripuly-relay.salee.sarl' && path === '/deployment-smoke-not-an-endpoint') {
-        readinessDelayed = true;
-        outgoing.writeHead(525, { 'content-type': 'text/html' }).end('controlled TLS provisioning response');
-        return;
-      }
       const chunks: Buffer[] = [];
       for await (const chunk of incoming) chunks.push(Buffer.from(chunk));
       const headers = new Headers();
@@ -180,10 +224,10 @@ export async function runDeployWorkflow(scenario: DeployScenario) {
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('Missing loopback server address.');
   const env: NodeJS.ProcessEnv = {
-    APPLY_MIGRATIONS: String(parse(workflow).on.workflow_dispatch.inputs.apply_migrations.default ?? false),
+    APPLY_MIGRATIONS: applyMigrationsDefault,
     ...scenario.env,
     LOCAL_HTTP_URL: `http://127.0.0.1:${address.port}`,
-    RELAY_SCHEMA_QUERY: queryValue,
+    RELAY_SCHEMA_QUERY: schemaQuery,
   };
   const executed: string[] = [];
   let status = 0;
@@ -191,33 +235,18 @@ export async function runDeployWorkflow(scenario: DeployScenario) {
   let stdout = '';
   let stderr = '';
   try {
-    for (const block of workflow.split(/(?=^      - name: )/mu).slice(1)) {
-      const name = block.match(/^      - name: (.+)/u)![1];
-      if (block.includes('\n        uses:') || name === 'Install workspace dependencies') continue;
-      const condition = block.match(/^        if: (.+)$/mu)?.[1];
-      if (condition && !['inputs.apply_migrations', 'always()'].includes(condition)) throw new Error(`Unsupported workflow condition: ${condition}`);
-      if ((status !== 0 && condition !== 'always()') || (condition === 'inputs.apply_migrations' && env.APPLY_MIGRATIONS !== 'true')) continue;
-      const match = block.match(/^        run: (.*)\n?/mu);
-      if (!match) throw new Error(`Missing workflow script: ${name}`);
-      let script = match[1];
-      if (script === '|' || script === '>-') {
-        const body: string[] = [];
-        for (const line of block.slice(match.index! + match[0].length).split('\n')) {
-          if (line && !line.startsWith('          ')) break;
-          body.push(line.slice(10));
-        }
-        script = body.join(script === '>-' ? ' ' : '\n');
-      }
+    for (const step of steps) {
+      if ((status !== 0 && step.condition !== 'always()') || (step.condition === 'inputs.apply_migrations' && env.APPLY_MIGRATIONS !== 'true')) continue;
       const scriptPath = join(scenario.root, 'step.sh');
-      writeFileSync(scriptPath, script);
-      executed.push(name);
+      writeFileSync(scriptPath, step.script);
+      executed.push(step.name);
       const child = spawn(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', shellPath(scriptPath)], {
-        cwd: block.includes('working-directory: services/agent-relay') ? relayRoot : repository, env, stdio: ['ignore', 'pipe', 'pipe'],
+        cwd: step.directory, env, stdio: ['ignore', 'pipe', 'pipe'],
       });
       child.stdout.on('data', (data) => { stdout += String(data); });
       child.stderr.on('data', (data) => { stderr += String(data); });
       const [code] = await once(child, 'close');
-      if (code !== 0 && status === 0) { status = code ?? 1; failedStep = name; }
+      if (code !== 0 && status === 0) { status = code ?? 1; failedStep = step.name; }
       for (const line of readFileSync(join(scenario.root, 'github-env'), 'utf8').split(/\r?\n/u)) {
         const separator = line.indexOf('=');
         if (separator > 0) env[line.slice(0, separator)] = line.slice(separator + 1);

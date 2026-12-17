@@ -7,6 +7,11 @@ export function prepareDeployment(options: {
   directory: string;
   fetcher?: typeof fetch;
 }): Promise<void>;
+export function verifyChatCutover(
+  env: Record<string, string | undefined>,
+  payload: unknown,
+  fetcher?: typeof fetch,
+): Promise<void>;
 export function verifyDeploymentSchema(options: {
   payload: unknown;
   initializedOnly?: boolean;

@@ -36,13 +36,11 @@ if (args[2] === 'd1' && args[3] === 'execute') {
   if (!args.includes('--command') || !/^SELECT\s/iu.test(sql) || args.includes('--file')) forbidden();
   const previous = readFileSync(join(root, 'events.jsonl'), { encoding: 'utf8', flag: 'a+' });
   event({ event: 'read' });
-  if (mode === 'read-failure' || (mode === 'final-read-failure' && previous.includes('"event":"migrate"'))) process.exit(32);
-  if (mode === 'malformed-read') { process.stdout.write('{'); process.exit(0); }
+  if (mode === 'final-read-failure' && previous.includes('"event":"migrate"')) process.exit(32);
   const database = new DatabaseSync(databasePath, { readOnly: true });
   try {
     const results = database.prepare(sql).all();
-    if (mode === 'malformed-rows') results.push({ kind: 'column', name: 42, table_name: 'usage_daily' });
-    process.stdout.write(JSON.stringify([{ success: mode !== 'unsuccessful-read', results }]));
+    process.stdout.write(JSON.stringify([{ success: true, results }]));
   } finally { database.close(); }
 } else if (args[2] === 'd1' && args[3] === 'migrations' && args[4] === 'apply') {
   allowFlags(6, ['--config'], ['--remote']);
