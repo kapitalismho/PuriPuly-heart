@@ -52,7 +52,13 @@ from puripuly_heart.domain.events import (
     UIEventType,
     bound_direct_caption_text,
 )
-from puripuly_heart.domain.models import ChannelId, SpeakerAssignment, Transcript, Translation
+from puripuly_heart.domain.models import (
+    ChannelId,
+    SpeakerAssignment,
+    SpeakerAttribution,
+    Transcript,
+    Translation,
+)
 from puripuly_heart.domain.readings import ReadingContext
 
 if TYPE_CHECKING:
@@ -1726,14 +1732,13 @@ class TranslationOutputProjectionOwner:
                 current.order_watermark is None or turn.admission_order >= current.order_watermark
             )
 
-        def latest_turn(*, retain_settled: bool = False) -> bool:
+        def latest_turn() -> bool:
             if not route_is_current():
                 return False
             current_voice = self._direct_visible_turns.get(channel)
-            if current_voice is not None and (
-                (turn.admission_order, turn.order)
-                < (current_voice.admission_order, current_voice.order)
-                and not (retain_settled and turn.admission_order == current_voice.admission_order)
+            if current_voice is not None and (turn.admission_order, turn.order) < (
+                current_voice.admission_order,
+                current_voice.order,
             ):
                 return False
             return channel == "peer" or follows_self_authority(self._self_presentation_authority)
@@ -1848,11 +1853,16 @@ class TranslationOutputProjectionOwner:
                         applied_context_mode=None,
                         created_at=turn.created_at,
                         peer_caption_revision=snapshot.revision,
+                        speaker_assignment=SpeakerAssignment(
+                            SpeakerAttribution("non_diarized"), scope_order=(generation, order, 0)
+                        ),
                     )
                 await self.publish_overlay_event(
                     replace(
                         event,
-                        direct_voice_is_current=lambda: latest_turn(retain_settled=snapshot.final),
+                        direct_voice_is_current=(
+                            route_is_current if snapshot.final else latest_turn
+                        ),
                     ),
                     handoff=True,
                 )

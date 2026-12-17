@@ -1276,6 +1276,7 @@ async def test_direct_target_stall_is_retained_and_fresh_speech_recovers(compose
             await asyncio.wait_for(stalled_session_closed.wait(), timeout=2)
             await asyncio.sleep(0)
             cursor = control.events.sequence
+            session.feed(bytes(320), speech=False)
             session.feed(bytes((2, 0)) * 160, speech=True)
             async with asyncio.timeout(2):
                 while voice.target_failures("self"):

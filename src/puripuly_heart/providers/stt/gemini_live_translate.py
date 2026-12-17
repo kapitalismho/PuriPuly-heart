@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from google.genai import types
 from websockets.asyncio.client import ClientConnection
 from websockets.protocol import State
 
+from puripuly_heart.core.language import get_language_info
 from puripuly_heart.core.owned_thread import wait_for_owned_future
 from puripuly_heart.core.runtime.direct_voice import DirectVoiceStartupCleanupError
 from puripuly_heart.providers.stt.gemini_transcribe import (
@@ -22,6 +24,20 @@ from puripuly_heart.providers.stt.gemini_transcribe import (
 GEMINI_LIVE_TRANSLATE_MODEL = "gemini-4-live-translate"
 _MAX_GO_AWAY_GRACE_S = 60.0
 _TARGET_ALIASES = {"zh-cn": "zh-Hans", "zh-tw": "zh-Hant", "pt": "pt-BR"}
+_BOUNDARY_SIGNALS = ("turn_complete", "generation_complete", "interrupted", "waiting_for_input")
+
+logger = logging.getLogger(__name__)
+
+
+def _source_instruction(source_language: str, target_language: str) -> str | None:
+    source = get_language_info(source_language)
+    target = get_language_info(target_language)
+    if source is None or target is None or source.code == target.code:
+        return None
+    return (
+        f"The speaker is speaking {source.name}. "
+        f"Translate the {source.name} speech into {target.name}."
+    )
 
 
 def _go_away_grace(time_left: str | None) -> float:
@@ -44,24 +60,28 @@ class GeminiLiveTranslateBackend:
         *,
         source_language: str,
         target_language: str,
+        echo_target_language: bool,
         on_source: Callable[[str, str | None], None],
         on_translation: Callable[[str], None],
         on_error: Callable[[], None],
     ) -> _GeminiLiveTranslateSession:
         config = types.LiveConnectConfig(
             response_modalities=[types.Modality.AUDIO],
+            system_instruction=_source_instruction(source_language, target_language),
             input_audio_transcription=types.AudioTranscriptionConfig(),
             output_audio_transcription=types.AudioTranscriptionConfig(),
             translation_config=types.TranslationConfig(
                 target_language_code=_TARGET_ALIASES.get(target_language.lower(), target_language),
-                echo_target_language=False,
+                echo_target_language=echo_target_language,
             ),
         )
         loop = asyncio.get_running_loop()
         preparation = loop.run_in_executor(
             None, partial(_prepare_live_resources_sync, self.api_key, config)
         )
-        session = _GeminiLiveTranslateSession(preparation, on_source, on_translation, on_error)
+        session = _GeminiLiveTranslateSession(
+            preparation, on_source, on_translation, on_error, target_language
+        )
         try:
             try:
                 await session.start()
@@ -88,8 +108,10 @@ class _GeminiLiveTranslateSession:
         on_source: Callable[[str, str | None], None],
         on_translation: Callable[[str], None],
         on_error: Callable[[], None],
+        target_language: str,
     ) -> None:
         self._preparation: asyncio.Future[_GeminiClientResources] | None = preparation
+        self._target_language = target_language
         self._live: Any = None
         self._live_context: Any = None
         self._remaining: list[Callable[[], Awaitable[None]]] = []
@@ -153,6 +175,8 @@ class _GeminiLiveTranslateSession:
         try:
             async with asyncio.timeout(None) as timeout:
                 loop = asyncio.get_running_loop()
+                started = loop.time()
+                language: str | None = None
                 while not self._retired:
                     received = False
                     async for message in self._live.receive():
@@ -163,10 +187,50 @@ class _GeminiLiveTranslateSession:
                         if content is not None:
                             source = content.input_transcription
                             target = content.output_transcription
+                            elapsed = loop.time() - started
+                            if source is not None and source.language_code not in (None, language):
+                                language = source.language_code
+                                logger.info(
+                                    "Gemini Live Translate input language target=%s "
+                                    "language=%s elapsed=%.2f",
+                                    self._target_language,
+                                    language,
+                                    elapsed,
+                                )
+                            signals = [
+                                name for name in _BOUNDARY_SIGNALS if getattr(content, name, None)
+                            ]
+                            signals += [
+                                f"{name}_finished"
+                                for name, item in (("input", source), ("output", target))
+                                if item is not None and item.finished
+                            ]
+                            if signals:
+                                logger.info(
+                                    "Gemini Live Translate boundary target=%s signals=%s "
+                                    "elapsed=%.2f",
+                                    self._target_language,
+                                    ",".join(signals),
+                                    elapsed,
+                                )
+                            logger.debug(
+                                "Gemini Live Translate fragment target=%s source_chars=%d "
+                                "translation_chars=%d elapsed=%.2f",
+                                self._target_language,
+                                len(source.text or "") if source is not None else 0,
+                                len(target.text or "") if target is not None else 0,
+                                elapsed,
+                            )
                             if source is not None and (source.text or source.language_code):
                                 self._on_source(source.text or "", source.language_code)
                             if target is not None and target.text:
                                 self._on_translation(target.text)
+                        if message.go_away is not None:
+                            logger.info(
+                                "Gemini Live Translate go_away target=%s time_left=%s",
+                                self._target_language,
+                                message.go_away.time_left,
+                            )
                         if message.go_away is not None and timeout.when() is None:
                             timeout.reschedule(
                                 loop.time() + _go_away_grace(message.go_away.time_left)

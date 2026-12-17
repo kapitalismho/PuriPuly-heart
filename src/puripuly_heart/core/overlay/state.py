@@ -1584,7 +1584,9 @@ class OverlayPresentationState:
             entry.translation_source_text_len = None
             entry.translation_logical_turn_key = None
             if entry.speaker_style is None:
-                entry.speaker_assignment = None
+                entry.speaker_assignment = (
+                    event.speaker_assignment if direct_voice and event.source_text.strip() else None
+                )
             if not entry.live_secondary_text.strip():
                 entry.translation_seq = None
         if event.text.strip() and entry.translation_observed_visible_since is None:
@@ -1844,6 +1846,13 @@ class OverlayPresentationState:
         if entry.channel == "peer":
             if not translation_enabled and not entry.direct_voice:
                 return bool(entry.live_text.strip() or entry.original_text.strip())
+            if (
+                entry.direct_voice
+                and translation_enabled
+                and entry.closed_seq is None
+                and not entry.translation_text.strip()
+            ):
+                return False
             return bool(
                 entry.translation_text.strip()
                 or (entry.peer_source_only and entry.original_text.strip())
@@ -2569,7 +2578,11 @@ class OverlayPresentationState:
             return bool(entry.live_text.strip() or entry.original_text.strip())
         if entry.translation_text.strip():
             return True
-        if not show_peer_original:
+        if not show_peer_original or (
+            isinstance(entry, OverlayLogicalTurnEntry)
+            and entry.direct_voice
+            and entry.closed_seq is None
+        ):
             return False
         return bool(entry.live_text.strip() or entry.original_text.strip())
 
