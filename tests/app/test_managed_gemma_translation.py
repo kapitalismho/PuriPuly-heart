@@ -17,9 +17,20 @@ from puripuly_heart.app.ports.managed_gemma_translation import (
 from puripuly_heart.app.services.managed_gemma_translation import (
     ManagedGemmaTranslationOwner,
 )
-from puripuly_heart.app.wiring.wiring_managed_gemma import managed_gemma_selection
+from puripuly_heart.app.wiring.wiring_managed_gemma import (
+    managed_gemma_selection,
+    managed_gemma_selection_for_demand,
+)
+from puripuly_heart.app.wiring.wiring_provider_runtime import (
+    project_translation_runtime_settings_from_vnext,
+)
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
-from puripuly_heart.config.translation_values import TranslationConnection, TranslationModel
+from puripuly_heart.config.translation_values import (
+    GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+    TranslationConnection,
+    TranslationModel,
+)
+from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.diagnostics import serialize_diagnostics
 from puripuly_heart.core.lifecycle import LifecycleDiagnosticsUnavailableError
 from puripuly_heart.core.local_asr.local_stt_download_port import (
@@ -37,6 +48,32 @@ from puripuly_heart.core.local_translation.runtime import (
     ManagedGemmaRuntimeMissingError,
     ManagedGemmaRuntimeVersionError,
 )
+from puripuly_heart.core.orchestrator.channel_runtime import ChannelRuntime
+from puripuly_heart.core.orchestrator.configuration import (
+    TranslationRuntimeConfig,
+    TranslationRuntimeConfigurationOwner,
+)
+from puripuly_heart.core.orchestrator.context import ContextResolver
+from puripuly_heart.core.orchestrator.translation_diagnostics import (
+    TranslationLatencyDiagnosticsOwner,
+)
+from puripuly_heart.core.orchestrator.translation_request import TranslationRequestOwner
+from puripuly_heart.core.runtime.provider_handle import ProviderRuntimeHandle
+
+
+def _managed_settings() -> AppSettingsVNext:
+    settings = AppSettingsVNext()
+    return replace(
+        settings,
+        intent=replace(
+            settings.intent,
+            translation=replace(
+                settings.intent.translation,
+                model=TranslationModel.MANAGED_GEMMA.value,
+                connection=TranslationConnection.CPU.value,
+            ),
+        ),
+    )
 
 
 def _selection(backend: str = "cpu") -> ManagedGemmaTranslationSelection:
@@ -47,6 +84,56 @@ def _selection(backend: str = "cpu") -> ManagedGemmaTranslationSelection:
         system_prompt="translate {source_language} to {target_language}",
         locale="en",
     )
+
+
+class _RecordingPresentation:
+    @staticmethod
+    def chatbox_is_eligible(channel: str) -> bool:
+        return channel == "self"
+
+    async def publish_ui(self, _message: object) -> None:
+        return None
+
+
+def _prepared_peer_final_prompt(
+    settings: AppSettingsVNext,
+    *,
+    detected_language: str | None,
+) -> tuple[str, str, str]:
+    runtime_settings = project_translation_runtime_settings_from_vnext(settings)
+    config = TranslationRuntimeConfig(
+        source_language=runtime_settings.source_language,
+        target_language=runtime_settings.target_language,
+        self_target_languages=runtime_settings.self_target_languages,
+        peer_source_language=runtime_settings.peer_source_language,
+        peer_target_language=runtime_settings.peer_target_language,
+        peer_source_mode=runtime_settings.peer_source_mode,
+        system_prompt=runtime_settings.system_prompt,
+        translation_enabled=True,
+        peer_translation_enabled=True,
+    )
+    configuration = TranslationRuntimeConfigurationOwner(config)
+    clock = FakeClock(100.0)
+    owner = TranslationRequestOwner(
+        config_snapshot=configuration.snapshot,
+        self_runtime=ChannelRuntime(channel="self"),
+        peer_runtime=ChannelRuntime(channel="peer"),
+        context_resolver=ContextResolver(clock=clock, config_snapshot=configuration.snapshot),
+        provider_runtime=ProviderRuntimeHandle(name="llm", provider=None),
+        diagnostics=TranslationLatencyDiagnosticsOwner(
+            clock=clock,
+            config_snapshot=configuration.snapshot,
+        ),
+        presentation=_RecordingPresentation(),
+        clock=clock,
+    )
+    prepared = owner.prepare(
+        "hello",
+        channel="peer",
+        detected_language=detected_language,
+        peer_request_kind="final",
+    )
+    return prepared.source_language, prepared.target_language, prepared.system_prompt
 
 
 def _readiness(backend: str) -> ManagedGemmaReadiness:
@@ -627,6 +714,172 @@ async def test_old_model_release_cannot_overtake_new_model_preparation() -> None
     await first.release()
     assert runtime.release_count == 1
     await owner.close()
+
+
+@pytest.mark.parametrize(
+    ("prompt_override", "expected_prompt"),
+    [
+        (None, None),
+        (
+            "${inputChannel}|${sourceName}|${targetName}",
+            "peer|English|Korean",
+        ),
+    ],
+)
+def test_peer_selection_matches_actual_peer_final_request_identity(
+    prompt_override: str | None,
+    expected_prompt: str | None,
+) -> None:
+    settings = _managed_settings()
+    if prompt_override is not None:
+        settings = replace(
+            settings,
+            intent=replace(
+                settings.intent,
+                prompts=replace(settings.intent.prompts, system_prompt_override=prompt_override),
+            ),
+        )
+    selection = managed_gemma_selection_for_demand(
+        settings,
+        translation_enabled=True,
+        peer_translation_requested=True,
+        self_capture_active=False,
+    )
+    source_language, target_language, system_prompt = _prepared_peer_final_prompt(
+        settings,
+        detected_language="en",
+    )
+
+    assert (selection.source_language, selection.target_language) == (
+        source_language,
+        target_language,
+    )
+    assert selection.system_prompt == system_prompt
+    if expected_prompt is not None:
+        assert selection.system_prompt == expected_prompt
+    assert selection != managed_gemma_selection(settings)
+
+
+def test_peer_selection_uses_effective_peer_language_fallbacks() -> None:
+    settings = _managed_settings()
+    settings = replace(
+        settings,
+        intent=replace(
+            settings.intent,
+            languages=replace(
+                settings.intent.languages,
+                peer_source_language="",
+                peer_target_language="",
+            ),
+        ),
+    )
+    selection = managed_gemma_selection_for_demand(
+        settings,
+        translation_enabled=True,
+        peer_translation_requested=True,
+        self_capture_active=False,
+    )
+    source_language, target_language, system_prompt = _prepared_peer_final_prompt(
+        settings,
+        detected_language=None,
+    )
+
+    assert (selection.source_language, selection.target_language) == (
+        source_language,
+        target_language,
+    )
+    assert selection.system_prompt == system_prompt
+
+
+@pytest.mark.parametrize(
+    ("translation_enabled", "peer_translation_requested", "self_capture_active"),
+    [
+        (False, True, False),
+        (True, False, False),
+        (True, True, True),
+    ],
+)
+def test_selection_preserves_self_when_demand_is_not_listen_only(
+    translation_enabled: bool,
+    peer_translation_requested: bool,
+    self_capture_active: bool,
+) -> None:
+    settings = _managed_settings()
+
+    selection = managed_gemma_selection_for_demand(
+        settings,
+        translation_enabled=translation_enabled,
+        peer_translation_requested=peer_translation_requested,
+        self_capture_active=self_capture_active,
+    )
+
+    assert selection == managed_gemma_selection(settings)
+
+
+def test_selection_preserves_self_when_peer_direction_is_not_manual() -> None:
+    settings = _managed_settings()
+    settings = replace(
+        settings,
+        intent=replace(
+            settings.intent,
+            languages=replace(settings.intent.languages, peer_source_mode="auto"),
+        ),
+    )
+
+    selection = managed_gemma_selection_for_demand(
+        settings,
+        translation_enabled=True,
+        peer_translation_requested=True,
+        self_capture_active=False,
+    )
+
+    assert selection == managed_gemma_selection(settings)
+
+
+def test_selection_preserves_self_when_peer_uses_direct_voice() -> None:
+    settings = _managed_settings()
+    settings = replace(
+        settings,
+        intent=replace(
+            settings.intent,
+            translation=replace(
+                settings.intent.translation,
+                peer_voice_route=GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+            ),
+        ),
+    )
+
+    selection = managed_gemma_selection_for_demand(
+        settings,
+        translation_enabled=True,
+        peer_translation_requested=True,
+        self_capture_active=False,
+    )
+
+    assert selection == managed_gemma_selection(settings)
+
+
+def test_selection_preserves_self_when_self_direct_voice_capture_is_active() -> None:
+    settings = _managed_settings()
+    settings = replace(
+        settings,
+        intent=replace(
+            settings.intent,
+            translation=replace(
+                settings.intent.translation,
+                self_voice_route=GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+            ),
+        ),
+    )
+
+    selection = managed_gemma_selection_for_demand(
+        settings,
+        translation_enabled=True,
+        peer_translation_requested=True,
+        self_capture_active=True,
+    )
+
+    assert selection == managed_gemma_selection(settings)
 
 
 def test_26b_application_selection_rejects_cpu_without_substitution() -> None:

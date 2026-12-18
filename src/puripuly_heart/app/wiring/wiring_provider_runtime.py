@@ -7,6 +7,9 @@ from pathlib import Path
 from typing import cast
 from weakref import ReferenceType, ref
 
+from puripuly_heart.app.ports.managed_gemma_translation import (
+    ManagedGemmaTranslationSelection,
+)
 from puripuly_heart.app.ports.translation_runtime_configuration import (
     TranslationRuntimeSettingsValues,
 )
@@ -55,6 +58,7 @@ from .wiring_llm_factory import (
 from .wiring_managed_account import ManagedOpenRouterReleaseRuntime
 from .wiring_managed_gemma import (
     managed_gemma_selection,
+    managed_gemma_selection_for_demand,
     managed_gemma_translation_desired,
     noop_managed_gemma_release,
 )
@@ -615,6 +619,26 @@ def compose_provider_runtime(
             gpu_device=selection.gpu_device,
         )
 
+    def managed_gemma_demand_selection(
+        current: AppSettingsVNext,
+        *,
+        translation_enabled: bool | None = None,
+    ) -> ManagedGemmaTranslationSelection:
+        if translation_enabled is None:
+            config = translation_runtime_configuration_provider()
+            translation_enabled = config is not None and config.snapshot().value.translation_enabled
+        self_capture = self_capture_provider()
+        return managed_gemma_selection_for_demand(
+            current,
+            translation_enabled=translation_enabled,
+            peer_translation_requested=bool(
+                settings.peer_translation_enabled() and current.state.peer_translation.eula_accepted
+            ),
+            self_capture_active=bool(
+                self_capture is not None and self_capture.snapshot.desired_active
+            ),
+        )
+
     def llm_context(
         current: object | None,
         *,
@@ -746,7 +770,10 @@ def compose_provider_runtime(
                     managed_gemma_runtime=managed_gemma.runtime,
                     managed_gemma_release=noop_managed_gemma_release,
                 )
-            selection = managed_gemma_selection(settings_value)
+            selection = managed_gemma_demand_selection(
+                canonical,
+                translation_enabled=translation_enabled,
+            )
             activation = (
                 await managed_gemma.prepare(selection, existing_only=True)
                 if preset_activation
@@ -860,7 +887,9 @@ def compose_provider_runtime(
             raise asyncio.CancelledError
         if translation_provider_matches(current):
             if not managed_translation_ready(current) and managed_gemma is not None:
-                await managed_gemma.prepare(managed_gemma_selection(current), existing_only=True)
+                await managed_gemma.prepare(
+                    managed_gemma_demand_selection(current), existing_only=True
+                )
         else:
             await llm_rebuild.rebuild_with_context(
                 llm_context(current, require_current=True, http_extension=http_extension),
