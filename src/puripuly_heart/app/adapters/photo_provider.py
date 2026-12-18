@@ -34,7 +34,8 @@ from puripuly_heart.core.photo.coordinates import (
 )
 from puripuly_heart.core.photo.lifecycle import PhotoRoute
 from puripuly_heart.core.photo.parsing import PhotoBlockParser, PhotoParseError
-from puripuly_heart.core.photo.protocol import PhotoProviderError
+from puripuly_heart.core.photo.protocol import GEMINI_PHOTO_FALLBACK_MODEL, PhotoProviderError
+from puripuly_heart.core.photo.quota import HeliumQuota
 from puripuly_heart.providers.photo import (
     OpenAIPhotoConnection,
     OpenRouterPhotoConnection,
@@ -86,6 +87,7 @@ class PhotoProviderAdapter:
     selected_route: Callable[[], str] = lambda: "managed"
     photo_settings: Callable[[], PhotoIntent] = PhotoIntent
     calibration_path: Path | None = None
+    helium: HeliumQuota = field(default_factory=HeliumQuota)
     _custom: _CustomServer | None = field(default=None, init=False, repr=False)
     _comparison_access: PhotoManagedCredentialOwner | None = field(default=None, init=False)
     _http: httpx.AsyncClient | None = field(default=None, init=False)
@@ -289,6 +291,17 @@ class PhotoProviderAdapter:
             return None
         return seen[0], seen[1]
 
+    async def _managed_exhausted(self) -> bool:
+        cached = self.cached_allowance()
+        if cached is not None and cached[0] == 0:
+            return True
+        try:
+            async with asyncio.timeout(2):
+                current = await self.allowance()
+        except TimeoutError:
+            return False
+        return current is not None and current[0] == 0
+
     def _client(self) -> httpx.AsyncClient:
         if self._http is None:
             self._http = network_clients.external_async_client(
@@ -371,7 +384,18 @@ class PhotoProviderAdapter:
             return None
         if not key:
             return None
+        managed = self.photo_settings().gemini_fallback == "managed"
+        fallback = "gpt-6-luna" if managed else GEMINI_PHOTO_FALLBACK_MODEL
+
+        def connect(model: str | None):
+            if managed and model == fallback:
+                return self._managed(model)
+            return make_photo_connection(route="google", gemini_api_key=key, model=model)
+
         return PhotoRoute(
-            "google-" + hashlib.sha256(key.encode()).hexdigest(),
-            lambda model: make_photo_connection(route="google", gemini_api_key=key, model=model),
+            f"google-{fallback}-" + hashlib.sha256(key.encode()).hexdigest(),
+            connect,
+            helium=self.helium,
+            fallback_model=fallback,
+            managed_exhausted=self._managed_exhausted if managed else None,
         )

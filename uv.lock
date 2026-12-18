@@ -1100,6 +1100,7 @@ dependencies = [
     { name = "sounddevice" },
     { name = "soxr" },
     { name = "truststore" },
+    { name = "tzdata" },
     { name = "websockets" },
     { name = "zeroconf" },
 ]
@@ -1180,6 +1181,7 @@ requires-dist = [
     { name = "sounddevice", specifier = "==0.5.5" },
     { name = "soxr", specifier = "==1.2.0" },
     { name = "truststore", specifier = "==0.10.5" },
+    { name = "tzdata", specifier = "==2026.3" },
     { name = "websockets", specifier = "==17.4" },
     { name = "wheel", marker = "extra == 'build'", specifier = "==0.48.0" },
     { name = "zeroconf", specifier = "==0.154.1" },

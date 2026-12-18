@@ -39,6 +39,16 @@ def parser() -> argparse.ArgumentParser:
     capture.add_argument("--max-requests", type=int, required=True)
     capture.add_argument("--arm", action="append", dest="arms")
     capture.add_argument("--case", action="append", dest="cases")
+    capture.add_argument(
+        "--gemini-key-env",
+        metavar="NAME",
+        help="Environment variable holding the paid Gemini API key (never the key itself)",
+    )
+    capture.add_argument(
+        "--openai-key-env",
+        metavar="NAME",
+        help="Environment variable holding the paid OpenAI API key (never the key itself)",
+    )
 
     parse = commands.add_parser("parse", help="Replay saved streams through PhotoBlockParser")
     parse.add_argument("--round", type=Path, required=True)
@@ -119,6 +129,8 @@ def main(argv: list[str] | None = None) -> int:
                 max_requests=args.max_requests,
                 arms=args.arms,
                 case_ids=args.cases,
+                gemini_key_env=args.gemini_key_env,
+                openai_key_env=args.openai_key_env,
             )
             _print(result)
             return (

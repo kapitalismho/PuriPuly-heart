@@ -67,7 +67,7 @@ from puripuly_heart.core.observability import (
     ProviderObservationSink,
 )
 from puripuly_heart.core.output.models import OutputRoutingDecision
-from puripuly_heart.core.photo.protocol import PHOTO_FAILURE_CODES
+from puripuly_heart.core.photo.protocol import PHOTO_FAILURE_CODES, PHOTO_MODELS
 from puripuly_heart.core.runtime.logging import (
     LIVE_AUDIENCE_BASIC,
     LIVE_AUDIENCE_RECORD_ATTRIBUTE,
@@ -320,12 +320,7 @@ def _is_photo_metadata_text(message: str) -> bool:
         elif key == "hand":
             valid = value in {"left", "right"}
         elif key == "model":
-            valid = value in {
-                "gpt-6-luna",
-                "gemini-3.5-flash-lite",
-                "gemini-3.1-flash-lite",
-                "unknown",
-            }
+            valid = value == "unknown" or value in PHOTO_MODELS
         elif key == "failure_code":
             valid = value in PHOTO_FAILURE_CODES or value in {
                 "photo_connection_close_failed",

@@ -266,6 +266,26 @@ def test_complete_blocks_accept_schema_fields_in_any_order(
     assert parser.finish() == [PhotoBlock((0, 0, 100, 200), "a\nb", "번역")]
 
 
+def test_google_mask_switches_xy_to_yxyx_only_when_enabled() -> None:
+    raw = '{"blocks":[{"mask":[[10,90],[75,20],[110,73]],"source":"A","translation":"B"}]}'
+    parser = PhotoBlockParser(google=True, contour=True)
+    events = [event for char in raw for event in parser.feed(char)]
+    assert events[0] == BboxReady(0, (20, 10, 90, 110), contour=((10, 90), (75, 20), (110, 73)))
+    assert parser.finish()[0].bbox == (20, 10, 90, 110)
+    default = PhotoBlockParser(google=True)
+    default.feed(raw)
+    with pytest.raises(PhotoParseError):
+        default.finish()
+
+
+@pytest.mark.parametrize("point", ["[20,20]", "[1001,10]", "[true,15]", "[1]"])
+def test_invalid_mask_cannot_trigger_preparation(point: str) -> None:
+    parser = PhotoBlockParser(google=True, contour=True)
+    assert not parser.feed('{"blocks":[{"mask":[[0,0],[10,10],' + point + "],")
+    with pytest.raises(PhotoParseError, match="contour mask"):
+        parser.finish()
+
+
 def test_reordered_source_waits_for_bbox_before_emitting_geometry_stages() -> None:
     parser = PhotoBlockParser()
     assert parser.feed('{"blocks":[{"source":"a\\nb"') == []

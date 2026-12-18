@@ -53,6 +53,7 @@ from puripuly_heart.app.ports.settings_view import (
     PeerVoiceRouteEdit,
     PhotoDeleteTranslatedSettingsIntent,
     PhotoEnabledSettingsIntent,
+    PhotoGeminiFallbackSettingsIntent,
     PhotoRouteSettingsIntent,
     PhotoServerSettingsIntent,
     PromptApplyIntent,
@@ -358,6 +359,7 @@ def general_settings_snapshot(settings: object) -> GeneralSettingsSnapshot:
         peer_expected_languages=tuple(intent.languages.peer_expected_languages),
         photo_enabled=intent.photo.enabled,
         photo_route=intent.photo.route,
+        photo_gemini_fallback=intent.photo.gemini_fallback,
         photo_delete_translated=intent.photo.delete_translated,
         photo_base_url=intent.photo.base_url,
         photo_model=intent.photo.model,
@@ -646,6 +648,11 @@ def materialize_immediate_settings_intent(
         updated = _with_intent(updated, photo=replace(updated.intent.photo, enabled=intent.enabled))
     elif isinstance(intent, PhotoRouteSettingsIntent):
         updated = _with_intent(updated, photo=replace(updated.intent.photo, route=intent.route))
+    elif isinstance(intent, PhotoGeminiFallbackSettingsIntent):
+        updated = _with_intent(
+            updated,
+            photo=replace(updated.intent.photo, gemini_fallback=intent.fallback),
+        )
     elif isinstance(intent, PhotoServerSettingsIntent):
         from puripuly_heart.config.photo_server import (
             PHOTO_COORDINATES,

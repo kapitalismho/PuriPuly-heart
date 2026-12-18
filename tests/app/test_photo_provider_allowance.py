@@ -8,7 +8,9 @@ import pytest
 from puripuly_heart.app.adapters import photo_provider
 from puripuly_heart.app.adapters.photo_provider import PhotoProviderAdapter
 from puripuly_heart.app.ports.agent_chat import AgentFailureEvidence, AgentTransportError
+from puripuly_heart.config.settings_vnext.schema import PhotoIntent
 from puripuly_heart.core.network_clients import first_party_user_agent
+from puripuly_heart.providers.photo import GooglePhotoConnection, RelayPhotoConnection
 
 
 class _Tokens:
@@ -33,6 +35,29 @@ def _adapter(monkeypatch, handler, tokens=None) -> PhotoProviderAdapter:
         secret_store=lambda: {},
         token_owner=tokens or _Tokens(),
     )
+
+
+@pytest.mark.parametrize(
+    ("fallback", "fallback_model", "fallback_type"),
+    [
+        ("managed", "gpt-6-luna", RelayPhotoConnection),
+        ("flash-lite", "gemini-3.5-flash-lite", GooglePhotoConnection),
+    ],
+)
+async def test_gemini_route_uses_selected_fallback(fallback, fallback_model, fallback_type):
+    settings = PhotoIntent(route="gemini", gemini_fallback=fallback)
+    adapter = PhotoProviderAdapter(
+        session=None,
+        secret_store=lambda: {"gemini_api_key": "synthetic-key"},
+        selected_route=lambda: "gemini",
+        photo_settings=lambda: settings,
+    )
+    route = await adapter.resolve_route()
+    assert route is not None
+    assert route.fallback_model == fallback_model
+    assert isinstance(route.connect("gemini-helium"), GooglePhotoConnection)
+    assert isinstance(route.connect(fallback_model), fallback_type)
+    await adapter.close()
 
 
 async def test_allowance_reads_remaining_photos_from_the_relay(monkeypatch):

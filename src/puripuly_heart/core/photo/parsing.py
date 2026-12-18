@@ -29,6 +29,7 @@ class BboxReady:
     index: int
     bbox: BBox
     kind: Literal["bbox_ready"] = field(default="bbox_ready", init=False)
+    contour: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,8 +67,15 @@ _PUNCTUATION = {
 
 
 class PhotoBlockParser:
-    def __init__(self, *, google: bool = False, custom: bool = False) -> None:
+    def __init__(
+        self, *, google: bool = False, custom: bool = False, contour: bool = False
+    ) -> None:
+        if contour and (not google or custom):
+            raise ValueError("contour masks require Gemini")
+        self._contour = contour
         self._boxes = ("bbox_2d", "box_2d", "bbox") if custom else ("box_2d" if google else "bbox",)
+        if contour:
+            self._boxes = ()
         self._fields = (*self._boxes, "source", "layout", "translation")
         self._root_fields: set[str] = set()
         self._style: list[str] = []
@@ -135,7 +143,9 @@ class PhotoBlockParser:
                     value = json.loads("".join(self._style))
                 except ValueError, RecursionError:
                     self._fail("invalid style value")
-                if self._depth == 3 and self._field_name == "font" and value in FONT_HINTS:
+                if self._depth == 3 and self._field_name == "mask":
+                    self._accept_contour(value, events)
+                elif self._depth == 3 and self._field_name == "font" and value in FONT_HINTS:
                     self._font = value
                 self._style.clear()
                 self._state = "root_end" if self._depth == 1 else "field_separator"
@@ -308,7 +318,7 @@ class PhotoBlockParser:
             self._state = "root_colon" if value == "blocks" else "style_colon"
         elif self._state == "block_key":
             style = value not in self._fields
-            if style and not _STYLE_FIELD.search(value):
+            if style and not (self._contour and value == "mask") and not _STYLE_FIELD.search(value):
                 self._fail(f"unexpected block field {value!r}")
             if value in self._seen_fields or (value in self._boxes and self._bbox is not None):
                 self._fail(f"duplicate block field {value!r}")
@@ -327,6 +337,26 @@ class PhotoBlockParser:
             self._state = "field_separator"
         else:
             self._fail("unexpected JSON string")
+
+    def _accept_contour(self, value: object, events: list[PhotoParseEvent]) -> None:
+        if (
+            not isinstance(value, list)
+            or not 3 <= len(value) <= 32
+            or any(
+                not isinstance(point, list)
+                or len(point) != 2
+                or any(type(n) is not int or not 0 <= n <= 1000 for n in point)
+                for point in value
+            )
+        ):
+            self._fail("invalid contour mask")
+        points = tuple((x, y) for x, y in value)
+        xs, ys = zip(*points, strict=True)
+        if not sum(x * points[i - 1][1] - y * points[i - 1][0] for i, (x, y) in enumerate(points)):
+            self._fail("empty contour mask")
+        self._bbox = (min(ys), min(xs), max(ys), max(xs))
+        events.append(BboxReady(len(self._blocks), self._bbox, contour=points))
+        self._emit_source(events)
 
     def _emit_source(self, events: list[PhotoParseEvent]) -> None:
         if self._bbox is not None and self._source is not None and not self._source_emitted:

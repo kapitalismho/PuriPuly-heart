@@ -3,17 +3,42 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
+from puripuly_heart.core.photo.prompt import PHOTO_PROMPT_PROFILES
+
 from .common import (
+    normalize_pricing,
     read_json,
     resolve_study_path,
     safe_arm_name,
     safe_case_id,
     sha256_file,
+    validate_google_arm_options,
     working_size,
     write_json,
 )
 
 PROVIDERS = ("gemini", "openai", "luna", "custom")
+
+
+def prompt_options(name: str, arm: dict) -> dict:
+    prompt = arm.get("prompt", {})
+    if not isinstance(prompt, dict):
+        raise ValueError(f"arm {name!r} prompt must be an object")
+    options = {key: prompt.get(key, True) for key in ("layout", "font")}
+    for field, value in options.items():
+        if type(value) is not bool:
+            raise ValueError(f"arm {name!r} prompt {field} must be a boolean")
+    profile = prompt.get("profile", "current")
+    if profile != "current":
+        if (
+            profile not in PHOTO_PROMPT_PROFILES
+            or arm.get("provider") not in ("gemini", "openai")
+            or (profile == "contour" and arm["provider"] != "gemini")
+            or not all(options.values())
+        ):
+            raise ValueError(f"arm {name!r} unsupported prompt profile or layout")
+        options["profile"] = profile
+    return options
 
 
 def normalize_study(study: dict, base_dir: Path) -> dict:
@@ -41,17 +66,9 @@ def normalize_study(study: dict, base_dir: Path) -> dict:
             provider = arm.get("provider")
             if provider not in PROVIDERS:
                 raise ValueError(f"arm {name!r} has unsupported provider: {provider!r}")
-            prompt = arm.get("prompt", {})
-            if not isinstance(prompt, dict):
-                raise ValueError(f"arm {name!r} prompt must be an object")
-            for field in ("layout", "font"):
-                if field in prompt and type(prompt[field]) is not bool:
-                    raise ValueError(f"arm {name!r} prompt {field} must be a boolean")
+            validate_google_arm_options(name, provider, arm)
             normalized = dict(arm)
-            normalized["prompt"] = {
-                "layout": prompt.get("layout", True),
-                "font": prompt.get("font", True),
-            }
+            normalized["prompt"] = prompt_options(name, arm)
             if provider == "custom":
                 coordinates = arm.get("coordinates")
                 model = str(arm.get("model", "")).strip()
@@ -117,6 +134,8 @@ def normalize_study(study: dict, base_dir: Path) -> dict:
         if result.get("variants") and baseline not in result["variants"]:
             raise ValueError(f"baseline variant not found: {baseline!r}")
         result["baseline"] = baseline
+    if "pricing" in study:
+        result["pricing"] = normalize_pricing(study["pricing"])
     for field in ("review", "replay"):
         if field in study:
             if not isinstance(study[field], dict):

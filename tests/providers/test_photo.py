@@ -170,7 +170,7 @@ def _google_chunk(text: str | None = None, *, finish: str | None = None, thought
         candidate["content"]["parts"].append({"text": text, "thought": thought})
     if finish is not None:
         candidate["finishReason"] = finish
-    return {"candidates": [candidate], "modelVersion": "gemini-3.1-flash-lite"}
+    return {"candidates": [candidate]}
 
 
 def response_message(identifier="answer", phase="final_answer", text=""):
@@ -283,10 +283,19 @@ async def test_luna_dedicated_preopen_send_timing_partial_blocks_and_completion(
         await asyncio.wait_for(disconnected.wait(), 1)
 
 
-@pytest.mark.parametrize("model", ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"])
+@pytest.mark.parametrize(
+    ("model", "level"),
+    [
+        ("gemini-3.5-flash-lite", None),
+        ("gemini-helium", None),
+        ("gemini-helium", "low"),
+        ("gemini-helium", "medium"),
+    ],
+)
 async def test_google_metadata_only_preopen_and_selected_body_thought_filtering_partial_stream(
     tmp_path: Path,
     model: str,
+    level: str | None,
 ):
     photo = await synthetic_photo(tmp_path)
     block = '{"box_2d":[100,200,400,600],"source":"Hello","translation":"안녕"}'
@@ -298,7 +307,9 @@ async def test_google_metadata_only_preopen_and_selected_body_thought_filtering_
     ]
     async with ControlledGoogle(chunks) as server:
         server.pause_after = 2
-        connection = GooglePhotoConnection("synthetic-key", model=model, base_url=server.base_url)
+        connection = GooglePhotoConnection(
+            "synthetic-key", model=model, base_url=server.base_url, thinking_level=level
+        )
         await connection.preopen()
         assert [(method, body) for method, _, body, _, _ in server.requests] == [("GET", None)]
         assert connection.connect_ms > 0
@@ -316,13 +327,18 @@ async def test_google_metadata_only_preopen_and_selected_body_thought_filtering_
         assert pull_time <= sent.monotonic_time <= received
         assert target.endswith(f"/{model}:streamGenerateContent?alt=sse")
         assert headers["x-goog-api-key"] == "synthetic-key"
-        assert body["contents"][0]["parts"][0] == {
-            "inline_data": {"mime_type": "image/jpeg", "data": photo.jpeg_base64}
-        }
+        part = body["contents"][0]["parts"][0]
+        assert part["inline_data"] == {"mime_type": "image/jpeg", "data": photo.jpeg_base64}
         config = body["generationConfig"]
-        assert config["maxOutputTokens"] == 8192
-        assert config["thinkingConfig"] == {"thinkingLevel": "MINIMAL"}
-        assert config["mediaResolution"] == "MEDIA_RESOLUTION_HIGH"
+        assert config["thinkingConfig"] == {"thinkingLevel": (level or "minimal").upper()}
+        if model == "gemini-helium":
+            assert part["mediaResolution"] == {"level": "MEDIA_RESOLUTION_ULTRA_HIGH"}
+            assert "mediaResolution" not in config
+            assert config["maxOutputTokens"] > 8192
+        else:
+            assert "mediaResolution" not in part
+            assert config["mediaResolution"] == "MEDIA_RESOLUTION_HIGH"
+            assert config["maxOutputTokens"] == 8192
         assert not {"temperature", "topP", "topK"}.intersection(config)
         schema = config["responseJsonSchema"]["properties"]["blocks"]["items"]
         assert schema["required"] == ["box_2d", "source", "layout", "font", "translation"]
@@ -332,7 +348,7 @@ async def test_google_metadata_only_preopen_and_selected_body_thought_filtering_
         server.gate.set()
         remaining = [event async for event in stream]
         assert remaining[-1] == PhotoStreamCompleted(
-            {"promptTokenCount": 10, "candidatesTokenCount": 20}, "gemini-3.1-flash-lite"
+            {"promptTokenCount": 10, "candidatesTokenCount": 20}, model
         )
         await asyncio.wait_for(server.disconnected.wait(), 1)
 

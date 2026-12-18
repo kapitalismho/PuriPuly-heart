@@ -24,6 +24,7 @@ from puripuly_heart.app.ports.settings_view import (
     ImmediateSettingsIntent,
     LoopbackCaptureSettingsIntent,
     OpenRouterPkceTarget,
+    PhotoGeminiFallbackSettingsIntent,
     PhotoRouteSettingsIntent,
     PhotoServerSettingsIntent,
     PhotoStatusSnapshot,
@@ -1305,9 +1306,9 @@ class TranslatorApp:
             view.acknowledge_prompt_apply_settings(intent)
         self.application.refresh_settings_projection()
         if view is not None and (
-            isinstance(intent, PhotoServerSettingsIntent)
+            isinstance(intent, (PhotoServerSettingsIntent, PhotoGeminiFallbackSettingsIntent))
             or isinstance(intent, PhotoRouteSettingsIntent)
-            and intent.route == "custom"
+            and intent.route in {"custom", "gemini"}
         ):
             view.refresh_photo_status()
         self._sync_audio_test_dialog_if_stopped()
