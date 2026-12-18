@@ -1977,7 +1977,9 @@ async def test_broker_issue_blocking_operation_binding_clears_pending_without_re
     assert result.diagnostics is not None
     assert result.diagnostics.code == "broker_issue_failed"
     assert result.diagnostics.fields["response_shape"] == "operation_binding"
+    assert result.diagnostics.fields["managed_operation_state"] == "ACTIVE"
     assert result.diagnostics.fields["operation_binding_matches_request"] is False
+    assert result.diagnostics.fields["client_action"] == "wait"
     assert len(broker.requests) == 1
     assert broker.status_requests == []
     assert broker.resume_requests == []
@@ -1992,6 +1994,8 @@ async def test_discord_auth_issue_operation_binding_recovers_through_status() ->
         code="discord_operation_state",
         shape="operation_binding",
         managed_operation_state="CREATING",
+        operation_binding_matches_request=True,
+        client_action="wait",
     )
     broker = RecordingBrokerClient(
         broker_client.BrokerIssueResult(

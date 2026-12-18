@@ -246,6 +246,13 @@ async def test_prepare_resumes_retry_authorized_operation_to_ready() -> None:
         ),
         (
             "public_error_envelope",
+            "challenge_expired",
+            "discord_installation_already_issuing",
+            ManagedOpenRouterReleaseBehavior.RETRY,
+            "discord_auth.error.retry",
+        ),
+        (
+            "public_error_envelope",
             "trial_unavailable",
             None,
             ManagedOpenRouterReleaseBehavior.RETRY,
@@ -277,7 +284,11 @@ async def test_prepare_surfaces_discord_issue_precreation_rejection_without_poll
     retry_after_ms = 2_000 if subcode == "global_cap_reached" else None
     error = ManagedOpenRouterReleaseError(
         code=code,
-        error_class="retryable" if subcode in {None, "global_cap_reached"} else "terminal",
+        error_class=(
+            "retryable"
+            if subcode in {None, "global_cap_reached", "discord_installation_already_issuing"}
+            else "terminal"
+        ),
         message="broker rejection",
         operation="discord_issue",
         subcode=subcode,
@@ -346,24 +357,34 @@ async def test_prepare_keeps_pending_operation_for_matching_operation_binding_st
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("state", "client_action", "expected_behavior", "expected_message_key"),
+    ("state", "matches_request", "client_action", "expected_behavior", "expected_message_key"),
     (
         (
             "ACTIVE",
+            False,
             "wait",
             ManagedOpenRouterReleaseBehavior.STOP,
             "discord_auth.error.action_required",
         ),
         (
             "CREATING",
+            False,
             "wait",
             ManagedOpenRouterReleaseBehavior.RETRY,
             "discord_auth.error.retry",
+        ),
+        (
+            "FAILED",
+            True,
+            "action_required",
+            ManagedOpenRouterReleaseBehavior.STOP,
+            "discord_auth.error.action_required",
         ),
     ),
 )
 async def test_prepare_handles_blocking_operation_binding_conflict_without_recovery(
     state: str,
+    matches_request: bool,
     client_action: str,
     expected_behavior: ManagedOpenRouterReleaseBehavior,
     expected_message_key: str,
@@ -377,7 +398,7 @@ async def test_prepare_handles_blocking_operation_binding_conflict_without_recov
             code="discord_operation_state",
             shape="operation_binding",
             managed_operation_state=state,
-            operation_binding_matches_request=False,
+            operation_binding_matches_request=matches_request,
             client_action=client_action,
         ),
     )
@@ -396,9 +417,11 @@ async def test_prepare_handles_blocking_operation_binding_conflict_without_recov
     assert result.message_key == expected_message_key
     assert result.diagnostics is not None
     assert result.diagnostics.failure_diagnostics is not None
-    assert (
-        result.diagnostics.failure_diagnostics.fields["operation_binding_matches_request"] is False
-    )
+    fields = result.diagnostics.failure_diagnostics.fields
+    assert fields["response_shape"] == "operation_binding"
+    assert fields["managed_operation_state"] == state
+    assert fields["operation_binding_matches_request"] is matches_request
+    assert fields["client_action"] == client_action
     assert settings.managed_identity.pending_managed_operation_id is None
     assert secrets.get(MANAGED_OPERATION_RESUME_TOKEN_SECRET) is None
     assert [name for name, _payload in client.calls] == ["discord_start", "discord_issue"]

@@ -227,8 +227,7 @@ class ResolvedLLMAttemptPlan:
             raise ValueError("start_after_attempt_ms must be >= 0")
         triggers = tuple(self.start_on_retryable_errors_from)
         if any(
-            not isinstance(index, int) or isinstance(index, bool) or index < 0
-            for index in triggers
+            not isinstance(index, int) or isinstance(index, bool) or index < 0 for index in triggers
         ):
             raise ValueError("start_on_retryable_errors_from must contain non-negative indices")
         object.__setattr__(self, "start_on_retryable_errors_from", triggers)
@@ -278,7 +277,9 @@ class ResolvedLLMRoutePlan:
                     anchor = attempt.start_after_attempt_index
                     if anchor >= attempt_count or anchor >= index:
                         raise ValueError("route attempt delay anchor must be an earlier attempt")
-                if any(trigger >= attempt_count for trigger in attempt.start_on_retryable_errors_from):
+                if any(
+                    trigger >= attempt_count for trigger in attempt.start_on_retryable_errors_from
+                ):
                     raise ValueError("route error trigger index is out of range")
                 if attempt.promote_route is not None and attempt.promote_route not in known:
                     raise ValueError("route promotion target is unknown")

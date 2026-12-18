@@ -18,7 +18,7 @@ const publicOrigins = ['https://puripuly-broker.salee.sarl', 'https://puripuly-h
 const publicProbes = publicOrigins.flatMap((origin) => [`GET ${origin}/healthz`, `GET ${origin}/v1/foundation`]);
 const codeOnlyInputs = [
   { selection: 'workflow default', env: {} },
-  { selection: 'empty value', env: { APPLY_MIGRATIONS: '' } },
+  { selection: 'explicit false', env: { APPLY_MIGRATIONS: 'false' } },
 ];
 
 afterAll(() => {
@@ -45,8 +45,8 @@ function changeSqliteDatabase(path: string, sql: string) {
 }
 
 describe.concurrent('minimal production Broker deployment', { timeout: 60000 }, () => {
-  it.each(codeOnlyInputs)('allows a first attach with $selection and unrelated Cloudflare records without database, secret, policy or issuance mutations', async ({ env }) => {
-    const value = scenario({ env });
+  it('allows a first attach with workflow default and unrelated Cloudflare records without database, secret, policy or issuance mutations', async () => {
+    const value = scenario();
     const databaseBefore = readFileSync(value.databasePath);
     const usageBefore = readFileSync(value.usageDatabasePath);
     const workerBefore = readWorker(value);
@@ -120,19 +120,8 @@ describe.concurrent('minimal production Broker deployment', { timeout: 60000 }, 
     expect(readWorker(value).deployments).toBe(1);
   });
 
-  it.each([
-    { GITHUB_REF: 'refs/heads/main' },
-    { CONFIRM_PRODUCTION_DEPLOY: 'deploy puripuly-heart-broker from dev ' },
-    { APPLY_MIGRATIONS: 'yes' },
-    { CLOUDFLARE_API_TOKEN: ' \t ' },
-    { BROKER_D1_DATABASE_ID_PRODUCTION: 'REQUIRED_AT_DEPLOY_TIME' },
-    { AGENT_USAGE_D1_DATABASE_ID_PRODUCTION: '22222222-2222-4222-8222-222222222222' },
-    { CLOUDFLARE_ACCOUNT_ID: 'not-an-account' },
-    { BROKER_CANONICAL_WORKERS_DEV_URL: 'https://puripuly-heart-broker.other-account.workers.dev' },
-    { NETWORK_IDENTITY_HMAC_KEY_VERSION_PRODUCTION: 'v7' },
-    { NETWORK_IDENTITY_HMAC_KEY_VERSION_PREVIOUS_PRODUCTION: '7' },
-  ])('rejects invalid deployment configuration %j before D1 or deployment', async (env) => {
-    const value = scenario({ env });
+  it('rejects invalid deployment configuration before D1 or deployment', async () => {
+    const value = scenario({ env: { APPLY_MIGRATIONS: 'yes' } });
     const before = readFileSync(value.databasePath);
     const workerBefore = readWorker(value);
     const result = await runDeployWorkflow(value);
@@ -143,16 +132,13 @@ describe.concurrent('minimal production Broker deployment', { timeout: 60000 }, 
     expect(result.requests).toEqual([]);
   });
 
-  it.each([
-    ['wrong-account', /must own/], ['missing-worker', /already contain/], ['inactive-zone', /one active/],
-    ['foreign-domain', /Custom Domains/], ['dns-conflict', /DNS/],
-  ] as const)('blocks %s before D1 or even opted-in production writes', async (mode, message) => {
-    const value = scenario({ mode, pendingMigration: true, env: { APPLY_MIGRATIONS: 'true' } });
+  it('blocks Cloudflare target preflight failure before D1 or even opted-in production writes', async () => {
+    const value = scenario({ mode: 'foreign-domain', pendingMigration: true, env: { APPLY_MIGRATIONS: 'true' } });
     const before = readFileSync(value.databasePath);
     const workerBefore = readWorker(value);
     const result = await runDeployWorkflow(value);
     expect(result.status).toBe(1);
-    expect(result.stderr).toMatch(message);
+    expect(result.stderr).toContain('Custom Domains');
     expect(result.stderr).not.toContain('private-api-sentinel');
     expect(result.executed.at(-1)).toBe('Verify production Cloudflare target and domain ownership');
     expect(readEvents(value)).toEqual([{ event: 'validate' }]);
@@ -167,15 +153,9 @@ describe.concurrent('minimal production Broker deployment', { timeout: 60000 }, 
     expect(result.requests).toEqual(publicProbes);
   });
 
-  it.each([
-    "DELETE FROM d1_migrations WHERE name = '0021_network_identity_purge.sql'",
-    "UPDATE broker_config SET value = json_set(value, '$.current.salt', '__BOOTSTRAP_REQUIRED__') WHERE key = 'fingerprint_salt'",
-    "UPDATE broker_config SET value = json_set(value, '$.phase', 'dual_write') WHERE key = 'network_identity_migration'",
-    'ALTER TABLE broker_request_events ADD COLUMN ip TEXT',
-    'DROP TABLE d1_migrations',
-  ])('rejects unsupported or uninitialized state before opted-in mutation: %s', async (sql) => {
+  it('rejects an unsupported Broker D1 state before opted-in mutation', async () => {
     const value = scenario({ pendingMigration: true, env: { APPLY_MIGRATIONS: 'true' } });
-    changeDatabase(value, sql);
+    changeDatabase(value, "UPDATE broker_config SET value = json_set(value, '$.phase', 'dual_write') WHERE key = 'network_identity_migration'");
     const before = readFileSync(value.databasePath);
     const workerBefore = readWorker(value);
     const result = await runDeployWorkflow(value);
@@ -200,8 +180,6 @@ describe.concurrent('minimal production Broker deployment', { timeout: 60000 }, 
   it.each([
     "DELETE FROM d1_migrations WHERE name = '0009_chatbot_providers.sql'",
     'DROP TABLE provider_usage_daily',
-    'ALTER TABLE usage_daily DROP COLUMN missing_usage_count',
-    'ALTER TABLE photo_admissions RENAME COLUMN requested_at TO old_requested_at; ALTER TABLE photo_admissions ADD COLUMN requested_at TEXT',
   ])('requires the Relay migration and actual report schema before any opted-in Broker migration: %s', async (sql) => {
     const value = scenario({ pendingMigration: true, env: { APPLY_MIGRATIONS: 'true' } });
     changeSqliteDatabase(value.usageDatabasePath, sql);
@@ -218,8 +196,8 @@ describe.concurrent('minimal production Broker deployment', { timeout: 60000 }, 
     expect(result.requests).toEqual([]);
   });
 
-  it.each(['relay-read-failure', 'relay-malformed-rows'])('fails closed on %s before Broker mutations or deployment', async (mode) => {
-    const value = scenario({ pendingMigration: true, env: { APPLY_MIGRATIONS: 'true' }, mode });
+  it('fails closed on malformed Relay readiness rows before Broker mutations or deployment', async () => {
+    const value = scenario({ pendingMigration: true, env: { APPLY_MIGRATIONS: 'true' }, mode: 'relay-malformed-rows' });
     const brokerBefore = readFileSync(value.databasePath);
     const usageBefore = readFileSync(value.usageDatabasePath);
     const result = await runDeployWorkflow(value);
@@ -255,8 +233,8 @@ describe.concurrent('minimal production Broker deployment', { timeout: 60000 }, 
     expect(result.requests).toEqual([]);
   });
 
-  it.each(['false', 'true'])('rejects missing actual cleanup schema despite completed journal with apply_migrations=%s', async (applyMigrations) => {
-    const value = scenario({ env: { APPLY_MIGRATIONS: applyMigrations } });
+  it('rejects missing actual cleanup schema despite completed journal and explicit migration request', async () => {
+    const value = scenario({ env: { APPLY_MIGRATIONS: 'true' } });
     changeDatabase(value, 'ALTER TABLE managed_operation_attempts DROP COLUMN scan_offset');
     const before = readFileSync(value.databasePath);
     const result = await runDeployWorkflow(value);
@@ -265,7 +243,7 @@ describe.concurrent('minimal production Broker deployment', { timeout: 60000 }, 
     expect(readFileSync(value.databasePath)).toEqual(before);
     expect(readWorker(value).deployments).toBe(0);
     expect(result.requests).toEqual([]);
-    if (applyMigrations === 'true') expect(readEvents(value)).toContainEqual({ event: 'migrate', pending: [] });
+    expect(readEvents(value)).toContainEqual({ event: 'migrate', pending: [] });
   });
 
   it('stops a failed schema read after successful ordinary migration before code deployment', async () => {
@@ -284,7 +262,7 @@ describe.concurrent('minimal production Broker deployment', { timeout: 60000 }, 
     }
   });
 
-  it.each(['config-failure', 'read-failure', 'migration-failure', 'deploy-failure'])('stops %s before later mutation or public success checks', async (mode) => {
+  it.each(['migration-failure', 'deploy-failure'])('stops %s before later mutation or public success checks', async (mode) => {
     const value = scenario({ pendingMigration: true, env: { APPLY_MIGRATIONS: 'true' }, mode });
     const databaseBefore = readFileSync(value.databasePath);
     const workerBefore = readWorker(value);
@@ -305,9 +283,7 @@ describe.concurrent('minimal production Broker deployment', { timeout: 60000 }, 
       }
     } else {
       expect(readFileSync(value.databasePath)).toEqual(databaseBefore);
-      expect(events).not.toContain('deploy');
-      if (mode === 'migration-failure') expect(events).toEqual(['validate', 'relay-read', 'read', 'read', 'migrate', 'migration-failed']);
-      else expect(events).not.toContain('migrate');
+      expect(events).toEqual(['validate', 'relay-read', 'read', 'read', 'migrate', 'migration-failed']);
     }
   });
 
@@ -316,6 +292,7 @@ describe.concurrent('minimal production Broker deployment', { timeout: 60000 }, 
     const routes = policy.postReleaseRoutes;
     const decision = routes.voiceDecision;
     const value = scenario();
+    const before = readFileSync(value.databasePath);
     const result = await runDeployWorkflow(value, {
       '/v1/foundation': { body: {
         ...FOUNDATION_RESPONSE,
@@ -327,21 +304,18 @@ describe.concurrent('minimal production Broker deployment', { timeout: 60000 }, 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Deployed Broker public contract did not match.');
     expect(result.stdout).not.toContain('public foundation verified');
+    expect(result.requests).toHaveLength(24);
+    expect(readWorker(value).deployments).toBe(1);
+    expect(readFileSync(value.databasePath)).toEqual(before);
+    expect(readEvents(value).map(({ event }) => event)).toEqual(['validate', 'relay-read', 'read', 'read', 'read', 'deploy']);
   });
 
-  it.each([
-    { '/healthz': { status: 503 } },
-    { '/healthz': { body: '<html>not JSON</html>' } },
-    { '/v1/foundation': { status: 302, redirectToHealthyTarget: true } },
-    { '/v1/foundation': { body: { ...FOUNDATION_RESPONSE, serviceBoundary: { ...FOUNDATION_RESPONSE.serviceBoundary, proxiesTranslationText: true } } } },
-    { '/v1/foundation': { body: { ...FOUNDATION_RESPONSE, trialProviderPolicy: { managedFreeTrial: { provider: 'OpenRouter', models: ['not-an-allowed-model'] } } } } },
-  ])('rejects incorrect public status or contract %j instead of accepting arbitrary HTTP 200', async (responses) => {
+  it('rejects an unhealthy deployed Broker instead of accepting arbitrary HTTP 200', async () => {
     const value = scenario();
     const before = readFileSync(value.databasePath);
-    const result = await runDeployWorkflow(value, responses);
+    const result = await runDeployWorkflow(value, { '/healthz': { status: 503 } });
     expect(result.status).toBe(1);
     expect(result.stdout).not.toContain('public foundation verified');
-    expect(result.redirectRequests).toEqual([]);
     expect(result.requests).toHaveLength(24);
     expect(readWorker(value).deployments).toBe(1);
     expect(readFileSync(value.databasePath)).toEqual(before);

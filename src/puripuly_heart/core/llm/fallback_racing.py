@@ -55,8 +55,7 @@ class LLMProviderAttempt:
             raise ValueError("start_after_attempt_ms must be >= 0")
         triggers = tuple(self.start_on_retryable_errors_from)
         if any(
-            not isinstance(index, int) or isinstance(index, bool) or index < 0
-            for index in triggers
+            not isinstance(index, int) or isinstance(index, bool) or index < 0 for index in triggers
         ):
             raise ValueError("start_on_retryable_errors_from must contain non-negative indices")
         object.__setattr__(self, "start_on_retryable_errors_from", triggers)
@@ -102,7 +101,9 @@ class LLMProviderRoutePlan:
                     anchor = attempt.start_after_attempt_index
                     if anchor >= attempt_count or anchor >= index:
                         raise ValueError("route attempt delay anchor must be an earlier attempt")
-                if any(trigger >= attempt_count for trigger in attempt.start_on_retryable_errors_from):
+                if any(
+                    trigger >= attempt_count for trigger in attempt.start_on_retryable_errors_from
+                ):
                     raise ValueError("route error trigger index is out of range")
                 if attempt.promote_route is not None and attempt.promote_route not in known:
                     raise ValueError("route promotion target is unknown")
@@ -229,9 +230,7 @@ class FallbackRacingLLMProvider(LLMProvider):
         previous = self.route_plan.states[self._route_state.active_index].name
         switch_reason = "timeout_4s" if reason in {None, "timeout", "primary_error"} else reason
         self._route_state.active_index = target_index
-        self._route_state.next_probe_at = (
-            self.clock() + self.route_plan.cooldown_ms / 1000.0
-        )
+        self._route_state.next_probe_at = self.clock() + self.route_plan.cooldown_ms / 1000.0
         self._route_state.last_switch_reason = switch_reason
         logger.info(
             "[LLM] route switched active=%s->%s reason=%s",
@@ -464,9 +463,7 @@ class FallbackRacingLLMProvider(LLMProvider):
                         self._sleep(self.route_plan.probe_window_ms / 1000.0)
                     )
                 schedule_offset = 2 if probe_mode else 1
-                for index, attempt in enumerate(
-                    attempts[schedule_offset:], start=schedule_offset
-                ):
+                for index, attempt in enumerate(attempts[schedule_offset:], start=schedule_offset):
                     schedule_task = await self._create_tracked_task(
                         self._wait_for_attempt_start(
                             attempt,
@@ -475,9 +472,7 @@ class FallbackRacingLLMProvider(LLMProvider):
                             retryable_error_events=retryable_error_events,
                             started_events=started_events,
                             abort_event=(
-                                abort_event
-                                if route_mode and index != abort_exempt_index
-                                else None
+                                abort_event if route_mode and index != abort_exempt_index else None
                             ),
                         )
                     )
@@ -796,9 +791,7 @@ class FallbackRacingLLMProvider(LLMProvider):
         attempts = self.attempts
         if self.route_plan is not None:
             attempts = tuple(
-                attempt
-                for state in self.route_plan.states
-                for attempt in state.attempts
+                attempt for state in self.route_plan.states for attempt in state.attempts
             )
         for attempt in attempts:
             provider = attempt.provider
