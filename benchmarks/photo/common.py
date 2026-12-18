@@ -168,9 +168,7 @@ def validate_google_arm_options(
 ) -> tuple[str | None, str | None]:
     thinking = arm.get("thinking_level")
     media = arm.get("media_resolution")
-    if thinking is not None and (
-        type(thinking) is not str or thinking not in THINKING_LEVELS
-    ):
+    if thinking is not None and (type(thinking) is not str or thinking not in THINKING_LEVELS):
         raise ValueError(f"arm {name!r} thinking_level must be minimal, low or medium")
     if media is not None and (type(media) is not str or media not in MEDIA_RESOLUTIONS):
         raise ValueError(
@@ -302,15 +300,11 @@ def _empty_tokens() -> dict:
 def usage_tokens(usage, provider: str | None = None) -> dict:
     if not isinstance(usage, dict) or not usage:
         return _empty_tokens()
-    input_details_raw = usage.get(
-        "input_tokens_details", usage.get("prompt_tokens_details")
-    )
+    input_details_raw = usage.get("input_tokens_details", usage.get("prompt_tokens_details"))
     if input_details_raw is not None and not isinstance(input_details_raw, dict):
         return _empty_tokens()
     input_details = input_details_raw or {}
-    output_details_raw = usage.get(
-        "output_tokens_details", usage.get("completion_tokens_details")
-    )
+    output_details_raw = usage.get("output_tokens_details", usage.get("completion_tokens_details"))
     if output_details_raw is not None and not isinstance(output_details_raw, dict):
         return _empty_tokens()
     output_details = output_details_raw or {}
@@ -364,9 +358,7 @@ def usage_tokens(usage, provider: str | None = None) -> dict:
             return _empty_tokens()
     else:
         gemini = (
-            provider == "gemini"
-            or "promptTokenCount" in usage
-            or "thoughtsTokenCount" in usage
+            provider == "gemini" or "promptTokenCount" in usage or "thoughtsTokenCount" in usage
         )
         total_tokens = input_tokens + output_tokens + (thinking_tokens if gemini else 0)
     return {
@@ -403,11 +395,7 @@ def estimate_cost(
         return None, "rate_missing"
     if cache_write_tokens > 0 and cache_write_rate is None:
         return None, "rate_missing"
-    gemini = (
-        provider == "gemini"
-        or "promptTokenCount" in usage
-        or "thoughtsTokenCount" in usage
-    )
+    gemini = provider == "gemini" or "promptTokenCount" in usage or "thoughtsTokenCount" in usage
     billed_output = output_tokens + (thinking_tokens if gemini else 0)
     uncached = input_tokens - cached_tokens - cache_write_tokens
     input_cost = uncached * rates["input_per_million"]
@@ -424,8 +412,7 @@ def sum_tokens(rows: list[dict]) -> dict:
     result["cases"] = 0
     for row in rows:
         if not any(
-            type(row.get(key)) is int
-            for key in ("input_tokens", "output_tokens", "total_tokens")
+            type(row.get(key)) is int for key in ("input_tokens", "output_tokens", "total_tokens")
         ):
             continue
         result["cases"] += 1
@@ -541,9 +528,7 @@ def median_or_none(values: list[float | int | None]):
 
 def percentile_or_none(values: list[float | int | None], quantile: float):
     present = sorted(
-        value
-        for value in values
-        if type(value) in (int, float) and math.isfinite(value)
+        value for value in values if type(value) in (int, float) and math.isfinite(value)
     )
     if not present:
         return None
@@ -568,9 +553,7 @@ def ledger_events(round_dir: Path) -> list[dict]:
     return rows
 
 
-def ledger_budget(
-    round_dir: Path, study: dict, *, max_requests: int | None = None
-) -> dict:
+def ledger_budget(round_dir: Path, study: dict, *, max_requests: int | None = None) -> dict:
     round_dir = Path(round_dir)
     pricing = study.get("pricing") if isinstance(study, dict) else None
     starts = [event for event in ledger_events(round_dir) if event.get("event") == "start"]
@@ -597,7 +580,7 @@ def ledger_budget(
             raw_path = round_dir / "capture" / "arms" / arm / f"{case}.json"
             if raw_path.is_file():
                 raw = read_json(raw_path)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             raw = None
         cost = None
         if isinstance(raw, dict):
@@ -640,7 +623,7 @@ def capture_summary_max_requests(round_dir: Path) -> int | None:
         return None
     try:
         summary = read_json(path)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     if isinstance(summary, dict) and type(summary.get("max_requests")) is int:
         return summary["max_requests"]
