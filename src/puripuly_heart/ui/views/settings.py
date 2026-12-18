@@ -410,9 +410,13 @@ _TRANSLATION_CONNECTION_LABEL_KEYS = {
     TranslationConnection.CHATGPT: "settings.translation_connection.chatgpt",
     TranslationConnection.OPENROUTER: "settings.translation_connection.openrouter",
     TranslationConnection.OPENROUTER_KOREA: "settings.translation_connection.openrouter_korea",
-    TranslationConnection.OFFICIAL_BYOK: "settings.translation_connection.official_byok",
     TranslationConnection.OLLAMA: "settings.translation_connection.ollama",
     TranslationConnection.CUSTOM_HTTP: "settings.translation_connection.custom_http",
+}
+_OFFICIAL_CONNECTION_LABEL_KEYS = {
+    TranslationModel.DEEPSEEK_V4_FLASH_41: "settings.translation_connection.deepseek_api",
+    TranslationModel.QWEN_38_FLASH: "settings.translation_connection.alibaba_model_studio",
+    TranslationModel.GPT_6_LUNA: "settings.translation_connection.openai_api",
 }
 _TRANSLATION_CONNECTION_DESCRIPTION_KEYS = {
     TranslationConnection.CHATGPT: "settings.translation_connection.chatgpt.description",
@@ -3565,7 +3569,11 @@ class SettingsView(ft.Column):
     def _translation_model_display_label(self, model: TranslationModel) -> str:
         return t(_TRANSLATION_MODEL_LABEL_KEYS[model])
 
-    def _translation_connection_display_label(self, connection: TranslationConnection) -> str:
+    def _translation_connection_display_label(
+        self, connection: TranslationConnection, model: TranslationModel
+    ) -> str:
+        if connection == TranslationConnection.OFFICIAL_BYOK:
+            return t(_OFFICIAL_CONNECTION_LABEL_KEYS[model])
         return t(_TRANSLATION_CONNECTION_LABEL_KEYS[connection])
 
     def _translation_connection_display_description(self, connection: TranslationConnection) -> str:
@@ -3581,11 +3589,7 @@ class SettingsView(ft.Column):
         title = getattr(self, "_translation_connection_title", None)
         if title is None:
             return
-        title.value = t(
-            "settings.voice_translation.keyboard_connection"
-            if settings.self_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
-            else "settings.translation_connection"
-        )
+        title.value = t("settings.translation_connection")
 
     def _stored_openrouter_selection_alias(
         self, settings: ProviderSettingsSnapshot
@@ -3645,8 +3649,14 @@ class SettingsView(ft.Column):
         settings: ProviderSettingsSnapshot | None,
     ) -> str:
         if settings is None:
-            return self._translation_connection_display_label(TranslationConnection.MANAGED)
-        return self._translation_connection_display_label(settings.translation.connection)
+            return self._translation_connection_display_label(
+                TranslationConnection.MANAGED, TranslationModel.GEMMA4_26B_31B
+            )
+        if settings.self_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+            return t("settings.translation_connection.google_ai_studio")
+        return self._translation_connection_display_label(
+            settings.translation.connection, settings.translation.model
+        )
 
     def _telemetry_enabled_display_label(
         self,
@@ -4973,7 +4983,51 @@ class SettingsView(ft.Column):
             self._record_provider_edit(SelfVoiceRouteEdit(route))
         if settings.peer_voice_route != route:
             self._record_provider_edit(PeerVoiceRouteEdit(route))
-        self._provider_draft = replace(settings, self_voice_route=route, peer_voice_route=route)
+        draft = replace(settings, self_voice_route=route, peer_voice_route=route)
+        translation = settings.translation
+        keyboard = TranslationModel.INDEX_TRANSLATE_35B
+        direct = GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+        if (
+            route == direct
+            and settings.self_voice_route != direct
+            and translation.model != keyboard
+        ):
+            draft = self._provider_snapshot_with_translation(
+                draft,
+                replace(
+                    translation,
+                    model=keyboard,
+                    connection=TranslationConnection.PUBLIC_API,
+                    previous_llm_model=translation.model,
+                    connection_history=(
+                        *(
+                            entry
+                            for entry in translation.connection_history
+                            if entry[0] != translation.model
+                        ),
+                        (translation.model, translation.connection),
+                    ),
+                ),
+            )
+        elif (
+            route != direct
+            and settings.self_voice_route == direct
+            and translation.model == keyboard
+            and translation.previous_llm_model is not None
+        ):
+            previous = translation.previous_llm_model
+            draft = self._provider_snapshot_with_translation(
+                draft,
+                replace(
+                    translation,
+                    model=previous,
+                    connection=self._restore_translation_connection_for_model(
+                        previous, translation.connection_history
+                    ),
+                    previous_llm_model=None,
+                ),
+            )
+        self._provider_draft = draft
         self.has_provider_changes = True
         self._sync_stt_provider_labels(self._provider_draft)
         self._sync_translation_selection_controls(self._provider_draft)
@@ -5564,13 +5618,16 @@ class SettingsView(ft.Column):
             if display_settings is not None
             else TranslationModel.GEMMA4_26B_31B
         )
-        if model in MANAGED_GEMMA_MODELS:
+        if model in MANAGED_GEMMA_MODELS or (
+            display_settings is not None
+            and display_settings.self_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+        ):
             return
         connections = supported_translation_connections(model)
         options = [
             OptionItem(
                 value=connection.value,
-                label=self._translation_connection_display_label(connection),
+                label=self._translation_connection_display_label(connection, model),
                 description=self._translation_connection_display_description(connection),
             )
             for connection in connections

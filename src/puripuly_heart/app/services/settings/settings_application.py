@@ -133,7 +133,10 @@ from puripuly_heart.config.translation_values import (
     TranslationModel,
     provider_llm_for_translation,
 )
-from puripuly_heart.config.voice_routing import self_secondary_source_language_codes
+from puripuly_heart.config.voice_routing import (
+    self_secondary_source_language_codes,
+    with_self_voice_route,
+)
 from puripuly_heart.core.http_extensions import LoadedHttpExtension
 from puripuly_heart.core.messages import (
     RUNTIME_APPLY_STATUS_APPLIED,
@@ -857,8 +860,11 @@ def materialize_provider_apply_intent(
         elif isinstance(edit, SelfVoiceRouteEdit):
             updated = _with_intent(
                 updated,
-                translation=replace(updated.intent.translation, self_voice_route=edit.route),
+                translation=with_self_voice_route(updated.intent.translation, edit.route),
             )
+            materialized = materialize_translation(updated)
+            if isinstance(materialized, AppSettingsVNext):
+                updated = materialized
         elif isinstance(edit, PeerVoiceRouteEdit):
             updated = _with_intent(
                 updated,
