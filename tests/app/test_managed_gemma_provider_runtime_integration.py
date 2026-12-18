@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -12,7 +13,10 @@ from puripuly_heart.app.ports.managed_gemma_translation import (
     ManagedGemmaTranslationSelection,
 )
 from puripuly_heart.app.wiring import wiring_provider_runtime
-from puripuly_heart.app.wiring.wiring_managed_gemma import managed_gemma_selection
+from puripuly_heart.app.wiring.wiring_managed_gemma import (
+    managed_gemma_selection,
+    managed_gemma_selection_for_demand,
+)
 from puripuly_heart.app.wiring.wiring_provider_runtime import compose_provider_runtime
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import (
@@ -80,6 +84,7 @@ def _components(
     events: list[object],
     translation_enabled: bool | None = None,
     peer_translation_enabled: bool = False,
+    self_capture_provider: Callable[[], object | None] = lambda: None,
 ):
     async def no_op() -> None:
         return None
@@ -108,7 +113,7 @@ def _components(
         http_extensions=SimpleNamespace(),
         local_asr_runtime_provider=lambda: None,
         translation_runtime_configuration_provider=lambda: configuration,
-        self_capture_provider=lambda: None,
+        self_capture_provider=self_capture_provider,
         self_capture_owner=lambda: SimpleNamespace(),
         peer=lambda: peer,
         peer_state=lambda _settings: None,
@@ -272,6 +277,85 @@ async def test_provider_prepares_when_peer_translation_is_on(
 
     assert runtime.provider is provider
     assert events[:3] == ["prepare", "create", ("replace", provider)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("self_capture_active", "peer_source_mode", "expect_peer"),
+    [
+        (False, "manual", True),
+        (True, "manual", False),
+        (False, "auto", False),
+    ],
+)
+async def test_provider_prepares_matching_peer_final_identity_only_for_confirmed_listen_only_demand(
+    monkeypatch: pytest.MonkeyPatch,
+    self_capture_active: bool,
+    peer_source_mode: str,
+    expect_peer: bool,
+) -> None:
+    events: list[object] = []
+    prepared: list[ManagedGemmaTranslationSelection] = []
+    provider = object()
+    activation_runtime = object()
+
+    class ManagedGemma:
+        runtime = object()
+
+        async def prepare(self, selection: ManagedGemmaTranslationSelection) -> object:
+            prepared.append(selection)
+            return SimpleNamespace(runtime=activation_runtime, release=lambda: None)
+
+    def create_backend(**kwargs: object) -> object:
+        events.append("create")
+        assert kwargs["managed_gemma_runtime"] is activation_runtime
+        assert kwargs["managed_gemma_release"] is wiring_provider_runtime.noop_managed_gemma_release
+        return provider
+
+    monkeypatch.setattr(wiring_provider_runtime, "create_translation_backend", create_backend)
+    settings = _managed_settings()
+    settings = replace(
+        settings,
+        intent=replace(
+            settings.intent,
+            languages=replace(
+                settings.intent.languages,
+                peer_source_mode=peer_source_mode,
+            ),
+        ),
+        state=replace(
+            settings.state,
+            peer_translation=replace(settings.state.peer_translation, eula_accepted=True),
+        ),
+    )
+    runtime = RecordingLlmRuntime(events)
+    self_capture = SimpleNamespace(
+        snapshot=SimpleNamespace(desired_active=self_capture_active),
+    )
+    components = _components(
+        settings=settings,
+        runtime=runtime,
+        managed_gemma=ManagedGemma(),
+        events=events,
+        translation_enabled=True,
+        peer_translation_enabled=True,
+        self_capture_provider=lambda: self_capture,
+    )
+
+    await components.llm_rebuild.rebuild()
+
+    expected = managed_gemma_selection_for_demand(
+        settings,
+        translation_enabled=True,
+        peer_translation_requested=True,
+        self_capture_active=self_capture_active,
+    )
+    assert prepared == [expected]
+    if expect_peer:
+        assert (prepared[0].source_language, prepared[0].target_language) == ("en", "ko")
+        assert prepared[0] != managed_gemma_selection(settings)
+    else:
+        assert prepared[0] == managed_gemma_selection(settings)
 
 
 @pytest.mark.asyncio

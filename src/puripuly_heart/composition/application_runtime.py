@@ -36,6 +36,9 @@ from puripuly_heart.app.ports.capture_vad_runtime import (
 from puripuly_heart.app.ports.local_asr_production_evidence import (
     LocalASRProductionCompositionAccessPort,
 )
+from puripuly_heart.app.ports.managed_gemma_translation import (
+    ManagedGemmaTranslationSelection,
+)
 from puripuly_heart.app.ports.provider_channel_runtime import ProviderChannelResetPort
 from puripuly_heart.app.ports.provider_verifier import ProviderVerifierPort
 from puripuly_heart.app.ports.runtime_pipeline_lifecycle import (
@@ -202,6 +205,7 @@ from puripuly_heart.app.wiring.wiring_managed_account import (
 from puripuly_heart.app.wiring.wiring_managed_gemma import (
     create_managed_gemma_runtime,
     managed_gemma_selection,
+    managed_gemma_selection_for_demand,
     managed_gemma_translation_desired,
     sync_managed_gemma_demand,
 )
@@ -511,6 +515,7 @@ def compose_application_runtime(
     self_application: SelfCaptureApplicationOwner | None = None
     audio_test: AudioTestRuntime | None = None
     last_self_capture_lifecycle: str | None = None
+    last_self_capture_desired_active: bool | None = None
     vrc_mic_sync: OscControlIntegrationOwner | None = None
     manual_typing: ManualTypingOwner | None = None
     clipboard: ClipboardAutoTranslationOwner | None = None
@@ -716,7 +721,7 @@ def compose_application_runtime(
         ),
     )
 
-    def _managed_gemma_demand() -> tuple[bool, object | None]:
+    def _managed_gemma_demand() -> tuple[bool, AppSettingsVNext | None]:
         settings_value = current_settings()
         translation_on = translation_runtime_enabled()
         self_direct = uses_direct_voice(settings_value, "self")
@@ -730,6 +735,28 @@ def compose_application_runtime(
         )
         return desired, settings_value
 
+    def _managed_gemma_demand_selection(
+        settings_value: AppSettingsVNext | None,
+        *,
+        self_capture_active: bool | None = None,
+    ) -> ManagedGemmaTranslationSelection | None:
+        if settings_value is None:
+            return None
+        if self_capture_active is None:
+            owner = pipeline.self_capture
+            self_capture_active = bool(owner is not None and owner.snapshot.desired_active)
+        with contextlib.suppress(ValueError):
+            return managed_gemma_selection_for_demand(
+                settings_value,
+                translation_enabled=translation_runtime_enabled(),
+                peer_translation_requested=bool(
+                    settings.peer_translation_enabled()
+                    and settings_value.state.peer_translation.eula_accepted
+                ),
+                self_capture_active=self_capture_active,
+            )
+        return None
+
     async def sync_local_translation_demand() -> None:
         desired, settings_value = _managed_gemma_demand()
         if (
@@ -739,18 +766,26 @@ def compose_application_runtime(
         ):
             await provider_runtime.ensure_selected_translation()
             desired, settings_value = _managed_gemma_demand()
+        selection = _managed_gemma_demand_selection(settings_value) if desired else None
         await sync_managed_gemma_demand(
             managed_gemma=managed_gemma,
             settings=settings_value,
             desired=desired,
+            selection=selection,
         )
 
-    def schedule_local_translation_demand() -> None:
+    def schedule_local_translation_demand(
+        self_capture_active: bool | None = None,
+    ) -> None:
         desired, settings_value = _managed_gemma_demand()
-        selection = None
-        if desired and settings_value is not None:
-            with contextlib.suppress(ValueError):
-                selection = managed_gemma_selection(settings_value)
+        selection = (
+            _managed_gemma_demand_selection(
+                settings_value,
+                self_capture_active=self_capture_active,
+            )
+            if desired
+            else None
+        )
         managed_gemma.schedule_demand_sync(desired=desired, selection=selection)
 
     def require_runtime_components() -> RuntimeCompositionComponents:
@@ -1195,7 +1230,7 @@ def compose_application_runtime(
             vrc_mic_sync.publish_delta()
 
     def on_self_capture_state(snapshot: SelfCaptureSessionSnapshot) -> None:
-        nonlocal last_self_capture_lifecycle
+        nonlocal last_self_capture_lifecycle, last_self_capture_desired_active
         provider_status = getattr(snapshot.provider_status, "value", snapshot.provider_status)
         capture_state = getattr(snapshot.state, "value", snapshot.state)
         if snapshot.failure_reason is not None or capture_state == "faulted":
@@ -1245,6 +1280,12 @@ def compose_application_runtime(
         control_events.publish(
             {"topic": "capture", "channel": "self", "generation": snapshot.generation}
         )
+        if (
+            last_self_capture_desired_active is not None
+            and last_self_capture_desired_active != snapshot.desired_active
+        ):
+            schedule_local_translation_demand(self_capture_active=snapshot.desired_active)
+        last_self_capture_desired_active = snapshot.desired_active
 
     def on_peer_capture_state(snapshot: PeerCaptureSessionSnapshot) -> None:
         require_peer().owner.on_runtime_state_changed(snapshot)
