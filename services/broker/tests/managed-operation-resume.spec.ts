@@ -26,6 +26,8 @@ import {
   insertEntitlement,
   type TestBrokerEnv,
 } from './test-support/sqlite-d1';
+import { insertSubjectHook, updateAbuseRuntimeState } from './test-support/abuse-controls';
+import { normalizedErrorEnvelope } from './test-support/errors';
 import { saveOperationIssuanceContext as saveIssuanceContext } from '../src/managed-operation';
 
 const NOW_ISO = '2026-04-30T06:00:00.000Z';
@@ -257,6 +259,82 @@ function readDeliveries(env: TestBrokerEnv, operationId: string): Array<Record<s
   return env.__db
     .prepare('SELECT * FROM managed_key_deliveries WHERE operation_id = ? ORDER BY delivery_id ASC')
     .all(operationId) as Array<Record<string, unknown>>;
+}
+
+async function seedDiscordRetryOperation(
+  env: TestBrokerEnv,
+  options: {
+    installationId: string;
+    subjectRef: string;
+    hardwareHash: string;
+    entitlementStatus?: 'pending_release' | 'active';
+  },
+): Promise<{ operationId: string; resumeToken: string; devicePublicKey: string }> {
+  const devicePublicKey = `device-${options.installationId}`;
+  const entitlementStatus = options.entitlementStatus ?? 'pending_release';
+  env.__db
+    .prepare(
+      `INSERT INTO installations (
+        installation_id, device_public_key, hardware_hash, hardware_hash_salt_version,
+        app_version, created_at, last_seen_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      options.installationId,
+      devicePublicKey,
+      options.hardwareHash,
+      1,
+      APP_VERSION,
+      NOW_ISO,
+      NOW_ISO,
+    );
+  env.__db
+    .prepare(
+      `INSERT INTO discord_identities (discord_user_ref, entitlement_installation_id, status, created_at, updated_at)
+       VALUES (?, ?, 'issuing', ?, ?)`,
+    )
+    .run(options.subjectRef, options.installationId, NOW_ISO, NOW_ISO);
+  insertEntitlement(env, {
+    installation_id: options.installationId,
+    status: entitlementStatus,
+    budget_usd: 0.07,
+    managed_credential_ref:
+      entitlementStatus === 'active' ? 'hash-resume-lifetime-existing' : null,
+    issued_at: entitlementStatus === 'active' ? NOW_ISO : null,
+    expires_at: entitlementStatus === 'active' ? '2026-07-30T06:00:00.000Z' : null,
+    verified_hardware_hash: options.hardwareHash,
+    verified_hardware_hash_salt_version: 1,
+    discord_user_ref: options.subjectRef,
+    discord_issue_status: entitlementStatus === 'active' ? 'active' : 'issuing',
+    discord_issue_reserved_at: NOW_ISO,
+    discord_issue_delivered_at: entitlementStatus === 'active' ? NOW_ISO : null,
+  });
+  const operationId = buildManagedOperationId();
+  const resumeToken = buildManagedOperationResumeToken();
+  env.__db
+    .prepare(
+      `INSERT INTO managed_operations (
+        operation_id, issue_source, subject_ref, installation_id, device_public_key,
+        state, attempt_count, current_attempt_index, resume_token_hash, auth_expires_at,
+        failure_reason, client_action,
+        hardware_hash, hardware_hash_salt_version, app_version,
+        created_at, updated_at, last_reconciled_at, cleanup_attempts
+      ) VALUES (?, 'discord', ?, ?, ?, 'RETRY_READY', 0, 0, ?, ?, NULL, 'retry_authorized',
+        ?, 1, ?, ?, ?, NULL, 0)`,
+    )
+    .run(
+      operationId,
+      options.subjectRef,
+      options.installationId,
+      devicePublicKey,
+      await hashManagedOperationResumeToken(resumeToken),
+      new Date(Date.parse(NOW_ISO) + 60 * 60_000).toISOString(),
+      options.hardwareHash,
+      APP_VERSION,
+      NOW_ISO,
+      NOW_ISO,
+    );
+  return { operationId, resumeToken, devicePublicKey };
 }
 
 describe('managed operation resume issuance', () => {
@@ -1095,6 +1173,404 @@ describe('managed operation resume issuance', () => {
       state: 'RETRY_READY',
       client_action: 'retry_authorized',
     });
+  });
+
+  it('restores a Discord resume attempt when the active issuance brake rejects before child key creation', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    const installationId = 'install-discord-resume-brake';
+    const subjectRef = 'ph-discord-user-v1_resume_brake';
+    const hardwareHash = 'hardware-hash-resume-brake';
+    const seeded = await seedDiscordRetryOperation(env, {
+      installationId,
+      subjectRef,
+      hardwareHash,
+    });
+    updateAbuseRuntimeState(env, (state) => {
+      state.brake.active = true;
+      state.brake.reason = 'manual';
+      state.brake.changedAt = NOW_ISO;
+      state.brake.changedBy = 'operator';
+    });
+    const provider = mockProviderPlane();
+    stubFetch([(input, init) => provider.fetchMock(input, init)]);
+    const body = {
+      operation_id: seeded.operationId,
+      resume_token: seeded.resumeToken,
+      installation_id: installationId,
+    };
+
+    const rejected = await postResume(env, body);
+    expect(rejected.status).toBe(503);
+    await expect(rejected.json()).resolves.toEqual(
+      normalizedErrorEnvelope({
+        code: 'issuance_suspended',
+        class: 'retryable',
+        subcode: 'manual',
+        message: 'new entitlement issuance is temporarily suspended',
+        managedState: {
+          lifecycle: 'pending_release',
+          managed_availability: true,
+        },
+        currentEntitlement: {
+          provider: 'OpenRouter',
+          budget_usd: 0.07,
+          issued_at: null,
+          expires_at: null,
+        },
+      }),
+    );
+    expect(provider.createCalls).toBe(0);
+    await expect(getManagedOperation(env.BROKER_DB, seeded.operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'RETRY_READY',
+        client_action: 'retry_authorized',
+        attempt_count: 0,
+        current_attempt_index: 0,
+      }),
+    );
+    expect(readAttempts(env, seeded.operationId)).toEqual([]);
+
+    updateAbuseRuntimeState(env, (state) => {
+      state.brake.active = false;
+    });
+    const retried = await postResume(env, body);
+    expect(retried.status).toBe(200);
+    await expect(retried.json()).resolves.toMatchObject({
+      managed_credential_ref: expect.any(String),
+    });
+    expect(provider.createCalls).toBe(1);
+    await expect(getManagedOperation(env.BROKER_DB, seeded.operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'DELIVERY_PENDING',
+        attempt_count: 1,
+        current_attempt_index: 1,
+      }),
+    );
+    expect(readAttempts(env, seeded.operationId)).toEqual([
+      expect.objectContaining({ attempt_index: 1, outcome: 'created' }),
+    ]);
+  });
+
+  it('restores a Discord resume attempt when a policy hook rejects with trial_unavailable', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    const installationId = 'install-discord-resume-policy-hook';
+    const seeded = await seedDiscordRetryOperation(env, {
+      installationId,
+      subjectRef: 'ph-discord-user-v1_resume_policy_hook',
+      hardwareHash: 'hardware-hash-resume-policy-hook',
+    });
+    insertSubjectHook(env, {
+      hook_kind: 'denylist',
+      subject_type: 'installation_id',
+      subject_value: installationId,
+      outcome_code: 'trial_unavailable',
+      outcome_class: 'retryable',
+      reason: 'controlled policy hook',
+    });
+    const provider = mockProviderPlane();
+    stubFetch([(input, init) => provider.fetchMock(input, init)]);
+    const body = {
+      operation_id: seeded.operationId,
+      resume_token: seeded.resumeToken,
+      installation_id: installationId,
+    };
+
+    const rejected = await postResume(env, body);
+    expect(rejected.status).toBe(503);
+    const rejectedBody = await rejected.json() as {
+      error: { code: string; class: string; message: string };
+    };
+    expect(rejectedBody.error).toMatchObject({
+      code: 'trial_unavailable',
+      class: 'retryable',
+      message: 'controlled policy hook',
+    });
+    expect(provider.createCalls).toBe(0);
+    await expect(getManagedOperation(env.BROKER_DB, seeded.operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'RETRY_READY',
+        client_action: 'retry_authorized',
+        attempt_count: 0,
+        current_attempt_index: 0,
+      }),
+    );
+    expect(readAttempts(env, seeded.operationId)).toEqual([]);
+
+    env.__db
+      .prepare(`DELETE FROM broker_abuse_subject_hooks WHERE subject_value = ?`)
+      .run(installationId);
+    const retried = await postResume(env, body);
+    expect(retried.status).toBe(200);
+    await expect(retried.json()).resolves.toMatchObject({
+      managed_credential_ref: expect.any(String),
+    });
+    expect(provider.createCalls).toBe(1);
+    await expect(getManagedOperation(env.BROKER_DB, seeded.operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'DELIVERY_PENDING',
+        attempt_count: 1,
+        current_attempt_index: 1,
+      }),
+    );
+  });
+
+  it('restores a Discord resume attempt when reservation storage throws before child key creation', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    const installationId = 'install-discord-resume-storage-throw';
+    const seeded = await seedDiscordRetryOperation(env, {
+      installationId,
+      subjectRef: 'ph-discord-user-v1_resume_storage_throw',
+      hardwareHash: 'hardware-hash-resume-storage-throw',
+    });
+    const provider = mockProviderPlane();
+    stubFetch([(input, init) => provider.fetchMock(input, init)]);
+    env.__db.exec(
+      `CREATE TRIGGER fail_resume_binding_storage
+       BEFORE UPDATE ON installations
+       WHEN OLD.installation_id = '${installationId}'
+       BEGIN SELECT RAISE(ABORT, 'forced transient reservation failure'); END;`,
+    );
+    const body = {
+      operation_id: seeded.operationId,
+      resume_token: seeded.resumeToken,
+      installation_id: installationId,
+    };
+
+    const rejected = await postResume(env, body);
+    expect(rejected.status).toBe(200);
+    await expect(rejected.json()).resolves.toMatchObject({
+      ok: true,
+      state: 'RETRY_READY',
+      client_action: 'retry_authorized',
+      attempt_count: 0,
+      current_attempt_index: 0,
+    });
+    expect(provider.createCalls).toBe(0);
+    await expect(getManagedOperation(env.BROKER_DB, seeded.operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'RETRY_READY',
+        client_action: 'retry_authorized',
+        attempt_count: 0,
+        current_attempt_index: 0,
+      }),
+    );
+    expect(readAttempts(env, seeded.operationId)).toEqual([]);
+
+    env.__db.exec('DROP TRIGGER fail_resume_binding_storage');
+    const retried = await postResume(env, body);
+    expect(retried.status).toBe(200);
+    await expect(retried.json()).resolves.toMatchObject({
+      managed_credential_ref: expect.any(String),
+    });
+    expect(provider.createCalls).toBe(1);
+    await expect(getManagedOperation(env.BROKER_DB, seeded.operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'DELIVERY_PENDING',
+        attempt_count: 1,
+        current_attempt_index: 1,
+      }),
+    );
+    expect(readAttempts(env, seeded.operationId)).toEqual([
+      expect.objectContaining({ attempt_index: 1, outcome: 'created' }),
+    ]);
+  });
+
+  it('terminalizes a Discord resume attempt rejected for lifetime entitlement use', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    const installationId = 'install-discord-resume-lifetime';
+    const subjectRef = 'ph-discord-user-v1_resume_lifetime';
+    const seeded = await seedDiscordRetryOperation(env, {
+      installationId,
+      subjectRef,
+      hardwareHash: 'hardware-hash-resume-lifetime',
+      entitlementStatus: 'active',
+    });
+    const provider = mockProviderPlane();
+    stubFetch([(input, init) => provider.fetchMock(input, init)]);
+    const body = {
+      operation_id: seeded.operationId,
+      resume_token: seeded.resumeToken,
+      installation_id: installationId,
+    };
+
+    const response = await postResume(env, body);
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual(
+      normalizedErrorEnvelope({
+        code: 'trial_not_eligible',
+        class: 'terminal',
+        subcode: 'discord_lifetime_used',
+        message: 'Discord account has already used a managed trial',
+      }),
+    );
+    expect(provider.createCalls).toBe(0);
+    await expect(getManagedOperation(env.BROKER_DB, seeded.operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'FAILED',
+        client_action: 'action_required',
+        failure_reason: 'terminal_provider_failure',
+      }),
+    );
+    expect(readAttempts(env, seeded.operationId)).toEqual([
+      expect.objectContaining({ attempt_index: 1, outcome: 'cleaned' }),
+    ]);
+
+    const repeat = await postResume(env, body);
+    expect(repeat.status).toBe(200);
+    await expect(repeat.json()).resolves.toMatchObject({
+      ok: true,
+      state: 'FAILED',
+      client_action: 'action_required',
+    });
+    expect(readAttempts(env, seeded.operationId)).toHaveLength(1);
+  });
+
+  it('terminalizes a Discord resume attempt rejected for delivered hardware duplicate', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    const hardwareHash = 'hardware-hash-resume-hardware-duplicate';
+    env.__db
+      .prepare(
+        `INSERT INTO installations (
+          installation_id, device_public_key, hardware_hash, hardware_hash_salt_version,
+          app_version, created_at, last_seen_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        'install-discord-resume-hardware-existing',
+        'device-resume-hardware-existing',
+        hardwareHash,
+        1,
+        APP_VERSION,
+        NOW_ISO,
+        NOW_ISO,
+      );
+    insertEntitlement(env, {
+      installation_id: 'install-discord-resume-hardware-existing',
+      status: 'active',
+      budget_usd: 0.07,
+      managed_credential_ref: 'hash-resume-hardware-existing',
+      issued_at: NOW_ISO,
+      expires_at: '2026-07-30T06:00:00.000Z',
+      verified_hardware_hash: hardwareHash,
+      verified_hardware_hash_salt_version: 1,
+      discord_issue_status: 'active',
+      discord_issue_reserved_at: NOW_ISO,
+      discord_issue_delivered_at: NOW_ISO,
+    });
+    const seeded = await seedDiscordRetryOperation(env, {
+      installationId: 'install-discord-resume-hardware-new',
+      subjectRef: 'ph-discord-user-v1_resume_hardware_duplicate',
+      hardwareHash,
+    });
+    const provider = mockProviderPlane();
+    stubFetch([(input, init) => provider.fetchMock(input, init)]);
+
+    const response = await postResume(env, {
+      operation_id: seeded.operationId,
+      resume_token: seeded.resumeToken,
+      installation_id: 'install-discord-resume-hardware-new',
+    });
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual(
+      normalizedErrorEnvelope({
+        code: 'trial_not_eligible',
+        class: 'terminal',
+        subcode: 'hardware_duplicate',
+        message: 'This device has already used a managed trial',
+      }),
+    );
+    expect(provider.createCalls).toBe(0);
+    await expect(getManagedOperation(env.BROKER_DB, seeded.operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'FAILED',
+        client_action: 'action_required',
+        failure_reason: 'terminal_provider_failure',
+      }),
+    );
+    expect(readAttempts(env, seeded.operationId)).toEqual([
+      expect.objectContaining({ attempt_index: 1, outcome: 'cleaned' }),
+    ]);
+  });
+
+  it('restores a Discord resume attempt when entitlement reservation fails transiently', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    const installationId = 'install-discord-resume-transient';
+    const seeded = await seedDiscordRetryOperation(env, {
+      installationId,
+      subjectRef: 'ph-discord-user-v1_resume_transient',
+      hardwareHash: 'hardware-hash-resume-transient',
+    });
+    const provider = mockProviderPlane();
+    stubFetch([(input, init) => provider.fetchMock(input, init)]);
+    env.__db.exec(
+      `CREATE TRIGGER fail_transient_resume_binding
+       BEFORE UPDATE ON installations
+       WHEN OLD.installation_id = '${installationId}'
+       BEGIN SELECT RAISE(IGNORE); END;`,
+    );
+    const body = {
+      operation_id: seeded.operationId,
+      resume_token: seeded.resumeToken,
+      installation_id: installationId,
+    };
+
+    const rejected = await postResume(env, body);
+    expect(rejected.status).toBe(500);
+    await expect(rejected.json()).resolves.toEqual(
+      normalizedErrorEnvelope({
+        code: 'internal_error',
+        class: 'retryable',
+        subcode: 'entitlement_reservation_failed',
+        message: 'Managed entitlement reservation failed',
+      }),
+    );
+    expect(provider.createCalls).toBe(0);
+    await expect(getManagedOperation(env.BROKER_DB, seeded.operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'RETRY_READY',
+        client_action: 'retry_authorized',
+        attempt_count: 0,
+        current_attempt_index: 0,
+      }),
+    );
+    expect(readAttempts(env, seeded.operationId)).toEqual([]);
+
+    env.__db.exec('DROP TRIGGER fail_transient_resume_binding');
+    const retried = await postResume(env, body);
+    expect(retried.status).toBe(200);
+    await expect(retried.json()).resolves.toMatchObject({
+      managed_credential_ref: expect.any(String),
+    });
+    expect(provider.createCalls).toBe(1);
+    await expect(getManagedOperation(env.BROKER_DB, seeded.operationId)).resolves.toEqual(
+      expect.objectContaining({
+        state: 'DELIVERY_PENDING',
+        attempt_count: 1,
+        current_attempt_index: 1,
+      }),
+    );
+    expect(readAttempts(env, seeded.operationId)).toEqual([
+      expect.objectContaining({ attempt_index: 1, outcome: 'created' }),
+    ]);
   });
 
   it('rate-limits resume by installation and records request events', async () => {

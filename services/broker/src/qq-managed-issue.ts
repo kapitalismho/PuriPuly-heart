@@ -27,6 +27,7 @@ import {
   hasOtherLiveOperation,
   findConflictingOperationDelivery,
   releaseUnstartedOperationAttempt,
+  restoreUnstartedOperationAttempt,
 } from './managed-operation';
 import {
   deliverManagedCleanupIncident,
@@ -101,6 +102,8 @@ export async function issueQqManagedEntitlement(
   const issueBudgetUsd = sourcePolicy.budget_usd;
   let boundOperation: StrictManagedOperationRecord | null = null;
   let boundAttemptIndex: number | null = null;
+  let previousAttemptCount: number | null = null;
+  let previousCurrentAttemptIndex: number | null = null;
 
   try {
     const currentEntitlement = await getQqManagedEntitlement(
@@ -159,6 +162,8 @@ export async function issueQqManagedEntitlement(
           return c.json(operationBindingResponseBody(blocking, blockingAttempts));
         }
       }
+      previousAttemptCount = boundOperation.attempt_count;
+      previousCurrentAttemptIndex = boundOperation.current_attempt_index;
       const started = await startManagedOperationAttempt(c.env.BROKER_DB, boundOperation, input.now);
       if (!started.ok) {
         const attempts = await listManagedOperationAttempts(c.env.BROKER_DB, boundOperation.operation_id);
@@ -176,6 +181,24 @@ export async function issueQqManagedEntitlement(
       nowIso,
     });
     if (!reservation.ok) {
+      if (
+        boundOperation &&
+        boundAttemptIndex !== null &&
+        previousAttemptCount !== null &&
+        previousCurrentAttemptIndex !== null
+      ) {
+        await restoreUnstartedOperationAttempt(
+          c.env.BROKER_DB,
+          boundOperation.operation_id,
+          boundAttemptIndex,
+          {
+            previousAttemptCount,
+            previousCurrentAttemptIndex,
+            now: input.now,
+            terminal: reservation.reason === 'lifetime_used',
+          },
+        );
+      }
       return qqReservationErrorResponse(c, reservation);
     }
     reservationCreated = true;
@@ -189,6 +212,23 @@ export async function issueQqManagedEntitlement(
         issueRef: issueMetadata.issueRef,
       });
       reservationCreated = false;
+      if (
+        boundOperation &&
+        boundAttemptIndex !== null &&
+        previousAttemptCount !== null &&
+        previousCurrentAttemptIndex !== null
+      ) {
+        await restoreUnstartedOperationAttempt(
+          c.env.BROKER_DB,
+          boundOperation.operation_id,
+          boundAttemptIndex,
+          {
+            previousAttemptCount,
+            previousCurrentAttemptIndex,
+            now: input.now,
+          },
+        );
+      }
       return publicErrorResponse(c, 503, {
         code: 'issuance_suspended',
         class: 'retryable',
@@ -356,25 +396,46 @@ export async function issueQqManagedEntitlement(
     ) {
       childKey = error.createdChildKey;
     }
+    const definitiveCreateRejection =
+      isDefinitiveManagedChildKeyCreateRejection(error);
+    const restoredUnstarted =
+      boundOperation !== null &&
+      boundAttemptIndex !== null &&
+      childKey === null &&
+      !childKeyCreationStarted &&
+      !definitiveCreateRejection &&
+      previousAttemptCount !== null &&
+      previousCurrentAttemptIndex !== null
+        ? await restoreUnstartedOperationAttempt(
+            c.env.BROKER_DB,
+            boundOperation.operation_id,
+            boundAttemptIndex,
+            {
+              previousAttemptCount,
+              previousCurrentAttemptIndex,
+              now: input.now,
+            },
+          )
+        : false;
 
     if (boundOperation && boundAttemptIndex !== null) {
       if (childKey) {
         await recordAttemptCredential(c.env.BROKER_DB, boundOperation.operation_id, boundAttemptIndex, childKey.hash, input.now);
       }
-      await markAttemptUnknown(c.env.BROKER_DB, boundOperation.operation_id, boundAttemptIndex, input.now);
+      if (!restoredUnstarted) {
+        await markAttemptUnknown(c.env.BROKER_DB, boundOperation.operation_id, boundAttemptIndex, input.now);
+      }
     }
     let boundProviderCleanupVerified = false;
-    if (boundOperation && isDefinitiveManagedChildKeyCreateRejection(error)) {
+    if (boundOperation && definitiveCreateRejection) {
       await failManagedOperationTerminal(c.env.BROKER_DB, boundOperation, input.now, 'terminal_provider_failure');
-    } else if (boundOperation && boundAttemptIndex !== null) {
+    } else if (boundOperation && boundAttemptIndex !== null && !restoredUnstarted) {
       const reconciled = await reconcileUnknownAttempt(c.env.BROKER_DB, c.env.OPENROUTER_MANAGEMENT_API_KEY, { ...boundOperation, current_attempt_index: boundAttemptIndex }, input.now);
       boundProviderCleanupVerified = reconciled?.state === 'RETRY_READY' || reconciled?.state === 'CLEAN';
     }
 
     if (reservationCreated) {
       if (!childKey) {
-        const definitiveCreateRejection =
-          isDefinitiveManagedChildKeyCreateRejection(error);
         if (
           !childKeyCreationStarted ||
           definitiveCreateRejection ||
@@ -418,6 +479,8 @@ export async function executeQqResumeIssuance(
   input: {
     operation: StrictManagedOperationRecord;
     attemptIndex: number;
+    previousAttemptCount: number;
+    previousCurrentAttemptIndex: number;
     hasLiveDelivery: boolean;
     now: Date;
     nowIso: string;
@@ -425,6 +488,11 @@ export async function executeQqResumeIssuance(
 ): Promise<Response> {
   const db = c.env.BROKER_DB;
   const operation = input.operation;
+  const restoreInput = {
+    previousAttemptCount: input.previousAttemptCount,
+    previousCurrentAttemptIndex: input.previousCurrentAttemptIndex,
+    now: input.now,
+  };
   const qqSubjectRef = operation.subject_ref;
   const installationId = operation.installation_id;
   const sourcePolicy = getManagedIssuanceSourcePolicy(ISSUE_SOURCE);
@@ -448,8 +516,7 @@ export async function executeQqResumeIssuance(
         excludeOperationId: operation.operation_id,
       });
       if (blocked) {
-        await markAttemptUnknown(db, operation.operation_id, input.attemptIndex, input.now);
-        await releaseUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, input.now);
+        await restoreUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, restoreInput);
         const attempts = await listManagedOperationAttempts(db, operation.operation_id);
         const current = await getManagedOperationStatusSnapshot(db, operation.operation_id);
         return c.json(await buildManagedOperationStatusBodyWithDelivery(db, current ?? operation, attempts));
@@ -474,16 +541,17 @@ export async function executeQqResumeIssuance(
   try {
     const currentEntitlement = await getQqManagedEntitlement(db, qqSubjectRef);
     if (currentEntitlement && isLifetimeBlockingQqEntitlement(currentEntitlement)) {
-      await releaseUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, input.now);
-      await failManagedOperationTerminal(db, operation, input.now, 'terminal_provider_failure');
+      await restoreUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, {
+        ...restoreInput,
+        terminal: true,
+      });
       const attempts = await listManagedOperationAttempts(db, operation.operation_id);
       const terminal = await getManagedOperationStatusSnapshot(db, operation.operation_id);
       return c.json(await buildManagedOperationStatusBodyWithDelivery(db, terminal ?? operation, attempts));
     }
     const brakeDecision = await checkActiveIssuanceBrake(db, currentEntitlement);
     if (brakeDecision) {
-      await markAttemptUnknown(db, operation.operation_id, input.attemptIndex, input.now);
-      await releaseUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, input.now);
+      await restoreUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, restoreInput);
       return abuseDecisionResponse(c, brakeDecision);
     }
     const reservation = await reserveQqManagedEntitlement(c.env, {
@@ -494,29 +562,24 @@ export async function executeQqResumeIssuance(
       nowIso: input.nowIso,
     });
     if (!reservation.ok) {
-      await markAttemptUnknown(db, operation.operation_id, input.attemptIndex, input.now);
       if (reservation.reason === 'lifetime_used') {
-        await failManagedOperationTerminal(db, operation, input.now, 'terminal_provider_failure');
+        await restoreUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, {
+          ...restoreInput,
+          terminal: true,
+        });
         const attempts = await listManagedOperationAttempts(db, operation.operation_id);
         const terminal = await getManagedOperationStatusSnapshot(db, operation.operation_id);
         return c.json(await buildManagedOperationStatusBodyWithDelivery(db, terminal ?? operation, attempts));
       }
-      if (reservation.reason === 'already_issuing') {
-        await releaseUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, input.now);
-        return qqReservationErrorResponse(c, reservation);
-      }
-      await releaseUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, input.now);
-      const attempts = await listManagedOperationAttempts(db, operation.operation_id);
-      const current = await getManagedOperationStatusSnapshot(db, operation.operation_id);
-      return c.json(await buildManagedOperationStatusBodyWithDelivery(db, current ?? operation, attempts));
+      await restoreUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, restoreInput);
+      return qqReservationErrorResponse(c, reservation);
     }
     const cap = await getManagedDailyIssuanceCapState(db, input.now, {
       excludeCurrent: { issueSource: ISSUE_SOURCE, subjectRef: qqSubjectRef, issueRef },
     });
     if (cap.reached) {
       await releaseQqReservationBeforeChildKey(db, { qqSubjectRef, issueRef });
-      await markAttemptUnknown(db, operation.operation_id, input.attemptIndex, input.now);
-      await releaseUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, input.now);
+      await restoreUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, restoreInput);
       return publicErrorResponse(c, 503, {
         code: 'issuance_suspended',
         class: 'retryable',
@@ -621,8 +684,21 @@ export async function executeQqResumeIssuance(
     if (childKey) {
       await recordAttemptCredential(db, operation.operation_id, input.attemptIndex, childKey.hash, input.now);
     }
-    await markAttemptUnknown(db, operation.operation_id, input.attemptIndex, input.now);
-    if (isDefinitiveManagedChildKeyCreateRejection(error)) {
+    const definitiveCreateRejection =
+      isDefinitiveManagedChildKeyCreateRejection(error);
+    const restoredUnstarted =
+      childKey === null && !childKeyCreationStarted && !definitiveCreateRejection
+        ? await restoreUnstartedOperationAttempt(
+            db,
+            operation.operation_id,
+            input.attemptIndex,
+            restoreInput,
+          )
+        : false;
+    if (!restoredUnstarted) {
+      await markAttemptUnknown(db, operation.operation_id, input.attemptIndex, input.now);
+    }
+    if (definitiveCreateRejection) {
       await failManagedOperationTerminal(db, operation, input.now, 'terminal_provider_failure');
       const attempts = await listManagedOperationAttempts(db, operation.operation_id);
       const terminal = await getManagedOperationStatusSnapshot(db, operation.operation_id);
@@ -630,7 +706,9 @@ export async function executeQqResumeIssuance(
     }
     if (!childKeyCreationStarted) {
       await bestEffortReleaseQqReservationBeforeChildKey(db, { qqSubjectRef, issueRef });
-      await releaseUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, input.now);
+      if (!restoredUnstarted) {
+        await releaseUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, input.now);
+      }
     }
     const attempts = await listManagedOperationAttempts(db, operation.operation_id);
     const current = await getManagedOperationStatusSnapshot(db, operation.operation_id);

@@ -89,6 +89,9 @@ def managed_gemma_prefix_refresh_required(
         or previous.intent.translation.model != model
         or transition.source_language_changed
         or transition.target_language_changed
+        or transition.effective_peer_source_changed
+        or transition.effective_peer_target_changed
+        or transition.peer_source_mode_changed
         or resolve_system_prompt(previous.intent.prompts.system_prompt_override)
         != resolve_system_prompt(settings.intent.prompts.system_prompt_override)
     )
@@ -272,9 +275,13 @@ class SettingsRuntimeEffectsAdapter:
             else None
         )
         previous_peer_source_mode = (
-            previous_settings.intent.languages.peer_source_mode
-            if previous_settings is not None
-            else None
+            previous_configuration.peer_source_mode
+            if previous_configuration is not None
+            else (
+                previous_settings.intent.languages.peer_source_mode
+                if previous_settings is not None
+                else None
+            )
         )
         previous_effective_peer_source = (
             self._effective_peer_language(
@@ -433,16 +440,33 @@ class SettingsRuntimeEffectsAdapter:
             current=current,
         )
         pending = self._state.preset_language_cleanup
+        config_change: TranslationRuntimeConfigChange | None = None
         if next_config != current:
-            change = owner.replace(next_config)
-            if change.self_language_changed:
+            config_change = owner.replace(next_config)
+            if config_change.self_language_changed:
                 pending.add("self")
-            if change.peer_language_changed:
+            if config_change.peer_language_changed:
                 pending.add("peer")
         for channel in ("self", "peer"):
             if channel in pending:
                 await self._clear_language_runtime_state(channel, strict_runtime_errors=True)
                 pending.remove(channel)
+        if (
+            config_change is not None
+            and settings.intent.translation.model in MANAGED_GEMMA_MODELS
+            and self._runtime_signatures.last_llm_selection is not None
+            and self._runtime_signatures.last_llm_selection[1] == settings.intent.translation.model
+            and (
+                config_change.before.value.source_language
+                != config_change.after.value.source_language
+                or config_change.before.value.target_language
+                != config_change.after.value.target_language
+                or config_change.peer_language_changed
+                or "system_prompt" in config_change.changed_fields
+            )
+            and not await self._rebuild_managed_gemma()
+        ):
+            raise RuntimeError("managed Gemma prefix rebuild failed")
 
     def _self_runtime_converged(self, settings: AppSettingsVNext) -> bool | None:
         capture_provider = getattr(self, "_self_capture", None)

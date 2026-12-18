@@ -9,6 +9,7 @@ import pytest
 from puripuly_heart.app.ports.settings_runtime_effects import SettingsRuntimeTransition
 from puripuly_heart.app.services.settings.settings_runtime_effects import (
     SettingsRuntimeEffectsAdapter,
+    managed_gemma_prefix_refresh_required,
 )
 from puripuly_heart.app.wiring.wiring_provider_runtime import (
     project_translation_runtime_settings_from_vnext,
@@ -131,6 +132,154 @@ def _transition_without_capture(
         peer_source_mode_changed=False,
         desktop_runtime_controls=(),
     )
+
+
+@pytest.mark.parametrize(
+    "changed_field",
+    [
+        "effective_peer_source_changed",
+        "effective_peer_target_changed",
+        "peer_source_mode_changed",
+    ],
+)
+def test_managed_gemma_prefix_refresh_required_for_peer_direction_change(
+    changed_field: str,
+) -> None:
+    previous = AppSettingsVNext()
+    previous = replace(
+        previous,
+        intent=replace(
+            previous.intent,
+            translation=replace(
+                previous.intent.translation,
+                model="managed_gemma",
+                connection="cpu",
+            ),
+        ),
+    )
+    transition = _transition_without_capture(previous, previous)
+    transition = replace(transition, **{changed_field: True})
+
+    assert managed_gemma_prefix_refresh_required(transition) is True
+
+
+@pytest.mark.asyncio
+async def test_prepare_detects_peer_source_mode_change_after_canonical_commit() -> None:
+    base = AppSettingsVNext()
+    manual = replace(
+        base,
+        intent=replace(
+            base.intent,
+            translation=replace(
+                base.intent.translation,
+                model="managed_gemma",
+                connection="cpu",
+            ),
+            languages=replace(
+                base.intent.languages,
+                peer_source_mode="manual",
+                peer_source_language="en",
+                peer_target_language="ko",
+            ),
+        ),
+    )
+    automatic = replace(
+        manual,
+        intent=replace(
+            manual.intent,
+            languages=replace(manual.intent.languages, peer_source_mode="auto"),
+        ),
+    )
+    owner = TranslationRuntimeConfigurationOwner(
+        build_translation_runtime_config(project_translation_runtime_settings_from_vnext(manual))
+    )
+    adapter = object.__new__(SettingsRuntimeEffectsAdapter)
+    adapter._state = SimpleNamespace(audio_test_signature=None)
+    adapter._audio_test = SimpleNamespace(
+        audio_signature=lambda _settings: "audio",
+        stop=_AsyncNoop().inspect_cpu,
+    )
+    adapter._presentation = SimpleNamespace(current_locale=lambda: "en")
+    adapter._settings = SimpleNamespace(
+        overlay_enabled=lambda: False,
+        peer_translation_enabled=lambda: False,
+        set_overlay_enabled=lambda _enabled: None,
+    )
+    adapter._overlay = SimpleNamespace(
+        snapshot=SimpleNamespace(fallback_active=False),
+        target_for_state=lambda _state: "desktop",
+        previous_target_for_apply=lambda: "desktop",
+        clear_fallback=lambda: None,
+        current_presenter=lambda: None,
+    )
+    adapter._overlay_state_provider = lambda _settings, overlay_enabled: "desktop"
+    adapter._desktop_overlay = SimpleNamespace(prepare_settings_update=lambda _prev, _next: ())
+    adapter._peer = SimpleNamespace(
+        owner=SimpleNamespace(
+            last_intent_enabled=False,
+            last_activation_requested=False,
+            last_runtime_signature=None,
+        )
+    )
+    adapter._runtime_signatures = SimpleNamespace(last_self_runtime=None)
+    adapter._pipeline = SimpleNamespace(
+        translation_output_projection=None,
+        translation_runtime_configuration=owner,
+    )
+    adapter._canonical_settings = lambda value: value
+
+    transition = await adapter.prepare(automatic, automatic)
+
+    assert transition.peer_source_mode_changed is True
+
+
+@pytest.mark.asyncio
+async def test_preset_peer_source_change_refreshes_managed_gemma_prefix() -> None:
+    base = AppSettingsVNext()
+    manual = replace(
+        base,
+        intent=replace(
+            base.intent,
+            translation=replace(
+                base.intent.translation,
+                model="managed_gemma",
+                connection="cpu",
+            ),
+            languages=replace(
+                base.intent.languages,
+                peer_source_mode="manual",
+                peer_source_language="en",
+                peer_target_language="ko",
+            ),
+        ),
+    )
+    automatic = replace(
+        manual,
+        intent=replace(
+            manual.intent,
+            languages=replace(manual.intent.languages, peer_source_mode="auto"),
+        ),
+    )
+    owner = TranslationRuntimeConfigurationOwner(
+        build_translation_runtime_config(project_translation_runtime_settings_from_vnext(manual))
+    )
+    adapter = _adapter_for_apply(owner)
+    adapter._state = SimpleNamespace(preset_language_cleanup=set())
+    adapter._runtime_signatures = SimpleNamespace(
+        last_llm_selection=("managed_gemma", "managed_gemma", "cpu"),
+    )
+    rebuilt: list[bool] = []
+
+    async def rebuild() -> bool:
+        rebuilt.append(True)
+        return True
+
+    adapter._rebuild_managed_gemma = rebuild
+
+    await adapter.apply_preset_configuration(automatic)
+
+    assert rebuilt == [True]
+    assert owner.snapshot().value.peer_source_mode == "auto"
 
 
 @pytest.mark.asyncio

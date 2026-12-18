@@ -778,6 +778,11 @@ class QqManagedAuthService:
         ):
             await self._clear_qq_operation()
             return assertion
+        if assertion.diagnostics is not None and _precreation_rejection_fields(
+            assertion.diagnostics.fields
+        ):
+            await self._clear_qq_operation()
+            return assertion
         try:
             first_probe = await self._fetch_operation_status(
                 operation.operation_id,
@@ -1009,10 +1014,21 @@ class QqManagedAuthService:
                     return acknowledged
                 pending_probe = "fetch"
                 continue
-            if probe.client_action == "retry_authorized":
+            if probe.client_action == "retry_authorized" or (
+                probe.operation_status in {"AUTHENTICATED", "ISSUE_READY"}
+                and probe.client_action == "wait"
+            ):
                 resumed = await self._call_resume(operation, resume_token)
                 if resumed is not None and resumed.diagnostics is not None:
                     last_diagnostics = resumed.diagnostics
+                if (
+                    resumed is not None
+                    and not resumed.succeeded
+                    and resumed.diagnostics is not None
+                    and _precreation_rejection_fields(resumed.diagnostics.fields)
+                ):
+                    await self._clear_qq_operation()
+                    return _qq_operation_rejection_result(operation, resumed.diagnostics)
                 if resumed is not None and (
                     resumed.operation_status == "FAILED"
                     or resumed.client_action == "action_required"
@@ -1035,6 +1051,9 @@ class QqManagedAuthService:
                             operation=operation,
                             credential=resumed_converted,
                         )
+                    if resumed.operation_status in {"AUTHENTICATED", "ISSUE_READY", "RETRY_READY"}:
+                        await self._clear_qq_operation()
+                        return _qq_operation_conflict_result(operation, resumed)
                 pending_probe = "fetch"
                 continue
             if probe.client_action == "action_required":
@@ -1619,6 +1638,94 @@ def _qq_operation_active_recovered_result(
             code="qq_managed_operation_active_recovered",
             category=DIAGNOSTIC_CATEGORY_TRANSACTION,
             fields=fields,
+        ),
+    )
+
+
+def _precreation_rejection_fields(fields: Mapping[str, object]) -> bool:
+    return fields.get("dispatch_certainty") == "response_received" and fields.get(
+        "broker_subcode"
+    ) in {
+        "global_cap_reached",
+        "qq_already_issuing",
+        "qq_lifetime_used",
+        "entitlement_reservation_failed",
+    }
+
+
+def _operation_rejection_subcode(
+    fields: Mapping[str, object],
+) -> QqManagedAssertionFailureSubcode:
+    broker_subcode = fields.get("broker_subcode")
+    if broker_subcode in {"global_cap_reached", "qq_already_issuing"}:
+        return "rate_limited"
+    if broker_subcode == "qq_lifetime_used":
+        return "lifetime_used"
+    return "key_unavailable"
+
+
+def _qq_operation_conflict_result(
+    operation: ManagedOperationIdentity,
+    probe: ManagedOperationStatusResult,
+) -> TransactionResult:
+    return TransactionResult(
+        status=TRANSACTION_STATUS_PROVIDER_VERIFICATION_FAILED,
+        message=_message("qq_managed_auth.rate_limited", severity=SEVERITY_WARNING),
+        diagnostics=_diagnostics(
+            operation="recover_qq_managed_operation",
+            code="operation_resume_failed",
+            category=DIAGNOSTIC_CATEGORY_RATE_LIMIT,
+            fields={
+                "phase": "remote_managed_operation_recovery",
+                "qq_failure_subcode": "rate_limited",
+                "managed_operation_id": operation.operation_id,
+                "managed_operation_state": probe.operation_status,
+                "secret_write_succeeded": False,
+                "settings_commit_succeeded": False,
+            },
+        ),
+    )
+
+
+def _qq_operation_rejection_result(
+    operation: ManagedOperationIdentity,
+    diagnostics: ErrorDiagnostics,
+) -> TransactionResult:
+    detail = safe_fields(diagnostics.fields)
+    failure_subcode = _operation_rejection_subcode(detail)
+    retry_after_ms = diagnostics.retry_after_ms
+    category = _category_for_failure_subcode(failure_subcode)
+    message_key = f"qq_managed_auth.{failure_subcode}"
+    if detail.get("broker_code") == "internal_error":
+        message_key = "qq_managed_auth.broker_unavailable"
+    safe_cause = replace(
+        diagnostics,
+        operation="recover_qq_managed_operation",
+        code="operation_resume_failed",
+        category=category,
+        retry_after_ms=retry_after_ms,
+    )
+    return TransactionResult(
+        status=TRANSACTION_STATUS_PROVIDER_VERIFICATION_FAILED,
+        message=_message(
+            message_key,
+            severity=SEVERITY_WARNING if failure_subcode == "rate_limited" else SEVERITY_ERROR,
+            params={"retry_after_ms": retry_after_ms} if retry_after_ms is not None else {},
+        ),
+        diagnostics=_diagnostics(
+            operation="recover_qq_managed_operation",
+            code="operation_resume_failed",
+            category=category,
+            retry_after_ms=retry_after_ms,
+            cause=safe_cause,
+            fields={
+                **detail,
+                "phase": "remote_managed_operation_recovery",
+                "qq_failure_subcode": failure_subcode,
+                "managed_operation_id": operation.operation_id,
+                "secret_write_succeeded": False,
+                "settings_commit_succeeded": False,
+            },
         ),
     )
 

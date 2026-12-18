@@ -17,7 +17,7 @@ import {
 
 import { resolveNetworkIdentityWriteMode, type NetworkIdentitySecrets } from './network-identity';
 import { resolveBrokerRequestEventIpMatch } from './abuse-controls';
-import { bindOperationForIssue, buildManagedOperationStatusBodyWithDelivery, createManagedOperationChildKey, failManagedOperationTerminal, getManagedOperationStatusSnapshot, markOperationActiveOnAck, type ManagedOperationRecord as StrictManagedOperationRecord, isManagedOperationId, listManagedOperationAttempts, markAttemptUnknown, operationBindingResponseBody, providerKeyNameForOperationAttempt, reconcileUnknownAttempt, recordAttemptCredential, saveOperationIssuanceContext, startManagedOperationAttempt, transitionOperationToPostCreateState, hasOtherLiveOperation, findConflictingOperationDelivery, releaseUnstartedOperationAttempt } from './managed-operation';
+import { bindOperationForIssue, buildManagedOperationStatusBodyWithDelivery, createManagedOperationChildKey, failManagedOperationTerminal, getManagedOperationStatusSnapshot, markOperationActiveOnAck, type ManagedOperationRecord as StrictManagedOperationRecord, isManagedOperationId, listManagedOperationAttempts, markAttemptUnknown, operationBindingResponseBody, providerKeyNameForOperationAttempt, reconcileUnknownAttempt, recordAttemptCredential, saveOperationIssuanceContext, startManagedOperationAttempt, transitionOperationToPostCreateState, hasOtherLiveOperation, findConflictingOperationDelivery, restoreUnstartedOperationAttempt } from './managed-operation';
 import {
   deliverManagedCleanupIncident,
   deliverImmediateMonitoringSideEffects,
@@ -559,6 +559,8 @@ export async function handleDiscordOpenRouterIssue(
 
   let boundOperation: StrictManagedOperationRecord | null = null;
   let boundAttemptIndex: number | null = null;
+  let previousAttemptCount: number | null = null;
+  let previousCurrentAttemptIndex: number | null = null;
   const operationBinding = input.value.operationId
     ? await bindOperationForIssue(c.env.BROKER_DB, {
         operationId: input.value.operationId,
@@ -592,6 +594,8 @@ export async function handleDiscordOpenRouterIssue(
         return c.json(operationBindingResponseBody(blocking, blockingAttempts));
       }
     }
+    previousAttemptCount = boundOperation.attempt_count;
+    previousCurrentAttemptIndex = boundOperation.current_attempt_index;
     const started = await startManagedOperationAttempt(c.env.BROKER_DB, boundOperation, now, {
       installationId: input.value.installationId,
       devicePublicKey: input.value.devicePublicKey,
@@ -617,8 +621,29 @@ export async function handleDiscordOpenRouterIssue(
     nowIso,
   });
   if (!reservation.ok) {
-    if (boundOperation && boundAttemptIndex !== null) {
-      await releaseUnstartedOperationAttempt(c.env.BROKER_DB, boundOperation.operation_id, boundAttemptIndex, now);
+    if (
+      boundOperation &&
+      boundAttemptIndex !== null &&
+      previousAttemptCount !== null &&
+      previousCurrentAttemptIndex !== null
+    ) {
+      const terminal =
+        reservation.subcode === 'discord_lifetime_used' ||
+        reservation.subcode === 'hardware_duplicate' ||
+        reservation.subcode === 'installation_binding_mismatch' ||
+        reservation.subcode === 'device_public_key_registered' ||
+        reservation.subcode === 'installation_upgrade_required';
+      await restoreUnstartedOperationAttempt(
+        c.env.BROKER_DB,
+        boundOperation.operation_id,
+        boundAttemptIndex,
+        {
+          previousAttemptCount,
+          previousCurrentAttemptIndex,
+          now,
+          terminal,
+        },
+      );
     }
     await failDiscordOAuthSession(c.env.BROKER_DB, {
       stateHash,
@@ -799,22 +824,43 @@ export async function handleDiscordOpenRouterIssue(
       discordAccountCreatedAt: eligibility.discordAccountCreatedAt,
       sensitiveValues,
     });
+    const definitiveCreateRejection =
+      isDefinitiveManagedChildKeyCreateRejection(error);
+    const restoredUnstarted =
+      boundOperation !== null &&
+      boundAttemptIndex !== null &&
+      childKey === null &&
+      !childKeyCreationAttempted &&
+      !definitiveCreateRejection &&
+      previousAttemptCount !== null &&
+      previousCurrentAttemptIndex !== null
+        ? await restoreUnstartedOperationAttempt(
+            c.env.BROKER_DB,
+            boundOperation.operation_id,
+            boundAttemptIndex,
+            {
+              previousAttemptCount,
+              previousCurrentAttemptIndex,
+              now: now,
+            },
+          )
+        : false;
     if (boundOperation && boundAttemptIndex !== null) {
       if (childKey) {
         await recordAttemptCredential(c.env.BROKER_DB, boundOperation.operation_id, boundAttemptIndex, childKey.hash, now);
       }
-      await markAttemptUnknown(c.env.BROKER_DB, boundOperation.operation_id, boundAttemptIndex, now);
+      if (!restoredUnstarted) {
+        await markAttemptUnknown(c.env.BROKER_DB, boundOperation.operation_id, boundAttemptIndex, now);
+      }
     }
     let boundProviderCleanupVerified = false;
-    if (boundOperation && isDefinitiveManagedChildKeyCreateRejection(error)) {
+    if (boundOperation && definitiveCreateRejection) {
       await failManagedOperationTerminal(c.env.BROKER_DB, boundOperation, now, 'terminal_provider_failure');
-    } else if (boundOperation && boundAttemptIndex !== null) {
+    } else if (boundOperation && boundAttemptIndex !== null && !restoredUnstarted) {
       const reconciled = await reconcileUnknownAttempt(c.env.BROKER_DB, c.env.OPENROUTER_MANAGEMENT_API_KEY, { ...boundOperation, current_attempt_index: boundAttemptIndex }, now);
       boundProviderCleanupVerified = reconciled?.state === 'RETRY_READY' || reconciled?.state === 'CLEAN';
     }
     if (!childKey) {
-      const definitiveCreateRejection =
-        isDefinitiveManagedChildKeyCreateRejection(error);
       if (childKeyCreationAttempted && !definitiveCreateRejection && !boundProviderCleanupVerified) {
         let cleanupRequiredRecorded = false;
         try {
@@ -2804,6 +2850,8 @@ export async function executeDiscordResumeIssuance(
     operation: StrictManagedOperationRecord;
     devicePublicKey: string;
     attemptIndex: number;
+    previousAttemptCount: number;
+    previousCurrentAttemptIndex: number;
     hasLiveDelivery: boolean;
     now: Date;
     nowIso: string;
@@ -2811,6 +2859,11 @@ export async function executeDiscordResumeIssuance(
 ): Promise<Response> {
   const db = c.env.BROKER_DB;
   const operation = input.operation;
+  const restoreInput = {
+    previousAttemptCount: input.previousAttemptCount,
+    previousCurrentAttemptIndex: input.previousCurrentAttemptIndex,
+    now: input.now,
+  };
   const installationId = operation.installation_id;
   const devicePublicKey = input.devicePublicKey;
   const hardwareHash = operation.hardware_hash;
@@ -2825,6 +2878,9 @@ export async function executeDiscordResumeIssuance(
   ) {
     throw new Error('discord resume issuance context is missing after eligibility check');
   }
+  let childKey: { rawKey: string; hash: string } | null = null;
+  let childKeyCreationAttempted = false;
+  try {
   const requestContext = {
     endpoint: `${DISCORD_OPENROUTER_ISSUE_METHOD} ${DISCORD_OPENROUTER_ISSUE_PATH}`,
     now: input.now,
@@ -2835,7 +2891,12 @@ export async function executeDiscordResumeIssuance(
   };
   const policyDecision = await matchSubjectHook(db, requestContext) ?? await checkVelocityCapHook(db, requestContext);
   if (policyDecision) {
-    await releaseUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, input.now);
+    await restoreUnstartedOperationAttempt(
+      db,
+      operation.operation_id,
+      input.attemptIndex,
+      restoreInput,
+    );
     return publicErrorResponse(c, policyDecision.status, {
       code: policyDecision.code,
       class: policyDecision.class,
@@ -2848,7 +2909,12 @@ export async function executeDiscordResumeIssuance(
   const entitlement = await getEntitlement(db, installationId);
   const brakeDecision = await checkActiveIssuanceBrake(db, entitlement);
   if (brakeDecision) {
-    await releaseUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, input.now);
+    await restoreUnstartedOperationAttempt(
+      db,
+      operation.operation_id,
+      input.attemptIndex,
+      restoreInput,
+    );
     return publicErrorResponse(c, brakeDecision.status, {
       code: brakeDecision.code,
       class: brakeDecision.class,
@@ -2874,21 +2940,38 @@ export async function executeDiscordResumeIssuance(
   });
   if (!ensured.ok) {
     if (ensured.subcode === 'retry_conflict' || ensured.subcode === 'discord_installation_already_issuing') {
-      await releaseUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, input.now);
+      await restoreUnstartedOperationAttempt(
+        db,
+        operation.operation_id,
+        input.attemptIndex,
+        restoreInput,
+      );
       const attempts = await listManagedOperationAttempts(db, operation.operation_id);
       const current = await getManagedOperationStatusSnapshot(db, operation.operation_id);
       return c.json(await buildManagedOperationStatusBodyWithDelivery(db, current ?? operation, attempts));
     }
-    if (ensured.subcode === 'global_cap_reached') {
-      await markAttemptUnknown(db, operation.operation_id, input.attemptIndex, input.now);
-      await releaseUnstartedOperationAttempt(db, operation.operation_id, input.attemptIndex, input.now);
+    if (ensured.subcode === 'global_cap_reached' || ensured.subcode === 'entitlement_reservation_failed') {
+      await restoreUnstartedOperationAttempt(
+        db,
+        operation.operation_id,
+        input.attemptIndex,
+        restoreInput,
+      );
       return discordReservationErrorResponse(c, ensured);
     }
-    await markAttemptUnknown(db, operation.operation_id, input.attemptIndex, input.now);
-    await failManagedOperationTerminal(db, operation, input.now, 'terminal_provider_failure');
-    const attempts = await listManagedOperationAttempts(db, operation.operation_id);
-    const terminal = await getManagedOperationStatusSnapshot(db, operation.operation_id);
-    return c.json(await buildManagedOperationStatusBodyWithDelivery(db, terminal ?? operation, attempts));
+    const terminal =
+      ensured.subcode === 'discord_lifetime_used' ||
+      ensured.subcode === 'hardware_duplicate' ||
+      ensured.subcode === 'installation_binding_mismatch' ||
+      ensured.subcode === 'device_public_key_registered' ||
+      ensured.subcode === 'installation_upgrade_required';
+    await restoreUnstartedOperationAttempt(
+      db,
+      operation.operation_id,
+      input.attemptIndex,
+      { ...restoreInput, terminal },
+    );
+    return discordReservationErrorResponse(c, ensured);
   }
   const issuedAt = input.nowIso;
   const expiresAt = addMonthsUtc(
@@ -2896,8 +2979,7 @@ export async function executeDiscordResumeIssuance(
     MANAGED_TRIAL_POLICY.entitlement.issuance.expiry.durationMonths,
   ).toISOString();
   const issueLimitUsd = MANAGED_TRIAL_BUDGET_POLICY.hardLimit;
-  let childKey: { rawKey: string; hash: string } | null = null;
-  try {
+    childKeyCreationAttempted = true;
     childKey = await createManagedOperationChildKey(db, operation.operation_id, input.attemptIndex, {
       managementApiKey: c.env.OPENROUTER_MANAGEMENT_API_KEY,
       installationId,
@@ -2964,19 +3046,39 @@ export async function executeDiscordResumeIssuance(
     if (childKey) {
       await recordAttemptCredential(db, operation.operation_id, input.attemptIndex, childKey.hash, input.now);
     }
-    await markAttemptUnknown(db, operation.operation_id, input.attemptIndex, input.now);
-    if (isDefinitiveManagedChildKeyCreateRejection(error)) {
+    const definitiveCreateRejection =
+      isDefinitiveManagedChildKeyCreateRejection(error);
+    const restoredUnstarted =
+      childKey === null && !childKeyCreationAttempted && !definitiveCreateRejection
+        ? await restoreUnstartedOperationAttempt(
+            db,
+            operation.operation_id,
+            input.attemptIndex,
+            restoreInput,
+          )
+        : false;
+    if (!restoredUnstarted) {
+      await markAttemptUnknown(db, operation.operation_id, input.attemptIndex, input.now);
+    }
+    if (definitiveCreateRejection) {
       await failManagedOperationTerminal(db, operation, input.now, 'terminal_provider_failure');
       const attempts = await listManagedOperationAttempts(db, operation.operation_id);
       const terminal = await getManagedOperationStatusSnapshot(db, operation.operation_id);
       return c.json(await buildManagedOperationStatusBodyWithDelivery(db, terminal ?? operation, attempts));
     }
-    await markDiscordIndeterminateChildKeyCreation(db, {
-      installationId,
-      discordUserRef: operation.subject_ref,
-      operationId: operation.operation_id,
-      nowIso: input.nowIso,
-    }).catch((): boolean => false);
+    if (restoredUnstarted) {
+      const attempts = await listManagedOperationAttempts(db, operation.operation_id);
+      const current = await getManagedOperationStatusSnapshot(db, operation.operation_id);
+      return c.json(await buildManagedOperationStatusBodyWithDelivery(db, current ?? operation, attempts));
+    }
+    if (childKeyCreationAttempted) {
+      await markDiscordIndeterminateChildKeyCreation(db, {
+        installationId,
+        discordUserRef: operation.subject_ref,
+        operationId: operation.operation_id,
+        nowIso: input.nowIso,
+      }).catch((): boolean => false);
+    }
     const attempts = await listManagedOperationAttempts(db, operation.operation_id);
     const current = await getManagedOperationStatusSnapshot(db, operation.operation_id);
     return c.json(await buildManagedOperationStatusBodyWithDelivery(db, current ?? operation, attempts));
