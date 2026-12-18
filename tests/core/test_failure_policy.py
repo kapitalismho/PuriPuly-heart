@@ -14,9 +14,7 @@ from puripuly_heart.providers.llm.openrouter import OpenRouterResponseError
 class _ManagedDiagnosticsError(Exception):
     def __init__(self, status: int) -> None:
         super().__init__("managed")
-        self.diagnostics = SimpleNamespace(
-            failure_diagnostics=SimpleNamespace(status_code=status)
-        )
+        self.diagnostics = SimpleNamespace(failure_diagnostics=SimpleNamespace(status_code=status))
 
 
 @pytest.mark.parametrize("status", [400, 401, 402, 403, 413])

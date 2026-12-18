@@ -456,8 +456,7 @@ async def test_probe_candidate_error_keeps_active_route() -> None:
 
     assert probe_result.text == "alt"
     await _wait_until(
-        lambda: provider.route_next_probe_at is not None
-        and provider.route_next_probe_at > 3700.0
+        lambda: provider.route_next_probe_at is not None and provider.route_next_probe_at > 3700.0
     )
     assert provider.active_route_name == "alternate"
     assert primary.calls == 2
