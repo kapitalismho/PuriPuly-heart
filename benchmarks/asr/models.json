@@ -31,8 +31,149 @@
       "model_id": "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu"
     },
     "kanaria-ja": {
-      "adapter": "app",
-      "model_id": "kanaria-v1.0-ja-q8"
+      "adapter": "worker",
+      "study_role": "primary",
+      "model_id": "kanaria-v1.0-ja-q8",
+      "languages": [
+        "ja"
+      ],
+      "repository": "Parakeet-Inc/kanaria",
+      "upstream": "Parakeet-Inc/kanaria",
+      "revision": "ead5e7489283b69b7d3ee5657c41695cadeacaa4",
+      "license": "Apache-2.0",
+      "engine": "kanaria-parapper-ort",
+      "files": [
+        {
+          "root": "app",
+          "path": "kanaria-v1.0-ja-q8/onnx/encoder.q8.onnx",
+          "bytes": 264416316,
+          "sha256": "462b7554baad4a64ec9272cfe5126904c296c5be7e6ca6ada9aa4709d33af115"
+        },
+        {
+          "root": "app",
+          "path": "kanaria-v1.0-ja-q8/onnx/decoder.onnx",
+          "bytes": 11796276,
+          "sha256": "c707b1ec5a984187731492ffe7fdcf71d07c3100d00994df95407dd0814b456b"
+        },
+        {
+          "root": "app",
+          "path": "kanaria-v1.0-ja-q8/onnx/joiner.onnx",
+          "bytes": 10748942,
+          "sha256": "d5adbd7cc44de800307c89b55dfc3f6aa7888b071c553e367618c563d5f9071e"
+        },
+        {
+          "root": "app",
+          "path": "kanaria-v1.0-ja-q8/tokens.txt",
+          "bytes": 45861,
+          "sha256": "591d1ef10411dda0bda1d01c3d7f17d3e6b9bdf4127b617186fae724fd1ba254"
+        }
+      ],
+      "worker": {
+        "kind": "native",
+        "executable": "build/kanaria_asr_worker/PuriPulyHeartKanariaASRWorker.exe",
+        "ort_dylib": "onnxruntime.dll",
+        "model_dir": "kanaria-v1.0-ja-q8",
+        "threads": 2,
+        "decoding": "modified-beam",
+        "beam_size": 4,
+        "hints": "supported",
+        "args": [
+          "--ort-dylib",
+          "{ort_dylib}",
+          "--beam-size",
+          "4"
+        ]
+      },
+      "provenance": {
+        "family": "kanaria-v1.0",
+        "engine": "Parapper-ASR parapper-models ReazonSpeechOrtAsrEngine in the shipped native/kanaria_asr_worker process",
+        "source": {
+          "repository": "https://github.com/Parakeet-Inc/Parapper-ASR",
+          "commit": "88f91f47b455d60bb4bba8e6362e25aaa4324c65",
+          "release": "v0.6.0",
+          "api": "ReazonSpeechOrtAsrEngine::new_with_decoding_and_hotwords(model_dir, AsrModel::KanariaJaLocal, AsrPrecision::Int8Float32, threads, ReazonDecodingStrategy::ModifiedBeam { beam_size: 4 }, hotwords) then AsrEngine::recognize",
+          "assets": "Product manifest kanaria-v1.0-ja-q8: Parakeet-Inc/kanaria at ead5e7489283b69b7d3ee5657c41695cadeacaa4 (Apache-2.0)"
+        },
+        "runtime": {
+          "onnxruntime": "1.24.4 Microsoft win-x64 release staged beside the shipped worker by scripts/ci/build-kanaria-asr-worker-release.ps1",
+          "ort_api_version": "1.24.4",
+          "ort_dll_sha256": "b95efb2113b603bbbf3f191061c5516a871ed546893c820e4f3b7b6c358dbf2a",
+          "rust_toolchain": "1.99.1"
+        },
+        "input": "canonical PCM16 / 32768 as float32, unpadded; no finalize_turn_text, service edge padding or fades",
+        "features": {
+          "type": "Parapper Kaldi fbank (frontend/kaldi.rs)",
+          "sampling_rate": 16000,
+          "feature_dim": 80,
+          "frame_length_samples": 400,
+          "frame_shift_samples": 160,
+          "window": "povey",
+          "preemphasis": 0.97,
+          "low_freq": 20,
+          "high_freq": 7600
+        },
+        "quantization": {
+          "scheme": "INT8 encoder (com.microsoft DynamicQuantizeMatMul, int8 weights) with FP32 decoder and joiner (AsrPrecision::Int8Float32)",
+          "onnx/encoder.q8.onnx": {
+            "DynamicQuantizeMatMul": 362,
+            "float Conv": 42
+          },
+          "onnx/decoder.onnx": {
+            "float Gemm": 1,
+            "float Conv": 1
+          },
+          "onnx/joiner.onnx": {
+            "float Gemm": 1
+          }
+        },
+        "decoder": "Parapper stateless RNN-T modified beam search, beam 4 (ReazonDecodingStrategy::ModifiedBeam { beam_size: 4 })",
+        "decoding": {
+          "strategy": "ModifiedBeam",
+          "beam_size": 4,
+          "initial_context": [
+            -1,
+            0
+          ],
+          "pruning": "StateDominance",
+          "network_batching": "CachedUnique",
+          "search_length_normalization": "Raw",
+          "final_length_normalization": "PerToken",
+          "score_normalization": "PrecomputedLogProbabilities (LogSoftmax/TopK/GatherElements appended to the joiner in memory)",
+          "top_token_algorithm": "CutoffBinarySearch",
+          "hotwords": "worker startup header [{surface, readings}]; library default strength",
+          "reranking": null,
+          "basis": "decoder::reazon::beam_config(4, [-1, 0], false) = StatelessRnntBeamConfig::model_reference; ReazonBeamAblation::production(4)"
+        },
+        "predictor_cache": "cleared at each recognize() call (upstream)",
+        "threads": {
+          "requested": 2,
+          "encoder": {
+            "intra_op": 2,
+            "inter_op": 1
+          },
+          "decoder": {
+            "intra_op": 1,
+            "inter_op": 1
+          },
+          "joiner": {
+            "intra_op": 1,
+            "inter_op": 1
+          },
+          "basis": "Parapper-ASR 88f91f47b455d60bb4bba8e6362e25aaa4324c65 crates/parapper-models/src/asr/backend/reazon_ort/engine.rs load()/session_builder: encoder uses the requested count; decoder and joiner use 1; every inter-op count is 1"
+        },
+        "timestamps": null,
+        "itn_policy": "not requested",
+        "punctuation": "model token output only; no insertion or deletion afterwards",
+        "actual_backend": "Parapper-ASR Rust/ONNX Runtime 1.24.4 CPU worker",
+        "expected_activation": {
+          "parapper_commit": "88f91f47b455d60bb4bba8e6362e25aaa4324c65",
+          "decoding": {
+            "strategy": "ModifiedBeam",
+            "beam_size": 4
+          },
+          "ort_api_version": "1.24.4"
+        }
+      }
     },
     "fun-asr-nano": {
       "adapter": "app",
@@ -91,64 +232,97 @@
     "qwen-q6-k": {
       "adapter": "gpu",
       "model_id": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
-      "languages": ["en", "ko", "ja", "zh"]
+      "languages": [
+        "en",
+        "ko",
+        "ja",
+        "zh"
+      ]
     },
     "cohere-q8-0": {
       "adapter": "gpu",
       "model_id": "cohere-transcribe-2.0-q8-0",
-      "languages": ["en", "ko", "ja", "zh"],
+      "languages": [
+        "en",
+        "ko",
+        "ja",
+        "zh"
+      ],
       "repository": "handy-computer/cohere-transcribe-2.0-gguf",
       "revision": "c5ee570b152bafdede71a08da15a10526d889209",
       "license": "Apache-2.0",
-      "files": [{
-        "root": "model",
-        "path": "cohere-transcribe-2.0-Q8_0.gguf",
-        "bytes": 2352361856,
-        "sha256": "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca"
-      }]
+      "files": [
+        {
+          "root": "model",
+          "path": "cohere-transcribe-2.0-Q8_0.gguf",
+          "bytes": 2352361856,
+          "sha256": "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca"
+        }
+      ]
     },
     "cohere-q6-k": {
       "adapter": "gpu",
       "model_id": "cohere-transcribe-2.0-q6-k",
-      "languages": ["en", "ko", "ja", "zh"],
+      "languages": [
+        "en",
+        "ko",
+        "ja",
+        "zh"
+      ],
       "repository": "handy-computer/cohere-transcribe-2.0-gguf",
       "revision": "c5ee570b152bafdede71a08da15a10526d889209",
       "license": "Apache-2.0",
-      "files": [{
-        "root": "model",
-        "path": "cohere-transcribe-2.0-Q6_K.gguf",
-        "bytes": 1838045568,
-        "sha256": "917dce43b6fa76512bb33d1beb80b67e626e578b0fb7791639bf3de2ffb08f09"
-      }]
+      "files": [
+        {
+          "root": "model",
+          "path": "cohere-transcribe-2.0-Q6_K.gguf",
+          "bytes": 1838045568,
+          "sha256": "917dce43b6fa76512bb33d1beb80b67e626e578b0fb7791639bf3de2ffb08f09"
+        }
+      ]
     },
     "cohere-q5-k-m": {
       "adapter": "gpu",
       "model_id": "cohere-transcribe-2.0-q5-k-m",
-      "languages": ["en", "ko", "ja", "zh"],
+      "languages": [
+        "en",
+        "ko",
+        "ja",
+        "zh"
+      ],
       "repository": "handy-computer/cohere-transcribe-2.0-gguf",
       "revision": "c5ee570b152bafdede71a08da15a10526d889209",
       "license": "Apache-2.0",
-      "files": [{
-        "root": "model",
-        "path": "cohere-transcribe-2.0-Q5_K_M.gguf",
-        "bytes": 1660023168,
-        "sha256": "dc4636fdfaee6f073eedc9f596277571b0d8ae978d5cb350aea1b68f9b1d6c72"
-      }]
+      "files": [
+        {
+          "root": "model",
+          "path": "cohere-transcribe-2.0-Q5_K_M.gguf",
+          "bytes": 1660023168,
+          "sha256": "dc4636fdfaee6f073eedc9f596277571b0d8ae978d5cb350aea1b68f9b1d6c72"
+        }
+      ]
     },
     "cohere-nano-q8-0": {
       "adapter": "gguf",
       "model_id": "cohere-transcribe-2.0-nano-q8-0",
       "language_hint": "explicit",
-      "languages": ["en", "ko", "ja", "zh"],
+      "languages": [
+        "en",
+        "ko",
+        "ja",
+        "zh"
+      ],
       "repository": "handy-computer/cohere-transcribe-2.0-nano-gguf",
       "revision": "e964315c3683c5c767418452ccce0819f455ac11",
       "license": "Apache-2.0",
-      "files": [{
-        "root": "model",
-        "path": "cohere-transcribe-2.0-nano-Q8_0.gguf",
-        "bytes": 527797280,
-        "sha256": "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"
-      }]
+      "files": [
+        {
+          "root": "model",
+          "path": "cohere-transcribe-2.0-nano-Q8_0.gguf",
+          "bytes": 527797280,
+          "sha256": "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"
+        }
+      ]
     },
     "fourier-2b": {
       "adapter": "gguf",
@@ -167,6 +341,328 @@
           "url": "https://huggingface.co/oruk/oruk-fourier-2b/resolve/8bcce21695e4ba13569c48de6cedffcb8a7576f5/Fourier-2B-Q8_0.gguf"
         }
       ]
+    },
+    "parakeet-ja-sherpa204": {
+      "adapter": "worker",
+      "study_role": "primary",
+      "model_id": "parakeet-tdt-ctc-0.6b-ja-int8-sherpa",
+      "languages": [
+        "ja"
+      ],
+      "repository": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8",
+      "upstream": "nvidia/parakeet-tdt_ctc-0.6b-ja",
+      "revision": "bef18eb066808c90bd0f5df5be685767b0732de8",
+      "license": "CC-BY-4.0",
+      "files": [
+        {
+          "root": "model",
+          "path": "parakeet-tdt-ctc-0.6b-ja-int8-sherpa/model.int8.onnx",
+          "remote_path": "model.int8.onnx",
+          "bytes": 655542604,
+          "sha256": "3addd00ef5bd1742078389e540b77394e4a508bdf2f4c9ad1b4a76d93e76598e"
+        },
+        {
+          "root": "model",
+          "path": "parakeet-tdt-ctc-0.6b-ja-int8-sherpa/tokens.txt",
+          "remote_path": "tokens.txt",
+          "bytes": 28557,
+          "sha256": "732f64c53909f2620c713f4106b487d92e6f54a6915b3cd3d1dbd32f9f4f392a"
+        }
+      ],
+      "worker": {
+        "kind": "python",
+        "environment": "sherpa204",
+        "script": "worker.py",
+        "model_dir": "parakeet-tdt-ctc-0.6b-ja-int8-sherpa",
+        "threads": 2,
+        "profile": "nemo-ctc",
+        "feature_dim": 80,
+        "hints": "unsupported",
+        "args": [
+          "--profile",
+          "nemo-ctc",
+          "--feature-dim",
+          "80"
+        ]
+      },
+      "provenance": {
+        "family": "parakeet-tdt_ctc-0.6b-ja",
+        "engine": "sherpa-onnx offline recognizer in an isolated Python worker process",
+        "runtime": {
+          "environment": "benchmarks/asr/sherpa204 (uv.lock)",
+          "packages": {
+            "sherpa-onnx": "2.0.4",
+            "sherpa-onnx-core": "2.0.4",
+            "numpy": "2.5.1"
+          },
+          "python": "3.14.x (locked >=3.14,<3.15; recorded per run)",
+          "process": "isolated Python worker (python -I benchmarks/asr/sherpa204/worker.py); no sherpa or ONNX Runtime library is loaded in the benchmark runner",
+          "onnxruntime": "library bundled with sherpa-onnx-core 2.0.4 for Windows x64",
+          "ort_api_version": "1.28.2",
+          "ort_dll_sha256": "7f66f939a881baf4f46a2216496798edf4a1429878b646d12674aa62f27d8a25"
+        },
+        "model_config": "OfflineNemoEncDecCtcModelConfig(model.int8.onnx), tokens.txt, provider cpu, debug false: the product Parakeet constructor fields and the shipping export",
+        "input": "canonical PCM16 / 32768 as float32, clipped to [-1, 1] as in the product backend; unpadded",
+        "features": {
+          "type": "kaldi-native-fbank (sherpa-onnx FeatureExtractorConfig)",
+          "sampling_rate": 16000,
+          "feature_dim": 80
+        },
+        "quantization": {
+          "scheme": "ONNX Runtime dynamic INT8 export of the shipping model (uint8 weights)",
+          "model.int8.onnx": {
+            "MatMulInteger": 217,
+            "ConvInteger": 78,
+            "DynamicQuantizeLinear": 224,
+            "float MatMul": 72
+          }
+        },
+        "decoder": "sherpa-onnx NeMo CTC greedy_search",
+        "threads": {
+          "requested": 2,
+          "all_sessions": {
+            "intra_op": 2,
+            "inter_op": 2
+          },
+          "basis": "sherpa-onnx v2.0.4 sherpa-onnx/csrc/session.cc GetSessionOptionsImpl sets intra- and inter-op threads to num_threads (capped only by the process CPU limit)"
+        },
+        "timestamps": null,
+        "itn_policy": "not requested",
+        "punctuation": "model token output only; text is stripped of surrounding whitespace as in the product backend",
+        "actual_backend": "sherpa-onnx 2.0.4 CPU worker",
+        "expected_activation": {
+          "engine": "sherpa-onnx offline_recognizer._Recognizer",
+          "profile": "nemo-ctc",
+          "feature_dim": 80,
+          "decoding": "greedy_search",
+          "packages": {
+            "sherpa-onnx": "2.0.4",
+            "sherpa-onnx-core": "2.0.4",
+            "numpy": "2.5.1"
+          },
+          "onnxruntime": {
+            "module": "site-packages/sherpa_onnx/lib/onnxruntime.dll",
+            "api_version": "1.28.2"
+          }
+        }
+      }
+    },
+    "haas-ja-v1.5-int8": {
+      "adapter": "worker",
+      "study_role": "primary",
+      "model_id": "haas-ja-v1.5-int8",
+      "languages": [
+        "ja"
+      ],
+      "repository": "third-intelligence/Haas-ja-v1.5-ONNX",
+      "upstream": "third-intelligence/Haas-ja-v1.5",
+      "revision": "c456bae7792f550169e40c6141ce311f112795c7",
+      "license": "Apache-2.0",
+      "files": [
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/config.json",
+          "remote_path": "Haas-ja-v1.5-int8/config.json",
+          "bytes": 829,
+          "sha256": "e3ccbbed7eb0e69088bfe80bf33a5daa1784875af8fda99095614c22bcd5c7b9"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/decoder.bin",
+          "remote_path": "Haas-ja-v1.5-int8/decoder.bin",
+          "bytes": 25019004,
+          "sha256": "204b6001f3b2e7b7bd0e1092f74b2ce65eac72ba6fb7016ea93a9c59aa74a02a"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/decoder_joint.onnx",
+          "remote_path": "Haas-ja-v1.5-int8/decoder_joint.onnx",
+          "bytes": 7893705,
+          "sha256": "4b3e45d2570df3050f403e4394738910d6ee91c252701e2c87ff82712adfa871"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/decoder_step.onnx",
+          "remote_path": "Haas-ja-v1.5-int8/decoder_step.onnx",
+          "bytes": 25046229,
+          "sha256": "37b3ee9e7b6b122ec78921d335aac36974c71e1d189db7bc16bc3fc5013581ea"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/encoder.onnx",
+          "remote_path": "Haas-ja-v1.5-int8/encoder.onnx",
+          "bytes": 1046376,
+          "sha256": "b273cdd8d185dfcac1814fde5bf7065af3f0f98fd699ddc6eb796c31fbbd80a1"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/encoder_stream.onnx",
+          "remote_path": "Haas-ja-v1.5-int8/encoder_stream.onnx",
+          "bytes": 1571317,
+          "sha256": "c76fd66c482db3a0b612392afd820ec56e1ce2657628872b518f3244cb2850ac"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/encoder_stream_fast.onnx",
+          "remote_path": "Haas-ja-v1.5-int8/encoder_stream_fast.onnx",
+          "bytes": 1051035,
+          "sha256": "139f3e70d413c17cc99a3b0c088ba4cb3c14f0c18a03145a770a27677938db97"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/encoder_weights.bin",
+          "remote_path": "Haas-ja-v1.5-int8/encoder_weights.bin",
+          "bytes": 655100928,
+          "sha256": "5bdc29727071800d5164282b04024703d8bda5e4eeae5b8d5db9a57f3fc9072d"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/mel_filterbank.f32",
+          "remote_path": "Haas-ja-v1.5-int8/mel_filterbank.f32",
+          "bytes": 131584,
+          "sha256": "eb5cf9eb93b8038062ebc849b14ec85098abe1c915bc22262be8ad336bcf563a"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/mel_window.f32",
+          "remote_path": "Haas-ja-v1.5-int8/mel_window.f32",
+          "bytes": 1600,
+          "sha256": "6a66c2c694505b41b8987c4885a618e1a32612b43a4935a208a3c9c956b22d02"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/speaker.onnx",
+          "remote_path": "Haas-ja-v1.5-int8/speaker.onnx",
+          "bytes": 51206672,
+          "sha256": "f7d34d354a5e6d00b55be8d5eba4fc1cc923a518ab068669d45264cdec10e74a"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/tokenizer.json",
+          "remote_path": "Haas-ja-v1.5-int8/tokenizer.json",
+          "bytes": 405686,
+          "sha256": "84b89b105a1fad5df41331da14326f3edb80ecb9970a9bda5f1892b5c278a832"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/vocab.json",
+          "remote_path": "Haas-ja-v1.5-int8/vocab.json",
+          "bytes": 23661,
+          "sha256": "156c91933e9297a962ace483cf6a82af744e973c68ed6087b9b283ea0ed5c0d0"
+        }
+      ],
+      "worker": {
+        "kind": "python",
+        "environment": "haas_v15",
+        "script": "worker.py",
+        "model_dir": "Haas-ja-v1.5-int8",
+        "threads": 2,
+        "mode": "verbatim",
+        "decoder": "native",
+        "hints": "supported",
+        "args": [
+          "--mode",
+          "verbatim"
+        ],
+        "env": {
+          "OMP_NUM_THREADS": "2",
+          "OPENBLAS_NUM_THREADS": "2",
+          "MKL_NUM_THREADS": "2",
+          "NUMEXPR_NUM_THREADS": "2",
+          "VECLIB_MAXIMUM_THREADS": "2",
+          "BLIS_NUM_THREADS": "2"
+        }
+      },
+      "provenance": {
+        "family": "haas-ja-v1.5",
+        "engine": "Haas-ASR ondevice.onnx OnnxTranscriber in an isolated Python worker process",
+        "runner": {
+          "source_repository": "https://github.com/third-intelligence/Haas-ASR",
+          "source_commit": "b4c7a4febb51c91ca8ec9d11e1851ae61022866c",
+          "license": "Apache-2.0",
+          "vendored": "benchmarks/asr/haas_v15/ondevice (unmodified upstream files; LICENSE alongside)",
+          "entrypoint": "ondevice.onnx.run.OnnxTranscriber.transcribe(audio, mode='verbatim', vocabulary=Vocabulary(...)) with decoder_backend='native' and provider='cpu'"
+        },
+        "runtime": {
+          "environment": "benchmarks/asr/haas_v15 (uv.lock)",
+          "packages": {
+            "onnxruntime": "1.24.4",
+            "numpy": "2.5.1",
+            "soundfile": "0.14.0"
+          },
+          "python": "3.14.x (locked >=3.14,<3.15; recorded per run)",
+          "process": "isolated Python worker (python -I benchmarks/asr/haas_v15/worker.py); no Haas runner, onnxruntime or NumPy decode library is loaded in the benchmark runner",
+          "onnxruntime": "onnxruntime 1.24.4 CPUExecutionProvider Python wheel; loaded extension statically links ONNX Runtime",
+          "ort_api_version": "1.24.4",
+          "ort_binary_sha256": "6f42ebe690d42cba83f9520b3c243cfd020dc7e4598dfcc147ad9763832c480c"
+        },
+        "model_config": "Haas-ja v1.5 ONNX int8 folder at third-intelligence/Haas-ja-v1.5-ONNX c456bae7792f550169e40c6141ce311f112795c7: per-channel QInt8 dynamic quantization, 13 files (768,498,626 bytes). Model card names no training corpora and states its own benchmark sets were not used for training; neither v1.5 nor v1.0 names SaSLaW.",
+        "input": "canonical PCM16 / 32768 as float32; unpadded; 15 s clips stay under the runner's 30 s split",
+        "features": {
+          "type": "Haas-ASR MelFrontend (ondevice/common/runtime.py: pre-emphasis, 512-point STFT, 128-bin mel filterbank, log)",
+          "sampling_rate": 16000,
+          "feature_dim": 128,
+          "n_fft": 512,
+          "hop_samples": 160,
+          "preemphasis": 0.97,
+          "subsampling": 8
+        },
+        "quantization": {
+          "scheme": "per-channel QInt8 dynamic quantization (encoder_weights.bin)",
+          "encoder_weights.bin sha256": "5bdc29727071800d5164282b04024703d8bda5e4eeae5b8d5db9a57f3fc9072d"
+        },
+        "decoder": "Haas-ASR native NumPy/BLAS greedy TDT decoder (decoder.bin), verbatim mode, no speaker voiceprint",
+        "mode": "verbatim",
+        "hints": {
+          "mode": "Haas-ASR Vocabulary(words, alpha=None): {surface: readings}, upstream default alpha by entry count; startup header [{surface, readings}]",
+          "alpha": "upstream default (recorded in ready hotwords when hints are supplied)"
+        },
+        "threads": {
+          "requested": 2,
+          "encoder": {
+            "intra_op": 2,
+            "inter_op": 1
+          },
+          "numpy_blas": {
+            "OMP_NUM_THREADS": "2",
+            "OPENBLAS_NUM_THREADS": "2",
+            "MKL_NUM_THREADS": "2",
+            "NUMEXPR_NUM_THREADS": "2",
+            "VECLIB_MAXIMUM_THREADS": "2",
+            "BLIS_NUM_THREADS": "2"
+          },
+          "basis": "worker_server thread_environment recorded in activation; OnnxTranscriber _session_options sets intra_op_num_threads=threads and inter_op_num_threads=1; NumPy/BLAS thread limits cap NumPy decoding at two threads"
+        },
+        "timestamps": null,
+        "itn_policy": "not requested",
+        "punctuation": "model token output only; worker returns text as produced and the benchmark strips surrounding whitespace",
+        "actual_backend": "Haas-ASR ondevice.onnx OnnxTranscriber on onnxruntime 1.24.4 CPUExecutionProvider",
+        "python_latency_note": "Mel features and decoding run in Python with NumPy; reported latency is an upper bound for a native integration, not product latency",
+        "expected_activation": {
+          "engine": "Haas-ASR ondevice.onnx.run.OnnxTranscriber",
+          "model": "Haas-ja-v1.5",
+          "precision": "int8",
+          "decoder": "native",
+          "mode": "verbatim",
+          "packages": {
+            "onnxruntime": "1.24.4",
+            "numpy": "2.5.1",
+            "soundfile": "0.14.0"
+          },
+          "onnxruntime": {
+            "module": "site-packages/onnxruntime/capi/onnxruntime_pybind11_state.pyd",
+            "api_version": "1.24.4"
+          },
+          "thread_environment": {
+            "OMP_NUM_THREADS": "2",
+            "OPENBLAS_NUM_THREADS": "2",
+            "MKL_NUM_THREADS": "2",
+            "NUMEXPR_NUM_THREADS": "2",
+            "VECLIB_MAXIMUM_THREADS": "2",
+            "BLIS_NUM_THREADS": "2"
+          }
+        }
+      }
     }
   }
 }

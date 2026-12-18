@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "language": "ja",
+  "reviewed_on": "2026-12-19",
+  "fixture_source": {
+    "dataset": "SaSLaW",
+    "repository": "https://huggingface.co/datasets/sarulab-speech/SaSLaW",
+    "revision": "30314ed88ed68e03e2c5a8a93d6ebb9f9eaba1e3",
+    "public_since": "Hugging Face dataset created 2024-08-11, last modified 2024-08-13 (API metadata); also linked from https://github.com/sarulab-speech/SaSLaW",
+    "license": "CC BY-NC 4.0"
+  },
+  "conclusion": "No reviewed disclosure names SaSLaW as training, inherited-checkpoint or evaluation data for any candidate, so no added clip is excluded for known overlap. This is absence from published lists, not proof that the audio or transcripts were never seen; the fixture is not guaranteed unseen by any of the three models.",
+  "excluded_for_known_overlap": [],
+  "candidates": [
+    {
+      "profiles": ["parakeet-ja-sherpa204"],
+      "model": "nvidia/parakeet-tdt_ctc-0.6b-ja",
+      "reviewed": [
+        {"url": "https://huggingface.co/nvidia/parakeet-tdt_ctc-0.6b-ja", "revision": "44edb27eea9317daf89333e75eb830db4b1cc298", "last_modified": "2025-02-18"},
+        {"url": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8", "revision": "bef18eb066808c90bd0f5df5be685767b0732de8", "note": "Shipped INT8 export pinned in src/puripuly_heart/data/models/parakeet-tdt-ctc-0.6b-ja-int8-sherpa.manifest.json; repository has no model card."}
+      ],
+      "acoustic_training": ["ReazonSpeech v2.0 (more than 35k hours); 100k-step fine-tuning on modified ReazonSpeech training data"],
+      "inherited_checkpoints": "None disclosed.",
+      "public_evaluation": ["JSUT basic5000", "Mozilla Common Voice 8.0 test (ja)", "Mozilla Common Voice 16.1 dev/test (ja)", "TEDxJP-10K test"],
+      "saslaw_named": false
+    },
+    {
+      "profiles": ["kanaria-ja"],
+      "model": "Parakeet-Inc/kanaria (Kanaria v1.0)",
+      "reviewed": [
+        {"url": "https://huggingface.co/Parakeet-Inc/kanaria", "revision": "f3a3e7d8d36931e281bebc41764d705b64895339", "last_modified": "2026-12-10", "note": "main; tag v1.0 card (https://huggingface.co/Parakeet-Inc/kanaria/blob/v1.0/README.md) lists the same training table and adds the ReazonSpeech hold-out and label-revision note."},
+        {"url": "https://huggingface.co/Parakeet-Inc/kanaria/blob/f3a3e7d8d36931e281bebc41764d705b64895339/NOTICE", "revision": "f3a3e7d8d36931e281bebc41764d705b64895339"},
+        {"url": "https://zenn.dev/parakeet_tech/articles/7f823ba46b11a0", "published": "2026-12-10", "note": "Training data, label revision, augmentation and evaluation report (Japanese)."},
+        {"url": "https://huggingface.co/reazon-research/reazonspeech-k2-v2", "revision": "main as of 2026-12-10", "note": "Inherited checkpoint card: trained on ReazonSpeech v2.0."}
+      ],
+      "acoustic_training": [
+        "ReazonSpeech v2.0, 34,806 h (about 315 h held out for validation)",
+        "YODAS v3 Japanese, 6,788 h after filtering",
+        "YODAS v2 Japanese, 2,678 h after filtering",
+        "Common Voice 26.0 Japanese train split, 24 h",
+        "Noise and distortion augmentation from Parakeet Inc.'s own Paravo know-how and datasets (contents not disclosed)"
+      ],
+      "inherited_checkpoints": "Fine-tuned from reazon-research/reazonspeech-k2-v2 (ReazonSpeech v2.0); an encoder branch initialized from sbintuitions/modernbert-ja-70m, a text-pretrained Japanese language model. ReazonSpeech and YODAS labels were revised with hypotheses from Haas-ja-v1.0, Parakeet TDT-CTC 0.6B ja, Qwen3-ASR 1.7B and intermediate Kanaria checkpoints.",
+      "public_evaluation": ["asr-ja-bench (third-intelligence/asr-ja-bench @ e60cb55dedc9ffba954852dcc86f8c1210b95de0): FLEURS, JSUT basic5000, JVNV, TEDxJP-10K, SpeechBSD"],
+      "saslaw_named": false
+    },
+    {
+      "profiles": ["haas-ja-v1.5-int8"],
+      "model": "third-intelligence/Haas-ja-v1.5",
+      "reviewed": [
+        {"url": "https://huggingface.co/third-intelligence/Haas-ja-v1.5", "note": "Model card names no training corpora and states that its own benchmark sets were not used for training."},
+        {"url": "https://huggingface.co/third-intelligence/Haas-ja-v1.5-ONNX", "revision": "c456bae7792f550169e40c6141ce311f112795c7", "note": "Pinned INT8 export used by the benchmark profile."}
+      ],
+      "acoustic_training": "Not disclosed by the v1.5 model card.",
+      "inherited_checkpoints": "Not disclosed; the card names no training corpora.",
+      "public_evaluation": "Card states that its own benchmark sets were not used for training.",
+      "saslaw_named": false
+    },
+    {
+      "profiles": ["haas-ja-v1-int8"],
+      "model": "third-intelligence/Haas-ja-v1.0",
+      "reviewed": [
+        {"url": "https://huggingface.co/third-intelligence/Haas-ja-v1.0", "revision": "660728d39019e5e065046154beca44ac9a66a540", "last_modified": "2026-10-30"},
+        {"url": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-haas-ja-v1.0-int8", "revision": "590e659cbb14dc72b709fb0d41a5a7239e9239f3", "last_modified": "2026-11-27", "note": "ONNX export of the original .nemo checkpoint; adds no training data."},
+        {"url": "https://third-intelligence.com/ja/posts/haas-ja-v1-release", "published": "2026-10-30", "note": "Release post: encoder pretrained from scratch with CTC, then TDT post-training."},
+        {"url": "https://huggingface.co/datasets/third-intelligence/asr-ja-bench", "revision": "e60cb55dedc9ffba954852dcc86f8c1210b95de0"}
+      ],
+      "acoustic_training": ["About 46,000 h: ReazonSpeech, Common Voice 26.0, YODAS and unspecified internal data, after in-house filtering"],
+      "inherited_checkpoints": "None disclosed; the release post states the encoder was pretrained from scratch. Parakeet-TDT is the architecture basis, not a cited initialization.",
+      "public_evaluation": ["asr-ja-bench v1.1: JSUT basic5000, JVNV, TEDxJP-10K, FLEURS, SpeechBSD (stated as fully separated from training)"],
+      "saslaw_named": false
+    }
+  ],
+  "unresolved_provenance": [
+    "Haas-ja-v1.0 trained on unspecified internal data; SaSLaW recordings or transcripts could be included without disclosure. The v1.5 card names no training corpora, so possible exposure stays unresolved; neither card names SaSLaW.",
+    "Kanaria noise/distortion augmentation used undisclosed in-house datasets.",
+    "Text exposure: Kanaria's ModernBERT-Ja-70M branch and every model's tokenizer or prediction network were trained on Japanese text whose sources are not fully listed; SaSLaW transcripts have been public since 2024 and could appear in crawled text.",
+    "Mirrors and redistributions of SaSLaW (or of YODAS/Common Voice-like crawls) cannot be ruled out from published lists.",
+    "Kanaria labels were revised with Haas and Parakeet hypotheses, so the candidates share label-style dependencies on ReazonSpeech/YODAS; this is not SaSLaW exposure but correlates their output style.",
+    "SaSLaW references are publisher-corrected Whisper-large-v2 drafts; none of the candidates is Whisper, but the draft model's style may persist where correction was light."
+  ]
+}
