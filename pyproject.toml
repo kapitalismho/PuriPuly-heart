@@ -53,6 +53,7 @@ puripuly = "puripuly_heart.cli.main:main"
 
 [project.optional-dependencies]
 dev = [
+  "pillow>=13.0.0",
   "pytest>=9.0",
   "pytest-cov>=5.0",
   "pytest-asyncio>=1.3",
