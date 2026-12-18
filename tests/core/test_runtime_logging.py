@@ -2114,7 +2114,9 @@ def test_photo_stage_timings_and_failures_survive_without_content_or_live_ui(tmp
     accepted = [
         f"[Photo] decode {identity} duration_ms=10.250",
         f"[Photo] source_ready {identity} block_id=0 duration_ms=1400.125",
-        f"[Photo] total {identity} duration_ms=2000.000 model=gemini-3.1-flash-lite",
+        f"[Photo] total {identity} duration_ms=2000.000 model=gemini-helium",
+        f"[Photo] request_sent {identity} model=gemini-3.5-flash-lite",
+        f"[Photo] failed {identity} model=gpt-6-luna failure_code=photo_allowance_exhausted",
         f"[Photo] failed {identity} failure_code=photo_authentication_failed",
         f"[Photo] cleanup_failed {identity} failure_code=photo_connection_close_failed",
         "[Photo] process_failed generation=2 failure_code=photo_child_exited",

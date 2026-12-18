@@ -169,6 +169,7 @@ class GeneralSettingsSnapshot:
     japanese_furigana: bool = False
     korean_romanization: bool = False
     mandarin_pinyin: bool = False
+    photo_gemini_fallback: str = "managed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,6 +304,11 @@ class PhotoRouteSettingsIntent:
     route: str
 
 
+@dataclass(frozen=True, slots=True)
+class PhotoGeminiFallbackSettingsIntent:
+    fallback: str
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class PhotoServerSettingsIntent:
     base_url: str | None = None
@@ -322,6 +328,7 @@ class PhotoStatusSnapshot:
     remaining: int | None = None
     allowance: int | None = None
     coordinates: str | None = None
+    helium_remaining: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,6 +405,7 @@ ImmediateSettingsIntent: TypeAlias = (
     | ReadingSettingsIntent
     | PhotoEnabledSettingsIntent
     | PhotoRouteSettingsIntent
+    | PhotoGeminiFallbackSettingsIntent
     | PhotoServerSettingsIntent
     | PhotoDeleteTranslatedSettingsIntent
     | PeerExpectedLanguagesIntent
@@ -617,6 +625,7 @@ __all__ = [
     "PeerVoiceRouteEdit",
     "PhotoDeleteTranslatedSettingsIntent",
     "PhotoEnabledSettingsIntent",
+    "PhotoGeminiFallbackSettingsIntent",
     "PhotoRouteSettingsIntent",
     "PhotoServerSettingsIntent",
     "PhotoStatusSnapshot",

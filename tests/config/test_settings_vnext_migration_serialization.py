@@ -2699,3 +2699,28 @@ def test_repeated_schema_loading_preserves_independent_mutable_settings() -> Non
     assert raw["intent"]["local_llm"]["extra_body"] == {"options": {"labels": ["alpha"]}}
     assert "synthetic-model" not in second.intent.translation.connection_history
     assert "synthetic-model" not in raw["intent"]["translation"]["connection_history"]
+
+
+def test_photo_gemini_fallback_persists_and_defaults_for_older_settings() -> None:
+    from puripuly_heart.config.settings_vnext.schema import PhotoIntent
+
+    serialization = _serialization()
+    settings = replace(
+        AppSettingsVNext(),
+        intent=replace(
+            AppSettingsVNext().intent,
+            photo=PhotoIntent(gemini_fallback="flash-lite"),
+        ),
+    )
+    raw = serialization.to_dict(settings)
+    assert raw["intent"]["photo"]["gemini_fallback"] == "flash-lite"
+    assert serialization.from_dict(raw).intent.photo.gemini_fallback == "flash-lite"
+
+    legacy = serialization.to_dict(AppSettingsVNext())
+    legacy["intent"]["photo"].pop("gemini_fallback")
+    assert serialization.from_dict(legacy).intent.photo.gemini_fallback == "managed"
+
+    invalid = serialization.to_dict(AppSettingsVNext())
+    invalid["intent"]["photo"]["gemini_fallback"] = "unsupported"
+    with pytest.raises(ValueError, match="photo Gemini fallback"):
+        serialization.from_dict(invalid)

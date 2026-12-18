@@ -7,19 +7,26 @@ import os
 import struct
 import time
 import zlib
+from dataclasses import replace
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
+from puripuly_heart.app.adapters.photo_provider import PhotoProviderAdapter
 from puripuly_heart.app.services.photo_application import PhotoApplicationOwner
+from puripuly_heart.config.settings_vnext.schema import PhotoIntent
 from puripuly_heart.core.photo.capture import PhotoCaptureWatcher
 from puripuly_heart.core.photo.lifecycle import PhotoRoute
 from puripuly_heart.core.photo.process import PhotoProcessRunner
 from puripuly_heart.core.photo.protocol import (
+    PhotoProviderError,
     PhotoRequestSent,
     PhotoStreamCompleted,
     PhotoTextDelta,
 )
+from puripuly_heart.core.photo.quota import HeliumQuota
+from puripuly_heart.providers.photo import RelayPhotoConnection
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("PHOTO_NATIVE_EXECUTABLE"),
@@ -193,6 +200,143 @@ async def test_actual_native_pull_preparation_cumulative_reopen_restart_and_shut
     assert owner.supervisor.last_exit_code == 0
     assert owner.supervisor.last_shutdown_acknowledged
     assert list(temporary.iterdir()) == []
+
+
+@pytest.mark.parametrize("fallback", ["managed", "flash-lite"])
+async def test_native_helium_offer_retry_exhaustion_and_reset(tmp_path, fallback):
+    day = date(2026, 12, 18)
+    quota = HeliumQuota(tmp_path / "usage.json", today=lambda: day)
+    settings = PhotoIntent(route="gemini", gemini_fallback=fallback)
+    adapter = PhotoProviderAdapter(
+        session=None,
+        secret_store=lambda: {"gemini_api_key": "synthetic"},
+        selected_route=lambda: "gemini",
+        photo_settings=lambda: settings,
+        helium=quota,
+    )
+    target = "gpt-6-luna" if fallback == "managed" else "gemini-3.5-flash-lite"
+    requests = []
+    diagnostics = []
+    mode = "unavailable"
+    limited = False
+
+    class Connection:
+        connect_ms = 0.0
+
+        def __init__(self, model, google):
+            self.model = model
+            self.google = google
+
+        async def preopen(self):
+            pass
+
+        async def close(self):
+            pass
+
+        async def stream(self, image, language):
+            requests.append((self.model, image.jpeg_base64))
+            yield PhotoRequestSent(time.monotonic())
+            if self.model == "gemini-helium":
+                if mode in ("unavailable", "fail"):
+                    raise PhotoProviderError("photo_provider_unavailable")
+                if mode == "quota":
+                    raise PhotoProviderError("photo_quota_exhausted", quota=True)
+            elif mode == "fail":
+                raise PhotoProviderError("photo_authentication_failed", retryable=False)
+            key = "box_2d" if self.google else "bbox"
+            yield PhotoTextDelta(
+                '{"blocks":[{"' + key + '":[20,20,80,80],"source":"one","translation":"two"}]}'
+            )
+            if mode == "late":
+                raise PhotoProviderError("photo_quota_exhausted", quota=True)
+            yield PhotoStreamCompleted({}, self.model)
+
+    async def exhausted():
+        return limited
+
+    async def resolve():
+        route = await adapter.resolve_route()
+
+        def connect(model):
+            actual = route.connect(model)
+            assert isinstance(actual, RelayPhotoConnection) == (actual.model == "gpt-6-luna")
+            return Connection(actual.model, actual.google)
+
+        return replace(
+            route, connect=connect, managed_exhausted=exhausted if fallback == "managed" else None
+        )
+
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    owner = PhotoApplicationOwner(
+        resolve_route=resolve,
+        target_language=lambda: "ko",
+        diagnostic=lambda stage, fields: diagnostics.append((stage, fields)),
+        watcher=PhotoCaptureWatcher(photos, tmp_path / "isolated-logs"),
+        runner=PhotoProcessRunner(Path(os.environ["PHOTO_NATIVE_EXECUTABLE"])),
+        backend="probe",
+        temporary_root=tmp_path,
+    )
+
+    async def shoot(label, expected, phase="completed"):
+        requests.clear()
+        path = photos / f"{label}.png"
+        path.write_bytes(png(1280, 720))
+
+        def current():
+            return owner.lifecycle.snapshot["photo"] or {}
+
+        await until(lambda: current().get("path") == str(path) and owner.bridge.ready.is_set())
+        photo_id = current()["photo_id"]
+        if phase == "limited":
+            assert not owner.lifecycle.pull(photo_id, label)
+        else:
+            assert owner.bridge.send(
+                {"type": "photo_probe_pull", "photo_id": photo_id, "event_id": label}
+            )
+        await until(lambda: current().get("phase") in ("completed", "limited", "failed"))
+        assert current()["phase"] == phase, diagnostics
+        assert [model for model, _ in requests] == expected
+        if expected:
+            assert len({jpeg for _, jpeg in requests}) == 1
+        await until(
+            lambda: any(
+                r["photo_id"] == photo_id and r["revision"] >= owner.lifecycle.snapshot["revision"]
+                for r in owner.bridge.receipts
+            )
+        )
+
+    try:
+        await owner.start()
+        await shoot("unavailable", ["gemini-helium", target])
+        mode = "fail"
+        await shoot("failure", ["gemini-helium", target], "failed")
+        assert any(
+            stage == "failed"
+            and fields.get("model") == target
+            and fields["failure_code"] == "photo_authentication_failed"
+            for stage, fields in diagnostics
+        )
+        mode = "quota"
+        await shoot("quota", ["gemini-helium", target])
+        assert quota.remaining == 0
+        await shoot("direct", [target])
+        limited = True
+        if fallback == "managed":
+            await shoot("limited", [], "limited")
+        day += timedelta(days=1)
+        mode = "success"
+        for _ in range(19):
+            await quota.record(day)
+        await shoot("twentieth", ["gemini-helium"])
+        limited = False
+        await shoot("next", [target])
+        day += timedelta(days=1)
+        mode = "late"
+        await shoot("late", ["gemini-helium"], "failed")
+    finally:
+        await owner.close()
+        await adapter.close()
 
 
 async def test_actual_native_death_during_prepare_fails_without_resuming_job(tmp_path):

@@ -43,6 +43,7 @@ OSC_DEFAULT_SEND_PORT: Final = 9000
 OSC_DEFAULT_RECEIVE_PORT: Final = 9001
 OSC_CONNECTION_MODES: Final = ("automatic", "manual", "off")
 PHOTO_ROUTES: Final = ("managed", "chatgpt", "openai", "gemini", "custom")
+PHOTO_GEMINI_FALLBACKS: Final = ("managed", "flash-lite")
 
 DEFAULT_CUSTOM_VOCAB_TERMS: Final[Mapping[str, tuple[str, ...]]] = {}
 MANAGED_AUTH_CLAIM_SOURCE_DISCORD: Final = "discord"
@@ -853,12 +854,15 @@ class PhotoIntent:
     model: str = field(default="", repr=False)
     extra_body: dict[str, object] = field(default_factory=dict, repr=False)
     coordinates: str = "auto"
+    gemini_fallback: str = "managed"
 
     def __post_init__(self) -> None:
         if not isinstance(self.enabled, bool):
             raise ValueError("photo enabled must be a boolean")
         if self.route not in PHOTO_ROUTES:
             raise ValueError("unsupported photo route")
+        if self.gemini_fallback not in PHOTO_GEMINI_FALLBACKS:
+            raise ValueError("unsupported photo Gemini fallback")
         if not isinstance(self.delete_translated, bool):
             raise ValueError("photo delete_translated must be a boolean")
 
@@ -1243,6 +1247,7 @@ __all__ = [
     "UserIntentSettings",
     "VNEXT_SETTINGS_SCHEMA_VERSION",
     "OSC_CONNECTION_MODES",
+    "PHOTO_GEMINI_FALLBACKS",
     "PHOTO_ROUTES",
     "OSC_DEFAULT_HOST",
     "OSC_DEFAULT_RECEIVE_PORT",

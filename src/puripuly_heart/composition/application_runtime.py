@@ -288,6 +288,8 @@ from puripuly_heart.core.orchestrator.configuration import (
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.peer_capture import PeerCaptureSessionSnapshot
 from puripuly_heart.core.photo.fonts import provision_photo_fonts
+from puripuly_heart.core.photo.protocol import PHOTO_MODELS
+from puripuly_heart.core.photo.quota import HeliumQuota
 from puripuly_heart.core.photo.recycle import recycle_captured_photo
 from puripuly_heart.core.readings import ReadingService
 from puripuly_heart.core.readings.assets import READING_DICTIONARY_ID
@@ -2034,15 +2036,11 @@ def compose_application_runtime(
         ),
         photo_settings=lambda: settings.require_canonical().intent.photo,
         calibration_path=Path(config_path).with_suffix(".photo-coordinates.json"),
+        helium=HeliumQuota(Path(config_path).with_suffix(".photo-helium.json")),
     )
 
     def photo_diagnostic(stage: str, fields: dict) -> None:
-        if "model" in fields and fields["model"] not in {
-            "gpt-6-luna",
-            "openai/gpt-6-luna",
-            "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite",
-        }:
+        if "model" in fields and fields["model"] not in PHOTO_MODELS:
             fields = {**fields, "model": "unknown"}
         values = " ".join(
             f"{key}={value:.3f}" if isinstance(value, float) else f"{key}={value}"
@@ -2091,14 +2089,21 @@ def compose_application_runtime(
         kind = photo_route_kind(await photo_provider.resolve_route())
         if kind == "custom":
             return PhotoStatusSnapshot(kind, coordinates=photo_provider.custom_coordinates)
-        if kind != "managed":
-            return PhotoStatusSnapshot(kind)
-        allowance = (
-            await photo_provider.allowance() if refresh else photo_provider.cached_allowance()
+        gemini = photo_provider.selected_route() == "gemini"
+        managed = kind == "managed" or (
+            gemini and photo_provider.photo_settings().gemini_fallback == "managed"
         )
-        if allowance is None:
-            return PhotoStatusSnapshot(kind)
-        return PhotoStatusSnapshot(kind, remaining=allowance[0], allowance=allowance[1])
+        allowance = None
+        if managed:
+            allowance = (
+                await photo_provider.allowance() if refresh else photo_provider.cached_allowance()
+            )
+        return PhotoStatusSnapshot(
+            kind,
+            remaining=allowance[0] if allowance else None,
+            allowance=allowance[1] if allowance else None,
+            helium_remaining=photo_provider.helium.remaining if gemini else None,
+        )
 
     photo_owner = PhotoApplicationOwner(
         resolve_route=resolve_photo_route,
@@ -2719,6 +2724,8 @@ def compose_application_runtime(
         photo = snapshot.intent.photo
         route_changed = previous_photo is not None and (
             previous_photo.route != photo.route
+            or photo.route == "gemini"
+            and previous_photo.gemini_fallback != photo.gemini_fallback
             or photo.route == "custom"
             and (
                 previous_photo.base_url != photo.base_url

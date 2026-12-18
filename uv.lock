@@ -1100,6 +1100,7 @@ dependencies = [
     { name = "sounddevice" },
     { name = "soxr" },
     { name = "truststore" },
+    { name = "tzdata" },
     { name = "websockets" },
     { name = "zeroconf" },
 ]
@@ -1119,6 +1120,7 @@ build = [
 dev = [
     { name = "black" },
     { name = "pefile" },
+    { name = "pillow" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -1157,6 +1159,7 @@ requires-dist = [
     { name = "onnxruntime", specifier = "==1.32.0" },
     { name = "pefile", marker = "extra == 'build'", specifier = "==2024.8.26" },
     { name = "pefile", marker = "extra == 'dev'", specifier = "==2024.8.26" },
+    { name = "pillow", marker = "extra == 'dev'", specifier = ">=13.0.0" },
     { name = "proc-tap", marker = "python_full_version == '3.14.*' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'", specifier = "==1.1.1" },
     { name = "psutil", marker = "python_full_version == '3.14.*' and platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'", specifier = ">=5.9" },
     { name = "puri-scroll", path = "extensions/puri_scroll/wheels/puri_scroll-0.2.0-py3-none-any.whl" },
@@ -1180,6 +1183,7 @@ requires-dist = [
     { name = "sounddevice", specifier = "==0.5.5" },
     { name = "soxr", specifier = "==1.2.0" },
     { name = "truststore", specifier = "==0.10.5" },
+    { name = "tzdata", specifier = "==2026.3" },
     { name = "websockets", specifier = "==17.4" },
     { name = "wheel", marker = "extra == 'build'", specifier = "==0.48.0" },
     { name = "zeroconf", specifier = "==0.154.1" },

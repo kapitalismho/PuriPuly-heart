@@ -261,6 +261,7 @@ class SettingsPhotoSurfaceSlots:
     route: ft.Control
     remaining: ft.Control
     delete_translated: ft.Control
+    gemini_fallback: ft.Control | None = None
     chatgpt_account: ft.Control | None = None
     openai_key: ft.Control | None = None
     gemini_key: ft.Control | None = None

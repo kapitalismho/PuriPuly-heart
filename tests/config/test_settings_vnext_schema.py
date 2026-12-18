@@ -301,3 +301,13 @@ def test_vnext_schema_uses_overlay_calibration_value_object() -> None:
     assert settings.intent.overlay.calibration.__class__.__module__ == (
         "puripuly_heart.config.overlay_calibration"
     )
+
+
+def test_photo_intent_gemini_fallback_defaults_and_validates() -> None:
+    schema = _load_schema_module()
+
+    assert schema.AppSettingsVNext().intent.photo.gemini_fallback == "managed"
+    for fallback in schema.PHOTO_GEMINI_FALLBACKS:
+        assert schema.PhotoIntent(gemini_fallback=fallback).gemini_fallback == fallback
+    with pytest.raises(ValueError, match="photo Gemini fallback"):
+        schema.PhotoIntent(gemini_fallback="gemini-helium")
