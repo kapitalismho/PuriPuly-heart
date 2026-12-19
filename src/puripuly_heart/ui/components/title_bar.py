@@ -7,14 +7,15 @@ import flet as ft
 from puripuly_heart.ui import motion
 from puripuly_heart.ui.flet_runtime import is_hover_active, update_control_if_mounted
 from puripuly_heart.ui.theme import (
-    COLOR_ERROR,
     COLOR_NEUTRAL_DARK,
     COLOR_ON_ACCENT,
+    COLOR_PRIMARY,
     COLOR_SECONDARY,
     COLOR_WINDOW_BACKGROUND,
 )
 
 _WINDOW_BUTTON_SIZE = 40
+_TITLE_BAR_HEIGHT = 48
 _WINDOW_ICON_SIZE = 18
 _WINDOW_HOVER = ft.Animation(150, ft.AnimationCurve.EASE_OUT)
 _THEME_ICON_SWAP = ft.Animation(190, ft.AnimationCurve.EASE_OUT_CUBIC)
@@ -33,7 +34,7 @@ def _window_button(icon: ft.IconData, on_click: Callable, *, close: bool = False
             icon, size=_WINDOW_ICON_SIZE, color=COLOR_ON_ACCENT if close else COLOR_NEUTRAL_DARK
         ),
         alignment=ft.Alignment.CENTER,
-        bgcolor=COLOR_ERROR if close else None,
+        bgcolor=COLOR_PRIMARY if close else None,
         border_radius=ft.BorderRadius.only(top_right=16) if close else None,
         opacity=0.0,
         animate_opacity=_WINDOW_HOVER,
@@ -51,7 +52,7 @@ def _window_button(icon: ft.IconData, on_click: Callable, *, close: bool = False
             fit=ft.StackFit.EXPAND,
         ),
         width=_WINDOW_BUTTON_SIZE,
-        height=_WINDOW_BUTTON_SIZE,
+        height=_TITLE_BAR_HEIGHT if close else _WINDOW_BUTTON_SIZE,
         on_click=on_click,
         on_hover=on_hover,
     )
@@ -136,7 +137,7 @@ class TitleBar(ft.Container):
         window_controls = ft.Row(controls, spacing=0)
 
         drag_area = ft.WindowDragArea(
-            content=ft.Container(expand=True, height=48),
+            content=ft.Container(expand=True, height=_TITLE_BAR_HEIGHT),
             expand=True,
         )
 
@@ -147,7 +148,7 @@ class TitleBar(ft.Container):
                 spacing=0,
             ),
             bgcolor=COLOR_WINDOW_BACKGROUND,
-            height=48,
+            height=_TITLE_BAR_HEIGHT,
             border_radius=ft.BorderRadius.only(top_left=16, top_right=16),
         )
 

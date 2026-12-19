@@ -10,7 +10,7 @@ from puripuly_heart.ui.components.shared_card_wrapper import SharedCardWrapper
 class SettingsUnitCard(SharedCardWrapper):
     """Settings-specific 1x1 card with a strong title/value rhythm."""
 
-    DEFAULT_HEIGHT = 228
+    DEFAULT_HEIGHT = 219
 
     def __init__(
         self,

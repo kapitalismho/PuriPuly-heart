@@ -283,13 +283,13 @@ _SPEAKER_DIARIZATION_EDITS: dict[STTProviderName, type] = {
 _CENTER_ALIGNMENT = ft.Alignment(0, 0)
 _SETTINGS_CATEGORIES = (
     ("models", ft.Icons.TRANSLATE_ROUNDED),
-    ("audio", ft.Icons.MIC_ROUNDED),
-    ("overlay", ft.Icons.SUBTITLES_OUTLINED),
-    ("voice", ft.Icons.GRAPHIC_EQ_ROUNDED),
-    ("presets", ft.Icons.LAYERS_OUTLINED),
-    ("sharing", ft.Icons.SHARE_OUTLINED),
     ("photo", ft.Icons.IMAGE_OUTLINED),
+    ("overlay", ft.Icons.SUBTITLES_OUTLINED),
     ("general", ft.Icons.TUNE_ROUNDED),
+    ("audio", ft.Icons.MIC_ROUNDED),
+    ("presets", ft.Icons.LAYERS_OUTLINED),
+    ("voice", ft.Icons.GRAPHIC_EQ_ROUNDED),
+    ("sharing", ft.Icons.CONNECT_WITHOUT_CONTACT_ROUNDED),
 )
 _PHOTO_MODEL_ROUTES = {
     "luna": ("managed", "chatgpt", "openai"),
@@ -861,6 +861,8 @@ class SettingsView(ft.Column):
     def _bind_card_motion(self, card: SharedCardWrapper, actions: tuple[ft.Container, ...]) -> None:
         for action in actions:
             self._cards_by_action[action] = card
+            if action.on_tap_down is None:
+                action.on_tap_down = lambda _event, action=action: self._press_card(action)
 
         def hover(event: ft.ControlEvent) -> None:
             hovered = is_hover_active(event) and any(
@@ -911,6 +913,10 @@ class SettingsView(ft.Column):
         for control in self._overlay_cascade_controls:
             motion.cancel(control)
         self._overlay_cascade_controls.clear()
+
+    def _press_card(self, action: ft.Container) -> None:
+        if action.visible and not action.disabled and action.on_click is not None:
+            motion.press(self._cards_by_action[action], scope=self._card_motion)
 
     def _bounce_card(self, action: ft.Container) -> None:
         if not action.disabled:
@@ -2874,11 +2880,14 @@ class SettingsView(ft.Column):
                 border_radius=12,
                 border_color=COLOR_DIVIDER,
                 focused_border_color=COLOR_PRIMARY,
-                text_size=20,
+                text_size=24,
                 color=COLOR_NEUTRAL_DARK,
+                label_style=ft.TextStyle(
+                    size=18, weight=ft.FontWeight.BOLD, color=COLOR_NEUTRAL_DARK
+                ),
                 multiline=name == "extra_body",
-                min_lines=2 if name == "extra_body" else 1,
-                max_lines=5 if name == "extra_body" else 1,
+                min_lines=3 if name == "extra_body" else 1,
+                max_lines=6 if name == "extra_body" else 1,
                 on_blur=self._save_photo_server,
                 on_submit=self._save_photo_server,
             )
@@ -2896,21 +2905,25 @@ class SettingsView(ft.Column):
             ),
         )
         self._photo_coordinates = self._build_action_button("", self._choose_photo_coordinates)
-        self._photo_test = self._build_action_button(
-            "", self._test_photo_server, default_color=COLOR_PRIMARY
-        )
-        self._photo_hint = ft.Text(size=16, color=COLOR_SECONDARY)
+        self._photo_test = self._build_action_button("", self._test_photo_server)
+        self._photo_server_title = self._unit_card_title(t("settings.photo.model.custom"))
         return self._wrap_card(
             ft.Column(
                 [
+                    ft.Row(
+                        [
+                            self._photo_server_title,
+                            ft.Row([self._photo_coordinates, self._photo_test], spacing=4),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    ),
+                    ft.Container(height=4),
                     self._photo_fields["base_url"],
                     self._photo_fields["model"],
                     self._photo_server_key,
-                    ft.Row([self._photo_coordinates, self._photo_test], wrap=True),
-                    self._photo_hint,
                     self._photo_fields["extra_body"],
                 ],
-                spacing=10,
+                spacing=8,
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
             height=None,
@@ -2963,8 +2976,6 @@ class SettingsView(ft.Column):
                     updated.photo_coordinates,
                 )
             )
-        if not updated.photo_model:
-            model.error = t("settings.local_llm.model.required")
         self._sync_photo_status_cards()
         return valid and bool(updated.photo_model)
 
@@ -3031,27 +3042,10 @@ class SettingsView(ft.Column):
             title=self._photo_fallback_title,
             value=self._photo_fallback_text,
         )
+        self._photo_fallback_placeholder = self._wrap_empty_unit_card()
         self._photo_remaining_title = self._unit_card_title(t("settings.photo.remaining.title"))
-        self._photo_helium_remaining_label = ft.Text(
-            t("settings.photo.model.gemini"),
-            size=16,
-            color=COLOR_SECONDARY,
-        )
         self._photo_helium_remaining_bar = ManagedTrialUsageBar()
-        self._photo_helium_section = ft.Column(
-            [self._photo_helium_remaining_label, self._photo_helium_remaining_bar],
-            spacing=6,
-        )
         self._photo_remaining_bar = ManagedTrialUsageBar()
-        self._photo_managed_remaining_label = ft.Text(
-            t("settings.photo.gemini_fallback.managed"),
-            size=16,
-            color=COLOR_SECONDARY,
-        )
-        self._photo_managed_section = ft.Column(
-            [self._photo_managed_remaining_label, self._photo_remaining_bar],
-            spacing=6,
-        )
         self._photo_delete_title = self._unit_card_title(
             t("settings.photo.delete_translated.title")
         )
@@ -3062,13 +3056,8 @@ class SettingsView(ft.Column):
         )
         self._photo_chatgpt_view = self._build_chatgpt_account_view()
         self._chatgpt_account_views.append(self._photo_chatgpt_view)
-        self._photo_gemini_disclosure = ft.Text("", size=16, color=COLOR_SECONDARY)
         self._photo_gemini_card = self._wrap_card(
-            ft.Column(
-                [self._photo_gemini_key, self._photo_gemini_disclosure],
-                spacing=12,
-                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-            ),
+            self._photo_gemini_key,
             height=None,
             expand=False,
         )
@@ -3091,8 +3080,8 @@ class SettingsView(ft.Column):
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     ),
                     ft.Container(height=4),
-                    self._photo_helium_section,
-                    self._photo_managed_section,
+                    self._photo_helium_remaining_bar,
+                    self._photo_remaining_bar,
                 ],
                 spacing=8,
             ),
@@ -3111,7 +3100,11 @@ class SettingsView(ft.Column):
             ),
             model=self._wrap_unit_card(title=self._photo_model_title, value=self._photo_model_text),
             route=self._wrap_unit_card(title=self._photo_route_title, value=self._photo_route_text),
-            gemini_fallback=self._photo_fallback_card,
+            gemini_fallback=ft.Row(
+                [self._photo_fallback_card, self._photo_fallback_placeholder],
+                spacing=0,
+                expand=True,
+            ),
             remaining=self._photo_remaining_card,
             delete_translated=self._wrap_unit_card(
                 title=self._photo_delete_title,
@@ -3135,9 +3128,6 @@ class SettingsView(ft.Column):
         self._photo_model_text.content.value = t(f"settings.photo.model.{self._photo_model()}")
         self._photo_route_text.content.value = t(f"settings.photo.route.{route}")
         self._photo_fallback_text.content.value = t(f"settings.photo.gemini_fallback.{fallback}")
-        self._photo_gemini_disclosure.value = t(
-            f"settings.photo.gemini_fallback.{fallback}.description"
-        )
         self._photo_delete_text.content.value = t(
             "settings.photo.state.on" if delete_translated else "settings.photo.state.off"
         )
@@ -3151,6 +3141,7 @@ class SettingsView(ft.Column):
         for control in value_controls:
             control.disabled = general is None
         self._photo_fallback_card.visible = general is not None and route == "gemini"
+        self._photo_fallback_placeholder.visible = not self._photo_fallback_card.visible
         self._photo_chatgpt_view.card.visible = general is not None and route == "chatgpt"
         self._photo_server_key.set_visible(route == "custom", surface=self._photo_server)
         if general is not None and route == "custom":
@@ -3166,11 +3157,7 @@ class SettingsView(ft.Column):
                 ):
                     continue
                 control.value = value
-                control.error = (
-                    t("settings.local_llm.model.required")
-                    if name == "model" and not value
-                    else None
-                )
+                control.error = None
         _update_control_if_mounted(self._photo_server)
         self._photo_openai_key.set_visible(
             general is not None and route == "openai", surface=self._photo_openai_card
@@ -3185,9 +3172,9 @@ class SettingsView(ft.Column):
             self._photo_openai_card,
             self._photo_gemini_card,
             self._photo_fallback_card,
+            self._photo_fallback_placeholder,
         ):
             _update_control_if_mounted(card)
-        _update_control_if_mounted(self._photo_gemini_disclosure)
         if is_control_mounted(self):
             for control in value_controls:
                 with contextlib.suppress(Exception):
@@ -3210,41 +3197,23 @@ class SettingsView(ft.Column):
     def _sync_photo_status_cards(self) -> None:
         status = self._photo_status
         route = self._photo_route()
-        fallback = self._photo_gemini_fallback()
         managed = route == "managed"
         gemini = route == "gemini"
         if route == "custom":
             general = self._general_snapshot
-            mode = general.photo_coordinates
-            inferred = inferred_coordinates(general.photo_model)
-            auto = mode == "auto"
-            effective = inferred or (
-                status.coordinates if status and status.route == "custom" else None
-            )
-            label = t(f"settings.photo.coordinates.{mode}")
-            if auto and effective:
-                label += f" · {t(f'settings.photo.coordinates.{effective}')}"
-            _set_text_button_label(
-                self._photo_coordinates, f"{t('settings.photo.coordinates.title')}: {label}"
-            )
-            self._photo_test.visible = auto and inferred is None
+            auto = general.photo_coordinates == "auto"
+            _set_text_button_label(self._photo_coordinates, t("settings.photo.coordinates.title"))
+            self._photo_test.visible = auto and inferred_coordinates(general.photo_model) is None
             self._photo_test.disabled = self._photo_testing
             _set_text_button_label(
                 self._photo_test,
                 t("settings.photo.testing" if self._photo_testing else "settings.photo.test"),
             )
-            self._photo_hint.visible = self._photo_test.visible
-            self._photo_hint.value = t(
-                "settings.photo.tested" if effective else "settings.photo.test_hint"
-            )
             _update_control_if_mounted(self._photo_server)
         self._photo_remaining_card.visible = managed or gemini
         self._photo_remaining_promotion.visible = managed
-        self._photo_helium_section.visible = gemini
-        self._photo_managed_section.visible = managed or (gemini and fallback == "managed")
-        self._photo_managed_remaining_label.visible = gemini
-        self._photo_helium_remaining_label.value = t("settings.photo.model.gemini")
-        self._photo_managed_remaining_label.value = t("settings.photo.gemini_fallback.managed")
+        self._photo_helium_remaining_bar.visible = gemini
+        self._photo_remaining_bar.visible = managed
         if status is None:
             self._photo_remaining_bar.set_percent(None)
             self._photo_helium_remaining_bar.set_percent(None)
@@ -3256,10 +3225,6 @@ class SettingsView(ft.Column):
         for control in (
             self._photo_remaining_card,
             self._photo_remaining_promotion,
-            self._photo_helium_section,
-            self._photo_managed_section,
-            self._photo_helium_remaining_label,
-            self._photo_managed_remaining_label,
             self._photo_remaining_bar,
             self._photo_helium_remaining_bar,
         ):
@@ -3378,12 +3343,10 @@ class SettingsView(ft.Column):
                 OptionItem(
                     value=fallback,
                     label=t(f"settings.photo.gemini_fallback.{fallback}"),
-                    description=t(f"settings.photo.gemini_fallback.{fallback}.description"),
                 )
                 for fallback in PHOTO_GEMINI_FALLBACKS
             ],
             self._on_photo_fallback_selected,
-            show_description=True,
         )
         modal.open(self._photo_gemini_fallback())
 
@@ -8072,8 +8035,7 @@ class SettingsView(ft.Column):
         self._photo_fallback_title.value = t("settings.photo.gemini_fallback.title")
         self._photo_remaining_title.value = t("settings.photo.remaining.title")
         self._photo_remaining_promotion.value = t("settings.photo.remaining.promotion")
-        self._photo_helium_remaining_label.value = t("settings.photo.model.gemini")
-        self._photo_managed_remaining_label.value = t("settings.photo.gemini_fallback.managed")
+        self._photo_server_title.value = t("settings.photo.model.custom")
         self._photo_delete_title.value = t("settings.photo.delete_translated.title")
         self._telemetry_enabled_title.value = t("settings.telemetry.title")
         self._activation_notice_title.value = t("settings.activation_notice.title")

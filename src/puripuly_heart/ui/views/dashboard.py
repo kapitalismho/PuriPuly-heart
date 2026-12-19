@@ -171,6 +171,7 @@ class DashboardView(ft.Column):
         self.on_message_input_activity = None
         self.on_preset_select: Callable[[int], None] | None = None
         self.on_preset_create: Callable[[int], None] | None = None
+        self.on_preset_refuse: Callable[[str], None] | None = None
 
         self._build_ui()
 
@@ -216,7 +217,7 @@ class DashboardView(ft.Column):
             language_card=self.language_card,
             on_select=self._select_preset,
             on_create=self._create_preset,
-            empty_label=t("presets.deck.create"),
+            on_refuse=self._refuse_preset,
             motion_scope=self._motion_scope,
         )
 
@@ -247,11 +248,9 @@ class DashboardView(ft.Column):
     def set_preset_presentation(self, presentation: PresetPresentation) -> None:
         slots = {}
         for entry in presentation.slots:
-            notice = None
-            if entry.state == "unavailable":
-                notice = first_reason(entry) or state_label(entry)
-            elif entry.state in {"modified", "not_running"}:
-                notice = f"{slot_title(entry)} · {state_label(entry)}"
+            notice = (
+                first_reason(entry) or state_label(entry) if entry.state == "unavailable" else None
+            )
             slots[entry.slot] = DeckSlot(
                 slot=entry.slot,
                 state=entry.state,
@@ -268,6 +267,10 @@ class DashboardView(ft.Column):
     def _create_preset(self, slot: int) -> None:
         if self.on_preset_create is not None:
             self.on_preset_create(slot)
+
+    def _refuse_preset(self, message: str) -> None:
+        if self.on_preset_refuse is not None:
+            self.on_preset_refuse(message)
 
     def preset_apply_finished(self, slot: int, result: dict) -> None:
         message = result_message(result)
@@ -1143,7 +1146,6 @@ class DashboardView(ft.Column):
         self._motion_scope.reset()
         self._capture_controls.apply_locale()
         self.trans_button.set_label(t("dashboard.trans_label"))
-        self.preset_deck.set_empty_label(t("presets.deck.create"))
         self._sync_stt_button_state()
         self._sync_translation_button_state()
         self._sync_overlay_peer_buttons(animate=False)

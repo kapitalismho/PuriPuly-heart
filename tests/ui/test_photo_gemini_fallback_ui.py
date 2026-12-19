@@ -45,7 +45,7 @@ def _load_view(
     return view
 
 
-def test_gemini_route_shows_fallback_disclosure_and_both_remaining_bars(
+def test_gemini_route_shows_fallback_choice_and_only_helium_remaining(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
     view = _load_view(monkeypatch, tmp_path, route="gemini", fallback="managed")
@@ -54,15 +54,10 @@ def test_gemini_route_shows_fallback_disclosure_and_both_remaining_bars(
     assert view._photo_model_text.content.value == t("settings.photo.model.gemini")
     assert view._photo_fallback_card.visible is True
     assert view._photo_fallback_text.content.value == t("settings.photo.gemini_fallback.managed")
-    assert view._photo_gemini_disclosure.value == t(
-        "settings.photo.gemini_fallback.managed.description"
-    )
-    assert "OpenAI" in view._photo_gemini_disclosure.value
     assert view._photo_remaining_card.visible is True
     assert view._photo_remaining_promotion.visible is False
-    assert view._photo_helium_section.visible is True
-    assert view._photo_managed_section.visible is True
-    assert view._photo_managed_remaining_label.visible is True
+    assert view._photo_helium_remaining_bar.visible is True
+    assert view._photo_remaining_bar.visible is False
 
     view.set_photo_status(
         PhotoStatusSnapshot(
@@ -74,20 +69,16 @@ def test_gemini_route_shows_fallback_disclosure_and_both_remaining_bars(
     )
 
     assert view._photo_helium_remaining_bar.percent == round(17 * 100 / GEMINI_PHOTO_DAILY_LIMIT)
-    assert view._photo_remaining_bar.percent == 40
 
 
-def test_flash_lite_fallback_hides_managed_bar_and_discloses_google_retry(
+def test_flash_lite_fallback_keeps_only_helium_remaining(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
     view = _load_view(monkeypatch, tmp_path, route="gemini", fallback="flash-lite")
 
     assert view._photo_fallback_text.content.value == t("settings.photo.gemini_fallback.flash-lite")
-    assert view._photo_gemini_disclosure.value == t(
-        "settings.photo.gemini_fallback.flash-lite.description"
-    )
-    assert view._photo_helium_section.visible is True
-    assert view._photo_managed_section.visible is False
+    assert view._photo_helium_remaining_bar.visible is True
+    assert view._photo_remaining_bar.visible is False
 
     view.set_photo_status(
         PhotoStatusSnapshot("gemini", remaining=4, allowance=10, helium_remaining=0)
@@ -106,9 +97,8 @@ def test_non_gemini_routes_hide_fallback_choice(
     if route == "managed":
         assert view._photo_remaining_card.visible is True
         assert view._photo_remaining_promotion.visible is True
-        assert view._photo_helium_section.visible is False
-        assert view._photo_managed_section.visible is True
-        assert view._photo_managed_remaining_label.visible is False
+        assert view._photo_helium_remaining_bar.visible is False
+        assert view._photo_remaining_bar.visible is True
     else:
         assert view._photo_remaining_card.visible is False
 
@@ -125,10 +115,6 @@ def test_selecting_flash_lite_updates_cards_and_emits_intent(
     assert emitted == [PhotoGeminiFallbackSettingsIntent("flash-lite")]
     assert view._general_snapshot.photo_gemini_fallback == "flash-lite"
     assert view._photo_fallback_text.content.value == t("settings.photo.gemini_fallback.flash-lite")
-    assert view._photo_gemini_disclosure.value == t(
-        "settings.photo.gemini_fallback.flash-lite.description"
-    )
-    assert view._photo_managed_section.visible is False
 
     view._on_photo_fallback_selected("flash-lite")
     assert len(emitted) == 1

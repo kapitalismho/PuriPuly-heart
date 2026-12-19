@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import flet as ft
 
@@ -9,100 +9,437 @@ from puripuly_heart.app.services.preset_presentation import (
     PresetSlotPresentation,
 )
 from puripuly_heart.config.settings_vnext.preset_schema import PRESET_SLOTS
-from puripuly_heart.ui.components.modal_kit import (
-    CARD_SPACING,
-    MODAL_PADDING,
-    MODAL_RADIUS,
-    ModalCard,
-    build_modal_dialog,
-)
+from puripuly_heart.ui import motion
 from puripuly_heart.ui.components.settings.card_kit import SettingsCardKit
-from puripuly_heart.ui.flet_runtime import update_control_if_mounted
+from puripuly_heart.ui.components.settings.settings_unit_card import SettingsUnitCard
+from puripuly_heart.ui.flet_runtime import is_hover_active, update_control_if_mounted
 from puripuly_heart.ui.fonts import font_for_language
 from puripuly_heart.ui.i18n import get_locale, language_name, provider_label, t
-from puripuly_heart.ui.motion import close_modal, shake, show_modal
 from puripuly_heart.ui.presets import (
     PresetController,
     effective_peer_source,
     effective_peer_target,
     first_reason,
-    pair_label,
     peer_source_label,
     result_message,
-    state_label,
 )
 from puripuly_heart.ui.theme import (
+    COLOR_ACTIVE_CONTROL,
+    COLOR_DISPLAY_SOURCE,
     COLOR_ERROR,
+    COLOR_ON_ACTIVE_CONTROL,
     COLOR_ON_BACKGROUND,
     COLOR_PRIMARY,
     COLOR_SECONDARY,
-    COLOR_SUCCESS,
     COLOR_SURFACE,
+    secondary_text_button_style,
+    text_style,
 )
 
-_DETAIL_SIZE = 16
-_ACTION_CARD_HEIGHT = 72
+_CJK_START = 0x3000
+_CARD_SPACING = 16
+_CARD_PADDING = 24
+_CARD_RADIUS = 16
+_CARD_HEIGHT = 3 * SettingsUnitCard.DEFAULT_HEIGHT + 2 * _CARD_SPACING
+_CARD_INNER_WIDTH = 309.0
+_TITLE_SIZE = 24
+_EDIT_SIZE = 20
+_ASR_SIZE = 20
+_LANG_SIZE_CANDIDATES: tuple[int, ...] = (32, 28, 24, 20)
+_TRANS_SIZE_CANDIDATES: tuple[int, ...] = (24, 20, 16)
+_EMPTY_PLUS_SIZE = 62
+_EMPTY_PLUS_HOVER_SCALE = 1.08
+_PIPELINE_GAP = 36
+_CHANNEL_GAP = 8
+_LANG_ROW_GAP = 8
+_TRANS_ROW_GAP = 10
+_COLOR_MORPH = ft.Animation(200, ft.AnimationCurve.EASE_OUT_CUBIC)
 
 
-class _PresetColumn:
-    def __init__(self, slot: int, panel: PresetsPanel) -> None:
-        kit = panel.kit
+def _weighted_len(text: str) -> int:
+    return sum(2 if ord(ch) >= _CJK_START else 1 for ch in text)
+
+
+def _fit_language_size(pairs: Sequence[tuple[str, str]]) -> int:
+    for size in _LANG_SIZE_CANDIDATES:
+        icon_w = size - 6
+        arrow_w = size - 2
+        overhead = icon_w + arrow_w + 3 * _LANG_ROW_GAP
+        available = _CARD_INNER_WIDTH - overhead
+        if all(
+            (_weighted_len(src) + _weighted_len(dst)) * size * 0.54 <= available
+            for src, dst in pairs
+        ):
+            return size
+    return _LANG_SIZE_CANDIDATES[-1]
+
+
+def _fit_translation_size(label: str) -> int:
+    for size in _TRANS_SIZE_CANDIDATES:
+        available = _CARD_INNER_WIDTH - size - _TRANS_ROW_GAP
+        if _weighted_len(label) * size * 0.54 <= available:
+            return size
+    return _TRANS_SIZE_CANDIDATES[-1]
+
+
+def _active_edit_button_style() -> ft.ButtonStyle:
+    color = {
+        ft.ControlState.HOVERED: ft.Colors.with_opacity(0.75, COLOR_ON_ACTIVE_CONTROL),
+        ft.ControlState.DEFAULT: COLOR_ON_ACTIVE_CONTROL,
+    }
+    return ft.ButtonStyle(
+        color=color,
+        icon_color=color,
+        text_style=text_style(size=_EDIT_SIZE, weight=ft.FontWeight.BOLD),
+        overlay_color=ft.Colors.TRANSPARENT,
+        animation_duration=0,
+    )
+
+
+def _inactive_edit_button_style() -> ft.ButtonStyle:
+    style = secondary_text_button_style(size=_EDIT_SIZE)
+    style.text_style = text_style(size=_EDIT_SIZE, weight=ft.FontWeight.BOLD)
+    return style
+
+
+class _PresetSlotCard(ft.Container):
+    def __init__(
+        self,
+        slot: int,
+        *,
+        on_activate: Callable[[int], None],
+        on_edit: Callable[[int], None],
+        motion_scope: motion.MotionScope,
+    ) -> None:
         self.slot = slot
-        self.name_title = kit.title("")
-        self.name_value = kit.clickable("", lambda _e: panel.rename(slot), size=26, max_lines=1)
-        self.state_text = ft.Text(
+        self._on_activate = on_activate
+        self._on_edit = on_edit
+        self._motion = motion_scope
+        self._actionable = True
+        self._empty = True
+
+        self._title = ft.Text(
             "",
-            size=_DETAIL_SIZE,
+            size=_TITLE_SIZE,
+            weight=ft.FontWeight.BOLD,
+            color=COLOR_SECONDARY,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        self._edit_button = ft.TextButton(
+            content="",
+            on_click=self._handle_edit_click,
+            style=_inactive_edit_button_style(),
+            visible=False,
+        )
+        header = ft.Row(
+            controls=[
+                ft.Container(content=self._title, expand=True),
+                self._edit_button,
+            ],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=8,
+        )
+
+        self._self_icon = ft.Icon(ft.Icons.MIC, size=26, color=COLOR_DISPLAY_SOURCE)
+        self._self_src = ft.Text(
+            "", size=32, weight=ft.FontWeight.BOLD, color=COLOR_ON_BACKGROUND, no_wrap=True
+        )
+        self._self_arrow = ft.Icon(ft.Icons.ARROW_RIGHT_ALT, size=30, color=COLOR_SECONDARY)
+        self._self_dst = ft.Text(
+            "", size=32, weight=ft.FontWeight.BOLD, color=COLOR_ON_BACKGROUND, no_wrap=True
+        )
+        self._self_asr = ft.Text(
+            "",
+            size=_ASR_SIZE,
             weight=ft.FontWeight.BOLD,
             color=COLOR_SECONDARY,
             text_align=ft.TextAlign.CENTER,
-            max_lines=2,
+            max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
         )
-        self.name_card = kit.unit_card(
-            title=self.name_title,
-            value=self.name_value,
-            extra_controls=(ft.Container(self.state_text, alignment=ft.Alignment.CENTER),),
+
+        self._peer_icon = ft.Icon(ft.Icons.RECORD_VOICE_OVER, size=26, color=COLOR_DISPLAY_SOURCE)
+        self._peer_src = ft.Text(
+            "", size=32, weight=ft.FontWeight.BOLD, color=COLOR_ON_BACKGROUND, no_wrap=True
         )
-        self.summary_title = kit.title("")
-        self.summary_value = kit.clickable("", lambda _e: panel.edit(slot), size=28, max_lines=1)
-        self.summary_detail = ft.Text(
+        self._peer_arrow = ft.Icon(ft.Icons.ARROW_RIGHT_ALT, size=30, color=COLOR_SECONDARY)
+        self._peer_dst = ft.Text(
+            "", size=32, weight=ft.FontWeight.BOLD, color=COLOR_ON_BACKGROUND, no_wrap=True
+        )
+        self._peer_asr = ft.Text(
             "",
-            size=_DETAIL_SIZE,
+            size=_ASR_SIZE,
+            weight=ft.FontWeight.BOLD,
             color=COLOR_SECONDARY,
             text_align=ft.TextAlign.CENTER,
-            max_lines=3,
+            max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
         )
-        self.summary_card = kit.unit_card(
-            title=self.summary_title,
-            value=self.summary_value,
-            extra_controls=(ft.Container(self.summary_detail, alignment=ft.Alignment.CENTER),),
+
+        self._trans_icon = ft.Icon(ft.Icons.TRANSLATE, size=24, color=COLOR_DISPLAY_SOURCE)
+        self._trans_text = ft.Text(
+            "",
+            size=24,
+            weight=ft.FontWeight.BOLD,
+            color=COLOR_ON_BACKGROUND,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
         )
-        self.action_title = kit.title("")
-        self.action_value = kit.clickable("", lambda _e: panel.activate(slot), size=28)
-        self.save_button = ft.TextButton(
-            content="",
-            icon=ft.Icons.SAVE_OUTLINED,
-            on_click=lambda _e: panel.save_current(slot),
-            style=ft.ButtonStyle(
-                color={
-                    ft.ControlState.HOVERED: COLOR_PRIMARY,
-                    ft.ControlState.DEFAULT: COLOR_SECONDARY,
-                },
-                icon_color={
-                    ft.ControlState.HOVERED: COLOR_PRIMARY,
-                    ft.ControlState.DEFAULT: COLOR_SECONDARY,
-                },
-                overlay_color=ft.Colors.TRANSPARENT,
-                animation_duration=0,
+
+        self_group = ft.Column(
+            controls=[
+                ft.Row(
+                    [self._self_icon, self._self_src, self._self_arrow, self._self_dst],
+                    spacing=_LANG_ROW_GAP,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    tight=True,
+                ),
+                self._self_asr,
+            ],
+            spacing=_CHANNEL_GAP,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            tight=True,
+        )
+        peer_group = ft.Column(
+            controls=[
+                ft.Row(
+                    [self._peer_icon, self._peer_src, self._peer_arrow, self._peer_dst],
+                    spacing=_LANG_ROW_GAP,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    tight=True,
+                ),
+                self._peer_asr,
+            ],
+            spacing=_CHANNEL_GAP,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            tight=True,
+        )
+
+        self._pipelines = ft.Container(
+            content=ft.Column(
+                controls=[self_group, peer_group],
+                spacing=_PIPELINE_GAP,
+                alignment=ft.MainAxisAlignment.CENTER,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             ),
+            alignment=ft.Alignment.CENTER,
+            expand=True,
         )
-        self.action_card = kit.unit_card(
-            title=self.action_title,
-            value=self.action_value,
-            extra_controls=(ft.Container(self.save_button, alignment=ft.Alignment.CENTER),),
+        self._footer = ft.Container(
+            content=ft.Row(
+                controls=[
+                    self._trans_icon,
+                    self._trans_text,
+                ],
+                spacing=_TRANS_ROW_GAP,
+                alignment=ft.MainAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                tight=True,
+            ),
+            alignment=ft.Alignment.CENTER,
+            padding=ft.Padding.only(bottom=6),
         )
+        self._saved_body = ft.Column(
+            controls=[self._pipelines, self._footer],
+            spacing=0,
+            expand=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            visible=False,
+        )
+
+        self._empty_icon = ft.Icon(
+            ft.Icons.ADD_ROUNDED, size=_EMPTY_PLUS_SIZE, color=COLOR_SECONDARY
+        )
+        self._empty_plus = ft.Container(
+            content=self._empty_icon,
+            alignment=ft.Alignment.CENTER,
+            scale=1.0,
+            animate_scale=motion.HOVER_LIFT,
+        )
+        self._empty_body = ft.Container(
+            content=self._empty_plus,
+            alignment=ft.Alignment.CENTER,
+            expand=True,
+            visible=True,
+        )
+
+        super().__init__(
+            content=ft.Column(
+                controls=[header, self._saved_body, self._empty_body],
+                spacing=0,
+                expand=True,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
+            bgcolor=COLOR_SURFACE,
+            border_radius=_CARD_RADIUS,
+            padding=ft.Padding.all(_CARD_PADDING),
+            height=_CARD_HEIGHT,
+            expand=True,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            scale=1.0,
+            animate_scale=motion.HOVER_LIFT,
+            offset=ft.Offset(0, 0),
+            animate_offset=motion.INSTANT,
+            animate=_COLOR_MORPH,
+            on_click=self._handle_click,
+            on_hover=self._handle_hover,
+            on_tap_down=self._handle_tap_down,
+        )
+
+    def _handle_click(self, _event: object) -> None:
+        if self._actionable:
+            self._on_activate(self.slot)
+
+    def _handle_edit_click(self, _event: object) -> None:
+        self._on_edit(self.slot)
+
+    def _handle_tap_down(self, _event: object) -> None:
+        if self._actionable:
+            motion.press(self, scope=self._motion)
+
+    def _handle_hover(self, event: ft.ControlEvent) -> None:
+        hovered = is_hover_active(event)
+        if self._empty:
+            self._empty_icon.color = COLOR_PRIMARY if hovered else COLOR_SECONDARY
+            motion.hover_lift(
+                self._empty_plus,
+                hovered,
+                scale=_EMPTY_PLUS_HOVER_SCALE,
+                animation=motion.HOVER_LIFT,
+                update=False,
+            )
+        motion.hover_lift(
+            self,
+            hovered and self._actionable,
+            animation=motion.HOVER_LIFT,
+            update=False,
+        )
+        update_control_if_mounted(self)
+
+    def set_font_family(self, font_family: str | None) -> None:
+        for text in (
+            self._title,
+            self._self_src,
+            self._self_dst,
+            self._self_asr,
+            self._peer_src,
+            self._peer_dst,
+            self._peer_asr,
+            self._trans_text,
+        ):
+            text.font_family = font_family
+
+    def render_slot(
+        self,
+        entry: PresetSlotPresentation | None,
+        *,
+        translation_label: Callable[[str], str],
+    ) -> None:
+        available = entry is not None
+        empty = entry is None or entry.state == "empty" or entry.languages is None
+        self._empty = empty
+        self._edit_button.content = t("presets.edit")
+        self._edit_button.visible = not empty and available
+
+        if empty:
+            self._actionable = available
+            self._title.value = t("presets.slot", slot=self.slot)
+            self._title.color = COLOR_SECONDARY
+            self._saved_body.visible = False
+            self._empty_body.visible = True
+            self.bgcolor = COLOR_SURFACE
+            self.border = None
+            self._empty_icon.color = COLOR_SECONDARY
+            self._empty_plus.scale = 1.0
+            update_control_if_mounted(self)
+            return
+
+        languages = entry.languages
+        self_src = language_name(languages.source)
+        self_dst = language_name(languages.target)
+        peer_src = peer_source_label(effective_peer_source(languages))
+        peer_dst = language_name(effective_peer_target(languages))
+        lang_size = _fit_language_size(((self_src, self_dst), (peer_src, peer_dst)))
+
+        self_asr = provider_label(entry.self_stt).replace("\n", " ") if entry.self_stt else ""
+        peer_asr = provider_label(entry.peer_stt).replace("\n", " ") if entry.peer_stt else ""
+        trans_name = translation_label(entry.translation_model) if entry.translation_model else ""
+        trans_size = _fit_translation_size(trans_name)
+
+        self._title.value = entry.alias if entry.alias else t("presets.slot", slot=self.slot)
+        self._self_src.value = self_src
+        self._self_dst.value = self_dst
+        self._self_asr.value = self_asr
+        self._peer_src.value = peer_src
+        self._peer_dst.value = peer_dst
+        self._peer_asr.value = peer_asr
+        self._trans_text.value = trans_name
+
+        for text in (self._self_src, self._self_dst, self._peer_src, self._peer_dst):
+            text.size = lang_size
+        self._self_icon.size = lang_size - 6
+        self._peer_icon.size = lang_size - 6
+        self._self_arrow.size = lang_size - 2
+        self._peer_arrow.size = lang_size - 2
+        self._trans_text.size = trans_size
+        self._trans_icon.size = trans_size
+
+        is_running = entry.state == "running"
+        is_modified = entry.state in {"modified", "not_running"}
+        is_unavailable = entry.state == "unavailable"
+        self._actionable = available and not is_running
+        if not self._actionable:
+            motion.hover_lift(self, False, animation=motion.HOVER_LIFT, update=False)
+
+        if is_running:
+            on_active_sub = ft.Colors.with_opacity(0.84, COLOR_ON_ACTIVE_CONTROL)
+            self.bgcolor = COLOR_ACTIVE_CONTROL
+            self.border = None
+            self._title.color = COLOR_ON_ACTIVE_CONTROL
+            self._edit_button.style = _active_edit_button_style()
+            main_color = COLOR_ON_ACTIVE_CONTROL
+            icon_color = COLOR_ON_ACTIVE_CONTROL
+            arrow_color = COLOR_ON_ACTIVE_CONTROL
+            asr_color = on_active_sub
+        else:
+            self.bgcolor = COLOR_SURFACE
+            self.border = ft.Border.all(2.5, COLOR_PRIMARY) if is_modified else None
+            self._title.color = (
+                COLOR_ERROR
+                if is_unavailable
+                else (COLOR_PRIMARY if is_modified else COLOR_SECONDARY)
+            )
+            self._edit_button.style = _inactive_edit_button_style()
+            main_color = COLOR_ON_BACKGROUND
+            icon_color = COLOR_DISPLAY_SOURCE
+            arrow_color = COLOR_SECONDARY
+            asr_color = COLOR_SECONDARY
+
+        for text in (
+            self._self_src,
+            self._self_dst,
+            self._peer_src,
+            self._peer_dst,
+            self._trans_text,
+        ):
+            text.color = main_color
+        for icon in (self._self_icon, self._peer_icon, self._trans_icon):
+            icon.color = icon_color
+        for arrow in (self._self_arrow, self._peer_arrow):
+            arrow.color = arrow_color
+        for asr in (self._self_asr, self._peer_asr):
+            asr.color = asr_color
+
+        body_opacity = 0.42 if is_unavailable else 1.0
+        self._pipelines.opacity = body_opacity
+        self._footer.opacity = body_opacity
+        self._saved_body.visible = True
+        self._empty_body.visible = False
+        update_control_if_mounted(self)
 
 
 class PresetsPanel:
@@ -120,11 +457,22 @@ class PresetsPanel:
         self._run_task = run_task
         self._controller: PresetController | None = None
         self._presentation: PresetPresentation | None = None
-        self._columns = {slot: _PresetColumn(slot, self) for slot in PRESET_SLOTS}
-        self._dialog: ft.AlertDialog | None = None
-        self.rows: tuple[ft.Control, ...] = tuple(
-            kit.triple_row(*(getattr(self._columns[slot], name) for slot in PRESET_SLOTS))
-            for name in ("name_card", "summary_card", "action_card")
+        self._motion = motion.MotionScope()
+        self._cards = {
+            slot: _PresetSlotCard(
+                slot,
+                on_activate=self.activate,
+                on_edit=self.edit,
+                motion_scope=self._motion,
+            )
+            for slot in PRESET_SLOTS
+        }
+        self.rows: tuple[ft.Control, ...] = (
+            ft.Row(
+                controls=[self._cards[slot] for slot in PRESET_SLOTS],
+                spacing=_CARD_SPACING,
+                vertical_alignment=ft.CrossAxisAlignment.START,
+            ),
         )
         self.apply_locale()
 
@@ -138,73 +486,13 @@ class PresetsPanel:
     def render(self, presentation: PresetPresentation | None = None) -> None:
         if presentation is not None:
             self._presentation = presentation
-        for slot, column in self._columns.items():
-            entry = self._entry(slot)
-            available = entry is not None
-            empty = entry is None or entry.state == "empty"
-            column.name_title.value = t("presets.slot", slot=slot)
-            self.kit.set_value(
-                column.name_value,
-                entry.alias if entry is not None and entry.alias else t("presets.add_name"),
-                size=26,
-            )
-            column.name_value.disabled = not available
-            state = state_label(entry) if entry is not None else ""
-            reason = first_reason(entry) if entry is not None else None
-            column.state_text.value = f"{state} · {reason}" if reason else state
-            column.state_text.color = (
-                COLOR_SUCCESS
-                if entry is not None and entry.state == "running"
-                else (
-                    COLOR_ERROR
-                    if entry is not None and entry.state == "unavailable"
-                    else COLOR_SECONDARY
-                )
-            )
-            column.summary_title.value = t("presets.summary")
-            if empty or entry.languages is None:
-                self.kit.set_value(column.summary_value, "+", size=36)
-                column.summary_detail.value = t("presets.empty_detail")
-            else:
-                languages = entry.languages
-                self.kit.set_value(column.summary_value, pair_label(entry), size=28)
-                peer = (
-                    f"{peer_source_label(effective_peer_source(languages))} → "
-                    f"{language_name(effective_peer_target(languages))}"
-                )
-                engines = " · ".join(
-                    provider_label(value).replace("\n", " ")
-                    for value in (entry.self_stt, entry.peer_stt)
-                    if value
-                )
-                translation = (
-                    self._translation_label(entry.translation_model)
-                    if entry.translation_model
-                    else ""
-                )
-                column.summary_detail.value = "\n".join(
-                    part for part in (peer, engines, translation) if part
-                )
-            column.summary_value.disabled = not available
-            column.action_title.value = t("presets.use")
-            if empty:
-                action = t("presets.create")
-            elif entry.state == "running":
-                action = t("presets.applied")
-            else:
-                action = t("presets.apply")
-            self.kit.set_value(column.action_value, action, size=28)
-            column.action_value.disabled = not available
-            column.save_button.content = t("presets.save_current")
-            column.save_button.disabled = not available
-            for card in (column.name_card, column.summary_card, column.action_card):
-                update_control_if_mounted(card)
+        for slot, card in self._cards.items():
+            card.render_slot(self._entry(slot), translation_label=self._translation_label)
 
     def apply_locale(self) -> None:
         font_family = font_for_language(get_locale())
-        for column in self._columns.values():
-            for control in (column.name_value, column.summary_value, column.action_value):
-                control.content.font_family = font_family
+        for card in self._cards.values():
+            card.set_font_family(font_family)
         self.render()
 
     def edit(self, slot: int) -> None:
@@ -216,149 +504,29 @@ class PresetsPanel:
         controller = self._controller
         if entry is None or controller is None:
             return
-        column = self._columns[slot]
+        card = self._cards[slot]
         if entry.state == "empty":
             self._open_editor(slot)
             return
         if entry.state == "unavailable":
-            shake(column.action_card)
-            if first_reason(entry):
-                self.kit.show_snackbar(first_reason(entry), COLOR_ERROR)
+            motion.shake(card, scope=self._motion)
+            reason = first_reason(entry)
+            if reason:
+                self.kit.show_snackbar(reason, COLOR_ERROR)
             return
-        self.kit.bounce(column.action_value)
+        if entry.state == "running":
+            return
+        motion.bounce(card, scope=self._motion)
         controller.apply(slot, self._applied)
 
     def _applied(self, slot: int, result: dict) -> None:
         message = result_message(result)
         if message is not None:
-            shake(self._columns[slot].action_card)
+            motion.shake(self._cards[slot], scope=self._motion)
             self.kit.show_snackbar(message, COLOR_ERROR)
 
-    def save_current(self, slot: int) -> None:
-        entry = self._entry(slot)
-        if entry is None or self._controller is None:
-            return
-        if entry.state == "empty":
-            self._run_task(self._save_current, slot)
-            return
-        self._confirm(
-            t("presets.replace_title", slot=slot),
-            t("presets.replace_body"),
-            t("presets.replace"),
-            lambda: self._run_task(self._save_current, slot),
-        )
-
-    async def _save_current(self, slot: int) -> None:
-        result = await self._controller.save_current(slot)
-        if not result.get("saved"):
-            shake(self._columns[slot].action_card)
-            self.kit.show_snackbar(
-                result_message(result) or t("presets.error.default"), COLOR_ERROR
-            )
-            return
-        reasons = result.get("reasons") or ()
-        self.kit.show_snackbar(
-            (
-                t("presets.saved_unavailable", reason=reasons[0])
-                if reasons
-                else t("presets.saved", slot=slot)
-            ),
-            COLOR_SECONDARY,
-        )
-
-    def rename(self, slot: int) -> None:
-        entry = self._entry(slot)
-        page = self.kit.page()
-        if entry is None or page is None or self._controller is None:
-            return
-        field = ft.TextField(
-            value=entry.alias,
-            max_length=32,
-            autofocus=True,
-            text_size=20,
-            color=COLOR_ON_BACKGROUND,
-            border_radius=16,
-            hint_text=t("presets.alias_hint"),
-        )
-        error = ft.Text("", size=_DETAIL_SIZE, weight=ft.FontWeight.BOLD, color=COLOR_ERROR)
-
-        async def submit() -> None:
-            result = await self._controller.rename(slot, field.value or "")
-            if result.get("saved"):
-                self._close_dialog()
-                return
-            error.value = result_message(result) or t("presets.error.default")
-            update_control_if_mounted(error)
-
-        field.on_submit = lambda _e: self._run_task(submit)
-        self._show_dialog(
-            t("presets.rename_title", slot=slot),
-            [field, error],
-            t("presets.rename"),
-            lambda: self._run_task(submit),
-            close_on_confirm=False,
-        )
-
-    def _confirm(self, title: str, body: str, label: str, on_confirm: Callable[[], None]) -> None:
-        self._show_dialog(
-            title,
-            [ft.Text(body, size=18, color=COLOR_ON_BACKGROUND)],
-            label,
-            on_confirm,
-        )
-
-    def _show_dialog(
-        self,
-        title: str,
-        body: list[ft.Control],
-        confirm_label: str,
-        on_confirm: Callable[[], None],
-        *,
-        close_on_confirm: bool = True,
-    ) -> None:
-        page = self.kit.page()
-        if page is None:
-            return
-
-        def confirm() -> None:
-            if close_on_confirm:
-                self._close_dialog()
-            on_confirm()
-
-        cancel = ModalCard(t("presets.editor.cancel"), on_click=self._close_dialog)
-        accept = ModalCard(confirm_label, on_click=confirm, selected=True)
-        for card in (cancel, accept):
-            card.height = _ACTION_CARD_HEIGHT
-            card.expand = True
-        surface = ft.Container(
-            content=ft.Column(
-                [
-                    ft.Text(title, size=24, weight=ft.FontWeight.BOLD, color=COLOR_SECONDARY),
-                    *body,
-                    ft.Row([cancel, accept], spacing=CARD_SPACING),
-                ],
-                spacing=16,
-                tight=True,
-                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-            ),
-            width=600,
-            padding=ft.Padding.all(MODAL_PADDING),
-            bgcolor=COLOR_SURFACE,
-            border_radius=MODAL_RADIUS,
-        )
-        self._dialog = build_modal_dialog(surface, on_dismiss=self._dismissed)
-        show_modal(page, self._dialog)
-
-    def _dismissed(self, _event: object) -> None:
-        self._dialog = None
-
-    def _close_dialog(self) -> None:
-        page = self.kit.page()
-        if self._dialog is not None and page is not None:
-            close_modal(page, self._dialog)
-
     def will_hide(self) -> None:
-        self._close_dialog()
+        self._motion.reset(update=False)
 
 
 __all__ = ["PresetsPanel"]

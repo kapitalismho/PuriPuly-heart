@@ -77,8 +77,6 @@ PHOTO_GEMINI_FALLBACK_I18N_KEYS = (
     "settings.photo.gemini_fallback.title",
     "settings.photo.gemini_fallback.managed",
     "settings.photo.gemini_fallback.flash-lite",
-    "settings.photo.gemini_fallback.managed.description",
-    "settings.photo.gemini_fallback.flash-lite.description",
 )
 
 

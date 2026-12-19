@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
@@ -29,7 +30,7 @@ BOUNCE_DIP = ft.Animation(85, ft.AnimationCurve.EASE_OUT)
 BOUNCE_HOLD_S = 0.085
 BOUNCE = ft.Animation(600, ft.AnimationCurve.ELASTIC_OUT)
 
-HOVER_LIFT_SCALE = 1.01
+HOVER_LIFT_SCALE = 1.015
 HOVER_LIFT = ft.Animation(190, ft.AnimationCurve.EASE_OUT)
 
 SHAKE_AMPLITUDE = 0.025
@@ -214,8 +215,67 @@ class MotionScope:
             run.cancel(update=update)
 
 
+_SCRIM_ATTR = "_puripuly_modal_scrim"
+_SCRIM_DISMISS_ATTR = "_puripuly_scrim_dismiss"
+SCRIM_COLOR = ft.Colors.with_opacity(0.54, ft.Colors.BLACK)
+SCRIM_FADE = ft.Animation(150, ft.AnimationCurve.EASE_OUT)
+
+
+class ModalScrim:
+    def __init__(self, control: ft.Control) -> None:
+        self.control = control
+        self._open: list[object] = []
+
+    def attach(self, page: object) -> None:
+        setattr(page, _SCRIM_ATTR, self)
+
+    def opened(self, dialog: ft.AlertDialog) -> None:
+        if not any(item is dialog for item in self._open):
+            self._open.append(dialog)
+        self._wrap_dismiss(dialog)
+        self._sync()
+
+    def closed(self, dialog: object | None) -> None:
+        self._open = [item for item in self._open if item is not dialog]
+        self._sync()
+
+    def _wrap_dismiss(self, dialog: ft.AlertDialog) -> None:
+        original = dialog.on_dismiss
+        if getattr(original, _SCRIM_DISMISS_ATTR, False):
+            return
+        if inspect.iscoroutinefunction(original):
+
+            async def dismissed(event: object = None) -> None:
+                self.closed(dialog)
+                await original(event)
+
+        else:
+
+            def dismissed(event: object = None) -> None:
+                self.closed(dialog)
+                if original is not None:
+                    original(event)
+
+        setattr(dismissed, _SCRIM_DISMISS_ATTR, True)
+        dialog.on_dismiss = dismissed
+
+    def _sync(self) -> None:
+        opacity = 1.0 if self._open else 0.0
+        if self.control.opacity != opacity:
+            self.control.opacity = opacity
+            update_control_if_mounted(self.control)
+
+
+def _modal_scrim(page: object) -> ModalScrim | None:
+    scrim = getattr(page, _SCRIM_ATTR, None)
+    return scrim if isinstance(scrim, ModalScrim) else None
+
+
 def show_modal(page: object, dialog: ft.AlertDialog) -> None:
     """Opens a dialog whose card grows from 90% with a small overshoot."""
+    scrim = _modal_scrim(page)
+    if scrim is not None:
+        scrim.opened(dialog)
     content = dialog.content
     animated = isinstance(content, ft.Control) and _loop(page) is not None
     if not animated:
@@ -254,7 +314,10 @@ def close_modal(page: object, dialog: ft.AlertDialog | None) -> None:
             content.animate_scale = MODAL_CLOSE
             content.scale = MODAL_START_SCALE
             update_control_if_mounted(content)
-    page.pop_dialog()
+    closed = page.pop_dialog()
+    scrim = _modal_scrim(page)
+    if scrim is not None:
+        scrim.closed(closed)
 
 
 def rest_scale(control: ft.Control) -> float:
@@ -709,12 +772,15 @@ __all__ = [
     "MODAL_CLOSE",
     "MODAL_OPEN",
     "MODAL_START_SCALE",
+    "ModalScrim",
     "MotionScope",
     "NUDGE_DISTANCE",
     "POP",
     "POP_SCALE",
     "PRESS",
     "PRESS_SCALE",
+    "SCRIM_COLOR",
+    "SCRIM_FADE",
     "SHAKE_AMPLITUDE",
     "TEXT_SWAP",
     "TEXT_SWAP_OFFSET",

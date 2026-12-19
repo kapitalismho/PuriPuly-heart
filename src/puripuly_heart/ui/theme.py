@@ -157,6 +157,7 @@ def get_app_theme(
             else None
         ),
         visual_density=ft.VisualDensity.COMPACT,
+        dialog_theme=ft.DialogTheme(barrier_color=ft.Colors.TRANSPARENT),
         button_theme=ft.ButtonTheme(style=clickable),
         text_button_theme=ft.TextButtonTheme(style=clickable),
         outlined_button_theme=ft.OutlinedButtonTheme(style=clickable),

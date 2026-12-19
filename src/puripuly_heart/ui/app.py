@@ -104,6 +104,8 @@ from puripuly_heart.ui.i18n import (
     t,
 )
 from puripuly_heart.ui.log_folder import open_log_folder
+from puripuly_heart.ui.motion import ModalScrim, close_modal
+from puripuly_heart.ui.mouse_back import MouseBackButton, windows_key_state
 from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
 from puripuly_heart.ui.presets import PresetController
 from puripuly_heart.ui.settings.contract import (
@@ -437,6 +439,9 @@ class TranslatorApp:
         self.view_dashboard.on_preset_create = lambda slot: self._open_preset_editor(
             slot, from_dashboard=True
         )
+        self.view_dashboard.on_preset_refuse = lambda message: self._show_snackbar(
+            message, COLOR_ERROR
+        )
         self.view_settings.on_open_preset_editor = self._open_preset_editor
         self.view_settings.on_detail_change = self._on_settings_detail_change
         self.view_settings.voice_latest_receipt = self.application.latest_voice_receipt
@@ -483,17 +488,37 @@ class TranslatorApp:
             on_save=lambda target, edited: self.preset_controller.save_values(
                 target, edited, base_slot=base_slot
             ),
+            on_rename=self.preset_controller.rename,
             on_closed=closed,
             show_snackbar=self._show_snackbar,
+            recent_languages=self.view_dashboard.recent_language_codes(),
             run_task=self._run_page_task,
         )
         if from_dashboard:
             self.view_dashboard.set_preset_editor_open(True)
-        self._preset_editor.open(slot, values)
+        self._preset_editor.open(
+            slot,
+            values,
+            alias=entry.alias,
+            is_empty=entry.state == "empty",
+        )
 
     def _on_settings_detail_change(self, key: str | None) -> None:
         if self._tab_key(getattr(self, "_current_tab", 0)) == "settings":
-            self.bottom_nav.set_settings_back(key is not None)
+            self._set_settings_back(key is not None)
+
+    def _set_settings_back(self, active: bool) -> None:
+        self.bottom_nav.set_settings_back(active)
+        self._sync_mouse_back()
+
+    def _sync_mouse_back(self) -> None:
+        mouse_back = getattr(self, "_mouse_back", None)
+        if mouse_back is not None:
+            mouse_back.set_active(
+                self._window_focused
+                and self.bottom_nav.settings_back
+                and not self._window_close_requested
+            )
 
     def _on_settings_back(self) -> None:
         self.view_settings.return_to_hub()
@@ -663,6 +688,14 @@ class TranslatorApp:
 
     def _on_window_event(self, event) -> None:
         event_type = getattr(event, "type", getattr(event, "data", None))
+        focus = {ft.WindowEventType.FOCUS, ft.WindowEventType.FOCUS.value}
+        if event_type in focus or event_type in {
+            ft.WindowEventType.BLUR,
+            ft.WindowEventType.BLUR.value,
+        }:
+            self._window_focused = event_type in focus
+            self._sync_mouse_back()
+            return
         if event_type not in {ft.WindowEventType.CLOSE, ft.WindowEventType.CLOSE.value}:
             return
         self._request_window_close()
@@ -671,6 +704,7 @@ class TranslatorApp:
         if self._window_close_requested:
             return
         self._window_close_requested = True
+        self._sync_mouse_back()
         self._unbind_agent_navigation()
         try:
             self.page.window.visible = False
@@ -700,8 +734,9 @@ class TranslatorApp:
                 duration=220, curve=ft.AnimationCurve.EASE_OUT
             )
         self._set_window_theme(WINDOWS_THEME_SUPPORTED and load_dark_mode(self._theme_config_path))
-        self.page.bgcolor = COLOR_WINDOW_BACKGROUND
+        self.page.bgcolor = ft.Colors.TRANSPARENT
         self.page.padding = 0
+        self.page.window.bgcolor = ft.Colors.TRANSPARENT
         self.page.window.frameless = FOUNDATION_DESIGN_TOKENS.window.frameless
         self.page.window.resizable = FOUNDATION_DESIGN_TOKENS.window.resizable
         self.page.window.maximizable = FOUNDATION_DESIGN_TOKENS.window.maximizable
@@ -799,6 +834,10 @@ class TranslatorApp:
         self.bottom_nav = BottomNavBar(
             on_change=self._on_nav_change, on_settings_back=self._on_settings_back
         )
+        self._window_focused = True
+        self._mouse_back = MouseBackButton(
+            self._on_escape_key, run_task=self._run_page_task, key_state=windows_key_state()
+        )
 
         self.debug_preview_panel = (
             self._build_debug_preview_panel() if self.debug_ui_preview else None
@@ -814,6 +853,7 @@ class TranslatorApp:
         )
         self.content_area = shell.content_area
         self.layout = shell.layout
+        ModalScrim(shell.scrim).attach(self.page)
         self.page.add(shell.root)
 
     def _open_model_assets(self, model_id: str | None = None) -> None:
@@ -1297,10 +1337,22 @@ class TranslatorApp:
             audio_test_dialog.close(notify=True)
             return
 
+        top = self._top_open_dialog()
+        preset_editor = getattr(self, "_preset_editor", None)
+        if preset_editor is not None and top is preset_editor.dialog:
+            preset_editor.close()
+            return
+
         try:
-            self.page.pop_dialog()
+            close_modal(self.page, top)
         except Exception:
             logger.exception("Failed to close dialog during navigation")
+
+    def _top_open_dialog(self) -> object | None:
+        dialogs = getattr(getattr(self.page, "_dialogs", None), "controls", ())
+        return next(
+            (dialog for dialog in reversed(dialogs) if getattr(dialog, "open", False)), None
+        )
 
     def _queue_settings_mutation_task(self, task_factory) -> None:
         queue = getattr(self, "_settings_mutation_queue", None)
@@ -1433,7 +1485,7 @@ class TranslatorApp:
 
         self.content_area.padding = self._content_padding_for_index(index)
         self.content_area.update()
-        self.bottom_nav.set_settings_back(
+        self._set_settings_back(
             key == "settings" and self.view_settings.detail_category is not None
         )
         if key == "settings":
@@ -1691,9 +1743,13 @@ class TranslatorApp:
             handler()
 
     def _on_escape_key(self) -> None:
-        dialogs = getattr(getattr(self.page, "_dialogs", None), "controls", ())
-        if any(getattr(dialog, "open", False) for dialog in dialogs):
-            self.page.pop_dialog()
+        top = self._top_open_dialog()
+        if top is not None:
+            preset_editor = getattr(self, "_preset_editor", None)
+            if preset_editor is not None and top is preset_editor.dialog:
+                preset_editor.handle_escape()
+                return
+            close_modal(self.page, top)
             return
         content_area = getattr(self, "content_area", None)
         if getattr(content_area, "content", None) is self.view_settings:

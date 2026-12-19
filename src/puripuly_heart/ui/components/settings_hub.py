@@ -9,12 +9,13 @@ import flet as ft
 from puri_scroll import PuriScrollView
 
 from puripuly_heart.ui import motion
+from puripuly_heart.ui.components.settings.settings_unit_card import SettingsUnitCard
 from puripuly_heart.ui.components.shared_card_wrapper import SharedCardWrapper
 from puripuly_heart.ui.flet_runtime import control_page, is_hover_active, update_control_if_mounted
-from puripuly_heart.ui.theme import COLOR_ON_BACKGROUND, COLOR_PRIMARY, COLOR_SECONDARY
+from puripuly_heart.ui.theme import COLOR_PRIMARY, COLOR_SECONDARY
 
 HUB_COLUMNS = 3
-HUB_TILE_HEIGHT = 219
+HUB_TILE_HEIGHT = SettingsUnitCard.DEFAULT_HEIGHT
 HUB_SPACING = 16
 HUB_ICON_SIZE = 58
 HUB_LABEL_SIZE = 24
@@ -47,7 +48,7 @@ class _HubTile(SharedCardWrapper):
             size=HUB_LABEL_SIZE,
             weight=ft.FontWeight.BOLD,
             font_family=font_family,
-            color=COLOR_ON_BACKGROUND,
+            color=COLOR_SECONDARY,
             text_align=ft.TextAlign.CENTER,
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
@@ -74,9 +75,9 @@ class _HubTile(SharedCardWrapper):
         self.set_hovered(is_hover_active(event))
 
     def set_hovered(self, hovered: bool, *, animate: bool = True) -> None:
-        color = COLOR_PRIMARY if hovered else None
-        self.icon.color = color or COLOR_SECONDARY
-        self.label.color = color or COLOR_ON_BACKGROUND
+        color = COLOR_PRIMARY if hovered else COLOR_SECONDARY
+        self.icon.color = color
+        self.label.color = color
         motion.hover_lift(
             self, hovered, animation=motion.HOVER_LIFT if animate else motion.INSTANT, update=False
         )

@@ -25,6 +25,7 @@ class AppShellRegions:
     layout: ft.Column
     content_area: ft.Container
     debug_stack: ft.Stack | None
+    scrim: ft.Container
 
 
 __all__ = [
