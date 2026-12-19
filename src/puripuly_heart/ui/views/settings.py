@@ -66,6 +66,7 @@ from puripuly_heart.app.ports.settings_view import (
     PeerVoiceRouteEdit,
     PhotoDeleteTranslatedSettingsIntent,
     PhotoEnabledSettingsIntent,
+    PhotoGeminiFallbackSettingsIntent,
     PhotoRouteSettingsIntent,
     PhotoServerSettingsIntent,
     PhotoStatusSnapshot,
@@ -144,7 +145,7 @@ from puripuly_heart.config.resolved import (
     VAD_ONSET_MAX,
     VAD_ONSET_MIN,
 )
-from puripuly_heart.config.settings_vnext.schema import PHOTO_ROUTES
+from puripuly_heart.config.settings_vnext.schema import PHOTO_GEMINI_FALLBACKS, PHOTO_ROUTES
 from puripuly_heart.config.translation_values import (
     ASR_LLM_VOICE_ROUTE,
     GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
@@ -163,6 +164,7 @@ from puripuly_heart.core.diagnostics import exception_diagnostics
 from puripuly_heart.core.http_extensions import http_extension_secret_key
 from puripuly_heart.core.language import get_stt_compatibility_warning
 from puripuly_heart.core.photo.coordinates import inferred_coordinates
+from puripuly_heart.core.photo.protocol import GEMINI_PHOTO_DAILY_LIMIT
 from puripuly_heart.core.stt.custom import (
     CustomSTTConfigurationError,
     normalize_custom_stt_extra,
@@ -410,9 +412,13 @@ _TRANSLATION_CONNECTION_LABEL_KEYS = {
     TranslationConnection.CHATGPT: "settings.translation_connection.chatgpt",
     TranslationConnection.OPENROUTER: "settings.translation_connection.openrouter",
     TranslationConnection.OPENROUTER_KOREA: "settings.translation_connection.openrouter_korea",
-    TranslationConnection.OFFICIAL_BYOK: "settings.translation_connection.official_byok",
     TranslationConnection.OLLAMA: "settings.translation_connection.ollama",
     TranslationConnection.CUSTOM_HTTP: "settings.translation_connection.custom_http",
+}
+_OFFICIAL_CONNECTION_LABEL_KEYS = {
+    TranslationModel.DEEPSEEK_V4_FLASH_41: "settings.translation_connection.deepseek_api",
+    TranslationModel.QWEN_38_FLASH: "settings.translation_connection.alibaba_model_studio",
+    TranslationModel.GPT_6_LUNA: "settings.translation_connection.openai_api",
 }
 _TRANSLATION_CONNECTION_DESCRIPTION_KEYS = {
     TranslationConnection.CHATGPT: "settings.translation_connection.chatgpt.description",
@@ -2857,8 +2863,38 @@ class SettingsView(ft.Column):
             t("settings.photo.route.managed"),
             self._on_photo_route_click,
         )
+        self._photo_fallback_title = self._unit_card_title(
+            t("settings.photo.gemini_fallback.title")
+        )
+        self._photo_fallback_text = self._build_clickable_text(
+            t("settings.photo.gemini_fallback.managed"),
+            self._on_photo_fallback_click,
+        )
+        self._photo_fallback_card = self._wrap_unit_card(
+            title=self._photo_fallback_title,
+            value=self._photo_fallback_text,
+        )
         self._photo_remaining_title = self._unit_card_title(t("settings.photo.remaining.title"))
+        self._photo_helium_remaining_label = ft.Text(
+            t("settings.photo.model.gemini"),
+            size=16,
+            color=COLOR_SECONDARY,
+        )
+        self._photo_helium_remaining_bar = ManagedTrialUsageBar()
+        self._photo_helium_section = ft.Column(
+            [self._photo_helium_remaining_label, self._photo_helium_remaining_bar],
+            spacing=6,
+        )
         self._photo_remaining_bar = ManagedTrialUsageBar()
+        self._photo_managed_remaining_label = ft.Text(
+            t("settings.photo.gemini_fallback.managed"),
+            size=16,
+            color=COLOR_SECONDARY,
+        )
+        self._photo_managed_section = ft.Column(
+            [self._photo_managed_remaining_label, self._photo_remaining_bar],
+            spacing=6,
+        )
         self._photo_delete_title = self._unit_card_title(
             t("settings.photo.delete_translated.title")
         )
@@ -2869,8 +2905,13 @@ class SettingsView(ft.Column):
         )
         self._photo_chatgpt_view = self._build_chatgpt_account_view()
         self._chatgpt_account_views.append(self._photo_chatgpt_view)
+        self._photo_gemini_disclosure = ft.Text("", size=16, color=COLOR_SECONDARY)
         self._photo_gemini_card = self._wrap_card(
-            self._photo_gemini_key,
+            ft.Column(
+                [self._photo_gemini_key, self._photo_gemini_disclosure],
+                spacing=12,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            ),
             height=None,
             expand=False,
         )
@@ -2893,9 +2934,10 @@ class SettingsView(ft.Column):
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     ),
                     ft.Container(height=4),
-                    self._photo_remaining_bar,
+                    self._photo_helium_section,
+                    self._photo_managed_section,
                 ],
-                spacing=0,
+                spacing=8,
             ),
             height=None,
             expand=False,
@@ -2912,6 +2954,7 @@ class SettingsView(ft.Column):
             ),
             model=self._wrap_unit_card(title=self._photo_model_title, value=self._photo_model_text),
             route=self._wrap_unit_card(title=self._photo_route_title, value=self._photo_route_text),
+            gemini_fallback=self._photo_fallback_card,
             remaining=self._photo_remaining_card,
             delete_translated=self._wrap_unit_card(
                 title=self._photo_delete_title,
@@ -2927,11 +2970,17 @@ class SettingsView(ft.Column):
         general = self._general_snapshot
         enabled = general is None or general.photo_enabled
         delete_translated = general is not None and general.photo_delete_translated
+        route = self._photo_route()
+        fallback = self._photo_gemini_fallback()
         self._photo_enabled_text.content.value = t(
             "settings.photo.state.on" if enabled else "settings.photo.state.off"
         )
         self._photo_model_text.content.value = t(f"settings.photo.model.{self._photo_model()}")
-        self._photo_route_text.content.value = t(f"settings.photo.route.{self._photo_route()}")
+        self._photo_route_text.content.value = t(f"settings.photo.route.{route}")
+        self._photo_fallback_text.content.value = t(f"settings.photo.gemini_fallback.{fallback}")
+        self._photo_gemini_disclosure.value = t(
+            f"settings.photo.gemini_fallback.{fallback}.description"
+        )
         self._photo_delete_text.content.value = t(
             "settings.photo.state.on" if delete_translated else "settings.photo.state.off"
         )
@@ -2939,11 +2988,12 @@ class SettingsView(ft.Column):
             self._photo_enabled_text,
             self._photo_model_text,
             self._photo_route_text,
+            self._photo_fallback_text,
             self._photo_delete_text,
         )
         for control in value_controls:
             control.disabled = general is None
-        route = self._photo_route()
+        self._photo_fallback_card.visible = general is not None and route == "gemini"
         self._photo_chatgpt_view.card.visible = general is not None and route == "chatgpt"
         self._photo_server_key.set_visible(route == "custom", surface=self._photo_server)
         if general is not None and route == "custom":
@@ -2977,8 +3027,10 @@ class SettingsView(ft.Column):
             self._photo_chatgpt_view.card,
             self._photo_openai_card,
             self._photo_gemini_card,
+            self._photo_fallback_card,
         ):
             _update_control_if_mounted(card)
+        _update_control_if_mounted(self._photo_gemini_disclosure)
         if is_control_mounted(self):
             for control in value_controls:
                 with contextlib.suppress(Exception):
@@ -2989,13 +3041,22 @@ class SettingsView(ft.Column):
         general = self._general_snapshot
         return "managed" if general is None else general.photo_route
 
+    def _photo_gemini_fallback(self) -> str:
+        general = self._general_snapshot
+        if general is None or general.photo_gemini_fallback not in PHOTO_GEMINI_FALLBACKS:
+            return "managed"
+        return general.photo_gemini_fallback
+
     def _photo_model(self) -> str:
         return _photo_model_for_route(self._photo_route())
 
     def _sync_photo_status_cards(self) -> None:
         status = self._photo_status
-        managed = self._photo_route() == "managed"
-        if self._photo_route() == "custom":
+        route = self._photo_route()
+        fallback = self._photo_gemini_fallback()
+        managed = route == "managed"
+        gemini = route == "gemini"
+        if route == "custom":
             general = self._general_snapshot
             mode = general.photo_coordinates
             inferred = inferred_coordinates(general.photo_model)
@@ -3020,14 +3081,32 @@ class SettingsView(ft.Column):
                 "settings.photo.tested" if effective else "settings.photo.test_hint"
             )
             _update_control_if_mounted(self._photo_server)
-        self._photo_remaining_card.visible = managed
+        self._photo_remaining_card.visible = managed or gemini
+        self._photo_remaining_promotion.visible = managed
+        self._photo_helium_section.visible = gemini
+        self._photo_managed_section.visible = managed or (gemini and fallback == "managed")
+        self._photo_managed_remaining_label.visible = gemini
+        self._photo_helium_remaining_label.value = t("settings.photo.model.gemini")
+        self._photo_managed_remaining_label.value = t("settings.photo.gemini_fallback.managed")
         if status is None:
             self._photo_remaining_bar.set_percent(None)
+            self._photo_helium_remaining_bar.set_percent(None)
         else:
             self._photo_remaining_bar.set_count(status.remaining, status.allowance)
-        if is_control_mounted(self):
-            with contextlib.suppress(Exception):
-                self._photo_remaining_card.update()
+            self._photo_helium_remaining_bar.set_count(
+                status.helium_remaining, GEMINI_PHOTO_DAILY_LIMIT
+            )
+        for control in (
+            self._photo_remaining_card,
+            self._photo_remaining_promotion,
+            self._photo_helium_section,
+            self._photo_managed_section,
+            self._photo_helium_remaining_label,
+            self._photo_managed_remaining_label,
+            self._photo_remaining_bar,
+            self._photo_helium_remaining_bar,
+        ):
+            _update_control_if_mounted(control)
 
     def set_photo_status(self, status: PhotoStatusSnapshot | None) -> None:
         self._photo_status = status
@@ -3038,7 +3117,7 @@ class SettingsView(ft.Column):
             getattr(self, "photo_status", None) is None
             or self._photo_status_pending
             or self._photo_testing
-            or self._photo_route() not in {"managed", "custom"}
+            or self._photo_route() not in {"managed", "custom", "gemini"}
         ):
             return
         self._photo_status_pending = True
@@ -3056,6 +3135,8 @@ class SettingsView(ft.Column):
             self._photo_status_pending = False
         if general == self._general_snapshot:
             self.set_photo_status(status)
+        elif is_control_mounted(self):
+            self.refresh_photo_status()
 
     def _on_photo_enabled_click(self, e) -> None:
         if self._general_snapshot is None:
@@ -3126,7 +3207,41 @@ class SettingsView(ft.Column):
         self._photo_status = None
         self._sync_photo_setting_cards()
         self._emit_settings_changed(PhotoRouteSettingsIntent(value))
-        if value == "managed":
+        if value in {"managed", "gemini"}:
+            self.refresh_photo_status()
+
+    def _on_photo_fallback_click(self, e) -> None:
+        _ = e
+        if not is_control_mounted(self) or self._general_snapshot is None:
+            return
+        modal = SettingsModal(
+            self.page,
+            t("settings.photo.gemini_fallback.title"),
+            [
+                OptionItem(
+                    value=fallback,
+                    label=t(f"settings.photo.gemini_fallback.{fallback}"),
+                    description=t(f"settings.photo.gemini_fallback.{fallback}.description"),
+                )
+                for fallback in PHOTO_GEMINI_FALLBACKS
+            ],
+            self._on_photo_fallback_selected,
+            show_description=True,
+        )
+        modal.open(self._photo_gemini_fallback())
+
+    def _on_photo_fallback_selected(self, value: str) -> None:
+        if (
+            self._general_snapshot is None
+            or value not in PHOTO_GEMINI_FALLBACKS
+            or value == self._general_snapshot.photo_gemini_fallback
+        ):
+            return
+        self._emit_runtime_basic(f"[Settings] Photo Gemini fallback selected: {value}")
+        self._general_snapshot = replace(self._general_snapshot, photo_gemini_fallback=value)
+        self._sync_photo_setting_cards()
+        self._emit_settings_changed(PhotoGeminiFallbackSettingsIntent(value))
+        if self._general_snapshot.photo_route == "gemini" and value == "managed":
             self.refresh_photo_status()
 
     def _on_photo_delete_translated_click(self, e) -> None:
@@ -3565,7 +3680,11 @@ class SettingsView(ft.Column):
     def _translation_model_display_label(self, model: TranslationModel) -> str:
         return t(_TRANSLATION_MODEL_LABEL_KEYS[model])
 
-    def _translation_connection_display_label(self, connection: TranslationConnection) -> str:
+    def _translation_connection_display_label(
+        self, connection: TranslationConnection, model: TranslationModel
+    ) -> str:
+        if connection == TranslationConnection.OFFICIAL_BYOK:
+            return t(_OFFICIAL_CONNECTION_LABEL_KEYS[model])
         return t(_TRANSLATION_CONNECTION_LABEL_KEYS[connection])
 
     def _translation_connection_display_description(self, connection: TranslationConnection) -> str:
@@ -3581,11 +3700,7 @@ class SettingsView(ft.Column):
         title = getattr(self, "_translation_connection_title", None)
         if title is None:
             return
-        title.value = t(
-            "settings.voice_translation.keyboard_connection"
-            if settings.self_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
-            else "settings.translation_connection"
-        )
+        title.value = t("settings.translation_connection")
 
     def _stored_openrouter_selection_alias(
         self, settings: ProviderSettingsSnapshot
@@ -3645,8 +3760,14 @@ class SettingsView(ft.Column):
         settings: ProviderSettingsSnapshot | None,
     ) -> str:
         if settings is None:
-            return self._translation_connection_display_label(TranslationConnection.MANAGED)
-        return self._translation_connection_display_label(settings.translation.connection)
+            return self._translation_connection_display_label(
+                TranslationConnection.MANAGED, TranslationModel.GEMMA4_26B_31B
+            )
+        if settings.self_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+            return t("settings.translation_connection.google_ai_studio")
+        return self._translation_connection_display_label(
+            settings.translation.connection, settings.translation.model
+        )
 
     def _telemetry_enabled_display_label(
         self,
@@ -4973,7 +5094,51 @@ class SettingsView(ft.Column):
             self._record_provider_edit(SelfVoiceRouteEdit(route))
         if settings.peer_voice_route != route:
             self._record_provider_edit(PeerVoiceRouteEdit(route))
-        self._provider_draft = replace(settings, self_voice_route=route, peer_voice_route=route)
+        draft = replace(settings, self_voice_route=route, peer_voice_route=route)
+        translation = settings.translation
+        keyboard = TranslationModel.INDEX_TRANSLATE_35B
+        direct = GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+        if (
+            route == direct
+            and settings.self_voice_route != direct
+            and translation.model != keyboard
+        ):
+            draft = self._provider_snapshot_with_translation(
+                draft,
+                replace(
+                    translation,
+                    model=keyboard,
+                    connection=TranslationConnection.PUBLIC_API,
+                    previous_llm_model=translation.model,
+                    connection_history=(
+                        *(
+                            entry
+                            for entry in translation.connection_history
+                            if entry[0] != translation.model
+                        ),
+                        (translation.model, translation.connection),
+                    ),
+                ),
+            )
+        elif (
+            route != direct
+            and settings.self_voice_route == direct
+            and translation.model == keyboard
+            and translation.previous_llm_model is not None
+        ):
+            previous = translation.previous_llm_model
+            draft = self._provider_snapshot_with_translation(
+                draft,
+                replace(
+                    translation,
+                    model=previous,
+                    connection=self._restore_translation_connection_for_model(
+                        previous, translation.connection_history
+                    ),
+                    previous_llm_model=None,
+                ),
+            )
+        self._provider_draft = draft
         self.has_provider_changes = True
         self._sync_stt_provider_labels(self._provider_draft)
         self._sync_translation_selection_controls(self._provider_draft)
@@ -5564,13 +5729,16 @@ class SettingsView(ft.Column):
             if display_settings is not None
             else TranslationModel.GEMMA4_26B_31B
         )
-        if model in MANAGED_GEMMA_MODELS:
+        if model in MANAGED_GEMMA_MODELS or (
+            display_settings is not None
+            and display_settings.self_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+        ):
             return
         connections = supported_translation_connections(model)
         options = [
             OptionItem(
                 value=connection.value,
-                label=self._translation_connection_display_label(connection),
+                label=self._translation_connection_display_label(connection, model),
                 description=self._translation_connection_display_description(connection),
             )
             for connection in connections
@@ -7740,8 +7908,11 @@ class SettingsView(ft.Column):
         self._photo_enabled_title.value = t("settings.photo.enabled.title")
         self._photo_model_title.value = t("settings.photo.model.title")
         self._photo_route_title.value = t("settings.photo.route.title")
+        self._photo_fallback_title.value = t("settings.photo.gemini_fallback.title")
         self._photo_remaining_title.value = t("settings.photo.remaining.title")
         self._photo_remaining_promotion.value = t("settings.photo.remaining.promotion")
+        self._photo_helium_remaining_label.value = t("settings.photo.model.gemini")
+        self._photo_managed_remaining_label.value = t("settings.photo.gemini_fallback.managed")
         self._photo_delete_title.value = t("settings.photo.delete_translated.title")
         self._telemetry_enabled_title.value = t("settings.telemetry.title")
         self._activation_notice_title.value = t("settings.activation_notice.title")
@@ -7874,6 +8045,8 @@ class SettingsView(ft.Column):
             for field in key_fields:
                 field.apply_locale()
         self._managed_trial_usage_bar.apply_locale()
+        self._photo_remaining_bar.apply_locale()
+        self._photo_helium_remaining_bar.apply_locale()
         self._audio_settings.apply_locale()
         self._prompt_editor.apply_locale()
         self._sync_gpu_device_card()

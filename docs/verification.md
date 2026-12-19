@@ -66,6 +66,8 @@ Offer a synthetic image. The offer alone must not upload it. Pull to authorize u
 
 [Offline rendering](../native/overlay/README.md#offline-rendering) isolates masking and typesetting. Compare the original with `erased.png` for leftover source text, then `erased.png` with `composite.png` for translation placement. Check legibility in the headset.
 
+The [photo benchmark](../benchmarks/photo/README.md) uses the frozen v1 manifest at `%USERPROFILE%\Documents\dev\benchmark-data\puripuly-photo\v1\manifest.json` on the benchmark workstation, outside the checkout. Keep photos, responses and rounds private. Use only owner-approved paid keys for live comparisons.
+
 For [photo fonts](../native/overlay/README.md#offline-rendering), switch the source language with the network blocked or a font file corrupted. Photos still render with the bundled face; after recovery, the next photo uses the downloaded one without a restart.
 
 ## Chatbot

@@ -543,7 +543,11 @@ def _photo_availability(photo: PhotoIntent | None, status: PhotoStatusSnapshot) 
         availability = "off"
     elif connected is None:
         availability = "not_connected"
-    elif connected != "managed":
+    elif connected != "managed" and not (
+        connected == "gemini"
+        and status.helium_remaining == 0
+        and photo.gemini_fallback == "managed"
+    ):
         availability = "ready"
     elif remaining is None:
         availability = "allowance_unknown"
@@ -552,7 +556,10 @@ def _photo_availability(photo: PhotoIntent | None, status: PhotoStatusSnapshot) 
     result = {"enabled": photo.enabled, "route": photo.route, "availability": availability}
     if connected == "custom":
         result["coordinates"] = status.coordinates
-    if connected == "managed" and remaining is not None:
+    if photo.route == "gemini":
+        result["helium_remaining"] = status.helium_remaining
+        result["gemini_fallback"] = photo.gemini_fallback
+    if connected in ("managed", "gemini") and remaining is not None:
         result["remaining"] = remaining
         result["allowance"] = allowance
     return result

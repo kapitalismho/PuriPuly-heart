@@ -1087,9 +1087,13 @@ async def test_live_voice_routes_converge_without_text_credentials_or_peer_conse
         assert reloaded.ok and reloaded.settings is not None
         saved = reloaded.settings.intent.translation
         assert saved.self_voice_route == saved.peer_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
-        assert (saved.model, saved.connection) == (ROUTES[0].model, ROUTES[0].connection)
+        assert (saved.model, saved.connection, saved.previous_llm_model) == (
+            "index_translate_35b",
+            "public_api",
+            ROUTES[0].model,
+        )
         before = await control.query("app.status", {})
-        assert before["text_translation_runtime_ready"] is False
+        assert before["text_translation_runtime_ready"] is True
         assert before["translation_runtime_ready"] is False
         assert before["channels"]["self"]["runtime_provider"] is None
 
@@ -1105,7 +1109,7 @@ async def test_live_voice_routes_converge_without_text_credentials_or_peer_conse
         active = await control.query("app.status", {})
         assert active["translation_enabled"] is True
         assert active["translation_runtime_ready"] is True
-        assert active["text_translation_runtime_ready"] is False
+        assert active["text_translation_runtime_ready"] is True
         assert active["channels"]["peer"]["credential_available"] is True
         peer = await _submit(app, "capture.set", {"channel": "peer", "enabled": True})
         assert peer["status"] == "action_required"
@@ -1125,7 +1129,13 @@ async def test_live_voice_routes_converge_without_text_credentials_or_peer_conse
             "settings.apply",
             {"changes": {"translation.self_voice_route": ASR_LLM_VOICE_ROUTE}},
         )
-        assert reverted["status"] == "applied"
+        assert reverted["status"] == "degraded"
+        restored = load_vnext_settings(path).settings.intent.translation
+        assert (restored.model, restored.connection, restored.previous_llm_model) == (
+            ROUTES[0].model,
+            ROUTES[0].connection,
+            None,
+        )
         status = await control.query("app.status", {})
         assert status["channels"]["self"]["selected_provider"] == "soniox"
         assert status["channels"]["self"]["runtime_provider"] == "soniox"
@@ -1276,6 +1286,7 @@ async def test_direct_target_stall_is_retained_and_fresh_speech_recovers(compose
             await asyncio.wait_for(stalled_session_closed.wait(), timeout=2)
             await asyncio.sleep(0)
             cursor = control.events.sequence
+            session.feed(bytes(320), speech=False)
             session.feed(bytes((2, 0)) * 160, speech=True)
             async with asyncio.timeout(2):
                 while voice.target_failures("self"):

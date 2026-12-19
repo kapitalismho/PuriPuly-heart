@@ -53,6 +53,7 @@ from puripuly_heart.app.ports.settings_view import (
     PeerVoiceRouteEdit,
     PhotoDeleteTranslatedSettingsIntent,
     PhotoEnabledSettingsIntent,
+    PhotoGeminiFallbackSettingsIntent,
     PhotoRouteSettingsIntent,
     PhotoServerSettingsIntent,
     PromptApplyIntent,
@@ -133,7 +134,10 @@ from puripuly_heart.config.translation_values import (
     TranslationModel,
     provider_llm_for_translation,
 )
-from puripuly_heart.config.voice_routing import self_secondary_source_language_codes
+from puripuly_heart.config.voice_routing import (
+    self_secondary_source_language_codes,
+    with_self_voice_route,
+)
 from puripuly_heart.core.http_extensions import LoadedHttpExtension
 from puripuly_heart.core.messages import (
     RUNTIME_APPLY_STATUS_APPLIED,
@@ -355,6 +359,7 @@ def general_settings_snapshot(settings: object) -> GeneralSettingsSnapshot:
         peer_expected_languages=tuple(intent.languages.peer_expected_languages),
         photo_enabled=intent.photo.enabled,
         photo_route=intent.photo.route,
+        photo_gemini_fallback=intent.photo.gemini_fallback,
         photo_delete_translated=intent.photo.delete_translated,
         photo_base_url=intent.photo.base_url,
         photo_model=intent.photo.model,
@@ -643,6 +648,11 @@ def materialize_immediate_settings_intent(
         updated = _with_intent(updated, photo=replace(updated.intent.photo, enabled=intent.enabled))
     elif isinstance(intent, PhotoRouteSettingsIntent):
         updated = _with_intent(updated, photo=replace(updated.intent.photo, route=intent.route))
+    elif isinstance(intent, PhotoGeminiFallbackSettingsIntent):
+        updated = _with_intent(
+            updated,
+            photo=replace(updated.intent.photo, gemini_fallback=intent.fallback),
+        )
     elif isinstance(intent, PhotoServerSettingsIntent):
         from puripuly_heart.config.photo_server import (
             PHOTO_COORDINATES,
@@ -857,8 +867,11 @@ def materialize_provider_apply_intent(
         elif isinstance(edit, SelfVoiceRouteEdit):
             updated = _with_intent(
                 updated,
-                translation=replace(updated.intent.translation, self_voice_route=edit.route),
+                translation=with_self_voice_route(updated.intent.translation, edit.route),
             )
+            materialized = materialize_translation(updated)
+            if isinstance(materialized, AppSettingsVNext):
+                updated = materialized
         elif isinstance(edit, PeerVoiceRouteEdit):
             updated = _with_intent(
                 updated,

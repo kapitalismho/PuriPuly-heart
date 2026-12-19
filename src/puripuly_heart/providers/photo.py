@@ -251,9 +251,16 @@ async def _settle(task: asyncio.Task[Any]) -> None:
 
 
 def _luna_payload(
-    image: PreparedPhoto, target_language: str, *, layout: bool = True, font: bool = True
+    image: PreparedPhoto,
+    target_language: str,
+    *,
+    layout: bool = True,
+    font: bool = True,
+    profile: str = "current",
 ) -> dict:
-    prompt = render_photo_prompt(target_language, *image.send_size, layout=layout, font=font)
+    prompt = render_photo_prompt(
+        target_language, *image.send_size, layout=layout, font=font, profile=profile
+    )
     return {
         "model": "gpt-6-luna",
         "store": False,
@@ -495,14 +502,30 @@ class GooglePhotoConnection(_PhotoConnection):
         api_key: str,
         *,
         model: str = GEMINI_PHOTO_PRIMARY_MODEL,
+        thinking_level: str | None = None,
+        media_resolution: str | None = None,
         base_url: str = "https://generativelanguage.googleapis.com/v1beta/models",
         timeout: float = 240.0,
         http_factory: Callable[[], httpx.AsyncClient] | None = None,
         layout: bool = True,
         font: bool = True,
+        profile: str = "current",
     ) -> None:
         super().__init__()
         self.model = model
+        self._profile = profile
+        helium = model == GEMINI_PHOTO_PRIMARY_MODEL
+        if thinking_level is None:
+            thinking_level = "minimal"
+        if media_resolution is None:
+            media_resolution = "MEDIA_RESOLUTION_ULTRA_HIGH" if helium else "MEDIA_RESOLUTION_HIGH"
+        if thinking_level not in ("minimal", "low", "medium") or media_resolution not in (
+            "MEDIA_RESOLUTION_HIGH",
+            "MEDIA_RESOLUTION_ULTRA_HIGH",
+        ):
+            raise ValueError("unsupported Gemini photo request options")
+        self._thinking_level = thinking_level.upper()
+        self._media_resolution = media_resolution
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
@@ -555,25 +578,23 @@ class GooglePhotoConnection(_PhotoConnection):
             google=True,
             layout=self._layout,
             font=self._font,
+            profile=self._profile,
         )
+        image_part = {"inline_data": {"mime_type": "image/jpeg", "data": image.jpeg_base64}}
+        config = {
+            "maxOutputTokens": 65536 if self.model == GEMINI_PHOTO_PRIMARY_MODEL else 8192,
+            "thinkingConfig": {"thinkingLevel": self._thinking_level},
+            "responseMimeType": "application/json",
+            "responseJsonSchema": prompt.schema,
+        }
+        if self._media_resolution == "MEDIA_RESOLUTION_ULTRA_HIGH":
+            image_part["mediaResolution"] = {"level": self._media_resolution}
+        else:
+            config["mediaResolution"] = self._media_resolution
         body = {
             "systemInstruction": {"parts": [{"text": prompt.instructions}]},
-            "contents": [
-                {
-                    "role": "user",
-                    "parts": [
-                        {"inline_data": {"mime_type": "image/jpeg", "data": image.jpeg_base64}},
-                        {"text": prompt.user_message},
-                    ],
-                }
-            ],
-            "generationConfig": {
-                "maxOutputTokens": 8192,
-                "thinkingConfig": {"thinkingLevel": "MINIMAL"},
-                "mediaResolution": "MEDIA_RESOLUTION_HIGH",
-                "responseMimeType": "application/json",
-                "responseJsonSchema": prompt.schema,
-            },
+            "contents": [{"role": "user", "parts": [image_part, {"text": prompt.user_message}]}],
+            "generationConfig": config,
         }
         sent = False
 
@@ -670,8 +691,10 @@ class OpenAIPhotoConnection(_PhotoConnection):
         timeout: float = 240.0,
         layout: bool = True,
         font: bool = True,
+        profile: str = "current",
     ) -> None:
         super().__init__()
+        self._profile = profile
         self._api_key = api_key
         self._http = client
         self._owns_http = client is None
@@ -707,7 +730,9 @@ class OpenAIPhotoConnection(_PhotoConnection):
 
     def _body(self, image: PreparedPhoto, target_language: str) -> dict:
         return {
-            **_luna_payload(image, target_language, layout=self._layout, font=self._font),
+            **_luna_payload(
+                image, target_language, layout=self._layout, font=self._font, profile=self._profile
+            ),
             "stream": True,
             "max_output_tokens": 8192,
         }

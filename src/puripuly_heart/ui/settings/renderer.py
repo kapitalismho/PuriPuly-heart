@@ -158,7 +158,11 @@ def compose_settings_photo_surface(
             compose_settings_triple_row(slots.enabled, slots.model, slots.route),
             compose_settings_triple_row(
                 slots.delete_translated,
-                placeholder_factory(),
+                (
+                    slots.gemini_fallback
+                    if slots.gemini_fallback is not None
+                    else placeholder_factory()
+                ),
                 placeholder_factory(),
             ),
             slots.remaining,

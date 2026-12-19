@@ -847,6 +847,22 @@ async def test_cli_voice_route_choices_reject_unknown_tokens_and_reload_independ
     legacy = "asr_llm"
     self_field = "translation.self_voice_route"
     peer_field = "translation.peer_voice_route"
+    keyboard = {
+        "model": "index_translate_35b",
+        "connection": "public_api",
+        "previous_llm_model": "gemma4_26b_31b",
+        "openrouter_selected_source": "none",
+        "openrouter_selection_alias": None,
+        "openrouter_provider_routing": "default",
+    }
+    original = {
+        "model": "gemma4_26b_31b",
+        "connection": "managed",
+        "previous_llm_model": None,
+        "openrouter_selected_source": "managed",
+        "openrouter_selection_alias": "gemma4_26b_31b_managed",
+        "openrouter_provider_routing": "gemma4_26b_31b_latency",
+    }
     for instance, expected_self, expected_peer, changes in (
         ("pre-feature", legacy, legacy, {self_field: direct}),
         ("self-direct", direct, legacy, {self_field: legacy, peer_field: direct}),
@@ -867,6 +883,9 @@ async def test_cli_voice_route_choices_reject_unknown_tokens_and_reload_independ
             translation = before["settings"]["intent"]["translation"]
             assert translation["self_voice_route"] == expected_self
             assert translation["peer_voice_route"] == expected_peer
+            assert {key: translation[key] for key in keyboard} == (
+                keyboard if expected_self == direct else original
+            )
             if changes is None:
                 continue
             invalid = await control.submit(
@@ -885,7 +904,8 @@ async def test_cli_voice_route_choices_reject_unknown_tokens_and_reload_independ
             after = (await control.query("settings.current", {}))["settings"]["intent"]
             expected = deepcopy(before["settings"]["intent"])
             expected["translation"].update(
-                {field.removeprefix("translation."): value for field, value in changes.items()}
+                {field.removeprefix("translation."): value for field, value in changes.items()},
+                **(keyboard if changes[self_field] == direct else original),
             )
             assert after == expected
         finally:
@@ -1882,7 +1902,7 @@ async def test_declared_extension_secret_roundtrip_is_private_and_revision_safe(
         ]
         providers = catalog["providers"]
         assert "deepseek/deepseek-v4-flash-0731" not in providers["openrouter_models"]
-        assert "deepseek/deepseek-v4.1-flash-1017" in providers["openrouter_models"]
+        assert "deepseek/deepseek-v4.1-flash-1214" in providers["openrouter_models"]
         assert {
             "deepseek_v4_flash_managed",
             "deepseek_v4_flash_byok",

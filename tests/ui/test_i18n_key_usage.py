@@ -71,3 +71,21 @@ def test_dynamic_overlay_failure_keys_exist_in_every_bundle() -> None:
     }
 
     assert missing == {locale: [] for locale in bundles}
+
+
+PHOTO_GEMINI_FALLBACK_I18N_KEYS = (
+    "settings.photo.gemini_fallback.title",
+    "settings.photo.gemini_fallback.managed",
+    "settings.photo.gemini_fallback.flash-lite",
+    "settings.photo.gemini_fallback.managed.description",
+    "settings.photo.gemini_fallback.flash-lite.description",
+)
+
+
+def test_photo_gemini_labels_exist_in_every_bundle() -> None:
+    bundles = _load_bundles()
+
+    for locale, bundle in bundles.items():
+        assert bundle["settings.photo.model.gemini"] == "Gemini Helium", locale
+        for key in PHOTO_GEMINI_FALLBACK_I18N_KEYS:
+            assert bundle[key].strip(), f"{locale}: {key}"

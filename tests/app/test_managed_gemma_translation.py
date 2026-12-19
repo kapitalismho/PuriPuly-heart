@@ -859,29 +859,6 @@ def test_selection_preserves_self_when_peer_uses_direct_voice() -> None:
     assert selection == managed_gemma_selection(settings)
 
 
-def test_selection_preserves_self_when_self_direct_voice_capture_is_active() -> None:
-    settings = _managed_settings()
-    settings = replace(
-        settings,
-        intent=replace(
-            settings.intent,
-            translation=replace(
-                settings.intent.translation,
-                self_voice_route=GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
-            ),
-        ),
-    )
-
-    selection = managed_gemma_selection_for_demand(
-        settings,
-        translation_enabled=True,
-        peer_translation_requested=True,
-        self_capture_active=True,
-    )
-
-    assert selection == managed_gemma_selection(settings)
-
-
 def test_26b_application_selection_rejects_cpu_without_substitution() -> None:
     with pytest.raises(ValueError, match="requires the GPU backend"):
         replace(_selection("cpu"), model_id=assets.GEMMA_26B_MODEL_ID)

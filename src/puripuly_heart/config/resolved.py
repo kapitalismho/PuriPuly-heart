@@ -213,10 +213,77 @@ class ResolvedLLMAttemptPlan:
     target: ResolvedLLMTarget
     start_after_ms: int = 0
     start_on_primary_error: bool = False
+    start_after_attempt_index: int | None = None
+    start_after_attempt_ms: int = 0
+    start_on_retryable_errors_from: tuple[int, ...] = ()
+    promote_route: str | None = None
 
     def __post_init__(self) -> None:
         if self.start_after_ms < 0:
             raise ValueError("start_after_ms must be >= 0")
+        if self.start_after_attempt_index is not None and self.start_after_attempt_index < 0:
+            raise ValueError("start_after_attempt_index must be >= 0")
+        if self.start_after_attempt_ms < 0:
+            raise ValueError("start_after_attempt_ms must be >= 0")
+        triggers = tuple(self.start_on_retryable_errors_from)
+        if any(
+            not isinstance(index, int) or isinstance(index, bool) or index < 0 for index in triggers
+        ):
+            raise ValueError("start_on_retryable_errors_from must contain non-negative indices")
+        object.__setattr__(self, "start_on_retryable_errors_from", triggers)
+        if self.promote_route is not None:
+            if not isinstance(self.promote_route, str) or not self.promote_route.strip():
+                raise ValueError("promote_route must be a non-empty route name")
+            object.__setattr__(self, "promote_route", self.promote_route.strip())
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedLLMRouteState:
+    name: str
+    attempts: tuple[ResolvedLLMAttemptPlan, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("route state name must be non-empty")
+        attempts = tuple(self.attempts)
+        if not attempts:
+            raise ValueError("route state must contain at least one attempt")
+        object.__setattr__(self, "name", self.name.strip())
+        object.__setattr__(self, "attempts", attempts)
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedLLMRoutePlan:
+    states: tuple[ResolvedLLMRouteState, ...] = ()
+    cooldown_ms: int = 3_600_000
+    probe_window_ms: int = 1_300
+
+    def __post_init__(self) -> None:
+        states = tuple(self.states)
+        if not states:
+            raise ValueError("route plan must contain at least one state")
+        names = [state.name for state in states]
+        if len(set(names)) != len(names):
+            raise ValueError("route state names must be unique")
+        if self.cooldown_ms < 0:
+            raise ValueError("cooldown_ms must be >= 0")
+        if self.probe_window_ms < 0:
+            raise ValueError("probe_window_ms must be >= 0")
+        known = set(names)
+        for state in states:
+            attempt_count = len(state.attempts)
+            for index, attempt in enumerate(state.attempts):
+                if attempt.start_after_attempt_index is not None:
+                    anchor = attempt.start_after_attempt_index
+                    if anchor >= attempt_count or anchor >= index:
+                        raise ValueError("route attempt delay anchor must be an earlier attempt")
+                if any(
+                    trigger >= attempt_count for trigger in attempt.start_on_retryable_errors_from
+                ):
+                    raise ValueError("route error trigger index is out of range")
+                if attempt.promote_route is not None and attempt.promote_route not in known:
+                    raise ValueError("route promotion target is unknown")
+        object.__setattr__(self, "states", states)
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +293,7 @@ class ResolvedLLMConfig:
     attempts: tuple[ResolvedLLMAttemptPlan, ...] = ()
     loser_grace_ms: int = 50
     concurrency_limit: int = 10
+    route_plan: ResolvedLLMRoutePlan | None = None
 
     def __post_init__(self) -> None:
         if self.loser_grace_ms < 0:
@@ -234,17 +302,23 @@ class ResolvedLLMConfig:
             raise ValueError("concurrency_limit must be > 0")
         attempts = tuple(self.attempts)
         if not attempts:
-            attempts = (ResolvedLLMAttemptPlan(target=self.primary),)
-            if self.fallback is not None:
-                attempts += (
-                    ResolvedLLMAttemptPlan(
-                        target=self.fallback.target,
-                        start_after_ms=self.fallback.timeout_ms,
-                        start_on_primary_error=self.fallback.start_on_primary_error,
-                    ),
-                )
+            if self.route_plan is not None:
+                attempts = self.route_plan.states[0].attempts
+            else:
+                attempts = (ResolvedLLMAttemptPlan(target=self.primary),)
+                if self.fallback is not None:
+                    attempts += (
+                        ResolvedLLMAttemptPlan(
+                            target=self.fallback.target,
+                            start_after_ms=self.fallback.timeout_ms,
+                            start_on_primary_error=self.fallback.start_on_primary_error,
+                        ),
+                    )
         if attempts[0].target != self.primary:
             raise ValueError("the first LLM attempt must be the primary target")
+        if self.route_plan is not None:
+            if self.route_plan.states[0].attempts[0].target != self.primary:
+                raise ValueError("the first route state must start with the primary target")
         object.__setattr__(self, "attempts", attempts)
 
     @property
@@ -511,6 +585,8 @@ __all__ = [
     "ResolvedLLMAttemptPlan",
     "ResolvedLLMConfig",
     "ResolvedLLMFallbackPlan",
+    "ResolvedLLMRoutePlan",
+    "ResolvedLLMRouteState",
     "ResolvedLLMTarget",
     "ResolvedOptionValue",
     "ResolvedOverlayConfig",

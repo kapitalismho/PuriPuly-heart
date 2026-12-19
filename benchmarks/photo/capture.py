@@ -33,14 +33,19 @@ from puripuly_heart.providers.photo_custom import CustomPhotoConnection, PhotoCh
 
 from .common import (
     LEDGER_PATH,
+    ledger_budget,
     load_round_study,
     load_selection,
     prepare_capture_photo,
+    prepared_jpeg_sha256,
+    read_json,
     safe_arm_name,
     safe_case_id,
     sha256_file,
+    validate_google_arm_options,
     write_json,
 )
+from .select import prompt_options
 
 
 class BudgetExceeded(RuntimeError):
@@ -136,27 +141,84 @@ def _app_access():
     return store, photo_intent
 
 
-def _prompt_options(arm: dict) -> tuple[bool, bool]:
-    prompt = arm.get("prompt", {})
-    return bool(prompt.get("layout", True)), bool(prompt.get("font", True))
+def _env_api_key(env_name: str | None, label: str) -> str | None:
+    if env_name is None:
+        return None
+    if (
+        not isinstance(env_name, str)
+        or not env_name.strip()
+        or "=" in env_name
+        or "\x00" in env_name
+    ):
+        raise ValueError(f"{label} key environment variable name is invalid")
+    value = os.environ.get(env_name)
+    if value is None or not value.strip():
+        raise ValueError(f"{label} key environment variable {env_name!r} is missing or empty")
+    return value.strip()
 
 
-def _prepare_arms(arms: dict, store, photo_intent) -> dict:
+def _existing_send_digests(round_dir: Path, case_id: str) -> set[str]:
+    arms_dir = Path(round_dir) / "capture" / "arms"
+    if not arms_dir.is_dir():
+        return set()
+    digests = set()
+    for arm_dir in arms_dir.iterdir():
+        if not arm_dir.is_dir():
+            continue
+        raw_path = arm_dir / f"{case_id}.json"
+        if not raw_path.is_file():
+            continue
+        try:
+            raw = read_json(raw_path)
+        except OSError, ValueError:
+            continue
+        if isinstance(raw, dict):
+            digest = raw.get("send_jpeg_sha256")
+            if isinstance(digest, str) and digest:
+                digests.add(digest)
+    return digests
+
+
+def _prepare_arms(
+    arms: dict,
+    store,
+    photo_intent,
+    *,
+    gemini_key_env: str | None = None,
+    openai_key_env: str | None = None,
+) -> dict:
+    explicit_gemini = _env_api_key(gemini_key_env, "gemini")
+    explicit_openai = _env_api_key(openai_key_env, "openai")
     contexts = {}
     for name, arm in arms.items():
         safe_arm_name(name)
+        if not isinstance(arm, dict):
+            raise ValueError(f"arm {name!r} must be an object")
         provider = arm.get("provider")
-        layout, font = _prompt_options(arm)
-        context = {"provider": provider, "layout": layout, "font": font}
+        thinking_level, media_resolution = validate_google_arm_options(name, provider, arm)
+        context = {
+            "provider": provider,
+            "prompt": prompt_options(name, arm),
+            "thinking_level": thinking_level,
+            "media_resolution": media_resolution,
+        }
         if provider == "gemini":
-            key = store.get("gemini_api_key")
+            key = explicit_gemini if gemini_key_env is not None else store.get("gemini_api_key")
             if not key:
-                raise ValueError("gemini_api_key is missing from the app credential store")
+                raise ValueError(
+                    "gemini_key_env is missing or empty"
+                    if gemini_key_env is not None
+                    else "gemini_api_key is missing from the app credential store"
+                )
             context.update(key=key, model=arm.get("model") or GEMINI_PHOTO_PRIMARY_MODEL)
         elif provider == "openai":
-            key = store.get("openai_api_key")
+            key = explicit_openai if openai_key_env is not None else store.get("openai_api_key")
             if not key:
-                raise ValueError("openai_api_key is missing from the app credential store")
+                raise ValueError(
+                    "openai_key_env is missing or empty"
+                    if openai_key_env is not None
+                    else "openai_api_key is missing from the app credential store"
+                )
             model = arm.get("model") or "gpt-6-luna"
             if model != "gpt-6-luna":
                 raise ValueError("openai photo provider only supports gpt-6-luna")
@@ -198,18 +260,19 @@ def _prepare_arms(arms: dict, store, photo_intent) -> dict:
 
 def make_connection(context: dict):
     provider = context["provider"]
-    layout = context["layout"]
-    font = context["font"]
+    prompt = context["prompt"]
     if provider == "gemini":
         return GooglePhotoConnection(
-            context["key"], model=context["model"], layout=layout, font=font
+            context["key"],
+            model=context["model"],
+            thinking_level=context.get("thinking_level"),
+            media_resolution=context.get("media_resolution"),
+            **prompt,
         )
     if provider == "openai":
-        return OpenAIPhotoConnection(context["key"], layout=layout, font=font)
+        return OpenAIPhotoConnection(context["key"], **prompt)
     if provider == "luna":
-        return LunaPhotoConnection(
-            context["session"], model=context["model"], layout=layout, font=font
-        )
+        return LunaPhotoConnection(context["session"], model=context["model"], **prompt)
     if provider == "custom":
 
         async def coordinates() -> str:
@@ -221,7 +284,7 @@ def make_connection(context: dict):
             context["key"],
             context["extra_body"],
         )
-        return CustomPhotoConnection(client, coordinates, layout=layout, font=font)
+        return CustomPhotoConnection(client, coordinates, **prompt)
     raise ValueError(f"unsupported provider: {provider!r}")
 
 
@@ -232,6 +295,7 @@ async def _capture_one(
     context: dict,
     case: dict,
     prepared,
+    send_digest: str,
     raw_path: Path,
 ) -> dict:
     connection = None
@@ -293,6 +357,8 @@ async def _capture_one(
         "target_language": case["target_language"],
         "google": context["provider"] == "gemini",
         "coordinates": coordinates,
+        "send_jpeg_sha256": send_digest,
+        "send_size": list(prepared.send_size),
         "sent_t": sent_t,
         "finished_t": finished_t,
         "status": status,
@@ -326,6 +392,8 @@ def capture_round(
     max_requests: int,
     arms: list[str] | None = None,
     case_ids: list[str] | None = None,
+    gemini_key_env: str | None = None,
+    openai_key_env: str | None = None,
 ) -> dict:
     round_dir = Path(round_dir)
     selection = load_selection(round_dir)
@@ -337,6 +405,12 @@ def capture_round(
     for name in selected_arms:
         if name not in configured_arms:
             raise ValueError(f"unknown arm: {name}")
+        arm = configured_arms[name]
+        if not isinstance(arm, dict):
+            raise ValueError(f"arm {name!r} must be an object")
+        validate_google_arm_options(name, arm.get("provider"), arm)
+    _env_api_key(gemini_key_env, "gemini")
+    _env_api_key(openai_key_env, "openai")
     cases = selection["selected"]
     if case_ids:
         wanted = {safe_case_id(case_id) for case_id in case_ids}
@@ -351,7 +425,13 @@ def capture_round(
             raise ValueError(f"selected photo hash mismatch: {case['id']}")
     store, photo_intent = _app_access()
     arm_configs = {name: configured_arms[name] for name in selected_arms}
-    contexts = _prepare_arms(arm_configs, store, photo_intent)
+    contexts = _prepare_arms(
+        arm_configs,
+        store,
+        photo_intent,
+        gemini_key_env=gemini_key_env,
+        openai_key_env=openai_key_env,
+    )
     ledger_path = round_dir / LEDGER_PATH
     ledger = Ledger(ledger_path, max_requests)
     existing = ledger.events()
@@ -375,14 +455,26 @@ def capture_round(
         raise BudgetExceeded(
             f"planned requests {ledger.count() + len(missing)} exceed max {max_requests}"
         )
-    prepared_cache: dict[str, object] = {}
+    needed_cases = []
+    seen_cases = set()
+    for arm_name, case, raw_path in missing:
+        if case["id"] not in seen_cases:
+            seen_cases.add(case["id"])
+            needed_cases.append(case)
+    prepared_by_case: dict[str, tuple[object, str]] = {}
+    for case in needed_cases:
+        prepared = prepare_capture_photo(Path(case["path"]), case["width"], case["height"])
+        send_digest = prepared_jpeg_sha256(prepared)
+        existing_digests = _existing_send_digests(round_dir, case["id"])
+        if existing_digests and existing_digests != {send_digest}:
+            raise ValueError(
+                f"send JPEG digest changed for case {case['id']}; refusing to send different image bytes"
+            )
+        prepared_by_case[case["id"]] = (prepared, send_digest)
     sent = 0
     cancelled = False
     for arm_name, case, raw_path in missing:
-        prepared = prepared_cache.get(case["id"])
-        if prepared is None:
-            prepared = prepare_capture_photo(Path(case["path"]), case["width"], case["height"])
-            prepared_cache[case["id"]] = prepared
+        prepared, send_digest = prepared_by_case[case["id"]]
         request_id = ledger.reserve(arm_name, case["id"])
         sent += 1
         try:
@@ -394,6 +486,7 @@ def capture_round(
                     contexts[arm_name],
                     case,
                     prepared,
+                    send_digest,
                     raw_path,
                 )
             )
@@ -422,6 +515,7 @@ def capture_round(
         "cancelled_requests": sum(1 for row in records if row["status"] == "cancelled"),
         "ledger_requests": ledger.count(),
         "max_requests": max_requests,
+        "budget": ledger_budget(round_dir, study, max_requests=max_requests),
     }
     summary_path = round_dir / "capture" / "summary.json"
     write_json(summary_path, summary)

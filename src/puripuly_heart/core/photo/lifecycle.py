@@ -17,7 +17,6 @@ from .capture import PhotoCapture
 from .image import PhotoImageError, PreparedPhoto
 from .parsing import PhotoBlockParser, PhotoParseError, PhotoParseEvent
 from .protocol import (
-    GEMINI_PHOTO_FALLBACK_MODEL,
     GEMINI_PHOTO_PRIMARY_MODEL,
     PhotoProviderConnection,
     PhotoProviderError,
@@ -25,6 +24,7 @@ from .protocol import (
     PhotoStreamCompleted,
     PhotoTextDelta,
 )
+from .quota import HeliumQuota
 
 _TRANSLATED_PHASES = frozenset({"completed", "completed_corrected", "partial"})
 
@@ -33,6 +33,13 @@ _TRANSLATED_PHASES = frozenset({"completed", "completed_corrected", "partial"})
 class PhotoRoute:
     identity: str
     connect: Callable[[str | None], PhotoProviderConnection] = field(repr=False, compare=False)
+    helium: HeliumQuota | None = None
+    fallback_model: str | None = None
+    managed_exhausted: Callable[[], Awaitable[bool]] | None = None
+
+    @property
+    def skip_helium(self) -> bool:
+        return self.helium is not None and not self.helium.remaining
 
 
 @dataclass(slots=True)
@@ -177,6 +184,16 @@ class PhotoLifecycle:
         self._capture_generation += 1
         generation = self._capture_generation
         route = await self._resolve_route()
+        limited = False
+        if route is not None:
+            key = route.identity
+            if route.skip_helium and route.managed_exhausted is not None:
+                key = "managed-luna"
+            limited = self._clock() < self._limited_until.get(key, 0)
+            if not limited:
+                self._limited_until.pop(key, None)
+                if key == "managed-luna" and route.managed_exhausted is not None:
+                    limited = await route.managed_exhausted()
         if self._frozen or generation != self._capture_generation or not is_current():
             return False
         self._retire_current()
@@ -185,10 +202,9 @@ class PhotoLifecycle:
             return False
         photo = _Photo(capture=capture, route=route, is_current=is_current)
         self._current = photo
-        if self.debug_limited or self._clock() < self._limited_until.get(route.identity, 0):
+        if self.debug_limited or limited:
             photo.phase = "limited"
         else:
-            self._limited_until.pop(route.identity, None)
             photo.task = self._scope.create_task(self._run(photo), name=photo.photo_id)
             photo.task.add_done_callback(lambda task: self._changed_event.set())
         self._changed()
@@ -410,14 +426,21 @@ class PhotoLifecycle:
             self._prepare_on_pull(photo), name="photo-prepare-on-pull"
         )
 
+        helium = photo.route.helium
+        fallback = photo.route.fallback_model
+        switched = photo.route.skip_helium
+        model = fallback if switched else (GEMINI_PHOTO_PRIMARY_MODEL if helium else None)
+
         async def open_connection() -> None:
-            nonlocal connection
-            for setup in range(2):
+            nonlocal connection, model, switched
+            attempt = 0
+            while True:
+                attempt += 1
                 try:
                     route = await self._route_for(photo)
                     if preparation.done():
                         preparation.result()
-                    connection = route.connect(None)
+                    connection = route.connect(model)
                     async with asyncio.timeout(10):
                         await connection.preopen()
                     if not self._active(photo):
@@ -425,7 +448,24 @@ class PhotoLifecycle:
                     self._measure(photo, "connection", duration_ms=connection.connect_ms)
                     return
                 except Exception as exc:
-                    if setup or isinstance(exc, PhotoProviderError) and not exc.retryable:
+                    switched_now = False
+                    if (
+                        not switched
+                        and helium is not None
+                        and model == GEMINI_PHOTO_PRIMARY_MODEL
+                        and isinstance(exc, PhotoProviderError)
+                    ):
+                        if exc.quota:
+                            await helium.record(helium.today(), exhausted=True)
+                        if exc.quota or exc.code == "photo_provider_unavailable":
+                            model = fallback
+                            switched = True
+                            switched_now = True
+                    elif switched:
+                        raise
+                    if isinstance(exc, PhotoProviderError) and not exc.retryable:
+                        raise
+                    if not switched_now and (switched or attempt >= 2):
                         raise
                     if preparation.done():
                         preparation.result()
@@ -461,6 +501,7 @@ class PhotoLifecycle:
                 sent: float | None = None
                 completed = False
                 first_text = True
+                helium_day = None
                 try:
                     await self._route_for(photo)
                     async with contextlib.aclosing(
@@ -478,6 +519,14 @@ class PhotoLifecycle:
                                     google=connection.google, custom=coordinates is not None
                                 )
                                 photo.starts += 1
+                                if (
+                                    helium is not None
+                                    and connection.model == GEMINI_PHOTO_PRIMARY_MODEL
+                                ):
+                                    helium_day = helium.today()
+                                    await helium.record(helium_day)
+                                    if not self._active(photo):
+                                        return
                                 photo.phase = "requesting"
                                 self._measure(photo, "request_sent", model=connection.model)
                                 self._changed()
@@ -506,7 +555,7 @@ class PhotoLifecycle:
                                     photo,
                                     "total",
                                     duration_ms=(self._clock() - sent) * 1000,
-                                    model=event.model,
+                                    model=connection.model if helium is not None else event.model,
                                     output_blocks=len(photo.blocks),
                                     corrected_blocks=len(photo.corrected),
                                     excluded_blocks=len(photo.excluded),
@@ -556,25 +605,34 @@ class PhotoLifecycle:
                             retryable=not isinstance(exc, (PhotoParseError, ValueError)),
                         )
                     )
-                    self._measure(photo, "request_failed", failure_code=error.code)
+                    self._measure(
+                        photo, "request_failed", failure_code=error.code, model=connection.model
+                    )
+                    primary = helium is not None and connection.model == GEMINI_PHOTO_PRIMARY_MODEL
+                    if primary and error.quota:
+                        await helium.record(helium_day or helium.today(), exhausted=True)
                     if not self._active(photo):
                         return
                     if (
                         not error.retryable
                         or execution
                         or photo.starts >= 2
+                        or helium is not None
+                        and not primary
                         or sent is not None
                         and not connection.google
                     ):
                         raise error from None
-                    model = (
-                        GEMINI_PHOTO_FALLBACK_MODEL
-                        if error.quota
-                        and connection.google
-                        and connection.model == GEMINI_PHOTO_PRIMARY_MODEL
+                    if (
+                        primary
                         and not photo.blocks
-                        else connection.model
-                    )
+                        and (error.quota or error.code == "photo_provider_unavailable")
+                    ):
+                        model = fallback
+                    elif primary and not helium.remaining:
+                        raise error from None
+                    else:
+                        model = connection.model
                     await connection.close()
                     connection = None
                     if not self._active(photo):
@@ -603,7 +661,7 @@ class PhotoLifecycle:
                     photo.phase = "failed"
                     photo.failure_code = "photo_timeout"
                     self._discard_unfinished(photo)
-                    self._measure(photo, "failed", failure_code=photo.failure_code)
+                    self._measure(photo, "failed", failure_code=photo.failure_code, model=model)
                 self._changed()
         except Exception as exc:
             if self._active(photo):
@@ -612,9 +670,15 @@ class PhotoLifecycle:
                     exc.code if isinstance(exc, PhotoProviderError) else "photo_preparation_failed"
                 )
                 if isinstance(exc, PhotoProviderError) and exc.retry_after is not None:
-                    self._limited_until[photo.route.identity] = self._clock() + exc.retry_after
+                    key = (
+                        "managed-luna"
+                        if helium is not None and model == fallback and fallback == "gpt-6-luna"
+                        else photo.route.identity
+                    )
+                    self._limited_until[key] = self._clock() + exc.retry_after
                 self._discard_unfinished(photo)
-                self._measure(photo, "failed", failure_code=photo.failure_code)
+                failed_model = connection.model if connection is not None else model
+                self._measure(photo, "failed", failure_code=photo.failure_code, model=failed_model)
                 self._changed()
         finally:
             for task in tasks:
