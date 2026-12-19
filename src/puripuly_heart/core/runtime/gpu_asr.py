@@ -127,6 +127,7 @@ class _ActivationOutcome:
 @dataclass(eq=False, slots=True)
 class GpuASRPendingTurn:
     withdrawn: bool = False
+    preview: bool = False
 
 
 @dataclass(order=True, slots=True)
@@ -449,6 +450,15 @@ class SharedGpuASRRuntime:
             channel, samples, speech_end_at=speech_end_at, language_hint=language_hint
         )
 
+    @property
+    def preview_available(self) -> bool:
+        return (
+            self._state == GpuASRRuntimeState.READY
+            and not self._lock.locked()
+            and self._active_work is None
+            and not self._queue
+        )
+
     async def submit_pcm16(
         self,
         channel: GpuASRChannel,
@@ -507,6 +517,11 @@ class SharedGpuASRRuntime:
             )
             if self._state != GpuASRRuntimeState.READY and not recovery_starting:
                 raise GpuASRRuntimeError(f"GPU runtime is {self._state.value}")
+            if turn is not None and turn.preview:
+                if self._active_work is not None or self._queue or recovery_starting:
+                    raise GpuASRWorkDiscarded("preview_busy")
+            else:
+                self._preempt_preview_locked()
             channel_pending = sum(work.channel == channel for work in self._queue)
             if channel_pending >= self._pending_limit_per_channel:
                 raise GpuASRWorkDiscarded("pending_capacity")
@@ -533,6 +548,29 @@ class SharedGpuASRRuntime:
             if len(self._queue) == 1:
                 self._pending_work_available.notify()
         return await future
+
+    def _preempt_preview_locked(self) -> None:
+        if self._queue and self._queue[0].turn is not None and self._queue[0].turn.preview:
+            preview = heapq.heappop(self._queue)
+            preview.audio_payload = None
+            preview.future.cancel()
+            preview.settled.set()
+            return
+        active = self._active_work
+        if (
+            active is not None
+            and active.turn is not None
+            and active.turn.preview
+            and active.discard_reason is None
+            and self._client is not None
+        ):
+            active.discard_reason = "preview_preempted"
+            active.future.cancel()
+            start_lifecycle_task(
+                self._scope,
+                self._cancel_channel_work(active, self._client),
+                name=f"preempt-preview:{active.request_id}",
+            )
 
     async def deactivate_channel(self, channel: GpuASRChannel, *, owner: object) -> None:
         active: _PendingWork | None = None
@@ -1245,7 +1283,9 @@ class SharedGpuASRRuntime:
                     staged_age = max(0.0, worker_started - work.speech_end_at)
                     if work.discard_reason is not None:
                         continue
-                    if work.turn is not None and work.turn.withdrawn:
+                    if work.turn is not None and (
+                        work.turn.withdrawn or (work.turn.preview and work.future.cancelled())
+                    ):
                         work.future.cancel()
                         continue
                     if staged_age >= self._pending_ttl_seconds:

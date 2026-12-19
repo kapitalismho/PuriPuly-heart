@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -39,6 +40,10 @@ from puripuly_heart.core.stt.local_qwen_hallucination import (
 )
 from puripuly_heart.core.stt.session_projection import STTSessionEventProjection
 from puripuly_heart.domain.models import FinalLanguageRun
+
+logger = logging.getLogger(__name__)
+_SELF_PAUSE_PAD_MS = 224
+_SELF_PAUSE_PAD_PCM16 = bytes(16_000 * _SELF_PAUSE_PAD_MS // 1000 * 2)
 
 
 @dataclass(slots=True)
@@ -105,6 +110,9 @@ class LocalGpuSTTBackend(STTBackend):
             )
             self._active = True
 
+    def _should_suppress(self, text: str) -> bool:
+        return self._suppress_qwen_hallucinations and is_known_local_qwen_hallucination(text)
+
     async def open_session(
         self,
         *,
@@ -154,6 +162,7 @@ class _LocalGpuSTTSession(STTBackendSession):
     projection: STTSessionProjection = LEGACY_STT_SESSION_PROJECTION
     _buffer: list[np.ndarray] = field(init=False, default_factory=list, repr=False)
     _pcm_buffer: list[bytes] = field(init=False, default_factory=list, repr=False)
+    _preview_turn: GpuASRPendingTurn | None = field(init=False, default=None, repr=False)
     _event_projection: STTSessionEventProjection = field(init=False, repr=False)
     _tasks: set[asyncio.Task[None]] = field(init=False, default_factory=set, repr=False)
     _pending_turns: dict[STTProviderTurnIdentity, GpuASRPendingTurn] = field(
@@ -208,6 +217,69 @@ class _LocalGpuSTTSession(STTBackendSession):
             self._pcm_buffer.append(pcm16le if type(pcm16le) is bytes else bytes(pcm16le))
         self._event_projection.payload_written(identity, payload_sequence)
 
+    def request_preview(
+        self, identity: STTProviderTurnIdentity, *, budget_ms: int, attempt: int = 1
+    ) -> None:
+        if (
+            self._preview_turn is not None
+            or self._pending_turns
+            or not self._pcm_buffer
+            or not self.backend.runtime.preview_available
+        ):
+            return
+        turn = self._preview_turn = GpuASRPendingTurn(preview=True)
+        task = asyncio.create_task(
+            self._decode_preview(identity, turn, attempt, budget_ms), name="gpu-asr-preview"
+        )
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _decode_preview(
+        self,
+        identity: STTProviderTurnIdentity,
+        turn: GpuASRPendingTurn,
+        attempt: int,
+        budget_ms: int,
+    ) -> None:
+        try:
+            if (
+                turn.withdrawn
+                or self._stopping
+                or self._closed
+                or not self._event_projection.is_current(identity)
+                or not self.backend.runtime.preview_available
+            ):
+                return
+            if self.backend.channel == "self" and budget_ms >= _SELF_PAUSE_PAD_MS:
+                pcm = b"".join((*self._pcm_buffer, _SELF_PAUSE_PAD_PCM16))
+            else:
+                pcm = b"".join(self._pcm_buffer)
+                self._pcm_buffer[:] = [pcm]
+            result = await self.backend.runtime.submit_pcm16(
+                self.backend.channel,
+                pcm,
+                speech_end_at=self.backend.speech_end_clock(),
+                language_hint=self.backend.language_hint,
+                turn=turn,
+            )
+        except (RuntimeError, OSError) as exc:
+            logger.warning("Local GPU preview skipped (%s)", type(exc).__name__)
+            return
+        finally:
+            if self._preview_turn is turn:
+                self._preview_turn = None
+        if self._stopping or turn.withdrawn or self.backend._should_suppress(result.text):
+            return
+        language = result.detected_language if self.backend.source_mode == "auto" else None
+        self._event_projection.put_local_preview(
+            identity, result.text, attempt=attempt, language=(language or "").strip()
+        )
+
+    def _retire_preview(self) -> None:
+        if self._preview_turn is not None:
+            self._preview_turn.withdrawn = True
+            self._preview_turn = None
+
     async def seal_turn(
         self,
         identity: STTProviderTurnIdentity,
@@ -218,6 +290,7 @@ class _LocalGpuSTTSession(STTBackendSession):
     ) -> None:
         _ = sealed_content_ranges, seal_reason, observed_trailing_silence_ms
         self._event_projection.seal(identity)
+        self._retire_preview()
         pcm = b"".join(self._pcm_buffer)
         self._pcm_buffer.clear()
         if not pcm:
@@ -234,6 +307,7 @@ class _LocalGpuSTTSession(STTBackendSession):
     async def abort_turn(self, identity: STTProviderTurnIdentity, *, reason: str) -> None:
         self._event_projection.require_open(identity)
         if self._event_projection.active_identity == identity:
+            self._retire_preview()
             self._buffer.clear()
             self._pcm_buffer.clear()
         await self._cancel_scoped_turn(identity, reason=reason, retire=True)
@@ -436,9 +510,7 @@ class _LocalGpuSTTSession(STTBackendSession):
                 )
             )
         if scoped_identity is not None:
-            if self.backend._suppress_qwen_hallucinations and is_known_local_qwen_hallucination(
-                text
-            ):
+            if self.backend._should_suppress(text):
                 self._terminalize_scoped(scoped_identity, outcome="suppressed")
             else:
                 self._terminalize_scoped(
@@ -484,6 +556,7 @@ class _LocalGpuSTTSession(STTBackendSession):
             if self._tasks:
                 await asyncio.wait(tuple(self._tasks))
         self._closed = True
+        self._retire_preview()
         self._pcm_buffer.clear()
         self._buffer.clear()
         identities = self._event_projection.identities

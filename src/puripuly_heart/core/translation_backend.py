@@ -72,6 +72,10 @@ class TranslationSecretResolver(Protocol):
 
 
 class TranslationBackend(ABC):
+    @property
+    def preview_available(self) -> bool:
+        return True
+
     @abstractmethod
     async def translate(self, request: TranslationBackendRequest) -> Translation: ...
 
@@ -82,6 +86,10 @@ class TranslationBackend(ABC):
 @dataclass(slots=True)
 class LlmTranslationBackend(TranslationBackend):
     provider: LegacyTranslationProvider
+
+    @property
+    def preview_available(self) -> bool:
+        return getattr(self.provider, "preview_available", True)
 
     async def translate(self, request: TranslationBackendRequest) -> Translation:
         kwargs = {

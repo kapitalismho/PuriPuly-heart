@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "language": "ja",
+  "fixture": "term-suite-ja.jsonl",
+  "reading_hints": "hints-ja-reading.json",
+  "tts": {
+    "code_repository": "https://github.com/Aratako/Irodori-TTS",
+    "code_commit": "671c62b078acc6477662488d12da8e5814029e45",
+    "code_license": "MIT",
+    "checkpoint_repository": "Aratako/Irodori-TTS-v5-Small",
+    "checkpoint_revision": "041d283300abd513046421c706165700e0b2c1dd",
+    "checkpoint_files": {
+      "model.safetensors": {
+        "bytes": 4747968826,
+        "sha256": "2f586748437a555f8d319b4c9b80c17563a50542715a6565ac351022c35ba718"
+      },
+      "tokenizer/tokenizer.json": {
+        "bytes": 6721090,
+        "sha256": "49db3a9c8fd42d33e573900414a3533867ba50119853cea8efeca9c451b2d785"
+      },
+      "tokenizer/tokenizer_config.json": {
+        "bytes": 928,
+        "sha256": "f099107fde98d0c2d77a759f0f0212ae941ae2c55251be1f95147e0d0a9dc877"
+      }
+    },
+    "codec_repository": "Aratako/Semantic-DACVAE-Japanese-32dim",
+    "codec_weights_sha256": "db120339c5ee7eca1912cdf29bc612b947a0808e69c3cebfb4936b45a762c1d5",
+    "model_device": "cpu",
+    "text_prefix": "[casual, friendly conversation]",
+    "target_substitutions": {
+      "VRChat": "ブイアールチャット",
+      "BOOTH": "ブース",
+      "Unity": "ユニティ",
+      "PhysBone": "フィズボーン",
+      "lilToon": "リルトゥーン",
+      "クエスト3": "クエストスリー",
+      "桔梗": "ききょう",
+      "舞夜": "まや",
+      "無言勢": "むごんぜい"
+    },
+    "style_caption": "友達とボイスチャットで話しているような、自然でカジュアルな話し方。",
+    "voices": [
+      {"key": "f-young", "caption": "明るく澄んだ、少し高めの若い女性の声。"},
+      {"key": "f-adult", "caption": "落ち着いた柔らかい大人の女性の声。"},
+      {"key": "m-young", "caption": "爽やかで少し軽い若い男性の声。"},
+      {"key": "m-adult", "caption": "低めで穏やかな大人の男性の声。"}
+    ],
+    "voice_rule": "voices[row_index % 4] in fixture order",
+    "seed_base": 614000,
+    "seed_rule": "seed_base + row_index (0-based fixture order)",
+    "resample_to_hz": 16000,
+    "resampler": "scipy.signal.resample_poly after mono downmix",
+    "peak_limit": 0.89,
+    "peak_policy": "attenuate only when the absolute peak exceeds peak_limit",
+    "pcm": "mono PCM16 little-endian WAV",
+    "reference_environment": "Python 3.12, CPU, Irodori-TTS InferenceRuntime/SamplingRequest; torch 2.15.0+cpu, transformers 5.27.1, descript-audiotools 0.7.2 (includes the DACVAE codec); SilentCipher watermark is optional",
+    "note": "Audio need not be bit-identical to the deleted 2026-12-10 round."
+  }
+}

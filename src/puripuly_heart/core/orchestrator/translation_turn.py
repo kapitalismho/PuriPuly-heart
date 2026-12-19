@@ -342,9 +342,13 @@ class TranslationTurnRequest:
     )
     operation_id: str | None = None
     request_id: str | None = None
+    awaiting_recognition: bool = False
 
     def __post_init__(self) -> None:
-        if not self.transcript.is_final:
+        if self.awaiting_recognition:
+            if self.turn_kind != "self" or self.transcript.is_final:
+                raise ValueError("only a provisional Self draft may await recognition")
+        elif not self.transcript.is_final:
             raise ValueError("translation turn requires a final transcript")
         expected_channel: ChannelId = "peer" if self.turn_kind == "peer" else "self"
         if self.transcript.channel != expected_channel:
@@ -406,6 +410,7 @@ class TranslationTurnChild:
     preparation_failure: Exception | None = field(default=None, repr=False, compare=False)
     canonical_attempt: bool = False
     source_revision: int = 0
+    confirmed_pause_source: str | None = None
 
     @property
     def channel(self) -> ChannelId:
@@ -755,12 +760,19 @@ class TranslationTurnLifecycleOwner:
         source_revision = parent.source_revision
         if not parent.children or changed or not reusable:
             source_revision += 1
+        confirmed_pause_source = None
+        if reusable and previous is not None:
+            if previous.awaiting_recognition:
+                confirmed_pause_source = previous.transcript.text
+            elif not changed:
+                confirmed_pause_source = parent.children[0].confirmed_pause_source
         children = tuple(
             replace(
                 child,
                 draft=True,
                 provider_generation=provider_generation,
                 source_revision=source_revision,
+                confirmed_pause_source=confirmed_pause_source if child.target_index == 0 else None,
             )
             for child in self._build_children(
                 request, turn_generation=parent.turn_generation, turn_order=parent.turn_order
@@ -786,6 +798,17 @@ class TranslationTurnLifecycleOwner:
         parent.draft_request = request
         await self._publish_draft(parent)
         self._start_current_draft()
+
+    def discard_unconfirmed_draft(self, parent_id: UUID) -> None:
+        parent = self._parents.get(parent_id)
+        if (
+            parent is None
+            or parent.draft_request is None
+            or not parent.draft_request.awaiting_recognition
+        ):
+            return
+        self._cancelling_parent_ids.add(parent_id)
+        self._parent_tasks[parent_id].cancel()
 
     async def republish_draft(self, parent_id: UUID) -> None:
         parent = self._parents.get(parent_id)
@@ -813,6 +836,8 @@ class TranslationTurnLifecycleOwner:
         parent = self._parents.get(parent_id)
         if parent is None or parent.draft_request is None or parent.source_closed:
             return ()
+        if parent.draft_request.awaiting_recognition:
+            raise ValueError("cannot seal an unconfirmed Self draft")
         parent.source_closed = True
         if self.prepare_draft_child is not None:
             parent.children = tuple(
@@ -925,6 +950,8 @@ class TranslationTurnLifecycleOwner:
         current = parent.children[child.target_index]
         if current.provider_generation != child.provider_generation:
             return result
+        if not child.transcript.is_final and result.outcome == "failed":
+            result = replace(result, terminal_failure=None)
         parent.results[child.target_index] = result
         parent.result_revisions[child.target_index] = parent.source_revision
         if child.canonical_attempt:
@@ -950,7 +977,7 @@ class TranslationTurnLifecycleOwner:
 
     async def _publish_draft(self, parent: _TranslationTurnParent) -> None:
         request = parent.draft_request
-        if request is None or self.on_draft_updated is None:
+        if request is None or request.awaiting_recognition or self.on_draft_updated is None:
             return
         parent.presentation_revision += 1
         targets = []
@@ -1159,6 +1186,8 @@ class TranslationTurnLifecycleOwner:
         *,
         wait_for_parent: bool = False,
     ) -> tuple[UUID, ...]:
+        if request.awaiting_recognition:
+            raise ValueError("unconfirmed recognition is only valid for a draft")
         parent_id = request.transcript.utterance_id
         if parent_id in self._closed_parent_ids or parent_id in self._parents:
             await self._reject_parent(request)
@@ -1483,7 +1512,11 @@ class TranslationTurnLifecycleOwner:
                     target_index=target_index,
                     turn_generation=turn_generation,
                     turn_order=turn_order,
-                    transcript=_final_transcript_fragment(request.transcript, segment, child_id),
+                    transcript=(
+                        replace(request.transcript, utterance_id=child_id)
+                        if request.awaiting_recognition
+                        else _final_transcript_fragment(request.transcript, segment, child_id)
+                    ),
                     detected_language=segment.language or None,
                     target_language=target_language,
                     source=request.source,

@@ -160,6 +160,57 @@ async def test_local_cpu_scoped_decode_snapshots_pcm_and_emits_one_terminal(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("draft_fails", [False, True])
+async def test_seal_during_peer_preview_preserves_audio_and_only_publishes_final(
+    monkeypatch, tmp_path, draft_fails
+):
+    backend = OfflineBackendStub(model_dir=tmp_path, stream_label="peer")
+    started = asyncio.Event()
+    resume = asyncio.Event()
+    decoded = []
+
+    async def decode(samples):
+        decoded.append(samples)
+        if len(decoded) == 1:
+            started.set()
+            await resume.wait()
+            if draft_fails:
+                raise StubDecodeError("preview failed")
+            return "late preview"
+        return "complete"
+
+    monkeypatch.setattr(backend, "_recognizer", object())
+    monkeypatch.setattr(backend, "_decode_owned", decode)
+    session = await backend.open_session(projection=SCOPED_PROJECTION)
+    turn = _scoped_request()
+    try:
+        await session.begin_turn(turn)
+        for seq, pcm in enumerate((b"\x00\x40" * 80, b"\x00\xc0" * 40), 1):
+            await session.send_turn_audio(
+                turn.identity, pcm, payload_sequence=seq, source_ranges=(), context_only=False
+            )
+            if seq == 1:
+                session.request_preview(turn.identity, budget_ms=976)
+                await asyncio.wait_for(started.wait(), 1)
+        await session.seal_turn(
+            turn.identity,
+            sealed_content_ranges=(),
+            seal_reason="silence",
+            observed_trailing_silence_ms=500,
+        )
+        resume.set()
+        terminal = await asyncio.wait_for(anext(session.turn_events()), 1)
+        assert isinstance(terminal, STTProviderTurnTerminal)
+        assert (terminal.identity, terminal.text) == (turn.identity, "complete")
+        np.testing.assert_array_equal(decoded[0], [0.5] * 80)
+        np.testing.assert_array_equal(decoded[1], [0.5] * 80 + [-0.5] * 40)
+    finally:
+        resume.set()
+        await session.close()
+        await backend.close()
+
+
+@pytest.mark.asyncio
 async def test_local_cpu_overlap_preserves_queued_successor_after_predecessor_decode_failure(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

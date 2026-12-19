@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "language": "ja",
+  "cohorts": {"locked": "legacy-120", "added": "added-80"},
+  "files": {"selection": "selection-ja.json", "cards": "cards-ja.jsonl", "exposure_audit": "exposure-audit-ja.json"},
+  "legacy": {
+    "basis": "The issue #603 round-2 Japanese 120 stays locked. --freeze re-derives it only with the unchanged sources.json ja sampler (per_bin 40; caps conversation 6, dyad 40, speaker 23; anchors; source seed) and rejects any result whose ordered source IDs differ from this hash. Without --freeze, preparation reads the frozen IDs from selection-ja.json and never runs a sampler.",
+    "baseline_commit": "9f82d19167b07713584a66550f725ab9f1fb2952",
+    "source_annotation_ids_sha256": "0b37531c5ec22bbc86be83cdc11bcb909e7269a84797f7c9cadb10105b810c56",
+    "manifest_sha256": "efa159330b80f2ce47f522728b486e994437cb843687975cf87d92b247090286",
+    "annotation_input_sha256": "28923d11cc3fb66974d18847ee45a3333a44569ac49fb30ee80ff0eb7b16d7bf",
+    "replay_sha256": "64df741e5ed9b6334b9fab7c2d3c2ac0f26953057fc74837a832ec2f28eb531a",
+    "reconstruction": "Drop rows whose cohort is added-80 from ja.jsonl and annotation-input-ja.jsonl and delete the cohort key from the rest; the bytes equal the baseline files, also available with git show <baseline_commit>:benchmarks/asr/inputs/<file>. Both replay definitions are unchanged from c3bc5cf71. Earlier rounds keep their own copied inputs and results."
+  },
+  "pool": "Same pinned SaSLaW revision and silent-dialogue cohort as legacy: every speaker track whose conf_env noise power category is silent (all 222 such tracks at the revision; spk07/spk08 are not published), joined to publisher speech_segment/transcript_segment pairs as in prepare.japanese. Eligible clips are isolated from every other VAD turn of the conversation (both speakers, including untranscribed turns), have a lexical transcript without markup, fall in a duration bin by published segment PCM, and are outside the reserved replay conversation pair05-dialogue061. The moderate-noise replay tracks never enter the pool.",
+  "balanced_target": {"short": 67, "medium": 67, "long": 66},
+  "quotas": {"short": 44, "medium": 78, "long": 78},
+  "quota_basis": "Totals for all 200: 40 locked per bin. All four remaining short clips have exact PCM matches and are disjoint from the locked set and each other; no other silent conversation exists at the pinned revision. Keep 44 short and split the remaining 156 evenly (added 4 / 38 / 38). No padding, cropping, recycling, other noise category, or replacement corpus.",
+  "caps": {"conversation": 6, "dyad": 56, "speaker": 28},
+  "cap_basis": "Caps include the locked rows. Keep conversation at six. After exact-match, locked-PCM and locked-text screening, pair05 has five long options and no short/medium options. Two candidates on different dialogue033 microphones intersect, so it can take at most four and reach 34 total. The other three dyads need 166 (ceil(166/3) = 56), with speaker cap ceil(56/2) = 28. Fill long before medium because pair01 has only ten eligible long choices before screening their mutual conflicts; the prior order leaves too few long choices under the caps.",
+  "bin_order": ["short", "long", "medium"],
+  "tie_break": ["dyad", "conversation", "speaker"],
+  "tie_break_basis": "For each bin in bin_order, among eligible clips under the caps with no text repeat or PCM conflict with a selected clip, take the minimum of (current total uses of its dyad, conversation, speaker) and then sha256 of '<seed>:rank:<source_annotation_id>'. Export added clips in short, medium, long order, in seeded rank order within each bin.",
+  "publisher_pcm_policy": {
+    "method": "Source start/end in ja.jsonl remain the publisher VAD annotations, not the full WAV bounds. The publisher crop adds 250 ms at each edge, clamped to the track; use the untrimmed segment's frame count. The padded start, truncated to a source sample, located all 535 exact matches in the 575 VAD-eligible clips. Require one sample-aligned complete PCM match in a ±3-frame start window against the pinned continuous source track for every addition. No correlation estimate can admit a new clip.",
+    "legacy_uncertainty": "Eleven locked pair01 clips do not byte-match the continuous track. During the source-only audit, three separated waveform excerpts per clip aligned consistently at the truncated offset (0 or −1 relative to nearest rounding; correlation at least 0.986 in the reported probe). Keep the locked rows unchanged; guard the entire padded interval by the ±3-frame search envelope clipped to track length and label exact=false. The guard is not an assertion of raw PCM identity.",
+    "conflicts": "Compare half-open frame ranges across both microphones on the same dyad-dialogue clock; touching endpoints are allowed, positive intersection is not. Also reject identical whole raw PCM payloads across conversations and duplicate rendered clean PCM. No exemption for a pair involving an addition. The record lists selected geometries, unmatched nonlegacy exclusions, conflicts with the selected set, and the unavoidable legacy-only pairs (including one exact same-track overlap)."
+  },
+  "seed": "issue614-ja-added80-01",
+  "repeat_limit": "A clip cannot be added when its reference, reduced to NFKC Unicode letters and numbers, equals that of any legacy or previously added clip. This caps repeated generic replies (for example the six eligible 'わかりました。ありがとうございます。' variants) at one per wording without editing locked legacy clips.",
+  "exclusions": [],
+  "exclusion_basis": "The exposure audit found no disclosed overlap. No source-review exclusions beyond the whole-PCM gates and the existing source/lexical rules. selection-ja.json records unmatched candidates and exact candidates blocked by selected PCM; doubtful selected references remain explicitly uncertain on their source-only cards.",
+  "transformation": "Entire publisher speech_segment WAV (publisher margins included), mono PCM16 resampled to 16 kHz with scipy resample_poly and rounded to PCM16. No crop, pad, gain, fade, denoise or track mixing. Noise derivatives exist only for the 30 legacy parents and are unchanged.",
+  "reference_policy": "Reference = the publisher's same-stem transcript_segment text, decoded as UTF-8 with only the trailing line break removed, exactly as for the legacy 120 (publisher: Whisper-large-v2 draft, manually corrected). No normalization: fillers, elongation, repairs, fragments, kana or katakana spellings, half-width or full-width question marks and the publisher's own misspellings are kept. Candidate model outputs are never used to write, select or revise a reference.",
+  "card_policy": {
+    "basis": "One card per clean clip, authored for all 200 from the reference and the adjacent publisher turns in annotation-input-ja.jsonl only, before any candidate inference on the added clips. No listening and no candidate output. The issue #603 legacy cards are not available locally, so legacy cards were re-authored under this same policy.",
+    "meaning_clear": "The reference text supports a determinable proposition or speech act (including a deliberate fragment, filler-only hesitation or self-repair whose intended content is stated in the note).",
+    "meaning_uncertain": "The publisher text itself is doubtful or self-contradictory (likely mishearing, garbled word, missing words that make the proposition undeterminable), so even an exact match cannot be credited. Reason given in the note.",
+    "meaning_note": "States the proposition or speech act to preserve, with names, quantities, negation, modality and question/request force, and which differences are harmless (filler presence, kana/kanji or numeral variants, elongation, punctuation style).",
+    "punctuation_assessable": "Sentence type and boundary are determined by text and context: question vs statement or request, sentence boundaries, and whether speech is unfinished. Japanese 、。？！ and width variants (?/？, !/！) are equivalent forms; commas are optional unless they prevent a misreading.",
+    "punctuation_unassessable": "Intent or boundary depends on prosody the text cannot settle (for example a bare fragment that could be a question or a trailing statement).",
+    "punctuation_note": "States expected closure: question, statement, request or unfinished speech that must not be closed as a complete assertion, plus any acceptable alternative endings."
+  }
+}

@@ -84,6 +84,10 @@ class HttpExtensionTranslationBackend(TranslationBackend):
             raise ValueError("concurrency_limit must be > 0")
         self._semaphore = asyncio.Semaphore(self.concurrency_limit)
 
+    @property
+    def preview_available(self) -> bool:
+        return not self._closed and not self._semaphore.locked()
+
     async def translate(self, request: TranslationBackendRequest) -> Translation:
         if self._closed:
             raise HttpExtensionConfigurationError("translation backend is closed")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable
@@ -21,6 +22,7 @@ from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimePort,
 )
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_OFFLINE_PROVIDERS
 from puripuly_heart.core.messages import UserErrorReport, UserMessageRef
 from puripuly_heart.core.orchestrator.channel_runtime import (
     ChannelRuntime,
@@ -93,6 +95,7 @@ from puripuly_heart.domain.readings import ReadingContext, merge_reading_context
 from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionTextOrigin
 
 _PROMO_INTERVAL_SEC = 300.0
+_LOCAL_PAUSE_MS = 192
 _UNSPACED_SCRIPT_NAME_PREFIXES = (
     "BOPOMOFO ",
     "CJK ",
@@ -146,6 +149,10 @@ class _AcousticContinuation:
     chunk_count: int = 0
     ended_at: float | None = None
     timeout_task: asyncio.Task[None] | None = None
+    silence_samples: int = 0
+    preview_attempt: int = 0
+    resumed_speech_samples: int = 0
+    pretranslation: tuple[STTProviderTurnIdentity, UUID] | None = None
 
     def matches_stream(
         self, key: AudioSegmentIdentity | UUID, stream: RecognitionStreamIdentity
@@ -296,6 +303,8 @@ class SelfTranslationChannelOwner:
                 vad_event,
                 source_identity=source_identity,
             )
+            if owned is not None:
+                owned = self._observe_local_pause(owned, vad_event)
         if (
             isinstance(vad_event, SpeechEnd)
             and vad_event.utterance_id not in self._retired_local_vad_ids
@@ -354,6 +363,103 @@ class SelfTranslationChannelOwner:
             and self.merge_buffer is resume_overlay_resync_buffer
         ):
             await self._sync_overlay_active_self(resume_overlay_resync_buffer)
+
+    def _observe_local_pause(self, owned: OwnedVadEvent, chunk: SpeechChunk) -> OwnedVadEvent:
+        segment = owned.segment
+        settings = segment.settings
+        if settings.provider_id not in LOCAL_OFFLINE_PROVIDERS:
+            return owned
+        observation = self._acoustic_continuations.get(segment.identity)
+        if observation is None:
+            return owned
+        samples = chunk.chunk.size
+        if chunk.speech_observed:
+            observation.silence_samples = 0
+            if observation.preview_attempt:
+                observation.resumed_speech_samples += samples
+                self._discard_pretranslation(observation)
+            return owned
+        if observation.preview_attempt >= 2:
+            return owned
+        rate = settings.target_sample_rate_hz
+        previous = observation.silence_samples
+        observation.silence_samples += samples
+        threshold = rate * _LOCAL_PAUSE_MS // 1000
+        if not previous < threshold <= observation.silence_samples:
+            return owned
+        if (
+            settings.vad_hangover_ms < 400
+            or observation.silence_samples * 1000 > rate * (settings.vad_hangover_ms - 200)
+            or segment.content_sample_count - observation.silence_samples < rate // 2
+            or (observation.preview_attempt and observation.resumed_speech_samples < rate // 2)
+            or segment.content_sample_count > 8 * rate
+            or self.merge_buffer is not None
+            or len(self._acoustic_continuations) != 1
+            or not self._can_pretranslate()
+        ):
+            return owned
+        observation.preview_attempt += 1
+        observation.resumed_speech_samples = 0
+        hangover_chunks = math.ceil(settings.vad_hangover_ms * rate / (1000 * samples))
+        remaining = hangover_chunks * samples - observation.silence_samples
+        return replace(
+            owned,
+            preview_attempt=observation.preview_attempt,
+            preview_budget_ms=remaining * 1000 // rate,
+        )
+
+    def _can_pretranslate(self) -> bool:
+        config = self.config_snapshot().value
+        return (
+            config.self_source_mode != "auto"
+            and not config.self_direct_voice
+            and config.translation_enabled
+            and self.translation_requests.preview_available
+        )
+
+    async def _pretranslate_pause(self, event: STTProviderTurnUpdate) -> None:
+        observation = self._acoustic_continuations.get(event.identity.segment)
+        if (
+            observation is None
+            or not observation.preview_attempt
+            or event.sequence != observation.preview_attempt
+            or observation.resumed_speech_samples
+            or observation.ended_at is not None
+            or observation.pretranslation is not None
+            or observation.recognition_scope != event.identity.settings_scope
+            or self.merge_buffer is not None
+            or not self._can_pretranslate()
+            or not any(char.isalnum() for char in event.text)
+        ):
+            return
+        parent_id = uuid4()
+        observation.pretranslation = (event.identity, parent_id)
+        config = self.config_snapshot()
+        await self.translation_turns.revise_draft(
+            TranslationTurnRequest(
+                transcript=Transcript(
+                    utterance_id=parent_id,
+                    text=event.text,
+                    is_final=False,
+                    created_at=self.clock.now(),
+                    channel="self",
+                    reading_context=event.identity.reading_context,
+                ),
+                source="Mic",
+                turn_kind="self",
+                target_languages=config.value.self_target_languages,
+                config_snapshot=config,
+                awaiting_recognition=True,
+            ),
+            provider_generation=self.translation_requests.provider_generation,
+            compatible=str.__eq__,
+            configuration_compatible=translation_configs_match,
+        )
+
+    def _discard_pretranslation(self, observation: _AcousticContinuation) -> None:
+        if observation.pretranslation is not None:
+            self.translation_turns.discard_unconfirmed_draft(observation.pretranslation[1])
+            observation.pretranslation = None
 
     async def reject_owned_segment(
         self,
@@ -604,6 +710,8 @@ class SelfTranslationChannelOwner:
     ) -> None:
         if isinstance(event, STTProviderTurnUpdate):
             if event.stability != "stable":
+                if low_latency_mode:
+                    await self._pretranslate_pause(event)
                 return
             text, origins, context = self._stt_consumption.consume_with_evidence(event)
             if not text:
@@ -616,7 +724,15 @@ class SelfTranslationChannelOwner:
         try:
             if low_latency_mode:
                 if text:
-                    await self._apply_scoped_contribution(event.identity, text, origins, context)
+                    await self._apply_scoped_contribution(
+                        event.identity,
+                        text,
+                        origins,
+                        context,
+                        confirmed=(
+                            event.outcome == "final" and event.text_authority == "authoritative"
+                        ),
+                    )
                 await self._settle_scoped_terminal(event)
             elif event.text and event.text_authority != "none":
                 utterance_id = event.identity.segment.segment_id
@@ -706,8 +822,21 @@ class SelfTranslationChannelOwner:
         text: str,
         origins: tuple[RecognitionTextOrigin, ...],
         context: ReadingContext,
+        *,
+        confirmed: bool = False,
     ) -> None:
         recognition_scope = self._recognition_scope(identity)
+        pretranslation_id = None
+        observation = self._acoustic_continuations.get(identity.segment)
+        if (
+            confirmed
+            and observation is not None
+            and observation.pretranslation is not None
+            and observation.pretranslation[0] == identity
+            and self.merge_buffer is None
+        ):
+            pretranslation_id = observation.pretranslation[1]
+            observation.pretranslation = None
         self._settle_acoustic_continuation(identity.segment)
         buffer = self.merge_buffer
         if (
@@ -776,6 +905,7 @@ class SelfTranslationChannelOwner:
             ),
             recognition_scope=recognition_scope,
             source_identity=identity.segment,
+            pretranslation_id=pretranslation_id,
         )
 
     async def _settle_scoped_terminal(self, terminal: STTProviderTurnTerminal) -> None:
@@ -1555,6 +1685,7 @@ class SelfTranslationChannelOwner:
         observation = self._acoustic_continuations.pop(key, None)
         if observation is None:
             return
+        self._discard_pretranslation(observation)
         task = observation.timeout_task
         if task is not None and task is not asyncio.current_task() and not task.done():
             task.cancel()
@@ -1695,18 +1826,22 @@ class SelfTranslationChannelOwner:
             self._cancel_finalize_wait(buffer)
             await self._evaluate_speculative_next_action(buffer)
 
-    def _restart_post_end_grace(self, buffer: _MergeBuffer) -> None:
-        wait_ms = self.config_snapshot().value.low_latency_finalize_wait_ms
-        if wait_ms <= 0:
-            self._cancel_finalize_wait(buffer)
-            return
+    def _restart_post_end_grace(
+        self, buffer: _MergeBuffer, *, local_end_at: float | None = None
+    ) -> None:
         self._cancel_finalize_wait(buffer)
-        buffer.finalize_wait_started_at = self.clock.now()
+        now = self.clock.now()
+        started_at = now if local_end_at is None else local_end_at
+        wait_ms = self.config_snapshot().value.low_latency_finalize_wait_ms
+        remaining_s = wait_ms / 1000.0 - max(0.0, now - started_at)
+        if remaining_s <= 0:
+            return
+        buffer.finalize_wait_started_at = started_at
         buffer.finalize_wait_task = asyncio.create_task(
             self._finalize_wait_timeout(
                 buffer.merge_id,
-                buffer.finalize_wait_started_at,
-                wait_ms,
+                started_at,
+                remaining_s,
             )
         )
 
@@ -1714,10 +1849,10 @@ class SelfTranslationChannelOwner:
         self,
         merge_id: UUID,
         started_at: float,
-        wait_ms: int,
+        remaining_s: float,
     ) -> None:
         try:
-            await asyncio.sleep(wait_ms / 1000.0)
+            await asyncio.sleep(remaining_s)
         except asyncio.CancelledError:
             return
         buffer = self.merge_buffer
@@ -1796,6 +1931,7 @@ class SelfTranslationChannelOwner:
         recognition_scope: tuple[object, ...] | None = None,
         source_identity: AudioSegmentIdentity | None = None,
         recognition_stream: RecognitionStreamIdentity | None = None,
+        pretranslation_id: UUID | None = None,
     ) -> None:
         text = transcript.text if transcript.recognition_origins else transcript.text.strip()
         if not text:
@@ -1816,7 +1952,7 @@ class SelfTranslationChannelOwner:
             self._settle_acoustic_continuation(source_identity or transcript.utterance_id)
         if buffer is None:
             buffer = _MergeBuffer(
-                merge_id=uuid4(),
+                merge_id=pretranslation_id or uuid4(),
                 start_time=(
                     transcript.created_at if recognition_stream is not None else self.clock.now()
                 ),
@@ -1863,9 +1999,10 @@ class SelfTranslationChannelOwner:
             ):
                 buffer.awaiting_vad_end = False
                 buffer.awaiting_vad_utterance_id = None
-            self._restart_post_end_grace(buffer)
+            local = recognition_scope and recognition_scope[0] in LOCAL_OFFLINE_PROVIDERS
+            self._restart_post_end_grace(buffer, local_end_at=end_time if local else None)
 
-        await self._maybe_restart_spec(buffer)
+        await self._maybe_restart_spec(buffer, confirming_pause=pretranslation_id is not None)
         await self._evaluate_speculative_next_action(buffer)
 
     async def _commit_merge(self, buffer: _MergeBuffer) -> None:
@@ -1905,7 +2042,9 @@ class SelfTranslationChannelOwner:
             return "post_end_grace"
         return None
 
-    async def _maybe_restart_spec(self, buffer: _MergeBuffer) -> None:
+    async def _maybe_restart_spec(
+        self, buffer: _MergeBuffer, *, confirming_pause: bool = False
+    ) -> None:
         text, origins = self._merged_draft(buffer)
         if not text:
             return
@@ -1934,7 +2073,9 @@ class SelfTranslationChannelOwner:
                 config_snapshot=config_snapshot,
             ),
             provider_generation=self.translation_requests.provider_generation,
-            compatible=lambda left, right: self.output_projection.soft_reuse_mode(left, right)
+            compatible=lambda left, right: self.output_projection.soft_reuse_mode(
+                left, right, trailing_only=confirming_pause
+            )
             is not None,
             configuration_compatible=translation_configs_match,
         )
@@ -1971,7 +2112,10 @@ class SelfTranslationChannelOwner:
             translation.utterance_id != child.utterance_id
             or translation.channel != "self"
             or translation.target_language != child.target_language
-            or translation.source_text != child.transcript.text
+            or (
+                translation.source_text != child.transcript.text
+                and translation.source_text != child.confirmed_pause_source
+            )
         ):
             return
         self.runtime.remember_translation(

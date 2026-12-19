@@ -72,6 +72,10 @@ class SemaphoreLLMProvider(LLMProvider):
     provider_name: str = "unknown"
     model: str | None = None
 
+    @property
+    def preview_available(self) -> bool:
+        return not self.semaphore.locked()
+
     async def translate(
         self,
         *,
