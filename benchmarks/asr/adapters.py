@@ -204,10 +204,14 @@ class WorkerResult:
 
 
 def isolated_environment(extra=None):
-    dropped = {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "ORT_DYLIB_PATH", *THREAD_ENVIRONMENT_NAMES}
-    environment = {
-        key: value for key, value in os.environ.items() if key.upper() not in dropped
+    dropped = {
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "VIRTUAL_ENV",
+        "ORT_DYLIB_PATH",
+        *THREAD_ENVIRONMENT_NAMES,
     }
+    environment = {key: value for key, value in os.environ.items() if key.upper() not in dropped}
     environment["PATH"] = os.pathsep.join(
         entry
         for entry in os.environ.get("PATH", "").split(os.pathsep)
@@ -226,11 +230,21 @@ def worker_command(config, model_root: Path, app_root: Path, runtimes, hints=())
     threads = str(worker["threads"])
     if worker["kind"] == "python":
         environment = BENCHMARK / worker["environment"]
-        python = Path(runtimes["worker_python"]) if runtimes.get("worker_python") else (
-            environment / ".venv/Scripts/python.exe"
+        python = (
+            Path(runtimes["worker_python"])
+            if runtimes.get("worker_python")
+            else (environment / ".venv/Scripts/python.exe")
         )
         script = environment / worker.get("script", "worker.py")
-        command = [str(python), "-I", str(script), "--model-dir", str(model_dir), "--threads", threads]
+        command = [
+            str(python),
+            "-I",
+            str(script),
+            "--model-dir",
+            str(model_dir),
+            "--threads",
+            threads,
+        ]
         executables = (python, script)
     elif worker["kind"] == "native":
         executable = (
@@ -474,7 +488,7 @@ class WorkerBackend(LocalOfflineSTTBackend):
         try:
             async with asyncio.timeout(self.request_timeout_s):
                 result = await recognizer.call(recognizer.recognize, samples_f32)
-        except (asyncio.CancelledError, Exception):
+        except asyncio.CancelledError, Exception:
             self._failed_recognizer = True
             await run_owned_thread_call(lambda: recognizer.close(abort=True))
             self._recognizer = None
@@ -599,7 +613,7 @@ class StreamingWorkerBackend(WorkerBackend):
         try:
             async with asyncio.timeout(self.request_timeout_s):
                 message = await future
-        except (asyncio.CancelledError, Exception):
+        except asyncio.CancelledError, Exception:
             self._failed_recognizer = True
             raise
         self.observer.last_native = WorkerResult(
@@ -649,7 +663,9 @@ class ModelAdapter:
                 gemini_api_key(), language, [entry["surface"] for entry in hints]
             )
         elif config["adapter"] in WORKER_ADAPTERS:
-            command, executables = worker_command(config, model_root, app_root, runtimes or {}, hints)
+            command, executables = worker_command(
+                config, model_root, app_root, runtimes or {}, hints
+            )
             files = []
             for artifact in config["files"]:
                 root = app_root if artifact["root"] == "app" else model_root
@@ -719,9 +735,7 @@ class ModelAdapter:
         self.provider = (
             "gemini_transcribe"
             if self.cloud
-            else self.backend.model_id
-            if self.gpu
-            else self.backend.provider_id
+            else self.backend.model_id if self.gpu else self.backend.provider_id
         )
 
     def _observe_gpu(self, event):

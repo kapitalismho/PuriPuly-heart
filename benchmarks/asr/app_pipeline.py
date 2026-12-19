@@ -374,9 +374,11 @@ async def run_pipeline(adapter, samples, *, language, lead_s=0.5, tail_s=2.0):
             settled = run.terminals >= len(run.turns) and owner.merge_buffer is None
             if settled and not cloud:
                 break
-            if settled and cloud and run.now() - max(
-                [fed_s, *(u["received_s"] for u in run.units)]
-            ) > 1.0:
+            if (
+                settled
+                and cloud
+                and run.now() - max([fed_s, *(u["received_s"] for u in run.units)]) > 1.0
+            ):
                 break
             await asyncio.sleep(0.05)
         settled = run.terminals >= len(run.turns) and owner.merge_buffer is None
@@ -480,7 +482,9 @@ def long_fixture(source_root, inputs, data_root, language="ja"):
                     }
                     for t in turns
                 ],
-                "unreferenced_turns": sum(not t.get("reference_available") for t in window["turns"]),
+                "unreferenced_turns": sum(
+                    not t.get("reference_available") for t in window["turns"]
+                ),
                 "source": config["dataset"],
                 "source_revision": config["revision"],
                 "license": config["license"],
@@ -536,11 +540,13 @@ def score_long(rows, language="ja"):
                     commits[0] - (offset + turns[0]["offset_s"]) if commits and turns else None
                 ),
                 "last_block_after_speech_end_ms": (
-                    (commits[-1] - speech_end) * 1000 if commits and speech_end is not None else None
+                    (commits[-1] - speech_end) * 1000
+                    if commits and speech_end is not None
+                    else None
                 ),
-                "blocks_before_speech_end": sum(c < speech_end for c in commits)
-                if speech_end is not None
-                else None,
+                "blocks_before_speech_end": (
+                    sum(c < speech_end for c in commits) if speech_end is not None else None
+                ),
                 "settled": observed.get("settled"),
                 "failures": observed.get("failures", []),
             }
@@ -577,7 +583,9 @@ def summarize_long(scored):
 
     groups = {
         "long_turn": [i for i in scored if i["kind"] == "long_turn"],
-        "self_window_clean": [i for i in scored if i["kind"] == "self_window" and i["variant"] == "clean"],
+        "self_window_clean": [
+            i for i in scored if i["kind"] == "self_window" and i["variant"] == "clean"
+        ],
         "self_window_noise15": [
             i for i in scored if i["kind"] == "self_window" and i["variant"] == "noise15"
         ],
@@ -616,7 +624,9 @@ def main():
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
         summary["cells"][path.stem.removesuffix("-long")] = summarize_long(score_long(rows))
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    args.output.write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     print(args.output.as_posix())
 
 

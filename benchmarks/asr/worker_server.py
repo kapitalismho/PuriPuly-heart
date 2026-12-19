@@ -189,7 +189,10 @@ def serve(recognize, ready, *, await_hotwords=False, handle_hotwords=None, strea
         except Exception as error:  # noqa: BLE001 - reported to the benchmark client
             response = {"status": "error", "error": f"{type(error).__name__}: {error}"}
         else:
-            response = {"status": "ok", **(result if isinstance(result, dict) else {"text": result})}
+            response = {
+                "status": "ok",
+                **(result if isinstance(result, dict) else {"text": result}),
+            }
         response.update(
             id=request["id"],
             recognize_ms=(time.perf_counter() - started) * 1000,

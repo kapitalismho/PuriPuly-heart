@@ -18,7 +18,6 @@ from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
-
 from ondevice.common.decoder import NativeDecoderSession, NativeDecoderWeights
 from ondevice.common.runtime import (
     FORMAT_VERSION,
@@ -111,7 +110,9 @@ def _make_streaming_masks(
     conv_mask = np.stack(
         [((t + o > end) & (t + o < t_enc)).astype(np.float32) for o in range(1, right_pad + 1)],
         axis=0,
-    )[None]  # [1, right_pad, T]
+    )[
+        None
+    ]  # [1, right_pad, T]
     return attn_mask, conv_mask
 
 

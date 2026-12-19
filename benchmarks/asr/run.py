@@ -282,9 +282,7 @@ async def measured_decode(adapter, pcm, row, sampler, timeout):
     result["residency"] = (
         "reloaded"
         if reactivated or (not resident and adapter.resident)
-        else "resident"
-        if resident
-        else "unknown"
+        else "resident" if resident else "unknown"
     )
     if result.get("native_error", {}).get("native_reason") == "output_truncated":
         result["status"] = "truncated"
@@ -429,9 +427,11 @@ async def execute(args, configs):
             "device_requested": args.device if gpu else "cpu",
             "backend_requested": "vulkan" if gpu else "cpu",
             "language": args.language,
-            "inference_threads": profile["threads"].get("requested", 2)
-            if isinstance(profile["threads"], dict)
-            else profile["threads"],
+            "inference_threads": (
+                profile["threads"].get("requested", 2)
+                if isinstance(profile["threads"], dict)
+                else profile["threads"]
+            ),
             "batch": 1,
             "resident": True,
             "serial": True,
@@ -452,21 +452,23 @@ async def execute(args, configs):
             + " elapsed_ms spans the whole paced input plus settling; input_end_to_last_unit_ms is the "
             "latency from the end of the clip to the last final recognition unit."
             if config["adapter"] == "cloud"
-            else "Preloaded mono16k PCM16 -> scoped app GPU turn, shared Vulkan queue/WAV/IPC -> terminal event."
-            if gpu
-            else "Preloaded mono16k PCM16 -> app PCM conversion -> cancellable float32 pipe IPC "
-            "-> isolated worker process -> one raw recognize call -> returned text."
-            if worker_profile
-            else "Preloaded mono16k PCM16 -> app decode_pcm16le -> returned text. "
-            "GGUF includes conversion, temporary WAV/write/read and authenticated IPC."
+            else (
+                "Preloaded mono16k PCM16 -> scoped app GPU turn, shared Vulkan queue/WAV/IPC -> terminal event."
+                if gpu
+                else (
+                    "Preloaded mono16k PCM16 -> app PCM conversion -> cancellable float32 pipe IPC "
+                    "-> isolated worker process -> one raw recognize call -> returned text."
+                    if worker_profile
+                    else "Preloaded mono16k PCM16 -> app decode_pcm16le -> returned text. "
+                    "GGUF includes conversion, temporary WAV/write/read and authenticated IPC."
+                )
+            )
         )
         + (
             " Native decode_seconds times the worker's whole recognize call (features, encoder, decoder);"
             " elapsed_ms adds conversion and IPC."
             if worker_profile
-            else ""
-            if config["adapter"] == "cloud"
-            else " Native decode_seconds excludes WAV/IPC."
+            else "" if config["adapter"] == "cloud" else " Native decode_seconds excludes WAV/IPC."
         )
         + " No translation, caption display, file loading or hashing.",
         "resource_boundary": (
@@ -575,7 +577,9 @@ async def execute(args, configs):
             if worker_profile:
                 metadata["validated_runtime"] = adapter.observed.validated_runtime
             metadata["actual_backend"] = (
-                activation.get("backend") if activation is not None and activation.get("backend") else profile.get("actual_backend")
+                activation.get("backend")
+                if activation is not None and activation.get("backend")
+                else profile.get("actual_backend")
             )
             metadata["runtime_observed"] = observe_runtime(adapter, args, worker_profile)
             metadata["settings"]["style"] = (
@@ -668,7 +672,9 @@ async def execute(args, configs):
                     stream.flush()
                     metadata["completed_rows"] = index
                     blocks = len(result.get("pipeline", {}).get("blocks", []))
-                    print(f"{tag} {index}/{len(rows)} {result['status']} blocks={blocks}", flush=True)
+                    print(
+                        f"{tag} {index}/{len(rows)} {result['status']} blocks={blocks}", flush=True
+                    )
         else:
             del audio
             from replay import replay
@@ -763,9 +769,7 @@ def main():
     )
     parser.add_argument("--inputs", type=Path, default=BENCHMARK / "inputs")
     parser.add_argument("--output", type=Path, default=BENCHMARK / "results")
-    parser.add_argument(
-        "--hint-mode", choices=("none", "app", "reading"), default="none"
-    )
+    parser.add_argument("--hint-mode", choices=("none", "app", "reading"), default="none")
     parser.add_argument(
         "--hint-file",
         type=Path,

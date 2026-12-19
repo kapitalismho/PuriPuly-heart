@@ -3010,7 +3010,8 @@ class TranslationOutputProjectionOwner:
                 ),
                 target_language=submission.target_language,
                 applied_context_mode=submission.applied_context_mode,
-                peer_caption_revision=local_replacement_revision or submission.peer_caption_revision,
+                peer_caption_revision=local_replacement_revision
+                or submission.peer_caption_revision,
                 peer_superseded_unit_ids=submission.peer_superseded_unit_ids,
                 **(
                     self._translation_metadata(translation)

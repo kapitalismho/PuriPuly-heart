@@ -125,8 +125,7 @@ def main():
         config = transcriber.config
         version = importlib.metadata.version("onnxruntime")
         packages = {
-            name: importlib.metadata.version(name)
-            for name in ("onnxruntime", "numpy", "soundfile")
+            name: importlib.metadata.version(name) for name in ("onnxruntime", "numpy", "soundfile")
         }
         ready = {
             "backend": f"Haas-ASR ondevice.onnx OnnxTranscriber CPU worker "

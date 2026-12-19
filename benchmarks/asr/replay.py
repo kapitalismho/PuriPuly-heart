@@ -135,8 +135,7 @@ def boundary_cases(turns, rows, channel, language):
         turn["id"]: (turn["offset_s"], turn["offset_s"] + turn["duration_s"]) for turn in turns
     }
     overlaps = [
-        {turn_id for turn_id, span in bounds.items() if overlap_s(row, *span) > 0}
-        for row in parts
+        {turn_id for turn_id, span in bounds.items() if overlap_s(row, *span) > 0} for row in parts
     ]
     turns_by_id = {turn["id"]: turn for turn in turns}
     cases = {}
@@ -180,9 +179,11 @@ def boundary_cases(turns, rows, channel, language):
         reason = (
             "segment_overlaps_multiple_source_turns"
             if any(len(overlaps[i]) > 1 for i in indexes)
-            else "missing_segment_transcript"
-            if any(row["status"] != "final" or not row["text"] for row in turn_parts)
-            else None
+            else (
+                "missing_segment_transcript"
+                if any(row["status"] != "final" or not row["text"] for row in turn_parts)
+                else None
+            )
         )
         candidates = [(i, case) for i, case in candidates if "attribution" not in case]
         if reason is not None:
@@ -505,7 +506,9 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
             counts["delivered" if status == "final" else status] += 1
             if event.epoch_disposition == "retire":
                 retired = True
-                stopped = stopped or f"{row['channel']} provider epoch retired: {event.failure_reason}"
+                stopped = (
+                    stopped or f"{row['channel']} provider epoch retired: {event.failure_reason}"
+                )
             terminal_count += 1
             end = row.get("estimated_speech_end_s")
             row["speech_end_to_consumer_ms"] = (now - end) * 1000 if end is not None else None

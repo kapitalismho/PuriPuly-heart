@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from benchmarks.asr import adapters, resources, runtime_contract
+from benchmarks.asr import adapters, runtime_contract
 
 ROOT = Path(__file__).resolve().parents[2]
 BENCHMARK = ROOT / "benchmarks/asr"
@@ -70,9 +70,10 @@ def test_primary_registry_pins_three_workers_and_keeps_existing_cells():
     assert kanaria["worker"]["hints"] == "supported"
     haas = MODELS["haas-ja-v1.5-int8"]
     assert len(haas["files"]) == 13
-    assert next(f for f in haas["files"] if f["path"].endswith("encoder_weights.bin"))[
-        "sha256"
-    ] == "5bdc29727071800d5164282b04024703d8bda5e4eeae5b8d5db9a57f3fc9072d"
+    assert (
+        next(f for f in haas["files"] if f["path"].endswith("encoder_weights.bin"))["sha256"]
+        == "5bdc29727071800d5164282b04024703d8bda5e4eeae5b8d5db9a57f3fc9072d"
+    )
     assert haas["worker"]["environment"] == "haas_v15"
     assert haas["worker"]["kind"] == "python"
     assert haas["worker"]["args"] == ["--mode", "verbatim"]
@@ -322,7 +323,5 @@ def test_provenance_fallbacks_keep_dev_profile_settings():
     gguf = benchmark_run.provenance(MODELS["granite"])
     assert gguf["engine"] == "transcribe.cpp-cpu"
     assert gguf["itn_policy"] == "on when supported by loaded CPU model"
-    explicit = benchmark_run.provenance(
-        {"adapter": "worker", "provenance": {"engine": "explicit"}}
-    )
+    explicit = benchmark_run.provenance({"adapter": "worker", "provenance": {"engine": "explicit"}})
     assert explicit == {"engine": "explicit"}

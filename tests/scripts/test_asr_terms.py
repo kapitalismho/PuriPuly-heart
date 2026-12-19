@@ -112,10 +112,7 @@ def test_term_classification_and_exact_sign_test():
 def test_term_group_scoring_counts_every_sentence_once():
     fixture = terms.load_fixture()
     hints = terms.load_hints()
-    rows = [
-        {"id": row["id"], "status": "ok", "text": row["accepted"][0]}
-        for row in fixture
-    ]
+    rows = [{"id": row["id"], "status": "ok", "text": row["accepted"][0]} for row in fixture]
     groups = terms.term_group_scores(rows, fixture, hints)
     assert len(groups) == 40
     assert all(len(values) == 2 for values in groups.values())
@@ -129,15 +126,13 @@ def test_term_group_scoring_counts_every_sentence_once():
 
 def test_term_score_command_reports_counts_categories_and_sign_test(tmp_path):
     fixture = terms.load_fixture()
-    hints = terms.load_hints()
     results = tmp_path / "results"
     exact_rows = [
         {"id": row["id"], "language": "ja", "status": "ok", "text": row["accepted"][0]}
         for row in fixture
     ]
     missing_rows = [
-        {"id": row["id"], "language": "ja", "status": "ok", "text": "別の文"}
-        for row in fixture
+        {"id": row["id"], "language": "ja", "status": "ok", "text": "別の文"} for row in fixture
     ]
     primary_result(
         results, "ja-test", "ja-test", {"adapter": "worker", "model_id": "test"}, exact_rows
@@ -292,9 +287,7 @@ def test_term_pack_and_judge_summary_enforce_frozen_coverage_and_card_binding(tm
     cards_path = root / "inputs/cards-ja.jsonl"
     terms.write_json_lines(cards_path, cards)
     template = json.loads(
-        (ROOT / "benchmarks/asr/judge/protocol-term-ja.template.json").read_text(
-            encoding="utf-8"
-        )
+        (ROOT / "benchmarks/asr/judge/protocol-term-ja.template.json").read_text(encoding="utf-8")
     )
     template["expected_cells"] = ["ja-a", "ja-b"]
     template["manifests"] = {"ja": {"path": "term-inputs/ja.jsonl"}}
@@ -367,9 +360,7 @@ def test_term_pack_and_judge_summary_enforce_frozen_coverage_and_card_binding(tm
                 "finish_reason": "stop",
                 "latency_ms": 1.0,
             }
-            (cache / "entries" / f"{key}.json").write_text(
-                json.dumps(entry), encoding="utf-8"
-            )
+            (cache / "entries" / f"{key}.json").write_text(json.dumps(entry), encoding="utf-8")
     summary_path = root / "judge-summary.json"
     terms.command_judge_summary(
         SimpleNamespace(
@@ -395,9 +386,7 @@ def test_term_pack_and_judge_summary_enforce_frozen_coverage_and_card_binding(tm
     shutil.copytree(review, missing_review)
     incomplete = json.loads((missing_review / "bindings.json").read_bytes())
     del incomplete["cells"]["ja-b"]
-    (missing_review / "bindings.json").write_text(
-        json.dumps(incomplete), encoding="utf-8"
-    )
+    (missing_review / "bindings.json").write_text(json.dumps(incomplete), encoding="utf-8")
     with pytest.raises(ValueError, match="Blind pack bindings omit expected cells"):
         terms.command_judge_summary(
             SimpleNamespace(

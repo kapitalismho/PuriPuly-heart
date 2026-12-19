@@ -11,7 +11,6 @@ graphs would. Both decode with the same greedy TDT loop
 from __future__ import annotations
 
 import numpy as np
-
 from ondevice.common.decoder import greedy_chunk
 
 

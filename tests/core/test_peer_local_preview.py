@@ -191,7 +191,9 @@ async def test_peer_local_preview_keeps_one_independent_final(case, tmp_path, mo
                 if case == "visible":
                     assert block.id == preview.id
                 else:
-                    assert all(b.primary_text != "draft" for s in surface.snapshots for b in s.blocks)
+                    assert all(
+                        b.primary_text != "draft" for s in surface.snapshots for b in s.blocks
+                    )
         assert not harness.osc.messages
     finally:
         await engine.close()

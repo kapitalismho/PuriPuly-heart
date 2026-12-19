@@ -583,13 +583,15 @@ def summarize(results: Path, *, primary=None, quality=None, comparisons=(), orde
         for p in sorted(results.glob("*-replay-summary.json"))
     }
     summary = {
-        "evaluation": LITERAL_ONLY
-        if review is None
-        else {
-            "kind": "external_meaning_ratings",
-            "complete_quality_evaluation": False,
-            "note": "Imported external meaning ratings (protocol v1/v2); no punctuation axis.",
-        },
+        "evaluation": (
+            LITERAL_ONLY
+            if review is None
+            else {
+                "kind": "external_meaning_ratings",
+                "complete_quality_evaluation": False,
+                "note": "Imported external meaning ratings (protocol v1/v2); no punctuation axis.",
+            }
+        ),
         "normalization": "NFKC + casefold; retain Unicode L/N/M. EN punctuation becomes word separators (WER); KO/JA/ZH punctuation and whitespace are removed (Unicode character CER). No numeral, script, spelling or semantic-equivalence rewrite. Primary uses app-returned text; raw rates require a raw observation for every successful speech row.",
         "percentiles": "Linear interpolation at (n-1)*q. Successful resident calls only for speed; reloaded/unknown excluded. Legacy uninterrupted is inferred, not observed: recorded resident mode and successful first/warmups, with no preceding failure. All speech counts for accuracy, independent of timing eligibility or later cleanup failure.",
         "paired_rules": "Paired scopes match the same input ids. Literal gains/losses compare per-row edit counts. Axis gains/losses compare resolved labels only (meaning: preserved < changed; punctuation: acceptable < readability_issue < intent_changed); any other outcome on either side is unresolved. Noise pairs compare each noisy row with its own clean parent.",

@@ -230,8 +230,6 @@ def command_cards(args):
 
 
 def command_audio(args):
-    import numpy as np
-
     from irodori_tts.inference_runtime import InferenceRuntime, RuntimeKey, SamplingRequest
 
     rows = load_fixture(args.fixture)
@@ -363,9 +361,7 @@ SOURCE_BINDING_TEXT_FIELDS = (
 
 
 def source_identity(row, context):
-    missing = [
-        field for field in SOURCE_BINDING_TEXT_FIELDS if not nonblank(row.get(field))
-    ]
+    missing = [field for field in SOURCE_BINDING_TEXT_FIELDS if not nonblank(row.get(field))]
     if not isinstance(row.get("duration_s"), (int, float)) or isinstance(
         row.get("duration_s"), bool
     ):
@@ -374,24 +370,15 @@ def source_identity(row, context):
         raise ValueError(
             f"Missing source binding fields {missing} for {context}: {row.get('id')!r}"
         )
-    return {
-        field: row[field]
-        for field in (*SOURCE_BINDING_TEXT_FIELDS, "duration_s")
-    }
+    return {field: row[field] for field in (*SOURCE_BINDING_TEXT_FIELDS, "duration_s")}
 
 
 def matching_source(left, right, context):
     left_source = source_identity(left, context)
     right_source = source_identity(right, context)
-    differences = [
-        field
-        for field in left_source
-        if left_source[field] != right_source[field]
-    ]
+    differences = [field for field in left_source if left_source[field] != right_source[field]]
     if differences:
-        raise ValueError(
-            f"Source binding differs for {context}: {', '.join(differences)}"
-        )
+        raise ValueError(f"Source binding differs for {context}: {', '.join(differences)}")
 
 
 def load_primary(results):
@@ -425,9 +412,7 @@ def term_group_scores(rows, fixture, hints):
             raise ValueError(f"Missing term result: {item['id']}")
         status = "miss"
         if row["status"] == "ok" and isinstance(row.get("text"), str):
-            status = classify_term(
-                row["text"], item["accepted"], hints.get(item["target"], [])
-            )
+            status = classify_term(row["text"], item["accepted"], hints.get(item["target"], []))
         groups[item["id"][:2]][item["id"]] = status
     return groups
 
@@ -477,9 +462,7 @@ def command_score(args):
         group_scores[cell] = groups
         summary["cells"][cell] = {
             "model": (
-                meta.get("model")
-                if isinstance(meta.get("model"), str)
-                else profile_alias(cell)
+                meta.get("model") if isinstance(meta.get("model"), str) else profile_alias(cell)
             ),
             "hints": meta.get("hints"),
             "rows": len(rows),
@@ -518,9 +501,7 @@ def command_score(args):
         wins = losses = ties = 0
         changed = []
         for group in sorted(set(group_scores[baseline]) | set(group_scores[candidate])):
-            base_exact = sum(
-                status == "exact" for status in group_scores[baseline][group].values()
-            )
+            base_exact = sum(status == "exact" for status in group_scores[baseline][group].values())
             cand_exact = sum(
                 status == "exact" for status in group_scores[candidate][group].values()
             )
@@ -579,19 +560,13 @@ def command_side_effect(args):
             else profile_alias(baseline_cell)
         )
         base_rows = {row["id"]: row for row in baseline_cells[baseline_cell][0]}
-        base_clean = {
-            row["id"]: row
-            for row in base_rows.values()
-            if row.get("variant") == "clean"
-        }
+        base_clean = {row["id"]: row for row in base_rows.values() if row.get("variant") == "clean"}
         clean_rows = [row for row in rows if row.get("variant") == "clean"]
         clean_ids = [row.get("id") for row in clean_rows]
         if len(clean_ids) != len(set(clean_ids)):
             raise ValueError(f"Duplicate clean row id in side-effect input: {cell}")
         if set(clean_ids) != set(base_clean):
-            raise ValueError(
-                f"Side-effect clean row ids differ from baseline: {cell}"
-            )
+            raise ValueError(f"Side-effect clean row ids differ from baseline: {cell}")
         changed = []
         inserted = []
         for row in clean_rows:
@@ -685,10 +660,7 @@ def command_pack(args):
         manifest = (protocol.get("manifests") or {}).get(language) or {}
         if "sha256" in manifest and meta.get("inputs_sha256") != manifest["sha256"]:
             raise ValueError(f"Frozen manifest hash mismatch: {cell}")
-        if (
-            "sha256" in model_config
-            and meta.get("model_config_sha256") != model_config["sha256"]
-        ):
+        if "sha256" in model_config and meta.get("model_config_sha256") != model_config["sha256"]:
             raise ValueError(f"Frozen model configuration hash mismatch: {cell}")
     baseline = load_primary(args.changed_against) if args.changed_against else {}
     items = {}
@@ -728,9 +700,7 @@ def command_pack(args):
             if row.get("status") != "ok" or not (row.get("text") or "").strip():
                 cell_binding[row["id"]] = None
                 continue
-            item = judge.blind_item(
-                row["language"], row["reference"], card, row["text"]
-            )
+            item = judge.blind_item(row["language"], row["reference"], card, row["text"])
             items[item["blind_id"]] = item
             cell_binding[row["id"]] = item["blind_id"]
     pack = b"".join(

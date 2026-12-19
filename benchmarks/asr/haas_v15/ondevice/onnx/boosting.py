@@ -599,14 +599,16 @@ def _has_interior_punct(s: str) -> bool:
 
 def _script_len(s: str) -> int:
     return sum(
-        3
-        if (
-            "a" <= c <= "z"
-            or "A" <= c <= "Z"
-            or "\uff21" <= c <= "\uff3a"
-            or "\uff41" <= c <= "\uff5a"
+        (
+            3
+            if (
+                "a" <= c <= "z"
+                or "A" <= c <= "Z"
+                or "\uff21" <= c <= "\uff3a"
+                or "\uff41" <= c <= "\uff5a"
+            )
+            else (2 if ("\u3400" <= c <= "\u9fff" or c == "\u3005") else 1)
         )
-        else (2 if ("\u3400" <= c <= "\u9fff" or c == "\u3005") else 1)
         for c in s
     )
 

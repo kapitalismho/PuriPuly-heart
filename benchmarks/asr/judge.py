@@ -247,7 +247,9 @@ def load_judge(protocol, root):
     unknown = set(settings) - JUDGE_SETTINGS_KEYS
     missing = JUDGE_SETTINGS_KEYS - set(settings)
     if unknown or missing:
-        raise ValueError(f"Judge settings keys differ: missing={sorted(missing)}, unknown={sorted(unknown)}")
+        raise ValueError(
+            f"Judge settings keys differ: missing={sorted(missing)}, unknown={sorted(unknown)}"
+        )
     if settings["protocol_version"] != PROTOCOL_VERSION:
         raise ValueError(f"Judge protocol_version must be {PROTOCOL_VERSION!r}")
     versions = settings.get("versions")
@@ -604,11 +606,9 @@ def evaluation_state(pending, failures):
     return {
         "slots_settled": settled,
         "complete_quality_evaluation": settled and failures == 0,
-        "status": "incomplete"
-        if not settled
-        else "settled_with_failures"
-        if failures
-        else "complete",
+        "status": (
+            "incomplete" if not settled else "settled_with_failures" if failures else "complete"
+        ),
         "pending_calls": pending,
         "terminal_judge_failures": failures,
     }
@@ -642,6 +642,7 @@ def call_summary(cache_root, found, protocol_hash, pack_hash):
                     )
                 }
             )
+
     def money(usage):
         value = usage.get("cost")
         return float(value) if isinstance(value, (int, float)) else 0.0
@@ -765,9 +766,7 @@ def snapshot_problems(metadata, judge):
         return [*problems, f"no {judge.provider['only']} endpoint for {judge.model}"]
     for endpoint in matching:
         endpoint_name = endpoint.get("provider_name") or endpoint.get("tag")
-        missing = sorted(
-            set(REQUIRED_PARAMETERS) - set(endpoint.get("supported_parameters") or ())
-        )
+        missing = sorted(set(REQUIRED_PARAMETERS) - set(endpoint.get("supported_parameters") or ()))
         if missing:
             problems.append(f"{endpoint_name} endpoint lacks parameters {missing}")
         limit = endpoint.get("max_completion_tokens")

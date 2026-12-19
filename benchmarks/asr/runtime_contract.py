@@ -80,9 +80,7 @@ def _fingerprint(config, activation, build, modules):
     _require(isinstance(build, dict) and build, "missing worker build identity")
     build = {role: _file_content(item) for role, item in build.items()}
     reported = {
-        key: value
-        for key, value in activation.items()
-        if key not in DYNAMIC_ACTIVATION_KEYS
+        key: value for key, value in activation.items() if key not in DYNAMIC_ACTIVATION_KEYS
     }
     encoded = json.dumps(
         {

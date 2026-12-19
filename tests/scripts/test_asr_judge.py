@@ -129,8 +129,7 @@ def make_protocol(tmp_path):
     shutil.copytree(ASSETS, tmp_path / "judge")
     (tmp_path / "inputs").mkdir()
     (tmp_path / "inputs/ja.jsonl").write_text(
-        json.dumps({"id": "c1", "language": "ja", "variant": "clean"}, ensure_ascii=False)
-        + "\n",
+        json.dumps({"id": "c1", "language": "ja", "variant": "clean"}, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
     (tmp_path / "inputs/cards-ja.jsonl").write_text(
@@ -208,7 +207,14 @@ def test_request_uses_frozen_settings_and_paid_model_fields(tmp_path):
     assert record["status"] == "complete" and record["complete_quality_evaluation"]
     assert len(transport.posts) == 2
     request = transport.posts[0]
-    assert set(request) == {"model", "messages", "reasoning", "provider", "response_format", "max_tokens"}
+    assert set(request) == {
+        "model",
+        "messages",
+        "reasoning",
+        "provider",
+        "response_format",
+        "max_tokens",
+    }
     assert request["model"] == MODEL
     assert request["reasoning"] == {"effort": "max"}
     assert request["provider"] == {
