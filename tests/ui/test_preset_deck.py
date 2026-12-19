@@ -23,6 +23,9 @@ from puripuly_heart.ui.components.preset_deck import (
     BOTTOM_NEAR_REST_PEEK,
     BOTTOM_NEAR_REVEAL_OPACITY,
     BOTTOM_NEAR_REVEAL_PEEK,
+    DECK_WIDTH,
+    DRAG_DEADZONE_PX,
+    DRAG_LIMIT_X_PX,
     DeckSlot,
     PresetDeck,
 )
@@ -186,6 +189,29 @@ def test_deck_vertical_drag_to_empty_slot_stays_visible_when_released_outside() 
     assert deck.position == 2
     assert deck._browsing is True
     assert deck._empty_card.visible is True
+
+
+def test_deck_drag_starts_without_a_jump_and_eases_into_its_travel_limit() -> None:
+    deck = PresetDeck(
+        language_card=ft.Container(),
+        on_select=lambda _slot: None,
+        on_create=lambda _slot: None,
+        motion_scope=motion.MotionScope(),
+    )
+    deck.set_slots({1: DeckSlot(1, "running", "KO → EN", "1 · English")}, 1)
+    deck._drag_begin(SimpleNamespace(global_position=SimpleNamespace(x=300, y=200)))
+
+    shifts = []
+    for x in range(300 - int(DRAG_DEADZONE_PX), -1000, -4):
+        deck._drag_update(SimpleNamespace(global_position=SimpleNamespace(x=x, y=200)))
+        shifts.append(-deck._front.offset.x * DECK_WIDTH)
+
+    assert shifts[0] == 0.0
+    steps = [later - earlier for earlier, later in zip(shifts, shifts[1:])]
+    assert all(step >= 0 for step in steps)
+    assert max(steps) < 5.0
+    assert sum(0.1 < step < 2.0 for step in steps) >= 5
+    assert DRAG_LIMIT_X_PX - 1.0 < shifts[-1] <= DRAG_LIMIT_X_PX
 
 
 @pytest.mark.asyncio

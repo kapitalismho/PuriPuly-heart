@@ -26,11 +26,12 @@ DRAG_COMMIT_Y_PX = 44.0
 DRAG_FLICK_MIN_PX = 24.0
 DRAG_FLICK_VELOCITY = 360.0
 DRAG_FOLLOW = 0.68
+DRAG_CATCH_UP_PX = 24.0
+DRAG_SOFT_KNEE = 0.6
 DRAG_LIMIT_X_PX = 145.0
 DRAG_LIMIT_Y_PX = 108.0
 DRAG_TILT_X_DEG_PER_PX = 0.016
 DRAG_TILT_Y_DEG_PER_PX = 0.014
-DRAG_LIFT_SCALE = 1.02
 SWITCH_OFFSET_X = 0.08
 SWITCH_OFFSET_Y = 0.12
 CARD_RADIUS = FOUNDATION_DESIGN_TOKENS.radius.card
@@ -57,7 +58,6 @@ BOTTOM_FAR_REST_OPACITY = 0.25
 BOTTOM_NEAR_REVEAL_OPACITY = 1.0
 BOTTOM_FAR_REVEAL_OPACITY = 0.9
 BOTTOM_FAR_STAGGER_S = 0.03
-UNDER_FADE = ft.Animation(120, ft.AnimationCurve.EASE_OUT)
 STACK_STAGGER_KEY = "preset_deck_bottom_far"
 
 
@@ -88,6 +88,18 @@ def _axis_velocity(event: object, axis: str) -> float:
     return float(velocity.y if axis == "y" else velocity.x)
 
 
+def _drag_shift(primary: float, slack: float, limit: float) -> float:
+    distance = abs(primary)
+    if distance <= slack:
+        return 0.0
+    travel = distance - slack * math.exp((slack - distance) / DRAG_CATCH_UP_PX)
+    shift = travel * DRAG_FOLLOW
+    knee = limit * DRAG_SOFT_KNEE
+    if shift > knee:
+        shift = knee + (limit - knee) * math.tanh((shift - knee) / (limit - knee))
+    return math.copysign(shift, primary)
+
+
 class PresetDeck(ft.Container):
     def __init__(
         self,
@@ -114,6 +126,7 @@ class PresetDeck(ft.Container):
         self._drag_start: tuple[float, float] | None = None
         self._drag_axis: str | None = None
         self._drag_delta = 0.0
+        self._drag_slack = 0.0
         self._drag_engaged = False
         self._editor_open = False
 
@@ -166,13 +179,15 @@ class PresetDeck(ft.Container):
             ),
             bgcolor=COLOR_PRIMARY_CONTAINER,
             border_radius=CARD_RADIUS,
+            opacity=0.0,
+            animate_opacity=motion.MODAL_CLOSE,
+        )
+        under_lane = ft.TransparentPointer(
+            content=self._under,
             left=0,
             right=0,
             top=0,
             bottom=0,
-            opacity=0.0,
-            animate_opacity=UNDER_FADE,
-            visible=False,
         )
         self._empty_icon = ft.Icon(
             ft.Icons.ADD_ROUNDED, size=EMPTY_PLUS_ICON_SIZE, color=COLOR_SECONDARY
@@ -260,7 +275,7 @@ class PresetDeck(ft.Container):
             animate_opacity=motion.TEXT_SWAP,
         )
         stack = ft.Stack(
-            [self._bottom_far, self._bottom_near, self._under, self._front],
+            [self._bottom_far, self._bottom_near, under_lane, self._front],
             expand=True,
             clip_behavior=ft.ClipBehavior.NONE,
         )
@@ -377,7 +392,7 @@ class PresetDeck(ft.Container):
         for dot in self._grip_dots:
             dot.bgcolor = dot_color
         self._front.animate_scale = motion.HOVER_LIFT if animate else motion.INSTANT
-        self._front.scale = ft.Scale(DRAG_LIFT_SCALE if self._dragging else 1.0)
+        self._front.scale = ft.Scale(motion.HOVER_LIFT_SCALE if self._dragging else 1.0)
         self._gesture.mouse_cursor = (
             ft.MouseCursor.GRABBING if self._dragging else ft.MouseCursor.GRAB
         )
@@ -442,6 +457,7 @@ class PresetDeck(ft.Container):
         self._drag_start = _event_position(event)
         self._drag_axis = None
         self._drag_delta = 0.0
+        self._drag_slack = 0.0
         self._drag_engaged = False
 
     def _drag_update(self, event: ft.DragUpdateEvent) -> None:
@@ -453,25 +469,29 @@ class PresetDeck(ft.Container):
         dx = position[0] - self._drag_start[0]
         dy = position[1] - self._drag_start[1]
         if not self._drag_engaged:
-            if math.hypot(dx, dy) < DRAG_DEADZONE_PX:
+            distance = math.hypot(dx, dy)
+            if distance < DRAG_DEADZONE_PX:
                 return
             self._drag_axis = "x" if abs(dx) >= abs(dy) else "y"
+            engaged = dy if self._drag_axis == "y" else dx
+            self._drag_slack = DRAG_DEADZONE_PX * abs(engaged) / distance
             self._drag_engaged = True
             self._dragging = True
             motion.cancel(self._front, channels=("offset",), update=False)
-            self._front.animate_offset = motion.INSTANT
-            self._front.animate_rotation = motion.INSTANT
+            self._front.animate_offset = motion.FOLLOW
+            self._front.animate_rotation = motion.FOLLOW
+            self._under.animate_opacity = motion.FOLLOW
             self._sync_visuals(animate=True)
         if self._drag_axis == "y":
             primary = dy
             commit = DRAG_COMMIT_Y_PX
-            shift = max(-DRAG_LIMIT_Y_PX, min(DRAG_LIMIT_Y_PX, dy * DRAG_FOLLOW))
+            shift = _drag_shift(dy, self._drag_slack, DRAG_LIMIT_Y_PX)
             self._front.offset = ft.Offset(0, shift / DECK_HEIGHT)
             self._front.rotate = ft.Rotate(math.radians(shift * DRAG_TILT_Y_DEG_PER_PX))
         else:
             primary = dx
             commit = DRAG_COMMIT_X_PX
-            shift = max(-DRAG_LIMIT_X_PX, min(DRAG_LIMIT_X_PX, dx * DRAG_FOLLOW))
+            shift = _drag_shift(dx, self._drag_slack, DRAG_LIMIT_X_PX)
             self._front.offset = ft.Offset(shift / DECK_WIDTH, 0)
             self._front.rotate = ft.Rotate(math.radians(shift * DRAG_TILT_X_DEG_PER_PX))
         self._drag_delta = primary
@@ -479,7 +499,6 @@ class PresetDeck(ft.Container):
         if entry is not None:
             self._preview_pair.value = entry.pair
             self._preview_title.value = entry.title
-        self._under.visible = True
         self._under.opacity = min(1.0, abs(primary) / commit)
         update_control_if_mounted(self)
 
@@ -496,15 +515,10 @@ class PresetDeck(ft.Container):
         self._drag_axis = None
         self._drag_engaged = False
         self._drag_delta = 0.0
+        self._drag_slack = 0.0
         if not engaged:
             return
         self._dragging = False
-        self._under.opacity = 0.0
-        self._under.visible = False
-        self._front.animate_offset = motion.TEXT_SWAP
-        self._front.animate_rotation = motion.TEXT_SWAP
-        self._front.offset = ft.Offset(0, 0)
-        self._front.rotate = ft.Rotate(0)
         commit = DRAG_COMMIT_Y_PX if axis == "y" else DRAG_COMMIT_X_PX
         velocity = _axis_velocity(event, axis) if event is not None else 0.0
         flicked = (
@@ -512,12 +526,18 @@ class PresetDeck(ft.Container):
             and abs(velocity) >= DRAG_FLICK_VELOCITY
             and delta * velocity > 0
         )
-        step = 1 if delta < 0 else -1
-        committed = False
-        if abs(delta) >= commit or flicked:
+        committed = abs(delta) >= commit or flicked
+        settle = motion.TEXT_SWAP if committed else motion.NUDGE_RETURN
+        self._under.animate_opacity = motion.INSTANT if committed else motion.MODAL_CLOSE
+        self._under.opacity = 0.0
+        self._front.animate_offset = settle
+        self._front.animate_rotation = settle
+        self._front.offset = ft.Offset(0, 0)
+        self._front.rotate = ft.Rotate(0)
+        if committed:
+            step = 1 if delta < 0 else -1
             self._choose(_neighbor(self._position, step), step, axis=axis)
-            committed = True
-        if not committed and not self._hovered and not self._editor_open:
+        elif not self._hovered and not self._editor_open:
             self.return_to_active()
         self._sync_visuals(animate=True)
 

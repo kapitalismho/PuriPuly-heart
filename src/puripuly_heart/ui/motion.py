@@ -33,6 +33,8 @@ BOUNCE = ft.Animation(600, ft.AnimationCurve.ELASTIC_OUT)
 HOVER_LIFT_SCALE = 1.015
 HOVER_LIFT = ft.Animation(190, ft.AnimationCurve.EASE_OUT)
 
+FOLLOW = ft.Animation(60, ft.AnimationCurve.LINEAR)
+
 SHAKE_AMPLITUDE = 0.025
 SHAKE_STEP = ft.Animation(56, ft.AnimationCurve.EASE_IN_OUT)
 SHAKE_PATTERN = (1.0, -0.75, 0.5, -0.25, 0.0)
@@ -766,6 +768,7 @@ __all__ = [
     "BOUNCE_HOLD_S",
     "BOUNCE_SCALE",
     "ENTER_FRAME_S",
+    "FOLLOW",
     "HOVER_LIFT",
     "HOVER_LIFT_SCALE",
     "INSTANT",
@@ -775,6 +778,7 @@ __all__ = [
     "ModalScrim",
     "MotionScope",
     "NUDGE_DISTANCE",
+    "NUDGE_RETURN",
     "POP",
     "POP_SCALE",
     "PRESS",
