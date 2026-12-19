@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation
 import httpx
 
 from puripuly_heart.core.external_network import NetworkConfigurationError, select_tls
-from puripuly_heart.core.network_clients import external_async_client
+from puripuly_heart.core.network_clients import external_async_client, openrouter_app_headers
 from puripuly_heart.core.network_diagnostics import classify_transport_error
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.voice_input.decision import (
@@ -79,7 +79,7 @@ async def _post(client, api_key, payload, checkpoint) -> dict:
     try:
         response = await client.post(
             DECIDER_ENDPOINT,
-            headers={"Authorization": "Bearer " + api_key},
+            headers={"Authorization": "Bearer " + api_key, **openrouter_app_headers()},
             json=payload,
             timeout=checkpoint(),
         )

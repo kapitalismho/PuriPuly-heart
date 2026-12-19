@@ -25,6 +25,7 @@ from puripuly_heart.core.overlay.peer_caption_layout import (
     peer_translation_fragments,
 )
 from puripuly_heart.core.overlay.presenter import OverlayPresenter
+from puripuly_heart.core.runtime.direct_voice import DirectVoiceSnapshot
 from puripuly_heart.core.runtime.local_asr_provider_runtime import LocalASRProviderRuntimeOwner
 from puripuly_heart.core.stt.backend import (
     STTProviderEpochEnded,
@@ -2326,6 +2327,76 @@ async def test_long_speech_preview_keeps_non_diarized_peer_caption_gold(
         await final(harness, item, provider=provider)
         await idle(harness)
         assert [block.speaker_style for block in presenter.snapshot().blocks] == [final_style]
+    finally:
+        await harness.stop()
+        await presenter.close()
+
+
+@pytest.mark.asyncio
+async def test_direct_voice_peer_caption_waits_for_translation_and_is_gold():
+    clock = FakeClock()
+    presenter = OverlayPresenter(calibration=OverlayCalibration(), clock=clock)
+    harness, _, _, clock = setup(overlay_sink=presenter, clock=clock)
+    projection = harness.output_projection
+    projection.reserve_direct_voice_turn = harness.translation_turns.reserve_direct_voice_turn
+    try:
+        await harness.start()
+        turn_id = uuid4()
+        projection.reserve_direct_voice("peer", turn_id)
+        for revision, translation, final in (
+            (1, "", False),
+            (2, "Look at that boat.", False),
+            (3, "Look at that boat.", True),
+        ):
+            await projection.publish_direct_voice(
+                DirectVoiceSnapshot(
+                    "peer",
+                    turn_id,
+                    "ko",
+                    ("en",),
+                    "저기 배 좀 봐.",
+                    (translation,),
+                    revision,
+                    final,
+                ),
+                is_current=lambda: True,
+            )
+            await idle(harness)
+            assert [block.speaker_style for block in presenter.snapshot().blocks] == (
+                ["gold"] if translation else []
+            )
+    finally:
+        await harness.stop()
+        await presenter.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", ["self", "peer"])
+async def test_direct_voice_settled_caption_stays_beside_the_next_turn(channel):
+    clock = FakeClock()
+    presenter = OverlayPresenter(calibration=OverlayCalibration(), clock=clock)
+    harness, _, _, clock = setup(overlay_sink=presenter, clock=clock)
+    projection = harness.output_projection
+    projection.reserve_direct_voice_turn = harness.translation_turns.reserve_direct_voice_turn
+    try:
+        await harness.start()
+        first, second = uuid4(), uuid4()
+        for turn_id, source, translation, final in (
+            (first, "저기 배 좀 봐.", "Look at that boat.", True),
+            (second, "진짜 크다", "It's really big", False),
+        ):
+            projection.reserve_direct_voice(channel, turn_id)
+            await projection.publish_direct_voice(
+                DirectVoiceSnapshot(
+                    channel, turn_id, "ko", ("en",), source, (translation,), 1, final
+                ),
+                is_current=lambda: True,
+            )
+            await idle(harness)
+        assert [block.id for block in presenter.snapshot().blocks] == [
+            f"{channel}:{first}",
+            f"{channel}:{second}",
+        ]
     finally:
         await harness.stop()
         await presenter.close()

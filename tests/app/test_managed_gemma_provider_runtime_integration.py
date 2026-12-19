@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -74,13 +75,19 @@ def _translation_config(*, enabled: bool) -> object:
 
 def _components(
     *,
+    monkeypatch: pytest.MonkeyPatch,
     settings: AppSettingsVNext,
     runtime: RecordingLlmRuntime,
     managed_gemma: object,
     events: list[object],
     translation_enabled: bool | None = None,
     peer_translation_enabled: bool = False,
+    self_capture_provider: Callable[[], object | None] = lambda: None,
 ):
+    monkeypatch.setattr(
+        wiring_provider_runtime, "create_secret_store", lambda *_args, **_kwargs: object()
+    )
+
     async def no_op() -> None:
         return None
 
@@ -108,7 +115,7 @@ def _components(
         http_extensions=SimpleNamespace(),
         local_asr_runtime_provider=lambda: None,
         translation_runtime_configuration_provider=lambda: configuration,
-        self_capture_provider=lambda: None,
+        self_capture_provider=self_capture_provider,
         self_capture_owner=lambda: SimpleNamespace(),
         peer=lambda: peer,
         peer_state=lambda _settings: None,
@@ -164,6 +171,7 @@ async def test_provider_is_installed_without_preparing_when_translation_is_off(
     runtime = RecordingLlmRuntime(events)
     settings = _managed_settings(model)
     components = _components(
+        monkeypatch=monkeypatch,
         settings=settings,
         runtime=runtime,
         managed_gemma=ManagedGemma(),
@@ -213,6 +221,7 @@ async def test_provider_waits_for_readiness_when_translation_is_on(
     previous = runtime.provider
     settings = _managed_settings(model)
     components = _components(
+        monkeypatch=monkeypatch,
         settings=settings,
         runtime=runtime,
         managed_gemma=ManagedGemma(),
@@ -260,6 +269,7 @@ async def test_provider_prepares_when_peer_translation_is_on(
     runtime = RecordingLlmRuntime(events)
     settings = _managed_settings(model)
     components = _components(
+        monkeypatch=monkeypatch,
         settings=settings,
         runtime=runtime,
         managed_gemma=ManagedGemma(),
@@ -272,6 +282,86 @@ async def test_provider_prepares_when_peer_translation_is_on(
 
     assert runtime.provider is provider
     assert events[:3] == ["prepare", "create", ("replace", provider)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("self_capture_active", "peer_source_mode", "expect_peer"),
+    [
+        (False, "manual", True),
+        (True, "manual", False),
+        (False, "auto", False),
+    ],
+)
+async def test_provider_prepares_matching_peer_final_identity_only_for_confirmed_listen_only_demand(
+    monkeypatch: pytest.MonkeyPatch,
+    self_capture_active: bool,
+    peer_source_mode: str,
+    expect_peer: bool,
+) -> None:
+    events: list[object] = []
+    prepared: list[ManagedGemmaTranslationSelection] = []
+    provider = object()
+    activation_runtime = object()
+
+    class ManagedGemma:
+        runtime = object()
+
+        async def prepare(self, selection: ManagedGemmaTranslationSelection) -> object:
+            prepared.append(selection)
+            return SimpleNamespace(runtime=activation_runtime, release=lambda: None)
+
+    def create_backend(**kwargs: object) -> object:
+        events.append("create")
+        assert kwargs["managed_gemma_runtime"] is activation_runtime
+        assert kwargs["managed_gemma_release"] is wiring_provider_runtime.noop_managed_gemma_release
+        return provider
+
+    monkeypatch.setattr(wiring_provider_runtime, "create_translation_backend", create_backend)
+    settings = _managed_settings()
+    settings = replace(
+        settings,
+        intent=replace(
+            settings.intent,
+            languages=replace(
+                settings.intent.languages,
+                peer_source_mode=peer_source_mode,
+            ),
+        ),
+        state=replace(
+            settings.state,
+            peer_translation=replace(settings.state.peer_translation, eula_accepted=True),
+        ),
+    )
+    runtime = RecordingLlmRuntime(events)
+    self_capture = SimpleNamespace(
+        snapshot=SimpleNamespace(desired_active=self_capture_active),
+    )
+    components = _components(
+        monkeypatch=monkeypatch,
+        settings=settings,
+        runtime=runtime,
+        managed_gemma=ManagedGemma(),
+        events=events,
+        translation_enabled=True,
+        peer_translation_enabled=True,
+        self_capture_provider=lambda: self_capture,
+    )
+
+    await components.llm_rebuild.rebuild()
+
+    assert len(prepared) == 1
+    selection = prepared[0]
+    expected_source, expected_target = ("en", "ko") if expect_peer else ("ko", "en")
+    assert (selection.backend, selection.source_language, selection.target_language) == (
+        "gpu",
+        expected_source,
+        expected_target,
+    )
+    if expect_peer:
+        assert selection != managed_gemma_selection(settings)
+    else:
+        assert selection == managed_gemma_selection(settings)
 
 
 @pytest.mark.asyncio
@@ -290,11 +380,13 @@ async def test_provider_construction_failure_keeps_demand_owned_activation(
             return SimpleNamespace(runtime=object(), release=release)
 
     def fail_backend(**_kwargs: object) -> object:
+        events.append("factory-failure")
         raise RuntimeError("provider construction failed")
 
     monkeypatch.setattr(wiring_provider_runtime, "create_translation_backend", fail_backend)
     runtime = RecordingLlmRuntime(events)
     components = _components(
+        monkeypatch=monkeypatch,
         settings=_managed_settings(),
         runtime=runtime,
         managed_gemma=ManagedGemma(),
@@ -305,11 +397,14 @@ async def test_provider_construction_failure_keeps_demand_owned_activation(
     await components.llm_rebuild.rebuild()
 
     assert runtime.provider is None
+    assert "factory-failure" in events
     assert "release" not in events
     assert events[-2:] == [
         ("needs-key", False),
         ("failure", "LLM provider not available"),
     ]
+    with pytest.raises(RuntimeError, match="provider construction failed"):
+        await components.llm_rebuild.rebuild(propagate_failure=True)
 
 
 def _connection(settings, backend):
@@ -354,15 +449,13 @@ async def _bound_components(tmp_path, monkeypatch):
     monkeypatch.setattr(
         runtime_profile, "default_threads_profile_path", lambda: tmp_path / "threads.json"
     )
-    monkeypatch.setattr(
-        wiring_provider_runtime, "create_secret_store", lambda *_args, **_kwargs: object()
-    )
     native, commands, processes, transports, _calls, _logs = _runtime(
         tmp_path, transport_builder=ControlledTransport
     )
     managed = ManagedGemmaTranslationOwner(runtime=native)
     handle = ProviderRuntimeHandle(name="llm", provider=None)
     components = _components(
+        monkeypatch=monkeypatch,
         settings=_managed_settings(),
         runtime=handle,
         managed_gemma=managed,

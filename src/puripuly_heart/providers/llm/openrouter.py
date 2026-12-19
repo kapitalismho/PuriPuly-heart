@@ -136,10 +136,32 @@ def _build_provider_preferences(
     model: str | None = None,
     models: tuple[str, ...] = (),
 ) -> dict[str, object]:
+    if provider_routing == OpenRouterProviderRouting.DEEPSEEK_V4_FLASH_41_WAFER:
+        return {
+            "only": ["wafer/us"],
+            "allow_fallbacks": False,
+        }
+    if provider_routing == OpenRouterProviderRouting.DEEPSEEK_V4_FLASH_41_OFFICIAL:
+        return {
+            "only": ["deepseek"],
+            "allow_fallbacks": False,
+        }
+    if provider_routing == OpenRouterProviderRouting.DEEPSEEK_V4_FLASH_41_STRICT:
+        return {
+            "only": ["inference-net"],
+            "allow_fallbacks": False,
+        }
     if model == OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41:
         return {
-            "only": ["inference-net", "morph/fp8"],
+            "only": ["inference-net"],
             "allow_fallbacks": False,
+        }
+    if provider_routing == OpenRouterProviderRouting.GEMMA4_ALTERNATE_POOL:
+        return {
+            "only": ["friendli", "akashml/fp4"],
+            "max_price": {"prompt": 0.19, "completion": 0.41},
+            "sort": {"by": "latency", "partition": "none"},
+            "allow_fallbacks": True,
         }
     if provider_routing == OpenRouterProviderRouting.GEMMA4_26B_31B_LATENCY:
         return {
@@ -160,11 +182,6 @@ def _build_provider_preferences(
     if provider_routing == OpenRouterProviderRouting.GEMMA4_31B_MODELRUN_ONLY:
         return {
             "only": ["modelrun"],
-            "allow_fallbacks": False,
-        }
-    if provider_routing == OpenRouterProviderRouting.DEEPSEEK_V4_FLASH_41_STRICT:
-        return {
-            "only": ["inference-net", "morph/fp8"],
             "allow_fallbacks": False,
         }
     if model == "google/gemma-4-26b-a4b-it" and len(models) <= 1:
@@ -428,6 +445,7 @@ class HttpxOpenRouterClient:
         return {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
+            **network_clients.openrouter_app_headers(),
         }
 
     async def translate(

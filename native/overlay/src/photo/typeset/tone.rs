@@ -1,4 +1,4 @@
-use super::{LayoutHint, OutlineStyle, PreparedRegion, Rect, TextStyle, WorkingPhoto};
+use super::{OutlineStyle, PreparedRegion, Rect, TextStyle, WorkingPhoto};
 
 fn luminance(rgb: [u8; 3]) -> f32 {
     rgb.into_iter()
@@ -51,7 +51,6 @@ pub(super) fn style(
     region: &PreparedRegion,
     boxes: &[Rect],
     size: f32,
-    hint: LayoutHint,
 ) -> TextStyle {
     if size >= 52.0 * photo.reference_scale && region.erase.is_some() && !boxes.is_empty() {
         if let Some((fill, rim)) = crate::photo::processing::muted_outline(photo, region) {
@@ -153,20 +152,6 @@ pub(super) fn style(
                     }
                 }
             }
-        }
-    }
-    if outline.is_none() && size >= 48.0 * photo.reference_scale {
-        let coverage = region.core.as_raw().iter().filter(|&&p| p != 0).count() as f32
-            / (region.bbox.width() * region.bbox.height()).max(1.0);
-        if matches!(hint, LayoutHint::Heading | LayoutHint::Strip)
-            || (hint == LayoutHint::Auto
-                && coverage > 0.32
-                && size.max(region.glyph_size) > 95.0 * photo.reference_scale)
-        {
-            outline = Some(OutlineStyle {
-                color: fill,
-                width: (size * (0.056 * coverage).clamp(0.008, 0.025)).min(4.0),
-            });
         }
     }
     TextStyle { fill, outline }

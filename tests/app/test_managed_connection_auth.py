@@ -590,6 +590,47 @@ def _unsafe_diagnostics(code: str) -> messages.ErrorDiagnostics:
     )
 
 
+def _broker_rejection_diagnostics(
+    *,
+    code: str,
+    subcode: str | None = None,
+    shape: str = "public_error_envelope",
+    managed_operation_state: str | None = None,
+    operation_binding_matches_request: bool | None = None,
+    client_action: str | None = None,
+    failure_reason: str | None = None,
+    retry_after_ms: int | None = None,
+) -> messages.ErrorDiagnostics:
+    fields: dict[str, object] = {
+        "stage": "protocol_parse",
+        "response_shape": shape,
+        "dispatch_certainty": "response_received",
+        "broker_code": code,
+        "broker_class": "retryable",
+    }
+    if subcode is not None:
+        fields["broker_subcode"] = subcode
+    if managed_operation_state is not None:
+        fields["managed_operation_state"] = managed_operation_state
+    if operation_binding_matches_request is not None:
+        fields["operation_binding_matches_request"] = operation_binding_matches_request
+    if client_action is not None:
+        fields["client_action"] = client_action
+    if failure_reason is not None:
+        fields["failure_reason"] = failure_reason
+    return messages.ErrorDiagnostics(
+        component="managed_openrouter_broker_client",
+        operation="discord_issue",
+        code=code,
+        category=messages.DIAGNOSTIC_CATEGORY_SERVICE_UNAVAILABLE,
+        visibility=messages.DIAGNOSTIC_VISIBILITY_DIAGNOSTIC_ONLY,
+        content_policy=messages.CONTENT_POLICY_METADATA_ONLY,
+        status_code=503,
+        retry_after_ms=retry_after_ms,
+        fields=fields,
+    )
+
+
 def _assert_no_raw_values(value: object, *, label: str = "value") -> None:
     rendered = repr(value)
     for index, raw in enumerate(FORBIDDEN_RAW_VALUES, start=1):
@@ -1771,6 +1812,358 @@ async def test_discord_auth_wait_keeps_recovering_without_fresh_issue() -> None:
     assert managed_state.pending_managed_operation_id == DISCORD_SEEDED_OPERATION_ID
     assert store.values["openrouter_managed_operation_resume_token"] == DISCORD_SEEDED_RESUME_TOKEN
     _assert_no_raw_values(result, label="managed operation wait result")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("subcode", "broker_code", "message_key"),
+    (
+        ("global_cap_reached", "issuance_suspended", "discord_auth.error.daily_cap"),
+        (
+            "discord_installation_already_issuing",
+            "challenge_expired",
+            "discord_auth.error.retry",
+        ),
+        ("hardware_duplicate", "trial_not_eligible", "discord_auth.error.hardware_duplicate"),
+        ("discord_lifetime_used", "trial_not_eligible", "discord_auth.error.lifetime_used"),
+    ),
+)
+async def test_broker_issue_precreation_rejection_clears_pending_without_recovery(
+    subcode: str,
+    broker_code: str,
+    message_key: str,
+) -> None:
+    diagnostics = _broker_rejection_diagnostics(code=broker_code, subcode=subcode)
+    broker = RecordingBrokerClient(
+        broker_client.BrokerIssueResult(
+            succeeded=False,
+            broker_connection_id=None,
+            managed_secret_key=None,
+            remote_key_revision=None,
+            message=messages.UserMessageRef(
+                key=message_key,
+                params={},
+                severity=messages.SEVERITY_ERROR,
+            ),
+            diagnostics=diagnostics,
+            unknown_outcome=False,
+        ),
+        status_results=[_operation_status_result("RETRY_READY", "retry_authorized")],
+        resume_results=[
+            _operation_status_result(
+                "FAILED",
+                "action_required",
+                failed_reason="terminal_provider_failure",
+            )
+        ],
+    )
+    store = RecordingSecretStore()
+    managed_state = RecordingManagedState()
+    result = await _service(
+        identity=RecordingLocalIdentity(_identity_success()),
+        discord=RecordingDiscordAuth(_discord_success()),
+        broker=broker,
+        store=store,
+        repository=RecordingSettingsRepository(_commit_success()),
+        managed_state=managed_state,
+    ).authorize(_request())
+
+    assert result.status == messages.TRANSACTION_STATUS_PROVIDER_VERIFICATION_FAILED
+    assert result.message is not None
+    assert result.message.key == message_key
+    assert result.diagnostics is not None
+    assert result.diagnostics.code == "broker_issue_failed"
+    assert result.diagnostics.fields["broker_subcode"] == subcode
+    assert result.diagnostics.fields["response_shape"] == "public_error_envelope"
+    assert broker.status_requests == []
+    assert broker.resume_requests == []
+    assert managed_state.pending_managed_operation_id is None
+    assert "openrouter_managed_operation_resume_token" not in store.values
+    _assert_no_raw_values(result)
+
+
+@pytest.mark.asyncio
+async def test_broker_issue_trial_unavailable_policy_rejection_clears_pending_without_recovery() -> (
+    None
+):
+    diagnostics = _broker_rejection_diagnostics(code="trial_unavailable")
+    broker = RecordingBrokerClient(
+        broker_client.BrokerIssueResult(
+            succeeded=False,
+            broker_connection_id=None,
+            managed_secret_key=None,
+            remote_key_revision=None,
+            message=messages.UserMessageRef(
+                key="discord_auth.error.retry",
+                params={},
+                severity=messages.SEVERITY_ERROR,
+            ),
+            diagnostics=diagnostics,
+            unknown_outcome=False,
+        ),
+        status_results=[_operation_status_result("RETRY_READY", "retry_authorized")],
+        resume_results=[
+            _operation_status_result(
+                "FAILED",
+                "action_required",
+                failed_reason="terminal_provider_failure",
+            )
+        ],
+    )
+    store = RecordingSecretStore()
+    managed_state = RecordingManagedState()
+    result = await _service(
+        identity=RecordingLocalIdentity(_identity_success()),
+        discord=RecordingDiscordAuth(_discord_success()),
+        broker=broker,
+        store=store,
+        repository=RecordingSettingsRepository(_commit_success()),
+        managed_state=managed_state,
+    ).authorize(_request())
+
+    assert result.status == messages.TRANSACTION_STATUS_PROVIDER_VERIFICATION_FAILED
+    assert result.message is not None
+    assert result.message.key == "discord_auth.error.retry"
+    assert result.diagnostics is not None
+    assert result.diagnostics.code == "broker_issue_failed"
+    assert result.diagnostics.fields["broker_code"] == "trial_unavailable"
+    assert broker.status_requests == []
+    assert broker.resume_requests == []
+    assert managed_state.pending_managed_operation_id is None
+    assert "openrouter_managed_operation_resume_token" not in store.values
+    _assert_no_raw_values(result)
+
+
+@pytest.mark.asyncio
+async def test_broker_issue_blocking_operation_binding_clears_pending_without_recovery() -> None:
+    diagnostics = _broker_rejection_diagnostics(
+        code="discord_operation_state",
+        shape="operation_binding",
+        managed_operation_state="ACTIVE",
+        operation_binding_matches_request=False,
+        client_action="wait",
+    )
+    broker = RecordingBrokerClient(
+        broker_client.BrokerIssueResult(
+            succeeded=False,
+            broker_connection_id=None,
+            managed_secret_key=None,
+            remote_key_revision=None,
+            message=messages.UserMessageRef(
+                key="discord_auth.error.action_required",
+                params={},
+                severity=messages.SEVERITY_ERROR,
+            ),
+            diagnostics=diagnostics,
+            unknown_outcome=False,
+        ),
+        status_results=[_operation_status_result("RETRY_READY", "retry_authorized")],
+        resume_results=[],
+    )
+    store = RecordingSecretStore()
+    managed_state = RecordingManagedState()
+    result = await _service(
+        identity=RecordingLocalIdentity(_identity_success()),
+        discord=RecordingDiscordAuth(_discord_success()),
+        broker=broker,
+        store=store,
+        repository=RecordingSettingsRepository(_commit_success()),
+        managed_state=managed_state,
+    ).authorize(_request())
+
+    assert result.status == messages.TRANSACTION_STATUS_PROVIDER_VERIFICATION_FAILED
+    assert result.message is not None
+    assert result.message.key == "discord_auth.error.action_required"
+    assert result.diagnostics is not None
+    assert result.diagnostics.code == "broker_issue_failed"
+    assert result.diagnostics.fields["response_shape"] == "operation_binding"
+    assert result.diagnostics.fields["managed_operation_state"] == "ACTIVE"
+    assert result.diagnostics.fields["operation_binding_matches_request"] is False
+    assert result.diagnostics.fields["client_action"] == "wait"
+    assert len(broker.requests) == 1
+    assert broker.status_requests == []
+    assert broker.resume_requests == []
+    assert managed_state.pending_managed_operation_id is None
+    assert "openrouter_managed_operation_resume_token" not in store.values
+    _assert_no_raw_values(result)
+
+
+@pytest.mark.asyncio
+async def test_discord_auth_issue_operation_binding_recovers_through_status() -> None:
+    binding_diagnostics = _broker_rejection_diagnostics(
+        code="discord_operation_state",
+        shape="operation_binding",
+        managed_operation_state="CREATING",
+        operation_binding_matches_request=True,
+        client_action="wait",
+    )
+    broker = RecordingBrokerClient(
+        broker_client.BrokerIssueResult(
+            succeeded=False,
+            broker_connection_id=None,
+            managed_secret_key=None,
+            remote_key_revision=None,
+            message=messages.UserMessageRef(
+                key="discord_auth.error.retry",
+                params={},
+                severity=messages.SEVERITY_ERROR,
+            ),
+            diagnostics=binding_diagnostics,
+            unknown_outcome=False,
+        ),
+        status_results=[
+            _operation_status_result("CREATING", "wait"),
+            _operation_status_result(
+                "ISSUE_READY",
+                "acknowledge_delivery",
+                managed_secret_key=RAW_MANAGED_CREDENTIAL,
+                managed_credential_ref="managed-ref-discord-1",
+                delivery_ack=_delivery_ack_metadata(),
+            ),
+        ],
+    )
+    store = RecordingSecretStore()
+    managed_state = RecordingManagedState()
+    result = await _service(
+        identity=RecordingLocalIdentity(_identity_success()),
+        discord=RecordingDiscordAuth(_discord_success()),
+        broker=broker,
+        store=store,
+        repository=RecordingSettingsRepository(_commit_success()),
+        managed_state=managed_state,
+    ).authorize(_request())
+
+    assert result.status == messages.TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_APPLIED
+    assert broker.requests and len(broker.requests) == 1
+    assert len(broker.status_requests) == 2
+    assert broker.resume_requests == []
+    assert store.values[LOCAL_SECRET_KEY] == RAW_MANAGED_CREDENTIAL
+    assert managed_state.pending_managed_operation_id is None
+    assert "openrouter_managed_operation_resume_token" not in store.values
+    _assert_no_raw_values(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("subcode", "broker_code", "message_key"),
+    (
+        ("global_cap_reached", "issuance_suspended", "discord_auth.error.daily_cap"),
+        ("hardware_duplicate", "trial_not_eligible", "discord_auth.error.hardware_duplicate"),
+        ("discord_lifetime_used", "trial_not_eligible", "discord_auth.error.lifetime_used"),
+    ),
+)
+async def test_discord_auth_resume_precreation_rejection_clears_pending(
+    subcode: str,
+    broker_code: str,
+    message_key: str,
+) -> None:
+    managed_state = _seeded_operation_state()
+    broker = RecordingBrokerClient(
+        None,
+        status_results=[_operation_status_result("RETRY_READY", "retry_authorized")],
+        resume_results=[
+            broker_client.ManagedOperationStatusResult(
+                succeeded=False,
+                operation_status="CREATE_UNKNOWN",
+                client_action="wait",
+                diagnostics=_broker_rejection_diagnostics(
+                    code=broker_code,
+                    subcode=subcode,
+                ),
+            )
+        ],
+    )
+    store = _seeded_operation_store()
+    result = await _service(
+        identity=RecordingLocalIdentity(_identity_success()),
+        discord=RecordingDiscordAuth(_discord_success()),
+        broker=broker,
+        store=store,
+        repository=RecordingSettingsRepository(_commit_success()),
+        managed_state=managed_state,
+    ).authorize(_request(max_status_polls=4))
+
+    assert result.status == messages.TRANSACTION_STATUS_PROVIDER_VERIFICATION_FAILED
+    assert result.message is not None
+    assert result.message.key == message_key
+    assert result.diagnostics is not None
+    assert result.diagnostics.code == "managed_operation_resume_failed"
+    assert result.diagnostics.fields["broker_subcode"] == subcode
+    assert result.diagnostics.fields["response_shape"] == "public_error_envelope"
+    assert result.diagnostics.fields["operation_status"] == "CREATE_UNKNOWN"
+    assert len(broker.status_requests) == 1
+    assert len(broker.resume_requests) == 1
+    assert broker.requests == []
+    assert managed_state.pending_managed_operation_id is None
+    assert "openrouter_managed_operation_resume_token" not in store.values
+    _assert_no_raw_values(result)
+
+
+@pytest.mark.asyncio
+async def test_discord_auth_stalled_retry_ready_resume_clears_pending_without_loop() -> None:
+    managed_state = _seeded_operation_state()
+    broker = RecordingBrokerClient(
+        None,
+        status_results=[_operation_status_result("RETRY_READY", "retry_authorized")],
+        resume_results=[_operation_status_result("RETRY_READY", "retry_authorized")],
+    )
+    store = _seeded_operation_store()
+    result = await _service(
+        identity=RecordingLocalIdentity(_identity_success()),
+        discord=RecordingDiscordAuth(_discord_success()),
+        broker=broker,
+        store=store,
+        repository=RecordingSettingsRepository(_commit_success()),
+        managed_state=managed_state,
+    ).authorize(_request(max_status_polls=4))
+
+    assert result.status == messages.TRANSACTION_STATUS_PROVIDER_VERIFICATION_FAILED
+    assert result.message is not None
+    assert result.message.key == "discord_auth.error.retry"
+    assert result.diagnostics is not None
+    assert result.diagnostics.code == "managed_operation_resume_failed"
+    assert len(broker.status_requests) == 1
+    assert len(broker.resume_requests) == 1
+    assert broker.requests == []
+    assert managed_state.pending_managed_operation_id is None
+    assert "openrouter_managed_operation_resume_token" not in store.values
+    _assert_no_raw_values(result)
+
+
+@pytest.mark.asyncio
+async def test_discord_auth_authenticated_wait_resumes_operation_to_finish() -> None:
+    managed_state = _seeded_operation_state()
+    broker = RecordingBrokerClient(
+        None,
+        status_results=[_operation_status_result("AUTHENTICATED", "wait")],
+        resume_results=[
+            _operation_status_result(
+                "ISSUE_READY",
+                "acknowledge_delivery",
+                managed_secret_key=RAW_MANAGED_CREDENTIAL,
+                managed_credential_ref="managed-ref-discord-1",
+                delivery_ack=_delivery_ack_metadata(),
+            )
+        ],
+    )
+    store = _seeded_operation_store(local_key=True)
+    result = await _service(
+        identity=RecordingLocalIdentity(_identity_success()),
+        discord=RecordingDiscordAuth(_discord_success()),
+        broker=broker,
+        store=store,
+        repository=RecordingSettingsRepository(_commit_success()),
+        managed_state=managed_state,
+    ).authorize(_request())
+
+    assert result.status == messages.TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_APPLIED
+    assert len(broker.status_requests) == 1
+    assert len(broker.resume_requests) == 1
+    assert broker.requests == []
+    assert store.values[LOCAL_SECRET_KEY] == RAW_MANAGED_CREDENTIAL
+    assert managed_state.pending_managed_operation_id is None
+    assert "openrouter_managed_operation_resume_token" not in store.values
+    _assert_no_raw_values(result)
 
 
 QQ_SEEDED_OPERATION_ID = "ph-mop-v1_0123456789abcdef0123456789abcdef"

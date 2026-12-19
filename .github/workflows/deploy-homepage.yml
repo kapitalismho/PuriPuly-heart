@@ -1,0 +1,93 @@
+name: Deploy Homepage
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production_deploy:
+        description: Type `deploy puripuly-heart-homepage from dev` to confirm the production deploy.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-homepage-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy canonical homepage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    env:
+      NODE_VERSION: '22.23.5'
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: 'false'
+      CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: 'false'
+    steps:
+      - name: Guard production deploy ref
+        shell: bash
+        env:
+          CONFIRM_PRODUCTION_DEPLOY: ${{ inputs.confirm_production_deploy }}
+        run: |
+          if [[ "$GITHUB_REF" != 'refs/heads/dev' ]]; then
+            echo 'Production homepage deploys must be launched from refs/heads/dev.' >&2
+            exit 1
+          fi
+          if [[ "$CONFIRM_PRODUCTION_DEPLOY" != 'deploy puripuly-heart-homepage from dev' ]]; then
+            echo 'confirm_production_deploy must exactly match: deploy puripuly-heart-homepage from dev' >&2
+            exit 1
+          fi
+
+      - name: Checkout immutable dispatch commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 10.34.9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify production Cloudflare target and domain ownership
+        timeout-minutes: 2
+        run: node services/worker-deployment.mjs homepage
+
+      - name: Deploy canonical homepage worker
+        timeout-minutes: 5
+        working-directory: services/homepage
+        run: >-
+          pnpm exec wrangler deploy --config wrangler.jsonc
+          --experimental-provision=false --experimental-auto-create=false --no-autoconfig
+          --tag "$GITHUB_SHA" --message "Reviewed source $GITHUB_SHA; run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+
+      - name: Verify the OpenRouter callback relay is served
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          page="$(mktemp)"
+          trap 'rm -f -- "$page"' EXIT
+          for attempt in {1..12}; do
+            status="$(curl --disable --silent --show-error --max-time 10 --output "$page" \
+              --write-out '%{http_code}' 'https://puripulyheart.salee.sarl/')" || status=0
+            if [[ "$status" == '200' ]] && grep -qF 'location.replace("http://localhost:3000/callback" + location.search)' "$page"; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo 'https://puripulyheart.salee.sarl/ does not serve the OpenRouter callback relay.' >&2
+          exit 1

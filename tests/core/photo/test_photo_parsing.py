@@ -266,6 +266,26 @@ def test_complete_blocks_accept_schema_fields_in_any_order(
     assert parser.finish() == [PhotoBlock((0, 0, 100, 200), "a\nb", "번역")]
 
 
+def test_google_mask_switches_xy_to_yxyx_only_when_enabled() -> None:
+    raw = '{"blocks":[{"mask":[[10,90],[75,20],[110,73]],"source":"A","translation":"B"}]}'
+    parser = PhotoBlockParser(google=True, contour=True)
+    events = [event for char in raw for event in parser.feed(char)]
+    assert events[0] == BboxReady(0, (20, 10, 90, 110), contour=((10, 90), (75, 20), (110, 73)))
+    assert parser.finish()[0].bbox == (20, 10, 90, 110)
+    default = PhotoBlockParser(google=True)
+    default.feed(raw)
+    with pytest.raises(PhotoParseError):
+        default.finish()
+
+
+@pytest.mark.parametrize("point", ["[20,20]", "[1001,10]", "[true,15]", "[1]"])
+def test_invalid_mask_cannot_trigger_preparation(point: str) -> None:
+    parser = PhotoBlockParser(google=True, contour=True)
+    assert not parser.feed('{"blocks":[{"mask":[[0,0],[10,10],' + point + "],")
+    with pytest.raises(PhotoParseError, match="contour mask"):
+        parser.finish()
+
+
 def test_reordered_source_waits_for_bbox_before_emitting_geometry_stages() -> None:
     parser = PhotoBlockParser()
     assert parser.feed('{"blocks":[{"source":"a\\nb"') == []
@@ -314,8 +334,8 @@ def test_prompt_renders_target_consistently_and_has_ordered_strict_schema(
     assert list(schema["properties"]) == ["blocks"]
     block_schema = schema["properties"]["blocks"]["items"]
     assert block_schema["additionalProperties"] is False
-    assert block_schema["required"] == ["bbox", "source", "layout", "translation"]
-    assert list(block_schema["properties"]) == ["bbox", "source", "layout", "translation"]
+    assert block_schema["required"] == ["bbox", "source", "layout", "font", "translation"]
+    assert list(block_schema["properties"]) == ["bbox", "source", "layout", "font", "translation"]
     assert block_schema["properties"]["bbox"] == {
         "type": "array",
         "items": {"type": "integer"},
@@ -323,19 +343,50 @@ def test_prompt_renders_target_consistently_and_has_ordered_strict_schema(
         "maxItems": 4,
     }
     assert block_schema["properties"]["source"] == {"type": "string"}
-    assert block_schema["properties"]["layout"] == {
-        "type": "string",
-        "enum": ["auto", "bubble", "strip", "heading", "item", "left", "center", "right"],
+    assert block_schema["properties"]["layout"]["type"] == "string"
+    assert set(block_schema["properties"]["layout"]["enum"]) == {
+        "auto",
+        "bubble",
+        "strip",
+        "heading",
+        "heading_left",
+        "heading_right",
+        "item",
+        "left",
+        "center",
+        "right",
     }
+    assert block_schema["properties"]["font"] == {
+        "type": "string",
+        "enum": ["sans", "round", "hand", "auto"],
+    }
+    assert "serif" not in prompt.instructions
     assert block_schema["properties"]["translation"] == {"type": "string"}
+
+
+@pytest.mark.parametrize("edge", ["heading_left", "heading_right"])
+def test_heading_edges_stream_without_changing_the_legacy_layout_contract(edge):
+    legacy = render_photo_prompt("en", font=False)
+    assert (
+        edge not in legacy.schema["properties"]["blocks"]["items"]["properties"]["layout"]["enum"]
+    )
+    assert edge not in legacy.instructions
+    parser = PhotoBlockParser()
+    text = _response({**_block(), "layout": edge}, {**_block(), "layout": "heading"})
+    events = [event for char in text for event in parser.feed(char)]
+    assert [event.layout for event in events if isinstance(event, BlockComplete)] == [
+        edge,
+        "heading",
+    ]
+    assert [block.layout for block in parser.finish()] == [edge, "heading"]
 
 
 def test_google_adapter_requests_provider_coordinate_field_in_strict_schema() -> None:
     google = render_photo_prompt("ko", google=True)
     schema = google.schema
     block_schema = schema["properties"]["blocks"]["items"]
-    assert block_schema["required"] == ["box_2d", "source", "layout", "translation"]
-    assert list(block_schema["properties"]) == ["box_2d", "source", "layout", "translation"]
+    assert block_schema["required"] == ["box_2d", "source", "layout", "font", "translation"]
+    assert list(block_schema["properties"]) == ["box_2d", "source", "layout", "font", "translation"]
 
 
 @pytest.mark.parametrize("google, field", [(False, "bbox"), (True, "box_2d")])
@@ -348,7 +399,7 @@ def test_prompt_schema_edits_do_not_affect_other_consumers(google: bool, field: 
 
     for schema in (retained, prompt.schema):
         block = schema["properties"]["blocks"]["items"]
-        assert block["required"] == [field, "source", "layout", "translation"]
+        assert block["required"] == [field, "source", "layout", "font", "translation"]
         assert block["properties"][field]["items"] == {"type": "integer"}
 
 
@@ -375,3 +426,33 @@ def test_layout_hint_is_local_to_the_completed_block_and_optional_for_older_prov
     ]
     assert [block.layout for block in parser.finish()] == ["bubble", None, None]
     assert [event.index for event in events if isinstance(event, SourceReady)] == [0, 1, 2]
+
+
+@pytest.mark.parametrize("field", ["bbox", "box_2d", "bbox_2d"])
+def test_font_is_incremental_and_unknown_palette_never_consumes_the_next_block(field):
+    parser = PhotoBlockParser(google=field == "box_2d", custom=field == "bbox_2d")
+    block = {field: [1, 2, 3, 4], "source": "A", "translation": "가"}
+    raw = json.dumps(
+        {
+            "base_font": "future",
+            "font_palette": {"accent": ["sans", "round"]},
+            "blocks": [
+                {**block, "font": "hand"},
+                {**block, "font": "serif"},
+                {**block, "font": {"future": ["}", '",']}},
+                {**block, "font": "future"},
+                {"font_style": "round", **block, "fontWeight": 700},
+                {"font": "round", **block},
+                block,
+                {**block, "font": "sans"},
+                {**block, "font": "auto"},
+            ],
+            "palette": ["hand"],
+        }
+    )
+    events = [event for char in raw[:-1] for event in parser.feed(char)]
+    expected = ["hand", None, None, None, None, "round", None, "sans", "auto"]
+    assert [e.font for e in events if isinstance(e, BlockComplete)] == expected
+    assert [type(e) for e in events] == [BboxReady, SourceReady, BlockComplete] * len(expected)
+    parser.feed("}")
+    assert [b.font for b in parser.finish()] == expected

@@ -62,6 +62,7 @@ TRANSPORT_ENUM_FIELDS: Final = MappingProxyType(
                 "edge_challenge",
                 "html",
                 "malformed_success",
+                "operation_binding",
                 "unknown",
             }
         ),

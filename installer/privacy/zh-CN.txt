@@ -19,7 +19,7 @@ Discord、QQ 和托管服务会处理认证数据、账号引用值、安装/设
 
 4. 关闭统计后仍会发生的通信
 
-应用启动时会向 GitHub 检查更新，并从 Hugging Face 或 ModelScope 等服务下载模型。认证和外部功能的通信独立于统计。使用本地模型并关闭统计，也不会使应用完全离线。
+应用启动时会向 GitHub 检查更新，并从 Hugging Face 或 ModelScope 等服务下载模型。认证和外部功能的通信独立于统计。使用本地模型并关闭统计，也不会使应用完全离线。图片翻译在需要时会从 GitHub 或镜像 gh-proxy.com 下载所用语言的粗体字体。
 
 更新/下载请求不含统计标识符、对话或音频，但接收方和 Cloudflare 基础设施会处理 IP 地址及一般请求元数据。删除服务器记录不会立即清除备份或旧版本的记录。
 
@@ -33,7 +33,7 @@ Discord、QQ 和托管服务会处理认证数据、账号引用值、安装/设
 
 助手请求
 
-Puri 在您发送消息时启动，无需单独的同意对话框。为对请求分类，项目的 relay 会将当前消息、最多四条近期消息的摘录及简短任务摘要直接发送至 Google 的 Gemini Decision 1。Google 不可用时，相同数据可能经 OpenRouter 发送至 Perplexity 的 Decider V1.3。
+Puri 在您发送消息时启动，无需单独的同意对话框。为对请求分类，项目的 relay 会将当前消息、最多四条近期消息的摘录及简短任务摘要直接发送至 Google 的 Gemini Decision 2。Google 不可用时，相同数据可能经 OpenRouter 发送至 Perplexity 的 Decider V1.3。
 
 回复由 OpenAI 的 Terra 生成。Terra 达到每日路由阈值或不可用时，Meta 的 Muse Ember 1.1 可能经 OpenRouter 回复。回复模型会收到消息、必要的对话/工具历史，以及列入允许清单的应用状态和诊断摘要。OpenRouter 免费服务不可用时，可能以项目账户使用同一模型的付费服务。不会自动包含语音转写、翻译、音频、原始日志、完整设置或密钥。
 

@@ -24,6 +24,9 @@ from puripuly_heart.app.ports.settings_view import (
     ImmediateSettingsIntent,
     LoopbackCaptureSettingsIntent,
     OpenRouterPkceTarget,
+    PhotoGeminiFallbackSettingsIntent,
+    PhotoRouteSettingsIntent,
+    PhotoServerSettingsIntent,
     PhotoStatusSnapshot,
     PromptApplyIntent,
     ProviderApplyIntent,
@@ -395,6 +398,8 @@ class TranslatorApp:
                 loopback_capture_summary=(lambda: self.application.loopback_capture_summary()),
                 osc_effective_ports=self._effective_osc_ports,
                 photo_status=self._photo_status,
+                test_photo_coordinates=self._test_photo_coordinates,
+                save_photo_key=self._save_photo_key,
             ),
             prompt=SettingsPromptIntents(
                 prompt_apply_settings=self._on_prompt_apply_settings,
@@ -512,6 +517,27 @@ class TranslatorApp:
 
     async def _photo_status(self) -> PhotoStatusSnapshot:
         return await self.application.photo_status()
+
+    def _save_photo_key(self, key: str, value: str) -> None:
+        async def save() -> bool:
+            saved = await self.application.persist_provider_secret_change(key, value)
+            if saved:
+                self.view_settings.refresh_photo_status()
+            return saved
+
+        self._queue_settings_mutation_task(save)
+
+    async def _test_photo_coordinates(self) -> str:
+        ready = asyncio.Event()
+
+        async def after_changes() -> None:
+            ready.set()
+
+        self._queue_settings_mutation_task(after_changes)
+        await ready.wait()
+        if self._ensure_settings_queue().has_pending:
+            raise ValueError("photo settings not saved")
+        return await self.application.test_photo_coordinates()
 
     def _effective_osc_ports(self) -> tuple[int | None, int | None]:
         try:
@@ -1357,6 +1383,12 @@ class TranslatorApp:
         elif isinstance(intent, PromptApplyIntent) and view is not None:
             view.acknowledge_prompt_apply_settings(intent)
         self.application.refresh_settings_projection()
+        if view is not None and (
+            isinstance(intent, (PhotoServerSettingsIntent, PhotoGeminiFallbackSettingsIntent))
+            or isinstance(intent, PhotoRouteSettingsIntent)
+            and intent.route in {"custom", "gemini"}
+        ):
+            view.refresh_photo_status()
         self._sync_audio_test_dialog_if_stopped()
 
     def _tab_key(self, index: int) -> str:

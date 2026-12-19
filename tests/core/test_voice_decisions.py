@@ -127,6 +127,8 @@ async def test_one_native_request_preserves_full_source_and_scope(monkeypatch):
         }
         assert data["user"] == "managed-attribution" and "managed-attribution" not in data["state"]
         assert request.headers["authorization"] == "Bearer synthetic"
+        assert request.headers["http-referer"] == "https://puripulyheart.salee.sarl"
+        assert request.headers["x-openrouter-title"] == "PuriPuly-heart"
         assert "synthetic" not in data["state"] and "Evening" in data["state"]
         assert json.dumps(text, ensure_ascii=False) in data["state"]
         assert data["questions"]["primary_value"][

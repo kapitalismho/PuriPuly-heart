@@ -36,6 +36,9 @@ from puripuly_heart.app.ports.capture_vad_runtime import (
 from puripuly_heart.app.ports.local_asr_production_evidence import (
     LocalASRProductionCompositionAccessPort,
 )
+from puripuly_heart.app.ports.managed_gemma_translation import (
+    ManagedGemmaTranslationSelection,
+)
 from puripuly_heart.app.ports.provider_channel_runtime import ProviderChannelResetPort
 from puripuly_heart.app.ports.provider_verifier import ProviderVerifierPort
 from puripuly_heart.app.ports.runtime_pipeline_lifecycle import (
@@ -204,6 +207,7 @@ from puripuly_heart.app.wiring.wiring_managed_account import (
 from puripuly_heart.app.wiring.wiring_managed_gemma import (
     create_managed_gemma_runtime,
     managed_gemma_selection,
+    managed_gemma_selection_for_demand,
     sync_managed_gemma_demand,
 )
 from puripuly_heart.app.wiring.wiring_peer_application import (
@@ -285,6 +289,9 @@ from puripuly_heart.core.orchestrator.configuration import (
 )
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.peer_capture import PeerCaptureSessionSnapshot
+from puripuly_heart.core.photo.fonts import provision_photo_fonts
+from puripuly_heart.core.photo.protocol import PHOTO_MODELS
+from puripuly_heart.core.photo.quota import HeliumQuota
 from puripuly_heart.core.photo.recycle import recycle_captured_photo
 from puripuly_heart.core.readings import ReadingService
 from puripuly_heart.core.readings.assets import READING_DICTIONARY_ID
@@ -512,6 +519,7 @@ def compose_application_runtime(
     self_application: SelfCaptureApplicationOwner | None = None
     audio_test: AudioTestRuntime | None = None
     last_self_capture_lifecycle: str | None = None
+    last_self_capture_desired_active: bool | None = None
     vrc_mic_sync: OscControlIntegrationOwner | None = None
     manual_typing: ManualTypingOwner | None = None
     clipboard: ClipboardAutoTranslationOwner | None = None
@@ -717,7 +725,13 @@ def compose_application_runtime(
         ),
     )
 
-    def optional_demand_key() -> tuple | None:
+    def self_capture_active_state(self_capture_active: bool | None = None) -> bool:
+        if self_capture_active is not None:
+            return self_capture_active
+        owner = pipeline.self_capture
+        return bool(owner is not None and owner.snapshot.desired_active)
+
+    def optional_demand_key(self_capture_active: bool | None = None) -> tuple | None:
         current = current_settings()
         if current is None or ingress.frozen:
             return None
@@ -734,11 +748,34 @@ def compose_application_runtime(
             and not uses_direct_voice(current, "peer")
             and (not self_direct or translation_runtime_enabled())
         ):
-            return (True, build_llm_provider_signature(current, http_extensions=http_extensions))
+            return (
+                True,
+                build_llm_provider_signature(current, http_extensions=http_extensions),
+                self_capture_active_state(self_capture_active),
+            )
         return (False,)
 
-    def schedule_local_translation_demand() -> None:
-        key = optional_demand_key()
+    def managed_gemma_demand_selection(
+        current: AppSettingsVNext | None,
+        *,
+        self_capture_active: bool | None = None,
+    ) -> ManagedGemmaTranslationSelection | None:
+        if current is None:
+            return None
+        with contextlib.suppress(ValueError):
+            return managed_gemma_selection_for_demand(
+                current,
+                translation_enabled=translation_runtime_enabled(),
+                peer_translation_requested=bool(
+                    settings.peer_translation_enabled()
+                    and current.state.peer_translation.eula_accepted
+                ),
+                self_capture_active=self_capture_active_state(self_capture_active),
+            )
+        return None
+
+    def schedule_local_translation_demand(self_capture_active: bool | None = None) -> None:
+        key = optional_demand_key(self_capture_active)
         if key is None:
             managed_gemma.retire_demand_sync()
             return
@@ -755,19 +792,30 @@ def compose_application_runtime(
             current = settings.require_committed()
             if not provider_runtime.translation_provider_ready(current):
                 await sync_managed_gemma_demand(
-                    managed_gemma=managed_gemma, settings=current, desired=True
+                    managed_gemma=managed_gemma,
+                    settings=current,
+                    desired=True,
+                    selection=managed_gemma_demand_selection(
+                        current, self_capture_active=key[2]
+                    ),
                 )
 
         managed_gemma.schedule_demand_sync(
-            key=key, is_current=lambda: optional_demand_key() == key, synchronize=synchronize
+            key=key,
+            is_current=lambda: optional_demand_key(self_capture_active) == key,
+            synchronize=synchronize,
         )
 
     async def sync_local_translation_demand(required: bool) -> None:
         if not required and settings.peer_translation_enabled():
             schedule_local_translation_demand()
             return
+        current = current_settings()
         await sync_managed_gemma_demand(
-            managed_gemma=managed_gemma, settings=current_settings(), desired=required
+            managed_gemma=managed_gemma,
+            settings=current,
+            desired=required,
+            selection=managed_gemma_demand_selection(current) if required else None,
         )
 
     def require_runtime_components() -> RuntimeCompositionComponents:
@@ -1212,7 +1260,7 @@ def compose_application_runtime(
             vrc_mic_sync.publish_delta()
 
     def on_self_capture_state(snapshot: SelfCaptureSessionSnapshot) -> None:
-        nonlocal last_self_capture_lifecycle
+        nonlocal last_self_capture_lifecycle, last_self_capture_desired_active
         provider_status = getattr(snapshot.provider_status, "value", snapshot.provider_status)
         capture_state = getattr(snapshot.state, "value", snapshot.state)
         if snapshot.failure_reason is not None or capture_state == "faulted":
@@ -1262,6 +1310,12 @@ def compose_application_runtime(
         control_events.publish(
             {"topic": "capture", "channel": "self", "generation": snapshot.generation}
         )
+        if (
+            last_self_capture_desired_active is not None
+            and last_self_capture_desired_active != snapshot.desired_active
+        ):
+            schedule_local_translation_demand(self_capture_active=snapshot.desired_active)
+        last_self_capture_desired_active = snapshot.desired_active
 
     def on_peer_capture_state(snapshot: PeerCaptureSessionSnapshot) -> None:
         require_peer().owner.on_runtime_state_changed(snapshot)
@@ -2013,15 +2067,13 @@ def compose_application_runtime(
         selected_route=lambda: (
             settings.canonical.intent.photo.route if settings.canonical is not None else "managed"
         ),
+        photo_settings=lambda: settings.require_canonical().intent.photo,
+        calibration_path=Path(config_path).with_suffix(".photo-coordinates.json"),
+        helium=HeliumQuota(Path(config_path).with_suffix(".photo-helium.json")),
     )
 
     def photo_diagnostic(stage: str, fields: dict) -> None:
-        if "model" in fields and fields["model"] not in {
-            "gpt-6-luna",
-            "openai/gpt-6-luna",
-            "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite",
-        }:
+        if "model" in fields and fields["model"] not in PHOTO_MODELS:
             fields = {**fields, "model": "unknown"}
         values = " ".join(
             f"{key}={value:.3f}" if isinstance(value, float) else f"{key}={value}"
@@ -2068,19 +2120,31 @@ def compose_application_runtime(
 
     async def photo_status(*, refresh: bool = True) -> PhotoStatusSnapshot:
         kind = photo_route_kind(await photo_provider.resolve_route())
-        if kind != "managed":
-            return PhotoStatusSnapshot(kind)
-        allowance = (
-            await photo_provider.allowance() if refresh else photo_provider.cached_allowance()
+        if kind == "custom":
+            return PhotoStatusSnapshot(kind, coordinates=photo_provider.custom_coordinates)
+        gemini = photo_provider.selected_route() == "gemini"
+        managed = kind == "managed" or (
+            gemini and photo_provider.photo_settings().gemini_fallback == "managed"
         )
-        if allowance is None:
-            return PhotoStatusSnapshot(kind)
-        return PhotoStatusSnapshot(kind, remaining=allowance[0], allowance=allowance[1])
+        allowance = None
+        if managed:
+            allowance = (
+                await photo_provider.allowance() if refresh else photo_provider.cached_allowance()
+            )
+        return PhotoStatusSnapshot(
+            kind,
+            remaining=allowance[0] if allowance else None,
+            allowance=allowance[1] if allowance else None,
+            helium_remaining=photo_provider.helium.remaining if gemini else None,
+        )
 
     photo_owner = PhotoApplicationOwner(
         resolve_route=resolve_photo_route,
         enabled=lambda: settings.canonical is not None and settings.canonical.intent.photo.enabled,
         discard_translated=discard_translated_photo,
+        provision_fonts=lambda language: provision_photo_fonts(
+            language, settings.require_canonical().intent.ui.locale, photo_diagnostic
+        ),
         target_language=lambda: (
             settings.canonical.intent.languages.source_language
             if settings.canonical is not None
@@ -2093,6 +2157,11 @@ def compose_application_runtime(
 
     async def sync_photo_policy() -> None:
         photo_owner.notify_policy_changed()
+        await photo_owner.wait_policy_applied()
+
+    async def photo_key_changed() -> None:
+        control.notify_secret_change()
+        photo_owner.notify_policy_changed(route_changed=photo_provider.selected_route() == "custom")
         await photo_owner.wait_policy_applied()
 
     def translation_runtime_enabled() -> bool:
@@ -2660,6 +2729,8 @@ def compose_application_runtime(
         runtime_control_activity=runtime_control_activity,
         peer_sharing_provider=lambda: pipeline_launcher.peer_sharing,
         photo_status_provider=photo_status,
+        photo_coordinate_tester=photo_provider.test_coordinates,
+        photo_policy_changed=photo_key_changed,
         output_status_provider=lambda: {
             "overlay": {
                 **overlay_owner.output_snapshot(),
@@ -2678,11 +2749,28 @@ def compose_application_runtime(
         ),
     )
 
+    previous_photo = None
+
     def on_settings_committed(snapshot: AppSettingsVNext) -> None:
+        nonlocal previous_photo
         managed_gemma.retire_obsolete_demand()
         if (sharing := pipeline_launcher.peer_sharing) is not None:
             sharing.set_capture_target(snapshot.intent.desktop_audio.capture_target)
-        photo_owner.notify_policy_changed()
+        photo = snapshot.intent.photo
+        route_changed = previous_photo is not None and (
+            previous_photo.route != photo.route
+            or photo.route == "gemini"
+            and previous_photo.gemini_fallback != photo.gemini_fallback
+            or photo.route == "custom"
+            and (
+                previous_photo.base_url != photo.base_url
+                or previous_photo.model != photo.model
+                or previous_photo.coordinates != photo.coordinates
+                or previous_photo.extra_body != photo.extra_body
+            )
+        )
+        previous_photo = photo
+        photo_owner.notify_policy_changed(route_changed=route_changed)
         readings.apply(snapshot.intent.readings)
         control._publish_committed(snapshot)
         control.sync_voice_input_preferences()

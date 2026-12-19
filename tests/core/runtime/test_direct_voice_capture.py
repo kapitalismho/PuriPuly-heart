@@ -304,10 +304,10 @@ async def _assert_self_mute(state, gate, packet) -> None:
         sessions = dict([await live.next_session(), await live.next_session()])
         assert sessions.keys() == {"en", "ja"}
         await source.push(ambient)
-        assert not live.captured and all(s.audio.empty() for s in sessions.values())
+        assert live.captured == [(512, False)] and all(s.audio.empty() for s in sessions.values())
         await source.push(np.full(512, 0.5, dtype=np.float32))
         for session in sessions.values():
-            assert await session.next_audio() == _pcm(16_384)
+            assert await session.next_audio() == float32_to_pcm16le_bytes(ambient) + _pcm(16_384)
 
         await source.push(np.zeros(512, dtype=np.float32))
         for session in sessions.values():
@@ -323,7 +323,7 @@ async def _assert_self_mute(state, gate, packet) -> None:
             tail = await session.next_audio()
             assert tail == bytes(3_200)
         await source.push(np.full(512, -0.75, dtype=np.float32))
-        assert live.captured == [(512, True), (512, False), (256, False)]
+        assert live.captured == [(512, False), (512, True), (512, False), (256, False)]
 
         await packet(False)
         await source.push(np.full(512, -0.75, dtype=np.float32), captured_at=withdrawn_at)
@@ -333,7 +333,13 @@ async def _assert_self_mute(state, gate, packet) -> None:
             while not any(resumed):
                 resumed = await session.next_audio()
             assert resumed == _pcm(8192)
-        assert live.captured == [(512, True), (512, False), (256, False), (512, True)]
+        assert live.captured == [
+            (512, False),
+            (512, True),
+            (512, False),
+            (256, False),
+            (512, True),
+        ]
         stopped = await capture.cancel()
         assert not stopped.effective_active
         assert source.closed and all(session.closed for session in sessions.values())
@@ -362,10 +368,12 @@ async def test_self_waits_for_known_permission_then_prepares_without_frames(init
                     await asyncio.sleep(0)
             await packet(False)
             _, second = await live.next_session()
-            await source.push(np.full(512, 0.01, dtype=np.float32))
-            assert first.audio.empty() and second.audio.empty() and not live.captured
+            ambient = np.full(512, 0.01, dtype=np.float32)
+            await source.push(ambient)
+            assert first.audio.empty() and second.audio.empty()
+            assert live.captured and not any(speech for _, speech in live.captured)
             await source.push(np.full(512, 0.25, dtype=np.float32))
-            assert await second.next_audio() == _pcm(8192)
+            assert await second.next_audio() == float32_to_pcm16le_bytes(ambient) + _pcm(8192)
         finally:
             await capture.close()
 
@@ -387,7 +395,7 @@ async def test_unknown_osc_grace_expiry_allows_speech_but_not_idle_setup():
             assert live.sessions.empty()
             await source.push(np.full(512, 0.5, dtype=np.float32), captured_at=now + 0.032)
             _, session = await live.next_session()
-            assert await session.next_audio() == _pcm(16_384)
+            assert await session.next_audio() == _pcm(0) + _pcm(16_384)
         finally:
             await capture.close()
 

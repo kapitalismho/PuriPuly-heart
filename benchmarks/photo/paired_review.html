@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo paired review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f4;color:#172c32;font:15px/1.5 system-ui,sans-serif}main{width:min(96%,1600px);margin:14px auto 40px}h1,h2{margin:0}small{color:#516469}button,input{font:inherit;color:inherit}button{background:white;border:1px solid #ccd7d6;border-radius:7px;cursor:pointer;padding:6px 12px}button:hover{border-color:#087563}button[aria-pressed=true]{background:#066456;color:white;border-color:#066456}header{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #d2dbd8;padding-bottom:10px}.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.case{background:white;border:1px solid #dbe3e1;border-radius:10px;padding:12px;margin:16px 0}.case-head{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.meta{color:#516469;font-size:13px}.images{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}.shot figure{margin:0}.shot img{display:block;width:100%;height:auto;background:#132128;border-radius:6px}.shot figcaption{padding:4px 0}.crops{margin-top:10px;padding-top:10px;border-top:1px dashed #d2dbd8}.crops .shot img{max-height:360px;width:auto;max-width:100%}.choices{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}.note{flex:1;min-width:220px;border:1px solid #d2dbd8;border-radius:6px;padding:6px 8px}@media(max-width:800px){.images{grid-template-columns:1fr}}
+</style>
+<main>
+<header>
+<div><h1>Photo paired review</h1><div class="meta" id="meta"></div></div>
+<div class="bar">
+<button id="save">Save review JSON</button>
+<button id="loadButton">Load review JSON</button>
+<input type="file" id="load" accept=".json" hidden>
+<small id="status" role="status"></small>
+</div>
+</header>
+<p><small>Review each changed case: original, baseline and candidate side by side. Unchanged cases are counted but not shown. Verdict and note are saved in the browser and exported as JSON.</small></p>
+<section id="cases"></section>
+<script>
+const reviewData = __REVIEW_DATA__;
+const initialJudgments = __JUDGMENTS_DATA__;
+const storageKey = 'photo-review:' + reviewData.run + ':' + reviewData.baseline + ':' + reviewData.candidate;
+function emptyJudgments() {
+  return {
+    run: reviewData.run,
+    baseline: reviewData.baseline,
+    candidate: reviewData.candidate,
+    cases: reviewData.cases.map((item) => ({id: item.id, verdict: null, note: ''}))
+  };
+}
+function loadJudgments(data) {
+  if (!data || data.run !== reviewData.run || data.baseline !== reviewData.baseline || data.candidate !== reviewData.candidate || !Array.isArray(data.cases)) {
+    throw new Error('invalid review file');
+  }
+  const byId = new Map(data.cases.map((item) => [item.id, item]));
+  return {
+    run: reviewData.run,
+    baseline: reviewData.baseline,
+    candidate: reviewData.candidate,
+    cases: reviewData.cases.map((item) => {
+      const found = byId.get(item.id);
+      if (!found) return {id: item.id, verdict: null, note: ''};
+      if (![null, '+', '0', '-'].includes(found.verdict) || typeof found.note !== 'string') throw new Error('invalid review file');
+      return {id: item.id, verdict: found.verdict, note: found.note};
+    })
+  };
+}
+let state = emptyJudgments();
+try {
+  if (initialJudgments) state = loadJudgments(initialJudgments);
+  else {
+    const saved = localStorage.getItem(storageKey);
+    if (saved) state = loadJudgments(JSON.parse(saved));
+  }
+} catch (error) {
+  state = emptyJudgments();
+}
+function persist() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(state));
+    document.getElementById('status').textContent = 'Saved in this browser';
+  } catch (error) {
+    document.getElementById('status').textContent = 'Browser storage unavailable; use Save review JSON';
+  }
+}
+function updateProgress() {
+  const answered = state.cases.filter((item) => item.verdict !== null).length;
+  document.getElementById('status').textContent = answered + ' / ' + state.cases.length + ' reviewed';
+}
+function render() {
+  document.getElementById('meta').textContent =
+    'run ' + reviewData.run + ' · baseline ' + reviewData.baseline + ' · candidate ' + reviewData.candidate +
+    ' · changed ' + reviewData.changed_count + ' · unchanged (not shown) ' + reviewData.unchanged_count;
+  const root = document.getElementById('cases');
+  root.replaceChildren();
+  state.cases.forEach((vote, index) => {
+    const item = reviewData.cases[index];
+    const card = document.createElement('article');
+    card.className = 'case';
+    const head = document.createElement('div');
+    head.className = 'case-head';
+    const title = document.createElement('h2');
+    title.textContent = item.id;
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    meta.textContent = [item.set, item.type, item.source_language + ' -> ' + item.target_language, 'case ' + (index + 1)].join(' · ');
+    head.append(title, meta);
+    card.append(head);
+    const images = document.createElement('div');
+    images.className = 'images';
+    for (const [label, src] of [['Original', item.original], ['Baseline: ' + reviewData.baseline, item.baseline], ['Candidate: ' + reviewData.candidate, item.candidate]]) {
+      const figure = document.createElement('figure');
+      figure.className = 'shot';
+      const img = document.createElement('img');
+      img.src = src;
+      img.alt = label;
+      img.loading = 'lazy';
+      const caption = document.createElement('figcaption');
+      const link = document.createElement('a');
+      link.href = src;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = label + ' (full size)';
+      caption.append(link);
+      figure.append(img, caption);
+      images.append(figure);
+    }
+    card.append(images);
+    if (item.crop) {
+      const crops = document.createElement('div');
+      crops.className = 'crops';
+      const cropImages = document.createElement('div');
+      cropImages.className = 'images';
+      for (const [label, src] of [['Original crop', item.crop.original], ['Baseline crop', item.crop.baseline], ['Candidate crop', item.crop.candidate]]) {
+        const figure = document.createElement('figure');
+        figure.className = 'shot';
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = label;
+        img.loading = 'lazy';
+        const caption = document.createElement('figcaption');
+        caption.textContent = label;
+        figure.append(img, caption);
+        cropImages.append(figure);
+      }
+      crops.append(cropImages);
+      card.append(crops);
+    }
+    const choices = document.createElement('div');
+    choices.className = 'choices';
+    for (const [value, label] of [['+', '+ improved'], ['0', '0 equal'], ['-', '- regressed']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.setAttribute('aria-pressed', String(vote.verdict === value));
+      button.onclick = () => {
+        vote.verdict = vote.verdict === value ? null : value;
+        persist();
+        render();
+      };
+      choices.append(button);
+    }
+    const note = document.createElement('input');
+    note.className = 'note';
+    note.placeholder = 'Short note';
+    note.value = vote.note;
+    note.oninput = () => {
+      vote.note = note.value;
+      persist();
+    };
+    choices.append(note);
+    card.append(choices);
+    root.append(card);
+  });
+  updateProgress();
+}
+document.getElementById('save').onclick = () => {
+  const blob = new Blob([JSON.stringify(state, null, 2)], {type: 'application/json'});
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'photo-review-' + reviewData.run + '.json';
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+document.getElementById('loadButton').onclick = () => document.getElementById('load').click();
+document.getElementById('load').onchange = async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    state = loadJudgments(JSON.parse(await file.text()));
+    persist();
+    render();
+  } catch (error) {
+    document.getElementById('status').textContent = 'Invalid review file';
+  } finally {
+    event.target.value = '';
+  }
+};
+render();
+</script>
+</html>

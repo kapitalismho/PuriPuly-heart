@@ -20,7 +20,7 @@ flowchart LR
     accounts --> broker["Broker"]
 ```
 
-Python decides which results are current and where they go. Native workers handle local inference, gesture input and SteamVR rendering. The [cloud services](../services/README.md) have distinct roles: Broker issues credentials without proxying speech traffic; Relay owns Puri's instructions and model requests. See the [Privacy Policy](../PRIVACY.md) for what leaves the device.
+Python decides which results are current and where they go. Native workers handle local inference, gesture input and SteamVR rendering. The [cloud services](../services/README.md) have distinct roles: Broker issues credentials without proxying speech traffic; Relay owns Puri's instructions and model requests; Homepage identifies the app to OpenRouter and returns OpenRouter sign-in to the app. See the [Privacy Policy](../PRIVACY.md) for what leaves the device.
 
 ## Runtime Ownership
 
@@ -65,6 +65,8 @@ Each channel owns its recognition session, but stopping Self need not unload a G
 
 [Translation](../src/puripuly_heart/core/orchestrator/translation_turn.py) can start on a Self draft before the source closes. One response may cover just one language or an earlier revision.
 
+With `translation.self_voice_route` or `translation.peer_voice_route` set to `gemini-4-live-translate`, [direct voice wiring](../src/puripuly_heart/app/wiring/wiring_direct_voice.py) feeds captured audio to per-target [direct voice channels](../src/puripuly_heart/core/runtime/direct_voice.py), bypassing recognition and the text provider.
+
 For a wrong prompt or history, inspect [request preparation](../src/puripuly_heart/core/orchestrator/translation_request.py). The [VRChat scene observer](../src/puripuly_heart/core/vrchat_scene_service.py) contributes a participant count, not names or logs. For correct responses grouped incorrectly, inspect [output projection](../src/puripuly_heart/core/orchestrator/translation_output_projection.py).
 
 ### Output and context
@@ -82,7 +84,7 @@ The [presenter](../src/puripuly_heart/core/overlay/presenter.py) owns turn order
 
 ### Isolated photo requests
 
-An image offer is not upload consent. The [photo application](../src/puripuly_heart/app/services/photo_application.py) handles consent; the [request lifecycle](../src/puripuly_heart/core/photo/lifecycle.py) controls the authorized image transfer, provider request and current result. The [native photo process](../native/overlay/README.md#photo-runtime-boundary) handles VR interaction and pixels. A recovered renderer can show the current result without another upload.
+An image offer is not upload consent. The [photo application](../src/puripuly_heart/app/services/photo_application.py) handles consent; the [request lifecycle](../src/puripuly_heart/core/photo/lifecycle.py) controls the authorized image transfer, provider request and current result. For custom servers, the [photo provider](../src/puripuly_heart/app/adapters/photo_provider.py) owns route identity and cached calibration; [coordinate calibration](../src/puripuly_heart/core/photo/coordinates.py) infers known models or sends a synthetic image before the first photo. The [native photo process](../native/overlay/README.md#photo-runtime-boundary) handles VR interaction and pixels. A recovered renderer can show the current result without another upload.
 
 ### Agent conversation
 

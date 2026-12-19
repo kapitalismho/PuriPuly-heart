@@ -160,11 +160,16 @@ class GeneralSettingsSnapshot:
     photo_enabled: bool = True
     photo_route: str = "managed"
     photo_delete_translated: bool = False
+    photo_base_url: str = "http://127.0.0.1:11434/v1"
+    photo_model: str = ""
+    photo_extra_body_json: str = "{}"
+    photo_coordinates: str = "auto"
     chatbox_source_format: str = DEFAULT_CHATBOX_SOURCE_FORMAT
     chatbox_custom_format: str = DEFAULT_CHATBOX_CUSTOM_FORMAT
     japanese_furigana: bool = False
     korean_romanization: bool = False
     mandarin_pinyin: bool = False
+    photo_gemini_fallback: str = "managed"
     voice_input_enabled: bool = False
     voice_input_hand: str = "left"
     voice_input_sound_volume: int = 70
@@ -306,6 +311,19 @@ class PhotoRouteSettingsIntent:
 
 
 @dataclass(frozen=True, slots=True)
+class PhotoGeminiFallbackSettingsIntent:
+    fallback: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PhotoServerSettingsIntent:
+    base_url: str | None = None
+    model: str | None = None
+    extra_body_json: str | None = None
+    coordinates: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class PhotoDeleteTranslatedSettingsIntent:
     enabled: bool
 
@@ -315,6 +333,8 @@ class PhotoStatusSnapshot:
     route: str | None
     remaining: int | None = None
     allowance: int | None = None
+    coordinates: str | None = None
+    helium_remaining: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,6 +421,8 @@ ImmediateSettingsIntent: TypeAlias = (
     | ReadingSettingsIntent
     | PhotoEnabledSettingsIntent
     | PhotoRouteSettingsIntent
+    | PhotoGeminiFallbackSettingsIntent
+    | PhotoServerSettingsIntent
     | PhotoDeleteTranslatedSettingsIntent
     | PeerExpectedLanguagesIntent
     | CustomVocabularySettingsIntent
@@ -620,7 +642,9 @@ __all__ = [
     "PeerVoiceRouteEdit",
     "PhotoDeleteTranslatedSettingsIntent",
     "PhotoEnabledSettingsIntent",
+    "PhotoGeminiFallbackSettingsIntent",
     "PhotoRouteSettingsIntent",
+    "PhotoServerSettingsIntent",
     "PhotoStatusSnapshot",
     "PromptApplyIntent",
     "PromptSettingsSnapshot",

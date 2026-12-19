@@ -19,7 +19,7 @@ Discord, QQ, and managed services process authentication data, account reference
 
 4. Network activity even with statistics off
 
-The app checks GitHub for updates at startup and downloads models from services such as Hugging Face or ModelScope. Authentication and external features communicate independently of statistics. Local models and disabled statistics do not make the app fully offline.
+The app checks GitHub for updates at startup and downloads models from services such as Hugging Face or ModelScope. Authentication and external features communicate independently of statistics. Local models and disabled statistics do not make the app fully offline. Image translation downloads a bold font for your language from GitHub or the gh-proxy.com mirror if needed.
 
 Update/download requests contain no statistics identifier, conversations, or audio, but recipients and Cloudflare infrastructure process IP addresses and ordinary request metadata. Deleting server records does not immediately remove backups or records from earlier versions.
 
@@ -33,7 +33,7 @@ Credentials are stored in Windows Credential Manager or encrypted files. Removin
 
 Assistant requests
 
-Puri starts when you send a message, without a separate consent dialog. To classify a request, the project's relay sends your current message, excerpts of up to four recent messages, and short task summaries directly to Google's Gemini Decision 1. If Google is unavailable, the same data may go through OpenRouter to Perplexity's Decider V1.3.
+Puri starts when you send a message, without a separate consent dialog. To classify a request, the project's relay sends your current message, excerpts of up to four recent messages, and short task summaries directly to Google's Gemini Decision 2. If Google is unavailable, the same data may go through OpenRouter to Perplexity's Decider V1.3.
 
 Replies come from OpenAI's Terra. If Terra reaches the daily routing threshold or is unavailable, Meta's Muse Ember 1.1 may reply through OpenRouter. Reply providers receive messages, necessary conversation/tool history, and allowlisted app-state and diagnostic summaries. If a free OpenRouter offering is unavailable, the same model's paid offering may be used on the project's account. Voice transcripts, translations, audio, raw logs, complete settings, and keys are not automatically included.
 

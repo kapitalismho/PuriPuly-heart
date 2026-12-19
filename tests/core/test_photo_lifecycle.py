@@ -3,7 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -16,6 +18,7 @@ from puripuly_heart.core.photo.protocol import (
     PhotoStreamCompleted,
     PhotoTextDelta,
 )
+from puripuly_heart.core.photo.quota import HeliumQuota
 
 
 async def eventually(predicate) -> None:
@@ -76,7 +79,11 @@ class Harness:
         self.prepares = []
         self.scripts = list(scripts)
         self.google = google
-        self.route = PhotoRoute("google" if google else "luna", self.connect)
+        self.route = (
+            PhotoRoute("google", self.connect, HeliumQuota(), "gemini-3.5-flash-lite")
+            if google
+            else PhotoRoute("luna", self.connect)
+        )
 
         async def resolve():
             return self.route
@@ -104,9 +111,9 @@ class Harness:
 
     def connect(self, model):
         connection = Connection(
-            model or ("gemini-3.5-flash-lite" if self.google else "gpt-6-luna"),
+            model or ("gemini-helium" if self.google else "gpt-6-luna"),
             self.scripts.pop(0),
-            google=self.google,
+            google=self.google and model != "gpt-6-luna",
             clock=lambda: self.time,
         )
         self.connections.append(connection)
@@ -304,8 +311,8 @@ async def test_google_quota_fallback_consumes_second_send_and_does_not_retry_aga
         h.owner.pull(photo_id, "pull")
         await eventually(lambda: h.photo["phase"] == "failed")
         assert [c.model for c in h.connections] == [
+            "gemini-helium",
             "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite",
         ]
         assert h.owner.request_starts == 2
         assert h.photo["attempt_id"] == 2
@@ -327,11 +334,11 @@ async def test_partial_failure_clears_attempt_and_does_not_switch_model(tmp_path
     h = Harness(
         tmp_path,
         [
-            [first_text, PhotoProviderError("photo_quota_exhausted", quota=True)],
+            [first_text, PhotoProviderError("photo_provider_unavailable")],
             [
                 second,
                 block("new", "new translated", google=True),
-                PhotoStreamCompleted({}, "gemini-3.5-flash-lite"),
+                PhotoStreamCompleted({}, "gemini-helium"),
             ],
         ],
         google=True,
@@ -342,7 +349,7 @@ async def test_partial_failure_clears_attempt_and_does_not_switch_model(tmp_path
         await eventually(lambda: h.photo["attempt_id"] == 2)
         assert h.photo["blocks"] == []
         assert h.photo["preparations"] == []
-        assert [c.model for c in h.connections] == ["gemini-3.5-flash-lite"] * 2
+        assert [c.model for c in h.connections] == ["gemini-helium"] * 2
         assert any(
             s["photo"] and s["photo"]["attempt_id"] == 1 and s["photo"]["blocks"]
             for s in h.snapshots
@@ -350,6 +357,180 @@ async def test_partial_failure_clears_attempt_and_does_not_switch_model(tmp_path
         second.set()
         await eventually(lambda: h.photo["phase"] == "completed")
         assert [b["source"] for b in h.photo["blocks"]] == ["new"]
+    finally:
+        await h.owner.close()
+
+
+async def test_helium_preopen_failure_switches_and_records_primary_model(tmp_path):
+    done = [block(google=True), PhotoStreamCompleted({}, "gemini-3.5-flash-lite")]
+    h = Harness(tmp_path, [], google=True)
+    usage = HeliumQuota()
+    primary = Connection(
+        "gemini-helium",
+        [],
+        google=True,
+        preopen_error=PhotoProviderError("photo_quota_exhausted", quota=True),
+    )
+    fallback = Connection("gemini-3.5-flash-lite", done, google=True)
+    connections = iter((primary, fallback))
+
+    def connect(model):
+        connection = next(connections)
+        assert connection.model == model
+        h.connections.append(connection)
+        return connection
+
+    h.route = PhotoRoute("google", connect, usage, "gemini-3.5-flash-lite")
+    try:
+        h.owner.pull(await h.offer(), "pull")
+        await eventually(lambda: h.photo["phase"] == "completed")
+        assert [c.model for c in h.connections] == ["gemini-helium", "gemini-3.5-flash-lite"]
+        assert not any(stage == "failed" for stage, _ in h.measurements)
+        assert usage.remaining == 0
+    finally:
+        await h.owner.close()
+
+
+async def test_helium_preopen_failure_records_primary_model_diagnostic(tmp_path):
+    h = Harness(tmp_path, [], google=True)
+    error = PhotoProviderError("photo_authentication_failed", retryable=False)
+
+    def connect(model):
+        connection = Connection("gemini-helium", [], google=True, preopen_error=error)
+        h.connections.append(connection)
+        return connection
+
+    h.route = PhotoRoute("google", connect, HeliumQuota(), "gemini-3.5-flash-lite")
+    try:
+        h.owner.pull(await h.offer(), "pull")
+        await eventually(lambda: h.photo["phase"] == "failed")
+        assert any(
+            stage == "failed" and fields.get("model") == "gemini-helium"
+            for stage, fields in h.measurements
+        )
+    finally:
+        await h.owner.close()
+
+
+async def test_preparation_failure_records_primary_model_diagnostic(tmp_path):
+    async def fail_prepare(*args, **kwargs):
+        raise RuntimeError("private")
+
+    done = [block(google=True), PhotoStreamCompleted({}, "gemini-helium")]
+    h = Harness(tmp_path, [done], google=True, prepare=fail_prepare)
+    try:
+        h.owner.pull(await h.offer(), "pull")
+        await eventually(lambda: h.photo["phase"] == "failed")
+        assert any(
+            stage == "failed" and fields.get("model") == "gemini-helium"
+            for stage, fields in h.measurements
+        )
+    finally:
+        await h.owner.close()
+
+
+@pytest.mark.parametrize("model", ["gpt-6-luna", "gemini-3.5-flash-lite"])
+@pytest.mark.parametrize("quota", [True, False])
+async def test_helium_fallback_switches_parser_and_only_quota_skips_next_primary(
+    tmp_path, model, quota
+):
+    code = "photo_quota_exhausted" if quota else "photo_provider_unavailable"
+    success = [block(google=model != "gpt-6-luna"), PhotoStreamCompleted({}, model)]
+    h = Harness(
+        tmp_path,
+        [
+            [
+                PhotoTextDelta('{"blocks":[{"box_2d":[1,2,20,30],'),
+                PhotoProviderError(code, quota=quota),
+            ],
+            success,
+            success if quota else [block(google=True), PhotoStreamCompleted({}, "gemini-helium")],
+        ],
+        google=True,
+    )
+    usage = HeliumQuota()
+    h.route = PhotoRoute("google", h.connect, usage, model)
+    try:
+        h.owner.pull(await h.offer(), "pull")
+        await eventually(lambda: h.photo["phase"] == "completed")
+        assert h.owner.request_starts == 2
+        assert h.photo["blocks"][0]["translation"] == "translated"
+        assert usage.remaining == (0 if quota else 19)
+        h.owner.pull(await h.offer(), "second")
+        await eventually(lambda: h.photo["phase"] == "completed")
+        assert [c.model for c in h.connections] == [
+            "gemini-helium",
+            model,
+            model if quota else "gemini-helium",
+        ]
+    finally:
+        await h.owner.close()
+
+
+@pytest.mark.parametrize(("month", "hour"), [(1, 8), (7, 7)])
+async def test_helium_twentieth_send_persists_and_resets_at_pacific_midnight(tmp_path, month, hour):
+    now = datetime(2026, month, 5, hour - 1, 59, 59, tzinfo=timezone.utc)
+
+    def today():
+        return now.astimezone(ZoneInfo("America/Los_Angeles")).date()
+
+    path = tmp_path / "usage.json"
+    usage = HeliumQuota(path, today=today)
+    for _ in range(19):
+        await usage.record(today())
+    done = [block(google=True), PhotoStreamCompleted({}, "gemini-helium")]
+    h = Harness(
+        tmp_path,
+        [
+            done,
+            [PhotoProviderError("photo_allowance_exhausted", retryable=False, retry_after=86400)],
+            done,
+        ],
+        google=True,
+    )
+
+    async def not_limited():
+        return False
+
+    h.route = PhotoRoute("google", h.connect, usage, "gpt-6-luna", not_limited)
+    try:
+        first = await h.offer()
+        assert usage.remaining == 1
+        h.owner.pull(first, "pull")
+        await eventually(lambda: h.photo["phase"] == "completed")
+        restored = HeliumQuota(path, today=today)
+        assert restored.remaining == 0
+        h.route = PhotoRoute("google", h.connect, restored, "gpt-6-luna", not_limited)
+        h.owner.pull(await h.offer(), "direct")
+        await eventually(lambda: h.photo["phase"] == "failed")
+        assert h.owner.request_starts == 1
+        assert h.photo["failure_code"] == "photo_allowance_exhausted"
+        assert await h.owner.captured(capture(Path("capture.png")))
+        assert h.photo["phase"] == "limited"
+        assert not h.owner.pull(h.photo["photo_id"], "limited")
+        yesterday = today()
+        now = datetime(2026, month, 5, hour, tzinfo=timezone.utc)
+        await restored.record(yesterday, exhausted=True)
+        assert restored.remaining == 20
+        h.owner.pull(await h.offer(), "reset")
+        await eventually(lambda: h.photo["phase"] == "completed")
+        assert [c.model for c in h.connections] == ["gemini-helium", "gpt-6-luna", "gemini-helium"]
+        assert restored.remaining == 19
+    finally:
+        await h.owner.close()
+
+
+async def test_quota_after_first_block_neither_switches_nor_resends_exhausted_helium(tmp_path):
+    h = Harness(
+        tmp_path,
+        [[block(google=True), PhotoProviderError("photo_quota_exhausted", quota=True)]],
+        google=True,
+    )
+    try:
+        h.owner.pull(await h.offer(), "pull")
+        await eventually(lambda: h.photo["phase"] == "failed")
+        assert h.route.helium.remaining == 0
+        assert [c.model for c in h.connections] == ["gemini-helium"]
     finally:
         await h.owner.close()
 
@@ -608,7 +789,7 @@ async def test_every_block_accumulates_and_stage_timing_starts_at_send_not_pull(
                 PhotoTextDelta('"source":"one\\ntwo",'),
                 complete,
                 PhotoTextDelta(
-                    '"layout":"center","translation":"translated"},'
+                    '"layout":"center","font":"hand","translation":"translated"},'
                     '{"bbox":[100,100,200,200],"source":"second","translation":"second translated"}]}'
                 ),
                 PhotoStreamCompleted({}, "gpt-6-luna"),
@@ -633,6 +814,8 @@ async def test_every_block_accumulates_and_stage_timing_starts_at_send_not_pull(
         await eventually(lambda: h.photo["phase"] == "completed")
         assert [b["block_id"] for b in h.photo["blocks"]] == [0, 1]
         assert h.photo["blocks"][0]["layout"] == "center"
+        assert h.photo["blocks"][0]["font"] == "hand"
+        assert "font" not in h.photo["blocks"][1]
         assert "layout" not in h.photo["blocks"][1]
         assert (
             next(fields["duration_ms"] for stage, fields in h.measurements if stage == "ttft")

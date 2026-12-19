@@ -53,6 +53,11 @@ from puripuly_heart.core.messages import (
     TransactionResult,
     UserMessageRef,
 )
+from puripuly_heart.core.openrouter.managed_operation_rejections import (
+    discord_message_key_for_rejection_fields,
+    is_operation_binding_fields,
+    is_precreation_rejection_fields,
+)
 
 logger = logging.getLogger(__name__)
 _operation_evidence: ContextVar[tuple[ErrorDiagnostics, ...]] = ContextVar(
@@ -630,10 +635,18 @@ class ManagedConnectionAuthService:
         settings_values: Mapping[str, object],
     ) -> TransactionResult:
         unknown = _issue_failure_unknown_outcome(issue_result)
+        issue_fields = (
+            issue_result.diagnostics.fields if issue_result.diagnostics is not None else {}
+        )
         if issue_result.diagnostics is not None:
             _retain_secondary(issue_result.diagnostics)
         if issue_result.diagnostics is not None and (
-            issue_result.diagnostics.fields.get("dispatch_certainty") == "not_dispatched"
+            issue_fields.get("dispatch_certainty") == "not_dispatched"
+            or is_precreation_rejection_fields(issue_fields)
+            or (
+                is_operation_binding_fields(issue_fields)
+                and issue_fields.get("operation_binding_matches_request") is False
+            )
         ):
             await self._clear_terminal_operation_safe()
             return issue_result
@@ -895,11 +908,27 @@ class ManagedConnectionAuthService:
                     return acknowledged
                 pending_probe = "fetch"
                 continue
-            if probe.client_action == "retry_authorized":
+            if probe.client_action == "retry_authorized" or (
+                probe.operation_status in {"AUTHENTICATED", "ISSUE_READY"}
+                and probe.client_action == "wait"
+            ):
                 resume_authorized_seen = True
                 resumed = await self._call_resume(operation, resume_token)
                 if resumed is not None and resumed.diagnostics is not None:
                     last_diagnostics = resumed.diagnostics
+                if (
+                    resumed is not None
+                    and not resumed.succeeded
+                    and resumed.diagnostics is not None
+                    and is_precreation_rejection_fields(resumed.diagnostics.fields)
+                ):
+                    await self._clear_terminal_operation_safe()
+                    return _operation_rejection_result(
+                        request,
+                        operation=operation,
+                        probe=resumed,
+                        diagnostics=resumed.diagnostics,
+                    )
                 if resumed is not None and (
                     resumed.operation_status == "FAILED"
                     or resumed.client_action == "action_required"
@@ -923,6 +952,7 @@ class ManagedConnectionAuthService:
                             broker_result=resumed_converted,
                             settings_values=settings_values,
                         )
+                    reissue_unknown_outcome = False
                     if (
                         resumed.operation_status == "RETRY_READY"
                         and discord_result is not None
@@ -947,6 +977,22 @@ class ManagedConnectionAuthService:
                         if not _issue_failure_unknown_outcome(reissued):
                             await self._clear_terminal_operation_safe()
                             return reissued
+                        reissue_unknown_outcome = True
+                    stalled_resume_state = resumed.operation_status in {
+                        "AUTHENTICATED",
+                        "ISSUE_READY",
+                    } or (
+                        resumed.operation_status == "RETRY_READY"
+                        and (discord_result is None or reissue_used)
+                    )
+                    if not reissue_unknown_outcome and stalled_resume_state:
+                        await self._clear_terminal_operation_safe()
+                        return _operation_rejection_result(
+                            request,
+                            operation=operation,
+                            probe=resumed,
+                            diagnostics=resumed.diagnostics,
+                        )
                 pending_probe = "fetch"
                 continue
             if probe.client_action == "action_required":
@@ -1857,6 +1903,36 @@ def _operation_recovery_pending_result(
                 "status_polls": polls,
                 "secret_write_succeeded": None,
                 "settings_commit_succeeded": None,
+            },
+        ),
+    )
+
+
+def _operation_rejection_result(
+    request: ManagedConnectionAuthRequest,
+    *,
+    operation: ManagedOperationIdentity,
+    probe: ManagedOperationStatusResult,
+    diagnostics: ErrorDiagnostics | None = None,
+) -> TransactionResult:
+    fields = diagnostics.fields if diagnostics is not None else {}
+    message_key = discord_message_key_for_rejection_fields(fields)
+    cause = sanitize_diagnostics(diagnostics) if diagnostics is not None else None
+    return TransactionResult(
+        status=TRANSACTION_STATUS_PROVIDER_VERIFICATION_FAILED,
+        message=_operation_message(message_key),
+        diagnostics=_metadata_diagnostics(
+            operation="recover_managed_operation",
+            code="managed_operation_resume_failed",
+            cause=cause,
+            fields={
+                "phase": "remote_managed_operation_recovery",
+                "local_secret_key": request.local_secret_key,
+                "managed_operation_id": operation.operation_id,
+                "operation_status": probe.operation_status,
+                "client_action": probe.client_action,
+                "secret_write_succeeded": False,
+                "settings_commit_succeeded": False,
             },
         ),
     )

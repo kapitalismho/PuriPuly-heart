@@ -44,6 +44,12 @@ importers:
         specifier: ^4.170.0
         version: 4.170.0(@cloudflare/workers-types@5.20261201.1)(@types/node@22.20.5)(vitest@4.1.12(@types/node@22.20.5)(vite@8.4.1(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.9.1)))
 
+  services/homepage:
+    devDependencies:
+      wrangler:
+        specifier: ^4.170.0
+        version: 4.170.0(@cloudflare/workers-types@5.20261201.1)(@types/node@22.20.5)(vitest@4.1.12(@types/node@22.20.5)(vite@8.4.1(@types/node@22.20.5)(esbuild@0.28.2)(yaml@2.9.1)))
+
 packages:
 
   '@cloudflare/kv-asset-handler@0.5.1':

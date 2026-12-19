@@ -42,6 +42,8 @@ from puripuly_heart.config.resolved import (
     ResolvedLLMAttemptPlan,
     ResolvedLLMConfig,
     ResolvedLLMFallbackPlan,
+    ResolvedLLMRoutePlan,
+    ResolvedLLMRouteState,
     ResolvedLLMTarget,
     ResolvedOptionValue,
     ResolvedOverlayConfig,
@@ -69,6 +71,9 @@ TRANSLATION_MODEL_CUSTOM_HTTP: Final = "custom_http"
 
 _FIRST_HEDGE_DELAY_MS: Final = 1300
 _EMERGENCY_HEDGE_DELAY_MS: Final = 4400
+_SECONDARY_FALLBACK_DELAY_MS: Final = 4000
+_ROUTE_COOLDOWN_MS: Final = 3_600_000
+_ROUTE_PROBE_WINDOW_MS: Final = 1300
 _LOSER_GRACE_MS: Final = 50
 
 TranslationModelName: TypeAlias = Literal[
@@ -1645,6 +1650,153 @@ def _fallback_plan_for_target(
     )
 
 
+def _route_openrouter_target(
+    *,
+    translation: TranslationRuntimeIntent,
+    openrouter: OpenRouterRuntimeIntent,
+    model: str,
+    models: tuple[str, ...] = (),
+    provider_routing: str,
+) -> ResolvedLLMTarget:
+    return _resolved_openrouter_target(
+        model=model,
+        models=models,
+        source=_openrouter_source_for_translation(translation.connection, openrouter),
+        openrouter=openrouter,
+        provider_routing=provider_routing,
+        managed_credential_kind=_openrouter_managed_credential_kind_for_translation(
+            translation.connection,
+            openrouter,
+        ),
+    )
+
+
+def _route_plan_for_target(
+    translation: TranslationRuntimeIntent,
+    *,
+    primary: ResolvedLLMTarget,
+    fallback_plan: ResolvedLLMFallbackPlan,
+    openrouter: OpenRouterRuntimeIntent,
+) -> ResolvedLLMRoutePlan | None:
+    if primary.provider != PROVIDER_OPENROUTER:
+        return None
+    primary_attempt = ResolvedLLMAttemptPlan(target=primary)
+    retry_attempt = ResolvedLLMAttemptPlan(
+        target=fallback_plan.target,
+        start_after_ms=fallback_plan.timeout_ms,
+        start_on_primary_error=fallback_plan.start_on_primary_error,
+    )
+    if translation.model == TRANSLATION_MODEL_DEEPSEEK_V4_FLASH_41:
+        wafer_target = _route_openrouter_target(
+            translation=translation,
+            openrouter=openrouter,
+            model=OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41,
+            provider_routing="deepseek_v4_flash_41_wafer",
+        )
+        official_target = _route_openrouter_target(
+            translation=translation,
+            openrouter=openrouter,
+            model=OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41,
+            provider_routing="deepseek_v4_flash_41_official",
+        )
+        return ResolvedLLMRoutePlan(
+            states=(
+                ResolvedLLMRouteState(
+                    name="primary",
+                    attempts=(
+                        primary_attempt,
+                        retry_attempt,
+                        ResolvedLLMAttemptPlan(
+                            target=wafer_target,
+                            start_after_ms=_SECONDARY_FALLBACK_DELAY_MS,
+                            start_on_retryable_errors_from=(0, 1),
+                            promote_route="alternate",
+                        ),
+                        ResolvedLLMAttemptPlan(
+                            target=official_target,
+                            start_after_attempt_index=2,
+                            start_after_attempt_ms=_FIRST_HEDGE_DELAY_MS,
+                            start_on_retryable_errors_from=(2,),
+                            promote_route="official",
+                        ),
+                    ),
+                ),
+                ResolvedLLMRouteState(
+                    name="alternate",
+                    attempts=(
+                        ResolvedLLMAttemptPlan(target=wafer_target),
+                        ResolvedLLMAttemptPlan(
+                            target=wafer_target,
+                            start_after_ms=_FIRST_HEDGE_DELAY_MS,
+                            start_on_primary_error=True,
+                        ),
+                        ResolvedLLMAttemptPlan(
+                            target=official_target,
+                            start_after_ms=_SECONDARY_FALLBACK_DELAY_MS,
+                            start_on_retryable_errors_from=(0, 1),
+                            promote_route="official",
+                        ),
+                    ),
+                ),
+                ResolvedLLMRouteState(
+                    name="official",
+                    attempts=(
+                        ResolvedLLMAttemptPlan(target=official_target),
+                        ResolvedLLMAttemptPlan(
+                            target=official_target,
+                            start_after_ms=_FIRST_HEDGE_DELAY_MS,
+                            start_on_primary_error=True,
+                        ),
+                    ),
+                ),
+            ),
+            cooldown_ms=_ROUTE_COOLDOWN_MS,
+            probe_window_ms=_ROUTE_PROBE_WINDOW_MS,
+        )
+    if translation.model == TRANSLATION_MODEL_GEMMA4_26B_31B:
+        alternate_target = _route_openrouter_target(
+            translation=translation,
+            openrouter=openrouter,
+            model=OPENROUTER_MODEL_GEMMA_4_31B_IT,
+            models=(
+                OPENROUTER_MODEL_GEMMA_4_31B_IT,
+                OPENROUTER_MODEL_GEMMA_4_26B_A4B_IT,
+            ),
+            provider_routing="gemma4_alternate_pool",
+        )
+        return ResolvedLLMRoutePlan(
+            states=(
+                ResolvedLLMRouteState(
+                    name="primary",
+                    attempts=(
+                        primary_attempt,
+                        retry_attempt,
+                        ResolvedLLMAttemptPlan(
+                            target=alternate_target,
+                            start_after_ms=_SECONDARY_FALLBACK_DELAY_MS,
+                            start_on_retryable_errors_from=(0, 1),
+                            promote_route="alternate",
+                        ),
+                    ),
+                ),
+                ResolvedLLMRouteState(
+                    name="alternate",
+                    attempts=(
+                        ResolvedLLMAttemptPlan(target=alternate_target),
+                        ResolvedLLMAttemptPlan(
+                            target=alternate_target,
+                            start_after_ms=_FIRST_HEDGE_DELAY_MS,
+                            start_on_primary_error=True,
+                        ),
+                    ),
+                ),
+            ),
+            cooldown_ms=_ROUTE_COOLDOWN_MS,
+            probe_window_ms=_ROUTE_PROBE_WINDOW_MS,
+        )
+    return None
+
+
 def _emergency_plan_for_primary(
     translation: TranslationRuntimeIntent,
     *,
@@ -1679,6 +1831,7 @@ def resolve_llm_config(runtime_input: RuntimeResolutionInput) -> ResolvedLLMConf
     direct = runtime_input.direct
     primary = _resolve_translation_target(translation, openrouter=openrouter, direct=direct)
     fallback_plan: ResolvedLLMFallbackPlan | None = None
+    route_plan: ResolvedLLMRoutePlan | None = None
     attempts: list[ResolvedLLMAttemptPlan] = [
         ResolvedLLMAttemptPlan(target=primary),
     ]
@@ -1694,20 +1847,29 @@ def resolve_llm_config(runtime_input: RuntimeResolutionInput) -> ResolvedLLMConf
             translation=translation,
             openrouter=openrouter,
         )
-        attempts.append(
-            ResolvedLLMAttemptPlan(
-                target=fallback_plan.target,
-                start_after_ms=fallback_plan.start_after_ms,
-                start_on_primary_error=fallback_plan.start_on_primary_error,
-            )
-        )
-        emergency_plan = _emergency_plan_for_primary(
+        route_plan = _route_plan_for_target(
             translation,
             primary=primary,
+            fallback_plan=fallback_plan,
             openrouter=openrouter,
         )
-        if emergency_plan is not None:
-            attempts.append(emergency_plan)
+        if route_plan is not None:
+            attempts = list(route_plan.states[0].attempts)
+        else:
+            attempts.append(
+                ResolvedLLMAttemptPlan(
+                    target=fallback_plan.target,
+                    start_after_ms=fallback_plan.start_after_ms,
+                    start_on_primary_error=fallback_plan.start_on_primary_error,
+                )
+            )
+            emergency_plan = _emergency_plan_for_primary(
+                translation,
+                primary=primary,
+                openrouter=openrouter,
+            )
+            if emergency_plan is not None:
+                attempts.append(emergency_plan)
 
     return ResolvedLLMConfig(
         primary=primary,
@@ -1715,6 +1877,7 @@ def resolve_llm_config(runtime_input: RuntimeResolutionInput) -> ResolvedLLMConf
         attempts=tuple(attempts),
         loser_grace_ms=_LOSER_GRACE_MS,
         concurrency_limit=translation.concurrency_limit,
+        route_plan=route_plan,
     )
 
 

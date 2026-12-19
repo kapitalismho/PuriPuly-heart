@@ -297,6 +297,8 @@ async def test_httpx_openrouter_client_builds_reasoning_disabled_request_with_la
     headers = fake_client.last_request["headers"]
     assert headers["Authorization"] == "Bearer test-key"
     assert headers["Content-Type"] == "application/json"
+    assert headers["HTTP-Referer"] == "https://puripulyheart.salee.sarl"
+    assert headers["X-OpenRouter-Title"] == "PuriPuly-heart"
 
     body = fake_client.last_request["json"]
     assert body["model"] == "google/gemma-4-26b-a4b-it"
@@ -451,7 +453,7 @@ async def test_httpx_openrouter_client_deepseek_41_routing_is_strict(
 
     client = HttpxOpenRouterClient(
         api_key="test-key",
-        model="deepseek/deepseek-v4.1-flash-1017",
+        model="deepseek/deepseek-v4.1-flash-1214",
         base_url="https://example",
         routing_mode=OpenRouterRoutingMode.LATENCY,
         provider_routing=provider_routing,
@@ -465,7 +467,7 @@ async def test_httpx_openrouter_client_deepseek_41_routing_is_strict(
 
     body = fake_client.last_request["json"]
     assert body["provider"] == {
-        "only": ["inference-net", "morph/fp8"],
+        "only": ["inference-net"],
         "allow_fallbacks": False,
     }
 
@@ -479,7 +481,7 @@ async def test_httpx_openrouter_client_deepseek_41_model_overrides_stale_route(
 
     client = HttpxOpenRouterClient(
         api_key="test-key",
-        model="deepseek/deepseek-v4.1-flash-1017",
+        model="deepseek/deepseek-v4.1-flash-1214",
         base_url="https://example",
         provider_routing=OpenRouterProviderRouting.GEMMA4_26B_31B_LATENCY,
     )
@@ -492,7 +494,7 @@ async def test_httpx_openrouter_client_deepseek_41_model_overrides_stale_route(
 
     body = fake_client.last_request["json"]
     assert body["provider"] == {
-        "only": ["inference-net", "morph/fp8"],
+        "only": ["inference-net"],
         "allow_fallbacks": False,
     }
 
@@ -532,10 +534,192 @@ async def test_resolved_deepseek_fallback_preserves_primary_provider_pool(
         target_language="zh-CN",
     )
     body = fake_client.last_request["json"]
-    assert body["model"] == "deepseek/deepseek-v4.1-flash-1017"
+    assert body["model"] == "deepseek/deepseek-v4.1-flash-1214"
     assert body["provider"] == {
-        "only": ["inference-net", "morph/fp8"],
+        "only": ["inference-net"],
         "allow_fallbacks": False,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider_routing", "expected_provider"),
+    [
+        (
+            OpenRouterProviderRouting.DEEPSEEK_V4_FLASH_41_WAFER,
+            {"only": ["wafer/us"], "allow_fallbacks": False},
+        ),
+        (
+            OpenRouterProviderRouting.DEEPSEEK_V4_FLASH_41_OFFICIAL,
+            {"only": ["deepseek"], "allow_fallbacks": False},
+        ),
+    ],
+)
+async def test_httpx_openrouter_client_deepseek_41_additional_routes(
+    monkeypatch,
+    provider_routing: OpenRouterProviderRouting,
+    expected_provider: dict[str, object],
+) -> None:
+    fake_client = FakeAsyncClient()
+    monkeypatch.setattr("httpx.AsyncClient", lambda **_kwargs: fake_client)
+
+    client = HttpxOpenRouterClient(
+        api_key="test-key",
+        model="deepseek/deepseek-v4.1-flash-1214",
+        base_url="https://example",
+        provider_routing=provider_routing,
+    )
+    await client.translate(
+        text="hello",
+        system_prompt="SYSTEM",
+        source_language="ko-KR",
+        target_language="zh-CN",
+    )
+
+    body = fake_client.last_request["json"]
+    assert body["model"] == "deepseek/deepseek-v4.1-flash-1214"
+    assert body["provider"] == expected_provider
+
+
+@pytest.mark.parametrize("primary_connection", ["managed", "managed_china", "openrouter"])
+def test_resolved_deepseek_route_plan_has_sticky_failover_tiers(
+    primary_connection: str,
+) -> None:
+    resolved = resolve_llm_config(
+        RuntimeResolutionInput(
+            translation=TranslationRuntimeIntent(
+                model="deepseek_v4_flash_41",
+                connection=primary_connection,
+            ),
+            openrouter=OpenRouterRuntimeIntent(selected_source="byok"),
+        )
+    )
+
+    plan = resolved.route_plan
+    assert plan is not None
+    assert [state.name for state in plan.states] == ["primary", "alternate", "official"]
+    assert plan.cooldown_ms == 3_600_000
+    assert plan.probe_window_ms == 1300
+    primary_state = plan.states[0]
+    assert resolved.attempts == primary_state.attempts
+    assert [attempt.target.provider_routing for attempt in primary_state.attempts] == [
+        "deepseek_v4_flash_41_strict",
+        "deepseek_v4_flash_41_strict",
+        "deepseek_v4_flash_41_wafer",
+        "deepseek_v4_flash_41_official",
+    ]
+    assert primary_state.attempts[0].start_after_ms == 0
+    assert primary_state.attempts[1].start_after_ms == 1300
+    assert primary_state.attempts[1].start_on_primary_error is True
+    wafer = primary_state.attempts[2]
+    assert wafer.start_after_ms == 4000
+    assert wafer.start_on_retryable_errors_from == (0, 1)
+    assert wafer.promote_route == "alternate"
+    assert wafer.target.credential == resolved.primary.credential
+    official = primary_state.attempts[3]
+    assert official.start_after_attempt_index == 2
+    assert official.start_after_attempt_ms == 1300
+    assert official.start_on_retryable_errors_from == (2,)
+    assert official.promote_route == "official"
+    alternate_state = plan.states[1]
+    assert alternate_state.attempts[0].target == wafer.target
+    assert alternate_state.attempts[1].start_after_ms == 1300
+    assert alternate_state.attempts[2].target == official.target
+    assert alternate_state.attempts[2].start_after_ms == 4000
+    assert alternate_state.attempts[2].promote_route == "official"
+    official_state = plan.states[2]
+    assert official_state.attempts[0].target == official.target
+    assert official_state.attempts[1].start_after_ms == 1300
+    assert official_state.attempts[1].start_on_primary_error is True
+
+
+@pytest.mark.parametrize("connection", ["managed", "openrouter", "openrouter_korea"])
+def test_resolved_gemma_route_plan_uses_friendli_akash_alternate_pool(
+    connection: str,
+) -> None:
+    resolved = resolve_llm_config(
+        RuntimeResolutionInput(
+            translation=TranslationRuntimeIntent(
+                model="gemma4_26b_31b",
+                connection=connection,
+            ),
+            openrouter=OpenRouterRuntimeIntent(
+                selected_source="managed" if connection == "managed" else "byok"
+            ),
+        )
+    )
+
+    plan = resolved.route_plan
+    assert plan is not None
+    assert [state.name for state in plan.states] == ["primary", "alternate"]
+    assert plan.cooldown_ms == 3_600_000
+    assert plan.probe_window_ms == 1300
+    primary_state = plan.states[0]
+    assert resolved.attempts == primary_state.attempts
+    assert primary_state.attempts[0].target == resolved.primary
+    if connection == "openrouter_korea":
+        assert primary_state.attempts[0].target.provider_routing == "gemma4_31b_korea"
+        assert primary_state.attempts[1].target.provider_routing == "gemma4_26b_31b_latency"
+        assert primary_state.attempts[1].target.models == (
+            "google/gemma-4-26b-a4b-it",
+            "google/gemma-4-31b-it",
+        )
+    else:
+        assert primary_state.attempts[0].target.provider_routing == "gemma4_26b_31b_latency"
+        assert primary_state.attempts[1].target == resolved.primary
+    assert primary_state.attempts[1].start_after_ms == 1300
+    alternate_attempt = primary_state.attempts[2]
+    assert alternate_attempt.start_after_ms == 4000
+    assert alternate_attempt.start_on_retryable_errors_from == (0, 1)
+    assert alternate_attempt.promote_route == "alternate"
+    alternate = alternate_attempt.target
+    assert alternate.provider_routing == "gemma4_alternate_pool"
+    assert alternate.model == "google/gemma-4-31b-it"
+    assert alternate.models == (
+        "google/gemma-4-31b-it",
+        "google/gemma-4-26b-a4b-it",
+    )
+    alternate_state = plan.states[1]
+    assert alternate_state.attempts[0].target == alternate
+    assert alternate_state.attempts[1].target == alternate
+    assert alternate_state.attempts[1].start_after_ms == 1300
+    assert alternate_state.attempts[1].start_on_primary_error is True
+
+
+@pytest.mark.asyncio
+async def test_httpx_openrouter_client_gemma_alternate_pool_request(
+    monkeypatch,
+) -> None:
+    fake_client = FakeAsyncClient()
+    monkeypatch.setattr("httpx.AsyncClient", lambda **_kwargs: fake_client)
+
+    client = HttpxOpenRouterClient(
+        api_key="test-key",
+        model="google/gemma-4-31b-it",
+        models=(
+            "google/gemma-4-31b-it",
+            "google/gemma-4-26b-a4b-it",
+        ),
+        base_url="https://example",
+        provider_routing=OpenRouterProviderRouting.GEMMA4_ALTERNATE_POOL,
+    )
+    await client.translate(
+        text="hello",
+        system_prompt="SYSTEM",
+        source_language="ko-KR",
+        target_language="en",
+    )
+
+    body = fake_client.last_request["json"]
+    assert body["models"] == [
+        "google/gemma-4-31b-it",
+        "google/gemma-4-26b-a4b-it",
+    ]
+    assert body["provider"] == {
+        "only": ["friendli", "akashml/fp4"],
+        "max_price": {"prompt": 0.19, "completion": 0.41},
+        "sort": {"by": "latency", "partition": "none"},
+        "allow_fallbacks": True,
     }
 
 

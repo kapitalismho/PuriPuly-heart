@@ -134,6 +134,108 @@ def _transition_without_capture(
 
 
 @pytest.mark.asyncio
+async def test_peer_source_mode_change_refreshes_managed_gemma_prefix_after_persist() -> None:
+    base = AppSettingsVNext()
+    manual = replace(
+        base,
+        intent=replace(
+            base.intent,
+            translation=replace(
+                base.intent.translation,
+                model="managed_gemma",
+                connection="cpu",
+            ),
+            languages=replace(
+                base.intent.languages,
+                peer_source_mode="manual",
+                peer_source_language="en",
+                peer_target_language="ko",
+            ),
+        ),
+    )
+    automatic = replace(
+        manual,
+        intent=replace(
+            manual.intent,
+            languages=replace(manual.intent.languages, peer_source_mode="auto"),
+        ),
+    )
+    owner = TranslationRuntimeConfigurationOwner(
+        build_translation_runtime_config(project_translation_runtime_settings_from_vnext(manual))
+    )
+    adapter = _adapter_for_apply(owner)
+    rebuilt: list[bool] = []
+
+    async def rebuild() -> bool:
+        rebuilt.append(True)
+        return True
+
+    adapter._rebuild_managed_gemma = rebuild
+    transition = replace(
+        _transition_without_capture(manual, automatic),
+        peer_source_mode_changed=True,
+    )
+
+    await adapter.apply_after_persist(
+        transition,
+        strict_runtime_errors=True,
+        reload_settings_view=False,
+    )
+
+    assert rebuilt == [True]
+    assert owner.snapshot().value.peer_source_mode == "auto"
+
+
+@pytest.mark.asyncio
+async def test_preset_peer_source_change_refreshes_managed_gemma_prefix() -> None:
+    base = AppSettingsVNext()
+    manual = replace(
+        base,
+        intent=replace(
+            base.intent,
+            translation=replace(
+                base.intent.translation,
+                model="managed_gemma",
+                connection="cpu",
+            ),
+            languages=replace(
+                base.intent.languages,
+                peer_source_mode="manual",
+                peer_source_language="en",
+                peer_target_language="ko",
+            ),
+        ),
+    )
+    automatic = replace(
+        manual,
+        intent=replace(
+            manual.intent,
+            languages=replace(manual.intent.languages, peer_source_mode="auto"),
+        ),
+    )
+    owner = TranslationRuntimeConfigurationOwner(
+        build_translation_runtime_config(project_translation_runtime_settings_from_vnext(manual))
+    )
+    adapter = _adapter_for_apply(owner)
+    adapter._state = SimpleNamespace(preset_language_cleanup=set())
+    adapter._runtime_signatures = SimpleNamespace(
+        last_llm_selection=("managed_gemma", "managed_gemma", "cpu"),
+    )
+    rebuilt: list[bool] = []
+
+    async def rebuild() -> bool:
+        rebuilt.append(True)
+        return True
+
+    adapter._rebuild_managed_gemma = rebuild
+
+    await adapter.apply_preset_configuration(automatic)
+
+    assert rebuilt == [True]
+    assert owner.snapshot().value.peer_source_mode == "auto"
+
+
+@pytest.mark.asyncio
 async def test_kanaria_hint_change_rebinds_idle_self_for_recognition_probe(
     tmp_path, monkeypatch
 ) -> None:

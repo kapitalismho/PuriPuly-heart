@@ -22,11 +22,15 @@ from tests.core.test_external_network import loopback_websocket_server
 
 
 @pytest.mark.parametrize(
-    ("target", "wire_target", "remote_close"),
-    [("zh-TW", "zh-Hant", False), ("zh-CN", "zh-Hans", True), ("pt", "pt-BR", False)],
+    ("target", "wire_target", "target_name", "remote_close", "echo"),
+    [
+        ("zh-TW", "zh-Hant", "Chinese (Traditional)", False, True),
+        ("zh-CN", "zh-Hans", "Chinese (Simplified)", True, False),
+        ("pt", "pt-BR", "Portuguese", False, True),
+    ],
 )
 async def test_live_translate_wire_delivers_independent_deltas_across_turn_complete(
-    certificates, monkeypatch, target, wire_target, remote_close
+    certificates, monkeypatch, target, wire_target, target_name, remote_close, echo
 ):
     root, _, contexts = certificates
     monkeypatch.setenv("SSL_CERT_FILE", str(root))
@@ -70,6 +74,7 @@ async def test_live_translate_wire_delivers_independent_deltas_across_turn_compl
         session = await backend.open_session(
             source_language="ko",
             target_language=target,
+            echo_target_language=echo,
             on_source=lambda text, lang: received.put_nowait(("source", text, lang)),
             on_translation=lambda text: received.put_nowait(("translation", text)),
             on_error=lambda: received.put_nowait(("transport_failed",)),
@@ -97,8 +102,17 @@ async def test_live_translate_wire_delivers_independent_deltas_across_turn_compl
                 "responseModalities": ["AUDIO"],
                 "translationConfig": {
                     "targetLanguageCode": wire_target,
-                    "echoTargetLanguage": False,
+                    "echoTargetLanguage": echo,
                 },
+            },
+            "systemInstruction": {
+                "parts": [
+                    {
+                        "text": "The speaker is speaking Korean. "
+                        f"Translate the Korean speech into {target_name}."
+                    }
+                ],
+                "role": "user",
             },
             "inputAudioTranscription": {},
             "outputAudioTranscription": {},
@@ -251,6 +265,7 @@ async def test_socket_close_failure_retries_real_unreleased_connection(
             GeminiLiveTranslateBackend(api_key="synthetic").open_session(
                 source_language="ko",
                 target_language="en",
+                echo_target_language=True,
                 on_source=lambda *_: pytest.fail("retired input"),
                 on_translation=lambda *_: pytest.fail("retired output"),
                 on_error=lambda: pytest.fail("retired errors"),
@@ -310,6 +325,7 @@ async def test_cancelled_client_preparation_releases_late_resources(monkeypatch,
         GeminiLiveTranslateBackend(api_key="synthetic").open_session(
             source_language="ko",
             target_language="en",
+            echo_target_language=True,
             on_source=lambda *_: pytest.fail("retired input"),
             on_translation=lambda *_: pytest.fail("retired output"),
             on_error=lambda: pytest.fail("retired errors"),

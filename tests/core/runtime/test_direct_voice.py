@@ -28,6 +28,11 @@ class Clock:
             await asyncio.sleep(0)
 
 
+async def run_for(clock: Clock, seconds: float, step: float = 0.1) -> None:
+    for _ in range(round(seconds / step)):
+        await clock.advance(step)
+
+
 @pytest.fixture
 async def clock(monkeypatch) -> Clock:
     controlled = Clock()
@@ -68,7 +73,11 @@ class Session:
 
 class Harness:
     def __init__(
-        self, targets: tuple[str, ...] = ("en", "ja"), *, track_continuations: bool = False
+        self,
+        targets: tuple[str, ...] = ("en", "ja"),
+        *,
+        track_continuations: bool = False,
+        channel: str = "self",
     ) -> None:
         self.sessions: dict[str, list[Session]] = {target: [] for target in targets}
         self.startup: dict[str, asyncio.Event] = {}
@@ -79,8 +88,9 @@ class Harness:
         self.progress: list[str] = []
         self.snapshots: list[DirectVoiceSnapshot] = []
         self.failures: list[tuple[str, DirectVoiceFailureReason]] = []
+        self.echo: list[bool] = []
         self.channel = DirectVoiceChannel(
-            channel="self",
+            channel=channel,
             source_language="ko",
             target_languages=targets,
             open_session=self.open_session,
@@ -95,8 +105,16 @@ class Harness:
         self.continuations.append((new, predecessor))
 
     async def open_session(
-        self, *, source_language, target_language, on_source, on_translation, on_error
+        self,
+        *,
+        source_language,
+        target_language,
+        echo_target_language,
+        on_source,
+        on_translation,
+        on_error,
     ) -> Session:
+        self.echo.append(echo_target_language)
         session = Session(
             on_source, on_translation, on_error, release_write=self.writes.get(target_language)
         )
@@ -134,7 +152,7 @@ async def test_target_first_and_canonical_source_across_utterances(clock):
         await clock.advance()
         assert h.sessions == {"en": [en], "ja": [ja]}
         assert not en.audio
-        assert ja.audio[0] is first_pcm
+        assert ja.audio[0] == b"\x01\x00" + first_pcm
         ja.source("noncanonical", "ko-KR")
         ja.translation(" ")
         assert not h.progress
@@ -146,7 +164,7 @@ async def test_target_first_and_canonical_source_across_utterances(clock):
 
         h.startup["en"].set()
         await clock.advance()
-        assert en.audio[0] is first_pcm
+        assert en.audio[0] == b"\x01\x00" + first_pcm
         en.source("안녕", "ko-KR")
         en.translation("Hello")
         await clock.advance()
@@ -156,7 +174,7 @@ async def test_target_first_and_canonical_source_across_utterances(clock):
         assert (both.source_text, both.translations) == ("안녕", ("Hello", "早い"))
 
         h.channel.feed(b"\0\0", speech=False)
-        await clock.advance(4.3)
+        await run_for(clock, 5.5)
         final = h.snapshots[-1]
         assert final.final and final.utterance_id == first.utterance_id
         assert final.revision > both.revision
@@ -177,6 +195,100 @@ async def test_target_first_and_canonical_source_across_utterances(clock):
         second = h.snapshots[-1]
         assert second.utterance_id == h.reservations[1] != final.utterance_id
         assert (second.source_text, second.translations) == ("", ("", "次"))
+    finally:
+        await h.channel.close()
+
+
+async def test_lagging_translation_holds_following_speech_until_its_block_completes(clock):
+    h = Harness(("en",))
+    speech = b"\x02\x00"
+
+    async def speak(seconds: float) -> None:
+        h.channel.feed(speech, speech=True)
+        await clock.advance(seconds)
+
+    try:
+        await speak(0)
+        session = h.sessions["en"][0]
+        session.source("이번 주말에 여행", "ko")
+        session.translation("This weekend I'm going")
+        await speak(1.0)
+        session.source(" 가기로 했어.", "ko")
+        await speak(1.0)
+        session.source(" 오, 저기", "ko")
+        await speak(1.0)
+        assert h.snapshots[-1].source_text == "이번 주말에 여행 가기로 했어."
+        assert not any(snapshot.final for snapshot in h.snapshots)
+
+        session.translation(" on a trip. Oh,")
+        await speak(0)
+        session.source(" 배 좀 봐.", "ko")
+        await speak(1.0)
+        session.translation(" look at that boat.")
+        await clock.advance()
+        finals = [snapshot for snapshot in h.snapshots if snapshot.final]
+        assert [(s.source_text, s.translations) for s in finals] == [
+            ("이번 주말에 여행 가기로 했어.", ("This weekend I'm going on a trip.",)),
+            ("오, 저기 배 좀 봐.", ("Oh, look at that boat.",)),
+        ]
+        assert len(h.reservations) == 2 and not h.failures
+    finally:
+        await h.channel.close()
+
+
+async def test_pause_closes_unpunctuated_source_only_after_recognition_catches_up(clock):
+    h = Harness(("en",))
+    try:
+        h.channel.feed(b"\x02\x00", speech=True)
+        await clock.advance()
+        session = h.sessions["en"][0]
+        session.source("그냥 집에서 넷플릭스로", "ko")
+        session.translation("I'll just stay home")
+        await clock.advance(0.5)
+        session.source("", "ko")
+        await run_for(clock, 1.0)
+        session.source(" 볼래", "ko")
+        await clock.advance()
+        assert h.snapshots[-1].source_text == "그냥 집에서 넷플릭스로 볼래"
+
+        session.source("", "ko")
+        await run_for(clock, 0.3)
+        session.source(" 다음 얘기", "ko")
+        await clock.advance()
+        assert h.snapshots[-1].source_text == "그냥 집에서 넷플릭스로 볼래"
+        assert not h.snapshots[-1].final
+
+        session.translation(" and watch Netflix.")
+        await clock.advance()
+        final = next(snapshot for snapshot in h.snapshots if snapshot.final)
+        assert (final.source_text, final.translations) == (
+            "그냥 집에서 넷플릭스로 볼래",
+            ("I'll just stay home and watch Netflix.",),
+        )
+        assert h.snapshots[-1].source_text == "다음 얘기"
+        assert h.snapshots[-1].utterance_id == h.reservations[1]
+    finally:
+        await h.channel.close()
+
+
+async def test_silence_after_hangover_is_zeroed_and_next_onset_carries_pre_roll(clock):
+    h = Harness(("en",))
+    spoken, trailing, onset = b"\x05\x00" * 4, b"\x06\x00" * 4, b"\x0a\x00"
+    ambient = [bytes([value, 0]) * 4_000 for value in (7, 8, 9)]
+    try:
+        h.channel.feed(spoken, speech=True)
+        await clock.advance()
+        session = h.sessions["en"][0]
+        h.channel.feed(trailing, speech=False)
+        await clock.advance(0.6)
+        for packet in ambient:
+            h.channel.feed(packet, speech=False)
+        await clock.advance()
+        assert session.audio == [spoken, trailing, bytes(8_000)]
+
+        h.channel.feed(onset, speech=True)
+        await clock.advance()
+        assert session.audio == [spoken, trailing, bytes(8_000), ambient[1] + ambient[2] + onset]
     finally:
         await h.channel.close()
 
@@ -204,17 +316,12 @@ async def test_gate_drains_paced_audio_but_can_receive_after_three_seconds(clock
             hold.clear()
         await clock.advance(0.55)
         assert session.issued == session.audio == [captured] + [bytes(3200)] * 30
-        session.source("끝까지", "ko")
-        session.translation("The final words")
+        session.source("끝까지 말했어.", "ko")
+        session.translation("The final words.")
         await clock.advance()
-        preview = h.snapshots[-1]
-        assert preview.translations == ("The final words",) and not preview.final
-        await clock.advance(0.7)
-        assert h.snapshots[-1] == preview
-        await clock.advance(0.3)
-        assert h.snapshots[-1].final
-        assert h.snapshots[-1].utterance_id == preview.utterance_id
-        assert h.snapshots[-1].translations == preview.translations
+        final = h.snapshots[-1]
+        assert final.final
+        assert (final.source_text, final.translations) == ("끝까지 말했어.", ("The final words.",))
         assert not h.failures
     finally:
         await h.channel.close()
@@ -239,8 +346,7 @@ async def test_muted_translation_keeps_only_its_own_audio_clock_running_until_qu
         assert ja.audio[1:] == [bytes(3200)] * 30
         assert h.snapshots[-1].translations == ("Not three", "四時")
         en.translation(", but four")
-        for _ in range(10):
-            await clock.advance(0.101)
+        await run_for(clock, 6.0)
         final = h.snapshots[-1]
         assert final.final and final.translations == ("Not three, but four", "四時")
         sent = len(en.audio)
@@ -433,12 +539,12 @@ async def test_expired_standby_keeps_fresh_speech_while_its_socket_is_closing(cl
         h.channel.feed(following, speech=False)
         await clock.advance()
         assert h.sessions["en"] == [en]
-        assert h.sessions["ja"][1].audio == [first, following]
+        assert h.sessions["ja"][1].audio == [b"\x01\x00" + first, following]
         en.translation("stale")
         en.release_close.set()
         await clock.advance()
         current = h.sessions["en"][1]
-        assert en.closed and current.audio == [first, following]
+        assert en.closed and current.audio == [b"\x01\x00" + first, following]
         assert not en.issued and not ja.issued and not h.snapshots
         en.translation("late from retired standby")
         current.translation("fresh")
@@ -472,7 +578,7 @@ async def test_failed_setup_stays_idle_until_speech_and_preserves_other_used_lan
         await clock.advance(35)
         h.channel.feed(pause, speech=False)
         await clock.advance()
-        assert not en.issued and current.audio == ja.audio == [speech, pause]
+        assert not en.issued and current.audio == ja.audio == [b"\x01\x00" + speech]
         assert h.snapshots[-1].final and h.snapshots[-1].translations == ("English", "日本語")
     finally:
         await h.channel.close()
@@ -539,11 +645,12 @@ async def test_fresh_utterance_survives_one_expired_standby_close_failure(
         h.channel.feed(speech, speech=True)
         h.channel.feed(pause, speech=False)
         await clock.advance()
-        assert h.sessions["en"] == [en] and h.sessions["ja"][1].issued == [speech, pause]
+        onset = b"\x01\x00" + speech
+        assert h.sessions["en"] == [en] and h.sessions["ja"][1].issued == [onset, pause]
         release.set()
         await clock.advance()
         assert en.closed and en.close_attempts == 2
-        assert [s.issued for s in h.sessions["en"]] == [[], [speech, pause]]
+        assert [s.issued for s in h.sessions["en"]] == [[], [onset, pause]]
         en.translation("stale")
         h.sessions["en"][1].translation("recovered")
         await clock.advance()
@@ -691,49 +798,176 @@ async def test_hung_session_is_bounded_without_an_audio_overflow(clock, hold, de
         held["en"].set()
         h.channel.feed(fresh, speech=True)
         await clock.advance()
-        assert h.sessions["en"][1].audio == [fresh]
-        assert healthy.audio[-1] is fresh and len(h.sessions["ja"]) == 1
+        assert h.sessions["en"][1].audio == [b"\0\0" + fresh]
+        assert healthy.audio[-1] == b"\0\0" + fresh and len(h.sessions["ja"]) == 1
     finally:
         await h.channel.close()
 
 
-@pytest.mark.parametrize(
-    ("target", "detected", "source"),
-    [("ja", "ja-JP", "日本語"), ("zh-TW", "zh-Hans", "中文"), ("pt", "pt-PT", "Português")],
-)
-async def test_stall_preserves_source_but_same_language_target_does_not_reconnect(
-    clock, target, detected, source
-):
-    h = Harness(("en", target))
+async def test_only_a_target_silent_since_its_last_speech_stalls_and_recovers(clock):
+    h = Harness()
     try:
         h.channel.feed(b"\x02\0", speech=True)
         await clock.advance()
-        primary, secondary = h.sessions["en"][0], h.sessions[target][0]
-        primary.source(source, detected)
-        secondary.source(source, detected)
-        await clock.advance(4.3)
+        primary, secondary = h.sessions["en"][0], h.sessions["ja"][0]
+        primary.source("음", "ko")
+        await clock.advance(0.1)
+        h.channel.feed(b"\x03\0", speech=True)
+        await clock.advance()
+        h.channel.feed(b"\0\0", speech=False)
+        for _ in range(5):
+            await run_for(clock, 0.9)
+            secondary.source("", "ko")
         assert not h.failures
-        await clock.advance(0.8)
+        await run_for(clock, 0.7)
         assert h.failures == [("en", "translation_stalled")]
         assert primary.closed and not secondary.closed
+        await run_for(clock, 3.0)
         old = h.snapshots[-1]
-        assert (old.source_text, old.translations, old.final) == (source, ("", ""), True)
+        assert (old.source_text, old.translations, old.final) == ("음", ("", ""), True)
+        assert h.failures == [("en", "translation_stalled")]
 
-        fresh = b"\x03\0"
+        fresh = b"\x04\0"
         h.channel.feed(fresh, speech=True)
         await clock.advance()
         assert secondary.audio[-1] is fresh
         current = h.sessions["en"][1]
         assert current.audio == [fresh]
+        assert h.echo == [True, True, True]
         primary.translation("retired callback")
         current.source("한국어", "ko-KR")
         current.translation("Korean")
-        secondary.translation("Other target")
+        secondary.translation("韓国語")
         await clock.advance()
         result = h.snapshots[-1]
         assert result.utterance_id != old.utterance_id
-        assert result.target_languages == ("en", target)
-        assert (result.source_text, result.translations) == ("한국어", ("Korean", "Other target"))
+        assert (result.source_text, result.translations) == ("한국어", ("Korean", "韓国語"))
+    finally:
+        await h.channel.close()
+
+
+async def test_target_that_caught_up_before_a_pause_hands_new_speech_to_the_next_turn(clock):
+    h = Harness(("en", "ja"))
+    try:
+        h.channel.feed(b"\x02\0", speech=True)
+        await clock.advance()
+        en, ja = h.sessions["en"][0], h.sessions["ja"][0]
+        en.source("충격적이었었고", "ko")
+        ja.source("충격적이었었고", "ko")
+        en.translation("It was shocking.")
+        ja.translation("ショックでしたし")
+        h.channel.feed(b"\0\0", speech=False)
+        await run_for(clock, 0.9)
+        en.source("", "ko")
+        await run_for(clock, 0.9)
+        ja.source(" 이제 또", "ko")
+        ja.translation("もうまた")
+        en.source(" 이제 또", "ko")
+        en.translation(" Now again.")
+        await run_for(clock, 0.3)
+        finals = [snapshot for snapshot in h.snapshots if snapshot.final]
+        assert [(s.source_text, s.translations) for s in finals] == [
+            ("충격적이었었고", ("It was shocking.", "ショックでしたし"))
+        ]
+        assert (h.snapshots[-1].source_text, h.snapshots[-1].translations) == (
+            "이제 또",
+            ("Now again.", "もうまた"),
+        )
+        assert not h.failures
+    finally:
+        await h.channel.close()
+
+
+@pytest.mark.parametrize(
+    ("target", "echoed", "expected"),
+    [
+        ("ja", "덕분에 오늘 재밌었어おかげで今日は楽しかった。", "おかげで今日は楽しかった。"),
+        ("en", "이쪽으로 따라와 봐. Follow me this way.", "Follow me this way."),
+    ],
+)
+async def test_self_echo_drops_speech_parroted_in_a_script_the_target_cannot_use(
+    clock, target, echoed, expected
+):
+    h = Harness((target,))
+    try:
+        h.channel.feed(b"\x02\0", speech=True)
+        await clock.advance()
+        session = h.sessions[target][0]
+        session.source("덕분에 오늘 재밌었어.", "ko")
+        session.translation(echoed)
+        await run_for(clock, 2.0)
+        assert h.snapshots[-1].translations == (expected,)
+    finally:
+        await h.channel.close()
+
+
+@pytest.mark.parametrize(("target", "detected"), [("ja", "ja-JP"), ("zh-TW", "zh-Hans")])
+async def test_peer_same_language_speech_settles_without_translation_or_stall(
+    clock, target, detected
+):
+    h = Harness((target,), channel="peer")
+    try:
+        h.channel.feed(b"\x02\0", speech=True)
+        await clock.advance()
+        session = h.sessions[target][0]
+        assert h.echo == [False]
+        session.source("ありがとう。" if target == "ja" else "谢谢你的帮助。", detected)
+        h.channel.feed(b"\0\0", speech=False)
+        await run_for(clock, 6.0)
+        finals = [snapshot for snapshot in h.snapshots if snapshot.final]
+        assert [(s.source_text, s.translations) for s in finals] == [
+            ("ありがとう。" if target == "ja" else "谢谢你的帮助。", ("",))
+        ]
+        assert not h.failures and not session.closed
+    finally:
+        await h.channel.close()
+
+
+async def test_short_sentence_still_awaiting_translation_joins_the_next_speech(clock):
+    h = Harness(("en",), channel="peer")
+    try:
+        h.channel.feed(b"\x02\0", speech=True)
+        await clock.advance()
+        session = h.sessions["en"][0]
+        session.source("제 생각엔 해 볼 것 같아요.", "ko")
+        session.source(" 한번 해 볼게요.", "ko")
+        await clock.advance()
+        session.translation("I think I'll give it a try.")
+        await run_for(clock, 1.0)
+        session.source(" 아이디어는", "ko")
+        await run_for(clock, 0.2)
+        session.translation(" I'll give it a shot. The idea is")
+        h.channel.feed(b"\0\0", speech=False)
+        await run_for(clock, 8.0)
+        finals = [snapshot for snapshot in h.snapshots if snapshot.final]
+        assert [(s.source_text, s.translations) for s in finals] == [
+            ("제 생각엔 해 볼 것 같아요.", ("I think I'll give it a try.",)),
+            ("한번 해 볼게요. 아이디어는", ("I'll give it a shot. The idea is",)),
+        ]
+        assert not h.failures
+    finally:
+        await h.channel.close()
+
+
+async def test_peer_switch_to_its_own_language_is_not_taken_for_target_language(clock):
+    h = Harness(("ja",), channel="peer")
+    try:
+        h.channel.feed(b"\x02\0", speech=True)
+        await clock.advance()
+        session = h.sessions["ja"][0]
+        session.source("ありがとうございます。", "ja")
+        await clock.advance()
+        h.channel.feed(b"\x03\0", speech=True)
+        await clock.advance()
+        session.source("덕분에 재밌었어요.", "ja")
+        await run_for(clock, 0.5)
+        session.translation("楽しかったです。")
+        await clock.advance()
+        finals = [snapshot for snapshot in h.snapshots if snapshot.final]
+        assert [(s.source_text, s.translations) for s in finals] == [
+            ("ありがとうございます。", ("",)),
+            ("덕분에 재밌었어요.", ("楽しかったです。",)),
+        ]
     finally:
         await h.channel.close()
 
@@ -846,10 +1080,61 @@ async def test_length_rollover_reserves_each_continuation_before_publishing(
         assert all(snapshot.final for snapshot in h.snapshots[:-1])
         assert not h.snapshots[-1].final
 
-        await clock.advance(4.3)
+        await run_for(clock, 5.5)
         h.channel.feed(b"\x03\0", speech=True)
         assert len(h.reservations) == 2 and h.reservations[-1] not in ids
         assert len(h.continuations) == len(expected) - 1
+    finally:
+        await h.channel.close()
+
+
+@pytest.mark.parametrize("catches_up", [True, False])
+async def test_long_unpunctuated_speech_continues_on_screen_in_the_same_session(clock, catches_up):
+    h = Harness(("en",), track_continuations=True)
+    speech = b"\x02\x00"
+
+    async def speak(seconds: float) -> None:
+        for _ in range(round(seconds / 0.1)):
+            h.channel.feed(speech, speech=True)
+            await clock.advance(0.1)
+
+    try:
+        h.channel.feed(speech, speech=True)
+        await clock.advance()
+        session = h.sessions["en"][0]
+        for word, english in (("하나", "one"), ("둘", "two"), ("셋", "three"), ("넷", "four")):
+            session.source(f" {word}", "ko")
+            session.translation(f" {english}")
+            await speak(1.0)
+        session.source(" 다섯 여섯", "ko")
+        if catches_up:
+            session.translation(" five six")
+        await speak(1.5)
+        assert not any(snapshot.final for snapshot in h.snapshots)
+        await speak(0.7 if catches_up else 1.4)
+        assert catches_up or not any(snapshot.final for snapshot in h.snapshots)
+        await speak(0 if catches_up else 0.8)
+
+        (first,) = h.reservations
+        (final,) = [snapshot for snapshot in h.snapshots if snapshot.final]
+        assert final.utterance_id == first
+        assert (final.source_text, final.translations) == (
+            "하나 둘 셋 넷 다섯 여섯",
+            ("one two three four five six" if catches_up else "one two three four",),
+        )
+
+        session.source(" 일곱", "ko")
+        session.translation(" seven" if catches_up else " five six seven")
+        await speak(0.2)
+        (continuation,) = h.continuations
+        assert continuation[1] == first
+        latest = h.snapshots[-1]
+        assert latest.utterance_id == continuation[0] and not latest.final
+        assert (latest.source_text, latest.translations) == (
+            "일곱",
+            ("seven" if catches_up else "five six seven",),
+        )
+        assert len(h.sessions["en"]) == 1 and not h.failures
     finally:
         await h.channel.close()
 

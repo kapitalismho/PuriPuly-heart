@@ -38,6 +38,7 @@ from .managed_openrouter_release import (
     ManagedOpenRouterReleaseError,
     ManagedOpenRouterVerifySuccess,
 )
+from .managed_operation_identity import is_valid_operation_id
 from .openrouter_credentials import (
     normalize_managed_openrouter_user_identifier,
 )
@@ -197,6 +198,49 @@ class HttpManagedOpenRouterBrokerClient:
             request_body={**dict(request), "delivery_ack_supported": True},
             operation="discord_issue",
         )
+        if payload.get("state") is not None and payload.get("client_action") is not None:
+            requested_operation_id = request.get("operation_id")
+            echoed_operation_id = payload.get("operation_id")
+            operation_id_matches_request = True
+            try:
+                try:
+                    _validate_operation_response_binding(
+                        payload,
+                        operation_id=requested_operation_id,
+                        installation_id=request.get("installation_id"),
+                        source="discord",
+                    )
+                except ValueError:
+                    if not (
+                        isinstance(requested_operation_id, str)
+                        and requested_operation_id
+                        and isinstance(echoed_operation_id, str)
+                        and echoed_operation_id != requested_operation_id
+                        and is_valid_operation_id(echoed_operation_id)
+                    ):
+                        raise
+                    _validate_operation_response_binding(
+                        payload,
+                        operation_id=None,
+                        installation_id=request.get("installation_id"),
+                        source="discord",
+                    )
+                    operation_id_matches_request = False
+                _parse_managed_operation_status(
+                    payload,
+                    operation="discord_issue",
+                    expected_source="discord",
+                )
+            except ValueError as exc:
+                raise _retryable_error(
+                    "discord_issue",
+                    f"broker returned malformed operation binding payload: {exc}",
+                    payload=payload,
+                ) from exc
+            raise _operation_binding_state_error(
+                payload,
+                operation_id_matches_request=operation_id_matches_request,
+            )
         try:
             _validate_operation_response_binding(
                 payload,
@@ -257,6 +301,44 @@ class HttpManagedOpenRouterBrokerClient:
 
         status = payload.get("status")
         if not isinstance(status, str) or status not in {"issued", "delivery_pending"}:
+            if payload.get("state") is not None and payload.get("client_action") is not None:
+                try:
+                    _validate_operation_response_binding(
+                        payload,
+                        operation_id=request.operation_id,
+                        installation_id=request.installation_id,
+                        source="qq",
+                    )
+                    _parse_managed_operation_status(
+                        payload,
+                        operation="qq_assert",
+                        expected_source="qq",
+                    )
+                except ValueError:
+                    return _qq_assertion_failure(
+                        failure_subcode="key_unavailable",
+                        code="qq_malformed_success_payload",
+                        operation="qq_assert",
+                        category=messages.DIAGNOSTIC_CATEGORY_INVALID_RESPONSE,
+                        retry_after_ms=_header_retry_after(payload.response),
+                        fields=_response_fields(payload.response, shape="malformed_success"),
+                    )
+                return _qq_assertion_failure(
+                    failure_subcode="key_unavailable",
+                    code="qq_operation_state",
+                    operation="qq_assert",
+                    category=messages.DIAGNOSTIC_CATEGORY_SERVICE_UNAVAILABLE,
+                    retry_after_ms=_header_retry_after(payload.response),
+                    fields={
+                        **_response_fields(payload.response, shape="operation_binding"),
+                        **safe_fields(
+                            {
+                                "managed_operation_state": payload.get("state"),
+                                "status": status,
+                            }
+                        ),
+                    },
+                )
             return _qq_assertion_failure(
                 failure_subcode="key_unavailable",
                 code="qq_key_unavailable",
@@ -519,6 +601,33 @@ class HttpManagedOpenRouterBrokerClient:
                     headers={"User-Agent": network_clients.first_party_user_agent()},
                 )
             return self._client
+
+
+def _operation_binding_state_error(
+    payload: Mapping[str, object],
+    *,
+    operation_id_matches_request: bool = True,
+) -> ManagedOpenRouterReleaseError:
+    response = payload.response if isinstance(payload, _BrokerPayload) else None
+    fields: dict[str, object] = {
+        "managed_operation_state": payload.get("state"),
+        "response_shape": "operation_binding",
+        "dispatch_certainty": "response_received",
+        "operation_binding_matches_request": operation_id_matches_request,
+    }
+    for name in ("client_action", "failure_reason"):
+        value = payload.get(name)
+        if isinstance(value, str):
+            fields[name] = value
+    return _broker_error(
+        operation="discord_issue",
+        code="discord_operation_state",
+        error_class=RETRYABLE_ERROR_CLASS,
+        message="Broker reported a managed operation state without a credential.",
+        http_status=response.status_code if response is not None else None,
+        retry_after_ms=_header_retry_after(response) if response is not None else None,
+        fields=fields,
+    )
 
 
 def _parse_delivery_ack_metadata(
@@ -975,6 +1084,8 @@ def _qq_safe_failure_subcode(
         return "mismatch"
     if error.subcode == "qq_lifetime_used":
         return "lifetime_used"
+    if error.subcode in {"global_cap_reached", "qq_already_issuing"}:
+        return "rate_limited"
     if error.code == "rate_limited" or error.retry_after_ms is not None:
         return "rate_limited"
     if error.code in {"internal_error", "trial_unavailable"}:

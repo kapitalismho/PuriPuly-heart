@@ -424,6 +424,190 @@ async def test_issue_discord_managed_key_parses_delivery_ack_metadata() -> None:
 
 
 @pytest.mark.asyncio
+async def test_issue_discord_managed_key_maps_operation_binding_body_to_retryable_state() -> None:
+    operation_id = "ph-mop-v1_0123456789abcdef0123456789abcdef"
+    resume_token = "resume-token-discord-operation"
+    installation_id = "install-discord-binding"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/v1/providers/openrouter/discord/issue"
+        payload = json.loads(request.content)
+        assert payload["operation_id"] == operation_id
+        assert payload["resume_token"] == resume_token
+        assert payload["installation_id"] == installation_id
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "operation_id": operation_id,
+                "issue_source": "discord",
+                "installation_id": installation_id,
+                "state": "CREATING",
+                "client_action": "wait",
+                "failure_reason": None,
+                "attempt_count": 1,
+                "current_attempt_index": 1,
+                "auth_expires_at": "2026-04-30T07:00:00.000Z",
+                "attempts": [
+                    {
+                        "attempt_index": 1,
+                        "provider_key_name": "provider-key-1",
+                        "managed_credential_ref": None,
+                        "outcome": "unknown",
+                    }
+                ],
+                "delivery": None,
+            },
+        )
+
+    client, _transport = _build_client(handler)
+
+    with pytest.raises(ManagedOpenRouterReleaseError) as exc_info:
+        await client.issue_discord_managed_key(
+            {
+                "code": "discord-oauth-code-123",
+                "installation_id": installation_id,
+                "operation_id": operation_id,
+                "resume_token": resume_token,
+            }
+        )
+
+    error = exc_info.value
+    assert error.code == "discord_operation_state"
+    assert error.error_class == "retryable"
+    assert error.failure_diagnostics is not None
+    assert error.failure_diagnostics.fields["response_shape"] == "operation_binding"
+    assert error.failure_diagnostics.fields["dispatch_certainty"] == "response_received"
+    assert error.failure_diagnostics.fields["managed_operation_state"] == "CREATING"
+    assert error.failure_diagnostics.fields["operation_binding_matches_request"] is True
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_issue_discord_managed_key_accepts_blocking_operation_binding_body() -> None:
+    operation_id = "ph-mop-v1_0123456789abcdef0123456789abcdef"
+    blocking_operation_id = "ph-mop-v1_fedcba9876543210fedcba9876543210"
+    installation_id = "install-discord-binding"
+    resume_token = "resume-token-discord-operation"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["operation_id"] == operation_id
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "operation_id": blocking_operation_id,
+                "issue_source": "discord",
+                "installation_id": installation_id,
+                "state": "ACTIVE",
+                "client_action": "wait",
+                "failure_reason": None,
+                "attempt_count": 1,
+                "current_attempt_index": 1,
+                "attempts": [],
+                "delivery": None,
+            },
+        )
+
+    client, _transport = _build_client(handler)
+    with pytest.raises(ManagedOpenRouterReleaseError) as exc_info:
+        await client.issue_discord_managed_key(
+            {
+                "code": "discord-oauth-code-123",
+                "installation_id": installation_id,
+                "operation_id": operation_id,
+                "resume_token": resume_token,
+            }
+        )
+
+    error = exc_info.value
+    assert error.code == "discord_operation_state"
+    assert error.error_class == "retryable"
+    assert error.failure_diagnostics is not None
+    assert error.failure_diagnostics.fields["response_shape"] == "operation_binding"
+    assert error.failure_diagnostics.fields["managed_operation_state"] == "ACTIVE"
+    assert error.failure_diagnostics.fields["client_action"] == "wait"
+    assert error.failure_diagnostics.fields["operation_binding_matches_request"] is False
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_issue_discord_managed_key_rejects_invalid_mismatched_operation_binding_body() -> (
+    None
+):
+    operation_id = "ph-mop-v1_0123456789abcdef0123456789abcdef"
+    installation_id = "install-discord-binding"
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "operation_id": "not-a-managed-operation",
+                "issue_source": "discord",
+                "installation_id": installation_id,
+                "state": "ACTIVE",
+                "client_action": "wait",
+                "attempts": [],
+            },
+        )
+
+    client, _transport = _build_client(handler)
+    with pytest.raises(ManagedOpenRouterReleaseError) as exc_info:
+        await client.issue_discord_managed_key(
+            {
+                "installation_id": installation_id,
+                "operation_id": operation_id,
+                "resume_token": "resume-token-discord-operation",
+            }
+        )
+
+    error = exc_info.value
+    assert error.code == "trial_unavailable"
+    assert error.failure_diagnostics is not None
+    assert error.failure_diagnostics.fields["response_shape"] == "malformed_success"
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_issue_discord_managed_key_rejects_malformed_operation_binding_body() -> None:
+    operation_id = "ph-mop-v1_0123456789abcdef0123456789abcdef"
+    installation_id = "install-discord-binding"
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "operation_id": operation_id,
+                "issue_source": "discord",
+                "installation_id": installation_id,
+                "state": "BOGUS",
+                "client_action": "wait",
+                "attempts": [],
+            },
+        )
+
+    client, _transport = _build_client(handler)
+
+    with pytest.raises(ManagedOpenRouterReleaseError) as exc_info:
+        await client.issue_discord_managed_key(
+            {
+                "installation_id": installation_id,
+                "operation_id": operation_id,
+                "resume_token": "resume-token-discord-operation",
+            }
+        )
+
+    error = exc_info.value
+    assert error.code == "trial_unavailable"
+    assert error.failure_diagnostics is not None
+    assert error.failure_diagnostics.fields["response_shape"] == "malformed_success"
+    await client.close()
+
+
+@pytest.mark.asyncio
 async def test_assert_qq_managed_identity_posts_credentials_and_maps_issued_snapshot() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"
@@ -649,6 +833,15 @@ async def test_acknowledge_managed_key_delivery_maps_broker_error(
         ),
         (
             {
+                "code": "trial_not_eligible",
+                "class": "retryable",
+                "subcode": "qq_already_issuing",
+                "message": "already issuing",
+            },
+            "rate_limited",
+        ),
+        (
+            {
                 "code": "internal_error",
                 "class": "retryable",
                 "subcode": None,
@@ -686,6 +879,99 @@ async def test_assert_qq_managed_identity_maps_recoverable_error_subcodes(
     rendered = repr(result)
     assert "qq-user-123" not in rendered
     assert "bbbb" not in rendered
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_assert_qq_managed_identity_maps_operation_binding_body_to_recoverable_state() -> (
+    None
+):
+    operation_id = "ph-mop-v1_0123456789abcdef0123456789abcdef"
+    resume_token = "resume-token-qq-operation"
+    installation_id = "install-qq-binding"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/auth/qq/assert"
+        payload = json.loads(request.content)
+        assert payload["operation_id"] == operation_id
+        assert payload["resume_token"] == resume_token
+        assert payload["installation_id"] == installation_id
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "operation_id": operation_id,
+                "issue_source": "qq",
+                "installation_id": installation_id,
+                "state": "RETRY_READY",
+                "client_action": "retry_authorized",
+                "failure_reason": None,
+                "attempt_count": 0,
+                "attempts": [],
+            },
+        )
+
+    client, _transport = _build_client(handler)
+    result = await client.assert_qq_managed_identity(
+        QqManagedAssertionRequest(
+            qq_identity="qq-user-123",
+            credential="d" * 64,
+            asserted_at="2026-07-03T06:00:00.000Z",
+            metadata={"flow": "qq_managed"},
+            installation_id=installation_id,
+            operation_id=operation_id,
+            resume_token=resume_token,
+        )
+    )
+
+    assert result.succeeded is False
+    assert result.failure_subcode == "key_unavailable"
+    assert result.diagnostics is not None
+    assert result.diagnostics.code == "qq_operation_state"
+    assert result.diagnostics.fields["managed_operation_state"] == "RETRY_READY"
+    assert result.diagnostics.fields["response_shape"] == "operation_binding"
+    assert result.diagnostics.fields["dispatch_certainty"] == "response_received"
+    await client.close()
+
+
+@pytest.mark.asyncio
+async def test_assert_qq_managed_identity_rejects_mismatched_operation_binding_body() -> None:
+    operation_id = "ph-mop-v1_0123456789abcdef0123456789abcdef"
+
+    def handler_request(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "ok": True,
+                "operation_id": "ph-mop-v1_other_operation_id",
+                "issue_source": "qq",
+                "installation_id": "install-qq-binding",
+                "state": "RETRY_READY",
+                "client_action": "retry_authorized",
+                "failure_reason": None,
+                "attempt_count": 0,
+                "attempts": [],
+            },
+        )
+
+    client, _transport = _build_client(handler_request)
+    result = await client.assert_qq_managed_identity(
+        QqManagedAssertionRequest(
+            qq_identity="qq-user-123",
+            credential="e" * 64,
+            asserted_at="2026-07-03T06:00:00.000Z",
+            metadata={},
+            installation_id="install-qq-binding",
+            operation_id=operation_id,
+            resume_token="resume-token-qq-operation",
+        )
+    )
+
+    assert result.succeeded is False
+    assert result.failure_subcode == "key_unavailable"
+    assert result.diagnostics is not None
+    assert result.diagnostics.code == "qq_malformed_success_payload"
+    assert result.diagnostics.fields["response_shape"] == "malformed_success"
     await client.close()
 
 

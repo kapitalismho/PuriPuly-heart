@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { confirmation, deploymentOrigin, guardDeployment, prepareDeployment, verifyDeploymentSchema } from '../operations/prepare-deployment.mjs';
+import { confirmation, deploymentOrigin, guardDeployment, prepareDeployment, verifyChatCutover, verifyDeploymentSchema } from '../operations/prepare-deployment.mjs';
 import relay from '../src/index';
 import { decider, google, muse, terra } from '../src/providers';
 import { terraDailyTokens } from '../src/usage';
@@ -67,6 +67,59 @@ async function storage<T>(run: (fetcher: typeof fetch, calls: string[]) => Promi
     server.close((error) => error ? closed.reject(error) : closed.resolve());
     await closed.promise;
   }
+}
+
+const cutoverVersionId = '22222222-3333-4444-8888-999999999999';
+const cutoverScriptUrl = `https://api.cloudflare.com/client/v4/accounts/${base.CLOUDFLARE_ACCOUNT_ID}/workers/scripts/puripuly-heart-agent-relay`;
+const drainedCutoverPayload = [{ success: true, results: [{ drained: 1 }] }];
+
+function cutoverDeployment(overrides: Record<string, unknown> = {}) {
+  return {
+    deployments: [{
+      strategy: 'percentage',
+      created_on: new Date(Date.now() - 7 * 60_000).toISOString(),
+      versions: [{ version_id: cutoverVersionId, percentage: 100 }],
+      ...overrides,
+    }],
+  };
+}
+
+function cutoverVersion(overrides: Record<string, unknown> = {}) {
+  return {
+    id: cutoverVersionId,
+    resources: { bindings: [
+      { name: 'AGENT_SERVICE_ENABLED', type: 'plain_text', text: 'false' },
+      { name: 'AGENT_USAGE_DB', type: 'd1', id: base.AGENT_USAGE_D1_DATABASE_ID_PRODUCTION },
+    ] },
+    ...overrides,
+  };
+}
+
+interface CutoverResponses {
+  deployments?: unknown;
+  deploymentsResponse?: Response;
+  version?: unknown;
+  versionResponse?: Response;
+}
+
+function cutoverFetcher(responses: CutoverResponses = {}) {
+  const calls: string[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    calls.push(`${init?.method} ${url}`);
+    expect(init?.method).toBe('GET');
+    expect(init?.redirect).toBe('error');
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${base.CLOUDFLARE_API_TOKEN}`);
+    if (url === `${cutoverScriptUrl}/deployments`) {
+      return responses.deploymentsResponse ?? Response.json({ success: true, result: responses.deployments ?? cutoverDeployment() });
+    }
+    if (url === `${cutoverScriptUrl}/versions/${cutoverVersionId}`) {
+      return responses.versionResponse ?? Response.json({ success: true, result: responses.version ?? cutoverVersion() });
+    }
+    throw new Error(`Unexpected cutover metadata request: ${url}`);
+  };
+  return { fetcher, calls };
 }
 
 describe('manual relay deployment preparation', () => {
@@ -319,5 +372,85 @@ describe('manual relay deployment preparation', () => {
     for (const row of initialized) {
       await expect(verifyDeploymentSchema({ payload: payload(initialized.filter((entry) => entry !== row)), initializedOnly: true })).rejects.toThrow();
     }
+  });
+
+  it('requires admission migration and slots before a pending chat route cutover', async () => {
+    const migration = (name: string) => ({ kind: 'migration', name, table_name: '' });
+    const column = (table: string, name: string) => ({ kind: 'column', name, table_name: table });
+    const usageColumns = ['installation_hash', 'utc_date', 'uncached_input_tokens', 'cache_read_tokens', 'cache_write_tokens',
+      'decisions_output_tokens', 'responses_output_tokens', 'decisions_calls', 'responses_calls', 'missing_usage_count', 'cost_usd']
+      .map((name) => column('usage_daily', name));
+    const payload = (results: Array<{ kind: string; name: string; table_name: string }>) => [{ success: true, results }];
+    const ready = [migration('0001_usage_daily.sql'), migration('0004_request_admission.sql'),
+      column('request_slots', 'slot'), column('request_slots', 'expires_at'), ...usageColumns];
+    await expect(verifyDeploymentSchema({ payload: payload(ready), initializedOnly: true, applyingMigrations: true })).resolves.toBe(true);
+    await expect(verifyDeploymentSchema({ payload: payload(ready), initializedOnly: true, applyingMigrations: false })).resolves.toBe(false);
+    await expect(verifyDeploymentSchema({ payload: payload(ready), initializedOnly: true })).resolves.toBe(false);
+    await expect(verifyDeploymentSchema({ payload: payload([...ready, migration('0009_chatbot_providers.sql')]),
+      initializedOnly: true, applyingMigrations: true })).resolves.toBe(false);
+    await expect(verifyDeploymentSchema({ payload: payload(ready.filter((row) => row.name !== '0004_request_admission.sql')),
+      initializedOnly: true, applyingMigrations: true })).rejects.toThrow('Route cutover requires migration 0004');
+    await expect(verifyDeploymentSchema({ payload: payload(ready.filter((row) =>
+      !(row.table_name === 'request_slots' && row.name === 'expires_at'))), initializedOnly: true, applyingMigrations: true }))
+      .rejects.toThrow('Route cutover requires migration 0004');
+  });
+
+  it('rejects a pending chat cutover with candidate chat enabled or undrained admissions before metadata access', async () => {
+    const { fetcher, calls } = cutoverFetcher();
+    await expect(verifyChatCutover({ ...base, AGENT_SERVICE_ENABLED: 'true' }, drainedCutoverPayload, fetcher))
+      .rejects.toThrow('Keep candidate chat stopped during the route cutover.');
+    for (const payload of [{}, [], [{ success: true, results: [] }], [{ success: true, results: [{ drained: 0 }] }],
+      [{ success: true, results: [{ drained: 1 }, { drained: 1 }] }]]) {
+      await expect(verifyChatCutover(base, payload, fetcher))
+        .rejects.toThrow(/Relay chat admissions have not drained|Expected exactly one successful Wrangler query result/);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('requires stopped serving Relay metadata at full traffic for six minutes on the cutover database', async () => {
+    const run = (responses: CutoverResponses) => verifyChatCutover(base, drainedCutoverPayload, cutoverFetcher(responses).fetcher);
+    await expect(run({ deploymentsResponse: Response.json({ success: false }, { status: 403 }) }))
+      .rejects.toThrow('Cannot verify serving Relay deployment metadata.');
+    await expect(run({ deployments: { deployments: [] } }))
+      .rejects.toThrow('Cutover requires a single serving Relay version at 100% of traffic.');
+    await expect(run({ deployments: cutoverDeployment({ strategy: 'gradual' }) }))
+      .rejects.toThrow('Cutover requires a single serving Relay version at 100% of traffic.');
+    await expect(run({ deployments: cutoverDeployment({ versions: [{ version_id: cutoverVersionId, percentage: 50 }] }) }))
+      .rejects.toThrow('Cutover requires a single serving Relay version at 100% of traffic.');
+    await expect(run({ deployments: cutoverDeployment({ versions: [
+      { version_id: cutoverVersionId, percentage: 50 }, { version_id: '33333333-3333-4444-8888-999999999999', percentage: 50 }] }) }))
+      .rejects.toThrow('Cutover requires a single serving Relay version at 100% of traffic.');
+    await expect(run({ deployments: cutoverDeployment({ versions: [{ version_id: 'not-a-uuid', percentage: 100 }] }) }))
+      .rejects.toThrow('Cutover requires a single serving Relay version at 100% of traffic.');
+    await expect(run({ deployments: cutoverDeployment({ created_on: new Date(Date.now() - 5 * 60_000).toISOString() }) }))
+      .rejects.toThrow('The stopped Relay deployment must serve for at least six minutes before cutover.');
+    await expect(run({ deployments: cutoverDeployment({ created_on: 'recent' }) }))
+      .rejects.toThrow('The stopped Relay deployment must serve for at least six minutes before cutover.');
+    await expect(run({ versionResponse: Response.json({ success: false }, { status: 404 }) }))
+      .rejects.toThrow('Cannot verify serving Relay deployment metadata.');
+    await expect(run({ version: cutoverVersion({ id: '99999999-3333-4444-8888-999999999999' }) }))
+      .rejects.toThrow('Cannot verify serving Relay version bindings.');
+    await expect(run({ version: cutoverVersion({ resources: {} }) }))
+      .rejects.toThrow('Cannot verify serving Relay version bindings.');
+    await expect(run({ version: cutoverVersion({ resources: { bindings: [
+      { name: 'AGENT_SERVICE_ENABLED', type: 'plain_text', text: 'true' },
+      { name: 'AGENT_USAGE_DB', type: 'd1', id: base.AGENT_USAGE_D1_DATABASE_ID_PRODUCTION },
+    ] } }) })).rejects.toThrow('The serving Relay version must explicitly stop chat and bind the cutover database.');
+    await expect(run({ version: cutoverVersion({ resources: { bindings: [
+      { name: 'AGENT_SERVICE_ENABLED', type: 'plain_text', text: 'false' },
+      { name: 'AGENT_USAGE_DB', type: 'd1', id: '22222222-2222-4222-8222-222222222222' },
+    ] } }) })).rejects.toThrow('The serving Relay version must explicitly stop chat and bind the cutover database.');
+    await expect(run({ version: cutoverVersion({ resources: { bindings: [
+      { name: 'AGENT_SERVICE_ENABLED', type: 'plain_text', text: 'false' },
+    ] } }) })).rejects.toThrow('The serving Relay version must explicitly stop chat and bind the cutover database.');
+  });
+
+  it('accepts a drained stopped serving deployment bound to the cutover database', async () => {
+    const { fetcher, calls } = cutoverFetcher();
+    await expect(verifyChatCutover(base, drainedCutoverPayload, fetcher)).resolves.toBeUndefined();
+    expect(calls).toEqual([
+      `GET ${cutoverScriptUrl}/deployments`,
+      `GET ${cutoverScriptUrl}/versions/${cutoverVersionId}`,
+    ]);
   });
 });

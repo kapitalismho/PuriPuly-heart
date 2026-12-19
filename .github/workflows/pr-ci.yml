@@ -5,6 +5,29 @@ on:
     branches:
       - dev
 
+  push:
+    branches:
+      - dev
+    paths:
+      - '.cargo/**'
+      - 'rust-toolchain'
+      - 'rust-toolchain.toml'
+      - 'native/**/.cargo/**'
+      - 'native/**/rust-toolchain'
+      - 'native/**/rust-toolchain.toml'
+      - 'native/overlay/Cargo.toml'
+      - 'native/overlay/Cargo.lock'
+      - 'native/overlay/probes/passive_input/Cargo.toml'
+      - 'native/overlay/probes/passive_input/Cargo.lock'
+      - 'native/kanaria_asr_worker/Cargo.toml'
+      - 'native/kanaria_asr_worker/Cargo.lock'
+      - 'native/voice_input/Cargo.toml'
+      - 'native/voice_input/Cargo.lock'
+      - '.github/workflows/pr-ci.yml'
+
+  schedule:
+    - cron: "0 3 * * 1,4"
+
   workflow_dispatch:
 
 permissions:
@@ -16,7 +39,7 @@ env:
   NODE_VERSION: "24.22.1"
 
 concurrency:
-  group: pr-ci-${{ github.event.pull_request.number || github.ref }}
+  group: pr-ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -24,6 +47,7 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -59,6 +83,7 @@ jobs:
     name: Contracts ${{ matrix.shard }}
     runs-on: windows-latest
     timeout-minutes: 25
+    if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
     strategy:
       fail-fast: false
       matrix:
@@ -94,7 +119,7 @@ jobs:
   contracts:
     name: Contracts
     needs: python-contracts
-    if: always()
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -107,6 +132,7 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 25
+    if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
     strategy:
       fail-fast: false
       matrix:
@@ -149,6 +175,7 @@ jobs:
     name: Broker
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -184,6 +211,12 @@ jobs:
           pnpm --filter @puripuly-heart/agent-relay exec wrangler deploy --dry-run --config wrangler.jsonc --outdir "${{ runner.temp }}/agent-relay-bundle"
           test -s "${{ runner.temp }}/agent-relay-bundle/index.js"
 
+      - name: Build homepage bundle offline
+        env:
+          WRANGLER_SEND_METRICS: "false"
+          CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false"
+        run: pnpm --filter @puripuly-heart/homepage exec wrangler deploy --dry-run --config wrangler.jsonc
+
   native-overlay:
     name: Overlay
     runs-on: windows-latest
@@ -193,6 +226,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Setup UV environment
+        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
         uses: ./.github/actions/setup-uv-environment
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -223,6 +257,7 @@ jobs:
           }
 
       - name: Cache Rust build artifacts
+        id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           prefix-key: v3-overlay-target
@@ -233,10 +268,24 @@ jobs:
             native/overlay/probes/passive_input -> ${{ steps.overlay-target.outputs.passive-input-relative-target }}
           cache-targets: "true"
 
+      - name: Compile native test dependencies for shared cache refresh
+        if: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && steps.rust-cache.outputs.cache-hit != 'true' }}
+        shell: pwsh
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked --no-run --manifest-path native/overlay/Cargo.toml
+          cargo test --locked --no-run --manifest-path native/voice_input/Cargo.toml --target-dir $env:VOICE_INPUT_TARGET_DIR
+          cargo test --locked --no-run --manifest-path native/overlay/probes/passive_input/Cargo.toml --target-dir $env:PASSIVE_INPUT_TARGET_DIR
+          cargo test --locked --no-run --manifest-path native/kanaria_asr_worker/Cargo.toml --target-dir $env:KANARIA_TARGET_DIR
+
       - name: Cargo test
+        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
         run: cargo test --locked --manifest-path native/overlay/Cargo.toml
 
       - name: Test voice input and its passive probe without SteamVR
+        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
         shell: pwsh
         env:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
@@ -246,9 +295,11 @@ jobs:
           cargo test --locked --manifest-path native/overlay/probes/passive_input/Cargo.toml --target-dir $env:PASSIVE_INPUT_TARGET_DIR
 
       - name: Test the Kanaria ASR worker without model weights
+        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
         run: cargo test --locked --manifest-path native/kanaria_asr_worker/Cargo.toml --target-dir $env:KANARIA_TARGET_DIR
 
       - name: Run overlay integration tests
+        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
         env:
           INTEGRATION: "1"
           PYTHONIOENCODING: utf-8
@@ -262,13 +313,13 @@ jobs:
           --junitxml=overlay-integration-results.xml
 
       - name: Require five integration results with no skips
-        if: always()
+        if: ${{ always() && github.event_name != 'push' && github.event_name != 'schedule' }}
         shell: bash
         run: |
           uv run --locked python -c "import xml.etree.ElementTree as ET; s=ET.parse('overlay-integration-results.xml').getroot().find('testsuite'); c={k: int(s.get(k, '0')) for k in ('tests', 'skipped', 'failures', 'errors')}; print(c); assert c == {'tests': 5, 'skipped': 0, 'failures': 0, 'errors': 0}, c"
 
       - name: Upload overlay integration results
-        if: always()
+        if: ${{ always() && github.event_name != 'push' && github.event_name != 'schedule' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: overlay-integration-results

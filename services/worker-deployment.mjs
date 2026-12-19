@@ -5,18 +5,19 @@ const zone = 'salee.sarl';
 const accountSubdomain = 'kapitalismho';
 const cloudflareId = /^(?!0{32}$)[0-9a-f]{32}$/i;
 
-function target(workerName, label, legacyVariable) {
+function target(workerName, label, legacyVariable = null) {
   const hostname = `${label}.${zone}`;
   return {
     workerName, legacyVariable,
     origin: `https://${hostname}`,
-    legacyOrigin: `https://${workerName}.${accountSubdomain}.workers.dev`,
+    legacyOrigin: legacyVariable ? `https://${workerName}.${accountSubdomain}.workers.dev` : null,
     route: { pattern: hostname, zone_name: zone, custom_domain: true },
   };
 }
 
 export const brokerDeployment = target('puripuly-heart-broker', 'puripuly-broker', 'BROKER_CANONICAL_WORKERS_DEV_URL');
 export const relayDeployment = target('puripuly-heart-agent-relay', 'puripuly-relay', 'AGENT_RELAY_CANONICAL_WORKERS_DEV_URL');
+export const homepageDeployment = target('puripuly-heart-homepage', 'puripulyheart');
 
 export function isExactOrigin(value, origin) {
   return value === origin || value === `${origin}/`;
@@ -37,7 +38,7 @@ export function requireAccountId(value) {
 }
 
 export async function verifyWorkerTarget(env, deployment, fetcher = fetch) {
-  requireLegacyOrigin(env, deployment);
+  if (deployment.legacyVariable) requireLegacyOrigin(env, deployment);
   const account = requireAccountId(env.CLOUDFLARE_ACCOUNT_ID);
   const token = env.CLOUDFLARE_API_TOKEN;
   if (!token?.trim()) throw new Error('CLOUDFLARE_API_TOKEN is required.');
@@ -109,8 +110,8 @@ export async function verifyWorkerTarget(env, deployment, fetcher = fetch) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const service = process.argv[2];
-    const deployment = service === 'broker' ? brokerDeployment : service === 'relay' ? relayDeployment : null;
-    if (process.argv.length !== 3 || !deployment) throw new Error('Use broker | relay to verify the production Cloudflare target.');
+    const deployment = { broker: brokerDeployment, relay: relayDeployment, homepage: homepageDeployment }[service] ?? null;
+    if (process.argv.length !== 3 || !deployment) throw new Error('Use broker | relay | homepage to verify the production Cloudflare target.');
     await verifyWorkerTarget(process.env, deployment);
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'Cloudflare deployment target verification failed.');

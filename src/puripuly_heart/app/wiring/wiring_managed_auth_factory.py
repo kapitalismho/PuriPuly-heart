@@ -122,6 +122,11 @@ from puripuly_heart.core.openrouter.managed_openrouter_release import (
     OpenRouterReleaseRuntimeConfig,
     format_managed_openrouter_diagnostics,
 )
+from puripuly_heart.core.openrouter.managed_operation_rejections import (
+    discord_message_key_for_rejection_fields,
+    is_operation_binding_fields,
+    is_precreation_rejection_fields,
+)
 from puripuly_heart.core.openrouter.openrouter_credentials import (
     OPENROUTER_MANAGED_API_KEY_SECRET,
     OPENROUTER_MANAGED_QQ_API_KEY_SECRET,
@@ -659,6 +664,9 @@ def _discord_auth_failure(
 def _broker_issue_failure_from_release_error(
     error: ManagedOpenRouterReleaseError,
 ) -> BrokerIssueResult:
+    fields = error.failure_diagnostics.fields if error.failure_diagnostics is not None else {}
+    precreation_rejection = is_precreation_rejection_fields(fields)
+    binding_state = is_operation_binding_fields(fields)
     return BrokerIssueResult(
         succeeded=False,
         broker_connection_id=None,
@@ -676,10 +684,9 @@ def _broker_issue_failure_from_release_error(
         ),
         unknown_outcome=error.error_class == "retryable"
         and error.subcode not in {"oauth_session_expired", "discord_oauth_session_expired"}
-        and not (
-            error.failure_diagnostics is not None
-            and error.failure_diagnostics.fields.get("dispatch_certainty") == "not_dispatched"
-        ),
+        and not precreation_rejection
+        and not binding_state
+        and not (fields.get("dispatch_certainty") == "not_dispatched"),
     )
 
 
@@ -712,18 +719,27 @@ def _discord_message_key_for_release_error(error: ManagedOpenRouterReleaseError)
         }
     ):
         return "discord_auth.error.network_configuration"
-    if error.subcode == "discord_email_unverified":
-        return "discord_auth.error.email_unverified"
-    if error.subcode == "discord_account_too_new":
-        return "discord_auth.error.account_too_new"
-    if error.subcode == "discord_lifetime_used":
-        return "discord_auth.error.lifetime_used"
-    if error.subcode == "hardware_duplicate":
-        return "discord_auth.error.hardware_duplicate"
-    if error.subcode == "global_cap_reached":
-        return "discord_auth.error.daily_cap"
-    if error.subcode in {"oauth_session_expired", "discord_oauth_session_expired"}:
-        return "discord_auth.error.expired"
+    fields = error.failure_diagnostics.fields if error.failure_diagnostics is not None else {}
+    if error.code == "discord_operation_state":
+        if fields.get("failure_reason") == "authorization_expired":
+            return "discord_auth.error.expired"
+        state = fields.get("managed_operation_state")
+        if state == "FAILED" or fields.get("client_action") == "action_required":
+            return "discord_auth.error.action_required"
+        if fields.get("operation_binding_matches_request") is False and state in {
+            "ACTIVE",
+            "DELIVERY_PENDING",
+        }:
+            return "discord_auth.error.action_required"
+        return "discord_auth.error.retry"
+    mapped = discord_message_key_for_rejection_fields(
+        {
+            "broker_code": error.code,
+            "broker_subcode": error.subcode,
+        }
+    )
+    if mapped != "discord_auth.error.retry":
+        return mapped
     if error.code == "discord_loopback_unavailable":
         return "discord_auth.error.loopback_unavailable"
     return "discord_auth.error.retry"

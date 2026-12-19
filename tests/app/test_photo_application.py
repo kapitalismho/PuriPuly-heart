@@ -24,6 +24,44 @@ from tests.core.test_photo_capture import Notifications
 from tests.core.test_photo_native_process import png
 
 
+async def test_photo_font_switch_does_not_wait_for_or_retain_a_stale_download(tmp_path):
+    language = "en"
+    enabled = True
+    started = []
+    stopped = []
+
+    async def download(code):
+        started.append(code)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.append(code)
+
+    owner = PhotoApplicationOwner(
+        resolve_route=AsyncMock(return_value=None),
+        target_language=lambda: language,
+        enabled=lambda: enabled,
+        diagnostic=lambda stage, fields: None,
+        watcher=PhotoCaptureWatcher(tmp_path, tmp_path / "logs"),
+        provision_fonts=download,
+    )
+    try:
+        await asyncio.wait_for(owner.start(), 3)
+        language = "ko"
+        owner.notify_policy_changed()
+        await eventually(lambda: started == ["ko"])
+        language = "ja"
+        owner.notify_policy_changed()
+        await owner.wait_policy_applied()
+        await eventually(lambda: stopped == ["ko"] and started == ["ko", "ja"])
+        enabled = False
+        owner.notify_policy_changed()
+        await owner.wait_policy_applied()
+        await eventually(lambda: stopped == ["ko", "ja"])
+    finally:
+        await owner.close()
+
+
 async def test_native_prepare_timings_keep_identity_and_ignore_invalid_values(
     tmp_path, monkeypatch
 ):
@@ -490,6 +528,55 @@ async def test_rapid_off_on_discards_queued_old_generation_without_native_start(
         await eventually(lambda: owner.supervisor.start.await_count == 1)
         assert owner.lifecycle.snapshot["photo"]["path"].endswith("fresh.png")
     finally:
+        await owner.close()
+
+
+async def test_route_change_retires_stream_before_replacement_credential_read(tmp_path):
+    watcher = Watcher()
+    owner, resolve, _ = make_owner(tmp_path, watcher)
+    streaming = asyncio.Event()
+    release = asyncio.Event()
+    resolving = asyncio.Event()
+    finish = asyncio.Event()
+
+    class SlowConnection(Connection):
+        async def stream(self, image, target_language):
+            yield PhotoRequestSent(time.monotonic())
+            streaming.set()
+            await release.wait()
+            yield PhotoTextDelta(
+                '{"blocks":[{"bbox":[0,0,100,100],"source":"old","translation":"stale"}]}'
+            )
+            yield PhotoStreamCompleted({}, self.model)
+
+    async def next_route():
+        resolving.set()
+        await finish.wait()
+        return PhotoRoute("custom-new", lambda _: Connection())
+
+    resolve.return_value = PhotoRoute("custom-old", lambda _: SlowConnection())
+    try:
+        await owner.start()
+        watcher.emit(captured(tmp_path))
+        await eventually(lambda: owner.lifecycle.snapshot["photo"] is not None)
+        photo_id = owner.lifecycle.snapshot["photo"]["photo_id"]
+        assert owner.lifecycle.pull(photo_id, "authorized")
+        await asyncio.wait_for(streaming.wait(), timeout=3)
+        resolve.side_effect = next_route
+        owner.notify_policy_changed(route_changed=True)
+        assert not owner.lifecycle.pull(photo_id, "late")
+        release.set()
+        await asyncio.wait_for(resolving.wait(), timeout=3)
+        assert owner.lifecycle.snapshot["photo"] is None
+        finish.set()
+        await owner.wait_policy_applied()
+        watcher.emit(captured(tmp_path, "fresh.png"))
+        await eventually(lambda: owner.lifecycle.snapshot["photo"] is not None)
+        assert owner.lifecycle.pull(owner.lifecycle.snapshot["photo"]["photo_id"], "fresh")
+        await eventually(lambda: owner.lifecycle.snapshot["photo"]["phase"] == "completed")
+        assert owner.lifecycle.snapshot["photo"]["blocks"][0]["translation"] == "translated"
+    finally:
+        finish.set()
         await owner.close()
 
 

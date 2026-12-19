@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -11,15 +11,81 @@ import { promisify } from 'node:util';
 import { parse } from 'yaml';
 
 import { app } from '../../src/app';
-import { applyBrokerMigrations, BROKER_MIGRATION_FILENAMES } from './migrations';
+import { BROKER_MIGRATION_FILENAMES } from './migrations';
 
 const brokerRoot = fileURLToPath(new URL('../../', import.meta.url));
 const relayRoot = fileURLToPath(new URL('../../../agent-relay/', import.meta.url));
-const workflow = readFileSync(new URL('../../../../.github/workflows/deploy-broker-direct.yml', import.meta.url), 'utf8');
+const workflow = readFileSync(new URL('../../../../.github/workflows/deploy-broker-direct.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+const applyMigrationsDefault = String(parse(workflow).on.workflow_dispatch.inputs.apply_migrations.default ?? false);
 const shellPath = (path: string) => path.replaceAll('\\', '/');
 const bash = process.platform === 'win32'
   ? join(dirname(dirname(execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/u)[0]!)), 'bin', 'bash.exe')
   : 'bash';
+
+type WorkflowStep = { name: string; condition?: string; script: string; directory: 'broker' | 'root' };
+
+function workflowSteps(source: string): WorkflowStep[] {
+  const steps: WorkflowStep[] = [];
+  for (const block of source.split(/(?=^      - name: )/mu).slice(1)) {
+    const name = block.match(/^      - name: (.+)/u)![1];
+    if (block.includes('\n        uses:') || name === 'Install workspace dependencies') continue;
+    const condition = block.match(/^        if: (.+)$/mu)?.[1];
+    if (condition && condition !== 'inputs.apply_migrations') throw new Error(`Unsupported workflow condition: ${condition}`);
+    const match = block.match(/^        run: (.*)\n?/mu);
+    if (!match) throw new Error(`Missing workflow script: ${name}`);
+    let script = match[1];
+    if (script === '|' || script === '>-') {
+      const body = block.slice(match.index! + match[0].length).split('\n').map((line) => line.startsWith('          ') ? line.slice(10) : line);
+      script = body.join(script === '>-' ? ' ' : '\n');
+    }
+    steps.push({ name, condition, script, directory: block.includes('working-directory: services/broker') ? 'broker' : 'root' });
+  }
+  return steps;
+}
+
+const steps = workflowSteps(workflow);
+const brokerMigrationSql = new Map(
+  BROKER_MIGRATION_FILENAMES.map((name) => [name, readFileSync(join(brokerRoot, 'migrations', name), 'utf8')] as const),
+);
+const relayMigrations = readdirSync(join(relayRoot, 'migrations'))
+  .filter((name) => name.endsWith('.sql'))
+  .sort()
+  .map((name) => ({ name, sql: readFileSync(join(relayRoot, 'migrations', name), 'utf8') }));
+const staticScenarioFiles = [
+  { path: 'services/broker/src/trial-policy.ts', contents: readFileSync(join(brokerRoot, 'src/trial-policy.ts'), 'utf8') },
+  { path: 'services/broker/scripts/render-production-wrangler-config.mjs', contents: readFileSync(join(brokerRoot, 'scripts/render-production-wrangler-config.mjs'), 'utf8') },
+  { path: 'services/worker-deployment.mjs', contents: readFileSync(join(brokerRoot, '../worker-deployment.mjs'), 'utf8') },
+  { path: 'services/broker/wrangler.jsonc', contents: readFileSync(join(brokerRoot, 'wrangler.jsonc'), 'utf8') },
+  ...BROKER_MIGRATION_FILENAMES.map((name) => ({
+    path: `services/broker/migrations/${name}`,
+    contents: brokerMigrationSql.get(name)!,
+  })),
+];
+const initialWorkerJson = JSON.stringify({
+  deployments: 0,
+  secrets: { NETWORK_IDENTITY_HMAC_SECRET: 'deployed-only-current', NETWORK_IDENTITY_HMAC_SECRET_PREVIOUS: 'deployed-only-previous', OPENROUTER_MANAGEMENT_API_KEY: 'deployed-only-provider' },
+  vars: { NETWORK_IDENTITY_HMAC_KEY_VERSION: '7', NETWORK_IDENTITY_HMAC_KEY_VERSION_PREVIOUS: '6', NON_OWNED_RUNTIME_SETTING: 'preserve-me' },
+  guardrail: { allowed_models: ['preserve-me'] },
+  issuedKeys: [],
+});
+const scenarioBashEnv = `node() { '${shellPath(process.execPath)}' --import "$SCENARIO_PRELOAD" "$@"; }
+${process.platform === 'win32' ? 'python3() { python "$@"; }\n' : ''}pnpm() { node "$SCENARIO_ROOT/ports.mjs" "$@"; }
+curl() {
+  local args=()
+  for arg in "$@"; do
+    if [[ "$arg" == https://puripuly-broker.salee.sarl/* || "$arg" == https://puripuly-heart-broker.kapitalismho.workers.dev/* ]]; then
+      local rest="\${arg#https://}"
+      args+=(--header "X-Deployment-Probe-Origin: https://\${rest%%/*}" "$LOCAL_HTTP_URL/\${rest#*/}")
+    elif [[ "$arg" == http://* || "$arg" == https://* ]]; then
+      return 97
+    else
+      args+=("$arg")
+    fi
+  done
+  command curl "\${args[@]}"
+}
+sleep() { :; }
+`;
 
 export interface DeployScenario {
   root: string;
@@ -52,7 +118,10 @@ function databaseTemplate(pendingMigration: boolean) {
 function writeBrokerDatabase(databasePath: string, pendingMigration: boolean) {
   const db = new DatabaseSync(databasePath);
   try {
-    applyBrokerMigrations(db, { through: '0024_allow_unattributed_request_events.sql' });
+    for (const name of BROKER_MIGRATION_FILENAMES) {
+      if (name > '0024_allow_unattributed_request_events.sql') break;
+      db.exec(brokerMigrationSql.get(name)!);
+    }
     db.exec(`
       INSERT INTO managed_operations
         (operation_id, issue_source, subject_ref, state, attempt_count, current_attempt_index, resume_token_hash, auth_expires_at, client_action)
@@ -64,7 +133,7 @@ function writeBrokerDatabase(databasePath: string, pendingMigration: boolean) {
     for (const name of BROKER_MIGRATION_FILENAMES) {
       if (name <= '0024_allow_unattributed_request_events.sql' || name.startsWith('0025_')
         || name.startsWith('0027_') || (pendingMigration && name.startsWith('0031_'))) continue;
-      db.exec(readFileSync(join(brokerRoot, 'migrations', name), 'utf8'));
+      db.exec(brokerMigrationSql.get(name)!);
     }
     db.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, applied_at TEXT DEFAULT CURRENT_TIMESTAMP)');
     for (const name of BROKER_MIGRATION_FILENAMES) {
@@ -82,8 +151,8 @@ function writeUsageDatabase(usageDatabasePath: string) {
   const usageDb = new DatabaseSync(usageDatabasePath);
   try {
     usageDb.exec('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)');
-    for (const name of readdirSync(join(relayRoot, 'migrations')).filter((name) => name.endsWith('.sql')).sort()) {
-      usageDb.exec(readFileSync(join(relayRoot, 'migrations', name), 'utf8'));
+    for (const { name, sql } of relayMigrations) {
+      usageDb.exec(sql);
       usageDb.prepare('INSERT INTO d1_migrations (name) VALUES (?)').run(name);
     }
     usageDb.exec("CREATE TABLE relay_deploy_sentinel (value TEXT); INSERT INTO relay_deploy_sentinel VALUES ('preserve-relay');");
@@ -99,47 +168,17 @@ export function createDeployScenario(options: {
 } = {}): DeployScenario {
   const root = mkdtempSync(join(tmpdir(), 'broker-minimal-deploy-'));
   const broker = join(root, 'services', 'broker');
-  for (const dir of [broker, join(broker, 'scripts'), join(broker, 'migrations')]) mkdirSync(dir, { recursive: true });
-  mkdirSync(join(broker, 'src'));
-  copyFileSync(join(brokerRoot, 'src/trial-policy.ts'), join(broker, 'src/trial-policy.ts'));
-  copyFileSync(join(brokerRoot, 'scripts/render-production-wrangler-config.mjs'), join(broker, 'scripts/render-production-wrangler-config.mjs'));
-  copyFileSync(join(brokerRoot, '../worker-deployment.mjs'), join(root, 'services', 'worker-deployment.mjs'));
-  copyFileSync(join(brokerRoot, 'wrangler.jsonc'), join(broker, 'wrangler.jsonc'));
-  for (const name of readdirSync(join(brokerRoot, 'migrations'))) {
-    copyFileSync(join(brokerRoot, 'migrations', name), join(broker, 'migrations', name));
-  }
+  for (const dir of [broker, join(broker, 'scripts'), join(broker, 'migrations'), join(broker, 'src')]) mkdirSync(dir, { recursive: true });
+  for (const file of staticScenarioFiles) writeFileSync(join(root, file.path), file.contents);
   const template = databaseTemplate(options.pendingMigration ?? false);
   const databasePath = join(root, 'synthetic.sqlite');
   writeFileSync(databasePath, template.broker);
   const usageDatabasePath = join(root, 'synthetic-usage.sqlite');
   writeFileSync(usageDatabasePath, template.usage);
   const workerPath = join(root, 'worker.json');
-  writeFileSync(workerPath, JSON.stringify({
-    deployments: 0,
-    secrets: { NETWORK_IDENTITY_HMAC_SECRET: 'deployed-only-current', NETWORK_IDENTITY_HMAC_SECRET_PREVIOUS: 'deployed-only-previous', OPENROUTER_MANAGEMENT_API_KEY: 'deployed-only-provider' },
-    vars: { NETWORK_IDENTITY_HMAC_KEY_VERSION: '7', NETWORK_IDENTITY_HMAC_KEY_VERSION_PREVIOUS: '6', NON_OWNED_RUNTIME_SETTING: 'preserve-me' },
-    guardrail: { allowed_models: ['preserve-me'] },
-    issuedKeys: [],
-  }));
+  writeFileSync(workerPath, initialWorkerJson);
   writeFileSync(join(root, 'ports.mjs'), cloudflarePort);
-  writeFileSync(join(root, 'bash-env.sh'), `node() { '${shellPath(process.execPath)}' --import "$SCENARIO_PRELOAD" "$@"; }
-${process.platform === 'win32' ? 'python3() { python "$@"; }\n' : ''}pnpm() { node "$SCENARIO_ROOT/ports.mjs" "$@"; }
-curl() {
-  local args=()
-  for arg in "$@"; do
-    if [[ "$arg" == https://puripuly-broker.salee.sarl/* || "$arg" == https://puripuly-heart-broker.kapitalismho.workers.dev/* ]]; then
-      local rest="\${arg#https://}"
-      args+=(--header "X-Deployment-Probe-Origin: https://\${rest%%/*}" "$LOCAL_HTTP_URL/\${rest#*/}")
-    elif [[ "$arg" == http://* || "$arg" == https://* ]]; then
-      return 97
-    else
-      args+=("$arg")
-    fi
-  done
-  command curl "\${args[@]}"
-}
-sleep() { :; }
-`);
+  writeFileSync(join(root, 'bash-env.sh'), scenarioBashEnv);
   return {
     root,
     broker,
@@ -198,7 +237,7 @@ export async function runDeployWorkflow(scenario: DeployScenario, responses: Par
   await listening;
   const address = server.address() as { port: number };
   const env: NodeJS.ProcessEnv = {
-    APPLY_MIGRATIONS: String(parse(workflow).on.workflow_dispatch.inputs.apply_migrations.default ?? false),
+    APPLY_MIGRATIONS: applyMigrationsDefault,
     ...scenario.env,
     LOCAL_HTTP_URL: `http://127.0.0.1:${address.port}`,
   };
@@ -217,23 +256,13 @@ export async function runDeployWorkflow(scenario: DeployScenario, responses: Par
       }
     }
     redirectRequests.length = 0;
-    for (const block of workflow.split(/(?=^      - name: )/mu).slice(1)) {
-      const name = block.match(/^      - name: (.+)/u)![1];
-      if (block.includes('\n        uses:') || name === 'Install workspace dependencies') continue;
-      const condition = block.match(/^        if: (.+)$/mu)?.[1];
-      if (condition && condition !== 'inputs.apply_migrations') throw new Error(`Unsupported workflow condition: ${condition}`);
-      if (condition && env.APPLY_MIGRATIONS !== 'true') continue;
-      const match = block.match(/^        run: (.*)\n?/mu)!;
-      let script = match[1];
-      if (script === '|' || script === '>-') {
-        const body = block.slice(match.index! + match[0].length).split('\n').map((line) => line.startsWith('          ') ? line.slice(10) : line);
-        script = body.join(script === '>-' ? ' ' : '\n');
-      }
+    for (const step of steps) {
+      if (step.condition && env.APPLY_MIGRATIONS !== 'true') continue;
       const scriptPath = join(scenario.root, 'step.sh');
-      writeFileSync(scriptPath, script);
-      executed.push(name);
+      writeFileSync(scriptPath, step.script);
+      executed.push(step.name);
       const child = spawn(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', shellPath(scriptPath)], {
-        cwd: block.includes('working-directory: services/broker') ? scenario.broker : scenario.root,
+        cwd: step.directory === 'broker' ? scenario.broker : scenario.root,
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });

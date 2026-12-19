@@ -555,6 +555,10 @@ impl PhotoCompositor {
             "bbox": region.as_ref().map(|region| rect_array(region.bbox)),
             "roi": region.as_ref().map(|region| [region.roi.x, region.roi.y, region.roi.width, region.roi.height]),
             "collision": typeset.as_ref().is_some_and(|block| block.collision),
+            "font": typeset.as_ref().map(|b| json!({
+                "family": b.font.family, "weight": b.font.weight,
+                "source": b.font.source, "ink_ratio": b.font.ink_ratio,
+            })),
             "selected_size": typeset.as_ref().map(|block| block.selected_size), "source_cap": typeset.as_ref().map(|block| block.source_cap),
             "floor": typeset.as_ref().map(|block| block.floor), "kind": typeset.as_ref().map(|block| format!("{:?}", block.kind)),
             "source_vertical": typeset.as_ref().map(|block| block.source_vertical), "angle_degrees": typeset.as_ref().map(|block| block.angle_degrees),

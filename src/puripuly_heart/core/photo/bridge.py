@@ -23,10 +23,15 @@ _IMAGE_TIMING_STAGES = frozenset({"mask", "erase", "typeset", "roi_upload", "com
 def _encoded_snapshot(connection: ServerConnection, snapshot: dict) -> str:
     photo = snapshot.get("photo")
     request = connection.request
-    supported = request is not None and request.headers.get_all("X-Puripuly-Photo-Layout") == ["1"]
-    if photo and photo.get("blocks") and not supported:
-        blocks = [{k: v for k, v in block.items() if k != "layout"} for block in photo["blocks"]]
-        snapshot = {**snapshot, "photo": {**photo, "blocks": blocks}}
+    if photo and photo.get("blocks"):
+        layout = request is not None and request.headers.get_all("X-Puripuly-Photo-Layout") == ["1"]
+        font = layout and request.headers.get_all("X-Puripuly-Photo-Font") == ["1"]
+        if not font:
+            omit = ("font",) if layout else ("layout", "font")
+            blocks = [
+                {k: v for k, v in block.items() if k not in omit} for block in photo["blocks"]
+            ]
+            snapshot = {**snapshot, "photo": {**photo, "blocks": blocks}}
     return json.dumps(snapshot, separators=(",", ":"))
 
 
@@ -165,7 +170,7 @@ class PhotoBridge:
         self._url = f"ws://127.0.0.1:{port}"
 
     async def activate(self, generation: int, *, backend: str) -> dict:
-        if backend not in ("openvr", "probe"):
+        if backend not in ("openvr", "probe", "offscreen"):
             raise ValueError("unsupported photo backend")
         if self._connection is not None:
             await self._connection.close(code=1001)

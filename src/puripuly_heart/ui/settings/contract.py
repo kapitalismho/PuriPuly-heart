@@ -68,6 +68,8 @@ class SettingsGeneralIntents:
     loopback_capture_summary: Callable[[], str]
     osc_effective_ports: Callable[[], tuple[int | None, int | None]] | None = None
     photo_status: Callable[[], Awaitable[PhotoStatusSnapshot]] | None = None
+    test_photo_coordinates: Callable[[], Awaitable[str]] | None = None
+    save_photo_key: Callable[[str, str], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,9 +261,11 @@ class SettingsPhotoSurfaceSlots:
     route: ft.Control
     remaining: ft.Control
     delete_translated: ft.Control
+    gemini_fallback: ft.Control | None = None
     chatgpt_account: ft.Control | None = None
     openai_key: ft.Control | None = None
     gemini_key: ft.Control | None = None
+    custom_server: ft.Control | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -22,6 +22,8 @@ From a staged overlay directory, render a supplied job with:
 
 The [job reader](src/photo/offline.rs) takes the original image, output directory, local segmentation model, ONNX Runtime DLL, translated [blocks](src/photo/state.rs), and an optional `target_language` for the translation, which selects the bundled font face. Boxes use corners in **original image pixels**, even when the working image is scaled. [Windows Setup](../../installer/photo-model.iss) provisions the model for the app; a standalone run needs its own accessible model/runtime paths and rendering fonts.
 
+Bold and rounded blocks need extra faces. Bold uses the [cataloged](../../src/puripuly_heart/data/photo-fonts.txt) file in the bundled `fonts/photo/` or `PURIPULY_PHOTO_FONT_DIR`, used only when its size and SHA-256 match; rounded reuses the bundled UI fonts. A missing face renders the bundled one.
+
 Compare `original.png` with `erased.png` to investigate masking, then `erased.png` with `composite.png` for typesetting. `metadata.json` describes the resulting render. These artifacts let two builds process identical input on a Windows graphics device without a live provider or OpenVR session. For physical presentation, see [image verification](../../docs/verification.md#image-translation).
 
 ## Build and Verification

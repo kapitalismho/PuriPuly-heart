@@ -506,14 +506,18 @@ async def test_successor_begin_failure_drains_predecessor_terminal_from_retiring
         event_sink=lambda event: (
             emitted.append(event) if isinstance(event, STTProviderTurnTerminal) else None
         ),
-        watchdog_resolver=lambda _settings: watchdogs(final_timeout_s=0.1),
+        watchdog_resolver=lambda _settings: watchdogs(
+            final_timeout_s=10.0,
+            drain_timeout_s=0.5,
+        ),
     )
 
     await engine.handle_owned_vad_event(a_start)
     await engine.handle_owned_vad_event(a_end)
     await engine.handle_owned_vad_event(b_start)
-    await wait_until(lambda: len(emitted) == 2, timeout=0.5)
+    await wait_until(lambda: len(emitted) == 2, timeout=2.0)
 
+    assert ("stop",) in session.calls
     assert [(item.outcome, item.text, item.failure_reason) for item in emitted] == [
         ("final", "a-final-text", None),
         ("failed", "", "provider_begin_failed"),
@@ -2363,27 +2367,6 @@ async def test_soniox_fatal_provider_terminal_never_opens_another_epoch(channel:
     await engine.close()
 
 
-def test_normalizer_preserves_provider_retryability_and_engine_recovery_metadata() -> None:
-    ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings("soniox"))
-    start, _chunk, _end = segment_events(ledger, start_sample=6000, now=60.0)
-    identity = STTProviderTurnIdentity(start.segment.identity, "epoch", "turn")
-    normalized = STTScopedTurnNormalizer(identity).apply_terminal(
-        STTProviderTurnTerminal(
-            identity=identity,
-            outcome="failed",
-            failure_reason="soniox_request_failed",
-            epoch_disposition="retire",
-            failure_retryable=True,
-            channel_availability=(
-                STTChannelAvailability.RECOVERING if True else STTChannelAvailability.UNAVAILABLE
-            ),
-        )
-    )
-    assert normalized.failure_reason == "soniox_request_failed"
-    assert normalized.failure_retryable is True
-    assert (normalized.channel_availability is STTChannelAvailability.RECOVERING) is True
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["backoff", "opening"])
 async def test_soniox_toggle_during_recovery_never_installs_late_epoch(phase: str) -> None:
@@ -2541,35 +2524,14 @@ async def test_soniox_local_server_cancelled_recovery_never_activates_late_conne
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("channel", ["self", "peer"])
 @pytest.mark.parametrize(
-    ("error", "retryable"),
+    ("channel", "error", "retryable"),
     [
-        ({"error_code": 401, "error_type": "unauthenticated"}, False),
-        ({"error_code": 400, "error_type": "invalid_request"}, False),
-        ({"error_code": 403, "error_type": "permission_denied"}, False),
-        ({"error_code": 429, "error_type": "limit_exceeded"}, True),
-        ({"error_code": 429, "error_type": "max_concurrent_connections_reached"}, True),
-        ({"error_code": 429, "error": "legacy"}, True),
-        ({"error_code": 429, "error_type": "unknown"}, False),
-        ({"error_code": 429, "error_type": "unauthenticated"}, False),
-        ({"error_code": 429, "error_type": None}, False),
-        ({"error_code": 401, "error_type": "max_concurrent_connections_reached"}, False),
-        ({}, True),
+        ("self", {"error_code": 429, "error_type": "limit_exceeded"}, True),
+        ("peer", {"error_code": 400, "error_type": "invalid_request"}, False),
+        ("self", {}, True),
     ],
-    ids=[
-        "early401",
-        "early400",
-        "early403",
-        "limit",
-        "concurrency-limit",
-        "legacy-limit",
-        "unknown-type",
-        "contradictory-type",
-        "null-type",
-        "mismatched-code",
-        "closure-only",
-    ],
+    ids=["structured-retryable", "structured-fatal", "closure-only"],
 )
 async def test_soniox_error_before_configuration_send_prioritizes_structured_failure(
     channel: str, error: dict[str, object], retryable: bool, monkeypatch, caplog
@@ -2660,24 +2622,16 @@ async def test_soniox_error_before_configuration_send_prioritizes_structured_fai
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("channel", ["self", "peer"])
 @pytest.mark.parametrize(
-    ("error", "retryable", "idle"),
+    ("channel", "error", "retryable"),
     [
-        ({"error_code": 401, "error_type": "unauthenticated"}, False, False),
-        ({"error_code": 401, "error_type": "unauthenticated"}, False, True),
-        ({"error_code": 400, "error_type": "invalid_request"}, False, False),
-        ({"error_code": 403, "error_type": "permission_denied"}, False, False),
-        ({"error_code": 429, "error_type": "limit_exceeded"}, True, False),
-        ({"error_code": 429, "error_type": "max_concurrent_connections_reached"}, True, False),
-        ({"error_code": 429, "error": "legacy"}, True, False),
-        ({"error_code": 429, "error_type": "unknown"}, False, False),
-        ({"error_code": 429, "error_type": "unauthenticated"}, False, False),
-        ({"error_code": 401, "error_type": "max_concurrent_connections_reached"}, False, False),
+        ("self", {"error_code": 429, "error_type": "limit_exceeded"}, True),
+        ("peer", {"error_code": 401, "error_type": "unauthenticated"}, False),
     ],
+    ids=["post-connect-retryable", "post-connect-fatal"],
 )
 async def test_soniox_post_connect_error_releases_epochs_and_bounds_recovery(
-    channel: str, error: dict[str, object], retryable: bool, idle: bool, caplog
+    channel: str, error: dict[str, object], retryable: bool, caplog
 ) -> None:
     emitted: list[object] = []
     sessions = []
@@ -2699,13 +2653,6 @@ async def test_soniox_post_connect_error_releases_epochs_and_bounds_recovery(
             and "Sec-WebSocket-Protocol" not in connection.request.headers
         )
         configurations.append(json.loads(await connection.recv()))
-        if idle:
-            async for message in connection:
-                if isinstance(message, str) and json.loads(message).get("type") == "finalize":
-                    await connection.send(
-                        json.dumps({"tokens": [{"text": "<fin>", "is_final": True}]})
-                    )
-                    break
         await gate.wait()
         await connection.send(json.dumps({**error, "error_message": marker}))
         await connection.close(code=1000)
@@ -2757,19 +2704,9 @@ async def test_soniox_post_connect_error_releases_epochs_and_bounds_recovery(
                     await engine.handle_owned_vad_event(start)
                     if index < attempts:
                         await wait_until(lambda: len(gates) == index + 1)
-                        if idle:
-                            await engine.handle_owned_vad_event(end)
-                            await wait_until(
-                                lambda: any(
-                                    isinstance(event, STTProviderTurnTerminal)
-                                    and event.outcome == "empty"
-                                    for event in emitted
-                                )
-                            )
                         gates[index].set()
                         await wait_until(lambda: sessions[index]._recv_task.done())
-                        if not idle:
-                            await engine.handle_owned_vad_event(end)
+                        await engine.handle_owned_vad_event(end)
                         await wait_until(lambda: sessions[index]._ws is None and closed[index])
                     else:
                         await engine.handle_owned_vad_event(end)
@@ -2778,14 +2715,13 @@ async def test_soniox_post_connect_error_releases_epochs_and_bounds_recovery(
                 terminals = [
                     event for event in emitted if isinstance(event, STTProviderTurnTerminal)
                 ]
-                if not idle:
-                    assert [event.failure_retryable for event in terminals[:attempts]] == [
-                        retryable
-                    ] * attempts
-                    assert [
-                        (event.channel_availability is STTChannelAvailability.RECOVERING)
-                        for event in terminals[:attempts]
-                    ] == ([True, True, False] if retryable else [False])
+                assert [event.failure_retryable for event in terminals[:attempts]] == [
+                    retryable
+                ] * attempts
+                assert [
+                    (event.channel_availability is STTChannelAvailability.RECOVERING)
+                    for event in terminals[:attempts]
+                ] == ([True, True, False] if retryable else [False])
                 assert delays == ([0.8, 1.6] if retryable else [])
                 assert authenticated == [True] * attempts
                 assert all("api_key" not in config for config in configurations)

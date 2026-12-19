@@ -124,14 +124,14 @@ function resultRows(payload) {
   return payload[0].results;
 }
 
-async function verifyChatCutover(env, payload) {
+export async function verifyChatCutover(env, payload, fetcher = fetch) {
   if (env.AGENT_SERVICE_ENABLED !== 'false') throw new Error('Keep candidate chat stopped during the route cutover.');
   const rows = resultRows(payload);
   if (rows.length !== 1 || rows[0]?.drained !== 1) throw new Error('Relay chat admissions have not drained.');
   const base = `https://api.cloudflare.com/client/v4/accounts/${requireAccountId(env.CLOUDFLARE_ACCOUNT_ID)}/workers/scripts/${workerName}`;
   const headers = { authorization: `Bearer ${required(env, 'CLOUDFLARE_API_TOKEN')}` };
   async function metadata(path) {
-    const response = await fetch(`${base}/${path}`, {
+    const response = await fetcher(`${base}/${path}`, {
       method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(10_000),
     });
     const body = response.ok ? await response.json() : null;

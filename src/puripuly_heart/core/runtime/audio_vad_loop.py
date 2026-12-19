@@ -197,7 +197,6 @@ async def run_audio_vad_loop(
     last_capture_epoch: int | None = None
     synthetic_sequence = 0
     delivery_controller: ListenDeliveryController | None = None
-    direct_started = False
     direct_speech = False
     gate_stream_blocked = False
     stream_context_scope: tuple[object, ...] | None = None
@@ -291,27 +290,19 @@ async def run_audio_vad_loop(
         direct_voice.gate_closed()
 
     def _feed_direct_audio(normalized: np.ndarray) -> None:
-        nonlocal buffer, direct_started, direct_speech
+        nonlocal buffer, direct_speech
         assert direct_voice is not None
         observed = np.concatenate((buffer, normalized)) if buffer.size else normalized
         offset = 0
-        onset: int | None = None
         observed_speech = False
         while offset + chunk_samples <= observed.size:
             end = offset + chunk_samples
             direct_speech = vad.observe_chunk_activity(observed[offset:end])
-            if direct_speech:
-                observed_speech = True
-                if onset is None and not direct_started:
-                    onset = offset
+            observed_speech |= direct_speech
             offset = end
         buffer = observed[offset:] if offset < observed.size else empty_buffer
-        if direct_started:
-            speech = observed_speech if offset else direct_speech
-            direct_voice.feed(float32_to_pcm16le_bytes(normalized), speech=speech)
-        elif onset is not None:
-            direct_started = True
-            direct_voice.feed(float32_to_pcm16le_bytes(observed[onset:]), speech=True)
+        speech = observed_speech if offset else direct_speech
+        direct_voice.feed(float32_to_pcm16le_bytes(normalized), speech=speech)
 
     async def _emit_owned(owned: object) -> None:
         assert sink is not None

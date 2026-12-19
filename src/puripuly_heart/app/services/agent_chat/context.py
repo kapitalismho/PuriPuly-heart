@@ -323,7 +323,17 @@ async def collect_agent_context(
         photo = await query("photo.status", {"refresh": True} if topic == "general" else None)
         if photo is not None:
             result["photo"] = _pick(
-                photo, ("enabled", "route", "availability", "remaining", "allowance")
+                photo,
+                (
+                    "enabled",
+                    "route",
+                    "availability",
+                    "coordinates",
+                    "remaining",
+                    "allowance",
+                    "helium_remaining",
+                    "gemini_fallback",
+                ),
             )
     if "diagnostics" in queries:
         health = await query("diagnostics.health")

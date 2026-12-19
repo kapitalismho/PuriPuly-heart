@@ -266,6 +266,46 @@ async def test_settings_failures_do_not_notify_or_block_audio_and_telemetry(save
     assert notifications == []
 
 
+async def test_bad_photo_json_does_not_erase_a_working_server(monkeypatch, tmp_path):
+    from puripuly_heart.ui.views.settings import SettingsView
+    from tests.app.test_settings_application_owner import FakeRuntimeEffects
+    from tests.app.test_settings_apply_recovery import persistent_application
+
+    monkeypatch.setattr(SettingsView, "_load_secrets", lambda *args: None)
+    boundary, settings = persistent_application(tmp_path, FakeRuntimeEffects([]))
+    current = settings.require_committed()
+    photo = replace(
+        current.intent.photo,
+        route="custom",
+        base_url="https://vision.example/v1",
+        model="alias",
+        extra_body={"temperature": 0.15},
+    )
+    settings.commit_delta(current, replace(current, intent=replace(current.intent, photo=photo)))
+    boundary._settings.projection.remember_all(settings.canonical)
+    view = SettingsView()
+    boundary._settings.projection.presentation = SimpleNamespace(
+        render_settings=lambda **kwargs: view.load_from_settings(**kwargs)
+    )
+    boundary.refresh_settings_projection()
+    queue = SettingsQueue(
+        boundary.apply_settings_change, lambda _: boundary.refresh_settings_projection()
+    )
+    view.on_settings_changed = queue.submit
+    field = view._photo_fields["extra_body"]
+    field.value = '{"temperature":'
+    field.on_blur(None)
+    await queue.drain()
+    assert field.error
+    assert settings.require_committed().intent.photo == photo
+    field.value = '{"temperature":0.2}'
+    field.on_blur(None)
+    await queue.drain()
+    assert settings.require_committed().intent.photo == replace(
+        photo, extra_body={"temperature": 0.2}
+    )
+
+
 @pytest.mark.parametrize("merged", [False, True])
 @pytest.mark.parametrize("phase", ["queued", "inflight", "failed"])
 @pytest.mark.parametrize("replacement", ["committed prompt", "newer prompt"])
