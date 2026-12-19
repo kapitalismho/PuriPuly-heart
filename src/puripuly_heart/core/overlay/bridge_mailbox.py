@@ -19,6 +19,7 @@ from .protocol import (
     NativeQuietTailEpisode,
     NativeQuietTailEpisodes,
     OverlayPresentationSnapshot,
+    OverlayPrivateNotice,
 )
 
 
@@ -42,6 +43,13 @@ class ControlEnvelope:
     operation_identity: Mapping[str, str | None] = field(
         default_factory=current_diagnostic_operation
     )
+
+
+@dataclass(frozen=True, slots=True)
+class PrivateNoticeEnvelope:
+    revision: int
+    connection_epoch: int
+    message: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +89,7 @@ class OverlayBridgeMailbox:
         self.pending_scene: SceneEnvelope | None = None
         self.active_scene: SceneEnvelope | None = None
         self.pending_controls: OrderedDict[str, ControlEnvelope] = OrderedDict()
+        self.pending_private_notice: PrivateNoticeEnvelope | None = None
         self.replay_required = False
         self.initial_desktop_runtime_controls: list[dict[str, Any]] = []
         self.startup_barrier_epoch: int | None = None
@@ -278,6 +287,32 @@ class OverlayBridgeMailbox:
             payload_type=str(payload.get("type", key)),
         )
         return True
+
+    def enqueue_private_notice(
+        self,
+        notice: OverlayPrivateNotice,
+        *,
+        connection_epoch: int,
+    ) -> None:
+        message = json.dumps(
+            {"type": "private_notice", **notice.to_dict()},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        if len(message.encode("utf-8")) > self._control_byte_limit:
+            raise ValueError("overlay private notice exceeds maximum size")
+        self.pending_private_notice = PrivateNoticeEnvelope(
+            revision=notice.revision,
+            connection_epoch=connection_epoch,
+            message=message,
+        )
+
+    def take_private_notice(self, *, epoch: int) -> PrivateNoticeEnvelope | None:
+        envelope = self.pending_private_notice
+        self.pending_private_notice = None
+        if envelope is None or envelope.connection_epoch != epoch:
+            return None
+        return envelope
 
     def take_control(self, *, epoch: int) -> ControlEnvelope | None:
         shutdown = self.pending_controls.pop("shutdown", None)

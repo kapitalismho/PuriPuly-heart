@@ -134,11 +134,10 @@ def compose_settings_general_surface(
     return SettingsGeneralSurfaceRegions(
         rows=(
             primary_row,
-            audio_row,
-            vad_row,
             clipboard_row,
             activation_notice_row,
         ),
+        audio_rows=(audio_row, vad_row),
         primary_row=primary_row,
         audio_row=audio_row,
         vad_row=vad_row,

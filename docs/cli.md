@@ -58,7 +58,7 @@ puripuly.exe settings apply --file .\changes.json --expected-revision <revision>
 | Translation | Choose a compatible model and connection together from `settings choices`. `translation set on` requests activation, not model preparation. |
 | Second Self language | Apply `{"changes":{"languages":{"secondary_source":"en"}}}`. An empty string or the primary language clears it. Read `settings.intent.languages.secondary_source_language` in `settings current`. A provider that cannot use both languages ignores the saved hint. |
 | SteamVR compatibility | Apply `{"changes":{"overlay.vr_compatibility_mode":true}}` to resubmit the settled image once. This does not turn captions on. `overlay status` reports `effective_vr_compatibility_mode`, null unless SteamVR captions are ready. |
-| Presets | `presets inspect` lists slots. `presets apply` accepts a slot or alias; `--slot-revision` guards the selected preset separately from the settings revision. |
+| Presets | `presets inspect` lists slots, `active_slot` and each slot's `active` flag. `presets apply` accepts a slot or alias; `--slot-revision` guards the selected preset separately from the settings revision. A saved apply makes that slot active. `presets save` stores current settings and makes the slot active. The desktop preset editor sends `presets.save` a complete `configuration` instead; that stores the edited preset without changing current settings or the active slot, and the result can report `configuration_state: unavailable` with reasons while still saving. The first launch with no saved presets stores current settings in slot 1. |
 
 ### Readiness
 
@@ -96,7 +96,7 @@ Manual text bypasses recognition and enters Self translation and output. The rec
 
 ### Voice Input
 
-`voice-input set on --hand right` enables gesture input for this session. `voice-input status` shows session and turn metadata, not transcript text. `voice-input set off` ends the session.
+`voice-input set on --hand right` enables gesture input and saves the choice, so the next launch enables it again with the same hand. Without `--hand`, the saved hand is used. `voice-input status` shows session and turn metadata, not transcript text. `voice-input set off` ends the session and saves it as off.
 
 `voice-input interpret --stdin` classifies a transcript of up to 512 characters without executing it. Use stdin, not a generic query or `text submit`. Here `accepted` means classified, not applied. The returned plan can contain private information. Provider access and charges may apply.
 

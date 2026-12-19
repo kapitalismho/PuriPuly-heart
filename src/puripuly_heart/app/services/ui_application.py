@@ -7,7 +7,7 @@ import logging
 import os
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
@@ -37,11 +37,14 @@ from puripuly_heart.app.ports.settings_view import (
     LoopbackCaptureSettingsIntent,
     OpenRouterPkceTarget,
     OverlaySettingsSnapshot,
+    PeerSttProviderEdit,
     PhotoStatusSnapshot,
     PromptApplyIntent,
     ProviderApplyIntent,
+    SelfSttProviderEdit,
     SettingsApplyOutcome,
     TelemetrySettingsIntent,
+    TranslationSelectionEdit,
 )
 from puripuly_heart.app.ports.ui_application import UiApplicationState
 from puripuly_heart.app.ports.ui_application_intents import (
@@ -72,12 +75,32 @@ from puripuly_heart.app.services.application_shutdown import (
     application_shutdown_callback,
 )
 from puripuly_heart.app.services.application_startup import ApplicationStartupOwner
+from puripuly_heart.app.services.preset_presentation import (
+    PresetEditorValues,
+    PresetLanguages,
+    PresetPresentation,
+)
+from puripuly_heart.app.services.settings.settings_application import (
+    materialize_language_selection,
+    translation_selection_snapshot,
+)
 from puripuly_heart.app.services.settings.settings_transaction_result import (
     SettingsTransactionResultOwner,
 )
 from puripuly_heart.config.alibaba_connection import AlibabaEndpointMode, AlibabaRegion
+from puripuly_heart.config.provider_values import STTProviderName
+from puripuly_heart.config.settings_vnext.preset_projection import (
+    materialize_preset,
+    snapshot_preset,
+)
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
-from puripuly_heart.config.translation_values import provider_llm_for_translation
+from puripuly_heart.config.translation_values import (
+    TranslationConnection,
+    TranslationModel,
+    default_translation_connection,
+    provider_llm_for_translation,
+    supported_translation_connections,
+)
 from puripuly_heart.config.voice_routing import uses_direct_voice
 from puripuly_heart.core.diagnostics import emit_failure, safe_exception_fields
 from puripuly_heart.core.http_extensions import LoadedHttpExtension
@@ -523,6 +546,8 @@ class UiApplicationBoundary:
             task = asyncio.create_task(self._startup.start(), name="application-startup")
             self._startup_task = task
             await task
+            if self._control is not None:
+                await self._control.start_preferences()
         except BaseException as exc:
             cancelled = isinstance(exc, asyncio.CancelledError)
             primary = getattr(exc, "diagnostics", None)
@@ -977,6 +1002,155 @@ class UiApplicationBoundary:
             transaction=result,
         )
 
+    def preset_presentation(self) -> PresetPresentation | None:
+        return self._control.preset_presentation.current if self._control is not None else None
+
+    def observe_preset_presentation(
+        self, callback: Callable[[PresetPresentation], None]
+    ) -> Callable[[], None]:
+        if self._control is None:
+            return lambda: None
+        return self._control.preset_presentation.observe(callback)
+
+    def invalidate_preset_presentation(self) -> None:
+        if self._control is not None:
+            self._control.preset_presentation.invalidate()
+
+    def latest_voice_receipt(self) -> dict | None:
+        return self._control.latest_voice_receipt() if self._control is not None else None
+
+    def observe_voice_input_events(self, callback: Callable[[dict], None]) -> None:
+        if self._control is not None:
+            self._control.events.observe("voice_input", callback)
+
+    async def _preset_command(self, command: str, arguments: dict) -> dict:
+        control = self.control()
+        receipt = await control.submit(command, arguments, request_id=f"ui-{uuid4().hex}")
+        operation_id = receipt.get("operation_id")
+        if receipt.get("terminal") or operation_id is None:
+            return receipt
+        return await control.wait(operation_id)
+
+    async def apply_preset(self, slot: int, *, slot_revision: int) -> dict:
+        return await self._preset_command(
+            "presets.apply", {"selector": slot, "slot_revision": slot_revision}
+        )
+
+    async def save_preset(
+        self,
+        slot: int,
+        *,
+        slot_revision: int,
+        configuration: dict[str, object] | None = None,
+    ) -> dict:
+        arguments: dict[str, object] = {"slot": slot, "slot_revision": slot_revision}
+        if configuration is not None:
+            arguments["configuration"] = configuration
+        return await self._preset_command("presets.save", arguments)
+
+    async def rename_preset(self, slot: int, alias: str) -> dict:
+        return await self._preset_command("presets.rename", {"slot": slot, "alias": alias})
+
+    def _preset_editor_base(self, base_slot: int | None) -> AppSettingsVNext:
+        current = self.compatibility_settings()
+        if current is None:
+            raise RuntimeError("settings not loaded")
+        if base_slot is not None:
+            configuration = current.intent.presets.slot(base_slot).configuration
+            if configuration is not None:
+                current = materialize_preset(current, configuration)
+        return current
+
+    def preset_editor_values(self, base_slot: int | None) -> PresetEditorValues:
+        intent = self._preset_editor_base(base_slot).intent
+        languages = intent.languages
+        translation = intent.translation
+        value = translation.model
+        if value == TranslationModel.MANAGED_GEMMA.value:
+            value = (
+                "managed_gemma_gpu"
+                if translation.connection == TranslationConnection.GPU.value
+                else "managed_gemma_cpu"
+            )
+        return PresetEditorValues(
+            languages=PresetLanguages(
+                source=languages.source_language,
+                target=languages.target_language,
+                secondary_target=languages.secondary_target_language,
+                peer_source=languages.peer_source_language,
+                peer_target=languages.peer_target_language,
+                peer_source_mode=languages.peer_source_mode,
+            ),
+            self_stt=str(intent.stt.provider),
+            peer_stt=str(intent.peer_stt.provider),
+            translation=str(value),
+        )
+
+    def preset_editor_configuration(
+        self, *, base_slot: int | None, values: PresetEditorValues
+    ) -> dict[str, object]:
+        base = self._preset_editor_base(base_slot)
+        languages = base.intent.languages
+        chosen = values.languages
+        candidate = materialize_language_selection(
+            base,
+            LanguageSelectionChange(
+                source_code=chosen.source,
+                target_code=chosen.target,
+                secondary_target_code=chosen.secondary_target,
+                secondary_source_code=languages.secondary_source_language,
+                peer_source_code=chosen.peer_source,
+                peer_target_code=chosen.peer_target,
+                peer_source_mode=chosen.peer_source_mode,
+                recent_source_codes=tuple(languages.recent_source_languages),
+                recent_target_codes=tuple(languages.recent_target_languages),
+            ),
+        )
+        edits: list[object] = []
+        if values.self_stt != str(candidate.intent.stt.provider):
+            edits.append(SelfSttProviderEdit(STTProviderName(values.self_stt)))
+        if values.peer_stt != str(candidate.intent.peer_stt.provider):
+            edits.append(PeerSttProviderEdit(STTProviderName(values.peer_stt)))
+        if values.translation in {"managed_gemma_cpu", "managed_gemma_gpu"}:
+            model = TranslationModel.MANAGED_GEMMA
+            connection: TranslationConnection | None = (
+                TranslationConnection.GPU
+                if values.translation == "managed_gemma_gpu"
+                else TranslationConnection.CPU
+            )
+        else:
+            model = TranslationModel(values.translation)
+            connection = None
+        selection = translation_selection_snapshot(candidate)
+        if model != selection.model or (
+            connection is not None and connection != selection.connection
+        ):
+            history = dict(selection.connection_history)
+            if connection is None:
+                saved = history.get(model)
+                connection = (
+                    saved
+                    if saved in supported_translation_connections(model)
+                    else default_translation_connection(model)
+                )
+            history[model] = connection
+            edits.append(
+                TranslationSelectionEdit(
+                    replace(
+                        selection,
+                        model=model,
+                        connection=connection,
+                        connection_history=tuple(history.items()),
+                    ),
+                    ((model, connection),),
+                )
+            )
+        if edits:
+            candidate = self._settings.materialize_provider_intent(
+                ProviderApplyIntent(tuple(edits)), base=candidate
+            )
+        return snapshot_preset(candidate)
+
     async def apply_prompt_intent(self, intent: PromptApplyIntent) -> object:
         result = await self._settings.apply_prompt_intent(intent)
         await self._publish_osc_state()
@@ -1027,14 +1201,17 @@ class UiApplicationBoundary:
         open_browser: bool = True,
         authorization_url_sink: Callable[[str], None] | None = None,
     ) -> bool:
-        return bool(
-            await self._provider.connect_openrouter_via_pkce(
-                target=target,
-                launch_source=launch_source,
-                open_browser=open_browser,
-                authorization_url_sink=authorization_url_sink,
+        try:
+            return bool(
+                await self._provider.connect_openrouter_via_pkce(
+                    target=target,
+                    launch_source=launch_source,
+                    open_browser=open_browser,
+                    authorization_url_sink=authorization_url_sink,
+                )
             )
-        )
+        finally:
+            self.invalidate_preset_presentation()
 
     def reopen_openrouter_pkce_authorization_url(self) -> None:
         self._provider.reopen_openrouter_pkce_authorization_url()
@@ -1048,10 +1225,13 @@ class UiApplicationBoundary:
         open_browser: bool = True,
         authorization_url_sink: Callable[[str], None] | None = None,
     ) -> ChatGptConnectResult:
-        result = await self._provider.connect_chatgpt(
-            open_browser=open_browser,
-            authorization_url_sink=authorization_url_sink,
-        )
+        try:
+            result = await self._provider.connect_chatgpt(
+                open_browser=open_browser,
+                authorization_url_sink=authorization_url_sink,
+            )
+        finally:
+            self.invalidate_preset_presentation()
         await self._publish_osc_state()
         return result
 
@@ -1114,7 +1294,10 @@ class UiApplicationBoundary:
             translation = settings.intent.translation
             if provider_llm_for_translation(translation.model, translation.connection) == "chatgpt":
                 await self.set_translation_enabled(False)
-        result = await self._provider.sign_out_chatgpt()
+        try:
+            result = await self._provider.sign_out_chatgpt()
+        finally:
+            self.invalidate_preset_presentation()
         await self._publish_osc_state()
         return result
 
@@ -1175,19 +1358,30 @@ class UiApplicationBoundary:
         self._provider.persist_api_key_verification(provider, key, success)
 
     async def persist_provider_secret_change(self, key: str, value: str) -> bool:
-        return bool(await self._provider.persist_provider_secret_change(key, value))
+        changed = bool(await self._provider.persist_provider_secret_change(key, value))
+        self.invalidate_preset_presentation()
+        return changed
 
     def clear_provider_verification(self, provider: str) -> None:
         self._provider.clear_provider_verification(provider)
 
     async def start_qq_managed_auth_from_dialog(self, **kwargs: Any) -> object:
-        return await self._managed.start_qq_managed_auth_from_dialog(**kwargs)
+        try:
+            return await self._managed.start_qq_managed_auth_from_dialog(**kwargs)
+        finally:
+            self.invalidate_preset_presentation()
 
     async def start_discord_managed_auth_from_dialog(self, **kwargs: Any) -> object:
-        return await self._managed.start_discord_managed_auth_from_dialog(**kwargs)
+        try:
+            return await self._managed.start_discord_managed_auth_from_dialog(**kwargs)
+        finally:
+            self.invalidate_preset_presentation()
 
     async def logout_local_managed(self, provider: str) -> dict[str, object]:
-        return await self._managed.logout_local_managed(provider)
+        try:
+            return await self._managed.logout_local_managed(provider)
+        finally:
+            self.invalidate_preset_presentation()
 
     def reopen_discord_managed_auth_browser(self) -> object:
         return None
@@ -1346,16 +1540,25 @@ class UiApplicationBoundary:
         return await self._provider.refresh_model_assets()
 
     async def download_model_asset(self, model_id: str, *, source: str | None = None) -> object:
-        return await self._provider.download_model_asset(model_id, source=source)
+        try:
+            return await self._provider.download_model_asset(model_id, source=source)
+        finally:
+            self.invalidate_preset_presentation()
 
     async def import_model_asset(self, model_id: str, directory: Path) -> object:
-        return await self._provider.import_model_asset(model_id, directory)
+        try:
+            return await self._provider.import_model_asset(model_id, directory)
+        finally:
+            self.invalidate_preset_presentation()
 
     async def cancel_model_asset(self, model_id: str) -> bool:
         return await self._provider.cancel_model_asset(model_id)
 
     async def delete_model_asset(self, model_id: str) -> object:
-        return await self._provider.delete_model_asset(model_id)
+        try:
+            return await self._provider.delete_model_asset(model_id)
+        finally:
+            self.invalidate_preset_presentation()
 
 
 for _intent_method_name in UI_APPLICATION_USER_INTENT_METHODS:

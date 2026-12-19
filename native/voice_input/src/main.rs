@@ -2,19 +2,24 @@ mod clock;
 mod stream;
 
 use clock::Clock;
-use puripuly_heart_voice_input::{gesture::Hand, Attached, Fault, NativeResult, Session, POLL, RETRY};
+use puripuly_heart_voice_input::{
+    gesture::Hand,
+    haptic::{parse_command, Command, HapticCue, Schedule},
+    Attached, Fault, Input, NativeResult, Session, POLL, RETRY,
+};
 use std::{
-    env, fs::File,
-    io::{self, BufWriter, Read},
+    env,
+    fs::File,
+    io::{self, BufRead, BufWriter},
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError},
     thread,
     time::{Duration, Instant},
 };
 use stream::{Row, Stream, Unavailable};
 
-const USAGE: &str = "PuriPulyHeartVoiceInput.exe --session <uuid> --hand left|right --actions <absolute actions.json>\nEmits ordered UTF-8 JSON Lines on stdout. Close stdin to stop. --help does not open SteamVR.";
+const USAGE: &str = "PuriPulyHeartVoiceInput.exe --session <uuid> --hand left|right --actions <absolute actions.json>\nEmits ordered UTF-8 JSON Lines on stdout. Accepts JSON Lines commands on stdin; close stdin to stop. --help does not open SteamVR.";
 
 struct Options {
     session: String,
@@ -50,26 +55,108 @@ fn options(args: &[String]) -> Result<Options, String> {
     Ok(Options { session: session.ok_or(USAGE)?, hand: hand.ok_or(USAGE)?, actions })
 }
 
-fn pause(stop: &Receiver<()>, delay: Duration) -> bool {
-    !matches!(stop.recv_timeout(delay), Err(RecvTimeoutError::Timeout))
+enum Control {
+    Haptic(HapticCue),
+    Stop,
 }
 
-fn poll(hand: Hand, actions: &Path, clock: Clock, rows: SyncSender<Row>, stop: Receiver<()>) -> Result<(), String> {
+fn fire_due(schedule: &mut Schedule, input: Option<&Input<'_>>) {
+    schedule.fire_due(Instant::now(), |pulse| {
+        if let Some(input) = input {
+            let _ = input.trigger_haptic(pulse);
+        }
+    });
+}
+
+fn settle(control: &Receiver<Control>, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match control.recv_timeout(remaining) {
+            Ok(Control::Stop) | Err(RecvTimeoutError::Disconnected) => return true,
+            Ok(Control::Haptic(_)) => {}
+            Err(RecvTimeoutError::Timeout) => return false,
+        }
+    }
+}
+
+fn pump(
+    control: &Receiver<Control>,
+    schedule: &mut Schedule,
+    input: Option<&Input<'_>>,
+    observing: bool,
+    timeout: Duration,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        loop {
+            match control.try_recv() {
+                Ok(Control::Stop) | Err(TryRecvError::Disconnected) => return true,
+                Ok(Control::Haptic(cue)) => {
+                    if observing {
+                        schedule.cue(cue, Instant::now());
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+            }
+        }
+        if observing {
+            fire_due(schedule, input);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        match control.recv_timeout(remaining) {
+            Ok(Control::Stop) | Err(RecvTimeoutError::Disconnected) => return true,
+            Ok(Control::Haptic(cue)) => {
+                if observing {
+                    schedule.cue(cue, Instant::now());
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if observing {
+                    fire_due(schedule, input);
+                }
+                return false;
+            }
+        }
+    }
+}
+
+fn poll(
+    hand: Hand,
+    actions: &Path,
+    clock: Clock,
+    rows: SyncSender<Row>,
+    control: Receiver<Control>,
+) -> Result<(), String> {
     let (ms, clock_ms) = clock.sample().map_err(|e| e.to_string())?;
     let mut stream = Stream::start(ms, clock_ms, |row| {
         rows.try_send(row).map_err(|e| io::Error::other(format!("voice input event stream unavailable: {e}")))
     }).map_err(|e| e.to_string())?;
     loop {
-        if pause(&stop, Duration::ZERO) { return Ok(()); }
+        if settle(&control, Duration::ZERO) { return Ok(()); }
         let attached = Session::attach().and_then(|session| -> NativeResult<()> {
             let mut device = Attached::new(&session, hand, actions)?;
+            let mut schedule = Schedule::default();
             loop {
-                match device.frame(&mut ()) {
-                    Ok((buttons, distance)) => stream.sample(clock.sample()?.0, buttons, distance)?,
-                    Err(Fault::Wait(_)) => stream.unavailable(clock.sample()?.0, Unavailable::Input)?,
+                let observing = match device.frame(&mut ()) {
+                    Ok((buttons, distance)) => {
+                        stream.sample(clock.sample()?.0, buttons, distance)?;
+                        stream.observing()
+                    }
+                    Err(Fault::Wait(_)) => {
+                        stream.unavailable(clock.sample()?.0, Unavailable::Input)?;
+                        false
+                    }
                     Err(fault) => return Err(fault),
+                };
+                if !observing { schedule.clear(); }
+                let timeout = if observing { POLL } else { RETRY };
+                if pump(&control, &mut schedule, device.input.as_ref(), observing, timeout) {
+                    return Ok(());
                 }
-                if pause(&stop, if stream.observing() { POLL } else { RETRY }) { return Ok(()); }
             }
         });
         let reason = match attached {
@@ -80,7 +167,7 @@ fn poll(hand: Hand, actions: &Path, clock: Clock, rows: SyncSender<Row>, stop: R
         };
         let ms = clock.sample().map_err(|e| e.to_string())?.0;
         stream.unavailable(ms, reason).map_err(|e| e.to_string())?;
-        if pause(&stop, RETRY) { return Ok(()); }
+        if settle(&control, RETRY) { return Ok(()); }
     }
 }
 
@@ -97,20 +184,47 @@ fn output_file() -> io::Result<File> {
 }
 
 enum Done {
-    Stdin(io::Result<usize>),
+    Stdin(Result<(), String>),
     Output(io::Result<()>),
     Sampler(Result<(), String>),
+}
+
+fn read_commands(control: Sender<Control>, done: Sender<Done>) {
+    let stdin = io::stdin();
+    let mut reader = stdin.lock();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => {
+                let _ = done.send(Done::Stdin(Ok(())));
+                return;
+            }
+            Ok(_) => match parse_command(&line) {
+                Ok(Command::Haptic(cue)) => {
+                    if control.send(Control::Haptic(cue)).is_err() { return; }
+                }
+                Err(error) => {
+                    let _ = done.send(Done::Stdin(Err(error)));
+                    return;
+                }
+            },
+            Err(error) => {
+                let _ = done.send(Done::Stdin(Err(error.to_string())));
+                return;
+            }
+        }
+    }
 }
 
 fn run(options: Options, clock: Clock) -> Result<(), String> {
     let out = output_file().map_err(|e| e.to_string())?;
     let (events, done) = mpsc::channel();
-    let (stop, stop_rx) = mpsc::channel();
+    let (control, control_rx) = mpsc::channel();
     let (rows, row_rx) = mpsc::sync_channel::<Row>(32);
     let stdin_done = events.clone();
-    thread::spawn(move || {
-        let _ = stdin_done.send(Done::Stdin(io::stdin().read(&mut [0; 1])));
-    });
+    let stdin_control = control.clone();
+    thread::spawn(move || read_commands(stdin_control, stdin_done));
     let writer_done = events.clone();
     thread::spawn(move || {
         let mut out = BufWriter::new(out);
@@ -118,20 +232,20 @@ fn run(options: Options, clock: Clock) -> Result<(), String> {
         let _ = writer_done.send(Done::Output(result));
     });
     thread::spawn(move || {
-        let result = poll(options.hand, &options.actions, clock, rows, stop_rx);
+        let result = poll(options.hand, &options.actions, clock, rows, control_rx);
         let _ = events.send(Done::Sampler(result));
     });
     let first = done.recv().map_err(|e| e.to_string())?;
-    drop(stop);
+    let _ = control.send(Control::Stop);
+    drop(control);
     let deadline = Instant::now() + Duration::from_secs(1);
     let (mut sampler, mut output) = (false, false);
     let mut error = None;
     let mut event = first;
     loop {
         let result = match event {
-            Done::Stdin(Ok(0)) => Ok(()),
-            Done::Stdin(Ok(_)) => Err("unexpected stdin data; close the pipe to stop".into()),
-            Done::Stdin(Err(e)) => Err(e.to_string()),
+            Done::Stdin(Ok(())) => Ok(()),
+            Done::Stdin(Err(error)) => Err(error),
             Done::Output(result) => { output = true; result.map_err(|e| e.to_string()) }
             Done::Sampler(result) => { sampler = true; result }
         };

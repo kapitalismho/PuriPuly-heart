@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable, Coroutine, Iterable, Mapping
@@ -33,7 +34,7 @@ from .manifest import (
     OVERLAY_NATIVE_RETRY_CONTRACT,
     OVERLAY_SPEAKER_IDENTITY_CONTRACT,
 )
-from .protocol import OverlayPresentationSnapshot
+from .protocol import PRIVATE_NOTICE_TEXT_LIMIT, OverlayPresentationSnapshot, OverlayPrivateNotice
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +217,7 @@ class OverlayBridge:
     _stop_task: asyncio.Task[None] | None = field(init=False, default=None)
     _stopped: bool = field(init=False, default=False)
     _stopping: bool = field(init=False, default=False)
+    _private_notice_revision: int = field(init=False, default=0)
     last_failure: ErrorDiagnostics | None = field(init=False, default=None)
 
     def __post_init__(self, initial_block_expirations: Mapping[str, float | None] | None) -> None:
@@ -353,6 +355,7 @@ class OverlayBridge:
         self._mailbox.pending_scene = None
         self._mailbox.active_scene = None
         self._mailbox.pending_controls.clear()
+        self._mailbox.pending_private_notice = None
         self._mailbox.replay_required = False
         self._mailbox.startup_barrier_epoch = None
         self._drain_messages()
@@ -397,6 +400,77 @@ class OverlayBridge:
             )
         return admission.receipt
 
+    def show_private_notice(self, text: str, *, ttl_s: float) -> None:
+        normalized = self._normalized_private_notice_text(text)
+        ttl_ms = self._private_notice_ttl_ms(ttl_s) if normalized is not None else 0
+        if normalized is None or ttl_ms <= 0:
+            self._enqueue_private_notice(text=None, ttl_ms=0)
+            return
+        self._enqueue_private_notice(text=normalized, ttl_ms=ttl_ms)
+
+    def private_notice_available(self) -> bool:
+        return (
+            not self._stopping
+            and not self._stopped
+            and not self.desktop_runtime_controls_enabled
+            and bool(self._authenticated_connections)
+        )
+
+    def clear_private_notice(self) -> None:
+        self._enqueue_private_notice(text=None, ttl_ms=0)
+
+    @staticmethod
+    def _normalized_private_notice_text(text: object) -> str | None:
+        if not isinstance(text, str):
+            return None
+        normalized = " ".join(text.split())
+        if not normalized:
+            return None
+        if len(normalized) > PRIVATE_NOTICE_TEXT_LIMIT:
+            normalized = normalized[: PRIVATE_NOTICE_TEXT_LIMIT - 1].rstrip()
+            normalized = f"{normalized}…"
+        return normalized
+
+    @staticmethod
+    def _private_notice_ttl_ms(ttl_s: object) -> int:
+        if isinstance(ttl_s, bool):
+            return 0
+        try:
+            ttl = float(ttl_s)
+        except TypeError, ValueError:
+            return 0
+        if not math.isfinite(ttl) or ttl <= 0:
+            return 0
+        return min(86_400_000, max(1, round(ttl * 1000)))
+
+    def _enqueue_private_notice(self, *, text: str | None, ttl_ms: int) -> None:
+        if (
+            self._stopping
+            or self._stopped
+            or self.desktop_runtime_controls_enabled
+            or not self._authenticated_connections
+        ):
+            return
+        connection = self._current_connection()
+        if connection is None:
+            return
+        epoch = self._connection_epochs.get(connection)
+        if epoch is None:
+            return
+        self._private_notice_revision += 1
+        try:
+            notice = OverlayPrivateNotice(
+                revision=self._private_notice_revision,
+                text=text,
+                ttl_ms=ttl_ms,
+            )
+            self._mailbox.enqueue_private_notice(notice, connection_epoch=epoch)
+        except ValueError:
+            self._private_notice_revision -= 1
+            return
+        self._ensure_writer()
+        self._writer_wakeup.set()
+
     async def broadcast_shutdown(self) -> None:
         self._enqueue_control("shutdown", {"type": "shutdown"}, terminal=True)
 
@@ -438,6 +512,7 @@ class OverlayBridge:
             epoch = self._connection_epoch
             self._connection_epochs[connection] = epoch
             self._mailbox.startup_barrier_epoch = epoch
+            self._mailbox.pending_private_notice = None
             self._mailbox.rebuild_current(startup_runtime_controls=self._startup_runtime_controls())
             if not self.desktop_runtime_controls_enabled:
                 self._session_health.begin()
@@ -614,6 +689,19 @@ class OverlayBridge:
                         continue
                     scene = self._mailbox.take_scene_for_write()
                     if scene is None:
+                        notice = self._mailbox.take_private_notice(epoch=epoch)
+                        if notice is not None:
+                            written = await self._write_message(
+                                connection,
+                                epoch,
+                                notice.message,
+                                timeout=_CONTROL_WRITE_TIMEOUT_SECONDS,
+                                scene_revision=None,
+                                payload_type="private_notice",
+                            )
+                            if not written:
+                                break
+                            continue
                         break
                     self._mailbox.active_scene = scene
                     try:
@@ -801,6 +889,7 @@ class OverlayBridge:
             return
         self._authenticated_connections.discard(connection)
         self._connection_epochs.pop(connection, None)
+        self._mailbox.pending_private_notice = None
         self._mailbox.replay_required = True
         if epoch is not None and self._mailbox.startup_barrier_epoch == epoch:
             self._mailbox.startup_barrier_epoch = None

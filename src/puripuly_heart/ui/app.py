@@ -74,6 +74,7 @@ from puripuly_heart.ui.components.discord_managed_auth_dialog import DiscordMana
 from puripuly_heart.ui.components.founder_letter_dialog import FounderLetterDialog
 from puripuly_heart.ui.components.model_assets_dialog import ModelAssetsDialog
 from puripuly_heart.ui.components.peer_translation_eula_dialog import PeerTranslationEulaDialog
+from puripuly_heart.ui.components.preset_editor_modal import PresetEditorModal
 from puripuly_heart.ui.components.qq_managed_auth_dialog import QqManagedAuthDialog
 from puripuly_heart.ui.components.title_bar import TitleBar
 from puripuly_heart.ui.dashboard.contract import (
@@ -101,6 +102,7 @@ from puripuly_heart.ui.i18n import (
 )
 from puripuly_heart.ui.log_folder import open_log_folder
 from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
+from puripuly_heart.ui.presets import PresetController
 from puripuly_heart.ui.settings.contract import (
     SettingsChatGptIntents,
     SettingsGeneralIntents,
@@ -411,11 +413,85 @@ class TranslatorApp:
             ),
         )
         self._bind_agent_navigation()
+        self._bind_presets_and_voice()
 
         set_overlay_calibration = getattr(self.view_settings, "set_overlay_calibration", None)
         overlay_calibration = self.application.overlay_calibration
         if callable(set_overlay_calibration) and overlay_calibration is not None:
             set_overlay_calibration(overlay_calibration)
+
+    def _bind_presets_and_voice(self) -> None:
+        self.preset_controller = PresetController(self.application, self._run_page_task)
+        self._preset_editor: PresetEditorModal | None = None
+        self.preset_controller.listen(self.view_dashboard.set_preset_presentation)
+        self.view_settings.bind_presets(self.preset_controller)
+        self.preset_controller.attach()
+        self.view_dashboard.on_preset_select = lambda slot: self.preset_controller.apply(
+            slot, self.view_dashboard.preset_apply_finished
+        )
+        self.view_dashboard.on_preset_create = lambda slot: self._open_preset_editor(
+            slot, from_dashboard=True
+        )
+        self.view_settings.on_open_preset_editor = self._open_preset_editor
+        self.view_settings.on_detail_change = self._on_settings_detail_change
+        self.view_settings.voice_latest_receipt = self.application.latest_voice_receipt
+        self.view_settings.peer_sharing = self.application.peer_sharing
+        self.view_settings.on_voice_status_requested = lambda: self._run_page_task(
+            self._refresh_voice_input_status
+        )
+        self.application.observe_voice_input_events(self._on_voice_input_event)
+
+    def _on_voice_input_event(self, event: dict) -> None:
+        if event.get("kind") == "execution" and event.get("terminal"):
+            self.view_settings.refresh_voice_latest_result()
+        if self.view_settings.detail_category == "voice":
+            self._run_page_task(self._refresh_voice_input_status)
+
+    async def _refresh_voice_input_status(self) -> None:
+        try:
+            status = await self.application.control().query("voice_input.status", {})
+        except Exception as error:
+            self._retain_ui_failure("voice_input_status", error)
+            status = None
+        self.view_settings.set_voice_input_status(status)
+
+    def _open_preset_editor(self, slot: int, *, from_dashboard: bool = False) -> None:
+        entry = self.preset_controller.slot(slot)
+        if entry is None or (self._preset_editor is not None and self._preset_editor.is_open):
+            return
+        base_slot = None if entry.state == "empty" else slot
+        try:
+            values = self.preset_controller.editor_values(base_slot)
+        except Exception as error:
+            self._retain_ui_failure("preset_editor_values", error)
+            return
+        stt_options, translation_options = self.view_settings.preset_editor_options()
+
+        def closed(_saved: bool) -> None:
+            if from_dashboard:
+                self.view_dashboard.set_preset_editor_open(False)
+
+        self._preset_editor = PresetEditorModal(
+            self.page,
+            stt_options=stt_options,
+            translation_options=translation_options,
+            on_save=lambda target, edited: self.preset_controller.save_values(
+                target, edited, base_slot=base_slot
+            ),
+            on_closed=closed,
+            show_snackbar=self._show_snackbar,
+            run_task=self._run_page_task,
+        )
+        if from_dashboard:
+            self.view_dashboard.set_preset_editor_open(True)
+        self._preset_editor.open(slot, values)
+
+    def _on_settings_detail_change(self, key: str | None) -> None:
+        if self._tab_key(getattr(self, "_current_tab", 0)) == "settings":
+            self.bottom_nav.set_settings_back(key is not None)
+
+    def _on_settings_back(self) -> None:
+        self.view_settings.return_to_hub()
 
     @property
     def application(self) -> UiApplicationPort:
@@ -694,7 +770,9 @@ class TranslatorApp:
         )
 
         # Bottom navigation: Home, Agent Chat, Settings, About
-        self.bottom_nav = BottomNavBar(on_change=self._on_nav_change)
+        self.bottom_nav = BottomNavBar(
+            on_change=self._on_nav_change, on_settings_back=self._on_settings_back
+        )
 
         self.debug_preview_panel = (
             self._build_debug_preview_panel() if self.debug_ui_preview else None
@@ -1323,6 +1401,9 @@ class TranslatorApp:
 
         self.content_area.padding = self._content_padding_for_index(index)
         self.content_area.update()
+        self.bottom_nav.set_settings_back(
+            key == "settings" and self.view_settings.detail_category is not None
+        )
         if key == "settings":
             self.view_settings.refresh_prompt_if_empty()
 
@@ -1558,6 +1639,9 @@ class TranslatorApp:
         return InputActivityEffect.NOTIFICATION_ONLY
 
     def _on_keyboard_event(self, event) -> None:
+        if getattr(event, "key", None) == "Escape":
+            self._on_escape_key()
+            return
         if getattr(event, "key", None) != "Tab":
             return
         if any(
@@ -1573,6 +1657,15 @@ class TranslatorApp:
         handler = getattr(dashboard, "handle_message_input_tab_key", None)
         if callable(handler):
             handler()
+
+    def _on_escape_key(self) -> None:
+        dialogs = getattr(getattr(self.page, "_dialogs", None), "controls", ())
+        if any(getattr(dialog, "open", False) for dialog in dialogs):
+            self.page.pop_dialog()
+            return
+        content_area = getattr(self, "content_area", None)
+        if getattr(content_area, "content", None) is self.view_settings:
+            self.view_settings.return_to_hub()
 
     def _log_basic(self, message: str, *, level: int = logging.INFO) -> None:
         self.application.log_basic(message, level=level)

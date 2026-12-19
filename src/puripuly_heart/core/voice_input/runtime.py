@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Literal
 from uuid import uuid4
 
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
@@ -171,6 +172,21 @@ class VoiceInputRuntime:
             ),
             "last_loss": latest.last_loss.status() if latest and latest.last_loss else None,
         }
+
+    def pulse(self, cue: Literal["ready", "applied", "check"]) -> None:
+        if cue not in ("ready", "applied", "check"):
+            raise ValueError("invalid haptic cue")
+        session = self._session
+        child = self._child
+        if (
+            session is None
+            or child is None
+            or session.stopped.done()
+            or not session.worker_running
+            or child.returncode is not None
+        ):
+            return
+        process.send_haptic(child, cue)
 
     async def close(self) -> None:
         self._closed = True

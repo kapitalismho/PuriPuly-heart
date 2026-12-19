@@ -87,6 +87,7 @@ from puripuly_heart.app.ports.settings_view import (
     TranslationHttpExtensionEdit,
     TranslationSelectionEdit,
     TranslationSelectionSnapshot,
+    VoiceInputSettingsIntent,
     VrcMicInterceptSettingsIntent,
 )
 from puripuly_heart.app.ports.ui_models import OscControlPresentationState
@@ -181,8 +182,12 @@ from puripuly_heart.ui.components.settings.api_key_field import (
 from puripuly_heart.ui.components.settings.api_key_verification_controller import (
     CompletionHandler,
 )
+from puripuly_heart.ui.components.settings.card_kit import SettingsCardKit
+from puripuly_heart.ui.components.settings.presets_panel import PresetsPanel
+from puripuly_heart.ui.components.settings.source_sharing_panel import SourceSharingPanel
+from puripuly_heart.ui.components.settings.voice_control_panel import VoiceControlPanel
+from puripuly_heart.ui.components.settings_hub import SettingsCategory, SettingsHubShell
 from puripuly_heart.ui.components.shared_card_wrapper import SharedCardWrapper
-from puripuly_heart.ui.components.subtab_shell import TextSubtab, TextSubtabShell
 from puripuly_heart.ui.flet_runtime import (
     is_control_mounted,
     is_hover_active,
@@ -199,6 +204,7 @@ from puripuly_heart.ui.i18n import (
     t,
 )
 from puripuly_heart.ui.overlay_peer_contract import OverlayPeerConsumerContract
+from puripuly_heart.ui.presets import PresetController
 from puripuly_heart.ui.settings.contract import (
     SettingsApiSurfaceSlots,
     SettingsChatGptIntents,
@@ -217,6 +223,7 @@ from puripuly_heart.ui.settings.renderer import (
     compose_settings_general_surface,
     compose_settings_overlay_surface,
     compose_settings_photo_surface,
+    compose_settings_triple_row,
 )
 from puripuly_heart.ui.theme import (
     COLOR_DIVIDER,
@@ -265,7 +272,16 @@ _SPEAKER_DIARIZATION_EDITS: dict[STTProviderName, type] = {
 
 
 _CENTER_ALIGNMENT = ft.Alignment(0, 0)
-_SETTINGS_SUBTAB_ORDER = ("api", "photo", "general", "overlay")
+_SETTINGS_CATEGORIES = (
+    ("models", ft.Icons.TRANSLATE_ROUNDED),
+    ("audio", ft.Icons.MIC_ROUNDED),
+    ("overlay", ft.Icons.SUBTITLES_OUTLINED),
+    ("voice", ft.Icons.GRAPHIC_EQ_ROUNDED),
+    ("presets", ft.Icons.LAYERS_OUTLINED),
+    ("sharing", ft.Icons.SHARE_OUTLINED),
+    ("photo", ft.Icons.IMAGE_OUTLINED),
+    ("general", ft.Icons.TUNE_ROUNDED),
+)
 _PHOTO_MODEL_ROUTES = {
     "luna": tuple(route for route in PHOTO_ROUTES if route != "gemini"),
     "gemini": ("gemini",),
@@ -597,6 +613,13 @@ class SettingsView(ft.Column):
         self._llm_gpu_devices: tuple[GpuDeviceOption, ...] = ()
         self._asr_gpu_modal: SettingsModal | None = None
         self._llm_gpu_modal: SettingsModal | None = None
+        self._active_category: str | None = None
+        self.on_detail_change: Callable[[str | None], None] | None = None
+        self.on_voice_preferences_change: Callable[[VoiceInputSettingsIntent], None] | None = None
+        self.voice_latest_receipt: Callable[[], dict | None] = lambda: None
+        self.peer_sharing: Callable[[], object | None] = lambda: None
+        self.on_open_preset_editor: Callable[[int], None] | None = None
+        self.on_voice_status_requested: Callable[[], None] | None = None
 
         # Build UI components
         self._build_ui()
@@ -675,11 +698,11 @@ class SettingsView(ft.Column):
         show_settings: Callable[[], None],
     ) -> dict:
         tab_key = {
-            "api": "api",
+            "api": "models",
             "general": "general",
             "overlay": "overlay",
             "photo": "photo",
-            "prompts": "api",
+            "prompts": "models",
         }.get(section)
         key_fields = {
             field._provider: field
@@ -696,7 +719,7 @@ class SettingsView(ft.Column):
                 "verification_available": False,
             }
         show_settings()
-        self._settings_subtab_shell.select_tab(tab_key)
+        self._settings_hub.open_category(tab_key)
         self._agent_settings_provider = provider
         self._update_api_visibility()
         field = key_fields.get(provider)
@@ -1208,36 +1231,165 @@ class SettingsView(ft.Column):
             animation_duration=0,
         )
 
-    def _settings_subtab_label(self, key: str) -> str:
-        return t(f"settings.subtab.{key}")
+    def _settings_category_label(self, key: str) -> str:
+        return t(f"settings.subtab.{'api' if key == 'models' else key}")
 
-    def _build_settings_subtab_shell(
-        self, tab_rows: dict[str, list[ft.Control]]
-    ) -> TextSubtabShell:
-        return TextSubtabShell(
-            tabs=[
-                TextSubtab(key, self._settings_subtab_label(key), tuple(tab_rows[key]))
-                for key in _SETTINGS_SUBTAB_ORDER
+    def _build_settings_hub(self, rows_by_key: dict[str, list[ft.Control]]) -> SettingsHubShell:
+        return SettingsHubShell(
+            categories=[
+                SettingsCategory(
+                    key, self._settings_category_label(key), icon, tuple(rows_by_key[key])
+                )
+                for key, icon in _SETTINGS_CATEGORIES
             ],
             font_family=font_for_language(get_locale()),
-            initial_key=_SETTINGS_SUBTAB_ORDER[0],
-            subtab_bar_position="bottom",
-            on_tab_change=self._on_settings_subtab_change,
+            on_detail_change=self._on_settings_detail_change,
         )
 
-    def _on_settings_subtab_change(self, key: str) -> None:
+    @property
+    def detail_category(self) -> str | None:
+        return self._settings_hub.active_key
+
+    def return_to_hub(self) -> bool:
+        return self._settings_hub.return_to_hub()
+
+    def _on_settings_detail_change(self, key: str | None) -> None:
+        previous = self._active_category
+        self._active_category = key
         self._reset_card_motion(update=False)
         self._clear_card_hover()
-        if key != "api":
+        if key != "models":
             self._custom_vocab_tag_editor.cancel_motion(update=False)
             self._peer_auto_languages_editor.cancel_motion(update=False)
             self._http_extension_reveal_motion.reset(update=False)
-        for tab_key, key_fields in self._credential_fields_by_subtab.items():
-            if tab_key != key:
+        for category, key_fields in self._credential_fields_by_category.items():
+            if category != key:
                 for field in key_fields:
                     field.cancel_motion(update=False)
+        if previous != key:
+            self._category_hidden(previous)
         if key == "photo":
             self.refresh_photo_status()
+        self._category_visible(key)
+        if self.on_detail_change is not None:
+            self.on_detail_change(key)
+
+    def _card_kit(self) -> SettingsCardKit:
+        return SettingsCardKit(
+            title=self._unit_card_title,
+            clickable=self._build_clickable_text,
+            unit_card=self._wrap_unit_card,
+            empty_card=self._wrap_empty_unit_card,
+            triple_row=compose_settings_triple_row,
+            animate_toggle=self._animate_toggle,
+            bounce=self._bounce_card,
+            slide_label=self._slide_card_label,
+            set_value=self._set_unit_card_value_text,
+            page=lambda: self.page if is_control_mounted(self) else None,
+            show_snackbar=self._show_panel_snackbar,
+        )
+
+    def _show_panel_snackbar(self, message: str, color: str) -> None:
+        if self.show_snackbar is not None:
+            self.show_snackbar(message, color)
+
+    def _build_category_panels(self) -> None:
+        kit = self._card_kit()
+        self._voice_panel = VoiceControlPanel(
+            kit,
+            on_preferences_change=self._on_voice_preferences_change,
+            latest_receipt=lambda: self.voice_latest_receipt(),
+        )
+        self._presets_panel = PresetsPanel(
+            kit,
+            open_editor=lambda slot: (
+                self.on_open_preset_editor(slot) if self.on_open_preset_editor else None
+            ),
+            run_task=self._schedule_page_task,
+            translation_label=self._translation_value_label,
+        )
+        self._sharing_panel = SourceSharingPanel(
+            kit,
+            sharing=lambda: self.peer_sharing(),
+            run_task=self._schedule_page_task,
+        )
+
+    def _on_voice_preferences_change(self, intent: VoiceInputSettingsIntent) -> None:
+        self._emit_settings_changed(intent)
+
+    def _category_visible(self, key: str | None) -> None:
+        if key == "sharing":
+            self._sharing_panel.on_visible()
+        elif key == "voice":
+            self._voice_panel.refresh_latest_result()
+            if self.on_voice_status_requested is not None:
+                self.on_voice_status_requested()
+
+    def _category_hidden(self, key: str | None) -> None:
+        if key == "sharing":
+            self._sharing_panel.on_hidden()
+        elif key == "voice":
+            self._voice_panel.will_hide()
+        elif key == "presets":
+            self._presets_panel.will_hide()
+
+    def bind_presets(self, controller: PresetController) -> None:
+        self._presets_panel.bind(controller)
+
+    def set_voice_input_status(self, status: dict | None) -> None:
+        self._voice_panel.set_availability(status)
+
+    def refresh_voice_latest_result(self) -> None:
+        self._voice_panel.refresh_latest_result()
+
+    def _translation_value_label(self, value: str) -> str:
+        if value in ("managed_gemma_cpu", "managed_gemma_gpu"):
+            return t(f"provider.{value}")
+        try:
+            return self._translation_model_display_label(TranslationModel(value))
+        except ValueError:
+            return provider_label(value).replace("\n", " ")
+
+    def preset_editor_options(self) -> tuple[tuple[OptionItem, ...], tuple[OptionItem, ...]]:
+        stt_options = tuple(
+            self._stt_option_item(provider)
+            for section in _STT_SECTION_ORDER
+            if section != "settings.stt.section.all_in_one"
+            for provider in _STT_UI_PROVIDERS
+            if _STT_SECTION_BY_PROVIDER[provider] == section
+        )
+        translation_options: list[OptionItem] = []
+        for section_key in _TRANSLATION_MODEL_SECTION_ORDER:
+            if section_key == "settings.translation_model.section.all_in_one":
+                continue
+            for model in _TRANSLATION_MODELS:
+                if model == TranslationModel.MANAGED_GEMMA:
+                    if section_key == "settings.translation_model.section.local":
+                        translation_options.extend(
+                            OptionItem(
+                                value=value,
+                                label=t(f"provider.{value}"),
+                                description=t(
+                                    f"settings.translation_model.{value}.description", default=""
+                                ),
+                                section=t(section_key),
+                            )
+                            for value in ("managed_gemma_cpu", "managed_gemma_gpu")
+                        )
+                    continue
+                if _TRANSLATION_MODEL_SECTION_BY_MODEL.get(model) != section_key:
+                    continue
+                translation_options.append(
+                    OptionItem(
+                        value=model.value,
+                        label=self._translation_model_display_label(model),
+                        description=t(
+                            f"settings.translation_model.{model.value}.description", default=""
+                        ),
+                        section=t(section_key),
+                    )
+                )
+        return stt_options, tuple(translation_options)
 
     def _emit_runtime_basic(self, message: str, *, level: int = logging.INFO) -> None:
         runtime_log_basic = getattr(self, "runtime_log_basic", None)
@@ -2629,8 +2781,8 @@ class SettingsView(ft.Column):
             self._build_photo_surface_slots(),
             placeholder_factory=self._wrap_empty_unit_card,
         )
-        self._credential_fields_by_subtab = {
-            "api": (
+        self._credential_fields_by_category = {
+            "models": (
                 self._deepgram_key,
                 self._gemini_key,
                 self._elevenlabs_scribe_key,
@@ -2646,15 +2798,20 @@ class SettingsView(ft.Column):
             "photo": (self._photo_gemini_key, self._photo_openai_key),
         }
 
-        self._settings_subtab_shell = self._build_settings_subtab_shell(
+        self._build_category_panels()
+        self._settings_hub = self._build_settings_hub(
             {
-                "api": list(self._api_surface.rows),
+                "models": list(self._api_surface.rows),
+                "audio": list(self._general_surface.audio_rows),
+                "overlay": list(self._overlay_surface.rows),
+                "voice": list(self._voice_panel.rows),
+                "presets": list(self._presets_panel.rows),
+                "sharing": list(self._sharing_panel.rows),
                 "photo": list(self._photo_surface.rows),
                 "general": list(self._general_surface.rows),
-                "overlay": list(self._overlay_surface.rows),
             }
         )
-        self.controls = [self._settings_subtab_shell]
+        self.controls = [self._settings_hub]
 
     def _build_gemini_key_field(self) -> ApiKeyField:
         return ApiKeyField(
@@ -3585,7 +3742,7 @@ class SettingsView(ft.Column):
             peer_expected_languages=normalized,
         )
         self._peer_auto_languages_editor.set_terms(
-            list(normalized), animate_new=self._settings_subtab_shell.active_key == "api"
+            list(normalized), animate_new=self._settings_hub.active_key == "models"
         )
         recent_languages = self._peer_auto_languages_editor.recent_language_codes()
         self._emit_settings_changed(PeerExpectedLanguagesIntent(normalized, recent_languages))
@@ -3644,10 +3801,8 @@ class SettingsView(ft.Column):
         self._repaint_managed_key_dynamic_controls()
         _update_control_if_mounted(self._managed_key_card)
         _update_control_if_mounted(self._api_keys_column)
-        if hasattr(self, "_settings_subtab_shell"):
-            api_body = self._settings_subtab_shell.body_by_key.get("api")
-            if api_body is not None:
-                _update_control_if_mounted(api_body)
+        if hasattr(self, "_settings_hub"):
+            _update_control_if_mounted(self._settings_hub.body_by_key["models"])
 
     def _repaint_managed_key_dynamic_controls(self) -> None:
         usage_repaint = getattr(self._managed_trial_usage_bar, "repaint_dynamic_controls", None)
@@ -4053,6 +4208,7 @@ class SettingsView(ft.Column):
         prompt_draft = self._prompt_editor.value if self.has_pending_prompt_changes else None
         self._provider_snapshot = provider
         self._general_snapshot = general
+        self._voice_panel.sync(general)
         self._prompt_snapshot = prompt
         self._overlay_snapshot = overlay
         self._config_path = config_path
@@ -7403,7 +7559,7 @@ class SettingsView(ft.Column):
             custom_vocabulary_terms=tuple(applied_terms),
         )
         self._custom_vocab_tag_editor.set_terms(
-            applied_terms, animate_new=self._settings_subtab_shell.active_key == "api"
+            applied_terms, animate_new=self._settings_hub.active_key == "models"
         )
         self._emit_settings_changed(
             CustomVocabularySettingsIntent(
@@ -7484,9 +7640,14 @@ class SettingsView(ft.Column):
         self._reset_card_motion()
         self._custom_vocab_tag_editor.apply_locale()
         self._peer_auto_languages_editor.apply_locale()
-        self._settings_subtab_shell.set_font_family(font_for_language(get_locale()))
-        for key in _SETTINGS_SUBTAB_ORDER:
-            self._settings_subtab_shell.set_tab_label(key, self._settings_subtab_label(key))
+        font_family = font_for_language(get_locale())
+        for key, _icon in _SETTINGS_CATEGORIES:
+            self._settings_hub.set_category_label(
+                key, self._settings_category_label(key), font_family
+            )
+        self._voice_panel.apply_locale()
+        self._presets_panel.apply_locale()
+        self._sharing_panel.apply_locale()
 
         # Section titles
         self._stt_title.value = t("settings.section.stt")
@@ -7673,7 +7834,7 @@ class SettingsView(ft.Column):
         self._set_qwen_api_host_status(self._qwen_api_host_status)
 
         # Components
-        for key_fields in self._credential_fields_by_subtab.values():
+        for key_fields in self._credential_fields_by_category.values():
             for field in key_fields:
                 field.apply_locale()
         self._managed_trial_usage_bar.apply_locale()

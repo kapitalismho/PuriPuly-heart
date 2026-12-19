@@ -15,6 +15,7 @@ from puripuly_heart.app.ports.ui_models import (
     ManagedGemmaNoticeAction,
     OscControlPresentationState,
 )
+from puripuly_heart.app.services.preset_presentation import PresetPresentation
 from puripuly_heart.config.runtime_resolution import (
     effective_secondary_source_language,
     stt_supports_auto_language_detection,
@@ -26,6 +27,7 @@ from puripuly_heart.ui.components.display_card import DisplayCard, choose_input_
 from puripuly_heart.ui.components.language_card import LanguageCard
 from puripuly_heart.ui.components.language_modal import LanguageModal
 from puripuly_heart.ui.components.power_button import PowerButton
+from puripuly_heart.ui.components.preset_deck import DeckSlot, PresetDeck
 from puripuly_heart.ui.dashboard.capture import (
     CaptureChannelPresentation,
     DashboardCaptureControls,
@@ -60,6 +62,13 @@ from puripuly_heart.ui.fonts import TypeFace, font_for_language, locale_body_let
 from puripuly_heart.ui.gpu_notice import GpuDashboardNotice, GpuNoticeAction
 from puripuly_heart.ui.i18n import get_locale, language_name, t
 from puripuly_heart.ui.overlay_peer_contract import OverlayPeerConsumerContract
+from puripuly_heart.ui.presets import (
+    first_reason,
+    pair_label,
+    result_message,
+    slot_title,
+    state_label,
+)
 
 OVERLAY_FAILURE_REASON_ONLY_NOTICE_REASONS = {"steamvr_not_running"}
 
@@ -160,6 +169,8 @@ class DashboardView(ft.Column):
         )
         self.on_language_change: Callable[[LanguageSelectionChange], None] | None = None
         self.on_message_input_activity = None
+        self.on_preset_select: Callable[[int], None] | None = None
+        self.on_preset_create: Callable[[int], None] | None = None
 
         self._build_ui()
 
@@ -201,13 +212,20 @@ class DashboardView(ft.Column):
         )
         self._refresh_language_card()
         self._update_input_font()
+        self.preset_deck = PresetDeck(
+            language_card=self.language_card,
+            on_select=self._select_preset,
+            on_create=self._create_preset,
+            empty_label=t("presets.deck.create"),
+            motion_scope=self._motion_scope,
+        )
 
         surface = compose_dashboard_surface(
             DashboardSurfaceSlots.from_capture_provider(
                 self._capture_controls,
                 translation=self.trans_button,
                 display=self.display_card,
-                language=self.language_card,
+                language=self.preset_deck,
             )
         )
         self.top_controls = surface.top_controls
@@ -225,6 +243,39 @@ class DashboardView(ft.Column):
     def will_unmount(self) -> None:
         self._message_input_focused = False
         self._motion_scope.reset(update=False)
+
+    def set_preset_presentation(self, presentation: PresetPresentation) -> None:
+        slots = {}
+        for entry in presentation.slots:
+            notice = None
+            if entry.state == "unavailable":
+                notice = first_reason(entry) or state_label(entry)
+            elif entry.state in {"modified", "not_running"}:
+                notice = f"{slot_title(entry)} · {state_label(entry)}"
+            slots[entry.slot] = DeckSlot(
+                slot=entry.slot,
+                state=entry.state,
+                pair=pair_label(entry),
+                title=slot_title(entry),
+                notice=notice,
+            )
+        self.preset_deck.set_slots(slots, presentation.active_slot)
+
+    def _select_preset(self, slot: int) -> None:
+        if self.on_preset_select is not None:
+            self.on_preset_select(slot)
+
+    def _create_preset(self, slot: int) -> None:
+        if self.on_preset_create is not None:
+            self.on_preset_create(slot)
+
+    def preset_apply_finished(self, slot: int, result: dict) -> None:
+        message = result_message(result)
+        if message is not None:
+            self.preset_deck.refuse(message)
+
+    def set_preset_editor_open(self, open_: bool) -> None:
+        self.preset_deck.set_editor_open(open_)
 
     @property
     def stt_button(self) -> ft.Control:
@@ -1092,6 +1143,7 @@ class DashboardView(ft.Column):
         self._motion_scope.reset()
         self._capture_controls.apply_locale()
         self.trans_button.set_label(t("dashboard.trans_label"))
+        self.preset_deck.set_empty_label(t("presets.deck.create"))
         self._sync_stt_button_state()
         self._sync_translation_button_state()
         self._sync_overlay_peer_buttons(animate=False)

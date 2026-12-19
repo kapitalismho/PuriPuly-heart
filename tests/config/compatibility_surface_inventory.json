@@ -240,7 +240,8 @@
       "exports": [
         {"name": "OverlayPresentationBlock", "kind": "attribute"},
         {"name": "OverlayPresentationCalibration", "kind": "attribute"},
-        {"name": "OverlayPresentationSnapshot", "kind": "attribute"}
+        {"name": "OverlayPresentationSnapshot", "kind": "attribute"},
+        {"name": "OverlayPrivateNotice", "kind": "attribute"}
       ]
     },
     {

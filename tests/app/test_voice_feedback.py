@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+from functools import partial
+
+from puripuly_heart.app.services.voice_feedback import (
+    VoiceFeedbackOwner,
+    execution_feedback,
+    outcome_summary,
+)
+from puripuly_heart.ui.i18n import t_for_locale
+
+localize = partial(t_for_locale, "en")
+
+
+class Notices:
+    def __init__(self, available: bool) -> None:
+        self.available = available
+        self.shown: list[str] = []
+        self.cleared = 0
+
+    def private_notice_available(self) -> bool:
+        return self.available
+
+    def show_private_notice(self, text: str, *, ttl_s: float) -> None:
+        self.shown.append(text)
+
+    def clear_private_notice(self) -> None:
+        self.cleared += 1
+
+
+def _execution(status, goals, *, turn=1, reason=None):
+    return {
+        "kind": "execution",
+        "terminal": True,
+        "session": "s",
+        "epoch": 1,
+        "turn": turn,
+        "operation_id": None,
+        "status": status,
+        "reason": reason,
+        "goals": goals,
+    }
+
+
+PRESET_FAILED_LANGUAGE_APPLIED = [
+    {
+        "intent": "apply_preset",
+        "argument": {"slot": 2},
+        "status": "rejected",
+        "reason": "invalid_snapshot_resave",
+    },
+    {"intent": "set_self_target", "argument": "ja", "status": "applied"},
+    {
+        "intent": "toggle_listen",
+        "argument": True,
+        "status": "applied",
+        "controls": {"listen": {"status": "applied", "requested": True}},
+    },
+]
+
+
+def test_partial_preset_failure_names_effects_blocker_and_fallback() -> None:
+    receipt = _execution("applied", PRESET_FAILED_LANGUAGE_APPLIED)
+    summary = outcome_summary(receipt, localize)
+    assert summary.startswith("Speaking Japanese · Listen on · Preset 2: ")
+    assert summary.endswith(" · using current settings")
+    hidden = execution_feedback(receipt, line_visible=False, localize=localize)
+    assert hidden.cue == "applied" and hidden.notice is None
+
+
+def test_status_without_line_uses_check_cue_and_line_shows_summary() -> None:
+    observation = {
+        "presets": [{"slot": 1, "active": True, "state": "matching"}],
+        "languages": {"self_source": "ko", "self_target": "en"},
+        "controls": {"talk": {"effective": True}},
+    }
+    receipt = _execution("applied", [{"intent": "status", "observation": observation}])
+    hidden = execution_feedback(receipt, line_visible=False, localize=localize)
+    assert hidden.cue == "check" and hidden.notice is None
+    shown = execution_feedback(receipt, line_visible=True, localize=localize)
+    assert shown.cue is None
+    assert shown.notice == "Preset 1 · Korean → English · Talk on"
+
+
+def test_owner_ignores_older_turns_and_only_outside_cancel_is_spoken() -> None:
+    notices = Notices(available=True)
+    cues = []
+    owner = VoiceFeedbackOwner(
+        receipt=lambda _operation: None, notices=notices, cues=(cues.append,), localize=localize
+    )
+    owner.observe({"kind": "capture_ready", "session": "s", "epoch": 1, "turn": 2})
+    owner.observe(_execution("applied", PRESET_FAILED_LANGUAGE_APPLIED, turn=1))
+    assert cues == ["ready"] and notices.shown == ["Listening..."]
+
+    owner.observe({"kind": "cancelled", "reason": "brush", "session": "s", "epoch": 1, "turn": 2})
+    assert notices.shown == ["Listening..."] and notices.cleared == 1
+    owner.observe({"kind": "cancelled", "reason": "outside", "session": "s", "epoch": 1, "turn": 3})
+    assert notices.shown[-1] == "Canceled" and cues == ["ready"]
+
+    notices.available = False
+    owner.observe({"kind": "cancelled", "reason": "outside", "session": "s", "epoch": 1, "turn": 4})
+    owner.observe(
+        {"kind": "failed", "reason": "recognition_failed", "session": "s", "epoch": 1, "turn": 5}
+    )
+    assert notices.shown[-1] == "Canceled" and cues == ["ready", "check"]

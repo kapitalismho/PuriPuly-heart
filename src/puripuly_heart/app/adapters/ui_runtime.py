@@ -483,8 +483,10 @@ class UiSettingsRuntimeAdapter:
             return False
         return await self.application.apply(materialize_prompt_apply_intent(settings, intent))
 
-    def materialize_provider_intent(self, intent: ProviderApplyIntent) -> object:
-        settings = self.settings.canonical
+    def materialize_provider_intent(
+        self, intent: ProviderApplyIntent, base: AppSettingsVNext | None = None
+    ) -> object:
+        settings = base if base is not None else self.settings.canonical
         if settings is None:
             raise RuntimeError("settings owner has no compatibility settings")
         return materialize_provider_apply_intent(

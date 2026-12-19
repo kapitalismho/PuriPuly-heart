@@ -462,6 +462,14 @@ def test_bundled_voice_input_actions_resolve_for_either_selected_hand(
     assert not binding_url.anchor and ".." not in binding_url.parts
     binding = json.loads((actions.parent / binding_url).read_text(encoding="utf-8"))
     assert binding["controller_type"] == "oculus_touch"
+    assert action_types["/actions/voice/out/haptic"] == "vibration"
+    haptics = {
+        entry["path"]: entry["output"] for entry in binding["bindings"]["/actions/voice"]["haptics"]
+    }
+    assert haptics == {
+        "/user/hand/left/output/haptic": "/actions/voice/out/haptic",
+        "/user/hand/right/output/haptic": "/actions/voice/out/haptic",
+    }
     sources = {entry["path"]: entry for entry in binding["bindings"]["/actions/voice"]["sources"]}
     for hand in ("left", "right"):
         for button in ("trigger", "grip"):

@@ -38,6 +38,7 @@
 | `PuriPuly_SelfASR` | Self ASR provider | Int | 0 |
 | `PuriPuly_PeerASR` | Peer ASR provider | Int | 0 |
 | `PuriPuly_Translator` | Translation model | Int | 16 |
+| `PuriPuly_Preset` | Active matching preset slot; 0 when none | Int | 0 |
 
 - Defaults are fresh runtime values.
 - Set **Saved** and **Synced** to **Off** for all controls. PuriPuly stores and republishes state.
@@ -57,7 +58,7 @@
 - Int ID policy: append-only; never reuse an ID
 - Bool controls request absolute enabled states, not toggles.
 - The app publishes current state and corrections.
-- Delivery is unacknowledged; delayed Bool packets can act as new commands.
+- Delivery is unacknowledged; delayed Bool and Int packets can act as new commands.
 
 ### Language IDs
 
@@ -129,5 +130,19 @@
 
 - Used by: `PuriPuly_Translator`
 - IDs `5` and `6` are retired and rejected. Existing IDs are not renumbered.
+
+### Preset IDs
+
+| ID | Meaning |
+| ---: | --- |
+| 0 | No matching active preset |
+| 1 | Preset 1 |
+| 2 | Preset 2 |
+| 3 | Preset 3 |
+
+- Used by: `PuriPuly_Preset`
+- Sending `1`–`3` applies that saved preset, like Apply in **Settings > Presets**. An empty or unavailable slot is refused and the app publishes the current value again.
+- Sending `0` does nothing.
+- The published value is the active preset only while current settings still match it. After any later change, it reads `0` until a preset is applied again.
 
 Implementation: [parameter schema](../src/puripuly_heart/core/osc/control_schema.py), [control runtime](../src/puripuly_heart/app/services/osc/control_runtime.py).

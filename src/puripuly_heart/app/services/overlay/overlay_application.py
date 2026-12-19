@@ -726,6 +726,54 @@ class OverlayApplicationOwner:
             return None
         return cast(OverlayBridge | None, runtime.current_bridge_for_runtime_command())
 
+    def _private_notice_bridge(self) -> OverlayBridge | None:
+        if self._ingress_stopped or self._shutting_down:
+            return None
+        if self._active_target != OVERLAY_TARGET_STEAMVR or self._state != "connected":
+            return None
+        runtime = self._runtime
+        if runtime is None or runtime.is_closing or runtime.is_closed:
+            return None
+        manager = runtime.process_manager
+        if manager is not None:
+            selected_target = getattr(manager, "selected_target", None)
+            if selected_target is not None and selected_target != OVERLAY_TARGET_STEAMVR:
+                return None
+            if getattr(manager, "state", "connected") != "connected":
+                return None
+        bridge = self.current_bridge()
+        if bridge is None or getattr(bridge, "desktop_runtime_controls_enabled", False):
+            return None
+        availability = getattr(bridge, "private_notice_available", None)
+        if callable(availability):
+            try:
+                if not availability():
+                    return None
+            except Exception:
+                return None
+        return bridge
+
+    def private_notice_available(self) -> bool:
+        return self._private_notice_bridge() is not None
+
+    def show_private_notice(self, text: str, *, ttl_s: float) -> None:
+        bridge = self._private_notice_bridge()
+        if bridge is None:
+            return
+        try:
+            bridge.show_private_notice(text, ttl_s=ttl_s)
+        except Exception:
+            return
+
+    def clear_private_notice(self) -> None:
+        bridge = self._private_notice_bridge()
+        if bridge is None:
+            return
+        try:
+            bridge.clear_private_notice()
+        except Exception:
+            return
+
     def previous_target_for_apply(self) -> str:
         if self.runtime_is_active() and self._active_target is not None:
             return self._active_target

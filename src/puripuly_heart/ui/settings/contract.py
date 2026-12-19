@@ -289,6 +289,7 @@ class SettingsOverlaySurfaceSlots:
 @dataclass(frozen=True, slots=True)
 class SettingsGeneralSurfaceRegions:
     rows: tuple[ft.Control, ...]
+    audio_rows: tuple[ft.Control, ...]
     primary_row: ft.Container
     audio_row: ft.Container
     vad_row: ft.Container

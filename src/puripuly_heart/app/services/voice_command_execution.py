@@ -324,13 +324,13 @@ class VoiceCommandExecution:
         event.update(kind="execution", **asdict(run.identity))
         if reason := receipt.get("reason"):
             event["reason"] = reason
-        self.control.events.publish({"topic": "voice_input", **event})
         if (
             self.identity == run.identity
             or self.last is None
             or self.last["operation_id"] == event["operation_id"]
         ):
             self.last = event
+        self.control.events.publish({"topic": "voice_input", **event})
 
     def _expire(self, run: _Run) -> None:
         if self.current is run:
@@ -421,6 +421,7 @@ class VoiceCommandExecution:
                 {
                     "slot": slot.slot,
                     "revision": slot.revision,
+                    "active": slot.slot == current.intent.presets.active_slot,
                     "state": (
                         "unavailable"
                         if slot.invalid_configuration
@@ -737,7 +738,7 @@ class VoiceCommandExecution:
             with control.results.capture(revision=control._current_revision) as captured:
                 try:
                     result = await control._apply_checked_candidate(
-                        current, candidate, run.revision, extension, ()
+                        current, candidate, run.revision, extension, (), slot=option.slot
                     )
                 finally:
                     if captured.committed_revision is not None:

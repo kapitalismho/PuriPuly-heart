@@ -15,6 +15,7 @@ from puripuly_heart.app.ports.osc_control import (
     validate_control_value,
 )
 from puripuly_heart.config.runtime_resolution import effective_secondary_source_language
+from puripuly_heart.config.settings_vnext.preset_projection import preset_matches
 from puripuly_heart.config.voice_routing import self_secondary_source_language_codes
 
 
@@ -37,6 +38,7 @@ class OscCanonicalState:
     peer_asr: str = "local_cpu_auto"
     translation_model: str = "gemma4_26b_31b"
     translation_connection: str = "managed"
+    active_preset: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,7 +208,19 @@ class OscStatePublisher:
             "PuriPuly_SelfSrcLang2": SECONDARY_LANGUAGE_ID_BY_CODE[
                 state.self_secondary_source_language
             ],
+            "PuriPuly_Preset": int(state.active_preset),
         }
+
+
+def active_preset_slot(settings: Any) -> int:
+    presets = settings.intent.presets
+    slot_number = presets.active_slot
+    if slot_number is None:
+        return 0
+    slot = next((entry for entry in presets.slots if entry.slot == slot_number), None)
+    if slot is None or not isinstance(slot.configuration, Mapping):
+        return 0
+    return slot_number if preset_matches(settings, slot.configuration) else 0
 
 
 def state_from_settings(
@@ -242,6 +256,7 @@ def state_from_settings(
         peer_asr=_osc_asr_provider(intent.peer_stt.provider, intent.stt.custom.mode),
         translation_model=translation_intent.model,
         translation_connection=translation_intent.connection,
+        active_preset=active_preset_slot(settings),
     )
 
 
@@ -258,5 +273,6 @@ __all__ = [
     "OscCanonicalState",
     "OscPublishedValue",
     "OscStatePublisher",
+    "active_preset_slot",
     "state_from_settings",
 ]

@@ -3,8 +3,16 @@ from __future__ import annotations
 import asyncio
 import json
 from collections import deque
+from collections.abc import Callable
 
 from puripuly_heart.app.p2p_transport import P2PTransport
+from puripuly_heart.app.ports.peer_sharing import (
+    PeerSharingMode,
+    PeerSharingParticipant,
+    PeerSharingPresentation,
+    PeerSharingReceiveRoute,
+    unavailable_presentation,
+)
 from puripuly_heart.config.settings_vnext.schema import CaptureTargetIntent
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.orchestrator.peer_translation_channel import PeerTranslationChannelOwner
@@ -29,12 +37,19 @@ from puripuly_heart.core.vrchat_scene_service import VrchatSceneService
 
 
 class _SharingRun:
-    def __init__(self, session: SharingSession, receiver: PeerOriginalReceiver) -> None:
+    def __init__(
+        self,
+        session: SharingSession,
+        receiver: PeerOriginalReceiver,
+        *,
+        on_change: Callable[[], None] | None = None,
+    ) -> None:
         self.session = session
         self.receiver = receiver
         self.ready = False
         self.watching = False
         self.bound = False
+        self._on_change = on_change
         self.lifecycle = LifecycleScope("PeerSharing")
         self._keys: dict[int, str] = {}
         self._links: dict[str, int] = {}
@@ -129,6 +144,8 @@ class _SharingRun:
             self.sender.set_dispatch_active(self.session.can_publish)
         finally:
             self._dispatching = False
+        if self._on_change is not None:
+            self._on_change()
 
     async def tick(self) -> None:
         while True:
@@ -156,6 +173,8 @@ class PeerSharingRuntime:
         self._session: SharingSession | None = None
         self._lock = asyncio.Lock()
         self._frozen = False
+        self._observers: set[Callable[[PeerSharingPresentation], None]] = set()
+        self._published: PeerSharingPresentation | None = None
 
     @property
     def direct(self) -> bool:
@@ -168,6 +187,201 @@ class PeerSharingRuntime:
     @property
     def manual_snapshot(self) -> ManualSnapshot | None:
         return self._run.session.manual_snapshot if self._run is not None else None
+
+    def presentation(self) -> PeerSharingPresentation:
+        return self._build_presentation()
+
+    def observe(self, callback: Callable[[PeerSharingPresentation], None]) -> Callable[[], None]:
+        self._observers.add(callback)
+        return lambda: self._observers.discard(callback)
+
+    def _presentation_changed(self) -> None:
+        snapshot = self._build_presentation()
+        if snapshot == self._published:
+            return
+        self._published = snapshot
+        for callback in tuple(self._observers):
+            try:
+                callback(snapshot)
+            except Exception, asyncio.CancelledError:
+                self._observers.discard(callback)
+
+    def _build_presentation(self) -> PeerSharingPresentation:
+        if self._frozen:
+            return unavailable_presentation("pipeline_stopped")
+        run = self._run
+        session = self._session
+        if run is None or session is None or not session.enabled:
+            return PeerSharingPresentation(
+                available=True,
+                unavailable_reason=None,
+                active=False,
+                mode="off",
+                receive_route="off",
+                outgoing_ready=False,
+                participants=(),
+                direct_count=0,
+                fallback_reason=None,
+                confirmation_pending=False,
+            )
+        participants = self._participants(session)
+        confirmation_pending = session.confirmation_pending
+        mode: PeerSharingMode = "manual" if session.manual else "auto"
+        peer = self._peer_capture.snapshot
+        listen_state = getattr(peer, "state", None)
+        listen_faulted = getattr(listen_state, "value", listen_state) == "faulted"
+        listen_desired = peer.desired_active
+        listen_running = peer.effective_active and self._channel.accepting_events
+        if confirmation_pending:
+            route: PeerSharingReceiveRoute = "confirmation_needed"
+            fallback_reason = None
+        elif self.direct:
+            route = "direct"
+            fallback_reason = None
+        elif not listen_running:
+            if listen_desired:
+                route = "connecting"
+                fallback_reason = None
+            else:
+                route = "off"
+                fallback_reason = "listen_unavailable" if listen_faulted else "listen_off"
+        else:
+            route, fallback_reason = self._route_with_listener(session)
+        direct_count = (
+            sum(1 for participant in participants if participant.verified)
+            if route == "direct"
+            else 0
+        )
+        return PeerSharingPresentation(
+            available=True,
+            unavailable_reason=None,
+            active=True,
+            mode=mode,
+            receive_route=route,
+            outgoing_ready=session.ready,
+            participants=participants,
+            direct_count=direct_count,
+            fallback_reason=fallback_reason,
+            confirmation_pending=confirmation_pending,
+        )
+
+    @staticmethod
+    def _participants(session: SharingSession) -> tuple[PeerSharingParticipant, ...]:
+        claims = session.verified_peers
+        if session.manual:
+            by_peer = {claim.peer: claim for claim in claims}
+            participants = []
+            for index, peer in enumerate(session.manual_members, 1):
+                claim = by_peer.get(peer)
+                neutral = f"peer {index}"
+                if claim is None:
+                    participants.append(PeerSharingParticipant(neutral, False))
+                elif claim.member != peer and claim.member.startswith("usr_"):
+                    participants.append(PeerSharingParticipant(claim.member, True))
+                else:
+                    participants.append(PeerSharingParticipant(neutral, True))
+            return tuple(participants)
+        room = session.observed_room
+        if room is None:
+            return ()
+        excluded = {room.own_id} if room.own_id is not None else set()
+        others = sorted(room.members - excluded)
+        verified_members = {claim.member for claim in claims}
+        participants = [
+            PeerSharingParticipant(member, member in verified_members) for member in others
+        ]
+        seen = set(others)
+        for member in sorted(verified_members - seen):
+            participants.append(PeerSharingParticipant(member, True))
+        return tuple(participants)
+
+    def _route_with_listener(
+        self, session: SharingSession
+    ) -> tuple[PeerSharingReceiveRoute, str | None]:
+        if session.manual:
+            return self._manual_route(session)
+        return self._auto_route(session)
+
+    def _auto_route(self, session: SharingSession) -> tuple[PeerSharingReceiveRoute, str | None]:
+        room = session.observed_room
+        if room is None or not room.members:
+            return "waiting", None
+        members = room.members
+        if len(members) > 4:
+            return "game_audio", "fifth_participant"
+        if not room.eligible:
+            return "game_audio", "room_ineligible"
+        if (
+            not room.instance
+            or room.own_id is None
+            or room.own_id not in members
+            or any(not member.startswith("usr_") for member in members)
+        ):
+            return "game_audio", "roster_unknown"
+        if len(members) < 2:
+            return "waiting", None
+        if session.scope is None:
+            return "waiting", None
+        return self._evaluate_claims(session, frozenset(members - {room.own_id}))
+
+    def _manual_route(self, session: SharingSession) -> tuple[PeerSharingReceiveRoute, str | None]:
+        peers = frozenset(session.manual_members)
+        if not peers:
+            return "waiting", None
+        if len(peers) > 3:
+            return "game_audio", "fifth_participant"
+        room = session.observed_room
+        if session.confirmed and session.scope is not None:
+            if session.vrchat_required:
+                if room is None or room.own_id is None:
+                    return "waiting", None
+                return self._evaluate_claims(session, frozenset(room.members - {room.own_id}))
+            return self._evaluate_claims(session, peers)
+        if session.vrchat_required:
+            if room is None:
+                return "waiting", None
+            if len(room.members) > 4:
+                return "game_audio", "fifth_participant"
+            if not room.eligible:
+                return "game_audio", "room_ineligible"
+            if (
+                not room.instance
+                or room.own_id is None
+                or room.own_id not in room.members
+                or any(not member.startswith("usr_") for member in room.members)
+            ):
+                return "game_audio", "roster_unknown"
+            if len(room.members) != len(peers) + 1:
+                return "game_audio", "roster_mismatch"
+        return "waiting", None
+
+    def _evaluate_claims(
+        self, session: SharingSession, expected: frozenset[str]
+    ) -> tuple[PeerSharingReceiveRoute, str | None]:
+        claims = session.verified_peers
+        if len(claims) < len(expected):
+            return ("waiting", None) if not claims else ("connecting", None)
+        if len(claims) != len(expected) or {claim.member for claim in claims} != set(expected):
+            return "game_audio", "roster_mismatch"
+        if not session.settled:
+            return "connecting", None
+        if not all(claim.ready for claim in claims):
+            return "game_audio", "peer_not_ready"
+        if not all(claim.live for claim in claims):
+            if any(claim.heartbeated for claim in claims):
+                return "game_audio", "heartbeat_timeout"
+            return "connecting", None
+        if not session.receive_capacity or (
+            self._receiver is not None and not self._receiver.has_capacity
+        ):
+            return "game_audio", "receiver_saturated"
+        if session.wants_direct:
+            if session.direct:
+                if self._peer_capture.sharing_generation is None:
+                    return "connecting", None
+                return "game_audio", "receiver_unavailable"
+            return "connecting", None
+        return "connecting", None
 
     def set_capture_target(self, target: CaptureTargetIntent) -> None:
         if target != self._target:
@@ -184,7 +398,9 @@ class PeerSharingRuntime:
             self._receiver = PeerOriginalReceiver(self._peer_capture, self._channel)
         if self._session is None:
             self._session = SharingSession()
-        run = self._run = _SharingRun(self._session, self._receiver)
+        run = self._run = _SharingRun(
+            self._session, self._receiver, on_change=self._presentation_changed
+        )
         try:
             await run.transport.start()
             if self._frozen:
@@ -228,6 +444,7 @@ class PeerSharingRuntime:
             self._run.apply(self._run.session.stop())
         if self._receiver is not None:
             self._receiver.cancel_direct()
+        self._presentation_changed()
 
     async def _dispose(self, run: _SharingRun) -> None:
         run.apply(run.session.stop())
@@ -249,11 +466,13 @@ class PeerSharingRuntime:
                     self._scene.set_room_observer(None)
                 run.session.observe_room(None)
                 self._run = None
+                self._presentation_changed()
 
     async def stop(self) -> None:
         async with self._lock:
             if self._run is not None:
                 await self._dispose(self._run)
+        self._presentation_changed()
 
     async def close(self) -> None:
         self.freeze()

@@ -487,6 +487,11 @@ class ApplicationRuntimeShutdownStub:
             sink(diagnostic)
 
 
+class _SettingslessControl(ApplicationControlOwner):
+    async def start_preferences(self) -> None:
+        return None
+
+
 def compose_test_ui_application_boundary(
     backend: object,
     *,
@@ -523,7 +528,7 @@ def compose_test_ui_application_boundary(
         runtime_control_authority=runtime_control_authority,
         runtime_control_activity=runtime_control_activity,
     )
-    control = ApplicationControlOwner(
+    control = _SettingslessControl(
         application=boundary,
         settings=None,
         pipeline=None,

@@ -17,6 +17,7 @@ from puripuly_heart.core.osc.control_schema import (
     OSC_BOOLEAN_PARAMETER_NAMES,
     OSC_INTEGER_PARAMETER_NAMES,
     OSC_PARAMETER_DEFINITIONS,
+    PRESET_IDS,
     SECONDARY_LANGUAGE_IDS,
     TRANSLATION_CONNECTION_BY_MODEL_ID,
     TRANSLATION_MODEL_ID_BY_SELECTION,
@@ -152,6 +153,7 @@ def test_osc_public_abi_snapshot_is_append_only_and_exact() -> None:
         "PuriPuly_PeerASR",
         "PuriPuly_Translator",
         "PuriPuly_SelfSrcLang2",
+        "PuriPuly_Preset",
     )
     assert dict(BOOLEAN_CONTROLS) == {
         "PuriPuly_Talk": "self_capture",
@@ -172,6 +174,7 @@ def test_osc_public_abi_snapshot_is_append_only_and_exact() -> None:
         "PuriPuly_PeerASR": "peer_stt.provider",
         "PuriPuly_Translator": "translation.selection",
         "PuriPuly_SelfSrcLang2": "languages.secondary_source_language",
+        "PuriPuly_Preset": "presets.active_slot",
     }
     assert tuple(
         (name, definition.value_type, definition.target)
@@ -197,6 +200,7 @@ def test_osc_public_abi_snapshot_is_append_only_and_exact() -> None:
         ("PuriPuly_PeerASR", "int", "peer_stt.provider"),
         ("PuriPuly_Translator", "int", "translation.selection"),
         ("PuriPuly_SelfSrcLang2", "int", "languages.secondary_source_language"),
+        ("PuriPuly_Preset", "int", "presets.active_slot"),
     )
     assert dict(ASR_IDS) == {
         0: "local_cpu_auto",
@@ -284,3 +288,18 @@ def test_osc_public_abi_snapshot_is_append_only_and_exact() -> None:
         **dict(LANGUAGE_IDS),
         255: "",
     }
+    assert dict(PRESET_IDS) == {0: "", 1: "1", 2: "2", 3: "3"}
+
+
+def test_preset_selector_accepts_only_registered_integer_ids() -> None:
+    for value in range(4):
+        message = decode_control_message("/avatar/parameters/PuriPuly_Preset", value)
+        assert message.name == "PuriPuly_Preset"
+        assert message.value == value
+        assert encode_control_message("PuriPuly_Preset", value) == (
+            "/avatar/parameters/PuriPuly_Preset",
+            value,
+        )
+    for value in (-1, 4, 99, True):
+        with pytest.raises(OscControlCodecError):
+            decode_control_message("/avatar/parameters/PuriPuly_Preset", value)

@@ -148,6 +148,41 @@ pub struct NativeQuietTailEpisodes {
     pub peer: Option<NativeQuietTailEpisode>,
 }
 
+const PRIVATE_NOTICE_TEXT_LIMIT: usize = 160;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayPrivateNotice {
+    pub revision: u64,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub ttl_ms: u64,
+}
+
+impl OverlayPrivateNotice {
+    pub fn single_line_text(&self) -> Option<String> {
+        self.text
+            .as_deref()
+            .and_then(single_line_notice_text)
+    }
+}
+
+pub(crate) fn single_line_notice_text(text: &str) -> Option<String> {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() {
+        return None;
+    }
+    if normalized.chars().count() <= PRIVATE_NOTICE_TEXT_LIMIT {
+        return Some(normalized);
+    }
+    let mut truncated: String = normalized
+        .chars()
+        .take(PRIVATE_NOTICE_TEXT_LIMIT - 1)
+        .collect();
+    truncated.push('…');
+    Some(truncated)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SemanticRetirementFrontier {
     pub scope: String,
@@ -443,8 +478,43 @@ fn default_secondary_enabled() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{NativeFreshRenderGenerations, OverlayPresentationSnapshot, OverlayState};
+    use super::{
+        NativeFreshRenderGenerations, OverlayPresentationSnapshot, OverlayPrivateNotice,
+        OverlayState,
+    };
     use serde_json::json;
+
+    #[test]
+    fn private_notice_normalizes_to_one_bounded_line_and_round_trips() {
+        let notice: OverlayPrivateNotice = serde_json::from_value(json!({
+            "revision": 4,
+            "text": "  one   two three ",
+            "ttl_ms": 1500
+        }))
+        .unwrap();
+        assert_eq!(notice.single_line_text().as_deref(), Some("one two three"));
+
+        let long = "x".repeat(200);
+        let normalized = OverlayPrivateNotice {
+            revision: 5,
+            text: Some(long),
+            ttl_ms: 100,
+        }
+        .single_line_text()
+        .unwrap();
+        assert_eq!(normalized.chars().count(), 160);
+        assert!(normalized.ends_with('…'));
+
+        let clear = OverlayPrivateNotice {
+            revision: 6,
+            text: None,
+            ttl_ms: 0,
+        };
+        let round_trip: OverlayPrivateNotice =
+            serde_json::from_value(serde_json::to_value(&clear).unwrap()).unwrap();
+        assert_eq!(round_trip, clear);
+        assert_eq!(clear.single_line_text(), None);
+    }
 
     #[test]
     fn native_fresh_render_generations_are_legacy_safe_and_round_trip() {

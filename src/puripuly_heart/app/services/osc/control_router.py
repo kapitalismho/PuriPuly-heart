@@ -40,6 +40,7 @@ _COALESCED_CONTROLS = frozenset(
         "PuriPuly_SelfASR",
         "PuriPuly_PeerASR",
         "PuriPuly_Translator",
+        "PuriPuly_Preset",
     }
 )
 
@@ -368,6 +369,11 @@ class OscControlRouter:
 
     async def _invoke(self, message: OscControlMessage) -> object:
         app = self._application
+        if message.name == "PuriPuly_Preset":
+            value = int(message.value)
+            if value == 0:
+                return True
+            return await app.apply_preset(value)
         if message.name == "PuriPuly_Talk":
             return await app.set_self_capture(message.value)  # type: ignore[arg-type]
         if message.name == "PuriPuly_Listen":

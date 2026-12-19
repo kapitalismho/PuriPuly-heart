@@ -240,7 +240,11 @@ async def test_voice_input_failure_is_not_activation_and_invalid_edits_preserve_
         assert disabled["status"] == "applied"
         assert disabled["voice_input"]["enabled"] is False
         assert disabled["voice_input"]["session"] is None
-        assert [await control.query(name, {}) for name in resources] == before
+        after = [await control.query(name, {}) for name in resources]
+        assert after[0]["revision"] > before[0]["revision"]
+        assert [{**item, "revision": None} for item in after] == [
+            {**item, "revision": None} for item in before
+        ]
     finally:
         await app.stop()
     with monkeypatch.context() as stage:

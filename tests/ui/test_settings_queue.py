@@ -417,6 +417,7 @@ async def test_leaving_settings_does_not_resubmit_failed_autosave_but_first_stag
     )
     ui.page = SimpleNamespace(pop_dialog=lambda: None)
     ui.content_area = SimpleNamespace(update=lambda: None)
+    ui.bottom_nav = SimpleNamespace(set_settings_back=lambda _active: None)
     ui.view_about = object()
     ui.view_settings = SimpleNamespace(
         has_provider_changes=provider,

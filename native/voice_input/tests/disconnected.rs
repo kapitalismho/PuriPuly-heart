@@ -4,7 +4,7 @@ mod clock;
 use serde_json::{json, Value};
 use std::{
     env,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Write},
     path::Path,
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -59,6 +59,9 @@ fn unavailable_child_reports_once_and_exits_on_parent_eof() {
         } else { expected["reason"] = json!("runtime"); }
         assert_eq!(row, expected);
     }
+    let stdin = child.0.stdin.as_mut().unwrap();
+    stdin.write_all(b"{\"type\":\"haptic\",\"cue\":\"ready\"}\n").unwrap();
+    stdin.flush().unwrap();
     assert_eq!(rx.recv_timeout(Duration::from_millis(1150)), Err(mpsc::RecvTimeoutError::Timeout));
     drop(child.0.stdin.take());
     let start = Instant::now();

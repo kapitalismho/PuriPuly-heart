@@ -866,6 +866,29 @@ class ReadingsIntent:
     mandarin_pinyin: bool = False
 
 
+VOICE_INPUT_HANDS = ("left", "right")
+VOICE_INPUT_SOUND_VOLUMES = tuple(range(0, 101, 10))
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceInputIntent:
+    enabled: bool = False
+    hand: str = "left"
+    sound_volume: int = 70
+    sound_muted: bool = False
+    haptics: bool = False
+    guide_seen: bool = False
+
+    def __post_init__(self) -> None:
+        for name in ("enabled", "sound_muted", "haptics", "guide_seen"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"voice input {name} must be a boolean")
+        if self.hand not in VOICE_INPUT_HANDS:
+            raise ValueError("voice input hand must be left or right")
+        if type(self.sound_volume) is not int or self.sound_volume not in VOICE_INPUT_SOUND_VOLUMES:
+            raise ValueError("voice input sound volume must be 0..100 in steps of 10")
+
+
 @dataclass(frozen=True, slots=True)
 class UserIntentSettings:
     translation: TranslationIntent = field(default_factory=TranslationIntent)
@@ -886,6 +909,7 @@ class UserIntentSettings:
     prompts: PromptIntent = field(default_factory=PromptIntent)
     photo: PhotoIntent = field(default_factory=PhotoIntent)
     presets: PresetSettings = field(default_factory=PresetSettings)
+    voice_input: VoiceInputIntent = field(default_factory=VoiceInputIntent)
 
 
 @dataclass(frozen=True, slots=True)

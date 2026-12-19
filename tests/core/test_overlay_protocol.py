@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 
 from puripuly_heart.core.overlay.protocol import (
+    PRIVATE_NOTICE_TEXT_LIMIT,
     U64_MAX,
     NativeFreshRenderGenerations,
     NativeFreshRenderTargets,
@@ -13,6 +14,7 @@ from puripuly_heart.core.overlay.protocol import (
     OverlayPresentationBlock,
     OverlayPresentationCalibration,
     OverlayPresentationSnapshot,
+    OverlayPrivateNotice,
     SemanticRetirementFrontier,
 )
 
@@ -66,6 +68,39 @@ def test_native_fresh_render_targets_are_optional_and_backward_compatible() -> N
     assert NativeFreshRenderTargets.from_dict(scene.to_dict()) == scene
     with pytest.raises(ValueError, match="PEER"):
         NativeFreshRenderTargets(peer="scene:self")
+
+
+def test_overlay_private_notice_round_trips_show_and_clear() -> None:
+    shown = OverlayPrivateNotice(revision=3, text="Captions ON", ttl_ms=1500)
+    cleared = OverlayPrivateNotice(revision=4, text=None, ttl_ms=0)
+    assert OverlayPrivateNotice.from_dict(shown.to_dict()) == shown
+    assert OverlayPrivateNotice.from_dict(cleared.to_dict()) == cleared
+    assert shown.to_dict() == {"revision": 3, "text": "Captions ON", "ttl_ms": 1500}
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        ({"revision": 0, "text": "x", "ttl_ms": 5}, "revision"),
+        ({"revision": U64_MAX + 1, "text": "x", "ttl_ms": 5}, "revision"),
+        ({"revision": 1, "text": "x", "ttl_ms": -1}, "ttl_ms"),
+        ({"revision": 1, "text": "x", "ttl_ms": 0}, "positive ttl_ms"),
+        ({"revision": 1, "text": " ", "ttl_ms": 5}, "non-empty"),
+        ({"revision": 1, "text": None, "ttl_ms": 5}, "ttl_ms=0"),
+        ({"revision": 1, "text": "x" * (PRIVATE_NOTICE_TEXT_LIMIT + 1), "ttl_ms": 5}, "at most"),
+    ],
+)
+def test_overlay_private_notice_rejects_invalid_payloads(
+    payload: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        OverlayPrivateNotice.from_dict(payload)
+
+
+@pytest.mark.parametrize("payload", [None, [], "notice"])
+def test_overlay_private_notice_rejects_non_dict_payload(payload: object) -> None:
+    with pytest.raises(ValueError, match="object"):
+        OverlayPrivateNotice.from_dict(payload)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(

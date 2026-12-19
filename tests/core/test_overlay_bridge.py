@@ -31,6 +31,7 @@ from puripuly_heart.core.overlay.protocol import (
     OverlayPresentationBlock,
     OverlayPresentationCalibration,
     OverlayPresentationSnapshot,
+    OverlayPrivateNotice,
 )
 from puripuly_heart.core.overlay.sink import OverlayEventAdapter
 from puripuly_heart.core.readings import ReadingAnnotation, ReadingSpan
@@ -1214,6 +1215,119 @@ async def test_overlay_bridge_desktop_runtime_control_is_target_gated_from_steam
         )
 
     assert connection.sent_payloads == []
+
+
+@pytest.mark.asyncio
+async def test_overlay_bridge_private_notice_replaces_pending_and_clears_with_revisions() -> None:
+    bridge = OverlayBridge(
+        session_token="expected-token",
+        initial_snapshot=OverlayPresentationSnapshot(
+            revision=0,
+            calibration=OverlayPresentationCalibration(),
+            blocks=[],
+        ),
+    )
+    connection = _RecordingSendConnection()
+    bridge._authenticated_connections.add(connection)  # type: ignore[arg-type]
+
+    bridge.show_private_notice("  Captions\nON  ", ttl_s=1.5)
+    bridge.show_private_notice("Captions OFF", ttl_s=1.5)
+
+    await _wait_until(
+        lambda: any(payload.get("type") == "private_notice" for payload in connection.sent_payloads)
+    )
+    notices = [p for p in connection.sent_payloads if p.get("type") == "private_notice"]
+    assert notices == [
+        {
+            "type": "private_notice",
+            "revision": 2,
+            "text": "Captions OFF",
+            "ttl_ms": 1500,
+        }
+    ]
+    assert bridge._private_notice_revision == 2
+
+    bridge.clear_private_notice()
+    await _wait_until(
+        lambda: len([p for p in connection.sent_payloads if p.get("type") == "private_notice"]) == 2
+    )
+    notices = [p for p in connection.sent_payloads if p.get("type") == "private_notice"]
+    assert notices[-1] == {
+        "type": "private_notice",
+        "revision": 3,
+        "text": None,
+        "ttl_ms": 0,
+    }
+    assert bridge._private_notice_revision == 3
+
+
+@pytest.mark.asyncio
+async def test_overlay_bridge_private_notice_is_noop_without_renderer_or_on_desktop() -> None:
+    no_renderer = OverlayBridge(session_token="expected-token")
+    no_renderer.show_private_notice("Captions ON", ttl_s=1.0)
+    no_renderer.clear_private_notice()
+    assert no_renderer._private_notice_revision == 0
+    assert no_renderer._mailbox.pending_private_notice is None
+
+    desktop = OverlayBridge(
+        session_token="expected-token",
+        desktop_runtime_controls_enabled=True,
+        initial_snapshot=OverlayPresentationSnapshot(
+            revision=0,
+            calibration=OverlayPresentationCalibration(),
+            blocks=[],
+        ),
+    )
+    connection = _RecordingSendConnection()
+    desktop._authenticated_connections.add(connection)  # type: ignore[arg-type]
+    desktop.show_private_notice("Captions ON", ttl_s=1.0)
+    desktop.clear_private_notice()
+    assert desktop._private_notice_revision == 0
+    assert desktop._mailbox.pending_private_notice is None
+    assert connection.sent_payloads == []
+    assert no_renderer.private_notice_available() is False
+    assert desktop.private_notice_available() is False
+
+
+@pytest.mark.asyncio
+async def test_overlay_bridge_private_notice_is_cleared_when_connection_retires() -> None:
+    bridge = OverlayBridge(
+        session_token="expected-token",
+        initial_snapshot=OverlayPresentationSnapshot(
+            revision=0,
+            calibration=OverlayPresentationCalibration(),
+            blocks=[],
+        ),
+    )
+    connection = _RecordingSendConnection()
+    bridge._authenticated_connections.add(connection)  # type: ignore[arg-type]
+    bridge._connection_epochs[connection] = 1  # type: ignore[index]
+    assert bridge.private_notice_available() is True
+    bridge._mailbox.enqueue_private_notice(
+        OverlayPrivateNotice(revision=1, text="Captions ON", ttl_ms=1000),
+        connection_epoch=1,
+    )
+    assert bridge._mailbox.pending_private_notice is not None
+
+    await bridge._retire_connection(connection, 1, cause="native_restarted")  # type: ignore[arg-type]
+
+    assert bridge._mailbox.pending_private_notice is None
+    assert bridge.private_notice_available() is False
+    assert connection.sent_payloads == []
+
+
+@pytest.mark.asyncio
+async def test_overlay_bridge_private_notice_uses_available_protocol_validation() -> None:
+    bridge = OverlayBridge(session_token="expected-token")
+    connection = _RecordingSendConnection()
+    bridge._authenticated_connections.add(connection)  # type: ignore[arg-type]
+    bridge.show_private_notice("x", ttl_s=0)
+    await _wait_until(
+        lambda: any(payload.get("type") == "private_notice" for payload in connection.sent_payloads)
+    )
+    notice = next(p for p in connection.sent_payloads if p.get("type") == "private_notice")
+    assert notice == {"type": "private_notice", "revision": 1, "text": None, "ttl_ms": 0}
+    assert bridge._mailbox.pending_private_notice is None
 
 
 @pytest.mark.asyncio

@@ -32,6 +32,10 @@ Change a preference in Settings or via [CLI](cli.md#settings-and-runtime-state).
 
 For an incoming [OSC setting](vrchat-osc.md), use owned loopback ports and echo the advertised initial value before editing. Startup synchronization can otherwise ignore the change.
 
+**Presets:** Compare `presets inspect` (`active_slot`, each slot's `state`) with the dashboard deck and Settings > Presets after each save, apply or settings change. Seeding happens only when every slot is empty, so test it on a fresh settings file and restart once to see that it does not repeat. An apply that the deck shows but `presets inspect` does not, or the reverse, is a presentation fault. `PuriPuly_Preset` publishes the active slot only while settings still match it; send `1`–`3` over loopback and match the echo to `presets inspect`.
+
+**Voice Control preferences:** Change them in Settings > Voice Control or with `voice-input set`, then restart on the same state and compare `voice-input status` and the saved `intent.voice_input`. Without SteamVR, enabling reports a failed session but keeps the saved choice.
+
 ## Speech recognition and translation
 
 Feed a known phrase through Self or, with consent, Peer. Match the channel and turn in [events](cli.md#events-and-privacy) from final transcript to translation. A [prepared recording](../benchmarks/asr/README.md#prepared-application-input) supplied at the capture source exercises voice detection, recognition and publication without a physical microphone.
@@ -57,6 +61,8 @@ uv run --locked --extra dev --extra build python -m scripts.steamvr_null $probe
 This checks isolation and readback without starting SteamVR. Reserve an idle session before live use. Add `--live` for calibration alone. If markers don't appear, change and disappear in both eyes under `build/steamvr-null/<run>`, the result is inconclusive.
 
 To observe the app, import `null_headset` from [scripts.steamvr_null](../scripts/steamvr_null.py) and pass the probe executable as a `Path`. Inside `with null_headset(probe) as vr:`, launch the app with `env={**app_env, **vr.env}`, sample both eyes with `vr.capture()` before and after input, then stop the app.
+
+The private voice notice line is drawn on the caption texture, so the same capture shows it below the captions while SteamVR captions are ready. The Null Driver has no controllers: it cannot start a gesture or show haptics, so those need a headset.
 
 ## Image translation
 

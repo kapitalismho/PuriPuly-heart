@@ -85,6 +85,15 @@ SessionEvent = Topic | Cutoff | Route | Outbound | Original | WireRevoked
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class VerifiedPeer:
+    peer: str
+    member: str
+    ready: bool
+    live: bool
+    heartbeated: bool
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class _Authority:
     proof_key: bytes
     instance: str
@@ -176,6 +185,64 @@ class SharingSession:
     @property
     def ready(self) -> bool:
         return self._ready and not self._expired(self._clock())
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    @property
+    def manual(self) -> bool:
+        return self._manual is not None
+
+    @property
+    def confirmed(self) -> bool:
+        return self._confirmed
+
+    @property
+    def confirmation_pending(self) -> bool:
+        return (
+            self._manual is not None
+            and self._local_key is not None
+            and bool(self._members)
+            and not self._confirmed
+        )
+
+    @property
+    def observed_room(self) -> RoomObservation | None:
+        return self._room
+
+    @property
+    def vrchat_required(self) -> bool:
+        return self._vrchat
+
+    @property
+    def receive_capacity(self) -> bool:
+        return self._receive_capacity
+
+    @property
+    def settled(self) -> bool:
+        auth = self._auth
+        if auth is None or self._clock() < self._settled_at:
+            return False
+        return all(claim.member != auth.own_id for _, claim in self._verified())
+
+    @property
+    def wants_direct(self) -> bool:
+        return bool(self._view[4])
+
+    @property
+    def verified_peers(self) -> tuple[VerifiedPeer, ...]:
+        now = self._clock()
+        return tuple(
+            VerifiedPeer(
+                peer=peer,
+                member=claim.member,
+                ready=claim.ready,
+                live=now - claim.last_heartbeat < _LOSS_S,
+                heartbeated=claim.got_heartbeat > 0,
+            )
+            for peer, claim in self._verified()
+        )
 
     @property
     def manual_members(self) -> dict[str, str]:

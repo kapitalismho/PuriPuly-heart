@@ -50,17 +50,17 @@ _DEFINITIONS = {
         "overlay",
     ),
     "overlay.desktop_size": ("settings.overlay.desktop.size.title", "size", "overlay"),
-    "self_vad.speech_threshold": ("settings.section.self_vad_sensitivity", "threshold", "general"),
-    "peer_vad.speech_threshold": ("settings.section.peer_vad_sensitivity", "threshold", "general"),
+    "self_vad.speech_threshold": ("settings.section.self_vad_sensitivity", "threshold", "audio"),
+    "peer_vad.speech_threshold": ("settings.section.peer_vad_sensitivity", "threshold", "audio"),
     "peer_vad.hangover_ms": (
         "settings.presentation.peer_vad.hangover_ms",
         "milliseconds",
-        "general",
+        "audio",
     ),
     "peer_vad.pre_roll_ms": (
         "settings.presentation.peer_vad.pre_roll_ms",
         "milliseconds",
-        "general",
+        "audio",
     ),
     "peer_expected_languages": ("settings.peer_auto_languages.title", "languages", "api"),
     "stt.gpu_device_id": ("settings.gpu_device.asr", "gpu", "api"),
@@ -94,9 +94,9 @@ _DEFINITIONS = {
     "stt.provider": ("settings.section.stt", "provider", "api"),
     "peer_stt.provider": ("settings.section.peer_stt", "provider", "api"),
     "stt.cloud_free_tier_providers": ("settings.cloud_free_tier", "providers", "api"),
-    "audio.input_host_api": ("settings.audio_host_api", "host", "general"),
-    "audio.input_device": ("settings.section.microphone_audio", "device", "general"),
-    "audio.output_device": ("settings.section.loopback_audio", "device", "general"),
+    "audio.input_host_api": ("settings.audio_host_api", "host", "audio"),
+    "audio.input_device": ("settings.section.microphone_audio", "device", "audio"),
+    "audio.output_device": ("settings.section.loopback_audio", "device", "audio"),
     "translation.model": ("settings.section.translation", "provider", "api"),
     "translation.self_voice_route": (
         "settings.voice_translation.self",
@@ -116,7 +116,7 @@ _DEFINITIONS = {
     "custom_vocabulary": ("settings.section.custom_vocabulary", "private", "api"),
     "languages": ("settings.presentation.languages", "language_group", "general"),
     "telemetry.enabled": ("settings.telemetry.title", "boolean", "general"),
-    "audio": ("settings.section.microphone_audio", "device", "general"),
+    "audio": ("settings.section.microphone_audio", "device", "audio"),
     "translation": ("settings.section.translation", "provider", "api"),
 }
 for _reading in READING_SETTINGS:

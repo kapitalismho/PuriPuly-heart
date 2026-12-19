@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import subprocess
 from contextlib import suppress
 from pathlib import Path
@@ -12,6 +13,7 @@ from .authority import FrameError, InputSession
 
 _EXECUTABLE = "PuriPulyHeartVoiceInput.exe"
 _MAX_LINE = 4096
+_MAX_PIPE_BYTES = 4096
 
 
 def launch_paths(layout: RuntimeLayout) -> tuple[Path, Path]:
@@ -97,6 +99,22 @@ async def _discard_tail(stdout: asyncio.StreamReader) -> None:
     with suppress(BrokenPipeError, ConnectionResetError):
         while await stdout.read(8192):
             pass
+
+
+def send_haptic(child: asyncio.subprocess.Process, cue: str) -> bool:
+    writer = child.stdin
+    if writer is None or writer.is_closing() or child.returncode is not None:
+        return False
+    if writer.transport.get_write_buffer_size() > _MAX_PIPE_BYTES:
+        return False
+    try:
+        writer.write(
+            json.dumps({"type": "haptic", "cue": cue}, separators=(",", ":")).encode("utf-8")
+            + b"\n"
+        )
+    except OSError:
+        return False
+    return True
 
 
 async def stop_worker(child: asyncio.subprocess.Process, grace: float) -> None:

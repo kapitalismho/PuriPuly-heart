@@ -148,6 +148,7 @@ from puripuly_heart.app.services.settings.settings_runtime_effects import (
 from puripuly_heart.app.services.settings_secrets import SettingsSecretsOwner
 from puripuly_heart.app.services.ui_application import UiApplicationBoundary
 from puripuly_heart.app.services.ui_application_state import UiApplicationStateOwner
+from puripuly_heart.app.services.voice_feedback import VoiceFeedbackOwner
 from puripuly_heart.app.wiring import (
     LocalASRProviderRuntimeFactory,
     SharedSTTProviderFactory,
@@ -2684,6 +2685,8 @@ def compose_application_runtime(
         photo_owner.notify_policy_changed()
         readings.apply(snapshot.intent.readings)
         control._publish_committed(snapshot)
+        control.sync_voice_input_preferences()
+        publish_osc_state_from_runtime()
 
     def on_decision(outcome: VoiceDecisionOutcome) -> None:
         control_events.publish({"topic": "voice_input", **outcome.metadata()})
@@ -2786,6 +2789,18 @@ def compose_application_runtime(
 
     managed_account.translation.intent_recorded = translation_intent_recorded
     application.attach_control(control)
+
+    def haptic_cue(cue: str) -> None:
+        if settings.require_committed().intent.voice_input.haptics:
+            control.voice_input.pulse(cue)
+
+    voice_feedback = VoiceFeedbackOwner(
+        receipt=control.operation_receipt,
+        notices=overlay_owner,
+        cues=(haptic_cue,),
+        localize=presentation.localize,
+    )
+    control_events.observe("voice_input", voice_feedback.observe)
     agent_chat = AgentChatOwner(
         control,
         compose_agent_transport(

@@ -165,6 +165,12 @@ class GeneralSettingsSnapshot:
     japanese_furigana: bool = False
     korean_romanization: bool = False
     mandarin_pinyin: bool = False
+    voice_input_enabled: bool = False
+    voice_input_hand: str = "left"
+    voice_input_sound_volume: int = 70
+    voice_input_sound_muted: bool = False
+    voice_input_haptics: bool = False
+    voice_input_guide_seen: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -369,6 +375,16 @@ class OverlayCalibrationSettingsIntent:
     calibration: OverlayCalibrationSnapshot
 
 
+@dataclass(frozen=True, slots=True)
+class VoiceInputSettingsIntent:
+    enabled: bool
+    hand: str
+    sound_volume: int
+    sound_muted: bool
+    haptics: bool
+    guide_seen: bool
+
+
 ImmediateSettingsIntent: TypeAlias = (
     LocaleSettingsIntent
     | AudioSettingsIntent
@@ -397,6 +413,7 @@ ImmediateSettingsIntent: TypeAlias = (
     | DesktopOverlaySizeIntent
     | DesktopOverlayPositionResetIntent
     | OverlayCalibrationSettingsIntent
+    | VoiceInputSettingsIntent
 )
 
 

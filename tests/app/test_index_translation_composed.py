@@ -645,7 +645,7 @@ async def test_ready_preset_reconciles_retained_on_without_enabling_capture_or_a
     await app.start()
     monkeypatch.setenv("SONIOX_API_KEY", "synthetic-readiness-only")
     saved = await operation(app, "presets.save", {"slot": 1}, "save-ready-preset")
-    assert saved["status"] == "applied"
+    assert saved["status"] == "noop"
     factory = wiring_provider_runtime.create_translation_backend
 
     def isolated_factory(**kwargs):

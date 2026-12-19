@@ -73,6 +73,7 @@ from puripuly_heart.app.ports.settings_view import (
     TranslationHttpExtensionEdit,
     TranslationSelectionEdit,
     TranslationSelectionSnapshot,
+    VoiceInputSettingsIntent,
     VrcMicInterceptSettingsIntent,
 )
 from puripuly_heart.app.ports.ui_models import (
@@ -360,6 +361,12 @@ def general_settings_snapshot(settings: object) -> GeneralSettingsSnapshot:
         japanese_furigana=intent.readings.japanese_furigana,
         korean_romanization=intent.readings.korean_romanization,
         mandarin_pinyin=intent.readings.mandarin_pinyin,
+        voice_input_enabled=intent.voice_input.enabled,
+        voice_input_hand=intent.voice_input.hand,
+        voice_input_sound_volume=intent.voice_input.sound_volume,
+        voice_input_sound_muted=intent.voice_input.sound_muted,
+        voice_input_haptics=intent.voice_input.haptics,
+        voice_input_guide_seen=intent.voice_input.guide_seen,
     )
 
 
@@ -636,6 +643,19 @@ def materialize_immediate_settings_intent(
         )
     elif isinstance(intent, PhotoEnabledSettingsIntent):
         updated = _with_intent(updated, photo=replace(updated.intent.photo, enabled=intent.enabled))
+    elif isinstance(intent, VoiceInputSettingsIntent):
+        updated = _with_intent(
+            updated,
+            voice_input=replace(
+                updated.intent.voice_input,
+                enabled=intent.enabled,
+                hand=intent.hand,
+                sound_volume=intent.sound_volume,
+                sound_muted=intent.sound_muted,
+                haptics=intent.haptics,
+                guide_seen=intent.guide_seen,
+            ),
+        )
     elif isinstance(intent, PhotoRouteSettingsIntent):
         updated = _with_intent(updated, photo=replace(updated.intent.photo, route=intent.route))
     elif isinstance(intent, PhotoDeleteTranslatedSettingsIntent):

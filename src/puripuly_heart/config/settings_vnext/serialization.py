@@ -422,7 +422,13 @@ def _deserialize_presets(raw: Mapping[str, Any], default: UserIntentSettings) ->
                 http_extension_fingerprint=fingerprint,
             )
         )
-    return PresetSettings(slots=tuple(slots))
+    active = raw.get("active_slot")
+    seeded = raw.get("seeded", False)
+    return PresetSettings(
+        slots=tuple(slots),
+        active_slot=active if type(active) is int and active in PRESET_SLOTS else None,
+        seeded=seeded if isinstance(seeded, bool) else False,
+    )
 
 
 def _merge_dataclass(default: object, raw: object, *, path: str) -> object:

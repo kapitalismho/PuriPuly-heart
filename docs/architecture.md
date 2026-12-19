@@ -51,6 +51,12 @@ Puri chat's **VOICE** button uses [dictation](../src/puripuly_heart/ui/app.py) t
 
 A SteamVR gesture starts a separate [input session](../src/puripuly_heart/core/voice_input/runtime.py). [Command capture](../src/puripuly_heart/core/voice_input/capture.py) uses the Self microphone configuration but sends its transcript to the [command classifier](../src/puripuly_heart/core/voice_input/decision_owner.py), not the conversation. An accepted [interpretation](cli.md#voice-input) is a plan, not an executed command.
 
+What the user feels or reads after a command comes from one [feedback mapping](../src/puripuly_heart/app/services/voice_feedback.py) over voice-input events and the operation receipt. It drives the private notice line on the SteamVR caption texture (only while SteamVR captions are ready) and optional controller haptics sent to the native input worker. A missing notice with a correct receipt points at the [overlay application](../src/puripuly_heart/app/services/overlay/overlay_application.py); a wrong summary points at the mapping. A newer turn supersedes feedback for an older one.
+
+### Presets
+
+[Application control](../src/puripuly_heart/app/services/application_control.py) owns preset saves, applies and the active pointer; the dashboard deck, Settings > Presets, voice commands and OSC `PuriPuly_Preset` all submit the same operations. Views read a cached [preset presentation](../src/puripuly_heart/app/services/preset_presentation.py) that refreshes after settings commits, credential changes and model asset changes. A slot shown as running when it is not means a stale cache; a refused apply that the deck shows as accepted means the receipt was not consulted.
+
 ### Local ASR ownership
 
 Each channel owns its recognition session, but stopping Self need not unload a GPU model Peer still uses. The [catalog](../src/puripuly_heart/core/local_asr/local_stt_catalog.py) maps languages to models, the [shared runtime](../src/puripuly_heart/core/runtime/local_asr_provider_runtime.py) manages residency, and the [process adapter](../src/puripuly_heart/app/adapters/asr_worker_process.py) communicates with the worker.

@@ -9,6 +9,7 @@ from puripuly_heart.core.readings import ReadingAnnotation
 
 ChannelId = Literal["self", "peer"]
 U64_MAX = (1 << 64) - 1
+PRIVATE_NOTICE_TEXT_LIMIT = 160
 NATIVE_SELF_SCENE_TARGET = "scene:self"
 SPEAKER_IDENTITY_STYLES = ("gold", "cyan", "coral", "blue")
 SpeakerStyle = Literal["gray", "gold", "cyan", "coral", "blue"]
@@ -20,6 +21,52 @@ BlockVariant = Literal["active_self", "active_peer", "finalized"]
 class RuntimeStopReason(StrEnum):
     RUNTIME_QUIT = "runtime_quit"
     DRIVER_REQUESTED_QUIT = "driver_requested_quit"
+
+
+@dataclass(frozen=True, slots=True)
+class OverlayPrivateNotice:
+    revision: int
+    text: str | None = None
+    ttl_ms: int = 0
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.revision, int)
+            or isinstance(self.revision, bool)
+            or self.revision <= 0
+            or self.revision > U64_MAX
+        ):
+            raise ValueError(f"revision must be between 1 and {U64_MAX}")
+        if not isinstance(self.ttl_ms, int) or isinstance(self.ttl_ms, bool):
+            raise ValueError("ttl_ms must be an int")
+        if self.ttl_ms < 0 or self.ttl_ms > U64_MAX:
+            raise ValueError(f"ttl_ms must be between 0 and {U64_MAX}")
+        if self.text is None:
+            if self.ttl_ms != 0:
+                raise ValueError("clear notice must have ttl_ms=0")
+            return
+        if not isinstance(self.text, str) or not self.text.strip():
+            raise ValueError("text must be a non-empty string")
+        if len(self.text) > PRIVATE_NOTICE_TEXT_LIMIT:
+            raise ValueError(f"text must be at most {PRIVATE_NOTICE_TEXT_LIMIT} characters")
+        if self.ttl_ms == 0:
+            raise ValueError("visible notice must have a positive ttl_ms")
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "revision": self.revision,
+            "text": self.text,
+            "ttl_ms": self.ttl_ms,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, object]) -> "OverlayPrivateNotice":
+        if not isinstance(data, dict):
+            raise ValueError("overlay private notice must be an object")
+        revision = _require_non_negative_int_field(data, "revision")
+        ttl_ms = _require_non_negative_int_field(data, "ttl_ms")
+        text = _optional_string_field(data, "text")
+        return cls(revision=revision, text=text, ttl_ms=ttl_ms)
 
 
 @dataclass(frozen=True, slots=True)
