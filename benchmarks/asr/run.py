@@ -210,11 +210,14 @@ def observe_runtime(adapter, args, worker_profile):
 def load_hints(args, config):
     mode = args.hint_mode
     worker = config.get("worker") or {}
-    supported = worker.get("hints") == "supported"
+    vocabulary_only = config.get("hints") == "custom_vocabulary"
+    supported = worker.get("hints") == "supported" or vocabulary_only
     if mode == "none":
         return [], {"mode": "none", "supported": supported, "entries": 0}
     if not supported:
         raise ValueError(f"{args.model} has no recognition hint mechanism")
+    if vocabulary_only and mode == "reading":
+        raise ValueError(f"{args.model} takes surface terms only; use --hint-mode app")
     path = args.hint_file or (BENCHMARK / "inputs/hints-ja-reading.json")
     raw = path.read_bytes()
     reading_list = json.loads(raw)
@@ -256,7 +259,7 @@ async def measured_decode(adapter, pcm, row, sampler, timeout):
         "raw_text": None,
         "native": None,
         "detected_language": None,
-        "configured_language": adapter.backend.language_hint,
+        "configured_language": getattr(adapter.backend, "language_hint", adapter.language),
         "status": "ok",
         "error": None,
     }
@@ -355,7 +358,9 @@ async def execute(args, configs):
     if args.language not in config["languages"]:
         raise ValueError("Model does not declare requested language")
     artifacts = verify_models(config, args)
-    inputs_path = args.inputs / f"{args.language}.jsonl"
+    inputs_path = args.inputs / (
+        f"long-{args.language}.jsonl" if args.mode == "long" else f"{args.language}.jsonl"
+    )
     rows = [
         json.loads(line) for line in inputs_path.read_text(encoding="utf-8").splitlines() if line
     ]
@@ -402,6 +407,9 @@ async def execute(args, configs):
         replay_frames = replay_range_frames(args.replay_range)
         cell += f"-frames-{replay_frames[0]}-{replay_frames[1]}"
     tag = f"{cell}-{args.mode}"
+    pipeline_policy = None
+    if config["adapter"] == "cloud":
+        from app_pipeline import POLICY as pipeline_policy
     metadata = {
         "cell": cell,
         "mode": args.mode,
@@ -439,7 +447,12 @@ async def execute(args, configs):
             "first_decode_separate": True,
         },
         "boundary": (
-            "Preloaded mono16k PCM16 -> scoped app GPU turn, shared Vulkan queue/WAV/IPC -> terminal event."
+            "Preloaded mono16k PCM16 paced at 1x with 0.5 s leading and 2 s trailing digital silence -> "
+            + pipeline_policy
+            + " elapsed_ms spans the whole paced input plus settling; input_end_to_last_unit_ms is the "
+            "latency from the end of the clip to the last final recognition unit."
+            if config["adapter"] == "cloud"
+            else "Preloaded mono16k PCM16 -> scoped app GPU turn, shared Vulkan queue/WAV/IPC -> terminal event."
             if gpu
             else "Preloaded mono16k PCM16 -> app PCM conversion -> cancellable float32 pipe IPC "
             "-> isolated worker process -> one raw recognize call -> returned text."
@@ -451,6 +464,8 @@ async def execute(args, configs):
             " Native decode_seconds times the worker's whole recognize call (features, encoder, decoder);"
             " elapsed_ms adds conversion and IPC."
             if worker_profile
+            else ""
+            if config["adapter"] == "cloud"
             else " Native decode_seconds excludes WAV/IPC."
         )
         + " No translation, caption display, file loading or hashing.",
@@ -623,6 +638,37 @@ async def execute(args, configs):
                         f"{tag} {index}/{len(rows)} {result['status']} {result['elapsed_ms']:.1f}ms",
                         flush=True,
                     )
+        elif args.mode == "long":
+            import numpy as np
+            from app_pipeline import POLICY, run_pipeline
+
+            metadata["pipeline_policy"] = POLICY
+            output = args.output / f"{tag}.jsonl"
+            with output.open("w", encoding="utf-8") as stream:
+                for index, row in enumerate(rows, 1):
+                    samples = np.frombuffer(audio[row["id"]], dtype="<i2").astype(np.float32)
+                    result = {**row, "model": args.model, "phase": "long", "status": "ok"}
+                    before = sampler.sample()
+                    start = time.perf_counter()
+                    try:
+                        observed = await run_pipeline(
+                            adapter, samples / 32768.0, language=args.language
+                        )
+                    except Exception as error:
+                        result.update(status="failed", error=f"{type(error).__name__}: {error}")
+                    else:
+                        result.update(
+                            text=observed["text"], raw_text=observed["raw_text"], pipeline=observed
+                        )
+                        if observed["failures"]:
+                            result["status"] = "recognition_failures"
+                    result["elapsed_ms"] = (time.perf_counter() - start) * 1000
+                    result["cpu_seconds"] = sampler.sample() - before
+                    stream.write(json.dumps(result, ensure_ascii=False) + "\n")
+                    stream.flush()
+                    metadata["completed_rows"] = index
+                    blocks = len(result.get("pipeline", {}).get("blocks", []))
+                    print(f"{tag} {index}/{len(rows)} {result['status']} blocks={blocks}", flush=True)
         else:
             del audio
             from replay import replay
@@ -698,7 +744,7 @@ def main():
     parser.add_argument("--model", required=True)
     parser.add_argument("--language")
     parser.add_argument(
-        "--mode", choices=("download", "smoke", "primary", "replay"), default="primary"
+        "--mode", choices=("download", "smoke", "primary", "replay", "long"), default="primary"
     )
     parser.add_argument("--data-root", type=Path)
     parser.add_argument("--model-root", type=Path, default=BENCHMARK / "models")

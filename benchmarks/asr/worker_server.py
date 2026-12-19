@@ -5,6 +5,11 @@ request reads one JSON header line followed by little-endian float32 samples on
 stdin and answers with one JSON line. A worker started with ``--await-hotwords``
 first reads one JSON line ``{"type": "hotwords", "entries": [{surface, readings}]}``
 before announcing readiness, matching the shipped Kanaria worker handshake.
+
+A streaming worker also accepts ``stream_push`` and ``stream_finish`` requests whose
+header carries an integer ``stream`` key: pushes feed samples to that open stream and
+answer with its current text; a finish feeds any remaining samples, flushes and closes
+the stream, and answers with its final text.
 """
 
 from __future__ import annotations
@@ -103,12 +108,20 @@ def read_hotwords_header(stream):
     return entries
 
 
-def serve(recognize, ready, *, await_hotwords=False, handle_hotwords=None):
-    """Pump framed requests until stdin closes; ``recognize(samples) -> str``."""
-    stream = sys.stdin.buffer
+REQUEST_TYPES = ("recognize", "stream_push", "stream_finish")
+
+
+def serve(recognize, ready, *, await_hotwords=False, handle_hotwords=None, stream=None):
+    """Pump framed requests until stdin closes.
+
+    ``recognize(samples)`` and the optional ``stream.push(key, samples)`` /
+    ``stream.finish(key, samples)`` return the text or a dict with ``text`` and extra
+    response fields.
+    """
+    source = sys.stdin.buffer
     hotwords = None
     if await_hotwords:
-        entries = read_hotwords_header(stream)
+        entries = read_hotwords_header(source)
         if handle_hotwords is None:
             raise ValueError("this worker has no recognition hint mechanism")
         hotwords = handle_hotwords(entries)
@@ -123,19 +136,22 @@ def serve(recognize, ready, *, await_hotwords=False, handle_hotwords=None):
         payload["hotwords"] = hotwords
     emit(payload)
     while True:
-        header = stream.readline()
+        header = source.readline()
         if not header:
             return
         try:
             request = json.loads(header)
             if (
                 not isinstance(request, dict)
-                or request.get("type") != "recognize"
+                or request.get("type") not in REQUEST_TYPES
                 or type(request.get("id")) is not int
                 or type(request.get("samples")) is not int
                 or request["samples"] < 0
+                or (request["type"] != "recognize" and type(request.get("stream")) is not int)
             ):
                 raise ValueError("invalid request header")
+            if request["type"] != "recognize" and stream is None:
+                raise ValueError("this worker does not stream")
         except ValueError as error:
             emit({"event": "fatal", "error": f"invalid request header: {error}"})
             raise SystemExit(1)
@@ -144,7 +160,7 @@ def serve(recognize, ready, *, await_hotwords=False, handle_hotwords=None):
         if count > MAX_SAMPLES:
             remaining = payload_bytes
             while remaining:
-                chunk = stream.read(min(remaining, 1 << 20))
+                chunk = source.read(min(remaining, 1 << 20))
                 if not chunk:
                     break
                 remaining -= len(chunk)
@@ -157,18 +173,23 @@ def serve(recognize, ready, *, await_hotwords=False, handle_hotwords=None):
                 }
             )
             continue
-        data = stream.read(payload_bytes)
+        data = source.read(payload_bytes)
         if len(data) != payload_bytes:
             emit({"event": "fatal", "error": "audio payload ended early"})
             raise SystemExit(1)
         samples = np.frombuffer(data, dtype="<f4").astype(np.float32)
         started = time.perf_counter()
         try:
-            text = recognize(samples)
+            if request["type"] == "recognize":
+                result = recognize(samples)
+            elif request["type"] == "stream_push":
+                result = stream.push(request["stream"], samples)
+            else:
+                result = stream.finish(request["stream"], samples)
         except Exception as error:  # noqa: BLE001 - reported to the benchmark client
             response = {"status": "error", "error": f"{type(error).__name__}: {error}"}
         else:
-            response = {"status": "ok", "text": text}
+            response = {"status": "ok", **(result if isinstance(result, dict) else {"text": result})}
         response.update(
             id=request["id"],
             recognize_ms=(time.perf_counter() - started) * 1000,

@@ -22,6 +22,7 @@ from puripuly_heart.core.stt.scoped_event_buffer import (
     STTProviderEventBuffer,
     STTProviderEventBufferClosed,
 )
+from puripuly_heart.domain.models import FinalLanguageRun
 
 LegacySTTEvent = STTBackendTranscriptEvent | BaseException | None
 
@@ -177,6 +178,25 @@ class STTSessionEventProjection:
                 queue.get_nowait()
             except asyncio.QueueEmpty:
                 return
+
+    def put_local_preview(
+        self, identity: STTProviderTurnIdentity, text: str, *, attempt: int, language: str = ""
+    ) -> None:
+        text = text.strip()
+        if not text or self.active_identity != identity or self.sealed:
+            return
+        self.put_update(
+            STTProviderTurnUpdate(
+                identity,
+                attempt,
+                "provisional",
+                "replace",
+                text,
+                final_language_runs=(
+                    (FinalLanguageRun(text=text, language=language),) if language else ()
+                ),
+            )
+        )
 
     async def admit_update(self, event: STTProviderTurnUpdate) -> bool:
         if not self.is_current(event.identity):

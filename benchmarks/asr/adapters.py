@@ -5,11 +5,12 @@ import json
 import os
 import subprocess
 import threading
+import time
 import unicodedata
 from collections import deque
 from contextlib import suppress
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -31,7 +32,10 @@ from puripuly_heart.core.windows_process_ownership import WindowsKillOnCloseProc
 from puripuly_heart.providers.stt.local_cpp import LocalCppSTTBackend
 from puripuly_heart.providers.stt.local_cpu import create_local_cpu_backend
 from puripuly_heart.providers.stt.local_gpu import LocalGpuSTTBackend
-from puripuly_heart.providers.stt.local_session import LocalOfflineSTTBackend
+from puripuly_heart.providers.stt.local_session import (
+    LocalOfflineSTTBackend,
+    LocalOfflineSTTSession,
+)
 
 if __package__:
     from .resources import native_modules, sha256
@@ -196,6 +200,7 @@ class WorkerResult:
     decode_seconds: float
     token_count: int | None = None
     detected_language: str | None = None
+    stream: dict | None = None
 
 
 def isolated_environment(extra=None):
@@ -339,12 +344,12 @@ class WorkerClient:
             raise self._failure(f"Worker failed: {message.get('error')}")
         return message
 
-    def recognize(self, samples):
+    def _request(self, kind, samples, **fields):
         samples = np.ascontiguousarray(samples, dtype="<f4").reshape(-1)
         self.next_id += 1
         header = (
             json.dumps(
-                {"type": "recognize", "id": self.next_id, "samples": int(samples.size)}
+                {"type": kind, "id": self.next_id, "samples": int(samples.size), **fields}
             ).encode()
             + b"\n"
         )
@@ -355,11 +360,22 @@ class WorkerClient:
             raise WorkerError(f"Worker response {message.get('id')} for request {self.next_id}")
         if message.get("status") != "ok":
             raise WorkerRecognitionError(message.get("error") or "worker recognition failed")
+        return message
+
+    def recognize(self, samples):
+        message = self._request("recognize", samples)
         return WorkerResult(
             text=message["text"],
             decode_seconds=message["recognize_ms"] / 1000,
             token_count=message.get("token_count"),
+            stream=message.get("stream"),
         )
+
+    def stream_push(self, key, samples):
+        return self._request("stream_push", samples, stream=key)
+
+    def stream_finish(self, key, samples):
+        return self._request("stream_finish", samples, stream=key)
 
     def terminate(self):
         if self.job is not None:
@@ -468,6 +484,141 @@ class WorkerBackend(LocalOfflineSTTBackend):
         return result.text.strip()
 
 
+@dataclass(slots=True)
+class StreamingWorkerSession(LocalOfflineSTTSession):
+    """App local session whose turn audio also feeds a worker stream as it arrives.
+
+    Turn buffering, sealing, the FIFO decode queue, TTL and terminals stay the app's;
+    the decode run at seal only finishes the turn's stream in the worker.
+    """
+
+    _stream_key: int | None = field(init=False, default=None, repr=False)
+
+    async def begin_turn(self, request: STTProviderTurnRequest) -> None:
+        await LocalOfflineSTTSession.begin_turn(self, request)
+        self._stream_key = self.backend.open_stream()
+
+    async def send_turn_audio(
+        self, identity, pcm16le, *, payload_sequence, source_ranges, context_only
+    ) -> None:
+        await LocalOfflineSTTSession.send_turn_audio(
+            self,
+            identity,
+            pcm16le,
+            payload_sequence=payload_sequence,
+            source_ranges=source_ranges,
+            context_only=context_only,
+        )
+        self.backend.push_stream(self._stream_key, pcm16le)
+
+    async def seal_turn(self, identity, **kwargs) -> None:
+        self.backend.seal_stream(self._stream_key)
+        self._stream_key = None
+        await LocalOfflineSTTSession.seal_turn(self, identity, **kwargs)
+
+
+@dataclass(slots=True, kw_only=True)
+class StreamingWorkerBackend(WorkerBackend):
+    """Worker backend that streams turn audio during speech (``stream_push``) and
+    finishes the stream when the app decodes the sealed turn (``stream_finish``)."""
+
+    stream_records: dict = field(default_factory=dict)
+    _next_key: int = field(init=False, default=0)
+    _sealed: deque = field(init=False, default_factory=deque)
+    _operations: asyncio.Queue | None = field(init=False, default=None)
+    _pump: asyncio.Task | None = field(init=False, default=None)
+
+    async def open_session(self, *, projection):
+        await self._ensure_recognizer()
+        if self._closed:
+            raise RuntimeError("Local STT backend is closed")
+        session = StreamingWorkerSession(
+            backend=self, decode_start_after=self._session_handoff_tail, projection=projection
+        )
+        self._session_handoff_tail = session.handoff_complete_event
+        return session
+
+    def _submit(self, operation):
+        if self._operations is None:
+            self._operations = asyncio.Queue()
+            self._pump = asyncio.create_task(self._run_operations())
+        self._operations.put_nowait(operation)
+
+    async def _run_operations(self):
+        while True:
+            kind, key, samples, future = await self._operations.get()
+            record = self.stream_records[key]
+            try:
+                recognizer = await self._ensure_recognizer()
+                if kind == "push":
+                    message = await recognizer.call(recognizer.stream_push, key, samples)
+                    record["push_steps"] += message["steps"]
+                    record["push_step_ms"] += message["step_ms"]
+                    record["last_push_done_s"] = time.perf_counter()
+                else:
+                    record["finish_started_s"] = time.perf_counter()
+                    message = await recognizer.call(recognizer.stream_finish, key, samples)
+                    record.update(
+                        finish_steps=message["steps"],
+                        finish_step_ms=message["step_ms"],
+                        flush_ms=message["flush_ms"],
+                        finish_recognize_ms=message["recognize_ms"],
+                        text=message["text"],
+                    )
+                    future.set_result(message)
+            except BaseException as error:
+                if future is not None and not future.done():
+                    future.set_exception(error)
+                if isinstance(error, asyncio.CancelledError):
+                    raise
+
+    def open_stream(self):
+        self._next_key += 1
+        self.stream_records[self._next_key] = {
+            "push_steps": 0,
+            "push_step_ms": 0.0,
+            "pushed_samples": 0,
+        }
+        return self._next_key
+
+    def push_stream(self, key, pcm16le):
+        samples = np.frombuffer(pcm16le, dtype="<i2").astype(np.float32) / 32768.0
+        self.stream_records[key]["pushed_samples"] += samples.size
+        self._submit(("push", key, samples, None))
+
+    def seal_stream(self, key):
+        self.stream_records[key]["sealed_s"] = time.perf_counter()
+        self._sealed.append(key)
+
+    async def _decode_owned(self, samples_f32: np.ndarray) -> str:
+        if not self._sealed:
+            return await WorkerBackend._decode_owned(self, samples_f32)
+        key = self._sealed.popleft()
+        future = asyncio.get_running_loop().create_future()
+        self._submit(("finish", key, np.empty((0,), dtype=np.float32), future))
+        try:
+            async with asyncio.timeout(self.request_timeout_s):
+                message = await future
+        except (asyncio.CancelledError, Exception):
+            self._failed_recognizer = True
+            raise
+        self.observer.last_native = WorkerResult(
+            text=message["text"],
+            decode_seconds=message["recognize_ms"] / 1000,
+            stream=self.stream_records[key],
+        )
+        return message["text"].strip()
+
+    async def close(self) -> None:
+        if self._pump is not None:
+            self._pump.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._pump
+            self._pump = None
+            self._operations = None
+        await WorkerBackend.close(self)
+
+
 class ModelAdapter:
     def __init__(
         self,
@@ -486,15 +637,27 @@ class ModelAdapter:
             suppress_marker=config.get("suppress_nospeech_marker", False),
         )
         self.gpu = config["adapter"] == "gpu"
+        self.cloud = config["adapter"] == "cloud"
         self.language = language
         self.gpu_events = []
-        if config["adapter"] in WORKER_ADAPTERS:
+        if self.cloud:
+            from app_pipeline import gemini_api_key, gemini_backend
+
+            if config.get("provider") != "gemini_transcribe":
+                raise ValueError(f"Unsupported cloud provider: {config.get('provider')!r}")
+            self.backend = gemini_backend(
+                gemini_api_key(), language, [entry["surface"] for entry in hints]
+            )
+        elif config["adapter"] in WORKER_ADAPTERS:
             command, executables = worker_command(config, model_root, app_root, runtimes or {}, hints)
             files = []
             for artifact in config["files"]:
                 root = app_root if artifact["root"] == "app" else model_root
                 files.append(root / artifact["path"])
-            self.backend = WorkerBackend(
+            backend_type = (
+                StreamingWorkerBackend if config["worker"].get("streaming") else WorkerBackend
+            )
+            self.backend = backend_type(
                 model_dir=(
                     (app_root if config["files"][0]["root"] == "app" else model_root)
                     / config["worker"]["model_dir"]
@@ -553,7 +716,13 @@ class ModelAdapter:
             self.backend = self.gpu_backends["self"]
         else:
             raise ValueError(f"Unknown adapter: {config['adapter']}")
-        self.provider = self.backend.model_id if self.gpu else self.backend.provider_id
+        self.provider = (
+            "gemini_transcribe"
+            if self.cloud
+            else self.backend.model_id
+            if self.gpu
+            else self.backend.provider_id
+        )
 
     def _observe_gpu(self, event):
         if event.kind in {
@@ -565,13 +734,18 @@ class ModelAdapter:
             self.gpu_events.append({"kind": event.kind, **event.fields})
 
     async def initialize(self):
-        if self.gpu:
+        if self.cloud:
+            if not await self.backend.verify_api_key(self.backend.api_key):
+                raise RuntimeError("Gemini API key verification failed")
+        elif self.gpu:
             await self.backend.prepare()
         else:
             await self.backend._ensure_recognizer()
 
     @property
     def resident(self):
+        if self.cloud:
+            return True
         if self.gpu:
             return self.runtime.activation is not None
         return self.backend.is_loaded and not self.backend._failed_recognizer
@@ -583,6 +757,21 @@ class ModelAdapter:
         )
 
     async def decode(self, pcm, row):
+        if self.cloud:
+            from app_pipeline import run_pipeline
+
+            samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+            observed = await run_pipeline(self, samples, language=self.language)
+            row["pipeline"] = observed
+            row["raw_text"] = observed["raw_text"]
+            row["app_outcome"] = "final" if observed["text"] else "empty"
+            ends = [u["received_s"] for u in observed["recognizer_units"]]
+            row["input_end_to_last_unit_ms"] = (
+                (max(ends) - observed["input_end_s"]) * 1000 if ends else None
+            )
+            if observed["failures"]:
+                raise RuntimeError(f"Gemini pipeline failures: {observed['failures']}")
+            return observed["text"]
         if not self.gpu:
             self.observed.last_native = None
             try:
@@ -622,7 +811,9 @@ class ModelAdapter:
             row["gpu_queue_events"] = list(self.gpu_events)
 
     async def close(self):
-        if self.gpu:
+        if self.cloud:
+            await self.backend.close()
+        elif self.gpu:
             try:
                 for backend in self.gpu_backends.values():
                     await backend.close()

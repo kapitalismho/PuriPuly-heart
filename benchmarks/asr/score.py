@@ -644,7 +644,7 @@ def subset_models(protocol, config):
             or not isinstance(model, dict)
             or not isinstance(model.get("languages"), list)
             or language not in model["languages"]
-            or not model.get("files")
+            or (not model.get("files") and model.get("adapter") != "cloud")
         ):
             raise ValueError(f"Unsupported frozen model/language for primary cell: {cell}")
         languages.add(language)

@@ -209,6 +209,8 @@ class OwnedVadEvent:
     event: object
     segment: AudioSegmentSnapshot
     retention: AudioRetentionBinding | None = None
+    preview_attempt: int = 0
+    preview_budget_ms: int = 0
 
 
 @dataclass(frozen=True, slots=True)

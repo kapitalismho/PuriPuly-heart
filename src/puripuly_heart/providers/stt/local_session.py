@@ -13,6 +13,7 @@ from puripuly_heart.core.audio.format import (
     AudioCaptureSpan,
     pcm16le_bytes_to_float32,
 )
+from puripuly_heart.core.audio.listen_delivery import ListenDeliveryController
 from puripuly_heart.core.audio.ownership import SegmentTerminalOutcome
 from puripuly_heart.core.local_asr.local_stt_assets import (
     load_local_stt_asset_manifest,
@@ -66,6 +67,8 @@ def _sample_count_duration_ms(sample_count: int, sample_rate_hz: int) -> float:
 
 @dataclass(slots=True)
 class LocalOfflineSTTBackend(STTBackend):
+    supports_decode_cancellation = False
+
     model_dir: Path
     model_id: str
     provider_id: str
@@ -225,8 +228,10 @@ class LocalOfflineSTTSession(STTBackendSession):
     _total_audio_ms: float = field(init=False, default=0.0, repr=False)
     _total_inference_ms: float = field(init=False, default=0.0, repr=False)
     _total_rtf: float = field(init=False, default=0.0, repr=False)
+    _recent_rtf: float | None = field(init=False, default=None, repr=False)
     _summary_logged: bool = field(init=False, default=False, repr=False)
     _decode_coordinator: LocalDecodeCoordinator = field(init=False, repr=False)
+    _preview_task: asyncio.Task[None] | None = field(init=False, default=None, repr=False)
     _events_started: bool = field(init=False, default=False, repr=False)
     _failure_handoff_safe: bool = field(init=False, default=False, repr=False)
     _handoff_complete: asyncio.Event = field(init=False, repr=False)
@@ -312,6 +317,61 @@ class LocalOfflineSTTSession(STTBackendSession):
         self._buffer_f32.append(samples)
         self._event_projection.payload_written(identity, payload_sequence)
 
+    def request_preview(
+        self, identity: STTProviderTurnIdentity, *, budget_ms: int, attempt: int = 1
+    ) -> None:
+        if self._preview_task is not None and not self._preview_task.done():
+            return
+        self._preview_task = asyncio.create_task(
+            self._decode_preview(identity, budget_ms, attempt),
+            name=f"{self.backend.provider_id}-preview",
+        )
+
+    def _buffered_samples(self) -> np.ndarray:
+        if not self._buffer_f32:
+            return np.empty((0,), dtype=np.float32)
+        if len(self._buffer_f32) == 1:
+            return self._buffer_f32[0]
+        return np.concatenate(self._buffer_f32)
+
+    async def _decode_preview(
+        self, identity: STTProviderTurnIdentity, budget_ms: int, attempt: int
+    ) -> None:
+        projection = self._event_projection
+        if (
+            self._closed
+            or self._stopping
+            or projection.active_identity != identity
+            or projection.sealed
+            or not projection.is_current(identity)
+            or not self._decode_coordinator.accepting
+            or self._decode_coordinator.pending_jobs
+            or (self.decode_start_after is not None and not self.decode_start_after.is_set())
+            or self.backend._decode_lock.locked()
+            or self.backend._failed_recognizer
+            or not self._buffer_f32
+        ):
+            return
+        rtf = self._recent_rtf if self._recent_rtf is not None else 0.08
+        if not self.backend.supports_decode_cancellation:
+            if projection.channel == "peer" and self._recent_rtf is not None:
+                budget_ms = min(budget_ms, ListenDeliveryController.FIVE_SECOND_PAUSE_MS)
+            budget_ms -= 24
+        samples_count = sum(block.size for block in self._buffer_f32)
+        if rtf * samples_count * 1000 > self.backend.sample_rate_hz * budget_ms:
+            return
+        samples = self._buffered_samples()
+        self._buffer_f32[:] = [samples]
+        try:
+            text = await self.backend.decode_f32(samples)
+        except (RuntimeError, OSError) as exc:
+            logger.warning(
+                "Local preview skipped: %s (%s)", self.backend.provider_id, type(exc).__name__
+            )
+            return
+        if not self._stopping:
+            projection.put_local_preview(identity, text, attempt=attempt)
+
     async def seal_turn(
         self,
         identity: STTProviderTurnIdentity,
@@ -322,11 +382,9 @@ class LocalOfflineSTTSession(STTBackendSession):
     ) -> None:
         _ = sealed_content_ranges, seal_reason, observed_trailing_silence_ms
         self._event_projection.seal(identity)
-        samples_f32 = (
-            np.concatenate(self._buffer_f32)
-            if self._buffer_f32
-            else np.empty((0,), dtype=np.float32)
-        )
+        if self._preview_task is not None and self.backend.supports_decode_cancellation:
+            self._preview_task.cancel()
+        samples_f32 = self._buffered_samples()
         self._buffer_f32.clear()
         job = self._decode_coordinator.enqueue_job(samples_f32, copy_samples=False)
         if job is None:
@@ -367,6 +425,8 @@ class LocalOfflineSTTSession(STTBackendSession):
 
     async def abort_turn(self, identity: STTProviderTurnIdentity, *, reason: str) -> None:
         self._event_projection.require_open(identity)
+        if self._preview_task is not None and self.backend.supports_decode_cancellation:
+            self._preview_task.cancel()
         self._buffer_f32.clear()
         retired_sequences = {
             sequence for sequence, owner in self._scoped_job_identities.items() if owner == identity
@@ -470,6 +530,7 @@ class LocalOfflineSTTSession(STTBackendSession):
             self._total_audio_ms += audio_ms
             self._total_inference_ms += inference_ms
             self._total_rtf += rtf
+            self._recent_rtf = rtf if self._recent_rtf is None else (self._recent_rtf + rtf) / 2
             self._log_attempt(
                 audio_ms=audio_ms,
                 inference_ms=inference_ms,
@@ -588,6 +649,9 @@ class LocalOfflineSTTSession(STTBackendSession):
                     self._decode_coordinator.pending_jobs,
                     self._decode_coordinator.buffered_audio_ms,
                 )
+            if self._preview_task is not None:
+                self._preview_task.cancel()
+                await asyncio.gather(self._preview_task, return_exceptions=True)
             await self._decode_coordinator.close()
         finally:
             self._log_summary_once()

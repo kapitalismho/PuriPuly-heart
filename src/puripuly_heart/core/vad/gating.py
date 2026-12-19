@@ -36,6 +36,7 @@ class SpeechChunk:
     chunk: np.ndarray
 
     chunk_capture: tuple[AudioCaptureSpan, ...] = ()
+    speech_observed: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -343,6 +344,7 @@ class VadGating:
                 self._utterance_id,
                 chunk=chunk.copy(),
                 chunk_capture=capture,
+                speech_observed=self._last_observation_was_speech,
             )
         )  # type: ignore[arg-type]
         self._speech_sample_count += int(chunk.size)

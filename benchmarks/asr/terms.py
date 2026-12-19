@@ -432,10 +432,14 @@ def term_group_scores(rows, fixture, hints):
     return groups
 
 
-def profile_alias(cell):
+def base_cell(cell):
     for suffix in ("-hints-app", "-hints-reading"):
-        if cell.endswith(suffix):
-            cell = cell.removesuffix(suffix)
+        cell = cell.removesuffix(suffix)
+    return cell
+
+
+def profile_alias(cell):
+    cell = base_cell(cell)
     return cell.split("-", 1)[1] if "-" in cell else cell
 
 
@@ -564,17 +568,17 @@ def command_side_effect(args):
     }
     for cell, (rows, meta, _) in sorted(side_cells.items()):
         mode = (meta.get("hints") or {}).get("mode")
-        if mode != "reading":
+        if mode in (None, "none"):
             continue
-        base_cell = cell.removesuffix("-hints-reading")
-        if base_cell not in baseline_cells:
-            raise ValueError(f"Missing baseline cell {base_cell} for {cell}")
+        baseline_cell = base_cell(cell)
+        if baseline_cell not in baseline_cells:
+            raise ValueError(f"Missing baseline cell {baseline_cell} for {cell}")
         model = (
             meta.get("model")
             if isinstance(meta.get("model"), str)
-            else profile_alias(base_cell)
+            else profile_alias(baseline_cell)
         )
-        base_rows = {row["id"]: row for row in baseline_cells[base_cell][0]}
+        base_rows = {row["id"]: row for row in baseline_cells[baseline_cell][0]}
         base_clean = {
             row["id"]: row
             for row in base_rows.values()
@@ -612,7 +616,8 @@ def command_side_effect(args):
                     inserted.append({"id": row["id"], "surface": surface})
         result["profiles"][cell] = {
             "model": model,
-            "baseline_cell": base_cell,
+            "hint_mode": mode,
+            "baseline_cell": baseline_cell,
             "clean_rows": len(clean_rows),
             "changed": len(changed),
             "changed_ids": [row["id"] for row in changed],
@@ -692,10 +697,10 @@ def command_pack(args):
         cell_binding = bindings[cell] = {}
         base_rows = {}
         if baseline:
-            base_cell = cell.removesuffix("-hints-reading")
-            if base_cell not in baseline:
-                raise ValueError(f"Missing baseline cell {base_cell} for changed-output pack")
-            base_rows = {row["id"]: row for row in baseline[base_cell][0]}
+            baseline_cell = base_cell(cell)
+            if baseline_cell not in baseline:
+                raise ValueError(f"Missing baseline cell {baseline_cell} for changed-output pack")
+            base_rows = {row["id"]: row for row in baseline[baseline_cell][0]}
         for row in rows:
             if row.get("variant") == "control":
                 continue

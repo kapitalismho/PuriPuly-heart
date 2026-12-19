@@ -663,6 +663,269 @@
           }
         }
       }
+    },
+    "haas-ja-v1.5-int8-stream": {
+      "adapter": "worker",
+      "study_role": "candidate",
+      "model_id": "haas-ja-v1.5-int8-stream",
+      "languages": [
+        "ja"
+      ],
+      "repository": "third-intelligence/Haas-ja-v1.5-ONNX",
+      "upstream": "third-intelligence/Haas-ja-v1.5",
+      "revision": "c456bae7792f550169e40c6141ce311f112795c7",
+      "license": "Apache-2.0",
+      "files": [
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/config.json",
+          "remote_path": "Haas-ja-v1.5-int8/config.json",
+          "bytes": 829,
+          "sha256": "e3ccbbed7eb0e69088bfe80bf33a5daa1784875af8fda99095614c22bcd5c7b9"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/decoder.bin",
+          "remote_path": "Haas-ja-v1.5-int8/decoder.bin",
+          "bytes": 25019004,
+          "sha256": "204b6001f3b2e7b7bd0e1092f74b2ce65eac72ba6fb7016ea93a9c59aa74a02a"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/decoder_joint.onnx",
+          "remote_path": "Haas-ja-v1.5-int8/decoder_joint.onnx",
+          "bytes": 7893705,
+          "sha256": "4b3e45d2570df3050f403e4394738910d6ee91c252701e2c87ff82712adfa871"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/decoder_step.onnx",
+          "remote_path": "Haas-ja-v1.5-int8/decoder_step.onnx",
+          "bytes": 25046229,
+          "sha256": "37b3ee9e7b6b122ec78921d335aac36974c71e1d189db7bc16bc3fc5013581ea"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/encoder.onnx",
+          "remote_path": "Haas-ja-v1.5-int8/encoder.onnx",
+          "bytes": 1046376,
+          "sha256": "b273cdd8d185dfcac1814fde5bf7065af3f0f98fd699ddc6eb796c31fbbd80a1"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/encoder_stream.onnx",
+          "remote_path": "Haas-ja-v1.5-int8/encoder_stream.onnx",
+          "bytes": 1571317,
+          "sha256": "c76fd66c482db3a0b612392afd820ec56e1ce2657628872b518f3244cb2850ac"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/encoder_stream_fast.onnx",
+          "remote_path": "Haas-ja-v1.5-int8/encoder_stream_fast.onnx",
+          "bytes": 1051035,
+          "sha256": "139f3e70d413c17cc99a3b0c088ba4cb3c14f0c18a03145a770a27677938db97"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/encoder_weights.bin",
+          "remote_path": "Haas-ja-v1.5-int8/encoder_weights.bin",
+          "bytes": 655100928,
+          "sha256": "5bdc29727071800d5164282b04024703d8bda5e4eeae5b8d5db9a57f3fc9072d"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/mel_filterbank.f32",
+          "remote_path": "Haas-ja-v1.5-int8/mel_filterbank.f32",
+          "bytes": 131584,
+          "sha256": "eb5cf9eb93b8038062ebc849b14ec85098abe1c915bc22262be8ad336bcf563a"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/mel_window.f32",
+          "remote_path": "Haas-ja-v1.5-int8/mel_window.f32",
+          "bytes": 1600,
+          "sha256": "6a66c2c694505b41b8987c4885a618e1a32612b43a4935a208a3c9c956b22d02"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/speaker.onnx",
+          "remote_path": "Haas-ja-v1.5-int8/speaker.onnx",
+          "bytes": 51206672,
+          "sha256": "f7d34d354a5e6d00b55be8d5eba4fc1cc923a518ab068669d45264cdec10e74a"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/tokenizer.json",
+          "remote_path": "Haas-ja-v1.5-int8/tokenizer.json",
+          "bytes": 405686,
+          "sha256": "84b89b105a1fad5df41331da14326f3edb80ecb9970a9bda5f1892b5c278a832"
+        },
+        {
+          "root": "model",
+          "path": "Haas-ja-v1.5-int8/vocab.json",
+          "remote_path": "Haas-ja-v1.5-int8/vocab.json",
+          "bytes": 23661,
+          "sha256": "156c91933e9297a962ace483cf6a82af744e973c68ed6087b9b283ea0ed5c0d0"
+        }
+      ],
+      "worker": {
+        "kind": "python",
+        "environment": "haas_v15",
+        "script": "worker.py",
+        "model_dir": "Haas-ja-v1.5-int8",
+        "threads": 2,
+        "mode": "verbatim",
+        "decoder": "native",
+        "hints": "supported",
+        "args": [
+          "--mode",
+          "verbatim",
+          "--stream"
+        ],
+        "env": {
+          "OMP_NUM_THREADS": "2",
+          "OPENBLAS_NUM_THREADS": "2",
+          "MKL_NUM_THREADS": "2",
+          "NUMEXPR_NUM_THREADS": "2",
+          "VECLIB_MAXIMUM_THREADS": "2",
+          "BLIS_NUM_THREADS": "2"
+        },
+        "streaming": true
+      },
+      "provenance": {
+        "family": "haas-ja-v1.5",
+        "engine": "Haas-ASR ondevice.onnx OnnxStreamSession (buffered streaming) in an isolated Python worker process",
+        "runner": {
+          "source_repository": "https://github.com/third-intelligence/Haas-ASR",
+          "source_commit": "b4c7a4febb51c91ca8ec9d11e1851ae61022866c",
+          "license": "Apache-2.0",
+          "vendored": "benchmarks/asr/haas_v15/ondevice (unmodified upstream files; LICENSE alongside)",
+          "entrypoint": "ondevice.onnx.run.OnnxTranscriber.make_stream_session(mode='verbatim', vocabulary=Vocabulary(...)) at the model's default streaming configuration (left 70, chunk 2, right 8 encoder frames of 80 ms), pushed in 512-sample capture chunks; decoder_backend='native', provider='cpu'"
+        },
+        "runtime": {
+          "environment": "benchmarks/asr/haas_v15 (uv.lock)",
+          "packages": {
+            "onnxruntime": "1.24.4",
+            "numpy": "2.5.1",
+            "soundfile": "0.14.0"
+          },
+          "python": "3.14.x (locked >=3.14,<3.15; recorded per run)",
+          "process": "isolated Python worker (python -I benchmarks/asr/haas_v15/worker.py); no Haas runner, onnxruntime or NumPy decode library is loaded in the benchmark runner",
+          "onnxruntime": "onnxruntime 1.24.4 CPUExecutionProvider Python wheel; loaded extension statically links ONNX Runtime",
+          "ort_api_version": "1.24.4",
+          "ort_binary_sha256": "6f42ebe690d42cba83f9520b3c243cfd020dc7e4598dfcc147ad9763832c480c"
+        },
+        "model_config": "Haas-ja v1.5 ONNX int8 folder at third-intelligence/Haas-ja-v1.5-ONNX c456bae7792f550169e40c6141ce311f112795c7: per-channel QInt8 dynamic quantization, 13 files (768,498,626 bytes). Model card names no training corpora and states its own benchmark sets were not used for training; neither v1.5 nor v1.0 names SaSLaW.",
+        "input": "canonical PCM16 / 32768 as float32 in 512-sample pushes. Direct decode streams the whole clip and models a 1x-paced timeline from measured step times; session decode pushes each turn payload as the app delivers it and finishes the stream when the app decodes the sealed turn",
+        "features": {
+          "type": "Haas-ASR MelFrontend (ondevice/common/runtime.py: pre-emphasis, 512-point STFT, 128-bin mel filterbank, log)",
+          "sampling_rate": 16000,
+          "feature_dim": 128,
+          "n_fft": 512,
+          "hop_samples": 160,
+          "preemphasis": 0.97,
+          "subsampling": 8
+        },
+        "quantization": {
+          "scheme": "per-channel QInt8 dynamic quantization (encoder_weights.bin)",
+          "encoder_weights.bin sha256": "5bdc29727071800d5164282b04024703d8bda5e4eeae5b8d5db9a57f3fc9072d"
+        },
+        "decoder": "Haas-ASR native NumPy/BLAS greedy TDT decoder (decoder.bin) on the streaming encoder (encoder_stream_fast.onnx because right 8 >= conv_right_pad 4), verbatim mode, no speaker voiceprint; StreamGuard applies the vocabulary as upstream",
+        "mode": "verbatim",
+        "hints": {
+          "mode": "Haas-ASR Vocabulary(words, alpha=None): {surface: readings}, upstream default alpha by entry count; startup header [{surface, readings}]",
+          "alpha": "upstream default (recorded in ready hotwords when hints are supplied)"
+        },
+        "threads": {
+          "requested": 2,
+          "encoder": {
+            "intra_op": 2,
+            "inter_op": 1
+          },
+          "numpy_blas": {
+            "OMP_NUM_THREADS": "2",
+            "OPENBLAS_NUM_THREADS": "2",
+            "MKL_NUM_THREADS": "2",
+            "NUMEXPR_NUM_THREADS": "2",
+            "VECLIB_MAXIMUM_THREADS": "2",
+            "BLIS_NUM_THREADS": "2"
+          },
+          "basis": "worker_server thread_environment recorded in activation; OnnxTranscriber _session_options sets intra_op_num_threads=threads and inter_op_num_threads=1; NumPy/BLAS thread limits cap NumPy decoding at two threads"
+        },
+        "timestamps": null,
+        "itn_policy": "not requested",
+        "punctuation": "model token output only; worker returns text as produced and the benchmark strips surrounding whitespace",
+        "actual_backend": "Haas-ASR ondevice.onnx OnnxStreamSession on onnxruntime 1.24.4 CPUExecutionProvider",
+        "python_latency_note": "Mel features and decoding run in Python with NumPy; reported latency is an upper bound for a native integration, not product latency",
+        "expected_activation": {
+          "engine": "Haas-ASR ondevice.onnx.run.OnnxTranscriber",
+          "model": "Haas-ja-v1.5",
+          "precision": "int8",
+          "decoder": "native",
+          "mode": "verbatim",
+          "packages": {
+            "onnxruntime": "1.24.4",
+            "numpy": "2.5.1",
+            "soundfile": "0.14.0"
+          },
+          "onnxruntime": {
+            "module": "site-packages/onnxruntime/capi/onnxruntime_pybind11_state.pyd",
+            "api_version": "1.24.4"
+          },
+          "thread_environment": {
+            "OMP_NUM_THREADS": "2",
+            "OPENBLAS_NUM_THREADS": "2",
+            "MKL_NUM_THREADS": "2",
+            "NUMEXPR_NUM_THREADS": "2",
+            "VECLIB_MAXIMUM_THREADS": "2",
+            "BLIS_NUM_THREADS": "2"
+          },
+          "streaming": {
+            "left_frames": 70,
+            "chunk_frames": 2,
+            "right_frames": 8,
+            "frame_ms": 80.0,
+            "algorithmic_latency_ms": 800.0,
+            "push_samples": 512
+          }
+        },
+        "streaming": {
+          "left_frames": 70,
+          "chunk_frames": 2,
+          "right_frames": 8,
+          "frame_ms": 80.0,
+          "algorithmic_latency_ms": 800.0,
+          "push_samples": 512,
+          "basis": "Haas-ja-v1.5-int8/config.json streaming block defaults (upstream CLI default when --chunk/--right are omitted)"
+        }
+      }
+    },
+    "gemini-transcribe-live-1": {
+      "adapter": "cloud",
+      "study_role": "baseline",
+      "provider": "gemini_transcribe",
+      "model_id": "gemini-transcribe-live-1",
+      "languages": [
+        "ja"
+      ],
+      "files": [],
+      "hints": "custom_vocabulary",
+      "provenance": {
+        "engine": "Google Gemini Live API gemini-transcribe-live-1 through the app's GeminiTranscribeSTTBackend",
+        "decoder": "server-side",
+        "threads": {
+          "requested": null
+        },
+        "timestamps": null,
+        "itn_policy": "provider default",
+        "actual_backend": "gemini-transcribe-live-1 (Gemini Developer API, v1beta Live)",
+        "configuration": "As wiring_stt_factory builds it: language_codes from gemini_transcribe_language_codes(source language) (ja -> ja-JP), mode VERBATIM, response_modalities TEXT, automatic activity detection prefix_padding_ms 500 / silence_duration_ms 400, custom_vocabulary = Word Recognition Hint surfaces (no readings), 16 kHz PCM16",
+        "self_policy": "Self stream feed: stream admitted by the first VAD turn, every later 512-sample capture chunk sent with send_stream_audio, covered VAD payloads skipped, VAD ends seal turns (audio_stream_end), end_stream(source_eof) with the 2 s drain at input end; every input_transcription is a final Self recognition unit merged by the production Self low-latency merge",
+        "hints": {
+          "mode": "custom_vocabulary surface strings (app hint mode only; readings unsupported)"
+        },
+        "network": "Uses GEMINI_API_KEY from the environment; latency includes network round trips from the benchmark host"
+      }
     }
   }
 }

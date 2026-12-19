@@ -221,6 +221,33 @@ async def _activate(
     )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("started", [False, True])
+async def test_self_final_preempts_peer_preview_without_resetting_worker(started):
+    client = FakeASRWorkerClient(transcribe_gate=asyncio.Event() if started else None)
+    runtime = SharedGpuASRRuntime(process_factory=FakeASRWorkerFactory([client]))
+    try:
+        await _activate(runtime)
+        await _activate(runtime, "peer")
+        now = asyncio.get_running_loop().time()
+        draft = asyncio.create_task(
+            runtime.submit_pcm16(
+                "peer", bytes(320), speech_end_at=now, turn=GpuASRPendingTurn(preview=True)
+            )
+        )
+        if started:
+            await asyncio.wait_for(client.started.wait(), 1)
+        final = asyncio.create_task(runtime.submit_pcm16("self", bytes(320), speech_end_at=now))
+        assert (await asyncio.wait_for(final, 1)).text == ("self-2" if started else "self-1")
+        assert draft.cancelled()
+        assert client.cancel_calls == ([client.transcribe_calls[0][0]] if started else [])
+        assert [channel for _, channel, _ in client.transcribe_calls] == (
+            ["peer", "self"] if started else ["self"]
+        )
+    finally:
+        await runtime.close()
+
+
 @pytest.mark.parametrize(
     ("first", "second"),
     [

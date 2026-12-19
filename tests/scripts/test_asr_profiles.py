@@ -1,5 +1,6 @@
 import copy
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -244,6 +245,68 @@ def test_runtime_contract_accepts_only_proven_worker_runtime(alias):
     tampered = {**evidence, "fingerprint": "f" * 64}
     with pytest.raises(ValueError, match="runtime fingerprint"):
         runtime_contract.validate_runtime_evidence(config, tampered)
+
+
+def _haas_worker_module():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "haas_v15_worker", BENCHMARK / "haas_v15/worker.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _ClockedStream:
+    """OnnxStreamSession stand-in: 2560-sample chunks, 10240-sample right context."""
+
+    chunk, right = 2560, 10240
+
+    def __init__(self, clock, step_s, flush_s):
+        self.clock, self.step_s, self.flush_s = clock, step_s, flush_s
+        self.received = self.decoded = 0
+
+    def push(self, samples):
+        self.received += samples.size
+
+    def ready(self):
+        return self.received > self.decoded + self.chunk + self.right
+
+    def step(self):
+        self.clock[0] += self.step_s
+        self.decoded += self.chunk
+
+    def flush(self):
+        self.clock[0] += self.flush_s
+        return "text"
+
+
+@pytest.mark.parametrize(
+    ("step_s", "expected_ms"),
+    [
+        # Faster than real time: only the flush remains after the last sample.
+        (0.05, 30.0),
+        # 0.32 s per 0.16 s chunk: every step from the first ready point onward queues.
+        (0.32, None),
+    ],
+)
+def test_streamed_clip_models_one_x_paced_final_latency(monkeypatch, step_s, expected_ms):
+    import numpy as np
+
+    worker = _haas_worker_module()
+    clock = [0.0]
+    monkeypatch.setattr(worker.time, "perf_counter", lambda: clock[0])
+    samples = np.zeros(16000 * 4, dtype=np.float32)
+    result = worker.stream_whole(_ClockedStream(clock, step_s, 0.03), samples, 16000)
+    steps = result["stream"]["steps"]
+    if expected_ms is None:
+        first_ready = (2560 + 10240 + 512) / 16000
+        first_ready = math.ceil(first_ready * 16000 / 512) * 512 / 16000
+        expected_ms = (first_ready + steps * step_s + 0.03 - 4.0) * 1000
+    assert steps == (samples.size - 2560 - 10240 - 1) // 2560 + 1
+    assert result["stream"]["paced_final_latency_ms"] == pytest.approx(expected_ms)
+    assert result["stream"]["compute_ms"] == pytest.approx((steps * step_s + 0.03) * 1000)
 
 
 def test_provenance_fallbacks_keep_dev_profile_settings():

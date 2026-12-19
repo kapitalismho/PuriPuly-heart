@@ -347,6 +347,21 @@ class ManagedGemmaRuntimeOwner:
         self._secondaries_truncated = False
 
     @property
+    def _has_free_slot(self) -> bool:
+        return len(self._busy_slots) < (1 if self._effective_backend == "cpu" else 2)
+
+    @property
+    def preview_available(self) -> bool:
+        return (
+            not self._closed
+            and not self._releasing
+            and not self._transitioning
+            and not self._unsettled
+            and not self._lock.locked()
+            and self._has_free_slot
+        )
+
+    @property
     def diagnostics(self) -> tuple[ErrorDiagnostics, ...]:
         return tuple(self._diagnostics)
 
@@ -805,8 +820,7 @@ class ManagedGemmaRuntimeOwner:
                 finally:
                     self._transitioning = False
                     self._condition.notify_all()
-            capacity = 1 if self._effective_backend == "cpu" else 2
-            if len(self._busy_slots) < capacity:
+            if self._has_free_slot:
                 break
             await self._wait_slot_change_locked()
         while True:

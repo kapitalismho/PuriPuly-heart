@@ -189,6 +189,29 @@ uv run --locked python "$B/terms.py" side-effect --baseline "$R/runs" --side "$R
 
 `terms.py score` reports exact, sound-alike and miss counts per profile, hint mode and category, with paired term-group wins/losses, ties and a two-sided exact sign test. `terms.py side-effect` compares the reading-hint clean outputs with the main clean baseline and reports changed rows and any registered surface inserted. Judge only side-effect changed outputs; term sentences use their own cards, including the `〜かな` `。`/`？` acceptance rule.
 
+### Streaming, cloud baseline and long-speech Self pipeline
+
+| Profile | Runtime and decoding |
+| --- | --- |
+| `haas-ja-v1.5-int8-stream` | The pinned Haas files and worker with `--stream`: upstream `OnnxStreamSession` at the model's default left 70 / chunk 2 / right 8 encoder frames (80 ms frames, 800 ms algorithmic latency), fed in 512-sample pushes |
+| `gemini-transcribe-live-1` | Adapter `cloud`: the app's `GeminiTranscribeSTTBackend` as `wiring_stt_factory` builds it (ja-JP, `VERBATIM`, automatic activity detection 500/400 ms). Needs `GEMINI_API_KEY`; results include network time and are not deterministic across runs |
+
+In `primary`, the streaming profile streams each clip whole; `native.stream` records step times, compute and `paced_final_latency_ms`, the latency after the last sample on a modeled 1x timeline in which each step starts once its audio has arrived. In `replay` and `long`, the app delivers turn audio and the worker consumes it as it arrives; the app's decode at seal only finishes the stream. The cloud profile runs every input, including `primary` clips, through [app_pipeline.py](app_pipeline.py) at 1x with 0.5 s of leading and 2 s of trailing digital silence. `--hint-mode app` passes the 41 surfaces as `custom_vocabulary`; `reading` is rejected because the API takes no readings.
+
+[app_pipeline.py](app_pipeline.py) feeds the production Self VAD gate and the recognizer's scoped session: one turn per VAD utterance for local recognizers, and the app's Self stream feed for Gemini. Final results drive a production `SelfTranslationChannelOwner` in low-latency mode with default timers. A **block** is one merge commit, which corresponds to one caption/translation request. Translation, capture-owner retention, overlay and chatbox are not exercised.
+
+`--mode long` reads `long-<language>.jsonl`. The frozen Japanese fixture holds every isolated lexical SaSLaW turn longer than 15 s from the silent pool (26 turns, 15–37 s) plus the 120 s Self window, clean and +15 dB:
+
+```powershell
+uv run --locked python "$B/app_pipeline.py" fixture --source-root "$R/sources-ja" --inputs "$B/inputs" --data-root "$R/data"
+foreach ($model in @('kanaria-ja', 'haas-ja-v1.5-int8', 'haas-ja-v1.5-int8-stream', 'gemini-transcribe-live-1')) {
+    uv run --locked python "$B/run.py" @ja --model $model --mode long --language ja --inputs "$R/long-inputs" --data-root "$R/data" --output "$R/long-runs"
+}
+uv run --locked python "$B/app_pipeline.py" score --results "$R/long-runs" --output "$R/long-summary.json"
+```
+
+The long summary pools CER over the joined blocks. Per input it counts VAD turns, recognizer outputs, blocks and block sizes, and times the first block from the annotated speech start and the last block from the annotated speech end. Run local profiles serially. A cloud run can overlap with them only if the report says so.
+
 ## Score and interpret
 
 Plain [score.py](score.py) makes no inference or judge calls. It reads completed primary results with matching metadata and includes replay summaries, not smoke scores. Literal scoring is pooled normalized WER for EN and CER for KO/JA/ZH. Normalization uses NFKC and case folding and retains Unicode letters, numbers and marks; it does not rewrite numerals or scripts to make hypotheses match. Failed or blank speech remains in the accuracy denominator. Non-speech output is reported separately, and a failed control is not silence. Timing summaries use eligible completed resident calls, not every accuracy observation; keep startup, failures and missing timing evidence visible. Sampled RAM/VRAM and recognizer timings are not VRChat frame-time or end-to-end caption measurements.

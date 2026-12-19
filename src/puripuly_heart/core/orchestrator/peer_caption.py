@@ -46,6 +46,7 @@ from puripuly_heart.core.stt.backend import (
     STTFinalSpeakerRevision,
     STTNativeSegmentRef,
     STTNativeSpeakerMerge,
+    STTProviderTurnUpdate,
 )
 from puripuly_heart.domain.models import (
     FinalLanguageRun,
@@ -223,6 +224,7 @@ class _Segment:
     pending: str | None = None
     closed: bool = False
     preview_frozen: bool = False
+    local_preview: bool = False
     source_is_current: Callable[[], bool] | None = None
 
     @property
@@ -468,6 +470,7 @@ class PeerCaptionOwner:
         return (
             not segment.closed
             and not segment.preview_frozen
+            and (not segment.local_preview or self._translation_active())
             and (segment.source_is_current is None or segment.source_is_current())
             and (
                 segment.preview_deadline_at is None
@@ -489,6 +492,79 @@ class PeerCaptionOwner:
         if segment.preview_task is not None:
             segment.preview_task.cancel()
         await self.output.output_runtime.freeze_peer_caption_preview(segment.caption.utterance_id)
+
+    def can_preview_local(self) -> bool:
+        return (
+            len(self._segments) < 2
+            and not self._slots.locked()
+            and self.output.has_overlay_destination
+            and self.requests.preview_available
+            and self.requests.translation_enabled_for("peer")
+        )
+
+    def preview_local(
+        self,
+        event: STTProviderTurnUpdate,
+        *,
+        provider_id: str,
+        order: int,
+        scope: tuple[object, ...],
+        config: TranslationRuntimeConfigSnapshot,
+    ) -> None:
+        uid = event.identity.segment.segment_id
+        generation = event.identity.segment.activation_generation
+        if (
+            uid in self._completed
+            or uid in self._segments
+            or len(event.text) > self.max_source_chars
+            or not self.can_preview_local()
+        ):
+            return
+        source = preview_source(event.text)
+        if not source:
+            return
+        runs = event.final_language_runs
+        caption = _Caption(
+            uid,
+            generation,
+            order,
+            provider_id,
+            scope,
+            source_language=runs[0].language if runs else None,
+            speaker_assignment=SpeakerAssignment(
+                SpeakerAttribution("non_diarized"), scope_order=(generation, order, 0)
+            ),
+            reading_context=event.identity.reading_context,
+        )
+        segment = _Segment(
+            caption,
+            self.clock.now(),
+            float("inf"),
+            event.text,
+            config,
+            pending=source,
+            local_preview=True,
+            source_is_current=event.is_current,
+        )
+        self._segments[uid] = segment
+        segment.preview_task = self._start(self._previews(segment), f"peer:preview:{uid}")
+
+    async def finish_local_preview(self, uid: UUID) -> None:
+        segment = self._segments.get(uid)
+        if segment is None or not segment.local_preview:
+            await self.retire(uid)
+            return
+        self._complete(uid)
+        if not segment.caption.accepted_revision:
+            self.abandon(uid)
+            return
+        await self._freeze_preview(segment)
+
+    def local_replacement_revision(self, uid: UUID) -> int:
+        segment = self._segments.get(uid)
+        if segment is None or not segment.local_preview:
+            return 0
+        return segment.caption.revision + 1
 
     async def partial(
         self,
@@ -606,6 +682,12 @@ class PeerCaptionOwner:
             if not self._translation_active():
                 return
             source, segment.pending = segment.pending, None
+            if segment.local_preview and (
+                self._slots.locked()
+                or not self.requests.preview_available
+                or not self.output.has_overlay_destination
+            ):
+                return
             prepared = self._prepare(segment.caption, source, "preview", segment.config)
             await self._slots.acquire()
             if not self._preview_is_current(segment):
@@ -1656,6 +1738,7 @@ class PeerCaptionOwner:
                     if prepared is not None
                     else self.requests.provider_generation
                 ),
+                draft=segment is not None and segment.local_preview,
                 peer_request_kind=kind,
                 peer_caption_revision=revision,
                 peer_superseded_unit_ids=superseded,
