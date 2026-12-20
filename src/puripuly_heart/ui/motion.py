@@ -524,6 +524,50 @@ def slide_in(
     )
 
 
+def slide_out(
+    control: ft.Control,
+    *,
+    dx: float = 0.0,
+    dy: float = 0.0,
+    animation: ft.Animation = MODAL_CLOSE,
+    delay: float = 0.0,
+    page: object | None = None,
+    scope: MotionScope | None = None,
+) -> None:
+    def show() -> None:
+        control.animate_offset = INSTANT
+        control.offset = ft.Offset(0, 0)
+        control.animate_opacity = INSTANT
+        control.opacity = 1.0
+        control.visible = True
+
+    def leave() -> None:
+        control.animate_offset = animation
+        control.offset = ft.Offset(dx, dy)
+        control.animate_opacity = animation
+        control.opacity = 0.0
+
+    def hide() -> None:
+        control.visible = False
+        control.animate_offset = INSTANT
+        control.offset = ft.Offset(0, 0)
+        control.animate_opacity = INSTANT
+        control.opacity = 0.0
+
+    _run(
+        control,
+        (_OFFSET, _OPACITY),
+        [
+            (0.0, show),
+            (ENTER_FRAME_S + delay, leave),
+            (ENTER_FRAME_S + delay + animation.duration / 1000, hide),
+        ],
+        hide,
+        page=page,
+        scope=scope,
+    )
+
+
 def shift_in(
     container: ft.Container,
     *,
@@ -802,4 +846,5 @@ __all__ = [
     "shift_in",
     "show_modal",
     "slide_in",
+    "slide_out",
 ]

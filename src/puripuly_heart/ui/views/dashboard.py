@@ -15,7 +15,7 @@ from puripuly_heart.app.ports.ui_models import (
     ManagedGemmaNoticeAction,
     OscControlPresentationState,
 )
-from puripuly_heart.app.services.preset_presentation import PresetPresentation
+from puripuly_heart.app.services.preset_presentation import PresetLanguages, PresetPresentation
 from puripuly_heart.config.runtime_resolution import (
     effective_secondary_source_language,
     stt_supports_auto_language_detection,
@@ -63,6 +63,8 @@ from puripuly_heart.ui.gpu_notice import GpuDashboardNotice, GpuNoticeAction
 from puripuly_heart.ui.i18n import get_locale, language_name, t
 from puripuly_heart.ui.overlay_peer_contract import OverlayPeerConsumerContract
 from puripuly_heart.ui.presets import (
+    effective_peer_source,
+    effective_peer_target,
     first_reason,
     pair_label,
     result_message,
@@ -172,6 +174,9 @@ class DashboardView(ft.Column):
         self.on_preset_select: Callable[[int], None] | None = None
         self.on_preset_create: Callable[[int], None] | None = None
         self.on_preset_refuse: Callable[[str], None] | None = None
+        self._preset_languages: dict[int, PresetLanguages] = {}
+        self._preset_roll: tuple[float, float] | None = None
+        self._preset_pending = False
 
         self._build_ui()
 
@@ -246,6 +251,11 @@ class DashboardView(ft.Column):
         self._motion_scope.reset(update=False)
 
     def set_preset_presentation(self, presentation: PresetPresentation) -> None:
+        self._preset_languages = {
+            entry.slot: entry.languages
+            for entry in presentation.slots
+            if entry.languages is not None
+        }
         slots = {}
         for entry in presentation.slots:
             notice = (
@@ -260,9 +270,35 @@ class DashboardView(ft.Column):
             )
         self.preset_deck.set_slots(slots, presentation.active_slot)
 
-    def _select_preset(self, slot: int) -> None:
+    def _select_preset(self, slot: int, direction: int, axis: str) -> None:
+        languages = self._preset_languages.get(slot)
+        if languages is not None:
+            self._preset_roll = (
+                (0.0, -float(direction)) if axis == "y" else (-float(direction), 0.0)
+            )
+            self._preset_pending = True
+            self._show_preset_languages(languages, roll=self._preset_roll)
         if self.on_preset_select is not None:
             self.on_preset_select(slot)
+
+    def _show_preset_languages(
+        self, languages: PresetLanguages, *, roll: tuple[float, float]
+    ) -> None:
+        secondary_target = languages.secondary_target
+        self._render_language_card(
+            source=languages.source,
+            target=languages.target,
+            secondary_target="" if secondary_target == languages.target else secondary_target,
+            secondary_source=(
+                ""
+                if self._secondary_source_lang_code == languages.source
+                else self._secondary_source_lang_code
+            ),
+            peer_source=effective_peer_source(languages),
+            peer_target=effective_peer_target(languages),
+            roll=roll,
+            roll_unchanged=True,
+        )
 
     def _create_preset(self, slot: int) -> None:
         if self.on_preset_create is not None:
@@ -276,6 +312,11 @@ class DashboardView(ft.Column):
         message = result_message(result)
         if message is not None:
             self.preset_deck.refuse(message)
+        if not self._preset_pending:
+            return
+        self._preset_pending = False
+        roll = self._preset_roll if message is not None else None
+        self._refresh_language_card(roll=None if roll is None else (-roll[0], -roll[1]))
 
     def set_preset_editor_open(self, open_: bool) -> None:
         self.preset_deck.set_editor_open(open_)
@@ -680,24 +721,50 @@ class DashboardView(ft.Column):
         *,
         swap: Literal["self", "peer"] | None = None,
         animate_change: bool = False,
+        roll: tuple[float, float] | None = None,
     ) -> None:
-        self.language_card.set_self_secondary_source_enabled(
-            self._source_lang_code in self._self_secondary_source_language_codes
-        )
-        secondary_source = self._effective_secondary_source_code()
-        self.language_card.set_languages(
-            language_name(self._source_lang_code),
-            language_name(self._target_lang_code),
-            _source_language_label(self._effective_peer_source_lang_code()),
-            language_name(self._effective_peer_target_lang_code()),
-            (
-                language_name(self._secondary_target_lang_code)
-                if self._secondary_target_lang_code
-                else ""
-            ),
-            self_secondary_source=language_name(secondary_source) if secondary_source else "",
+        self._render_language_card(
+            source=self._source_lang_code,
+            target=self._target_lang_code,
+            secondary_target=self._secondary_target_lang_code,
+            secondary_source=self._secondary_source_lang_code,
+            peer_source=self._effective_peer_source_lang_code(),
+            peer_target=self._effective_peer_target_lang_code(),
             swap=swap,
             animate_change=animate_change,
+            roll=roll,
+        )
+
+    def _render_language_card(
+        self,
+        *,
+        source: str,
+        target: str,
+        secondary_target: str,
+        secondary_source: str,
+        peer_source: str,
+        peer_target: str,
+        swap: Literal["self", "peer"] | None = None,
+        animate_change: bool = False,
+        roll: tuple[float, float] | None = None,
+        roll_unchanged: bool = False,
+    ) -> None:
+        codes = self._self_secondary_source_language_codes
+        self.language_card.set_self_secondary_source_enabled(source in codes)
+        effective_secondary = effective_secondary_source_language(source, secondary_source, codes)
+        self.language_card.set_languages(
+            language_name(source),
+            language_name(target),
+            _source_language_label(peer_source),
+            language_name(peer_target),
+            language_name(secondary_target) if secondary_target else "",
+            self_secondary_source=(
+                language_name(effective_secondary) if effective_secondary else ""
+            ),
+            swap=swap,
+            animate_change=animate_change,
+            roll=roll,
+            roll_unchanged=roll_unchanged,
         )
 
     def set_status(self, status: str, *, replace_content: bool = False) -> None:
@@ -737,7 +804,8 @@ class DashboardView(ft.Column):
         self._peer_target_lang_code = peer_target_code
         self._peer_source_mode = peer_source_mode
         self._update_input_font()
-        self._refresh_language_card()
+        if not self._preset_pending:
+            self._refresh_language_card()
 
     def project_osc_control_state(self, state: OscControlPresentationState) -> None:
         control = state.changed_control

@@ -15,12 +15,8 @@ from puripuly_heart.app.services.preset_presentation import (
 )
 from puripuly_heart.ui import motion
 from puripuly_heart.ui.components.preset_deck import (
-    BOTTOM_FAR_REST_OPACITY,
-    BOTTOM_FAR_REST_PEEK,
     BOTTOM_FAR_REVEAL_OPACITY,
     BOTTOM_FAR_REVEAL_PEEK,
-    BOTTOM_NEAR_REST_OPACITY,
-    BOTTOM_NEAR_REST_PEEK,
     BOTTOM_NEAR_REVEAL_OPACITY,
     BOTTOM_NEAR_REVEAL_PEEK,
     DECK_WIDTH,
@@ -31,7 +27,9 @@ from puripuly_heart.ui.components.preset_deck import (
 )
 from puripuly_heart.ui.components.preset_editor_modal import PresetEditorModal
 from puripuly_heart.ui.components.settings.presets_panel import PresetsPanel
+from puripuly_heart.ui.i18n import language_name
 from puripuly_heart.ui.theme import COLOR_ACTIVE_CONTROL, COLOR_ERROR, COLOR_SURFACE
+from puripuly_heart.ui.views.dashboard import DashboardView
 
 
 def test_refused_apply_returns_front_card_to_active_slot() -> None:
@@ -39,7 +37,7 @@ def test_refused_apply_returns_front_card_to_active_slot() -> None:
     refused: list[str] = []
     deck = PresetDeck(
         language_card=ft.Container(),
-        on_select=selected.append,
+        on_select=lambda slot, *_: selected.append(slot),
         on_create=lambda _slot: None,
         on_refuse=refused.append,
         motion_scope=motion.MotionScope(),
@@ -51,7 +49,7 @@ def test_refused_apply_returns_front_card_to_active_slot() -> None:
         },
         1,
     )
-    deck.switched(2, 1)
+    deck.switched(2)
     assert deck._position == 2 and selected == []
     deck.refuse("Preset could not be applied")
     assert deck._position == 1
@@ -63,17 +61,15 @@ def test_refused_apply_returns_front_card_to_active_slot() -> None:
 def test_deck_grip_and_bottom_stack_reveal_on_hover_without_scaling_front() -> None:
     deck = PresetDeck(
         language_card=ft.Container(),
-        on_select=lambda _slot: None,
+        on_select=lambda *_: None,
         on_create=lambda _slot: None,
         motion_scope=motion.MotionScope(),
     )
     assert deck._grip.opacity == 0.0
     assert deck._front.scale == ft.Scale(1.0)
     assert deck._gesture.mouse_cursor == ft.MouseCursor.GRAB
-    assert deck._bottom_near.bottom == -BOTTOM_NEAR_REST_PEEK
-    assert deck._bottom_near.opacity == BOTTOM_NEAR_REST_OPACITY
-    assert deck._bottom_far.bottom == -BOTTOM_FAR_REST_PEEK
-    assert deck._bottom_far.opacity == BOTTOM_FAR_REST_OPACITY
+    assert deck._bottom_near.opacity == 0.0
+    assert deck._bottom_far.opacity == 0.0
     assert isinstance(deck._empty_card.content, ft.Container)
     assert isinstance(deck._empty_card.content.content, ft.Icon)
     assert deck._empty_card.content.content.icon == ft.Icons.ADD_ROUNDED
@@ -89,17 +85,15 @@ def test_deck_grip_and_bottom_stack_reveal_on_hover_without_scaling_front() -> N
     deck._stage_hover(SimpleNamespace(data="false"))
     assert deck._grip.opacity == 0.0
     assert deck._front.scale == ft.Scale(1.0)
-    assert deck._bottom_near.bottom == -BOTTOM_NEAR_REST_PEEK
-    assert deck._bottom_near.opacity == BOTTOM_NEAR_REST_OPACITY
-    assert deck._bottom_far.bottom == -BOTTOM_FAR_REST_PEEK
-    assert deck._bottom_far.opacity == BOTTOM_FAR_REST_OPACITY
+    assert deck._bottom_near.opacity == 0.0
+    assert deck._bottom_far.opacity == 0.0
 
 
 def test_deck_supports_axis_locked_horizontal_and_vertical_drag() -> None:
-    selected: list[int] = []
+    selected: list[tuple[int, int, str]] = []
     deck = PresetDeck(
         language_card=ft.Container(),
-        on_select=selected.append,
+        on_select=lambda slot, direction, axis: selected.append((slot, direction, axis)),
         on_create=lambda _slot: None,
         motion_scope=motion.MotionScope(),
     )
@@ -133,8 +127,9 @@ def test_deck_supports_axis_locked_horizontal_and_vertical_drag() -> None:
     assert deck._front.offset.x < 0
     assert deck._front.offset.y == 0
     deck._drag_end(_pt(30, 112))
-    assert selected == [2]
+    assert selected == [(2, 1, "x")]
     assert deck.position == 2
+    assert deck._front.offset == ft.Offset(0, 0)
 
     deck._drag_begin(_pt(100, 100))
     deck._drag_update(_pt(108, 45, lx=108, ly=78))
@@ -142,7 +137,7 @@ def test_deck_supports_axis_locked_horizontal_and_vertical_drag() -> None:
     assert deck._front.offset.x == 0
     assert deck._front.offset.y < 0
     deck._drag_end(_pt(108, 45))
-    assert selected == [2, 3]
+    assert selected == [(2, 1, "x"), (3, 1, "y")]
     assert deck.position == 3
 
     deck._drag_begin(_pt(100, 100))
@@ -151,20 +146,20 @@ def test_deck_supports_axis_locked_horizontal_and_vertical_drag() -> None:
     assert deck._front.offset.x == 0
     assert deck._front.offset.y > 0
     deck._drag_end(_pt(104, 155))
-    assert selected == [2, 3, 2]
+    assert selected == [(2, 1, "x"), (3, 1, "y"), (2, -1, "y")]
     assert deck.position == 2
 
     deck._drag_begin(_pt(100, 100))
     deck._drag_update(_pt(100, 72))
     deck._drag_end(_pt(100, 72, vy=-500.0))
-    assert selected == [2, 3, 2, 3]
+    assert selected == [(2, 1, "x"), (3, 1, "y"), (2, -1, "y"), (3, 1, "y")]
     assert deck.position == 3
 
 
 def test_deck_vertical_drag_to_empty_slot_stays_visible_when_released_outside() -> None:
     deck = PresetDeck(
         language_card=ft.Container(),
-        on_select=lambda _slot: None,
+        on_select=lambda *_: None,
         on_create=lambda _slot: None,
         motion_scope=motion.MotionScope(),
     )
@@ -194,7 +189,7 @@ def test_deck_vertical_drag_to_empty_slot_stays_visible_when_released_outside() 
 def test_deck_drag_starts_without_a_jump_and_eases_into_its_travel_limit() -> None:
     deck = PresetDeck(
         language_card=ft.Container(),
-        on_select=lambda _slot: None,
+        on_select=lambda *_: None,
         on_create=lambda _slot: None,
         motion_scope=motion.MotionScope(),
     )
@@ -212,6 +207,97 @@ def test_deck_drag_starts_without_a_jump_and_eases_into_its_travel_limit() -> No
     assert max(steps) < 5.0
     assert sum(0.1 < step < 2.0 for step in steps) >= 5
     assert DRAG_LIMIT_X_PX - 1.0 < shifts[-1] <= DRAG_LIMIT_X_PX
+
+
+def test_dashboard_preset_switch_rolls_preset_languages_in_and_back_on_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    exits: list[tuple[object, float, float]] = []
+    monkeypatch.setattr(
+        motion,
+        "slide_out",
+        lambda control, *, dx=0.0, dy=0.0, **_kw: exits.append((control, dx, dy)),
+    )
+    monkeypatch.setattr(motion, "slide_in", lambda *_a, **_kw: None)
+
+    def languages(target: str) -> PresetLanguages:
+        return PresetLanguages(
+            source="ko",
+            target=target,
+            secondary_target="",
+            peer_source="",
+            peer_target="",
+            peer_source_mode="manual",
+        )
+
+    def slot(number: int, target: str) -> PresetSlotPresentation:
+        return PresetSlotPresentation(
+            slot=number,
+            alias="",
+            slot_revision=1,
+            state="running" if number == 1 else "saved",
+            active=number == 1,
+            languages=languages(target),
+        )
+
+    view = DashboardView()
+    view.set_languages_from_codes("ko", "en")
+    view.set_preset_presentation(
+        PresetPresentation(
+            revision=1,
+            active_slot=1,
+            slots=(slot(1, "en"), slot(2, "ja"), slot(3, "en")),
+        )
+    )
+    applied: list[int] = []
+    view.on_preset_select = applied.append
+    card = view.language_card
+    self_row, peer_row = card._self_row, card._peer_row
+
+    def rolled() -> dict[object, tuple[float, float]]:
+        batch = {control: (dx, dy) for control, dx, dy in exits}
+        exits.clear()
+        return batch
+
+    view.preset_deck._choose(2, 1, axis="x")
+    assert applied == [2]
+    assert self_row._target_slot.value == language_name("ja")
+    assert peer_row._target_slot.value == language_name("ja")
+    assert rolled() == {
+        self_row._target_slot._roll_out: (-0.7, 0.0),
+        peer_row._target_slot._roll_out: (-0.7, 0.0),
+    }
+
+    view.preset_apply_finished(2, {"status": "failed"})
+    assert view.preset_deck.position == 1
+    assert self_row._target_slot.value == language_name("en")
+    assert peer_row._target_slot.value == language_name("en")
+    assert rolled() == {
+        self_row._target_slot._roll_out: (0.7, 0.0),
+        peer_row._target_slot._roll_out: (0.7, 0.0),
+    }
+
+    view.preset_deck._choose(3, 1, axis="y")
+    assert applied == [2, 3]
+    assert rolled() == {
+        self_row._source_slot._roll_out: (0.0, -1.0),
+        self_row._target_slot._roll_out: (0.0, -1.0),
+        peer_row._source_slot._roll_out: (0.0, -1.0),
+        peer_row._target_slot._roll_out: (0.0, -1.0),
+    }
+
+    view.preset_deck._choose(2, -1, axis="x")
+    assert rolled() == {
+        self_row._target_slot._roll_out: (0.7, 0.0),
+        peer_row._target_slot._roll_out: (0.7, 0.0),
+    }
+    view.set_languages_from_codes("ko", "en")
+    assert self_row._target_slot.value == language_name("ja")
+    view.set_languages_from_codes("ko", "ja")
+    view.preset_apply_finished(2, {"status": "applied"})
+    assert self_row._target_slot.value == language_name("ja")
+    assert peer_row._target_slot.value == language_name("ja")
+    assert rolled() == {}
 
 
 @pytest.mark.asyncio

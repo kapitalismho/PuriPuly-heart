@@ -151,15 +151,14 @@ class PresetController:
                 slot, on_result = self._queued
                 self._queued = None
                 entry = self.slot(slot)
-                if entry is None:
-                    continue
-                try:
-                    result = await self.application.apply_preset(
-                        slot, slot_revision=entry.slot_revision
-                    )
-                except Exception as exc:
-                    logger.warning("Preset apply failed: %s", type(exc).__name__)
-                    result = {"status": "failed"}
+                result: dict = {"status": "failed"}
+                if entry is not None:
+                    try:
+                        result = await self.application.apply_preset(
+                            slot, slot_revision=entry.slot_revision
+                        )
+                    except Exception as exc:
+                        logger.warning("Preset apply failed: %s", type(exc).__name__)
                 if self._queued is None and on_result is not None:
                     on_result(slot, result)
         finally:

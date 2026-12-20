@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 
@@ -74,14 +75,14 @@ _PAD_SLOT_HORIZONTAL_PADDING = 10
 _PAD_SLOT_VERTICAL_PADDING = 6
 _PAD_SLOT_RADIUS = 12
 _PAD_SLOT_LINE_GAP = 4
-_PAD_ARROW_HORIZONTAL_PADDING = 4
+_PAD_ARROW_PADDING = 4
 _PAD_ICON_SIZE_DELTA = -4
 _PAD_ARROW_SIZE_DELTA = 2
 _PAD_LINE_HEIGHT_RATIO = 1.35
-_PAD_SIZE_CANDIDATES: tuple[int, ...] = (30, 26, 22, 18, 15)
+_PAD_SIZE_CANDIDATES: tuple[int, ...] = (34, 30, 26, 22, 18, 15)
 _PAD_HOVER_MS = 150
 _PAD_PLACEHOLDER_SCALE = ft.Animation(200, ft.AnimationCurve.EASE_OUT_BACK)
-_PAD_SWAP_DISTANCE = 10
+_PAD_SWAP_DISTANCE = _PAD_SLOT_VERTICAL_PADDING
 _PAD_ADD_DISTANCE = 6
 _PAD_REPLACE_DISTANCE = 5
 _PAD_ADD_POP_SCALE = 0.90
@@ -97,12 +98,14 @@ def _slot_line_height(size: int) -> int:
     return int(2 * _PAD_SLOT_VERTICAL_PADDING + round(size * _PAD_LINE_HEIGHT_RATIO))
 
 
+def _arrow_line_height(size: int) -> int:
+    return 2 * _PAD_ARROW_PADDING + size + _PAD_ARROW_SIZE_DELTA
+
+
 def _pad_text_size(texts: Sequence[str]) -> int:
     for size in _PAD_SIZE_CANDIDATES:
         icon_w = size + _PAD_ICON_SIZE_DELTA
-        arrow_w = 2 * _PAD_ARROW_HORIZONTAL_PADDING + (size + _PAD_ARROW_SIZE_DELTA)
-        slot_w = (_PAD_INNER_WIDTH - icon_w - arrow_w - 3 * _PAD_ROW_SPACING) / 2
-        text_w = slot_w - 2 * _PAD_SLOT_HORIZONTAL_PADDING
+        text_w = _PAD_INNER_WIDTH - icon_w - _PAD_ROW_SPACING - 2 * _PAD_SLOT_HORIZONTAL_PADDING
         if all(_weighted_len(text) * size * 0.52 <= text_w for text in texts if text):
             return size
     return _PAD_SIZE_CANDIDATES[-1]
@@ -195,14 +198,14 @@ class _PadLanguageSlot(ft.Container):
         value: str,
         *,
         size: int,
-        enter_dx: float = 0,
+        enter_dy: float = 0,
         animate_change: bool = False,
         update: bool = True,
     ) -> None:
         previous = self._text.value
         value_changed = previous != value
         size_changed = self._text.size != size
-        if not value_changed and not size_changed and not enter_dx:
+        if not value_changed and not size_changed and not enter_dy:
             return
         if size_changed:
             self.height = _slot_line_height(size)
@@ -213,11 +216,11 @@ class _PadLanguageSlot(ft.Container):
         self._sync_placeholder()
         if not update:
             return
-        if enter_dx:
+        if enter_dy:
             motion.cancel(self._inner, channels=("scale",), update=False)
             motion.shift_in(
                 self._inner,
-                dx=enter_dx,
+                dy=enter_dy,
                 animation=motion.TEXT_SWAP,
                 scope=self._motion,
             )
@@ -270,7 +273,7 @@ class _PadLanguageRow(ft.Container):
         self._icon_holder = ft.Container(
             content=self._icon,
             height=_slot_line_height(_PAD_SIZE_CANDIDATES[0]),
-            alignment=ft.Alignment.CENTER_LEFT,
+            alignment=ft.Alignment.CENTER,
         )
         self._source = _PadLanguageSlot(on_click=on_source, motion_scope=motion_scope)
         self._target = _PadLanguageSlot(on_click=on_target, motion_scope=motion_scope)
@@ -283,15 +286,13 @@ class _PadLanguageRow(ft.Container):
             icon=ft.Icons.ARROW_RIGHT_ALT,
             size=_PAD_SIZE_CANDIDATES[0] + _PAD_ARROW_SIZE_DELTA,
             color=COLOR_SECONDARY,
+            rotate=ft.Rotate(math.pi / 2),
         )
         self._arrow = ft.Container(
             content=self._arrow_icon,
-            padding=ft.Padding.symmetric(
-                horizontal=_PAD_ARROW_HORIZONTAL_PADDING,
-                vertical=_PAD_SLOT_VERTICAL_PADDING,
-            ),
+            padding=ft.Padding.all(_PAD_ARROW_PADDING),
             border_radius=_PAD_SLOT_RADIUS,
-            height=_slot_line_height(_PAD_SIZE_CANDIDATES[0]),
+            height=_arrow_line_height(_PAD_SIZE_CANDIDATES[0]),
             alignment=ft.Alignment.CENTER,
             on_click=lambda _e: self._on_swap(),
             on_hover=self._on_arrow_hover,
@@ -305,21 +306,24 @@ class _PadLanguageRow(ft.Container):
                 spacing=_PAD_SLOT_LINE_GAP,
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                 tight=True,
-                expand=True,
             ),
-            expand=True,
             on_hover=self._on_target_area_hover if self._secondary_target is not None else None,
+        )
+        flow = ft.Column(
+            [
+                self._source,
+                ft.Container(content=self._arrow, alignment=ft.Alignment.CENTER),
+                target_holder,
+            ],
+            spacing=_PAD_SLOT_LINE_GAP,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            tight=True,
+            expand=True,
         )
         super().__init__(
             content=ft.Row(
-                [
-                    self._icon_holder,
-                    ft.Container(content=self._source, expand=True),
-                    self._arrow,
-                    target_holder,
-                ],
+                [self._icon_holder, flow],
                 spacing=_PAD_ROW_SPACING,
-                alignment=ft.MainAxisAlignment.CENTER,
                 vertical_alignment=ft.CrossAxisAlignment.START,
             )
         )
@@ -344,18 +348,18 @@ class _PadLanguageRow(ft.Container):
         update: bool = True,
     ) -> None:
         pair_changed = self._source._text.value != source or self._target._text.value != target
-        dx = _PAD_SWAP_DISTANCE if swap and pair_changed else 0
+        dy = _PAD_SWAP_DISTANCE if swap and pair_changed else 0
         self._source.set_value(
             source,
             size=size,
-            enter_dx=dx,
+            enter_dy=dy,
             animate_change=animate_change,
             update=update,
         )
         self._target.set_value(
             target,
             size=size,
-            enter_dx=-dx,
+            enter_dy=-dy,
             animate_change=animate_change,
             update=update,
         )
@@ -370,7 +374,7 @@ class _PadLanguageRow(ft.Container):
             self._icon.size = size + _PAD_ICON_SIZE_DELTA
             self._icon_holder.height = _slot_line_height(size)
             self._arrow_icon.size = size + _PAD_ARROW_SIZE_DELTA
-            self._arrow.height = _slot_line_height(size)
+            self._arrow.height = _arrow_line_height(size)
             if update:
                 update_control_if_mounted(self._icon_holder)
                 update_control_if_mounted(self._arrow)
@@ -527,7 +531,11 @@ class PresetEditorModal:
         )
         language_pad = ft.Container(
             content=ft.Column(
-                [self._self_row, self._peer_row],
+                [
+                    self._self_row,
+                    ft.Divider(height=1, color=ft.Colors.with_opacity(0.2, COLOR_SECONDARY)),
+                    self._peer_row,
+                ],
                 spacing=_PAD_ROW_GAP,
                 alignment=ft.MainAxisAlignment.CENTER,
             ),

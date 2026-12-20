@@ -27,6 +27,9 @@ LANGUAGE_ADD_DISTANCE = 7
 LANGUAGE_REPLACE_DISTANCE = 6
 LANGUAGE_ADD_POP_SCALE = 0.90
 LANGUAGE_SELECT_DELAY_S = 0.06
+LANGUAGE_ROLL_X = 0.7
+LANGUAGE_ROLL_Y = 1.0
+LANGUAGE_ROLL_STAGGER_S = 0.03
 LANGUAGE_SLOT_PRESS_DEPTH = 0.96
 LANGUAGE_SLOT_HORIZONTAL_PADDING = FOUNDATION_DESIGN_TOKENS.spacing.inline
 LANGUAGE_SLOT_VERTICAL_PADDING = FOUNDATION_DESIGN_TOKENS.spacing.compact
@@ -159,19 +162,54 @@ class _LanguageSlot(ft.Container):
             opacity=1.0,
             animate_opacity=motion.INSTANT,
         )
+        self._roll_in = ft.Container(
+            content=self._slot_content,
+            alignment=ft.Alignment.CENTER,
+            offset=ft.Offset(0, 0),
+            animate_offset=motion.INSTANT,
+            opacity=1.0,
+            animate_opacity=motion.INSTANT,
+        )
+        self._roll_out_text = ft.Text(
+            "",
+            size=LANGUAGE_SIZE_CANDIDATES[0],
+            weight=ft.FontWeight.BOLD,
+            color=self._base_color,
+            text_align=ft.TextAlign.CENTER,
+            no_wrap=True,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        self._roll_out = ft.Container(
+            content=self._roll_out_text,
+            padding=ft.Padding.symmetric(
+                horizontal=LANGUAGE_SLOT_HORIZONTAL_PADDING,
+                vertical=LANGUAGE_SLOT_VERTICAL_PADDING,
+            ),
+            alignment=ft.Alignment.CENTER,
+            offset=ft.Offset(0, 0),
+            animate_offset=motion.INSTANT,
+            opacity=0.0,
+            animate_opacity=motion.INSTANT,
+            visible=False,
+        )
 
         super().__init__(
-            content=self._slot_content,
+            content=ft.Stack([self._roll_in, self._roll_out], fit=ft.StackFit.EXPAND),
             scale=1.0,
             animate_scale=motion.INSTANT,
             border_radius=LANGUAGE_SLOT_RADIUS,
             bgcolor=ft.Colors.TRANSPARENT,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
             alignment=ft.Alignment.CENTER,
             height=_slot_line_height(LANGUAGE_SIZE_CANDIDATES[0]),
             on_click=self._handle_click,
             on_tap_down=self._on_tap_down,
             on_hover=self._on_hover,
         )
+
+    @property
+    def value(self) -> str:
+        return self._text.value or ""
 
     def _handle_click(self, _event: ft.ControlEvent) -> None:
         self._on_click()
@@ -211,12 +249,17 @@ class _LanguageSlot(ft.Container):
         enter_dx: float = 0,
         animate_change: bool = False,
         enter_delay: float = 0.0,
+        roll: tuple[float, float] | None = None,
     ) -> None:
         previous_value = self._text.value
+        previous_size = self._text.size
         value_changed = previous_value != value
-        size_changed = self._text.size != size
-        if not value_changed and not size_changed and not enter_dx:
+        size_changed = previous_size != size
+        if not value_changed and not size_changed and not enter_dx and roll is None:
             return
+        if roll is None:
+            motion.cancel(self._roll_in)
+            motion.cancel(self._roll_out)
         if size_changed:
             self.height = _slot_line_height(size)
         self._text.size = size
@@ -224,7 +267,11 @@ class _LanguageSlot(ft.Container):
         self._text.visible = bool(value)
         self._placeholder_icon.size = size + LANGUAGE_ROW_ICON_SIZE_DELTA
         self._sync_placeholder()
-        if enter_dx:
+        if roll is not None:
+            self._roll(previous_value or "", previous_size, roll, enter_delay)
+            if size_changed:
+                update_control_if_mounted(self)
+        elif enter_dx:
             motion.cancel(self._slot_content, channels=("scale",), update=False)
             motion.shift_in(
                 self._slot_content,
@@ -263,6 +310,43 @@ class _LanguageSlot(ft.Container):
         else:
             motion.cancel(self._slot_content, update=False)
             update_control_if_mounted(self if size_changed else self._slot_content)
+
+    def _roll(
+        self,
+        previous_value: str,
+        previous_size: int | None,
+        roll: tuple[float, float],
+        delay: float,
+    ) -> None:
+        dx = roll[0] * LANGUAGE_ROLL_X
+        dy = roll[1] * LANGUAGE_ROLL_Y
+        motion.cancel(self._slot_content, update=False)
+        if previous_value:
+            self._roll_out_text.value = previous_value
+            self._roll_out_text.size = previous_size
+            self._roll_out_text.color = self._text.color
+            motion.slide_out(
+                self._roll_out,
+                dx=dx,
+                dy=dy,
+                animation=motion.MODAL_CLOSE,
+                delay=delay,
+                scope=self._motion_scope,
+            )
+        else:
+            motion.cancel(self._roll_out)
+        if self._text.value:
+            motion.slide_in(
+                self._roll_in,
+                dx=-dx,
+                dy=-dy,
+                animation=motion.TEXT_SWAP,
+                delay=delay,
+                scope=self._motion_scope,
+            )
+        else:
+            motion.cancel(self._roll_in)
+            update_control_if_mounted(self._slot_content)
 
     def _sync_placeholder(self) -> None:
         empty = not self._text.value
@@ -438,6 +522,9 @@ class _LanguageRow(ft.Container):
                 animate_change=animate_change,
                 enter_delay=delay,
             )
+        self.sync_size(size)
+
+    def sync_size(self, size: int) -> None:
         if self._arrow_icon.size == size + LANGUAGE_ARROW_SIZE_DELTA:
             return
         self._row_icon.size = size + LANGUAGE_ROW_ICON_SIZE_DELTA
@@ -446,6 +533,22 @@ class _LanguageRow(ft.Container):
         self._arrow.height = _slot_line_height(size)
         update_control_if_mounted(self._icon_holder)
         update_control_if_mounted(self._arrow)
+
+    def slot_values(
+        self,
+        source: str,
+        target: str,
+        *,
+        secondary_source: str = "",
+        secondary_target: str = "",
+    ) -> list[tuple[_LanguageSlot, str]]:
+        pairs = [(self._source_slot, source)]
+        if self._secondary_source_slot is not None:
+            pairs.append((self._secondary_source_slot, secondary_source))
+        pairs.append((self._target_slot, target))
+        if self._secondary_target_slot is not None:
+            pairs.append((self._secondary_target_slot, secondary_target))
+        return pairs
 
 
 class LanguageCard(ft.Container):
@@ -526,12 +629,39 @@ class LanguageCard(ft.Container):
         self_secondary_source: str = "",
         swap: Literal["self", "peer"] | None = None,
         animate_change: bool = False,
+        roll: tuple[float, float] | None = None,
+        roll_unchanged: bool = False,
     ):
         size = _row_text_size(
             source_texts=(self_source, self_secondary_source, peer_source),
             target_texts=(self_target, self_secondary_target, peer_target),
             target_lines=2,
         )
+        if roll is not None:
+            pairs = [
+                *self._self_row.slot_values(
+                    self_source,
+                    self_target,
+                    secondary_source=self_secondary_source,
+                    secondary_target=self_secondary_target,
+                ),
+                *self._peer_row.slot_values(peer_source, peer_target),
+            ]
+            rolling = [slot for slot, value in pairs if slot.value != value]
+            if not rolling and roll_unchanged:
+                rolling = [slot for slot, value in pairs if value]
+            order = {slot: index for index, slot in enumerate(rolling)}
+            for slot, value in pairs:
+                index = order.get(slot)
+                slot.set_value(
+                    value,
+                    size=size,
+                    roll=None if index is None else roll,
+                    enter_delay=0.0 if index is None else index * LANGUAGE_ROLL_STAGGER_S,
+                )
+            self._self_row.sync_size(size)
+            self._peer_row.sync_size(size)
+            return
         self._self_row.set_languages(
             self_source,
             self_target,

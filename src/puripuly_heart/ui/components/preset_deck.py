@@ -49,12 +49,10 @@ BOTTOM_NEAR_INSET_X = 16
 BOTTOM_FAR_INSET_X = 34
 BOTTOM_NEAR_TOP = 18
 BOTTOM_FAR_TOP = 32
-BOTTOM_NEAR_REST_PEEK = 4
-BOTTOM_FAR_REST_PEEK = 7
+BOTTOM_REST_PEEK = 0
 BOTTOM_NEAR_REVEAL_PEEK = 7
 BOTTOM_FAR_REVEAL_PEEK = 13
-BOTTOM_NEAR_REST_OPACITY = 0.45
-BOTTOM_FAR_REST_OPACITY = 0.25
+BOTTOM_REST_OPACITY = 0.0
 BOTTOM_NEAR_REVEAL_OPACITY = 1.0
 BOTTOM_FAR_REVEAL_OPACITY = 0.9
 BOTTOM_FAR_STAGGER_S = 0.03
@@ -105,7 +103,7 @@ class PresetDeck(ft.Container):
         self,
         *,
         language_card: ft.Control,
-        on_select: Callable[[int], None],
+        on_select: Callable[[int, int, str], None],
         on_create: Callable[[int], None],
         on_refuse: Callable[[str], None] | None = None,
         on_hover_change: Callable[[bool], None] | None = None,
@@ -136,8 +134,8 @@ class PresetDeck(ft.Container):
             left=BOTTOM_FAR_INSET_X,
             right=BOTTOM_FAR_INSET_X,
             top=BOTTOM_FAR_TOP,
-            bottom=-BOTTOM_FAR_REST_PEEK,
-            opacity=BOTTOM_FAR_REST_OPACITY,
+            bottom=-BOTTOM_REST_PEEK,
+            opacity=BOTTOM_REST_OPACITY,
             animate_position=motion.HOVER_LIFT,
             animate_opacity=motion.HOVER_LIFT,
             animate=motion.HOVER_LIFT,
@@ -150,8 +148,8 @@ class PresetDeck(ft.Container):
             left=BOTTOM_NEAR_INSET_X,
             right=BOTTOM_NEAR_INSET_X,
             top=BOTTOM_NEAR_TOP,
-            bottom=-BOTTOM_NEAR_REST_PEEK,
-            opacity=BOTTOM_NEAR_REST_OPACITY,
+            bottom=-BOTTOM_REST_PEEK,
+            opacity=BOTTOM_REST_OPACITY,
             animate_position=motion.HOVER_LIFT,
             animate_opacity=motion.HOVER_LIFT,
             animate=motion.HOVER_LIFT,
@@ -321,12 +319,11 @@ class PresetDeck(ft.Container):
         if message and self._on_refuse is not None:
             self._on_refuse(message)
 
-    def switched(self, slot: int, direction: int, *, axis: str = "x") -> None:
+    def switched(self, slot: int) -> None:
         self._browsing = False
         self._position = slot
         self._sync_front()
         self._sync_visuals(animate=True)
-        self._slide_front(direction, axis)
 
     def _slide_front(self, direction: int, axis: str) -> None:
         if axis == "y":
@@ -347,10 +344,8 @@ class PresetDeck(ft.Container):
         )
         self._bottom_far.animate_position = curve
         self._bottom_far.animate_opacity = curve
-        self._bottom_far.bottom = -BOTTOM_FAR_REVEAL_PEEK if revealed else -BOTTOM_FAR_REST_PEEK
-        self._bottom_far.opacity = (
-            BOTTOM_FAR_REVEAL_OPACITY if revealed else BOTTOM_FAR_REST_OPACITY
-        )
+        self._bottom_far.bottom = -BOTTOM_FAR_REVEAL_PEEK if revealed else -BOTTOM_REST_PEEK
+        self._bottom_far.opacity = BOTTOM_FAR_REVEAL_OPACITY if revealed else BOTTOM_REST_OPACITY
         if not revealed:
             self._bottom_far.bgcolor = BOTTOM_FAR_COLOR
 
@@ -363,10 +358,8 @@ class PresetDeck(ft.Container):
 
         self._bottom_near.animate_position = stack_curve
         self._bottom_near.animate_opacity = stack_curve
-        self._bottom_near.bottom = -BOTTOM_NEAR_REVEAL_PEEK if revealed else -BOTTOM_NEAR_REST_PEEK
-        self._bottom_near.opacity = (
-            BOTTOM_NEAR_REVEAL_OPACITY if revealed else BOTTOM_NEAR_REST_OPACITY
-        )
+        self._bottom_near.bottom = -BOTTOM_NEAR_REVEAL_PEEK if revealed else -BOTTOM_REST_PEEK
+        self._bottom_near.opacity = BOTTOM_NEAR_REVEAL_OPACITY if revealed else BOTTOM_REST_OPACITY
         if not revealed:
             self._bottom_near.bgcolor = BOTTOM_NEAR_COLOR
 
@@ -434,8 +427,8 @@ class PresetDeck(ft.Container):
         if entry.state == "unavailable":
             self.refuse(entry.notice or entry.title)
             return
-        self.switched(slot, direction, axis=axis)
-        self._on_select(slot)
+        self.switched(slot)
+        self._on_select(slot, direction, axis)
 
     def _create_click(self, _event: object) -> None:
         if self._browsing:
@@ -527,11 +520,10 @@ class PresetDeck(ft.Container):
             and delta * velocity > 0
         )
         committed = abs(delta) >= commit or flicked
-        settle = motion.TEXT_SWAP if committed else motion.NUDGE_RETURN
-        self._under.animate_opacity = motion.INSTANT if committed else motion.MODAL_CLOSE
+        self._under.animate_opacity = motion.MODAL_CLOSE
         self._under.opacity = 0.0
-        self._front.animate_offset = settle
-        self._front.animate_rotation = settle
+        self._front.animate_offset = motion.NUDGE_RETURN
+        self._front.animate_rotation = motion.NUDGE_RETURN
         self._front.offset = ft.Offset(0, 0)
         self._front.rotate = ft.Rotate(0)
         if committed:
