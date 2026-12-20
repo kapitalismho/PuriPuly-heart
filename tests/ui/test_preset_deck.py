@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 
 import flet as ft
@@ -340,6 +341,9 @@ async def test_preset_editor_modal_auto_saves_on_dismiss_and_inline_renames() ->
         translation_options=(OptionItem(value="gemma4", label="Gemma 4"),),
         on_save=on_save,
         on_rename=on_rename,
+        secondary_source_codes=lambda values: (
+            frozenset({"ko", "ja"}) if values.self_stt == "soniox" else frozenset()
+        ),
         on_closed=closed_flags.append,
         run_task=run_task,
     )
@@ -364,6 +368,21 @@ async def test_preset_editor_modal_auto_saves_on_dismiss_and_inline_renames() ->
     assert modal._rename_field is not None
     modal._rename_field.value = "Japan Room"
     modal._set_languages(target="ja")
+    modal._set_languages(secondary_source="ja")
+    self_row = modal._self_row
+    assert self_row._secondary_source.value == language_name("ja")
+    assert self_row._source_line._spacer.visible is False
+
+    modal._values = replace(modal._values, self_stt="deepgram")
+    modal._sync_secondary_codes()
+    modal._render_languages()
+    assert self_row._secondary_source.value == ""
+    assert self_row._secondary_source.on_click is None
+    modal._values = replace(modal._values, self_stt="soniox")
+    modal._sync_secondary_codes()
+    modal._render_languages()
+    assert self_row._secondary_source.value == language_name("ja")
+
     modal.close()
     await asyncio.gather(*tasks)
 
@@ -371,6 +390,7 @@ async def test_preset_editor_modal_auto_saves_on_dismiss_and_inline_renames() ->
     assert len(saved) == 1
     assert saved[0][0] == 2
     assert saved[0][1].languages.target == "ja"
+    assert saved[0][1].languages.secondary_source == "ja"
     assert closed_flags == [True]
 
 

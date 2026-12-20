@@ -489,6 +489,9 @@ class TranslatorApp:
                 target, edited, base_slot=base_slot
             ),
             on_rename=self.preset_controller.rename,
+            secondary_source_codes=lambda edited: (
+                self.preset_controller.editor_secondary_source_codes(edited, base_slot=base_slot)
+            ),
             on_closed=closed,
             show_snackbar=self._show_snackbar,
             recent_languages=self.view_dashboard.recent_language_codes(),

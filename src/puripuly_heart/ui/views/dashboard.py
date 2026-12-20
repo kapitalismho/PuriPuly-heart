@@ -285,15 +285,16 @@ class DashboardView(ft.Column):
         self, languages: PresetLanguages, *, roll: tuple[float, float]
     ) -> None:
         secondary_target = languages.secondary_target
+        secondary_source = (
+            self._secondary_source_lang_code
+            if languages.secondary_source is None
+            else languages.secondary_source
+        )
         self._render_language_card(
             source=languages.source,
             target=languages.target,
             secondary_target="" if secondary_target == languages.target else secondary_target,
-            secondary_source=(
-                ""
-                if self._secondary_source_lang_code == languages.source
-                else self._secondary_source_lang_code
-            ),
+            secondary_source="" if secondary_source == languages.source else secondary_source,
             peer_source=effective_peer_source(languages),
             peer_target=effective_peer_target(languages),
             roll=roll,

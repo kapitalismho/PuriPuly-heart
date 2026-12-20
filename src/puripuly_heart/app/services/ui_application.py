@@ -105,7 +105,10 @@ from puripuly_heart.config.translation_values import (
     provider_llm_for_translation,
     supported_translation_connections,
 )
-from puripuly_heart.config.voice_routing import uses_direct_voice
+from puripuly_heart.config.voice_routing import (
+    self_secondary_source_language_codes,
+    uses_direct_voice,
+)
 from puripuly_heart.core.diagnostics import emit_failure, safe_exception_fields
 from puripuly_heart.core.http_extensions import LoadedHttpExtension
 from puripuly_heart.core.lifecycle import (
@@ -1099,6 +1102,7 @@ class UiApplicationBoundary:
                 peer_source=languages.peer_source_language,
                 peer_target=languages.peer_target_language,
                 peer_source_mode=languages.peer_source_mode,
+                secondary_source=languages.secondary_source_language,
             ),
             self_stt=str(intent.stt.provider),
             peer_stt=str(intent.peer_stt.provider),
@@ -1108,6 +1112,18 @@ class UiApplicationBoundary:
     def preset_editor_configuration(
         self, *, base_slot: int | None, values: PresetEditorValues
     ) -> dict[str, object]:
+        return snapshot_preset(self._preset_editor_candidate(base_slot, values))
+
+    def preset_editor_secondary_source_codes(
+        self, *, base_slot: int | None, values: PresetEditorValues
+    ) -> frozenset[str]:
+        return self_secondary_source_language_codes(
+            self._preset_editor_candidate(base_slot, values)
+        )
+
+    def _preset_editor_candidate(
+        self, base_slot: int | None, values: PresetEditorValues
+    ) -> AppSettingsVNext:
         base = self._preset_editor_base(base_slot)
         languages = base.intent.languages
         chosen = values.languages
@@ -1117,7 +1133,11 @@ class UiApplicationBoundary:
                 source_code=chosen.source,
                 target_code=chosen.target,
                 secondary_target_code=chosen.secondary_target,
-                secondary_source_code=languages.secondary_source_language,
+                secondary_source_code=(
+                    languages.secondary_source_language
+                    if chosen.secondary_source is None
+                    else chosen.secondary_source
+                ),
                 peer_source_code=chosen.peer_source,
                 peer_target_code=chosen.peer_target,
                 peer_source_mode=chosen.peer_source_mode,
@@ -1168,7 +1188,7 @@ class UiApplicationBoundary:
             candidate = self._settings.materialize_provider_intent(
                 ProviderApplyIntent(tuple(edits)), base=candidate
             )
-        return snapshot_preset(candidate)
+        return candidate
 
     async def apply_prompt_intent(self, intent: PromptApplyIntent) -> object:
         result = await self._settings.apply_prompt_intent(intent)

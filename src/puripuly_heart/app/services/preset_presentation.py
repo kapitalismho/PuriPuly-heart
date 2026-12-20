@@ -19,6 +19,7 @@ class PresetLanguages:
     peer_source: str
     peer_target: str
     peer_source_mode: str
+    secondary_source: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +74,7 @@ def preset_presentation_from_inspection(inspection: Mapping[str, object]) -> Pre
                 peer_source=lang["peer_source_language"],
                 peer_target=lang["peer_target_language"],
                 peer_source_mode=lang["peer_source_mode"],
+                secondary_source=lang.get("secondary_source_language"),
             )
             self_stt = configuration["stt"]["provider"]
             peer_stt = configuration["peer_stt"]["provider"]

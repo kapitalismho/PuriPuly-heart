@@ -10,10 +10,11 @@ import flet as ft
 
 from puripuly_heart.app.ports.ui_models import OptionItem
 from puripuly_heart.app.services.preset_presentation import PresetEditorValues
+from puripuly_heart.config.runtime_resolution import effective_secondary_source_language
 from puripuly_heart.config.settings_vnext.preset_projection import PrivatePresetConfiguration
 from puripuly_heart.core.language import get_all_language_options
 from puripuly_heart.ui import motion
-from puripuly_heart.ui.components.language_modal import LanguageModal
+from puripuly_heart.ui.components.language_modal import DISABLED_LANGUAGE_TEXT, LanguageModal
 from puripuly_heart.ui.components.modal_kit import (
     CARD_RADIUS,
     CARD_SPACING,
@@ -75,6 +76,7 @@ _PAD_SLOT_HORIZONTAL_PADDING = 10
 _PAD_SLOT_VERTICAL_PADDING = 6
 _PAD_SLOT_RADIUS = 12
 _PAD_SLOT_LINE_GAP = 4
+_PAD_PAIR_GAP = 8
 _PAD_ARROW_PADDING = 4
 _PAD_ICON_SIZE_DELTA = -4
 _PAD_ARROW_SIZE_DELTA = 2
@@ -102,11 +104,26 @@ def _arrow_line_height(size: int) -> int:
     return 2 * _PAD_ARROW_PADDING + size + _PAD_ARROW_SIZE_DELTA
 
 
-def _pad_text_size(texts: Sequence[str]) -> int:
+def _plus_width(size: int) -> int:
+    return size + _PAD_ICON_SIZE_DELTA + 2 * _PAD_SLOT_HORIZONTAL_PADDING
+
+
+def _slot_width(text: str, size: int) -> float:
+    return _weighted_len(text) * size * 0.52 + 2 * _PAD_SLOT_HORIZONTAL_PADDING
+
+
+def _line_fits(flow: float, size: int, primary: str, secondary: str | None) -> bool:
+    if secondary is None:
+        return _slot_width(primary, size) <= flow
+    if not secondary:
+        return _slot_width(primary, size) <= flow - 2 * (_plus_width(size) + _PAD_PAIR_GAP)
+    return _slot_width(primary, size) + _PAD_PAIR_GAP + _slot_width(secondary, size) <= flow
+
+
+def _pad_text_size(lines: Sequence[tuple[str, str | None]]) -> int:
     for size in _PAD_SIZE_CANDIDATES:
-        icon_w = size + _PAD_ICON_SIZE_DELTA
-        text_w = _PAD_INNER_WIDTH - icon_w - _PAD_ROW_SPACING - 2 * _PAD_SLOT_HORIZONTAL_PADDING
-        if all(_weighted_len(text) * size * 0.52 <= text_w for text in texts if text):
+        flow = _PAD_INNER_WIDTH - (size + _PAD_ICON_SIZE_DELTA) - _PAD_ROW_SPACING
+        if all(_line_fits(flow, size, primary, secondary) for primary, secondary in lines):
             return size
     return _PAD_SIZE_CANDIDATES[-1]
 
@@ -121,6 +138,8 @@ class _PadLanguageSlot(ft.Container):
         self._on_click = on_click
         self._motion = motion_scope
         self._placeholder_revealed = False
+        self._enabled = True
+        self._placeholder_color = COLOR_DISPLAY_SOURCE
         self._text = ft.Text(
             "",
             size=_PAD_SIZE_CANDIDATES[0],
@@ -165,17 +184,35 @@ class _PadLanguageSlot(ft.Container):
             border_radius=_PAD_SLOT_RADIUS,
             alignment=ft.Alignment.CENTER,
             height=_slot_line_height(_PAD_SIZE_CANDIDATES[0]),
-            on_click=lambda _e: self._on_click(),
-            on_tap_down=lambda _e: motion.press(
-                self, depth=_PAD_SLOT_PRESS_DEPTH, scope=self._motion
-            ),
+            on_click=self._click,
+            on_tap_down=self._press,
             on_hover=self._on_hover,
         )
 
+    @property
+    def value(self) -> str:
+        return self._text.value or ""
+
+    def _click(self, _event: object) -> None:
+        self._on_click()
+
+    def _press(self, _event: object) -> None:
+        motion.press(self, depth=_PAD_SLOT_PRESS_DEPTH, scope=self._motion)
+
+    def set_enabled(self, enabled: bool) -> None:
+        if self._enabled == enabled:
+            return
+        self._enabled = enabled
+        self._placeholder_color = COLOR_DISPLAY_SOURCE if enabled else DISABLED_LANGUAGE_TEXT
+        self._placeholder.color = self._placeholder_color
+        self.on_click = self._click if enabled else None
+        self.on_tap_down = self._press if enabled else None
+        update_control_if_mounted(self)
+
     def _on_hover(self, event: ft.ControlEvent) -> None:
-        hovered = is_hover_active(event)
+        hovered = is_hover_active(event) and self._enabled
         self._text.color = COLOR_PRIMARY if hovered else COLOR_NEUTRAL_DARK
-        self._placeholder.color = COLOR_PRIMARY if hovered else COLOR_DISPLAY_SOURCE
+        self._placeholder.color = COLOR_PRIMARY if hovered else self._placeholder_color
         update_control_if_mounted(self._inner)
 
     def _sync_placeholder(self) -> None:
@@ -253,6 +290,40 @@ class _PadLanguageSlot(ft.Container):
             update_control_if_mounted(self if size_changed else self._inner)
 
 
+class _PadLine:
+    def __init__(self, primary: _PadLanguageSlot, secondary: _PadLanguageSlot | None) -> None:
+        self.primary = primary
+        self.secondary = secondary
+        if secondary is None:
+            self.control: ft.Control = primary
+            self._spacer = None
+            return
+        self._spacer = ft.Container()
+        self.control = ft.Container(
+            content=ft.Row(
+                [self._spacer, primary, secondary],
+                spacing=_PAD_PAIR_GAP,
+                alignment=ft.MainAxisAlignment.CENTER,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            on_hover=self._on_hover,
+        )
+
+    def _on_hover(self, event: ft.ControlEvent) -> None:
+        if self.secondary is not None:
+            self.secondary.reveal_placeholder(is_hover_active(event))
+
+    def sync_layout(self, size: int) -> None:
+        if self.secondary is None or self._spacer is None:
+            return
+        paired = bool(self.secondary.value)
+        compact = _plus_width(size)
+        self.primary.expand = not paired
+        self.secondary.width = None if paired else compact
+        self._spacer.visible = not paired
+        self._spacer.width = compact
+
+
 class _PadLanguageRow(ft.Container):
     def __init__(
         self,
@@ -262,6 +333,7 @@ class _PadLanguageRow(ft.Container):
         on_target: Callable[[], None],
         on_swap: Callable[[], None],
         motion_scope: motion.MotionScope,
+        on_secondary_source: Callable[[], None] | None = None,
         on_secondary_target: Callable[[], None] | None = None,
     ) -> None:
         self._on_swap = on_swap
@@ -277,11 +349,18 @@ class _PadLanguageRow(ft.Container):
         )
         self._source = _PadLanguageSlot(on_click=on_source, motion_scope=motion_scope)
         self._target = _PadLanguageSlot(on_click=on_target, motion_scope=motion_scope)
+        self._secondary_source = (
+            _PadLanguageSlot(on_click=on_secondary_source, motion_scope=motion_scope)
+            if on_secondary_source is not None
+            else None
+        )
         self._secondary_target = (
             _PadLanguageSlot(on_click=on_secondary_target, motion_scope=motion_scope)
             if on_secondary_target is not None
             else None
         )
+        self._source_line = _PadLine(self._source, self._secondary_source)
+        self._target_line = _PadLine(self._target, self._secondary_target)
         self._arrow_icon = ft.Icon(
             icon=ft.Icons.ARROW_RIGHT_ALT,
             size=_PAD_SIZE_CANDIDATES[0] + _PAD_ARROW_SIZE_DELTA,
@@ -297,23 +376,11 @@ class _PadLanguageRow(ft.Container):
             on_click=lambda _e: self._on_swap(),
             on_hover=self._on_arrow_hover,
         )
-        target_controls: list[ft.Control] = [self._target]
-        if self._secondary_target is not None:
-            target_controls.append(self._secondary_target)
-        target_holder = ft.Container(
-            content=ft.Column(
-                target_controls,
-                spacing=_PAD_SLOT_LINE_GAP,
-                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
-                tight=True,
-            ),
-            on_hover=self._on_target_area_hover if self._secondary_target is not None else None,
-        )
         flow = ft.Column(
             [
-                self._source,
+                self._source_line.control,
                 ft.Container(content=self._arrow, alignment=ft.Alignment.CENTER),
-                target_holder,
+                self._target_line.control,
             ],
             spacing=_PAD_SLOT_LINE_GAP,
             horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
@@ -332,9 +399,9 @@ class _PadLanguageRow(ft.Container):
         self._arrow_icon.color = COLOR_PRIMARY if is_hover_active(event) else COLOR_SECONDARY
         update_control_if_mounted(self._arrow_icon)
 
-    def _on_target_area_hover(self, event: ft.ControlEvent) -> None:
-        if self._secondary_target is not None:
-            self._secondary_target.reveal_placeholder(is_hover_active(event))
+    def set_secondary_source_enabled(self, enabled: bool) -> None:
+        if self._secondary_source is not None:
+            self._secondary_source.set_enabled(enabled)
 
     def set_languages(
         self,
@@ -342,6 +409,7 @@ class _PadLanguageRow(ft.Container):
         target: str,
         *,
         size: int,
+        secondary_source: str = "",
         secondary_target: str = "",
         swap: bool = False,
         animate_change: bool = False,
@@ -363,13 +431,16 @@ class _PadLanguageRow(ft.Container):
             animate_change=animate_change,
             update=update,
         )
-        if self._secondary_target is not None:
-            self._secondary_target.set_value(
-                secondary_target,
-                size=size,
-                animate_change=animate_change,
-                update=update,
-            )
+        for slot, value in (
+            (self._secondary_source, secondary_source),
+            (self._secondary_target, secondary_target),
+        ):
+            if slot is not None:
+                slot.set_value(value, size=size, animate_change=animate_change, update=update)
+        for line in (self._source_line, self._target_line):
+            line.sync_layout(size)
+            if update:
+                update_control_if_mounted(line.control)
         if self._arrow_icon.size != size + _PAD_ARROW_SIZE_DELTA:
             self._icon.size = size + _PAD_ICON_SIZE_DELTA
             self._icon_holder.height = _slot_line_height(size)
@@ -390,6 +461,7 @@ class PresetEditorModal:
         translation_options: Sequence[OptionItem],
         on_save: Callable[[int, PresetEditorValues], Awaitable[dict]],
         on_rename: Callable[[int, str], Awaitable[dict]] | None = None,
+        secondary_source_codes: Callable[[PresetEditorValues], frozenset[str]] | None = None,
         on_closed: Callable[[bool], None] | None = None,
         show_snackbar: Callable[[str, str], None] | None = None,
         recent_languages: Sequence[str] = (),
@@ -400,6 +472,8 @@ class PresetEditorModal:
         self._translation_options = tuple(translation_options)
         self._on_save = on_save
         self._on_rename = on_rename
+        self._secondary_source_codes = secondary_source_codes
+        self._secondary_codes: frozenset[str] = frozenset()
         self._on_closed = on_closed
         self._show_snackbar = show_snackbar
         self._recent_languages = list(recent_languages)
@@ -454,6 +528,7 @@ class PresetEditorModal:
         self._finalized = False
         self._saved = False
         self._motion.reset(update=False)
+        self._sync_secondary_codes()
 
         self._header_title = ft.Text(
             self._title_label(),
@@ -519,7 +594,8 @@ class PresetEditorModal:
             on_source=self._pick_source,
             on_target=self._pick_target,
             on_swap=self._swap_self_languages,
-            on_secondary_target=self._pick_secondary,
+            on_secondary_source=self._pick_secondary_source,
+            on_secondary_target=self._pick_secondary_target,
             motion_scope=self._motion,
         )
         self._peer_row = _PadLanguageRow(
@@ -776,16 +852,25 @@ class PresetEditorModal:
         if values is None or self._self_row is None or self._peer_row is None:
             return
         languages = values.languages
+        codes = self._secondary_codes
+        secondary_source = effective_secondary_source_language(
+            languages.source, languages.secondary_source or "", codes
+        )
         self_src = language_name(languages.source)
+        self_src2 = language_name(secondary_source) if secondary_source else ""
         self_dst = language_name(languages.target)
         self_dst2 = language_name(languages.secondary_target) if languages.secondary_target else ""
         peer_src = peer_source_label(effective_peer_source(languages))
         peer_dst = language_name(effective_peer_target(languages))
-        size = _pad_text_size((self_src, self_dst, self_dst2, peer_src, peer_dst))
+        size = _pad_text_size(
+            ((self_src, self_src2), (self_dst, self_dst2), (peer_src, None), (peer_dst, None))
+        )
+        self._self_row.set_secondary_source_enabled(languages.source in codes)
         self._self_row.set_languages(
             self_src,
             self_dst,
             size=size,
+            secondary_source=self_src2,
             secondary_target=self_dst2,
             swap=swap == "self",
             animate_change=animate_change,
@@ -834,6 +919,8 @@ class PresetEditorModal:
         languages = replace(self._values.languages, **changes)
         if languages.secondary_target == languages.target:
             languages = replace(languages, secondary_target="")
+        if languages.secondary_source == languages.source:
+            languages = replace(languages, secondary_source="")
         if (
             languages.peer_source_mode != PEER_SOURCE_AUTO
             and languages.peer_source == languages.source
@@ -915,17 +1002,34 @@ class PresetEditorModal:
             current=values.languages.target, recent=self._recent_languages
         )
 
-    def _pick_secondary(self) -> None:
+    def _pick_secondary_source(self) -> None:
+        values = self._values
+        if values is None or values.languages.source not in self._secondary_codes:
+            return
+        languages = values.languages
+        self._pick_secondary(
+            "secondary_source",
+            current=effective_secondary_source_language(
+                languages.source, languages.secondary_source or "", self._secondary_codes
+            ),
+            disabled={languages.source}
+            | {code for code, _ in _LANGUAGES if code not in self._secondary_codes},
+        )
+
+    def _pick_secondary_target(self) -> None:
         values = self._values
         if values is None:
             return
+        self._pick_secondary(
+            "secondary_target",
+            current=values.languages.secondary_target,
+            disabled={values.languages.target},
+        )
 
+    def _pick_secondary(self, field: str, *, current: str, disabled: set[str]) -> None:
         def select(code: str) -> None:
             cleared = code == _SECONDARY_NONE
-            self._set_languages(
-                secondary_target="" if cleared else code,
-                animate_change=not cleared,
-            )
+            self._set_languages(animate_change=not cleared, **{field: "" if cleared else code})
 
         self._language_modal(
             select,
@@ -935,10 +1039,15 @@ class PresetEditorModal:
                 if code == _SECONDARY_NONE
                 else language_name(code)
             ),
-            disabled={values.languages.target},
-        ).open(
-            current=values.languages.secondary_target or _SECONDARY_NONE,
-            recent=self._recent_languages,
+            disabled=disabled,
+        ).open(current=current or _SECONDARY_NONE, recent=self._recent_languages)
+
+    def _sync_secondary_codes(self) -> None:
+        values = self._values
+        self._secondary_codes = (
+            self._secondary_source_codes(values)
+            if self._secondary_source_codes is not None and values is not None
+            else frozenset()
         )
 
     def _pick_peer_source(self) -> None:
@@ -981,6 +1090,9 @@ class PresetEditorModal:
             self._values = replace(self._values, **{key: value})
             self._dirty = True
             self._render_models(changed_key=key)
+            if not peer:
+                self._sync_secondary_codes()
+                self._render_languages()
 
         SettingsModal(
             self._page,
@@ -1003,6 +1115,8 @@ class PresetEditorModal:
             self._values = replace(self._values, translation=value)
             self._dirty = True
             self._render_models(changed_key="translation")
+            self._sync_secondary_codes()
+            self._render_languages()
 
         SettingsModal(
             self._page,

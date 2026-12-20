@@ -43,6 +43,10 @@ class PresetApplication(Protocol):
         self, *, base_slot: int | None, values: PresetEditorValues
     ) -> dict[str, object]: ...
 
+    def preset_editor_secondary_source_codes(
+        self, *, base_slot: int | None, values: PresetEditorValues
+    ) -> frozenset[str]: ...
+
 
 def short_language(code: str) -> str:
     info = get_language_info(code)
@@ -188,6 +192,13 @@ class PresetController:
 
     def editor_values(self, base_slot: int | None) -> PresetEditorValues:
         return self.application.preset_editor_values(base_slot)
+
+    def editor_secondary_source_codes(
+        self, values: PresetEditorValues, *, base_slot: int | None
+    ) -> frozenset[str]:
+        return self.application.preset_editor_secondary_source_codes(
+            base_slot=base_slot, values=values
+        )
 
 
 __all__ = [
