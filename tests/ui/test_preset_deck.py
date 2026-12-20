@@ -20,6 +20,7 @@ from puripuly_heart.ui.components.preset_deck import (
     BOTTOM_FAR_REVEAL_PEEK,
     BOTTOM_NEAR_REVEAL_OPACITY,
     BOTTOM_NEAR_REVEAL_PEEK,
+    DECK_PEEK_BAND,
     DECK_WIDTH,
     DRAG_DEADZONE_PX,
     DRAG_LIMIT_X_PX,
@@ -29,6 +30,7 @@ from puripuly_heart.ui.components.preset_deck import (
 from puripuly_heart.ui.components.preset_editor_modal import PresetEditorModal
 from puripuly_heart.ui.components.settings.presets_panel import PresetsPanel
 from puripuly_heart.ui.i18n import language_name
+from puripuly_heart.ui.presets import effective_peer_target
 from puripuly_heart.ui.theme import COLOR_ACTIVE_CONTROL, COLOR_ERROR, COLOR_SURFACE
 from puripuly_heart.ui.views.dashboard import DashboardView
 
@@ -78,9 +80,11 @@ def test_deck_grip_and_bottom_stack_reveal_on_hover_without_scaling_front() -> N
     deck._stage_hover(SimpleNamespace(data="true"))
     assert deck._grip.opacity == 1.0
     assert deck._front.scale == ft.Scale(1.0)
-    assert deck._bottom_near.bottom == -BOTTOM_NEAR_REVEAL_PEEK
+    assert deck._front.bottom == DECK_PEEK_BAND
+    assert deck._front.bottom - deck._bottom_near.bottom == BOTTOM_NEAR_REVEAL_PEEK
+    assert deck._front.bottom - deck._bottom_far.bottom == BOTTOM_FAR_REVEAL_PEEK
+    assert deck._bottom_far.bottom >= 0
     assert deck._bottom_near.opacity == BOTTOM_NEAR_REVEAL_OPACITY
-    assert deck._bottom_far.bottom == -BOTTOM_FAR_REVEAL_PEEK
     assert deck._bottom_far.opacity == BOTTOM_FAR_REVEAL_OPACITY
 
     deck._stage_hover(SimpleNamespace(data="false"))
@@ -368,6 +372,10 @@ async def test_preset_editor_modal_auto_saves_on_dismiss_and_inline_renames() ->
     assert modal._rename_field is not None
     modal._rename_field.value = "Japan Room"
     modal._set_languages(target="ja")
+    modal._swap_self_languages()
+    modal._swap_self_languages()
+    assert modal._values.languages.peer_source == "en"
+    assert effective_peer_target(modal._values.languages) == "ko"
     modal._set_languages(secondary_source="ja")
     self_row = modal._self_row
     assert self_row._secondary_source.value == language_name("ja")
@@ -433,10 +441,11 @@ def test_presets_panel_renders_equal_pipelines_and_routes_actions() -> None:
     ko_ja = PresetLanguages(
         source="ko",
         target="ja",
-        secondary_target="",
+        secondary_target="en",
         peer_source="ja",
         peer_target="ko",
         peer_source_mode="manual",
+        secondary_source="zh-TW",
     )
     panel.render(
         PresetPresentation(
@@ -488,8 +497,11 @@ def test_presets_panel_renders_equal_pipelines_and_routes_actions() -> None:
 
     assert card2.bgcolor == COLOR_SURFACE
     assert card2._actionable is True
-    assert card2._self_src.size == card2._peer_src.size
-    assert card2._self_src.size in (32, 28, 24, 20)
+    assert card2._self_src.size == card2._peer_src.size == card2._self_src2.size
+    assert card2._self_src.size in (32, 28, 24, 20, 18)
+    assert card1._self_src2.visible is False and card1._self_dst2.visible is False
+    assert card2._self_src2.value == language_name("zh-TW")
+    assert card2._self_dst2.value == language_name("en")
 
     assert card3._empty is True
     assert card3._edit_button.visible is False

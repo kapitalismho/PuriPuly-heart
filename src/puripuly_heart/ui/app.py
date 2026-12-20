@@ -77,6 +77,7 @@ from puripuly_heart.ui.components.discord_managed_auth_dialog import DiscordMana
 from puripuly_heart.ui.components.founder_letter_dialog import FounderLetterDialog
 from puripuly_heart.ui.components.model_assets_dialog import ModelAssetsDialog
 from puripuly_heart.ui.components.peer_translation_eula_dialog import PeerTranslationEulaDialog
+from puripuly_heart.ui.components.preset_deck import DECK_PEEK_BAND
 from puripuly_heart.ui.components.preset_editor_modal import PresetEditorModal
 from puripuly_heart.ui.components.qq_managed_auth_dialog import QqManagedAuthDialog
 from puripuly_heart.ui.components.title_bar import TitleBar
@@ -149,6 +150,12 @@ def _ui_failure(operation: str, error: Exception) -> ErrorDiagnostics:
 DEFAULT_WINDOW_WIDTH = FOUNDATION_DESIGN_TOKENS.window.width
 DEFAULT_WINDOW_HEIGHT = FOUNDATION_DESIGN_TOKENS.window.height
 APP_CONTENT_PADDING = FOUNDATION_DESIGN_TOKENS.spacing.page
+HOME_CONTENT_PADDING = ft.Padding.only(
+    left=APP_CONTENT_PADDING,
+    top=APP_CONTENT_PADDING,
+    right=APP_CONTENT_PADDING,
+    bottom=APP_CONTENT_PADDING - DECK_PEEK_BAND,
+)
 FOUNDER_README_BASE_URL = "https://github.com/kapitalismho/PuriPuly-heart/blob/dev"
 FOUNDER_README_PATH_BY_LOCALE = {
     "ko": "docs/readme/README.ko.md",
@@ -850,7 +857,7 @@ class TranslatorApp:
                 title_bar=self.title_bar,
                 content=self.view_dashboard,
                 bottom_nav=self.bottom_nav,
-                content_padding=APP_CONTENT_PADDING,
+                content_padding=HOME_CONTENT_PADDING,
                 debug_panel=self.debug_preview_panel,
             )
         )
@@ -1456,6 +1463,8 @@ class TranslatorApp:
         key = self._tab_key(index)
         if key == "settings":
             return 0
+        if key == "home":
+            return HOME_CONTENT_PADDING
         return APP_CONTENT_PADDING
 
     def _on_nav_change(self, index: int):

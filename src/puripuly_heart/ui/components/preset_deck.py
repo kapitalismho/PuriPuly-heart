@@ -56,6 +56,7 @@ BOTTOM_REST_OPACITY = 0.0
 BOTTOM_NEAR_REVEAL_OPACITY = 1.0
 BOTTOM_FAR_REVEAL_OPACITY = 0.9
 BOTTOM_FAR_STAGGER_S = 0.03
+DECK_PEEK_BAND = BOTTOM_FAR_REVEAL_PEEK
 STACK_STAGGER_KEY = "preset_deck_bottom_far"
 
 
@@ -134,7 +135,7 @@ class PresetDeck(ft.Container):
             left=BOTTOM_FAR_INSET_X,
             right=BOTTOM_FAR_INSET_X,
             top=BOTTOM_FAR_TOP,
-            bottom=-BOTTOM_REST_PEEK,
+            bottom=DECK_PEEK_BAND - BOTTOM_REST_PEEK,
             opacity=BOTTOM_REST_OPACITY,
             animate_position=motion.HOVER_LIFT,
             animate_opacity=motion.HOVER_LIFT,
@@ -148,7 +149,7 @@ class PresetDeck(ft.Container):
             left=BOTTOM_NEAR_INSET_X,
             right=BOTTOM_NEAR_INSET_X,
             top=BOTTOM_NEAR_TOP,
-            bottom=-BOTTOM_REST_PEEK,
+            bottom=DECK_PEEK_BAND - BOTTOM_REST_PEEK,
             opacity=BOTTOM_REST_OPACITY,
             animate_position=motion.HOVER_LIFT,
             animate_opacity=motion.HOVER_LIFT,
@@ -185,7 +186,7 @@ class PresetDeck(ft.Container):
             left=0,
             right=0,
             top=0,
-            bottom=0,
+            bottom=DECK_PEEK_BAND,
         )
         self._empty_icon = ft.Icon(
             ft.Icons.ADD_ROUNDED, size=EMPTY_PLUS_ICON_SIZE, color=COLOR_SECONDARY
@@ -262,7 +263,7 @@ class PresetDeck(ft.Container):
             left=0,
             right=0,
             top=0,
-            bottom=0,
+            bottom=DECK_PEEK_BAND,
             scale=ft.Scale(1.0),
             offset=ft.Offset(0, 0),
             rotate=ft.Rotate(0),
@@ -277,7 +278,9 @@ class PresetDeck(ft.Container):
             expand=True,
             clip_behavior=ft.ClipBehavior.NONE,
         )
-        super().__init__(content=stack, expand=True, on_hover=self._stage_hover)
+        super().__init__(
+            content=stack, height=DECK_HEIGHT + DECK_PEEK_BAND, on_hover=self._stage_hover
+        )
         self._sync_visuals(animate=False)
 
     @property
@@ -344,7 +347,9 @@ class PresetDeck(ft.Container):
         )
         self._bottom_far.animate_position = curve
         self._bottom_far.animate_opacity = curve
-        self._bottom_far.bottom = -BOTTOM_FAR_REVEAL_PEEK if revealed else -BOTTOM_REST_PEEK
+        self._bottom_far.bottom = DECK_PEEK_BAND - (
+            BOTTOM_FAR_REVEAL_PEEK if revealed else BOTTOM_REST_PEEK
+        )
         self._bottom_far.opacity = BOTTOM_FAR_REVEAL_OPACITY if revealed else BOTTOM_REST_OPACITY
         if not revealed:
             self._bottom_far.bgcolor = BOTTOM_FAR_COLOR
@@ -358,7 +363,9 @@ class PresetDeck(ft.Container):
 
         self._bottom_near.animate_position = stack_curve
         self._bottom_near.animate_opacity = stack_curve
-        self._bottom_near.bottom = -BOTTOM_NEAR_REVEAL_PEEK if revealed else -BOTTOM_REST_PEEK
+        self._bottom_near.bottom = DECK_PEEK_BAND - (
+            BOTTOM_NEAR_REVEAL_PEEK if revealed else BOTTOM_REST_PEEK
+        )
         self._bottom_near.opacity = BOTTOM_NEAR_REVEAL_OPACITY if revealed else BOTTOM_REST_OPACITY
         if not revealed:
             self._bottom_near.bgcolor = BOTTOM_NEAR_COLOR

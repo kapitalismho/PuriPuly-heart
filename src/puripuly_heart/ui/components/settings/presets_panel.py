@@ -45,7 +45,7 @@ _CARD_INNER_WIDTH = 309.0
 _TITLE_SIZE = 24
 _EDIT_SIZE = 20
 _ASR_SIZE = 20
-_LANG_SIZE_CANDIDATES: tuple[int, ...] = (32, 28, 24, 20)
+_LANG_SIZE_CANDIDATES: tuple[int, ...] = (32, 28, 24, 20, 18, 16, 14)
 _TRANS_SIZE_CANDIDATES: tuple[int, ...] = (24, 20, 16)
 _EMPTY_PLUS_SIZE = 62
 _EMPTY_PLUS_HOVER_SCALE = 1.08
@@ -58,6 +58,10 @@ _COLOR_MORPH = ft.Animation(200, ft.AnimationCurve.EASE_OUT_CUBIC)
 
 def _weighted_len(text: str) -> int:
     return sum(2 if ord(ch) >= _CJK_START else 1 for ch in text)
+
+
+def _widest(*texts: str) -> str:
+    return max(texts, key=_weighted_len)
 
 
 def _fit_language_size(pairs: Sequence[tuple[str, str]]) -> int:
@@ -146,9 +150,25 @@ class _PresetSlotCard(ft.Container):
         self._self_src = ft.Text(
             "", size=32, weight=ft.FontWeight.BOLD, color=COLOR_ON_BACKGROUND, no_wrap=True
         )
+        self._self_src2 = ft.Text(
+            "",
+            size=32,
+            weight=ft.FontWeight.BOLD,
+            color=COLOR_ON_BACKGROUND,
+            no_wrap=True,
+            visible=False,
+        )
         self._self_arrow = ft.Icon(ft.Icons.ARROW_RIGHT_ALT, size=30, color=COLOR_SECONDARY)
         self._self_dst = ft.Text(
             "", size=32, weight=ft.FontWeight.BOLD, color=COLOR_ON_BACKGROUND, no_wrap=True
+        )
+        self._self_dst2 = ft.Text(
+            "",
+            size=32,
+            weight=ft.FontWeight.BOLD,
+            color=COLOR_ON_BACKGROUND,
+            no_wrap=True,
+            visible=False,
         )
         self._self_asr = ft.Text(
             "",
@@ -191,7 +211,22 @@ class _PresetSlotCard(ft.Container):
         self_group = ft.Column(
             controls=[
                 ft.Row(
-                    [self._self_icon, self._self_src, self._self_arrow, self._self_dst],
+                    [
+                        self._self_icon,
+                        ft.Column(
+                            [self._self_src, self._self_src2],
+                            spacing=0,
+                            tight=True,
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        self._self_arrow,
+                        ft.Column(
+                            [self._self_dst, self._self_dst2],
+                            spacing=0,
+                            tight=True,
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                    ],
                     spacing=_LANG_ROW_GAP,
                     alignment=ft.MainAxisAlignment.CENTER,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -324,7 +359,9 @@ class _PresetSlotCard(ft.Container):
         for text in (
             self._title,
             self._self_src,
+            self._self_src2,
             self._self_dst,
+            self._self_dst2,
             self._self_asr,
             self._peer_src,
             self._peer_dst,
@@ -361,9 +398,24 @@ class _PresetSlotCard(ft.Container):
         languages = entry.languages
         self_src = language_name(languages.source)
         self_dst = language_name(languages.target)
+        self_src2 = (
+            language_name(languages.secondary_source)
+            if languages.secondary_source and languages.secondary_source != languages.source
+            else ""
+        )
+        self_dst2 = (
+            language_name(languages.secondary_target)
+            if languages.secondary_target and languages.secondary_target != languages.target
+            else ""
+        )
         peer_src = peer_source_label(effective_peer_source(languages))
         peer_dst = language_name(effective_peer_target(languages))
-        lang_size = _fit_language_size(((self_src, self_dst), (peer_src, peer_dst)))
+        lang_size = _fit_language_size(
+            (
+                (_widest(self_src, self_src2), _widest(self_dst, self_dst2)),
+                (peer_src, peer_dst),
+            )
+        )
 
         self_asr = provider_label(entry.self_stt).replace("\n", " ") if entry.self_stt else ""
         peer_asr = provider_label(entry.peer_stt).replace("\n", " ") if entry.peer_stt else ""
@@ -372,14 +424,25 @@ class _PresetSlotCard(ft.Container):
 
         self._title.value = entry.alias if entry.alias else t("presets.slot", slot=self.slot)
         self._self_src.value = self_src
+        self._self_src2.value = self_src2
+        self._self_src2.visible = bool(self_src2)
         self._self_dst.value = self_dst
+        self._self_dst2.value = self_dst2
+        self._self_dst2.visible = bool(self_dst2)
         self._self_asr.value = self_asr
         self._peer_src.value = peer_src
         self._peer_dst.value = peer_dst
         self._peer_asr.value = peer_asr
         self._trans_text.value = trans_name
 
-        for text in (self._self_src, self._self_dst, self._peer_src, self._peer_dst):
+        for text in (
+            self._self_src,
+            self._self_src2,
+            self._self_dst,
+            self._self_dst2,
+            self._peer_src,
+            self._peer_dst,
+        ):
             text.size = lang_size
         self._self_icon.size = lang_size - 6
         self._peer_icon.size = lang_size - 6
@@ -421,7 +484,9 @@ class _PresetSlotCard(ft.Container):
 
         for text in (
             self._self_src,
+            self._self_src2,
             self._self_dst,
+            self._self_dst2,
             self._peer_src,
             self._peer_dst,
             self._trans_text,

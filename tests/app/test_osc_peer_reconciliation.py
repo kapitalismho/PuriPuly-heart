@@ -196,7 +196,7 @@ class PeerHarness:
         self.settlements.append(self.peer.owner.pending_mutations())
         self.publish()
 
-    async def set_peer_translation_enabled(self, enabled):
+    async def set_peer_translation_enabled(self, enabled, *, enable_captions=True):
         self.commands.append(enabled)
         return await self.peer.owner.set_enabled(enabled)
 

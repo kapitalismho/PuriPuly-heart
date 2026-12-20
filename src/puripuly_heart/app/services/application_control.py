@@ -109,6 +109,7 @@ from puripuly_heart.config.provider_values import (
     STTProviderName,
     normalize_stt_provider,
 )
+from puripuly_heart.config.runtime_resolution import effective_secondary_source_language
 from puripuly_heart.config.settings_vnext.preset_projection import (
     PrivatePresetConfiguration,
     contains_private_provider_options,
@@ -133,7 +134,10 @@ from puripuly_heart.config.translation_values import (
     provider_llm_for_translation,
     supported_translation_connections,
 )
-from puripuly_heart.config.voice_routing import uses_direct_voice
+from puripuly_heart.config.voice_routing import (
+    self_secondary_source_language_codes,
+    uses_direct_voice,
+)
 from puripuly_heart.core.chatbox_format import (
     DEFAULT_CHATBOX_SOURCE_FORMAT,
     valid_chatbox_source_format,
@@ -3802,6 +3806,15 @@ class ApplicationControlOwner:
                 slot["state"] = "empty"
             else:
                 candidate = materialize_preset(current, entry.configuration)
+                if include_configuration:
+                    languages = candidate.intent.languages
+                    slot["effective_secondary_source_language"] = (
+                        effective_secondary_source_language(
+                            languages.source_language,
+                            languages.secondary_source_language,
+                            self_secondary_source_language_codes(candidate),
+                        )
+                    )
                 problem = self._preset_extension_problem(
                     entry, candidate, self._selected_http_extension(candidate)
                 )

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import flet as ft
 
+from puripuly_heart.ui.components.preset_deck import DECK_PEEK_BAND
 from puripuly_heart.ui.dashboard.contract import (
     DashboardSurfaceRegions,
     DashboardSurfaceSlots,
@@ -13,7 +14,6 @@ DASHBOARD_SHELL_SPACING = FOUNDATION_DESIGN_TOKENS.spacing.page
 DASHBOARD_CONTROL_REGION_EXPAND = 45
 DASHBOARD_INFO_REGION_EXPAND = 55
 DASHBOARD_DISPLAY_CARD_EXPAND = 1
-DASHBOARD_LANGUAGE_CARD_EXPAND = 1
 DASHBOARD_POWER_BUTTON_ICON_SIZE = 80
 DASHBOARD_POWER_BUTTON_LABEL_SIZE = 32
 
@@ -44,10 +44,7 @@ def compose_dashboard_surface(slots: DashboardSurfaceSlots) -> DashboardSurfaceR
         content=slots.display,
         expand=DASHBOARD_DISPLAY_CARD_EXPAND,
     )
-    language_card_slot = ft.Container(
-        content=slots.language,
-        expand=DASHBOARD_LANGUAGE_CARD_EXPAND,
-    )
+    language_card_slot = ft.Container(content=slots.language)
     info_stack = ft.Column(
         [display_card_slot, language_card_slot],
         spacing=DASHBOARD_LAYOUT_GAP,
@@ -56,6 +53,7 @@ def compose_dashboard_surface(slots: DashboardSurfaceSlots) -> DashboardSurfaceR
     control_region = ft.Container(
         content=control_grid,
         expand=DASHBOARD_CONTROL_REGION_EXPAND,
+        padding=ft.Padding.only(bottom=DECK_PEEK_BAND),
     )
     info_region = ft.Container(
         content=info_stack,
@@ -90,7 +88,6 @@ __all__ = [
     "DASHBOARD_CONTROL_REGION_EXPAND",
     "DASHBOARD_DISPLAY_CARD_EXPAND",
     "DASHBOARD_INFO_REGION_EXPAND",
-    "DASHBOARD_LANGUAGE_CARD_EXPAND",
     "DASHBOARD_LAYOUT_GAP",
     "DASHBOARD_POWER_BUTTON_ICON_SIZE",
     "DASHBOARD_POWER_BUTTON_LABEL_SIZE",

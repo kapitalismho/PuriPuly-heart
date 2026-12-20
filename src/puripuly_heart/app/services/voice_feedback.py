@@ -122,7 +122,7 @@ def receipt_lines(receipt: Mapping[str, object], localize: Localize) -> tuple[Go
 
 def outcome_summary(receipt: Mapping[str, object], localize: Localize) -> str:
     lines = receipt_lines(receipt, localize)
-    effects = [line.text for line in lines if line.status in _SUCCESS]
+    effects = [line.text for line in lines if line.status == "applied"]
     problems = [line for line in lines if line.status not in _SUCCESS]
     parts = effects[:2]
     if problems:
@@ -138,7 +138,7 @@ def outcome_summary(receipt: Mapping[str, object], localize: Localize) -> str:
         row["intent"] == "apply_preset" and row.get("status") not in _SUCCESS
         for row in receipt.get("goals", ())
     )
-    if preset_failed and effects:
+    if preset_failed and any(line.status in _SUCCESS for line in lines):
         parts.append(localize("voice.feedback.using_current"))
     if not parts:
         status = receipt.get("status")

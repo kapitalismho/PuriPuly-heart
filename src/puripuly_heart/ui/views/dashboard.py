@@ -50,7 +50,6 @@ from puripuly_heart.ui.dashboard.renderer import (
     DASHBOARD_CONTROL_REGION_EXPAND,
     DASHBOARD_DISPLAY_CARD_EXPAND,
     DASHBOARD_INFO_REGION_EXPAND,
-    DASHBOARD_LANGUAGE_CARD_EXPAND,
     DASHBOARD_LAYOUT_GAP,
     DASHBOARD_POWER_BUTTON_ICON_SIZE,
     DASHBOARD_POWER_BUTTON_LABEL_SIZE,
@@ -78,7 +77,6 @@ __all__ = [
     "DASHBOARD_CONTROL_REGION_EXPAND",
     "DASHBOARD_DISPLAY_CARD_EXPAND",
     "DASHBOARD_INFO_REGION_EXPAND",
-    "DASHBOARD_LANGUAGE_CARD_EXPAND",
     "DASHBOARD_LAYOUT_GAP",
     "DASHBOARD_POWER_BUTTON_ICON_SIZE",
     "DASHBOARD_POWER_BUTTON_LABEL_SIZE",
@@ -285,20 +283,16 @@ class DashboardView(ft.Column):
         self, languages: PresetLanguages, *, roll: tuple[float, float]
     ) -> None:
         secondary_target = languages.secondary_target
-        secondary_source = (
-            self._secondary_source_lang_code
-            if languages.secondary_source is None
-            else languages.secondary_source
-        )
         self._render_language_card(
             source=languages.source,
             target=languages.target,
             secondary_target="" if secondary_target == languages.target else secondary_target,
-            secondary_source="" if secondary_source == languages.source else secondary_source,
+            secondary_source=languages.secondary_source,
             peer_source=effective_peer_source(languages),
             peer_target=effective_peer_target(languages),
             roll=roll,
             roll_unchanged=True,
+            secondary_source_resolved=True,
         )
 
     def _create_preset(self, slot: int) -> None:
@@ -749,10 +743,15 @@ class DashboardView(ft.Column):
         animate_change: bool = False,
         roll: tuple[float, float] | None = None,
         roll_unchanged: bool = False,
+        secondary_source_resolved: bool = False,
     ) -> None:
         codes = self._self_secondary_source_language_codes
         self.language_card.set_self_secondary_source_enabled(source in codes)
-        effective_secondary = effective_secondary_source_language(source, secondary_source, codes)
+        effective_secondary = (
+            secondary_source
+            if secondary_source_resolved
+            else effective_secondary_source_language(source, secondary_source, codes)
+        )
         self.language_card.set_languages(
             language_name(source),
             language_name(target),

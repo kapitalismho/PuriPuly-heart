@@ -1133,11 +1133,7 @@ class UiApplicationBoundary:
                 source_code=chosen.source,
                 target_code=chosen.target,
                 secondary_target_code=chosen.secondary_target,
-                secondary_source_code=(
-                    languages.secondary_source_language
-                    if chosen.secondary_source is None
-                    else chosen.secondary_source
-                ),
+                secondary_source_code=chosen.secondary_source,
                 peer_source_code=chosen.peer_source,
                 peer_target_code=chosen.peer_target,
                 peer_source_mode=chosen.peer_source_mode,

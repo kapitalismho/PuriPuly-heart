@@ -108,6 +108,25 @@ class PresetHarness:
         self.settings.commit_delta(current, updated)
 
 
+async def test_inspection_shows_second_source_the_preset_route_will_use(tmp_path) -> None:
+    h = PresetHarness(tmp_path / "settings.json")
+    current = h.settings.require_committed()
+    h.change_intent(
+        stt=replace(current.intent.stt, provider="soniox"),
+        languages=replace(current.intent.languages, secondary_source_language="ja"),
+    )
+    saved = await h.operation("save", {"slot": 1}, revision=(await h.presets())["revision"])
+    assert saved["status"] == "applied"
+    current = h.settings.require_committed()
+    h.change_intent(stt=replace(current.intent.stt, provider="deepgram"))
+
+    inspected = await h.presets(configuration=True)
+    assert inspected["slots"][0]["state"] == "modified"
+    languages = preset_presentation_from_inspection(inspected).slot(1).languages
+    assert languages.secondary_source == "ja"
+    assert "effective_secondary_source_language" not in (await h.presets())["slots"][0]
+
+
 async def test_alias_slot_identity_and_reapply_recovery(tmp_path) -> None:
     h = PresetHarness(tmp_path / "settings.json")
     empty = await h.presets()

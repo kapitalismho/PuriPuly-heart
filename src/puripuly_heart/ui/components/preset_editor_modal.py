@@ -921,13 +921,6 @@ class PresetEditorModal:
             languages = replace(languages, secondary_target="")
         if languages.secondary_source == languages.source:
             languages = replace(languages, secondary_source="")
-        if (
-            languages.peer_source_mode != PEER_SOURCE_AUTO
-            and languages.peer_source == languages.source
-        ):
-            languages = replace(languages, peer_source="")
-        if languages.peer_target == languages.target:
-            languages = replace(languages, peer_target="")
         if languages == self._values.languages:
             return
         self._values = replace(self._values, languages=languages)
@@ -1058,8 +1051,11 @@ class PresetEditorModal:
         def select(code: str) -> None:
             if code == PEER_SOURCE_AUTO:
                 self._set_languages(peer_source_mode=PEER_SOURCE_AUTO)
-            else:
-                self._set_languages(peer_source_mode="manual", peer_source=code)
+                return
+            source = self._values.languages.source if self._values is not None else ""
+            self._set_languages(
+                peer_source_mode="manual", peer_source="" if code == source else code
+            )
 
         self._language_modal(
             select,
@@ -1074,7 +1070,12 @@ class PresetEditorModal:
         values = self._values
         if values is None:
             return
-        self._language_modal(lambda code: self._set_languages(peer_target=code)).open(
+
+        def select(code: str) -> None:
+            target = self._values.languages.target if self._values is not None else ""
+            self._set_languages(peer_target="" if code == target else code)
+
+        self._language_modal(select).open(
             current=effective_peer_target(values.languages), recent=self._recent_languages
         )
 

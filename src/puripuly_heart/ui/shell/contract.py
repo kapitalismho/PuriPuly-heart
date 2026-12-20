@@ -15,7 +15,7 @@ class AppShellSlots:
     title_bar: ft.Control
     content: ft.Control
     bottom_nav: ft.Control
-    content_padding: int
+    content_padding: int | ft.Padding
     debug_panel: ft.Control | None = None
 
 

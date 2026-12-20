@@ -68,6 +68,37 @@ def test_partial_preset_failure_names_effects_blocker_and_fallback() -> None:
     assert hidden.cue == "applied" and hidden.notice is None
 
 
+def test_noop_items_are_not_reported_as_effects() -> None:
+    preset = {"intent": "apply_preset", "argument": {"slot": 2}, "status": "noop"}
+    noop = outcome_summary(_execution("noop", [preset]), localize)
+    assert noop == localize("voice.feedback.noop")
+    blocked = {
+        "intent": "toggle_listen",
+        "argument": True,
+        "status": "rejected",
+        "controls": {
+            "listen": {
+                "status": "rejected",
+                "requested": True,
+                "reason": "desktop_peer_consent_required",
+            }
+        },
+    }
+    partial_summary = outcome_summary(_execution("partial", [preset, blocked]), localize)
+    assert "Preset 2" not in partial_summary
+    assert partial_summary.startswith("Listen on")
+    failed_preset = {**preset, "status": "rejected", "reason": "invalid_snapshot_resave"}
+    listen_already_on = {
+        "intent": "toggle_listen",
+        "argument": True,
+        "status": "noop",
+        "controls": {"listen": {"status": "noop", "requested": True}},
+    }
+    fallback = outcome_summary(_execution("partial", [failed_preset, listen_already_on]), localize)
+    assert fallback.startswith("Preset 2: ")
+    assert fallback.endswith(" · using current settings")
+
+
 def test_status_without_line_uses_check_cue_and_line_shows_summary() -> None:
     observation = {
         "presets": [{"slot": 1, "active": True, "state": "matching"}],
