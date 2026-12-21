@@ -170,8 +170,10 @@ async def test_backend_applies_translation_concurrency_limit() -> None:
 
     assert maximum_active == 1
     assert active == 1
+    assert not backend.preview_available
     release.set()
     await asyncio.gather(first, second)
+    assert backend.preview_available
     await backend.close()
 
 

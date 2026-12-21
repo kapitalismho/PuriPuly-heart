@@ -42,6 +42,8 @@ Feed a known phrase through Self or, with consent, Peer. Match the channel and t
 
 [Audio tests](cli.md#peer-capture-and-audio-tests) stop before recognition. [Backend probes](cli.md#independent-component-checks) bypass capture and publication. [Voice command interpretation](cli.md#voice-input) starts with a transcript and returns a plan without executing it.
 
+For local CPU ASR changes, run the [Japanese benchmark](../benchmarks/asr/README.md) on frozen inputs and compare candidates serially on the same machine. Keep hint modes and the term suite separate from the no-hint primary cells, freeze protocol files before inference, and record runtime evidence and judge spend. Benchmark output does not establish application capture, caption publication or translation behavior; observe those through the running app.
+
 ## Captions and output
 
 Submit known text and inspect wrapping, clipping and order on the target surface. For a stale VR caption, match the [scene revision](architecture.md#output-and-context) to the [native submission](../native/overlay/README.md), then observe the display. An [OSC packet](vrchat-osc.md) establishes what was sent, not what VRChat displayed.

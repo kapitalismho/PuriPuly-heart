@@ -1630,3 +1630,255 @@ async def test_local_scoped_final_preserves_capture_timing_through_preview_accep
         await harness.stop()
         await engine.close_backend()
         logging.close()
+
+
+def _scoped_provider_settings(provider_id: str) -> AudioSegmentSettingsSnapshot:
+    return AudioSegmentSettingsSnapshot(
+        provider_id=provider_id,
+        provider_signature=("synthetic-provider",),
+        runtime_signature=("synthetic-provider",),
+        source_mode="manual",
+        source_language="en",
+        expected_languages=("en",),
+        target_sample_rate_hz=16000,
+        vad_speech_threshold=0.6,
+        vad_hangover_ms=600,
+        vad_pre_roll_ms=0,
+    )
+
+
+async def _accept_scoped_vad(*_args: object, **_kwargs: object) -> None:
+    return None
+
+
+@pytest.mark.asyncio
+async def test_late_scoped_local_final_seals_without_fresh_post_end_grace() -> None:
+    clock = FakeClock(_now=9.0)
+    osc = RecordingOscQueue()
+    harness = compose_translation_test_harness(
+        stt=None,
+        llm=None,
+        osc=osc,
+        clock=clock,
+        low_latency_mode=True,
+        low_latency_finalize_wait_ms=400,
+        low_latency_awaiting_vad_timeout_s=5.0,
+    )
+    settings = _scoped_provider_settings("local_cohere_nano")
+    ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings)
+    segment_id = uuid4()
+    chunk = np.ones(512, dtype=np.float32)
+    start = ledger.observe_vad_event(
+        SpeechStart(segment_id, pre_roll=np.empty(0, dtype=np.float32), chunk=chunk),
+        now_monotonic_s=9.0,
+    )
+    end = ledger.observe_vad_event(
+        SpeechEnd(segment_id, trailing_silence_ms=600),
+        now_monotonic_s=10.0,
+    )
+    identity = STTProviderTurnIdentity(
+        segment=end.segment.identity,
+        provider_epoch_id="epoch",
+        provider_turn_id="turn",
+        settings_scope=settings.recognition_scope,
+        reading_context=settings.reading_context,
+    )
+    harness.self_owner.local_asr_runtime = SimpleNamespace(
+        handle_owned_vad_event=_accept_scoped_vad,
+        commit_handoff=_accept_scoped_vad,
+    )
+    try:
+        await harness.start()
+        await harness.self_owner.handle_vad_event(start)
+        clock.advance(1.0)
+        await harness.self_owner.handle_vad_event(end)
+        clock.advance(0.45)
+        await harness.self_owner.handle_stt_event(
+            STTProviderTurnTerminal(
+                identity,
+                "final",
+                text="late local result",
+                text_authority="authoritative",
+            )
+        )
+        for _ in range(4):
+            await asyncio.sleep(0)
+
+        assert harness.self_owner.merge_buffer is None
+        assert segment_id in harness.self_runtime.low_latency_committed_utterance_ids
+        await asyncio.wait_for(harness.translation_turns.wait_for_idle(), timeout=1.0)
+        assert [message.text for message in osc.messages] == ["late local result"]
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.asyncio
+async def test_late_scoped_local_final_waits_for_outstanding_resume_segment() -> None:
+    clock = FakeClock(_now=9.0)
+    osc = RecordingOscQueue()
+    harness = compose_translation_test_harness(
+        stt=None,
+        llm=None,
+        osc=osc,
+        clock=clock,
+        low_latency_mode=True,
+        low_latency_finalize_wait_ms=400,
+        low_latency_awaiting_vad_timeout_s=5.0,
+    )
+    settings = _scoped_provider_settings("local_cohere_nano")
+    ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings)
+    first_id = uuid4()
+    resumed_id = uuid4()
+    chunk = np.ones(512, dtype=np.float32)
+    start_first = ledger.observe_vad_event(
+        SpeechStart(first_id, pre_roll=np.empty(0, dtype=np.float32), chunk=chunk),
+        now_monotonic_s=9.0,
+    )
+    end_first = ledger.observe_vad_event(
+        SpeechEnd(first_id, trailing_silence_ms=600),
+        now_monotonic_s=10.0,
+    )
+    start_resumed = ledger.observe_vad_event(
+        SpeechStart(resumed_id, pre_roll=np.empty(0, dtype=np.float32), chunk=chunk),
+        now_monotonic_s=10.05,
+    )
+    resumed_chunks = [
+        ledger.observe_vad_event(
+            SpeechChunk(resumed_id, chunk=chunk),
+            now_monotonic_s=10.05,
+        )
+        for _ in range(3)
+    ]
+    end_resumed = ledger.observe_vad_event(
+        SpeechEnd(resumed_id, trailing_silence_ms=400),
+        now_monotonic_s=10.5,
+    )
+    first_identity = STTProviderTurnIdentity(
+        segment=end_first.segment.identity,
+        provider_epoch_id="epoch",
+        provider_turn_id="first-turn",
+        settings_scope=settings.recognition_scope,
+        reading_context=settings.reading_context,
+    )
+    resumed_identity = STTProviderTurnIdentity(
+        segment=end_resumed.segment.identity,
+        provider_epoch_id="epoch",
+        provider_turn_id="resumed-turn",
+        settings_scope=settings.recognition_scope,
+        reading_context=settings.reading_context,
+    )
+    harness.self_owner.local_asr_runtime = SimpleNamespace(
+        handle_owned_vad_event=_accept_scoped_vad,
+        commit_handoff=_accept_scoped_vad,
+    )
+    try:
+        await harness.start()
+        await harness.self_owner.handle_vad_event(start_first)
+        clock.advance(1.0)
+        await harness.self_owner.handle_vad_event(end_first)
+        clock.advance(0.05)
+        await harness.self_owner.handle_vad_event(start_resumed)
+        for event in resumed_chunks:
+            await harness.self_owner.handle_vad_event(event)
+        clock.advance(0.4)
+        await harness.self_owner.handle_stt_event(
+            STTProviderTurnTerminal(
+                first_identity,
+                "final",
+                text="first result",
+                text_authority="authoritative",
+            )
+        )
+        buffer = harness.self_owner.merge_buffer
+        assert buffer is not None
+        assert buffer.resume_pending is True
+        assert buffer.resume_confirmed is True
+        assert buffer.resume_utterance_id == resumed_id
+        assert buffer.parts == ["first result"]
+        assert first_id not in harness.self_runtime.low_latency_committed_utterance_ids
+
+        clock.advance(0.05)
+        await harness.self_owner.handle_vad_event(end_resumed)
+        assert harness.self_owner.merge_buffer is buffer
+        assert buffer.resume_end_timeout_task is not None
+        assert first_id not in harness.self_runtime.low_latency_committed_utterance_ids
+
+        clock.advance(0.5)
+        await harness.self_owner.handle_stt_event(
+            STTProviderTurnTerminal(
+                resumed_identity,
+                "final",
+                text="resumed result",
+                text_authority="authoritative",
+            )
+        )
+        for _ in range(4):
+            await asyncio.sleep(0)
+
+        assert harness.self_owner.merge_buffer is None
+        assert first_id in harness.self_runtime.low_latency_committed_utterance_ids
+        assert resumed_id in harness.self_runtime.low_latency_committed_utterance_ids
+        await asyncio.wait_for(harness.translation_turns.wait_for_idle(), timeout=1.0)
+        assert [message.text for message in osc.messages] == ["first result resumed result"]
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.asyncio
+async def test_late_scoped_cloud_final_waits_post_end_grace_from_final() -> None:
+    clock = FakeClock(_now=9.0)
+    osc = RecordingOscQueue()
+    harness = compose_translation_test_harness(
+        stt=None,
+        llm=None,
+        osc=osc,
+        clock=clock,
+        low_latency_mode=True,
+        low_latency_finalize_wait_ms=400,
+        low_latency_awaiting_vad_timeout_s=5.0,
+    )
+    settings = _scoped_provider_settings("deepgram")
+    ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings)
+    segment_id = uuid4()
+    chunk = np.ones(512, dtype=np.float32)
+    start = ledger.observe_vad_event(
+        SpeechStart(segment_id, pre_roll=np.empty(0, dtype=np.float32), chunk=chunk),
+        now_monotonic_s=9.0,
+    )
+    end = ledger.observe_vad_event(
+        SpeechEnd(segment_id, trailing_silence_ms=600),
+        now_monotonic_s=10.0,
+    )
+    identity = STTProviderTurnIdentity(
+        segment=end.segment.identity,
+        provider_epoch_id="epoch",
+        provider_turn_id="turn",
+        settings_scope=settings.recognition_scope,
+        reading_context=settings.reading_context,
+    )
+    harness.self_owner.local_asr_runtime = SimpleNamespace(
+        handle_owned_vad_event=_accept_scoped_vad,
+        commit_handoff=_accept_scoped_vad,
+    )
+    try:
+        await harness.start()
+        await harness.self_owner.handle_vad_event(start)
+        clock.advance(1.0)
+        await harness.self_owner.handle_vad_event(end)
+        clock.advance(0.45)
+        await harness.self_owner.handle_stt_event(
+            STTProviderTurnTerminal(
+                identity,
+                "final",
+                text="late cloud result",
+                text_authority="authoritative",
+            )
+        )
+        buffer = harness.self_owner.merge_buffer
+        assert buffer is not None
+        assert buffer.finalize_wait_started_at == clock.now()
+        assert buffer.finalize_wait_task is not None
+        assert not buffer.finalize_wait_task.done()
+        assert segment_id not in harness.self_runtime.low_latency_committed_utterance_ids
+    finally:
+        await harness.stop()

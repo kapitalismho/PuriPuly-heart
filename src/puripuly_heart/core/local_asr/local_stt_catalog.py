@@ -40,6 +40,13 @@ LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER = {
 LOCAL_CPU_DIRECT_PROVIDER_BY_MODEL = {
     model_id: provider for provider, model_id in LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER.items()
 }
+LOCAL_OFFLINE_PROVIDERS = frozenset(
+    {
+        *LOCAL_CPU_DIRECT_MODEL_BY_PROVIDER,
+        *LOCAL_GPU_MODEL_BY_PROVIDER,
+        STTProviderName.LOCAL_CPU_AUTO.value,
+    }
+)
 
 COHERE_SUPPORTED_LANGUAGE_CODES = frozenset(
     {"ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh"}

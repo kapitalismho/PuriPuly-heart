@@ -20,6 +20,64 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def file_version(path):
+    if sys.platform != "win32":
+        return None
+    version = ctypes.WinDLL("version")
+    size = version.GetFileVersionInfoSizeW(str(path), None)
+    if not size:
+        return None
+    buffer = ctypes.create_string_buffer(size)
+    if not version.GetFileVersionInfoW(str(path), 0, size, buffer):
+        return None
+    value = ctypes.c_void_p()
+    length = ctypes.c_uint()
+    if not version.VerQueryValueW(
+        buffer, r"\VarFileInfo\Translation", ctypes.byref(value), ctypes.byref(length)
+    ):
+        return None
+    language, codepage = ctypes.cast(value, ctypes.POINTER(ctypes.c_uint16 * 2)).contents
+    if not version.VerQueryValueW(
+        buffer,
+        rf"\StringFileInfo\{language:04x}{codepage:04x}\FileVersion",
+        ctypes.byref(value),
+        ctypes.byref(length),
+    ):
+        return None
+    return ctypes.wstring_at(value.value, length.value).rstrip("\0") or None
+
+
+def display_path(path, roots=()):
+    path = Path(path).resolve()
+    for label, root in roots:
+        if path.is_relative_to(Path(root).resolve()):
+            return f"{label}/{path.relative_to(Path(root).resolve()).as_posix()}"
+    parts = path.parts
+    if "site-packages" in parts:
+        return "site-packages/" + "/".join(parts[parts.index("site-packages") + 1 :])
+    return f"external/{path.name}"
+
+
+def native_modules(pid, roots=(), patterns=("onnxruntime", "sherpa")):
+    """Native libraries actually mapped into a process, with identity and file version."""
+    paths = sorted(
+        {
+            mapping.path
+            for mapping in psutil.Process(pid).memory_maps()
+            if any(pattern in Path(mapping.path).name.lower() for pattern in patterns)
+        }
+    )
+    return [
+        {
+            "file": display_path(path, roots),
+            "bytes": Path(path).stat().st_size,
+            "sha256": sha256(path),
+            "file_version": file_version(path),
+        }
+        for path in paths
+    ]
+
+
 def display_drivers():
     if sys.platform != "win32":
         return []
@@ -200,13 +258,15 @@ class WorkerVRAM:
 
 
 class ResourceSampler:
-    def __init__(self, *, worker_pid=None):
+    def __init__(self, *, worker_pid=None, recognizer_pid=None):
         self.process = psutil.Process()
         self.cpu = {}
         self.peaks = {}
         self.peak_tree_rss = 0
         self.phase_peak_rss = self.tree_rss = 0
         self.vram = WorkerVRAM(worker_pid) if worker_pid is not None else None
+        self.recognizer_pid = recognizer_pid
+        self.recognizer = {}
         self.started = time.perf_counter()
         self.errors = set()
         self.stop_event = threading.Event()
@@ -232,12 +292,39 @@ class ResourceSampler:
                     tree_rss += memory.rss
                     peak = getattr(memory, "peak_wset", memory.rss)
                     self.peaks[process.pid] = max(self.peaks.get(process.pid, 0), peak)
+                    if self.recognizer_pid is not None and process.pid == self.recognizer_pid():
+                        self._observe_recognizer(process.pid, memory.rss, peak)
                 except psutil.Error as error:
                     self.errors.add(type(error).__name__)
             self.peak_tree_rss = max(self.peak_tree_rss, tree_rss)
             self.tree_rss = tree_rss
             self.phase_peak_rss = max(self.phase_peak_rss, tree_rss)
             return sum(self.cpu.values()) - getattr(self, "baseline_cpu", 0)
+
+    def _observe_recognizer(self, pid, rss, peak_working_set):
+        state = self.recognizer
+        if state.get("pid") != pid:
+            state.update(pid=pid, starts=state.get("starts", 0) + 1, phase_peak=0)
+        state["current"] = rss
+        state["phase_peak"] = max(state["phase_peak"], rss)
+        state["peak"] = max(state.get("peak", 0), rss)
+        state["peak_working_set"] = max(state.get("peak_working_set", 0), peak_working_set)
+
+    def _recognizer_snapshot(self, reset_phase):
+        state = self.recognizer
+        if self.recognizer_pid is None:
+            return None
+        result = {
+            "scope": "Recognizer worker process only (excludes the benchmark runner).",
+            "worker_starts": state.get("starts", 0),
+            "current_rss_bytes": state.get("current"),
+            "phase_sampled_peak_rss_bytes": state.get("phase_peak"),
+            "sampled_peak_rss_bytes": state.get("peak"),
+            "peak_working_set_bytes": state.get("peak_working_set"),
+        }
+        if reset_phase and state:
+            state["phase_peak"] = state.get("current", 0)
+        return result
 
     def _run(self):
         while not self.stop_event.wait(0.05):
@@ -253,6 +340,7 @@ class ResourceSampler:
             process_count = len(self.peaks)
             sum_peaks = sum(self.peaks.values())
             errors = sorted(self.errors)
+            recognizer = self._recognizer_snapshot(reset_phase)
         return {
             "wall_s_from_sampler_start": time.perf_counter() - self.started,
             "current_tree_rss_bytes": tree_rss,
@@ -264,6 +352,7 @@ class ResourceSampler:
             "sampling_interval_ms": 50,
             "resource_errors": errors,
             "worker_vram": self.vram.snapshot(reset_phase) if self.vram else None,
+            "recognizer_process": recognizer,
         }
 
     def close(self):

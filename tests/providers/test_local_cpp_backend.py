@@ -211,6 +211,48 @@ async def test_cpu_channels_load_lazily_and_remain_independent_during_stop(
     assert listen_worker.is_closed
 
 
+async def test_seal_preempts_active_peer_draft_before_decoding_full_audio(tmp_path, monkeypatch):
+    factory = WorkerFactory()
+    provider = backend(tmp_path, "peer", factory, monkeypatch)
+    session = await provider.open_session(projection=STTSessionProjection("scoped", "local-epoch"))
+    worker = factory.workers[0]
+    request = _scoped_request()
+    cancel = worker.cancel
+
+    async def release(request_id):
+        await cancel(request_id)
+        worker.finish.set()
+
+    monkeypatch.setattr(worker, "cancel", release)
+    try:
+        await session.begin_turn(request)
+        for sequence in (1, 2):
+            await session.send_turn_audio(
+                request.identity,
+                b"\x00\x40" * 80,
+                payload_sequence=sequence,
+                source_ranges=(),
+                context_only=False,
+            )
+            if sequence == 1:
+                session.request_preview(request.identity, budget_ms=976)
+                await asyncio.wait_for(worker.started.wait(), 1)
+        await session.seal_turn(
+            request.identity,
+            sealed_content_ranges=(),
+            seal_reason="silence",
+            observed_trailing_silence_ms=128,
+        )
+        terminal = await asyncio.wait_for(anext(session.turn_events()), 1)
+        assert terminal.outcome == "final" and terminal.text == worker.text
+        assert len(worker.cancelled) == 1
+        assert [len(samples) for _, samples in worker.audio] == [80, 160]
+    finally:
+        worker.finish.set()
+        await session.close()
+        await provider.close()
+
+
 async def test_cancelled_started_cpu_decode_drains_before_releasing_model_or_audio(
     tmp_path: Path, monkeypatch
 ):

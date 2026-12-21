@@ -39,6 +39,7 @@ def test_vad_gating_emits_start_and_end_with_hangover():
     assert start.pre_roll.shape[0] == 1024  # 64ms @ 16k
     assert end.reason == "silence"
     assert end.trailing_silence_ms == 64
+    assert [e.speech_observed for e in events if isinstance(e, SpeechChunk)] == [True, False, False]
 
 
 def test_vad_gating_does_not_end_continuous_speech_without_silence():

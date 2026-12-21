@@ -399,6 +399,10 @@ class ManagedGemmaLLMProvider:
     _closed: bool = field(init=False, default=False, repr=False)
     _released: bool = field(init=False, default=False, repr=False)
 
+    @property
+    def preview_available(self) -> bool:
+        return not self._closed and self.runtime.preview_available
+
     async def translate(
         self,
         *,

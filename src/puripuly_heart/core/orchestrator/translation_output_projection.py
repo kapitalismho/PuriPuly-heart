@@ -1336,6 +1336,7 @@ class TranslationOutputProjectionOwner:
         *,
         early: bool = False,
         cancellation_requested: Callable[[], bool] | None = None,
+        local_replacement_revision: int = 0,
         peer_preview_is_current: Callable[[], bool] | None = None,
         peer_preview_lifetime: PeerPreviewLifetime | None = None,
     ) -> None:
@@ -1363,6 +1364,14 @@ class TranslationOutputProjectionOwner:
             raise asyncio.CancelledError
         if early:
             self._early_peer_overlays.add(key)
+        if local_replacement_revision:
+            await self._project_peer_caption_overlay(
+                submission,
+                peer_preview_is_current=None,
+                peer_preview_lifetime=None,
+                local_replacement_revision=local_replacement_revision,
+            )
+            return
         configuration = submission.config_snapshot.value
         source_language = self._source_language_for("peer", configuration)
         target_language = self._target_language_for("peer", configuration)
@@ -2424,13 +2433,15 @@ class TranslationOutputProjectionOwner:
             self.diagnostics.record_overlay_sink_failure()
             return
 
-    def soft_reuse_mode(self, spec_text: str | None, final_text: str) -> str | None:
+    def soft_reuse_mode(
+        self, spec_text: str | None, final_text: str, *, trailing_only: bool = False
+    ) -> str | None:
         if spec_text is None:
             return None
         if spec_text == final_text:
             return "exact"
-        normalized_spec = self.normalize_soft_reuse_text(spec_text)
-        normalized_final = self.normalize_soft_reuse_text(final_text)
+        normalized_spec = self.normalize_soft_reuse_text(spec_text, trailing_only=trailing_only)
+        normalized_final = self.normalize_soft_reuse_text(final_text, trailing_only=trailing_only)
         if not normalized_spec or not normalized_final:
             return None
         if normalized_spec == normalized_final:
@@ -2983,21 +2994,27 @@ class TranslationOutputProjectionOwner:
         *,
         peer_preview_is_current: Callable[[], bool] | None,
         peer_preview_lifetime: PeerPreviewLifetime | None,
+        local_replacement_revision: int = 0,
     ) -> None:
         preview = submission.peer_request_kind == "preview"
         translation = submission.translation
         if translation is not None or not preview:
+            caption_id = (
+                submission.parent_utterance_id
+                if local_replacement_revision
+                else submission.child_utterance_id
+            )
             if self.has_overlay_destination:
-                self.diagnostics.retain_latency_until_output("peer", submission.child_utterance_id)
+                self.diagnostics.retain_latency_until_output("peer", caption_id)
             else:
-                self.diagnostics.clear_latency_timeline("peer", submission.child_utterance_id)
+                self.diagnostics.clear_latency_timeline("peer", caption_id)
             adapter = (
                 self.overlay_event_adapter.translation_stream_update
                 if preview
                 else self.overlay_event_adapter.translation_final
             )
             event = adapter(
-                utterance_id=submission.child_utterance_id,
+                utterance_id=caption_id,
                 channel="peer",
                 text=translation.text if translation is not None else "",
                 source_text=submission.source_text,
@@ -3008,7 +3025,8 @@ class TranslationOutputProjectionOwner:
                 ),
                 target_language=submission.target_language,
                 applied_context_mode=submission.applied_context_mode,
-                peer_caption_revision=submission.peer_caption_revision,
+                peer_caption_revision=local_replacement_revision
+                or submission.peer_caption_revision,
                 peer_superseded_unit_ids=submission.peer_superseded_unit_ids,
                 **(
                     self._translation_metadata(translation)
@@ -3819,13 +3837,14 @@ class TranslationOutputProjectionOwner:
         return configuration.target_language
 
     @staticmethod
-    def normalize_soft_reuse_text(text: str) -> str:
+    def normalize_soft_reuse_text(text: str, *, trailing_only: bool = False) -> str:
         start = 0
         end = len(text)
-        while start < end and TranslationOutputProjectionOwner._is_soft_reuse_boundary_char(
-            text[start]
-        ):
-            start += 1
+        if not trailing_only:
+            while start < end and TranslationOutputProjectionOwner._is_soft_reuse_boundary_char(
+                text[start]
+            ):
+                start += 1
         while end > start and TranslationOutputProjectionOwner._is_soft_reuse_boundary_char(
             text[end - 1]
         ):

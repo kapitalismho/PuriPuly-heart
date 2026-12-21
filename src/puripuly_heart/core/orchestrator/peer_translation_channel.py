@@ -8,7 +8,9 @@ from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 from puripuly_heart.config.provider_values import is_cloud_final_stt_provider
+from puripuly_heart.core.audio.listen_delivery import ListenDeliveryController
 from puripuly_heart.core.audio.ownership import (
+    AudioSegmentIdentity,
     AudioSegmentSnapshot,
     AudioSegmentTerminalReceipt,
     OwnedStreamInput,
@@ -18,6 +20,7 @@ from puripuly_heart.core.clock import Clock, SystemClock
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimePort,
 )
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_OFFLINE_PROVIDERS
 from puripuly_heart.core.orchestrator.channel_runtime import (
     ChannelRuntime,
 )
@@ -67,7 +70,7 @@ from puripuly_heart.core.stt.backend import (
     STTRecognitionUnitTerminal,
 )
 from puripuly_heart.core.stt.recognition_units import recognition_transcript
-from puripuly_heart.core.vad.gating import SpeechEnd
+from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart
 from puripuly_heart.domain.events import (
     STTErrorEvent,
     STTFinalEvent,
@@ -82,6 +85,8 @@ from puripuly_heart.domain.models import (
     Translation,
 )
 from puripuly_heart.domain.recognition import RecognitionStreamIdentity
+
+_LOCAL_PREVIEW_SECONDS = 5
 
 
 @dataclass(slots=True)
@@ -111,6 +116,7 @@ class PeerTranslationChannelOwner:
     _accepting_events: bool = field(init=False, default=True)
     _obsolete_room_generation: int = field(init=False, default=-1)
     mixed_audio_blocked: Callable[[], bool] | None = None
+    _local_preview_segment: AudioSegmentIdentity | None = field(init=False, default=None)
     cloud_captions: PeerCaptionOwner = field(init=False)
     _cloud_final_scopes: dict[
         UUID,
@@ -149,6 +155,7 @@ class PeerTranslationChannelOwner:
 
     async def close_ingress(self) -> None:
         self._accepting_events = False
+        self._local_preview_segment = None
         await self.cloud_captions.drain()
 
     async def close(self) -> None:
@@ -240,6 +247,7 @@ class PeerTranslationChannelOwner:
         self._clear_latency_timeline(channel=channel, utterance_id=utterance_id)
 
     def _clear_peer_logical_turn_state(self) -> None:
+        self._local_preview_segment = None
         self._peer_turn_parent_ids.clear()
         self._peer_parent_turn_ids.clear()
         self._peer_completed_turn_ids.clear()
@@ -485,14 +493,40 @@ class PeerTranslationChannelOwner:
         return segment_order + offset
 
     async def handle_peer_owned_vad_event(self, owned: object) -> None:
-        self._record_peer_owned_vad_event(owned)
-        await self.local_asr_runtime.handle_owned_vad_event("peer", owned)
-        if isinstance(owned, OwnedVadEvent) and isinstance(owned.event, SpeechEnd):
-            await self.local_asr_runtime.commit_handoff("peer")
-
-    def _record_peer_owned_vad_event(self, owned: object) -> None:
         if not isinstance(owned, OwnedVadEvent):
             raise TypeError("peer owned VAD event must use OwnedVadEvent")
+        self._record_peer_owned_vad_event(owned)
+        if isinstance(owned.event, SpeechEnd):
+            if self._local_preview_segment == owned.segment.identity:
+                self._local_preview_segment = None
+        elif budget_ms := self._local_preview_budget_ms(owned):
+            self._local_preview_segment = owned.segment.identity
+            owned = replace(owned, preview_attempt=1, preview_budget_ms=budget_ms)
+        await self.local_asr_runtime.handle_owned_vad_event("peer", owned)
+        if isinstance(owned.event, SpeechEnd):
+            await self.local_asr_runtime.commit_handoff("peer")
+
+    def _local_preview_budget_ms(self, owned: OwnedVadEvent) -> int:
+        segment = owned.segment
+        rate = segment.settings.target_sample_rate_hz
+        threshold = _LOCAL_PREVIEW_SECONDS * rate
+        count = segment.content_sample_count
+        if not (
+            threshold <= count < ListenDeliveryController.HARD_LIMIT_S * rate
+            and isinstance(owned.event, SpeechStart | SpeechChunk)
+            and count - owned.event.chunk.size < threshold
+            and (isinstance(owned.event, SpeechStart) or owned.event.speech_observed)
+            and segment.settings.provider_id in LOCAL_OFFLINE_PROVIDERS
+            and self.output_projection.output_runtime.peer_publication_is_authorized(
+                segment.identity.activation_generation, segment.identity.segment_order
+            )
+            and self.cloud_captions.can_preview_local()
+        ):
+            return 0
+        age_s = max(count / rate, self.clock.now() - segment.opened_at_monotonic_s)
+        return max(0, int((ListenDeliveryController.HARD_LIMIT_S - age_s) * 1000))
+
+    def _record_peer_owned_vad_event(self, owned: OwnedVadEvent) -> None:
         self._require_ingress()
         event = owned.event
         if (
@@ -820,7 +854,7 @@ class PeerTranslationChannelOwner:
                     native_segment=native_segment,
                 )
                 return
-            await self.cloud_captions.retire(event.transcript.utterance_id)
+            await self.cloud_captions.finish_local_preview(event.transcript.utterance_id)
             if self._room_retired(event.transcript.publication_generation):
                 return
             configuration = self.translation_runtime_config_snapshot().value
@@ -869,7 +903,12 @@ class PeerTranslationChannelOwner:
         provider_id = identity.recognizer_id or (
             str(identity.settings_scope[0]) if identity.settings_scope else ""
         )
-        if not self._cloud_captions_accept(provider_id):
+        local = provider_id in LOCAL_OFFLINE_PROVIDERS
+        if local:
+            if identity.segment != self._local_preview_segment:
+                return
+            self._local_preview_segment = None
+        elif not self._cloud_captions_accept(provider_id):
             return
         source_order = self._turn_publication_order(
             identity.segment.activation_generation,
@@ -879,6 +918,20 @@ class PeerTranslationChannelOwner:
         if not self.output_projection.output_runtime.peer_publication_is_authorized(
             identity.segment.activation_generation, source_order
         ):
+            return
+        scope = (
+            identity.segment.activation_generation,
+            identity.segment.capture_epoch,
+            identity.provider_epoch_id,
+        )
+        if local:
+            self.cloud_captions.preview_local(
+                event,
+                provider_id=provider_id,
+                order=source_order,
+                scope=scope,
+                config=self.translation_runtime_config_snapshot(),
+            )
             return
         await self.cloud_captions.partial(
             Transcript(
@@ -895,11 +948,7 @@ class PeerTranslationChannelOwner:
                 source_order=source_order,
             ),
             provider_id=provider_id,
-            scope=(
-                identity.segment.activation_generation,
-                identity.segment.capture_epoch,
-                identity.provider_epoch_id,
-            ),
+            scope=scope,
             config=self.translation_runtime_config_snapshot(),
             source_is_current=event.is_current,
         )
@@ -1008,11 +1057,15 @@ class PeerTranslationChannelOwner:
                 result,
                 output=replace(result.output, reading_context=child.transcript.reading_context),
             )
+            revision = self.cloud_captions.local_replacement_revision(child.parent_utterance_id)
             await self.output_projection.project_peer_overlay(
                 self._prepared_output_submission(result.output),
                 early=True,
                 cancellation_requested=cancelled,
+                local_replacement_revision=revision,
             )
+            if revision and result.output.failure_code != "stale_provider_completion":
+                self.cloud_captions.abandon(child.parent_utterance_id)
         return result
 
     @staticmethod
@@ -1163,11 +1216,15 @@ class PeerTranslationChannelOwner:
         self._speaker_identities.retire(child.utterance_id)
 
     async def on_parent_closed(self, parent_utterance_id: UUID) -> None:
+        if self.cloud_captions.local_replacement_revision(parent_utterance_id):
+            await self.cloud_captions.retire(parent_utterance_id)
         if parent_utterance_id in self._peer_translation_parent_ids:
             self._peer_translation_parent_ids.discard(parent_utterance_id)
             self._clear_peer_parent_vad_bookkeeping(parent_utterance_id)
 
     async def on_parent_rejected(self, parent_utterance_id: UUID) -> None:
+        if self.cloud_captions.local_replacement_revision(parent_utterance_id):
+            await self.cloud_captions.retire(parent_utterance_id)
         if parent_utterance_id in self._peer_translation_parent_ids:
             try:
                 await self.output_projection.publish_peer_chatbox_denial(parent_utterance_id)

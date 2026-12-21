@@ -32,6 +32,7 @@ from puripuly_heart.core.stt.backend import (
     STTChannelAvailability,
     STTFinalSpeakerEvidence,
     STTIndependentRecognitionSession,
+    STTLocalPreviewSession,
     STTNativeSegmentRef,
     STTProviderEpochEnded,
     STTProviderInputTerminal,
@@ -223,6 +224,7 @@ class _ActiveTurn:
     successful_content_bytes: int = 0
     successful_context_bytes: int = 0
     local_sealed: bool = False
+    local_preview_attempt: int = 0
     terminal_emitted: bool = False
     write_failed: bool = False
     readiness_failure_counted: bool = False
@@ -1069,6 +1071,8 @@ class ScopedRecognitionEngine:
                         return
                     if self._can_start_turn(owned.segment.settings):
                         await self._handle_start(owned, event, authority_generation)
+                        if owned.preview_attempt:
+                            self._request_preview(owned)
                         return
                     resolved = self._turn_resolved
                 await resolved.wait()
@@ -1077,8 +1081,26 @@ class ScopedRecognitionEngine:
                 return
             if isinstance(event, SpeechChunk):
                 await self._handle_chunk(owned, event)
+                if owned.preview_attempt:
+                    self._request_preview(owned)
             else:
                 raise TypeError(f"unknown owned VAD event: {type(event)!r}")
+
+    def _request_preview(self, owned: OwnedVadEvent) -> None:
+        session = self._session
+        turn = self._matching_turn(owned)
+        if (
+            turn is not None
+            and not turn.local_sealed
+            and owned.preview_attempt > turn.local_preview_attempt
+            and not turn.write_failed
+            and isinstance(session, STTLocalPreviewSession)
+            and self._has_write_authority(session, turn)
+        ):
+            turn.local_preview_attempt = owned.preview_attempt
+            session.request_preview(
+                turn.identity, budget_ms=owned.preview_budget_ms, attempt=owned.preview_attempt
+            )
 
     async def reject_owned_segment(
         self,
@@ -2497,6 +2519,10 @@ class ScopedRecognitionEngine:
                     continue
                 if isinstance(event, STTProviderTurnUpdate):
                     if turn.write_failed:
+                        continue
+                    if turn.local_preview_attempt:
+                        if not turn.local_sealed and self._has_write_authority(session, turn):
+                            await self._emit(event)
                         continue
                     if (
                         turn.settings.provider_id == "qwen_audio"

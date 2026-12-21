@@ -36,6 +36,7 @@ from puripuly_heart.core.stt.backend import (
     STTProviderTurnIdentity,
     STTProviderTurnRequest,
     STTProviderTurnTerminal,
+    STTProviderTurnUpdate,
     STTSessionProjection,
 )
 from puripuly_heart.providers.stt.local_gpu import LocalGpuSTTBackend
@@ -240,7 +241,8 @@ async def test_scoped_qwen_suppression_follows_loaded_architecture(
 ) -> None:
     runtime = FakeSharedGpuRuntime()
     runtime.model_arch = arch
-    runtime.text = "acia"
+    runtime.preview_available = True
+    runtime.text = "leşme"
     backend = LocalGpuSTTBackend(runtime, "peer", tmp_path / "model.gguf", model_id, "auto")
     session = await backend.open_session(projection=SCOPED_PROJECTION)
     try:
@@ -253,13 +255,21 @@ async def test_scoped_qwen_suppression_follows_loaded_architecture(
             source_ranges=(),
             context_only=False,
         )
+        events = session.turn_events()
+        session.request_preview(request.identity, budget_ms=976)
+        await asyncio.gather(*session._tasks)
+        if outcome == "final":
+            preview = await asyncio.wait_for(anext(events), timeout=1)
+            assert isinstance(preview, STTProviderTurnUpdate) and preview.text == "leşme"
+        runtime.text = "acia"
         await session.seal_turn(
             request.identity,
             sealed_content_ranges=(),
             seal_reason="silence",
             observed_trailing_silence_ms=800,
         )
-        terminal = await asyncio.wait_for(anext(session.turn_events()), timeout=1)
+        terminal = await asyncio.wait_for(anext(events), timeout=1)
+        assert isinstance(terminal, STTProviderTurnTerminal)
         assert terminal.outcome == outcome
         if outcome == "final":
             assert terminal.text == "acia"
@@ -516,6 +526,100 @@ async def test_backend_close_can_retry_after_runtime_shutdown_failure(tmp_path: 
 
     await backend.close()
     assert runtime.deactivations == ["self"]
+
+
+@pytest.mark.parametrize("model_id", [COHERE_GPU_MODEL_ID, LOCAL_QWEN_GPU_MODEL_ID])
+@pytest.mark.parametrize("channel", ["peer", "self"])
+@pytest.mark.parametrize("busy", [False, True])
+async def test_preview_yields_to_other_final_and_preserves_language_policy(
+    tmp_path, model_id, channel, busy
+):
+    gate = asyncio.Event()
+    decoded = []
+
+    class InspectingWorker(FakeASRWorkerClient):
+        async def transcribe(self, *, audio_path, **kwargs):
+            with wave.open(str(audio_path), "rb") as wav:
+                decoded.append(wav.readframes(wav.getnframes()))
+            return await super().transcribe(audio_path=audio_path, **kwargs)
+
+    client = InspectingWorker(transcribe_gate=gate)
+    runtime = SharedGpuASRRuntime(process_factory=FakeASRWorkerFactory([client]))
+    model = tmp_path / "model.gguf"
+    backend = LocalGpuSTTBackend(
+        runtime,
+        channel,
+        model,
+        model_id,
+        "auto",
+        source_mode="auto" if channel == "peer" else "manual",
+    )
+    other_channel = "peer" if channel == "self" else "self"
+    other = LocalGpuSTTBackend(runtime, other_channel, model, model_id, "auto")
+    session = await backend.open_session(projection=SCOPED_PROJECTION)
+    try:
+        if busy:
+            await other.prepare()
+            work = asyncio.create_task(
+                runtime.submit_pcm16(
+                    other_channel, bytes(320), speech_end_at=backend.speech_end_clock()
+                )
+            )
+            await asyncio.wait_for(client.started.wait(), 1)
+        turn = _scoped_request(1, channel=channel)
+        await session.begin_turn(turn)
+        await session.send_turn_audio(
+            turn.identity, bytes(320), payload_sequence=1, source_ranges=(), context_only=False
+        )
+        session.request_preview(turn.identity, budget_ms=224)
+        gate.set()
+        events = session.turn_events()
+        repeated = channel == "self" and not busy
+        if busy:
+            assert (await work).text == f"{other_channel}-1"
+        else:
+            preview = await asyncio.wait_for(anext(events), 1)
+            assert isinstance(preview, STTProviderTurnUpdate)
+            assert preview.text == f"{channel}-1" and preview.stability == "provisional"
+            assert [run.language for run in preview.final_language_runs] == (
+                ["en"] if channel == "peer" else []
+            )
+            if repeated:
+                await session.send_turn_audio(
+                    turn.identity,
+                    b"\x00\x40" * 160,
+                    payload_sequence=2,
+                    source_ranges=(),
+                    context_only=False,
+                )
+                session.request_preview(turn.identity, budget_ms=224, attempt=2)
+                second = await asyncio.wait_for(anext(events), 1)
+                assert isinstance(second, STTProviderTurnUpdate)
+                assert (second.sequence, second.text) == (2, "self-2")
+        await session.seal_turn(
+            turn.identity,
+            sealed_content_ranges=(),
+            seal_reason="delivery_deadline",
+            observed_trailing_silence_ms=0,
+        )
+        final = await asyncio.wait_for(anext(events), 1)
+        assert isinstance(final, STTProviderTurnTerminal)
+        assert final.text == ("self-3" if repeated else f"{channel}-2")
+        if repeated:
+            padding = bytes(3584 * 2)
+            combined = bytes(320) + b"\x00\x40" * 160
+            assert decoded == [bytes(320) + padding, combined + padding, combined]
+        else:
+            assert decoded == [bytes(320), bytes(320)]
+        assert [run.language for run in final.final_language_runs] == (
+            ["en"] if channel == "peer" else []
+        )
+    finally:
+        gate.set()
+        await session.close()
+        await other.close()
+        await backend.close()
+        await runtime.close()
 
 
 async def test_preparation_and_session_open_share_one_resource(tmp_path: Path) -> None:

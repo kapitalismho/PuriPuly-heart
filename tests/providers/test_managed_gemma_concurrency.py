@@ -280,8 +280,10 @@ async def test_real_http_cancellation_closes_only_its_request_and_drains_native_
     server.settlement_gates["cancelled"] = asyncio.Event()
     _, cancelled = translate(provider, "cancelled")
     _, cancelled_slot = await asyncio.wait_for(server.started.get(), 2)
+    assert provider.preview_available
     valid_id, valid = translate(provider, "valid", reverse=True)
     _, valid_slot = await asyncio.wait_for(server.started.get(), 2)
+    assert not provider.preview_available
     assert valid_slot != cancelled_slot
     assert not server.settlement_observed.is_set()
     cancelled.cancel()
@@ -358,6 +360,7 @@ async def test_cancel_queued_completion_waits_for_active_identity_before_socket_
     server.settlement_gates["queued"] = asyncio.Event()
     _, queued = translate(provider, "queued")
     _, slot = await asyncio.wait_for(server.received.get(), 2)
+    assert not provider.preview_available
     queued.cancel()
     idle = (await asyncio.wait_for(server.snapshots.get(), 2))[slot]
     assert not idle["is_processing"]

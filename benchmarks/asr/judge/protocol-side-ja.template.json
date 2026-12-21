@@ -1,0 +1,31 @@
+{
+  "schema_version": 3,
+  "manifests": {"ja": {"path": "side-inputs/ja.jsonl"}},
+  "expected_cells": [
+    "ja-kanaria-ja-hints-reading",
+    "ja-haas-ja-v1.5-int8-hints-reading"
+  ],
+  "execution": {"model_config": {"path": "models.json"}},
+  "cards": {"path": "inputs/cards-ja.jsonl"},
+  "judge": {
+    "protocol_version": "asr-judge-3",
+    "versions": {
+      "prompt": "ja-text-judge-prompt-1",
+      "rubric": "ja-meaning-punctuation-rubric-1",
+      "response_schema": "meaning-punctuation-response-1",
+      "blind_export": "asr-blind-3",
+      "aggregation": "asr-axes-1"
+    },
+    "prompt": {"path": "judge/prompt.md"},
+    "rubric": {"path": "judge/rubric.md"},
+    "response_schema": {"path": "judge/response-schema.json"},
+    "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+    "model": "meta/muse-ember-1.1",
+    "canonical_slug": "meta/muse-ember-1.1-20261208",
+    "provider": {"only": ["meta"], "allow_fallbacks": false, "require_parameters": true},
+    "reasoning": {"effort": "max"},
+    "max_tokens": 32768,
+    "slots": ["A", "B"]
+  },
+  "paired_comparisons": []
+}

@@ -422,6 +422,13 @@ class STTScopedTurnSession(Protocol):
 
 
 @runtime_checkable
+class STTLocalPreviewSession(Protocol):
+    def request_preview(
+        self, identity: STTProviderTurnIdentity, *, budget_ms: int, attempt: int = 1
+    ) -> None: ...
+
+
+@runtime_checkable
 class STTWriteInterruptibleSession(Protocol):
     def interrupt_pending_writes(self) -> None:
         """Initiate physical interruption without joining writes; close still confirms release."""

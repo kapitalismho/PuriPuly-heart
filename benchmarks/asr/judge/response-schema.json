@@ -1,0 +1,63 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["meaning", "punctuation"],
+  "properties": {
+    "meaning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "error_categories", "label"],
+      "properties": {
+        "reason": {"type": "string", "minLength": 1},
+        "error_categories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "proposition",
+              "name",
+              "quantity",
+              "negation",
+              "modality",
+              "speech_act",
+              "omission",
+              "addition",
+              "wrong_language",
+              "other"
+            ]
+          }
+        },
+        "label": {"type": "string", "enum": ["preserved", "changed", "unjudgeable"]}
+      }
+    },
+    "punctuation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "error_categories", "label"],
+      "properties": {
+        "reason": {"type": "string", "minLength": 1},
+        "error_categories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "insertion",
+              "deletion",
+              "incorrect_ending",
+              "question_lost",
+              "false_question",
+              "false_closure",
+              "false_boundary",
+              "missing_boundary",
+              "other"
+            ]
+          }
+        },
+        "label": {
+          "type": "string",
+          "enum": ["acceptable", "readability_issue", "intent_changed", "unjudgeable"]
+        }
+      }
+    }
+  }
+}

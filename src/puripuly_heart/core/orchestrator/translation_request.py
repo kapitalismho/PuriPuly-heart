@@ -107,6 +107,9 @@ class TranslationRequestPort(Protocol):
     def provider_available(self) -> bool: ...
 
     @property
+    def preview_available(self) -> bool: ...
+
+    @property
     def provider_generation(self) -> int: ...
 
     def set_clock(self, clock: Clock) -> None: ...
@@ -346,6 +349,11 @@ class TranslationRequestOwner:
     @property
     def provider_available(self) -> bool:
         return self.provider_runtime.provider is not None
+
+    @property
+    def preview_available(self) -> bool:
+        backend = self.provider_runtime.provider
+        return backend is not None and cast(TranslationBackend, backend).preview_available
 
     @property
     def provider_generation(self) -> int:
@@ -905,7 +913,7 @@ class TranslationRequestOwner:
                 target_language=request.target_language,
                 configuration=configuration,
             )
-            if not request.prestarted:
+            if not request.prestarted and not (request.draft and request.channel == "peer"):
                 await self._publish_failure(request, self._translation_error_payload(exc, report))
             return self._result(
                 request,

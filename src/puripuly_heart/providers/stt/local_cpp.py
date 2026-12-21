@@ -38,6 +38,8 @@ _T = TypeVar("_T")
 
 @dataclass(slots=True)
 class LocalCppSTTBackend(LocalOfflineSTTBackend):
+    supports_decode_cancellation = True
+
     process_factory: ASRWorkerProcessFactoryPort | None = field(default=None, repr=False)
     _scope: LifecycleScope = field(init=False, repr=False)
     _resource_id: str = field(init=False, default_factory=lambda: uuid4().hex, repr=False)

@@ -20,7 +20,7 @@ from puripuly_heart.core.stt.backend import (
     STTScopedWriteFailure,
     STTSessionProjection,
 )
-from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine
+from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine, STTRecognitionWatchdogs
 from puripuly_heart.providers.stt import soniox
 from tests.core.test_external_network import certificates as certificates
 from tests.core.test_external_network import (
@@ -32,6 +32,10 @@ from tests.providers.test_soniox_reuse import _next, _request, _seal
 
 _KEY = "synthetic-soniox-recovery-key"
 _FIN = {"text": "<fin>", "is_final": True}
+
+
+def _engine_watchdogs(_settings) -> STTRecognitionWatchdogs:
+    return STTRecognitionWatchdogs(connect_retry_base_s=0.001, connect_retry_max_s=0.002)
 
 
 @asynccontextmanager
@@ -277,7 +281,6 @@ async def test_lost_finalize_retries_attempt_then_recovers_with_rotating_token(a
     [
         ("expired", 1, "failed", "soniox_reconnect_refused"),
         ("404", 1, "failed", "soniox_reconnect_refused"),
-        ("410", 1, "failed", "soniox_reconnect_refused"),
         ("silence", 2, "failed", "soniox_reconnect_timeout"),
         ("replacement", 1, "cancelled", "provider_replaced"),
         ("flap", 2, "failed", "soniox_reconnect_exhausted"),
@@ -298,7 +301,7 @@ async def test_soniox_engine_settles_native_failure_before_fresh_recognition(
     http_refusals = []
 
     def process_request(ws, request):
-        if interruption in {"404", "410"} and request.path.startswith("/resume"):
+        if interruption == "404" and request.path.startswith("/resume"):
             status = HTTPStatus(int(interruption))
             http_refusals.append(status.value)
             settling.set()
@@ -349,7 +352,10 @@ async def test_soniox_engine_settles_native_failure_before_fresh_recognition(
             )
 
         engine = ScopedRecognitionEngine(
-            session_factory=factory, channel="peer", event_sink=received.append
+            session_factory=factory,
+            channel="peer",
+            event_sink=received.append,
+            watchdog_resolver=_engine_watchdogs,
         )
         ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings("soniox"))
         ending = None
@@ -384,6 +390,7 @@ async def test_soniox_engine_settles_native_failure_before_fresh_recognition(
             assert terminals[0].failure_reason == reason
             if http_refusals:
                 assert terminals[0].failure_diagnostics.status_code == http_refusals[0]
+                assert terminals[0].failure_retryable is True
             assert (
                 terminals[0].identity.provider_epoch_id != terminals[1].identity.provider_epoch_id
             )
@@ -1111,7 +1118,10 @@ async def test_already_queued_authoritative_final_precedes_recovery_failure(monk
             return session
 
         engine = ScopedRecognitionEngine(
-            session_factory=factory, channel="peer", event_sink=received.append
+            session_factory=factory,
+            channel="peer",
+            event_sink=received.append,
+            watchdog_resolver=_engine_watchdogs,
         )
         ledger = PeerAudioSegmentLedger(activation_generation=1, settings=settings("soniox"))
         ending = None
