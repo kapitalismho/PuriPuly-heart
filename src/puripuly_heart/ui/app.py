@@ -19,6 +19,7 @@ from puripuly_heart.app.ports.chatgpt_account import (
     CHATGPT_USAGE_SETTINGS_URL,
     ChatGptConnectResult,
 )
+from puripuly_heart.app.ports.peer_sharing import PeerSharingActions, PeerSharingPresentation
 from puripuly_heart.app.ports.provider_verifier import ProviderCredentialVerificationOutcome
 from puripuly_heart.app.ports.settings_view import (
     ImmediateSettingsIntent,
@@ -80,6 +81,8 @@ from puripuly_heart.ui.components.peer_translation_eula_dialog import PeerTransl
 from puripuly_heart.ui.components.preset_deck import DECK_PEEK_BAND
 from puripuly_heart.ui.components.preset_editor_modal import PresetEditorModal
 from puripuly_heart.ui.components.qq_managed_auth_dialog import QqManagedAuthDialog
+from puripuly_heart.ui.components.settings.direct_link_modals import DirectLinkNotice
+from puripuly_heart.ui.components.settings.direct_link_preview import DirectLinkPreview
 from puripuly_heart.ui.components.title_bar import TitleBar
 from puripuly_heart.ui.dashboard.contract import (
     DashboardCaptureIntents,
@@ -452,19 +455,26 @@ class TranslatorApp:
         self.view_settings.on_open_preset_editor = self._open_preset_editor
         self.view_settings.on_detail_change = self._on_settings_detail_change
         self.view_settings.voice_latest_receipt = self.application.latest_voice_receipt
-        self.view_settings.peer_sharing = self.application.peer_sharing
         self.view_dashboard.on_open_direct_link = self._open_direct_link
-        sharing = self.application.peer_sharing()
-        if sharing is not None:
-            sharing.observe(
-                lambda presentation: self.view_dashboard.set_direct_link(
-                    presentation.receive_route == "direct"
-                )
-            )
+        self._direct_link_preview: DirectLinkPreview | None = None
+        self._unobserve_direct_link: Callable[[], None] | None = None
+        self._use_peer_sharing(self.application.peer_sharing())
         self.view_settings.on_voice_status_requested = lambda: self._run_page_task(
             self._refresh_voice_input_status
         )
         self.application.observe_voice_input_events(self._on_voice_input_event)
+
+    def _use_peer_sharing(self, sharing: PeerSharingActions | None) -> None:
+        if self._unobserve_direct_link is not None:
+            self._unobserve_direct_link()
+            self._unobserve_direct_link = None
+        self.view_settings.use_peer_sharing(sharing)
+        if sharing is not None:
+            self._unobserve_direct_link = sharing.observe(self._show_direct_link)
+            self._show_direct_link(sharing.presentation())
+
+    def _show_direct_link(self, presentation: PeerSharingPresentation) -> None:
+        self.view_dashboard.set_direct_link(presentation.receive_route == "direct")
 
     def _on_voice_input_event(self, event: dict) -> None:
         if event.get("kind") == "execution" and event.get("terminal"):
@@ -885,6 +895,9 @@ class TranslatorApp:
         return DebugPreviewPanel(
             on_display_turn_cycle=self._cycle_debug_preview_display_turn,
             on_peer_translation_eula=self._preview_peer_translation_eula,
+            on_direct_link_talk=lambda: self._preview_direct_link().play(),
+            on_direct_link_states=lambda: self._preview_direct_link().cycle(),
+            on_direct_link_notice=self._preview_direct_link_notice,
             on_discord_auth=self._preview_discord_auth,
             on_qq_auth=self._preview_qq_auth,
             on_qq_auth_recoverable_error=self._preview_qq_auth_recoverable_error,
@@ -1245,6 +1258,22 @@ class TranslatorApp:
 
     def _preview_peer_translation_eula(self) -> None:
         self._show_peer_translation_eula(self._debug_preview_noop)
+
+    def _preview_direct_link(self) -> DirectLinkPreview:
+        if self._direct_link_preview is None:
+            self._direct_link_preview = DirectLinkPreview(
+                run_task=self._run_page_task, on_finish=self._finish_direct_link_preview
+            )
+            self._use_peer_sharing(self._direct_link_preview)
+        self._open_direct_link()
+        return self._direct_link_preview
+
+    def _finish_direct_link_preview(self) -> None:
+        self._direct_link_preview = None
+        self._use_peer_sharing(self.application.peer_sharing())
+
+    def _preview_direct_link_notice(self) -> None:
+        DirectLinkNotice(self.page, on_accept=self._debug_preview_noop).open()
 
     def _preview_capture_fault_cycle(self) -> None:
         profile = self.application.cycle_debug_capture_fault_profile()

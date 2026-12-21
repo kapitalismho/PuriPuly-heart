@@ -40,6 +40,9 @@ class DebugPreviewPanel(ft.Container):
         *,
         on_display_turn_cycle: Callable[[], None],
         on_peer_translation_eula: Callable[[], None],
+        on_direct_link_talk: Callable[[], None],
+        on_direct_link_states: Callable[[], None],
+        on_direct_link_notice: Callable[[], None],
         on_discord_auth: Callable[[], None],
         on_qq_auth: Callable[[], None],
         on_qq_auth_recoverable_error: Callable[[], None],
@@ -74,6 +77,15 @@ class DebugPreviewPanel(ft.Container):
                 "peer_translation_eula",
                 "debug_preview.peer_translation_eula",
                 on_peer_translation_eula,
+            ),
+            _PreviewAction(
+                "direct_link_talk", "debug_preview.direct_link_talk", on_direct_link_talk
+            ),
+            _PreviewAction(
+                "direct_link_states", "debug_preview.direct_link_states", on_direct_link_states
+            ),
+            _PreviewAction(
+                "direct_link_notice", "debug_preview.direct_link_notice", on_direct_link_notice
             ),
             _PreviewAction("discord_auth", "debug_preview.discord_auth", on_discord_auth),
             _PreviewAction("qq_auth", "debug_preview.qq_auth", on_qq_auth),

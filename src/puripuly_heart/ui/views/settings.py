@@ -18,6 +18,7 @@ from typing import Awaitable, Callable, Mapping
 import flet as ft
 
 from puripuly_heart.app.control_presentation import setting_value_text
+from puripuly_heart.app.ports.peer_sharing import PeerSharingActions
 from puripuly_heart.app.ports.provider_verifier import ProviderCredentialVerificationOutcome
 from puripuly_heart.app.ports.settings_secrets import (
     SettingsSecretKey,
@@ -1354,6 +1355,12 @@ class SettingsView(ft.Column):
             self._voice_panel.will_hide()
         elif key == "presets":
             self._presets_panel.will_hide()
+
+    def use_peer_sharing(self, sharing: PeerSharingActions | None) -> None:
+        self.peer_sharing = lambda: sharing
+        if self.detail_category == "sharing":
+            self._sharing_panel.on_hidden()
+            self._sharing_panel.on_visible()
 
     def open_direct_link(self) -> None:
         self._settings_hub.open_category("sharing")
