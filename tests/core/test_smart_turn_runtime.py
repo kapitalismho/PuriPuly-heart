@@ -341,14 +341,13 @@ async def test_failed_setup_is_not_retried_by_later_pause_requests(tmp_path) -> 
 
     owner = SmartTurnInferenceOwner(model_path=model_path, inference_factory=factory)
     owner.request_prepare()
-    async with asyncio.timeout(5.0):
-        while owner.snapshot.availability != "error":
-            await asyncio.sleep(0.001)
+    await owner._prepare_task
+    assert owner.snapshot.availability == "error"
     owner.request_prepare()
     owner.request_prepare()
-    await asyncio.sleep(0.01)
-    assert calls == 1
+    assert owner.snapshot.availability == "error"
     await owner.close()
+    assert calls == 1
 
 
 @pytest.mark.asyncio
@@ -820,111 +819,40 @@ async def test_close_while_preparing_reclaims_and_repeated_close_is_idempotent(
 
 
 @pytest.mark.asyncio
-async def test_owner_cancel_during_production_blocking_abandons_owned_attempt(
+async def test_owner_cancel_waits_for_blocking_prediction_and_discards_result(
     tmp_path, monkeypatch
 ) -> None:
-    model_path = tmp_path / "smart-turn-v3.2-cpu.onnx"
-    model_path.write_bytes(b"fixture")
-    entered_features = threading.Event()
-    release_features = threading.Event()
-    calls = {"features": 0, "onnx": 0}
-
-    def gated_features(prepared):
-        from puripuly_heart.core.audio import smart_turn_features as features_module
-
-        calls["features"] += 1
-        entered_features.set()
-        assert release_features.wait(10.0)
-        return features_module.compute_whisper_log_mel_features(prepared)
-
-    class GatedSession:
-        def run(self, _names, feeds):
-            calls["onnx"] += 1
-            return [np.asarray([0.2], dtype=np.float32)]
-
-    monkeypatch.setattr(smart_turn, "compute_whisper_log_mel_features", gated_features)
-
-    def inference_factory(_path):
-        inference = SmartTurnOnnxInference.__new__(SmartTurnOnnxInference)
-        inference._session = None
-        return inference
-
-    owner = SmartTurnInferenceOwner(model_path=model_path, inference_factory=inference_factory)
-    owner.request_prepare()
-    async with asyncio.timeout(30.0):
-        while owner.snapshot.availability != "ready":
-            await asyncio.sleep(0.001)
-    owner._inference._session = GatedSession()
-    identity = SmartTurnRequestIdentity(
-        activation_generation=1,
-        segment_id=uuid4(),
-        pause_id=1,
-        context_revision=1,
-        input_revision=SMART_TURN_INPUT_REVISION,
-        source_frontier=3584,
-        probe_frontier_monotonic_s=0.224,
-        complete_deadline_monotonic_s=0.512,
-    )
-    completions = []
-
-    async def receive(completion) -> None:
-        completions.append(completion)
-
-    assert owner.submit(identity, np.zeros(3584, dtype=np.float32), receive) == "started"
-    assert await asyncio.to_thread(entered_features.wait, 10.0)
-    task = owner._execution_task
-    assert task is not None
-    task.cancel()
-    task.cancel()
-    await asyncio.sleep(0)
-    assert not task.done()
-    release_features.set()
-    with pytest.raises(asyncio.CancelledError):
-        async with asyncio.timeout(30.0):
-            await task
-    assert completions == []
-    assert calls["features"] == 1
-    assert owner.snapshot.inference_count == 0
-    assert owner._execution_task is None
-    await owner.close()
-    assert owner.snapshot.availability == "closed"
-
-
-@pytest.mark.asyncio
-async def test_owner_cancel_during_production_prepare_abandons_owned_attempt(
-    tmp_path, monkeypatch
-) -> None:
-    model_path = tmp_path / "smart-turn-v3.2-cpu.onnx"
-    model_path.write_bytes(b"fixture")
     entered_prepare = threading.Event()
     release_prepare = threading.Event()
-    calls = {"prepare": 0, "onnx": 0}
-    real_prepare = smart_turn.prepare_smart_turn_audio
+    calls = {"prepare": 0, "features": 0, "onnx": 0}
 
     def gated_prepare(audio, *, sample_rate_hz):
         calls["prepare"] += 1
         entered_prepare.set()
         assert release_prepare.wait(10.0)
-        return real_prepare(audio, sample_rate_hz=sample_rate_hz)
+        return prepare_smart_turn_audio(audio, sample_rate_hz=sample_rate_hz)
 
-    class GatedSession:
+    def features(prepared):
+        calls["features"] += 1
+        return compute_whisper_log_mel_features(prepared)
+
+    class Session:
         def run(self, _names, feeds):
             calls["onnx"] += 1
             return [np.asarray([0.2], dtype=np.float32)]
 
+    class Inference(SmartTurnOnnxInference):
+        def __init__(self, _path):
+            self._session = Session()
+
     monkeypatch.setattr(smart_turn, "prepare_smart_turn_audio", gated_prepare)
-
-    def inference_factory(_path):
-        inference = SmartTurnOnnxInference.__new__(SmartTurnOnnxInference)
-        inference._session = None
-        return inference
-
-    owner = SmartTurnInferenceOwner(model_path=model_path, inference_factory=inference_factory)
+    monkeypatch.setattr(smart_turn, "compute_whisper_log_mel_features", features)
+    owner = SmartTurnInferenceOwner(
+        model_path=tmp_path / "synthetic.onnx", inference_factory=Inference
+    )
     owner.request_prepare()
-    async with asyncio.timeout(30.0):
-        while owner.snapshot.availability != "ready":
-            await asyncio.sleep(0.001)
-    owner._inference._session = GatedSession()
+    await owner._prepare_task
+    assert owner.snapshot.availability == "ready"
     identity = SmartTurnRequestIdentity(
         activation_generation=1,
         segment_id=uuid4(),
@@ -941,21 +869,23 @@ async def test_owner_cancel_during_production_prepare_abandons_owned_attempt(
         completions.append(completion)
 
     assert owner.submit(identity, np.zeros(3584, dtype=np.float32), receive) == "started"
-    assert await asyncio.to_thread(entered_prepare.wait, 10.0)
-    task = owner._execution_task
-    assert task is not None
-    task.cancel()
-    task.cancel()
-    await asyncio.sleep(0)
-    assert not task.done()
-    release_prepare.set()
+    try:
+        assert await asyncio.to_thread(entered_prepare.wait, 10.0)
+        task = owner._execution_task
+        assert task is not None
+        task.cancel()
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+    finally:
+        release_prepare.set()
     with pytest.raises(asyncio.CancelledError):
         async with asyncio.timeout(30.0):
             await task
     assert completions == []
     assert owner.snapshot.inference_count == 0
     assert owner._execution_task is None
-    assert calls == {"prepare": 1, "onnx": 1}
+    assert calls == {"prepare": 1, "features": 1, "onnx": 1}
     await owner.close()
     assert owner.snapshot.availability == "closed"
 
