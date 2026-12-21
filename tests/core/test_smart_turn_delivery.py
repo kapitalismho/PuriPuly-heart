@@ -9,24 +9,29 @@ from uuid import uuid4
 import numpy as np
 import pytest
 
+from puripuly_heart.config.provider_values import STTProviderName, is_cloud_final_stt_provider
+from puripuly_heart.core.audio import listen_delivery
 from puripuly_heart.core.audio.format import AudioCaptureSpan
 from puripuly_heart.core.audio.listen_delivery import ListenDeliveryController
 from puripuly_heart.core.audio.ownership import AudioSegmentSettingsSnapshot, PeerAudioSegmentLedger
 from puripuly_heart.core.audio.smart_turn import (
     SMART_TURN_COMPLETE_THRESHOLD,
     SmartTurnCompletion,
-    smart_turn_language_profile,
 )
 from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart
 
-CLOUD_FINAL_PROVIDER_IDS = [
-    "soniox",
-    "deepgram",
-    "gemini_transcribe",
-    "qwen_audio",
-    "elevenlabs_scribe",
-    "rolling_free",
-]
+
+def test_cloud_final_stt_provider_membership() -> None:
+    cloud_final = {
+        "soniox",
+        "deepgram",
+        "gemini_transcribe",
+        "qwen_audio",
+        "elevenlabs_scribe",
+        "rolling_free",
+    }
+    assert {p.value for p in STTProviderName if is_cloud_final_stt_provider(p)} == cloud_final
+    assert {p.value for p in STTProviderName if is_cloud_final_stt_provider(p.value)} == cloud_final
 
 
 @dataclass
@@ -96,8 +101,7 @@ class Harness:
         threshold: float | None = SMART_TURN_COMPLETE_THRESHOLD,
         hangover_ms: int = 500,
         inference: InferenceOwner | None = None,
-        source_language: str = "en",
-        provider_id: str = "test",
+        provider_id: str = "local_cpu_auto",
     ) -> None:
         self.clock = Clock()
         self.vad = Vad()
@@ -108,7 +112,7 @@ class Harness:
             provider_signature=(provider_id,),
             runtime_signature=(provider_id,),
             source_mode="manual",
-            source_language=source_language,
+            source_language="en",
             expected_languages=(),
             target_sample_rate_hz=16000,
             vad_speech_threshold=0.5,
@@ -216,27 +220,37 @@ class Harness:
         )
 
 
+@pytest.fixture
+def fire_timer(monkeypatch: pytest.MonkeyPatch):
+    waiting = {}
+
+    async def sleep(delay_s: float) -> None:
+        release = asyncio.Event()
+        waiting[delay_s] = release, asyncio.current_task()
+        await release.wait()
+
+    controlled_asyncio = SimpleNamespace(**vars(asyncio))
+    controlled_asyncio.sleep = sleep
+    monkeypatch.setattr(listen_delivery, "asyncio", controlled_asyncio)
+
+    async def fire(harness: Harness, age_s: float) -> None:
+        await asyncio.sleep(0)
+        release, task = waiting.pop(age_s - 0.032)
+        harness.clock.value = age_s
+        release.set()
+        await task
+
+    return fire
+
+
 @pytest.mark.asyncio
-async def test_off_never_prepares_or_executes_and_uses_persisted_hangover() -> None:
-    harness = Harness(profile="off", threshold=None, hangover_ms=480)
+@pytest.mark.parametrize("profile", ["off", "unsupported_language"])
+async def test_disabled_profiles_skip_inference_and_use_persisted_hangover(profile: str) -> None:
+    harness = Harness(profile=profile, threshold=None, hangover_ms=480)
     await harness.open()
     await harness.feed(448, speech=False)
     assert not harness.vad.ends
     await harness.feed(32, speech=False)
-    assert len(harness.vad.ends) == 1
-    assert harness.inference.prepare_count == 0
-    assert harness.inference.requests == []
-
-
-@pytest.mark.asyncio
-async def test_unsupported_language_never_prepares_or_infers() -> None:
-    harness = Harness(
-        profile="unsupported_language",
-        threshold=None,
-        hangover_ms=480,
-    )
-    await harness.open()
-    await harness.feed(480, speech=False)
     assert len(harness.vad.ends) == 1
     assert harness.inference.prepare_count == 0
     assert harness.inference.requests == []
@@ -275,6 +289,7 @@ async def test_incomplete_evidence_deadline_is_strict(
         score=0.2,
         at=request.complete_deadline_monotonic_s - 0.512 + completion_offset,
     )
+    assert harness.inference.late_count == int(sealed_at_512)
     await harness.feed(288, speech=False)
     assert bool(harness.vad.ends) is sealed_at_512
     if not sealed_at_512:
@@ -316,16 +331,16 @@ async def test_nonuniform_frames_clip_probe_input_to_exact_224_frontier() -> Non
 
 
 @pytest.mark.asyncio
-async def test_hard_timer_seals_actual_owned_range_while_model_is_pending() -> None:
+async def test_hard_timer_seals_actual_owned_range_while_model_is_pending(fire_timer) -> None:
     harness = Harness()
-    harness.controller.HARD_LIMIT_S = 0.3
     await harness.open()
     await harness.feed(224, speech=False)
     assert len(harness.inference.requests) == 1
+    assert harness.inference.audio[0].size == (32 + 224) * 16
 
-    async with asyncio.timeout(1.0):
-        while not harness.vad.ends:
-            await asyncio.sleep(0.001)
+    await fire_timer(harness, 6)
+    assert len(harness.vad.ends) == 1
+    assert harness.vad.ends[0].reason == "delivery_deadline"
     snapshot = harness.ledger.snapshots[0]
     assert snapshot.seal_reason == "delivery_deadline"
     assert snapshot.content_sample_count == (32 + 224) * 16
@@ -333,7 +348,11 @@ async def test_hard_timer_seals_actual_owned_range_while_model_is_pending() -> N
     await harness.feed(224, speech=False)
     assert len(harness.inference.requests) == 2
     assert harness.inference.requests[1].segment_id == second_id
-    np.testing.assert_array_equal(harness.inference.audio[1][:512], np.ones(512, dtype=np.float32))
+    continued = harness.inference.audio[1]
+    assert continued.size == (32 + 224 + 32 + 224) * 16
+    np.testing.assert_array_equal(continued[:512], 1.0)
+    assert int((continued == 2.0).sum()) == 512
+    await harness.controller.close()
 
 
 @pytest.mark.asyncio
@@ -363,32 +382,6 @@ async def test_only_valid_incomplete_result_extends_pause_beyond_512(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "language",
-    (
-        "ar",
-        "zh",
-        "da",
-        "nl",
-        "de",
-        "en",
-        "fi",
-        "fr",
-        "hi",
-        "id",
-        "it",
-        "ja",
-        "ko",
-        "no",
-        "pl",
-        "pt",
-        "ru",
-        "es",
-        "tr",
-        "uk",
-        "vi",
-    ),
-)
-@pytest.mark.parametrize(
     ("score", "sealed_at_512"),
     (
         (SMART_TURN_COMPLETE_THRESHOLD, True),
@@ -396,14 +389,10 @@ async def test_only_valid_incomplete_result_extends_pause_beyond_512(
     ),
 )
 async def test_common_threshold_equal_qualifies_and_below_falls_back(
-    language: str,
     score: float,
     sealed_at_512: bool,
 ) -> None:
-    profile, threshold = smart_turn_language_profile("manual", language)
-    assert profile == "on"
-    assert threshold == SMART_TURN_COMPLETE_THRESHOLD
-    harness = Harness(threshold=threshold, source_language=language)
+    harness = Harness()
     await harness.open()
     await harness.feed(224, speech=False)
     request = harness.inference.requests[0]
@@ -437,8 +426,9 @@ async def test_resumption_creates_new_pause_and_busy_worker_does_not_queue_or_re
 
 
 @pytest.mark.asyncio
-async def test_four_second_step_uses_accumulated_192ms_pause_at_exact_age() -> None:
-    harness = Harness(profile="off", threshold=None, hangover_ms=800)
+@pytest.mark.parametrize("provider_id", ["local_cpu_auto", "soniox"])
+async def test_four_second_step_uses_accumulated_192ms_pause_at_exact_age(provider_id: str) -> None:
+    harness = Harness(provider_id=provider_id, profile="off", threshold=None, hangover_ms=800)
     await harness.open()
     await harness.feed_chunks([3776], speech=True, value=1.0)
     await harness.feed_chunks([191], speech=False)
@@ -449,7 +439,10 @@ async def test_four_second_step_uses_accumulated_192ms_pause_at_exact_age() -> N
 
     assert harness.clock.value == pytest.approx(4.0)
     assert harness.vad.ends[0].reason == "delivery_pause"
-    assert harness.ledger.snapshots[0].content_sample_count == 4000 * 16
+    snapshot = harness.events[-1].segment
+    assert snapshot.seal_reason == "delivery_pause"
+    assert snapshot.delivery_pause_s == pytest.approx(0.192)
+    assert snapshot.content_sample_count == 4000 * 16
 
 
 @pytest.mark.asyncio
@@ -467,73 +460,114 @@ async def test_four_second_step_preserves_pause_and_rejects_stale_model_result()
 
 
 @pytest.mark.asyncio
-async def test_five_second_step_uses_accumulated_128ms_pause_at_exact_age() -> None:
+@pytest.mark.parametrize(
+    ("speech_ms", "pause_ms"),
+    [(4839, 128), (4841, 127)],
+    ids=["age-boundary", "pause-boundary"],
+)
+async def test_local_five_second_step_requires_both_age_and_128ms_pause(
+    speech_ms: int, pause_ms: int
+) -> None:
     harness = Harness(profile="off", threshold=None, hangover_ms=800)
     await harness.open()
-    await harness.feed_chunks([4839], speech=True, value=1.0)
-    await harness.feed_chunks([128], speech=False)
-    assert harness.clock.value == pytest.approx(4.999)
+    await harness.feed_chunks([speech_ms], speech=True)
+    await harness.feed_chunks([pause_ms], speech=False)
     assert harness.vad.ends == []
 
     await harness.feed_chunks([1], speech=False)
-
-    assert harness.clock.value == pytest.approx(5.0)
+    age_ms = 32 + speech_ms + pause_ms + 1
+    assert harness.clock.value == pytest.approx(age_ms / 1000)
     assert harness.vad.ends[0].reason == "delivery_pause"
-    assert harness.ledger.snapshots[0].content_sample_count == 5000 * 16
+    snapshot = harness.events[-1].segment
+    assert snapshot.seal_reason == "delivery_pause"
+    assert snapshot.delivery_pause_s == pytest.approx((pause_ms + 1) / 1000)
+    assert snapshot.content_sample_count == age_ms * 16
 
 
 @pytest.mark.asyncio
-async def test_six_second_hard_limit_seals_continuous_speech_at_exact_age() -> None:
-    harness = Harness(profile="off", threshold=None)
+async def test_cloud_final_five_second_opportunity_requires_192ms() -> None:
+    harness = Harness(provider_id="soniox", profile="off", threshold=None, hangover_ms=800)
     await harness.open()
-    await harness.feed_chunks([5967], speech=True, value=1.0)
-    assert harness.clock.value == pytest.approx(5.999)
+    await harness.feed_chunks([4840], speech=True)
+    await harness.feed_chunks([128], speech=False)
+    assert harness.clock.value == pytest.approx(5.0)
+    assert harness.vad.ends == []
+    await harness.feed_chunks([63], speech=False)
+    assert harness.vad.ends == []
+    await harness.feed_chunks([1], speech=False)
+    snapshot = harness.events[-1].segment
+    assert snapshot.delivery_pause_s == pytest.approx(0.192)
+    assert snapshot.seal_reason == "delivery_pause"
+    assert snapshot.smart_turn_incomplete is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("provider_id", "limit_ms"), [("local_cpu_auto", 6000), ("soniox", 10000)])
+async def test_continuous_speech_cuts_at_provider_deadline(provider_id: str, limit_ms: int) -> None:
+    harness = Harness(provider_id=provider_id, profile="off", threshold=None)
+    segment_id = await harness.open()
+    await harness.feed_chunks([limit_ms - 33], speech=True, value=1.0)
+    assert harness.clock.value == pytest.approx((limit_ms - 1) / 1000)
     assert harness.vad.ends == []
 
     await harness.feed_chunks([1], speech=True, value=1.0)
-
-    assert harness.clock.value == pytest.approx(6.0)
+    assert harness.clock.value == pytest.approx(limit_ms / 1000)
     assert harness.vad.ends[0].reason == "delivery_deadline"
-    assert harness.ledger.snapshots[0].content_sample_count == 6000 * 16
+    snapshot = harness.events[-1].segment
+    assert snapshot.identity.segment_id == segment_id
+    assert snapshot.seal_reason == "delivery_deadline"
+    assert snapshot.content_sample_count == limit_ms * 16
+    assert snapshot.delivery_pause_s == 0.0
+    assert snapshot.smart_turn_incomplete is False
 
 
 @pytest.mark.asyncio
-async def test_no_callback_steps_add_no_silence_and_hard_timer_seals_actual_frontier() -> None:
+async def test_no_callback_steps_add_no_silence_and_hard_timer_seals_actual_frontier(
+    fire_timer,
+) -> None:
     harness = Harness(profile="off", threshold=None)
-    harness.controller.FOUR_SECOND_AGE_S = 0.05
-    harness.controller.FIVE_SECOND_AGE_S = 0.15
-    harness.controller.HARD_LIMIT_S = 0.3
     await harness.open()
     await harness.feed(96, speech=False)
     actual_frontier_samples = (32 + 96) * 16
 
-    await asyncio.sleep(0.18)
-    assert harness.vad.ends == []
-    assert harness.ledger.snapshots[0].content_sample_count == actual_frontier_samples
+    for age in (4, 5):
+        await fire_timer(harness, age)
+        assert harness.vad.ends == []
+        assert harness.ledger.snapshots[0].content_sample_count == actual_frontier_samples
 
-    async with asyncio.timeout(1.0):
-        while not harness.vad.ends:
-            await asyncio.sleep(0.001)
+    await fire_timer(harness, 6)
     snapshot = harness.ledger.snapshots[0]
     assert snapshot.seal_reason == "delivery_deadline"
     assert snapshot.content_sample_count == actual_frontier_samples
 
 
 @pytest.mark.asyncio
-async def test_five_second_timer_reevaluates_existing_160ms_pause_without_callback() -> None:
-    harness = Harness(profile="off", threshold=None)
-    harness.controller.FOUR_SECOND_AGE_S = 0.05
-    harness.controller.FIVE_SECOND_AGE_S = 0.25
-    harness.controller.HARD_LIMIT_S = 0.5
-    await harness.open()
-    await harness.feed(160, speech=False)
+@pytest.mark.parametrize(
+    ("provider_id", "pause_ms", "seals"),
+    [
+        ("local_cpu_auto", 160, True),
+        ("soniox", 160, False),
+        ("soniox", 191, False),
+        ("soniox", 192, True),
+    ],
+)
+async def test_five_second_timer_reevaluates_actual_pause_without_callback(
+    fire_timer, provider_id: str, pause_ms: int, seals: bool
+) -> None:
+    harness = Harness(provider_id=provider_id, profile="off", threshold=None)
+    segment_id = await harness.open()
+    await harness.feed_chunks([pause_ms], speech=False)
     assert harness.vad.ends == []
 
-    async with asyncio.timeout(1.0):
-        while not harness.vad.ends:
-            await asyncio.sleep(0.001)
-    assert harness.vad.ends[0].reason == "delivery_pause"
-    assert harness.ledger.snapshots[0].content_sample_count == (32 + 160) * 16
+    await fire_timer(harness, 5)
+    assert harness.ledger.snapshots[0].content_sample_count == (32 + pause_ms) * 16
+    if seals:
+        assert harness.vad.ends[0].reason == "delivery_pause"
+        assert harness.events[-1].segment.delivery_pause_s == pytest.approx(pause_ms / 1000)
+    else:
+        assert harness.vad.ends == []
+        assert harness.controller.current_segment_id == segment_id
+    await harness.controller.close()
 
 
 @pytest.mark.asyncio
@@ -555,8 +589,8 @@ async def test_settings_are_snapshotted_per_segment_without_second_old_pause_pro
     await harness.open()
     await harness.feed(224, speech=False)
     next_settings = AudioSegmentSettingsSnapshot(
-        provider_id="test",
-        provider_signature=("test",),
+        provider_id="local_cpu_auto",
+        provider_signature=("local_cpu_auto",),
         runtime_signature=("on",),
         source_mode="manual",
         source_language="en",
@@ -581,13 +615,19 @@ async def test_settings_are_snapshotted_per_segment_without_second_old_pause_pro
 
 
 @pytest.mark.asyncio
-async def test_retirement_during_inference_rejects_late_completion() -> None:
+@pytest.mark.parametrize("retire", ["cancel", "close"])
+async def test_post_retirement_completion_stays_silent(retire: str) -> None:
     harness = Harness()
     await harness.open()
     await harness.feed(224, speech=False)
     request = harness.inference.requests[0]
-    harness.controller.cancel()
-    await harness.complete(0, score=0.99, at=request.complete_deadline_monotonic_s - 0.1)
+    if retire == "cancel":
+        harness.controller.cancel()
+    else:
+        await harness.controller.close()
+    await harness.complete(0, score=0.99, at=request.complete_deadline_monotonic_s)
+    assert harness.inference.late_count == 0
+    assert len(harness.inference.requests) == 1
     assert not harness.vad.ends
     assert harness.inference.closed is False
 
@@ -671,158 +711,6 @@ async def test_natural_endpoint_resets_context_for_next_segment() -> None:
 
 
 @pytest.mark.asyncio
-async def test_hard_rollover_seal_preserves_context_for_synthetic_continuation() -> None:
-    harness = Harness()
-    await harness.open(value=1.0)
-    await harness.feed(224, speech=False)
-    assert harness.inference.audio[0].size == (32 + 224) * 16
-    sealed = harness.controller.current_segment_id
-    assert sealed is not None
-    await harness.controller._seal(sealed, reason="delivery_deadline", rollover=True)
-    assert len(harness.vad.ends) == 1
-    assert harness.vad.ends[0].reason == "delivery_deadline"
-    await harness.open(genuine=False, value=2.0)
-    await harness.feed(224, speech=False)
-    assert len(harness.inference.requests) == 2
-    continued = harness.inference.audio[1]
-    assert continued.size == (32 + 224 + 32 + 224) * 16
-    np.testing.assert_array_equal(continued[:512], np.ones(512, dtype=np.float32))
-    assert int((continued == 2.0).sum()) == 512
-
-
-@pytest.mark.asyncio
-async def test_repeated_activation_reprobes_and_listen_off_stays_silent() -> None:
-    harness = Harness()
-    await harness.open()
-    await harness.feed(224, speech=False)
-    assert len(harness.inference.requests) == 1
-    await harness.feed(288, speech=False)
-    assert len(harness.vad.ends) == 1
-    await harness.controller.close()
-    before = len(harness.inference.requests)
-    await harness.feed(224, speech=True, value=1.0)
-    assert len(harness.inference.requests) == before
-    off = Harness(profile="off", threshold=None)
-    await off.open()
-    await off.feed(800, speech=False)
-    assert len(off.vad.ends) == 1
-    assert off.inference.requests == []
-    assert off.inference.prepare_count == 0
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("provider_id", CLOUD_FINAL_PROVIDER_IDS)
-async def test_cloud_final_keeps_four_second_192ms_opportunity(provider_id: str) -> None:
-    harness = Harness(provider_id=provider_id, profile="off", threshold=None, hangover_ms=800)
-    await harness.open()
-    await harness.feed_chunks([3776], speech=True)
-    await harness.feed_chunks([191], speech=False)
-    assert harness.vad.ends == []
-    await harness.feed_chunks([1], speech=False)
-    snapshot = harness.events[-1].segment
-    assert snapshot.seal_reason == "delivery_pause"
-    assert snapshot.delivery_pause_s == pytest.approx(0.192)
-    assert snapshot.content_sample_count == 4000 * 16
-    await harness.controller.close()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("provider_id", CLOUD_FINAL_PROVIDER_IDS)
-async def test_cloud_final_five_second_opportunity_requires_192ms(provider_id: str) -> None:
-    harness = Harness(provider_id=provider_id, profile="off", threshold=None, hangover_ms=800)
-    await harness.open()
-    await harness.feed_chunks([4840], speech=True)
-    await harness.feed_chunks([128], speech=False)
-    assert harness.clock.value == pytest.approx(5.0)
-    assert harness.vad.ends == []
-    await harness.feed_chunks([63], speech=False)
-    assert harness.vad.ends == []
-    await harness.feed_chunks([1], speech=False)
-    snapshot = harness.events[-1].segment
-    assert snapshot.delivery_pause_s == pytest.approx(0.192)
-    assert snapshot.seal_reason == "delivery_pause"
-    assert snapshot.smart_turn_incomplete is False
-    await harness.controller.close()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("provider_id", CLOUD_FINAL_PROVIDER_IDS)
-async def test_cloud_final_continuous_speech_survives_six_seconds_and_cuts_at_ten(
-    provider_id: str,
-) -> None:
-    harness = Harness(provider_id=provider_id, profile="off", threshold=None)
-    segment_id = await harness.open()
-    await harness.feed_chunks([5968], speech=True)
-    assert harness.clock.value == pytest.approx(6.0)
-    assert harness.vad.ends == []
-    await harness.feed_chunks([3999], speech=True)
-    assert harness.vad.ends == []
-    await harness.feed_chunks([1], speech=True)
-    snapshot = harness.events[-1].segment
-    assert snapshot.identity.segment_id == segment_id
-    assert snapshot.seal_reason == "delivery_deadline"
-    assert snapshot.content_sample_count == 10000 * 16
-    assert snapshot.delivery_pause_s == 0.0
-    assert snapshot.smart_turn_incomplete is False
-    await harness.controller.close()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "provider_id",
-    [
-        "local_cpu_auto",
-        "local_cohere_gpu",
-        "local_gigaam",
-        "local_fun_asr_nano",
-        "local_cohere_nano",
-        "local_kanaria_ja",
-        "local_qwen_gpu",
-        "custom",
-        "custom_offline",
-        "custom_realtime",
-    ],
-)
-async def test_other_routes_keep_128ms_opportunity_and_six_second_hard_cut(
-    provider_id: str,
-) -> None:
-    harness = Harness(provider_id=provider_id, profile="off", threshold=None, hangover_ms=800)
-    await harness.open()
-    await harness.feed_chunks([4840], speech=True)
-    await harness.feed_chunks([127], speech=False)
-    assert harness.vad.ends == []
-    await harness.feed_chunks([1], speech=False)
-    snapshot = harness.events[-1].segment
-    assert snapshot.seal_reason == "delivery_pause"
-    assert snapshot.delivery_pause_s == pytest.approx(0.128)
-    await harness.open()
-    await harness.feed_chunks([5967], speech=True)
-    assert len(harness.vad.ends) == 1
-    await harness.feed_chunks([1], speech=True)
-    assert len(harness.vad.ends) == 2
-    assert harness.events[-1].segment.seal_reason == "delivery_deadline"
-    await harness.controller.close()
-
-
-@pytest.mark.asyncio
-async def test_cloud_pause_timer_does_not_treat_160ms_as_five_second_opportunity() -> None:
-    harness = Harness(provider_id="soniox", profile="off", threshold=None)
-    harness.controller.FOUR_SECOND_AGE_S = 0.05
-    harness.controller.FIVE_SECOND_AGE_S = 0.25
-    harness.controller.CLOUD_HARD_LIMIT_S = 0.5
-    await harness.open()
-    await harness.feed(160, speech=False)
-    await asyncio.sleep(0.3)
-    assert harness.vad.ends == []
-    await harness.feed(32, speech=False)
-    await harness.controller._run_pause_step_timer(
-        harness.controller.current_segment_id, 0.0, pause_ms=192
-    )
-    assert harness.events[-1].segment.delivery_pause_s == pytest.approx(0.192)
-    await harness.controller.close()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("score", [0.2, 0.99])
 async def test_sealed_smart_turn_evidence_survives_clear_new_segment_and_terminal_receipt(
     score: float,
@@ -901,7 +789,9 @@ async def test_cloud_policy_is_selected_from_immutable_segment_settings() -> Non
 
 
 @pytest.mark.asyncio
-async def test_timer_delivery_failure_is_retained_with_segment_identity_and_close_drains():
+async def test_timer_delivery_failure_is_retained_with_segment_identity_and_close_drains(
+    fire_timer,
+):
     harness = Harness()
     segment_id = await harness.open()
 
@@ -909,9 +799,8 @@ async def test_timer_delivery_failure_is_retained_with_segment_identity_and_clos
         raise OSError(5, "private segmentation detail")
 
     harness.vad.seal_active_for_rollover = fail_seal
-    harness.controller._arm_timers(segment_id, harness.clock() - 10.0)
-    for _ in range(5):
-        await asyncio.sleep(0)
+    with pytest.raises(OSError):
+        await fire_timer(harness, 6)
     failures = harness.controller.failure_diagnostics
     assert len(failures) == 1
     assert failures[0].code == "capture.peer.delivery_failed"

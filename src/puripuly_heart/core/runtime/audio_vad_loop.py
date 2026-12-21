@@ -347,13 +347,9 @@ async def run_audio_vad_loop(
                     "start_commit_chunks=%s",
                     event.utterance_id,
                     "onset" if event.genuine_onset else "rollover",
-                    (
-                        f"{vad.last_applied_threshold:.4f}"
-                        if getattr(vad, "last_applied_threshold", None) is not None
-                        else "unknown"
-                    ),
-                    getattr(vad, "speech_threshold", "unknown"),
-                    getattr(vad, "continuation_threshold", "unknown"),
+                    _score(getattr(vad, "last_applied_threshold", None)),
+                    _score(getattr(vad, "speech_threshold", None)),
+                    _score(getattr(vad, "continuation_threshold", None)),
                     getattr(vad, "start_commit_chunks", "unknown"),
                 )
         _log_vad_activity(event)

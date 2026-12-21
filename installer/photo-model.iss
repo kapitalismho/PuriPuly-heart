@@ -3,6 +3,9 @@
 #ifndef PhotoModelSize
   #define PhotoModelSize 48103781
 #endif
+#ifndef PhotoModelSha256
+  #define PhotoModelSha256 "bfe95d72db1eea72101074293c8d27b77eb87663fa48a23e8258e59249510bcf"
+#endif
 #ifndef PhotoModelPrimaryUrl
   #define PhotoModelPrimaryUrl "https://huggingface.co/salee1233/mobilenetv4-text-seg-onnx/resolve/" + PhotoModelRevision + "/mbnv4_text_seg.onnx"
 #endif
@@ -27,13 +30,33 @@ begin
   Result := PhotoModelNeedsDownload;
 end;
 
+function ValidatePhotoModelAsset(BaseDir: String; RelativePath: String): Boolean;
+var
+  AssetPath, Digest: String;
+begin
+  Result := False;
+  if not ValidateLocalSttAsset(BaseDir, RelativePath, {#PhotoModelSize}) then exit;
+  AssetPath := AddBackslash(BaseDir) + RelativePath;
+  try
+    Digest := GetSHA256OfFile(AssetPath);
+  except
+    Log('Photo model hash could not be read: ' + AssetPath + ': ' + GetExceptionMessage);
+    exit;
+  end;
+  if CompareText(Digest, '{#PhotoModelSha256}') <> 0 then begin
+    Log('Photo model hash mismatch: ' + AssetPath);
+    exit;
+  end;
+  Result := True;
+end;
+
 function PreparePhotoModelDownloadPlan(): Int64;
 begin
 #ifdef SkipPhotoModelProvisioning
   PhotoModelNeedsDownload := False;
 #else
   PhotoModelNeedsDownload := WizardIsTaskSelected('redownloadasr') or
-    not ValidateLocalSttAsset(ExpandConstant('{app}'), '{#PhotoModelRelativePath}', {#PhotoModelSize});
+    not ValidatePhotoModelAsset(ExpandConstant('{app}'), '{#PhotoModelRelativePath}');
 #endif
   Result := 0;
   if PhotoModelNeedsDownload then Result := {#PhotoModelSize};
@@ -81,9 +104,13 @@ begin
   TemporaryPath := ExpandConstant('{tmp}\photo-mask.download');
   if FileExists(TemporaryPath) and not DeleteFile(TemporaryPath) then exit;
   LocalSttCompletedDownloadBytes := 0;
-  if not DownloadLocalSttFile(Url, 'photo-mask.download', '', {#PhotoModelSize},
-    'MobileNetV4 Text Segmentation (ONNX)') then exit;
-  Result := ValidateLocalSttAsset(ExpandConstant('{tmp}'), 'photo-mask.download', {#PhotoModelSize});
+  if not DownloadLocalSttFile(Url, 'photo-mask.download', '{#PhotoModelSha256}', {#PhotoModelSize},
+    'MobileNetV4 Text Segmentation (ONNX)') then begin
+    if FileExists(TemporaryPath) then DeleteFile(TemporaryPath);
+    exit;
+  end;
+  Result := ValidatePhotoModelAsset(ExpandConstant('{tmp}'), 'photo-mask.download');
+  if not Result and FileExists(TemporaryPath) then DeleteFile(TemporaryPath);
 end;
 
 function RunSetupPhotoModelProvisioning(): String;

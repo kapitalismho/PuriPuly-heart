@@ -1680,9 +1680,50 @@ def test_record_request_context_redacts_secret_shaped_text(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error_code", [503, True, "private-response-body"])
-async def test_soniox_failure_metadata_survives_file_sink_without_external_content(
-    tmp_path, error_code: object
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        (
+            {"error_code": 503},
+            {
+                "trigger": "provider_error",
+                "reason": "soniox_request_failed",
+                "server_error_code": "503",
+            },
+        ),
+        (
+            {"error_code": True},
+            {
+                "trigger": "provider_error",
+                "reason": "soniox_request_failed",
+                "server_error_code": "unclassified",
+            },
+        ),
+        (
+            {"error_code": "private-response-body"},
+            {
+                "trigger": "provider_error",
+                "reason": "soniox_request_failed",
+                "server_error_code": "unclassified",
+            },
+        ),
+        (
+            "private-response-body",
+            {
+                "trigger": "protocol_error",
+                "reason": "soniox_protocol_ambiguity",
+                "protocol_detail": "invalid_json",
+            },
+        ),
+        (None, {"trigger": "transport_error", "reason": "soniox_connection_ended"}),
+        (
+            {"tokens": [{"text": "<fin>", "is_final": True}]},
+            {"trigger": "fin", "reason": "none", "fin_accepted": "true"},
+        ),
+    ],
+)
+async def test_soniox_turn_metadata_survives_file_sink_without_external_content(
+    tmp_path, reply: object, expected: dict[str, str]
 ) -> None:
     from websockets.asyncio.server import serve
 
@@ -1703,15 +1744,25 @@ async def test_soniox_failure_metadata_survives_file_sink_without_external_conte
     async def handler(ws) -> None:
         await ws.recv()
         await ws.recv()
-        await ws.send(
-            json.dumps(
-                {
-                    "error_code": error_code,
-                    "error": f"{private} fake_key=secret",
-                    "tokens": [{"text": private, "is_final": True}],
-                }
+        if reply is None:
+            return
+        if isinstance(reply, dict) and "error_code" in reply:
+            await ws.send(
+                json.dumps(
+                    {
+                        **reply,
+                        "error": f"{private} fake_key=secret",
+                        "tokens": [{"text": private, "is_final": True}],
+                    }
+                )
             )
-        )
+        elif isinstance(reply, dict):
+            async for message in ws:
+                if isinstance(message, str) and "finalize" in message:
+                    await ws.send(json.dumps(reply))
+                    break
+        else:
+            await ws.send(reply)
         await ws.wait_closed()
 
     provider_logger = logging.getLogger("puripuly_heart.providers.stt.soniox")
@@ -1754,10 +1805,17 @@ async def test_soniox_failure_metadata_survives_file_sink_without_external_conte
                     source_ranges=(),
                     context_only=False,
                 )
+                if expected["trigger"] == "fin":
+                    await session.seal_turn(
+                        identity,
+                        sealed_content_ranges=(),
+                        seal_reason="silence",
+                        observed_trailing_silence_ms=None,
+                    )
                 async with asyncio.timeout(2):
                     async for event in session.turn_events():
                         if isinstance(event, STTProviderTurnTerminal):
-                            assert event.failure_reason == "soniox_request_failed"
+                            assert (event.failure_reason or "none") == expected["reason"]
                             break
             finally:
                 await session.close()
@@ -1772,9 +1830,7 @@ async def test_soniox_failure_metadata_survives_file_sink_without_external_conte
     fields = dict(token.split("=", 1) for token in summaries[0].split() if "=" in token)
     assert fields["epoch"] == epoch
     assert fields["turn"] == identity.provider_turn_id
-    assert fields["server_error_code"] == ("503" if type(error_code) is int else "unclassified")
-    assert fields["reason"] == "soniox_request_failed"
-    assert fields["trigger"] == "provider_error"
+    assert {key: fields[key] for key in expected} == expected
     assert private not in persisted + live.getvalue()
     assert "fake_key" not in persisted + live.getvalue()
     assert "synthetic-key" not in persisted + live.getvalue()
@@ -2249,6 +2305,8 @@ def test_peer_revision_retention_is_bounded_and_legacy_logging_is_unchanged() ->
 
 
 def test_recognition_turn_metadata_survives_file_sink_without_content(tmp_path) -> None:
+    from puripuly_heart.providers.stt.soniox import _SAFE_EXCEPTION_TYPES
+
     recognition_logger = logging.getLogger(f"test.runtime_logging.recognition.{uuid4()}")
     recognition_logger.propagate = False
     previous_level = recognition_logger.level
@@ -2288,6 +2346,17 @@ def test_recognition_turn_metadata_survives_file_sink_without_content(tmp_path) 
         f"[VAD] committed channel=peer utterance_id={utterance} kind=onset "
         "applied_threshold=0.5000 onset_threshold=0.5 continuation_threshold=0.35 "
         "start_commit_chunks=3",
+        f"[Diagnostic][UIEventBridge] dashboard_translation_applied utterance_id={utterance} "
+        'channel=self source_label="Mic" dashboard_target_language=en '
+        "translation_target_language=zh-CN text_len=12",
+        f"[Diagnostic][UIEventBridge] dashboard_translation_applied utterance_id={utterance} "
+        'channel=peer source_label="Peer" dashboard_target_language=None '
+        "translation_target_language=None text_len=0",
+        *(
+            "[Soniox] session_fault channel=none utterance_id=none turn=none "
+            f"trigger=transport_error reason=soniox_connection_ended exception_type={name}"
+            for name in sorted(_SAFE_EXCEPTION_TYPES | {"none", "unclassified"})
+        ),
     ]
     rejected = [
         f"[Recognition] terminal channel=peer utterance_id={utterance} cause=private_reason",
@@ -2301,6 +2370,19 @@ def test_recognition_turn_metadata_survives_file_sink_without_content(tmp_path) 
         "[Recognition] unit_final channel=peer text=private-transcript",
         "[VAD] window channel=peer reason=private input_rms=0.1",
         "[VAD] committed channel=peer kind=onset kind=rollover private=1",
+        f"[Diagnostic][UIEventBridge] dashboard_translation_applied utterance_id={utterance} "
+        'channel=self source_label="private words" dashboard_target_language=en '
+        "translation_target_language=en text_len=12",
+        f"[Diagnostic][UIEventBridge] dashboard_translation_applied utterance_id={utterance} "
+        'channel=self source_label="Mic" dashboard_target_language=en '
+        "translation_target_language=private text_len=12",
+        f"[Diagnostic][UIEventBridge] dashboard_translation_applied utterance_id={utterance} "
+        'channel=self source_label="Mic" dashboard_target_language=en '
+        "translation_target_language=en text_len=12 text=private",
+        f"[Soniox] turn_end channel=peer utterance_id={utterance} trigger=private",
+        f"[Soniox] turn_end channel=peer utterance_id={utterance} trigger=fin reason=private",
+        f"[Soniox] turn_end channel=peer utterance_id={utterance} protocol_detail=private",
+        f"[Soniox] turn_end channel=peer utterance_id={utterance} exception_type=PrivateName",
     ]
     try:
         recognition_logger.setLevel(logging.INFO)

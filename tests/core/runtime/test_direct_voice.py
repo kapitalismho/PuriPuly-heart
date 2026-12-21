@@ -78,6 +78,7 @@ class Harness:
         *,
         track_continuations: bool = False,
         channel: str = "self",
+        source_language: str = "ko",
     ) -> None:
         self.sessions: dict[str, list[Session]] = {target: [] for target in targets}
         self.startup: dict[str, asyncio.Event] = {}
@@ -91,7 +92,7 @@ class Harness:
         self.echo: list[bool] = []
         self.channel = DirectVoiceChannel(
             channel=channel,
-            source_language="ko",
+            source_language=source_language,
             target_languages=targets,
             open_session=self.open_session,
             publish=self.publish,
@@ -195,6 +196,126 @@ async def test_target_first_and_canonical_source_across_utterances(clock):
         second = h.snapshots[-1]
         assert second.utterance_id == h.reservations[1] != final.utterance_id
         assert (second.source_text, second.translations) == ("", ("", "次"))
+    finally:
+        await h.channel.close()
+
+
+@pytest.mark.parametrize("channel", ["self", "peer"])
+async def test_buffered_sentence_burst_keeps_following_turn_aligned(clock, channel):
+    h = Harness(("ko",), channel=channel, source_language="en")
+    try:
+        h.channel.feed(b"\x01\x00", speech=True)
+        await clock.advance()
+        ko = h.sessions["ko"][0]
+        ko.source("Hello world!", "en")
+        ko.source("Second sentence here. Third sentence here.", "en")
+        ko.translation("안녕! 두 번째 문장. 세 번째 문장.")
+        ko.source("Fourth sentence here.", "en")
+        ko.translation("네 번째 문장.")
+        await clock.advance()
+
+        assert [(s.source_text, s.translations) for s in h.snapshots if s.final] == [
+            ("Hello world!", ("안녕!",)),
+            ("Second sentence here.", ("두 번째 문장.",)),
+            ("Third sentence here.", ("세 번째 문장.",)),
+            ("Fourth sentence here.", ("네 번째 문장.",)),
+        ]
+    finally:
+        await h.channel.close()
+
+
+@pytest.mark.parametrize("channel", ["self", "peer"])
+async def test_buffered_fast_target_splits_while_other_target_catches_up(clock, channel):
+    h = Harness(("ko", "ja"), channel=channel, source_language="en")
+    try:
+        h.channel.feed(b"\x01\x00", speech=True)
+        await clock.advance()
+        ko, ja = h.sessions["ko"][0], h.sessions["ja"][0]
+        ko.source("Hello world!", "en")
+        ko.translation("안녕 세상!")
+        ko.source("How are you today?", "en")
+        ko.source(" Where are you going?", "en")
+        ko.translation(" 잘 지내니?")
+        ko.translation(" 어디 가니?")
+        ja.translation("こんにちは世界！")
+        await clock.advance()
+        preview = h.snapshots[-1]
+        assert (preview.source_text, preview.translations) == (
+            "How are you today?",
+            ("잘 지내니?", ""),
+        )
+
+        ja.translation("お元気ですか？")
+        ja.translation("どこへ行きますか？")
+        await clock.advance()
+        assert [(s.source_text, s.translations) for s in h.snapshots if s.final] == [
+            ("Hello world!", ("안녕 세상!", "こんにちは世界！")),
+            ("How are you today?", ("잘 지내니?", "お元気ですか？")),
+            ("Where are you going?", ("어디 가니?", "どこへ行きますか？")),
+        ]
+    finally:
+        await h.channel.close()
+
+
+@pytest.mark.parametrize("channel", ["self", "peer"])
+@pytest.mark.parametrize(
+    ("question", "translated"),
+    [("How are you today?", "잘 지내니?"), ("Hi! How are you?", "안녕! 잘 지내니?")],
+)
+async def test_buffered_partial_translation_continues_on_its_own_turn(
+    clock, channel, question, translated
+):
+    h = Harness(("ko",), channel=channel, source_language="en")
+    try:
+        h.channel.feed(b"\x01\x00", speech=True)
+        await clock.advance()
+        ko = h.sessions["ko"][0]
+        ko.source("Hello world!", "en")
+        ko.source(f"{question} Where are you going?", "en")
+        ko.translation(f"안녕 세상! {translated} 어디 ")
+        await clock.advance()
+        preview = h.snapshots[-1]
+        assert (preview.source_text, preview.translations) == ("Where are you going?", ("어디",))
+
+        ko.translation("가니?")
+        await clock.advance()
+        assert [(s.source_text, s.translations) for s in h.snapshots if s.final] == [
+            ("Hello world!", ("안녕 세상!",)),
+            (question, (translated,)),
+            ("Where are you going?", ("어디 가니?",)),
+        ]
+    finally:
+        await h.channel.close()
+
+
+@pytest.mark.parametrize("overflow", ["source", "translation"])
+async def test_buffer_overflow_routes_fragment_to_split_remainder(clock, monkeypatch, overflow):
+    monkeypatch.setattr(direct_voice, "_MAX_CAPTION_CHARS", 24)
+    h = Harness(("ko", "ja"), source_language="en")
+    try:
+        h.channel.feed(b"\x01\x00", speech=True)
+        await clock.advance()
+        ko, ja = h.sessions["ko"][0], h.sessions["ja"][0]
+        ko.source("Hello world!", "en")
+        ko.translation("안녕 세상!")
+        if overflow == "source":
+            ko.source("Second one. Third", "en")
+            ko.translation("두 번째 문장. 세 번째 문장.")
+            ko.source(" sentence.", "en")
+            third = ("Third sentence.", ("세 번째 문장.", "三番目です。"))
+        else:
+            ko.source("Second one. Third one.", "en")
+            ko.translation("두 번째 문장. 세 번째 문장은")
+            ko.translation(" 조금 더 길어요.")
+            third = ("Third one.", ("세 번째 문장은 조금 더 길어요.", "三番目です。"))
+
+        ja.translation("二番目です。三番目です。")
+        await clock.advance()
+        assert [(s.source_text, s.translations) for s in h.snapshots if s.final] == [
+            ("Hello world!", ("안녕 세상!", "")),
+            ("Second one.", ("두 번째 문장.", "二番目です。")),
+            third,
+        ]
     finally:
         await h.channel.close()
 

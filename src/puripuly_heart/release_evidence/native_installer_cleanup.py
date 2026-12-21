@@ -184,8 +184,12 @@ def cleanup_plan(
         for row in _packaging_obsolete_files(json.loads(packaging_pruning_bytes), new).values():
             add_identity(row)
     if retired_python_bytes is not None:
-        for row in read_inventory(json.loads(retired_python_bytes), RETIRED_PYTHON_SCHEMA).values():
+        retired = json.loads(retired_python_bytes)
+        for row in read_inventory(retired, RETIRED_PYTHON_SCHEMA).values():
             add_identity(row)
+        for release in retired.get("releases", []):
+            for row in _read_owned_files(release["inventory"]).values():
+                add_identity(row)
     prompt_prefix = "app/puripuly_heart/data/prompts/"
     for key, row in new.items():
         if not key.startswith(prompt_prefix):

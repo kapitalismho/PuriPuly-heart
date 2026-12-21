@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$Root,
     [Parameter(Mandatory = $true)][string]$Plan,
-    [Parameter(Mandatory = $true)][string]$ResultFile
+    [Parameter(Mandatory = $true)][string]$ResultFile,
+    [string]$PreviousManifest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,6 +53,8 @@ public static class NativeLegacyCleanup
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern SafeFileHandle CreateFile(string path, uint access, uint sharing, IntPtr security, uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetFileAttributes(string path);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInfo info);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -110,6 +113,13 @@ public static class NativeLegacyCleanup
             return handle;
         }
         catch { handle.Dispose(); throw; }
+    }
+
+    static bool Absent(string path)
+    {
+        if (GetFileAttributes(path) != 0xFFFFFFFF) return false;
+        int error = Marshal.GetLastWin32Error();
+        return error == 2 || error == 3;
     }
 
     static bool LockAncestors(string path, List<SafeFileHandle> locks)
@@ -204,6 +214,7 @@ public static class NativeLegacyCleanup
                     throw new IOException("Invalid alternative owned identity");
         }
         string path = Path.Combine(root, relative);
+        if (Absent(path)) return false;
         var locks = new List<SafeFileHandle>();
         try
         {
@@ -301,21 +312,25 @@ public static class NativeLegacyCleanup
     foreach ($directory in $expectedDirectories) {
         if ($seen.Contains($directory)) { throw "Owned file is also a directory ancestor: $directory" }
     }
-    $directories = @($expectedDirectories | Sort-Object @{Expression = { ($_ -split '\\').Count }; Descending = $true}, @{Expression = { $_ }})
     [NativeLegacyCleanup]::CheckRoot($target)
-    $oldRuntime = [NativeLegacyCleanup]::ReadSnapshot($target, 'gpu-worker-runtime.json', $null)
-    $oldRuntimeFiles = @()
-    if ($null -ne $oldRuntime) {
+    function Read-CurrentPaths {
         $currentSnapshot = [NativeLegacyCleanup]::ReadSnapshot($target, 'native-artifact-manifest.json', [string]$document.native_manifest_sha256)
         if ($null -eq $currentSnapshot) { throw 'Current native artifact ownership manifest is missing' }
         $current = $currentSnapshot.Text | ConvertFrom-Json
         if (($current.schema -ne 'puripuly-heart/native-artifact-manifest/v1') -or ($current.inventory -isnot [Array])) {
             throw 'Invalid current native artifact ownership manifest'
         }
-        $currentPaths = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        $paths = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
         foreach ($item in $current.inventory) {
-            [void]$currentPaths.Add([NativeLegacyCleanup]::Relative([string]$item.path))
+            [void]$paths.Add([NativeLegacyCleanup]::Relative([string]$item.path))
         }
+        , $paths
+    }
+    $currentPaths = $null
+    $oldRuntime = [NativeLegacyCleanup]::ReadSnapshot($target, 'gpu-worker-runtime.json', $null)
+    $oldRuntimeFiles = @()
+    if ($null -ne $oldRuntime) {
+        $currentPaths = Read-CurrentPaths
         $prior = $oldRuntime.Text | ConvertFrom-Json
         if (($prior.schema_version -ne 1) -or ($prior.cpu_selection -cne 'upstream-cpuid') -or
             ([string]$prior.build_id -cnotmatch '^[0-9a-f]{32}$') -or ($prior.files -isnot [Array])) {
@@ -339,6 +354,42 @@ public static class NativeLegacyCleanup
     }
     $removed = 0
     $preserved = New-Object 'System.Collections.Generic.List[string]'
+    $previousFiles = New-Object 'System.Collections.Generic.List[object]'
+    if ($PreviousManifest) {
+        try {
+            if ($null -eq $currentPaths) { $currentPaths = Read-CurrentPaths }
+            $previous = Get-Content -LiteralPath $PreviousManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+            if (($previous.schema -ne 'puripuly-heart/native-artifact-manifest/v1') -or ($previous.inventory -isnot [Array])) {
+                throw 'Invalid previous native artifact ownership manifest'
+            }
+            foreach ($item in $previous.inventory) {
+                $relative = [NativeLegacyCleanup]::Relative([string]$item.path)
+                if ((($item.bytes -isnot [int]) -and ($item.bytes -isnot [long])) -or ($item.bytes -lt 0) -or
+                    ([string]$item.sha256 -cnotmatch '^[0-9a-f]{64}$')) {
+                    throw "Invalid previous owned identity: $relative"
+                }
+                if (!$currentPaths.Contains($relative) -and ($relative -ne 'gpu-worker-runtime.json') -and
+                    ![NativeLegacyCleanup]::Protected($relative)) {
+                    $previousFiles.Add($item)
+                }
+            }
+        } catch {
+            $previousFiles.Clear()
+            $preserved.Add("Previous version file list was not used: $($_.Exception.GetBaseException().Message)")
+        }
+    }
+    foreach ($item in $previousFiles) {
+        $ancestor = [IO.Path]::GetDirectoryName([NativeLegacyCleanup]::Relative([string]$item.path))
+        while ($ancestor) {
+            [void]$expectedDirectories.Add($ancestor)
+            $ancestor = [IO.Path]::GetDirectoryName($ancestor)
+        }
+        try {
+            if ([NativeLegacyCleanup]::File($target, [string]$item.path, [long]$item.bytes, [string]$item.sha256)) { $removed++ }
+        } catch {
+            $preserved.Add($_.Exception.GetBaseException().Message)
+        }
+    }
     foreach ($item in $document.inventory) {
         try {
             if ($null -ne $item.PSObject.Properties['alternative_identities']) {
@@ -368,6 +419,7 @@ public static class NativeLegacyCleanup
             $preserved.Add($_.Exception.GetBaseException().Message)
         }
     }
+    $directories = @($expectedDirectories | Sort-Object @{Expression = { ($_ -split '\\').Count }; Descending = $true}, @{Expression = { $_ }})
     foreach ($directory in $directories) {
         try {
             [NativeLegacyCleanup]::EmptyDirectory($target, $directory)
