@@ -47,6 +47,7 @@ class ChatGptOAuthLoopbackListener:
         self._event = threading.Event()
         self._lock = threading.Lock()
         self._result: ChatGptOAuthCallback | None = None
+        self._expected_state: str | None = None
         self._closed = False
         self._server = _LoopbackServer((CHATGPT_OAUTH_LOOPBACK_HOST, port), _handler_for(self))
         self.port = int(self._server.server_address[1])
@@ -56,6 +57,20 @@ class ChatGptOAuthLoopbackListener:
             daemon=True,
         )
         self._thread.start()
+
+    def expect_state(self, state: str) -> None:
+        if not isinstance(state, str) or not state:
+            raise ValueError("ChatGPT OAuth requires an expected state")
+        with self._lock:
+            if self._closed or self._event.is_set():
+                raise ChatGptOAuthLoopbackClosedError("ChatGPT OAuth loopback listener was closed")
+            if self._expected_state is not None and self._expected_state != state:
+                raise ValueError("ChatGPT OAuth expected state is already registered")
+            self._expected_state = state
+
+    def _accepts_state(self, state: str) -> bool:
+        with self._lock:
+            return not self._event.is_set() and self._expected_state == state
 
     @property
     def redirect_uri(self) -> str:
@@ -127,6 +142,12 @@ def _handler_for(listener: ChatGptOAuthLoopbackListener) -> type[BaseHTTPRequest
             if state is None or (code is None and error is None):
                 self.send_error(400)
                 return
+            if not listener._accepts_state(state):
+                self.send_error(400)
+                return
+            if code is not None and error is not None:
+                self.send_error(400)
+                return
             listener._complete(
                 ChatGptOAuthCallback(
                     state=state,
@@ -137,6 +158,10 @@ def _handler_for(listener: ChatGptOAuthLoopbackListener) -> type[BaseHTTPRequest
                 )
             )
             try:
+                if error is not None:
+                    self.send_response(204)
+                    self.end_headers()
+                    return
                 body = render_oauth_callback_completion_page(listener.locale)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
