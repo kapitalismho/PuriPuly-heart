@@ -751,6 +751,16 @@ class DirectVoiceChannel:
             self._next = remainder = self._new_turn()
             remainder.text[0] = source[cut:].lstrip()
             remainder.source_at = promoted.source_at
+            need = len(_sentence_ends(promoted.text[0]))
+            for index, text in enumerate(promoted.text[1:]):
+                boundary = _translation_cut("", text, need)
+                if boundary is None:
+                    continue
+                tail = text[boundary:].lstrip()
+                if tail:
+                    promoted.text[1 + index] = text[:boundary]
+                    remainder.text[1 + index] = tail
+                    remainder.translation_at[index] = promoted.translation_at[index]
         self._queue_snapshot(promoted, final=False)
         if cut is not None:
             self._close_source(now)
@@ -805,7 +815,12 @@ class DirectVoiceChannel:
                 turn.source_closed_at = now
             turn.done = [True] * len(turn.done)
             self._complete_turn(now)
-            self._append_text(index, text)
+            if self._turn.source_closed_at is None:
+                self._append_text(index, text)
+            elif index == 0:
+                self._route_source(text)
+            else:
+                self._route_translation(index - 1, text)
             return
         upcoming.text[index] += text
         if not text.isspace():
