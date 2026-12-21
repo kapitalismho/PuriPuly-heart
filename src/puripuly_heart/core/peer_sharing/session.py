@@ -166,7 +166,7 @@ class SharingSession:
         self._confirmed = False
         self._auth: _Authority | None = None
         self._ready = False
-        self._receive_capacity = True
+        self._receive_available = True
         self._publication_failed = False
         self._settled_at = 0.0
         self._links: dict[str, _Link] = {}
@@ -217,10 +217,6 @@ class SharingSession:
     @property
     def vrchat_required(self) -> bool:
         return self._vrchat
-
-    @property
-    def receive_capacity(self) -> bool:
-        return self._receive_capacity
 
     @property
     def settled(self) -> bool:
@@ -681,10 +677,10 @@ class SharingSession:
         self._refresh(events, now)
         return events
 
-    def set_receive_capacity(self, available: bool) -> list[SessionEvent]:
-        if self._receive_capacity == available:
+    def set_receive_available(self, available: bool) -> list[SessionEvent]:
+        if self._receive_available == available:
             return []
-        self._receive_capacity = available
+        self._receive_available = available
         events: list[SessionEvent] = []
         now = self._clock()
         self._expire(events, now)
@@ -714,7 +710,7 @@ class SharingSession:
         settled = bool(auth and now >= self._settled_at and auth.own_id not in ids)
         wants = bool(
             settled
-            and self._receive_capacity
+            and self._receive_available
             and auth
             and len(states) == len(auth.members) - 1
             and set(ids) == auth.members - {auth.own_id}
@@ -814,14 +810,14 @@ class SharingSession:
                     link.reject(events, peer)
                 else:
                     identity = (claim.member, claim.run, unit.unit_id)
-                    if identity not in self._seen:
+                    if unit.stage != "final" or identity not in self._seen:
                         value = ReceivedOriginal(self.session, claim.member, claim.run, gen, unit)
                         events.append(Original(value))
         self._refresh(events, now)
         return events
 
     def original_admitted(self, original: ReceivedOriginal) -> None:
-        if original.session == self.session:
+        if original.session == self.session and original.unit.stage == "final":
             self._seen.add((original.sender, original.run, original.unit.unit_id))
 
     def tick(self) -> list[SessionEvent]:
@@ -846,7 +842,12 @@ class SharingSession:
         self._expire(events, now)
         self._refresh(events, now)
         auth = self._auth
-        if not self._ready or auth is None or scope != self.scope or unit.unit_id in self._sent:
+        if (
+            not self._ready
+            or auth is None
+            or scope != self.scope
+            or (unit.stage == "final" and unit.unit_id in self._sent)
+        ):
             return events
         targets = tuple(self._destinations(now))
         largest_generation = max((claim.generation for _, claim in targets), default=1)
@@ -859,11 +860,13 @@ class SharingSession:
             **_wire.unit_fields(unit),
         }
         if _wire.parse_unit(frame) is None or not _wire.fits(frame):
-            self._publication_failed = True
-            self._ready = False
-            self._refresh(events, now)
+            if unit.stage == "final":
+                self._publication_failed = True
+                self._ready = False
+                self._refresh(events, now)
             return events
-        self._sent.add(unit.unit_id)
+        if unit.stage == "final":
+            self._sent.add(unit.unit_id)
         for peer, claim in targets:
             row = (
                 frame

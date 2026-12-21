@@ -92,6 +92,7 @@ class FakePeerCapture:
         self.generation = 1
         self.requested = False
         self.state = "running"
+        self.sharing_state_changed = None
 
     @property
     def snapshot(self):
@@ -119,9 +120,13 @@ class FakePeerCapture:
         if not effective:
             self.sharing_audio.discard()
         self.sharing_audio.route(self.requested and self.sharing_generation is not None)
+        if self.sharing_state_changed is not None:
+            self.sharing_state_changed()
 
 
 class FakeCloudCaptions:
+    shared_saturated = False
+
     def sharing_boundary(self):
         pass
 
@@ -341,7 +346,9 @@ async def test_auto_presentation_derives_routes_fallback_and_stop(monkeypatch):
         assert runtime.presentation().receive_route == "direct"
 
         peer_capture.set_listening(desired=False, effective=False)
-        run.apply([])
+        network.flush()
+        assert not network.remote.can_publish
+        assert network.remote.direct
         listen_off = runtime.presentation()
         assert listen_off.active is True
         assert listen_off.receive_route == "off"
@@ -349,7 +356,10 @@ async def test_auto_presentation_derives_routes_fallback_and_stop(monkeypatch):
         assert listen_off.direct_count == 0
         assert listen_off.outgoing_ready is True
         peer_capture.set_listening(desired=True, effective=True)
-        run.apply([])
+        network.flush()
+        assert not network.remote.can_publish
+        network.step(2)
+        assert network.remote.can_publish
         assert runtime.presentation().receive_route == "direct"
 
         scene.emit(observation("a", "abcde"))
@@ -447,6 +457,28 @@ async def test_manual_presentation_tracks_confirmation_pending(monkeypatch):
         assert network.remote_key_hex not in direct.participants[0].label
     finally:
         unsubscribe()
+        await runtime.close()
+
+
+async def test_start_without_listen_does_not_authorize_inbound_originals(monkeypatch):
+    runtime, network, scene, _, peer_capture, _, _ = build_runtime(monkeypatch)
+    peer_capture.set_listening(desired=False, effective=False)
+    try:
+        await runtime.start_auto()
+        scene.emit(observation("a", "ab"), True)
+        network.remote.observe_room(observation("b", "ab"))
+        network.remote.enable_auto()
+        network.remote.set_ready(True)
+        network.connect()
+        network.step(4)
+        assert network.remote.direct and not network.remote.can_publish
+        peer_capture.set_listening(desired=True, effective=False)
+        network.step(2)
+        assert not network.remote.can_publish
+        peer_capture.set_listening(desired=True, effective=True)
+        network.step(2)
+        assert network.remote.can_publish and runtime.direct
+    finally:
         await runtime.close()
 
 

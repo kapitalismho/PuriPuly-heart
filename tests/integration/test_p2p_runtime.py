@@ -7,6 +7,7 @@ import shutil
 import socket
 import time
 from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 
@@ -136,6 +137,62 @@ async def test_off_keeps_self_chat_and_mixed_peer_selected_mt(tmp_path, monkeypa
             "Ordinary mix."
         ]
         assert not any("Ordinary mix." in msg for msg in a.chat.messages)
+
+
+async def test_private_dht_slow_translation_and_one_way_listen(tmp_path, monkeypatch, isolated):
+    sent = []
+    send = p2p_transport.P2PTransport.send
+
+    def observe(transport, link, frame, **kwargs):
+        payload = json.loads(frame)
+        if payload["type"] == "original":
+            sent.append(payload["text"])
+        return send(transport, link, frame, **kwargs)
+
+    monkeypatch.setattr(p2p_transport.P2PTransport, "send", observe)
+    async with AsyncExitStack() as owned:
+        await owned.enter_async_context(private_dht(tmp_path, monkeypatch))
+        a, b = [
+            await owned.enter_async_context(participant(n, tmp_path / n, isolated, monkeypatch))
+            for n in ("A", "B")
+        ]
+        channel = b.sharing._channel
+        channel.cloud_captions = replace(channel.cloud_captions, max_requests=1)
+        await asyncio.gather(a.sharing.start_auto(), b.sharing.start_auto())
+        await until(lambda: a.scene.room_state()[0] and b.scene.room_state()[0], "both rooms")
+        await asyncio.sleep(1.7)
+        first, other = await asyncio.gather(a.start_piece(), b.start_piece())
+        await until(lambda: a.sharing.direct and b.sharing.direct, "both directions", 12)
+        held, queued = "First sentence.", "Next sentence."
+        gate = b.mt.gates[held] = asyncio.Event()
+        emit(first, held)
+        await until(lambda: held in b.mt.requests, "held translation")
+        emit(first, queued)
+        await until(
+            lambda: any(e.text == queued for e in b.pipeline.peer_runtime.translation_history),
+            "second original received while the only translation slot is busy",
+        )
+        assert b.sharing.direct and queued not in b.mt.requests
+        gate.set()
+        await until(lambda: b.captions(queued), "second translated caption")
+        assert b.mt.requests == [held, queued]
+        await a.seal(first)
+        listen = b.pipeline.peer_capture
+        await listen.apply_intent(listen.running_config, enabled=False)
+        await until(
+            lambda: not a.sharing._session.can_publish and a.sharing.direct,
+            "withdrawal acknowledged at sender",
+        )
+        assert not b.sharing.direct
+        private, reverse = "Local only.", "Reverse direction."
+        local = await a.start_piece()
+        emit(local, private)
+        emit(other, reverse)
+        await until(lambda: a.captions(reverse), "Listen off does not mute outgoing Self")
+        await a.seal(local)
+        await until(lambda: any(private in msg for msg in a.chat.messages), "ordinary Self chat")
+        assert sent == [held, queued, reverse]
+        assert private not in b.mt.requests
 
 
 async def test_private_dht_cutover_late_chat_and_clean_successor(tmp_path, monkeypatch, isolated):

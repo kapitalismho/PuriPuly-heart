@@ -84,7 +84,7 @@ class _SharingRun:
         except ValueError, RecursionError:
             return
         if isinstance(message, dict):
-            self._sync_receive_capacity()
+            self.sync_receive_availability()
             self.apply(self.session.receive(peer, message))
 
     def room(self, room: RoomObservation | None, vrchat_required: bool) -> None:
@@ -99,8 +99,8 @@ class _SharingRun:
     def _publish(self, scope: str, unit: SourceUnit) -> None:
         self.apply(self.session.publish(scope, unit))
 
-    def _sync_receive_capacity(self) -> None:
-        if events := self.session.set_receive_capacity(self.receiver.has_capacity):
+    def sync_receive_availability(self) -> None:
+        if events := self.session.set_receive_available(self.receiver.can_receive):
             self.apply(events)
 
     def apply(self, events: list[SessionEvent]) -> None:
@@ -129,7 +129,7 @@ class _SharingRun:
                     case Original(value=original):
                         if self.receiver.admit(original):
                             self.session.original_admitted(original)
-                        self._sync_receive_capacity()
+                        self.sync_receive_availability()
                     case Outbound(peer=peer, frame=frame):
                         link = self._links.get(peer)
                         if link is not None:
@@ -149,7 +149,7 @@ class _SharingRun:
 
     async def tick(self) -> None:
         while True:
-            self._sync_receive_capacity()
+            self.sync_receive_availability()
             self.apply(self.session.tick())
             await asyncio.sleep(0.1)
 
@@ -371,9 +371,7 @@ class PeerSharingRuntime:
             if any(claim.heartbeated for claim in claims):
                 return "game_audio", "heartbeat_timeout"
             return "connecting", None
-        if not session.receive_capacity or (
-            self._receiver is not None and not self._receiver.has_capacity
-        ):
+        if self._receiver is not None and not self._receiver.has_capacity:
             return "game_audio", "receiver_saturated"
         if session.wants_direct:
             if session.direct:
@@ -409,6 +407,8 @@ class PeerSharingRuntime:
             run.watching = True
             self._scene.set_room_observer(run.room)
             run.bound = True
+            self._peer_capture.sharing_state_changed = run.sync_receive_availability
+            run.sync_receive_availability()
             self._self_capture.bind_source_sender(run.sender)
             start_lifecycle_task(run.lifecycle, run.tick(), name="health")
             return run
@@ -455,6 +455,7 @@ class PeerSharingRuntime:
         run.apply(run.session.stop())
         if run.bound:
             run.bound = False
+            self._peer_capture.sharing_state_changed = None
             self._self_capture.bind_source_sender(None)
         try:
             await run.lifecycle.close()

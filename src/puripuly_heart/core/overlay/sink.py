@@ -265,6 +265,8 @@ class PeerCaptionLineagePort(Protocol):
 
 @runtime_checkable
 class PeerCaptionPresentationPort(Protocol):
+    async def withdraw_peer_preview(self, utterance_id: UUID) -> None: ...
+
     def peer_caption_translation_is_shown(
         self,
         utterance_id: UUID,

@@ -800,6 +800,7 @@ class PeerCaptureSessionOwner:
         self._publication_generation_activated: Callable[[int], None] | None = None
         self._publication_generation_retired: Callable[[int], None] | None = None
         self.sharing_audio = PeerRecoveryAudio()
+        self.sharing_state_changed: Callable[[], None] | None = None
         self._sharing_requested = False
         self._room_cut_generation: int | None = None
 
@@ -2912,6 +2913,8 @@ class PeerCaptureSessionOwner:
             if not running:
                 self.sharing_audio.discard()
             self.sharing_audio.route(self._sharing_requested and running)
+        if self.sharing_state_changed is not None:
+            self.sharing_state_changed()
         if self._state_changed is not None:
             self._state_changed(self.snapshot)
         self._maybe_log_smart_turn_state()

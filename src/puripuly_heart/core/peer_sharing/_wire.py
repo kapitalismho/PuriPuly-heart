@@ -8,7 +8,7 @@ from collections.abc import Mapping
 
 from .contracts import SourceUnit
 
-VERSION = 1
+VERSION = 2
 MAX_FRAME_BYTES = 32 * 1024
 _KEY = re.compile(r"[0-9a-f]{64}\Z")
 _HANDSHAKE = re.compile(r"[0-9a-f]{128}\Z")
@@ -68,6 +68,8 @@ def unit_fields(unit: SourceUnit) -> dict:
         "seal": unit.seal,
         "delay": unit.end_delay_s,
         "estimated": unit.estimated,
+        "stage": unit.stage,
+        "attempt": unit.attempt,
     }
 
 
@@ -79,23 +81,53 @@ def parse_unit(frame: Mapping) -> SourceUnit | None:
         frame.get("delay"),
         frame.get("estimated"),
     )
+    stage, attempt = frame.get("stage"), frame.get("attempt")
     if (
         "gap" not in frame
         or "seal" not in frame
+        or "stage" not in frame
+        or "attempt" not in frame
         or not field(unit_id, 256)
-        or not field(text, MAX_FRAME_BYTES)
-        or text.isspace()
-        or _SURROGATE.search(text) is not None
         or _SURROGATE.search(unit_id) is not None
+        or type(attempt) is not int
         or type(estimated) is not bool
         or not seconds(delay)
+        or stage not in ("preview", "cancel", "final")
         or (gap is not None and not seconds(gap))
         or seal not in (None, "silence", "decay")
-        or (estimated and (gap is not None or seal is not None))
-        or (not estimated and seal is None)
     ):
         return None
-    return SourceUnit(unit_id, text, gap, seal, delay, estimated)
+    if stage == "final":
+        if (
+            attempt != 0
+            or not field(text, MAX_FRAME_BYTES)
+            or text.isspace()
+            or _SURROGATE.search(text) is not None
+            or (estimated and (gap is not None or seal is not None))
+            or (not estimated and seal is None)
+        ):
+            return None
+    elif stage == "preview":
+        if (
+            attempt not in (1, 2)
+            or not field(text, MAX_FRAME_BYTES)
+            or _SURROGATE.search(text) is not None
+            or gap is not None
+            or seal is not None
+            or estimated
+            or delay != 0
+        ):
+            return None
+    elif (
+        attempt not in (1, 2)
+        or text != ""
+        or gap is not None
+        or seal is not None
+        or estimated
+        or delay != 0
+    ):
+        return None
+    return SourceUnit(unit_id, text, gap, seal, delay, estimated, stage, attempt)
 
 
 def fits(frame: Mapping) -> bool:

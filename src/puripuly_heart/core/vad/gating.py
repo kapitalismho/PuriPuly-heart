@@ -38,6 +38,7 @@ class SpeechChunk:
 
     chunk_capture: tuple[AudioCaptureSpan, ...] = ()
     speech_observed: bool = True
+    ends_segment: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,42 +343,36 @@ class VadGating:
             self._append_ring(chunk, capture)
             return events
 
+        self._speech_sample_count += int(chunk.size)
+        self._silence_run = 0 if self._last_observation_was_speech else self._silence_run + 1
+        reason: SpeechBoundaryReason = "silence"
+        seal = False
+        if self._silence_run and not self.external_delivery_boundaries:
+            seal = self._silence_run >= self.hangover_chunks
+            if (
+                not seal
+                and self._speech_sample_count > 4 * self.sample_rate_hz
+                and self._silence_run * self.chunk_samples * 1000 >= 192 * self.sample_rate_hz
+                and self.sharing_segments is not None
+                and self.sharing_segments()
+            ):
+                reason = "decay"
+                seal = True
+
         events.append(
             SpeechChunk(
                 self._utterance_id,
                 chunk=chunk.copy(),
                 chunk_capture=capture,
                 speech_observed=self._last_observation_was_speech,
+                ends_segment=seal,
             )
         )  # type: ignore[arg-type]
-        self._speech_sample_count += int(chunk.size)
-
-        if self._last_observation_was_speech:
-            self._silence_run = 0
-            self._append_ring(chunk, capture)
-            return events
-
-        self._silence_run += 1
-        trailing_silence_ms = self._trailing_silence_ms()
-        if self.external_delivery_boundaries:
-            self._append_ring(chunk, capture)
-            return events
-        reason: SpeechBoundaryReason = "silence"
-        if self.sharing_segments is not None and self.sharing_segments():
-            long_piece = self._speech_sample_count > 4 * self.sample_rate_hz
-            if long_piece:
-                reason = "decay"
-            threshold_ms = 192 if long_piece else 500
-            seal = (
-                self._silence_run * self.chunk_samples * 1000 >= threshold_ms * self.sample_rate_hz
-            )
-        else:
-            seal = self._silence_run >= self.hangover_chunks
         if seal:
             events.append(
                 SpeechEnd(
                     self._utterance_id,
-                    trailing_silence_ms=trailing_silence_ms,
+                    trailing_silence_ms=self._trailing_silence_ms(),
                     reason=reason,
                 )
             )  # type: ignore[arg-type]

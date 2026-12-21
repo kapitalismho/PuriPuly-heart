@@ -20,6 +20,8 @@ class SourceUnit:
     seal: Literal["silence", "decay"] | None
     end_delay_s: float
     estimated: bool
+    stage: Literal["preview", "cancel", "final"] = "final"
+    attempt: int = 0
 
 
 @dataclass(frozen=True, slots=True, repr=False)

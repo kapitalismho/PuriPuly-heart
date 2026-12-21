@@ -7,15 +7,20 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
+from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_OFFLINE_PROVIDERS
 from puripuly_heart.core.peer_sharing.contracts import SourceUnit
-from puripuly_heart.core.vad.gating import SpeechEnd, SpeechStart
+from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart
 
 if TYPE_CHECKING:
     import numpy as np
 
     from puripuly_heart.core.audio.format import AudioCaptureSpan
     from puripuly_heart.core.audio.ownership import CaptureStreamInput
-    from puripuly_heart.core.stt.backend import STTProviderTurnTerminal, STTRecognitionUnit
+    from puripuly_heart.core.stt.backend import (
+        STTProviderTurnIdentity,
+        STTProviderTurnTerminal,
+        STTRecognitionUnit,
+    )
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -31,6 +36,8 @@ class _Piece:
     gap: float | None
     end: float | None = None
     seal: Literal["silence", "decay"] | None = None
+    preview_sent: int = 0
+    preview_retired: int = 0
 
 
 class SelfSourceSender:
@@ -96,6 +103,7 @@ class SelfSourceCapture:
         self._member = provider
         self._started_at = sender.clock()
         self._epoch: str | None = None
+        self._session_seen = False
         self._epoch_scope: _Scope | None = None
         self._last_provider_audio: float | None = None
         self._failed = False
@@ -119,6 +127,8 @@ class SelfSourceCapture:
         return self._member == "gemini_transcribe" and self.sender.ready
 
     def cutoff(self) -> None:
+        for segment_id, piece in tuple(self._pieces.items()):
+            self._cancel_piece_preview(piece, segment_id)
         self._break_continuity()
         self._pieces.clear()
 
@@ -130,6 +140,7 @@ class SelfSourceCapture:
 
     def session_opened(self, epoch: str, member: str, scope: _Scope | None) -> None:
         self._epoch = epoch
+        self._session_seen = True
         self._sent_ids.clear()
         self._member = member
         self._epoch_scope = scope if scope is self.scope else None
@@ -139,6 +150,7 @@ class SelfSourceCapture:
 
     def session_retired(self, epoch: str | None) -> None:
         if self._epoch == epoch:
+            self.cancel_previews()
             self._epoch = None
             self._epoch_scope = None
             self._last_provider_audio = None
@@ -208,10 +220,12 @@ class SelfSourceCapture:
         if scope is None:
             return
         if event.boundary_reason == "source_discontinuity":
-            self._break_continuity()
             open_ids = [uid for uid, piece in self._pieces.items() if piece.seal is None]
             for uid in open_ids:
+                piece = self._pieces[uid]
+                self._cancel_piece_preview(piece, uid)
                 del self._pieces[uid]
+            self._break_continuity()
             self.sender.refresh()
         elif (
             event.speech_observed
@@ -225,6 +239,10 @@ class SelfSourceCapture:
         if scope is None:
             return
         if isinstance(event, SpeechStart):
+            for uid, piece in tuple(self._pieces.items()):
+                if piece.seal is None:
+                    self._cancel_piece_preview(piece, uid)
+                    self._pieces.pop(uid, None)
             if not event.chunk_capture or not (
                 self._owned(event.chunk_capture, event.chunk.size, scope)
                 and self._owned(event.pre_roll_capture, event.pre_roll.size, scope)
@@ -236,6 +254,11 @@ class SelfSourceCapture:
             self._pieces[event.utterance_id] = _Piece(scope, start, gap)
             if len(self._pieces) > 4096:
                 self._pieces.popitem(last=False)
+        elif isinstance(event, SpeechChunk):
+            if event.speech_observed:
+                piece = self._pieces.get(event.utterance_id)
+                if piece is not None:
+                    self._cancel_piece_preview(piece, event.utterance_id)
         elif isinstance(event, SpeechEnd):
             piece = self._pieces.get(event.utterance_id)
             end = self._last_speech
@@ -248,38 +271,121 @@ class SelfSourceCapture:
                 piece.end = self._previous_end = end
                 piece.seal = event.reason
             else:
+                if piece is not None:
+                    self._cancel_piece_preview(piece, event.utterance_id)
                 self._pieces.pop(event.utterance_id, None)
                 self._previous_end = None
 
+    def can_share_preview(self, segment_id: UUID) -> bool:
+        scope = self.scope
+        piece = self._pieces.get(segment_id)
+        return (
+            scope is not None
+            and piece is not None
+            and piece.scope is scope
+            and piece.end is None
+            and piece.seal is None
+            and self.provider in LOCAL_OFFLINE_PROVIDERS
+            and self.sender.sharing_segments()
+        )
+
+    def publish_preview(
+        self,
+        identity: STTProviderTurnIdentity,
+        attempt: int,
+        text: str,
+    ) -> bool:
+        segment_id = identity.segment.segment_id
+        if (
+            attempt not in (1, 2)
+            or not text.strip()
+            or identity.segment.activation_generation != self.generation
+            or (
+                self._session_seen
+                and (self._epoch is None or identity.provider_epoch_id != self._epoch)
+            )
+            or not self.can_share_preview(segment_id)
+        ):
+            return False
+        piece = self._pieces[segment_id]
+        if piece.preview_sent == attempt or attempt <= piece.preview_retired:
+            return False
+        if piece.preview_sent:
+            self._cancel_piece_preview(piece, segment_id)
+        piece.preview_sent = attempt
+        self.sender.publish(
+            piece.scope,
+            SourceUnit(str(segment_id), text, None, None, 0.0, False, "preview", attempt),
+        )
+        return True
+
+    def cancel_preview(self, segment_id: UUID, attempt: int | None = None) -> None:
+        piece = self._pieces.get(segment_id)
+        if piece is None or not piece.preview_sent:
+            return
+        if attempt is not None and piece.preview_sent != attempt:
+            return
+        self._cancel_piece_preview(piece, segment_id)
+
+    def cancel_previews(self) -> None:
+        for segment_id, piece in tuple(self._pieces.items()):
+            if piece.preview_sent:
+                self._cancel_piece_preview(piece, segment_id)
+
+    def _cancel_piece_preview(self, piece: _Piece, segment_id: UUID) -> None:
+        attempt = piece.preview_sent
+        if not attempt:
+            return
+        piece.preview_sent = 0
+        piece.preview_retired = max(piece.preview_retired, attempt)
+        scope = self.scope
+        if (
+            scope is None
+            or piece.scope is not scope
+            or self.provider not in LOCAL_OFFLINE_PROVIDERS
+            or not self.sender.sharing_segments()
+        ):
+            return
+        self.sender.publish(
+            piece.scope,
+            SourceUnit(str(segment_id), "", None, None, 0.0, False, "cancel", attempt),
+        )
+
     def discard_piece(self, unit_id: UUID) -> None:
-        self._pieces.pop(unit_id, None)
+        piece = self._pieces.pop(unit_id, None)
+        if piece is not None:
+            self._cancel_piece_preview(piece, unit_id)
 
     def segment_terminal(self, terminal: STTProviderTurnTerminal) -> None:
         identity = terminal.identity
-        piece = self._pieces.pop(identity.segment.segment_id, None)
+        segment_id = identity.segment.segment_id
+        piece = self._pieces.pop(segment_id, None)
         if identity.segment.activation_generation != self.generation:
             return
+        publish = (
+            piece is not None
+            and piece.scope is self.scope
+            and piece.end is not None
+            and piece.seal is not None
+            and terminal.outcome == "final"
+            and terminal.text_authority == "authoritative"
+            and bool(terminal.text.strip())
+            and (identity.recognizer_id or self.provider) != "gemini_transcribe"
+        )
+        if piece is not None and piece.preview_sent and not publish:
+            self._cancel_piece_preview(piece, segment_id)
         if self._epoch is None or identity.provider_epoch_id == self._epoch:
             if terminal.outcome in ("failed", "degraded", "expired"):
                 self._failed = terminal.channel_availability != "continue"
             elif terminal.outcome in ("final", "empty"):
                 self._failed = False
             self.sender.refresh()
-        if (
-            piece is None
-            or piece.scope is not self.scope
-            or piece.end is None
-            or piece.seal is None
-            or terminal.outcome != "final"
-            or terminal.text_authority != "authoritative"
-            or not terminal.text.strip()
-            or (identity.recognizer_id or self.provider) == "gemini_transcribe"
-        ):
+        if not publish or piece is None or piece.end is None:
             return
         self.sender.publish(
             piece.scope,
             SourceUnit(
-                str(identity.segment.segment_id),
+                str(segment_id),
                 terminal.text,
                 piece.gap,
                 piece.seal,

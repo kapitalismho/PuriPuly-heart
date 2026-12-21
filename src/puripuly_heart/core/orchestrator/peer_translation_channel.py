@@ -431,32 +431,46 @@ class PeerTranslationChannelOwner:
         scope: tuple[object, ...],
         generation: int,
     ) -> None:
-        order = self._allocate_publication_order(generation)
+        if unit.stage == "preview" and not self.cloud_captions.can_preview_shared():
+            return
+        order = self.cloud_captions.shared_preview_order(identity)
+        if order is None:
+            order = self._allocate_publication_order(generation)
         if not self.output_projection.output_runtime.peer_publication_is_authorized(
             generation, order
         ):
             return
-        self._unit_publication_order_by_generation = {generation: order}
+        self._unit_publication_order_by_generation = {
+            generation: self._publication_order_by_generation[generation]
+        }
         # A parked recognizer can keep the same provider epoch. Its next fresh
         # segment must start after any originals admitted during that pause.
         self._turn_order_offsets.clear()
+        run = FinalSpeakerRun(
+            unit.text, speaker, room, source="peer_sharing", attribution_state="identified"
+        )
+        config = self.translation_runtime_config_snapshot()
+        if unit.stage == "preview":
+            self.cloud_captions.preview_shared(
+                identity,
+                run,
+                generation=generation,
+                order=order,
+                scope=scope,
+                config=config,
+            )
+            return
         transcript = Transcript(
             identity,
             unit.text,
             True,
             self.clock.now(),
             "peer",
-            final_speaker_runs=(
-                FinalSpeakerRun(
-                    unit.text, speaker, room, source="peer_sharing", attribution_state="identified"
-                ),
-            ),
+            final_speaker_runs=(run,),
             publication_generation=generation,
             source_order=order,
         )
-        await self.cloud_captions.shared_final(
-            transcript, unit=unit, scope=scope, config=self.translation_runtime_config_snapshot()
-        )
+        await self.cloud_captions.shared_final(transcript, unit=unit, scope=scope, config=config)
 
     def _allocate_publication_order(
         self,

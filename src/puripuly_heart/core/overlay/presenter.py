@@ -303,6 +303,18 @@ class OverlayPresenter(OverlaySink):
         )
         return None if entry is None else self._fragment_state(entry)
 
+    async def withdraw_peer_preview(self, utterance_id: UUID) -> None:
+        async with self._ownership_transition_lock:
+            key = ("peer", utterance_id)
+            entry = self._entries.get(key)
+            if entry is None or entry.peer_caption_final:
+                return
+            self._presentation_state.remove_peer_caption(
+                key, reason="peer_caption_retired", now=self.clock.now(), seq=entry.last_updated_seq
+            )
+            self._drain_presentation_state_removals()
+            await self._publish_if_changed()
+
     def peer_caption_translation_is_shown(
         self,
         utterance_id: UUID,

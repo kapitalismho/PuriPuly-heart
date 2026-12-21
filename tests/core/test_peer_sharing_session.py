@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import deque
+from dataclasses import replace
 from itertools import combinations
 
 import pytest
@@ -34,6 +35,14 @@ def unit(uid="u1", text="  同じ。", *, gemini=False):
     return SourceUnit(
         uid, text, None if gemini else 0.43, None if gemini else "silence", 0.4, gemini
     )
+
+
+def preview(uid="u1", text="partial", attempt=1):
+    return SourceUnit(uid, text, None, None, 0.0, False, "preview", attempt)
+
+
+def cancel(uid="u1", attempt=1):
+    return SourceUnit(uid, "", None, None, 0.0, False, "cancel", attempt)
 
 
 class Network:
@@ -260,7 +269,7 @@ def test_proof_is_bound_to_actual_stream_sender_identity_and_consecutive_scope()
     lab.connect("a", "b")
     lab.step(3)
     assert b.direct
-    for altered in (hello, {**hello, "member": "usr_c"}, {**hello, "v": 2}):
+    for altered in (hello, {**hello, "member": "usr_c"}, {**hello, "v": 1}):
         lab.apply("b", b.receive(key("a"), altered))
         assert not b.direct and not b.can_publish
     for instance in ("wrld_y:1~friends(usr_z)", "wrld_x:1~friends(usr_z)"):
@@ -502,7 +511,7 @@ def test_established_former_neighbor_cannot_read_next_room_identity_or_reflect_p
     )
 
 
-@pytest.mark.parametrize("bad", [{"v": 2}, {"member": "usr_outsider"}, {"mac": "0" * 64}])
+@pytest.mark.parametrize("bad", [{"v": 1}, {"member": "usr_outsider"}, {"mac": "0" * 64}])
 def test_invalid_current_hello_revokes_proven_authority(bad):
     lab = Network("ab")
     lab.auto("ab")
@@ -613,3 +622,133 @@ def test_current_verified_room_claim_retains_link_through_idle_but_not_room_move
     assert a.retains_link(key("b")) and not a.direct
     lab.apply("b", b.observe_room(observation("b", "bc")))
     assert not a.retains_link(key("b"))
+
+
+def test_preview_cancel_retry_and_final_share_identity_in_order():
+    lab = Network("ab")
+    lab.auto("ab")
+    a, b = lab.clients.values()
+    lab.wire.clear()
+    lab.originals.clear()
+    sources = [
+        preview("u1", " partial ", 1),
+        cancel("u1", 1),
+        preview("u1", "more", 2),
+        cancel("u1", 2),
+        unit("u1", " authoritative "),
+    ]
+    for source in sources:
+        assert a.ready and b.direct
+        lab.say("a", source)
+    arrivals = [original for name, original in lab.originals if name == "b"]
+    assert [
+        (arrival.unit.unit_id, arrival.unit.stage, arrival.unit.attempt, arrival.unit.text)
+        for arrival in arrivals
+    ] == [
+        ("u1", "preview", 1, " partial "),
+        ("u1", "cancel", 1, ""),
+        ("u1", "preview", 2, "more"),
+        ("u1", "cancel", 2, ""),
+        ("u1", "final", 0, " authoritative "),
+    ]
+    frames = [
+        event.frame
+        for source, _, event in lab.wire
+        if source == "a" and event.frame["type"] == "original"
+    ]
+    assert [(frame["stage"], frame["attempt"]) for frame in frames] == [
+        ("preview", 1),
+        ("cancel", 1),
+        ("preview", 2),
+        ("cancel", 2),
+        ("final", 0),
+    ]
+    assert all(event.sensitive for _, _, event in lab.wire if event.frame["type"] == "original")
+    lab.say("a", unit("u1", " duplicate final "))
+    assert len([name for name, _ in lab.originals if name == "b"]) == 5
+
+
+def test_final_confirms_after_lost_preview_and_cancel():
+    lab = Network("ab")
+    lab.auto("ab")
+    a, b = lab.clients.values()
+    lab.originals.clear()
+    assert a.publish(a.scope, preview("u1", "lost", 1))
+    assert a.publish(a.scope, cancel("u1", 1))
+    lab.say("a", unit("u1", "authoritative"))
+    arrivals = [original for name, original in lab.originals if name == "b"]
+    assert [(o.unit.unit_id, o.unit.stage, o.unit.text) for o in arrivals] == [
+        ("u1", "final", "authoritative")
+    ]
+
+
+def test_oversized_or_malformed_optional_preview_does_not_fall_back_or_consume_id():
+    lab = Network("ab")
+    lab.auto("ab")
+    a, b = lab.clients.values()
+    lab.originals.clear()
+    malformed = SourceUnit("u1", "partial", 0.2, "silence", 0.0, False, "preview", 1)
+    for source in (preview("u1", "x" * (32 * 1024 + 1), 1), malformed):
+        events = a.publish(a.scope, source)
+        assert not any(
+            isinstance(event, Outbound) and event.frame["type"] == "original" for event in events
+        )
+        lab.apply("a", events)
+        assert a.ready and a.can_publish and b.direct
+    lab.say("a", unit("u1", "authoritative"))
+    assert [(o.unit.unit_id, o.unit.stage) for name, o in lab.originals if name == "b"] == [
+        ("u1", "final")
+    ]
+
+
+def test_preview_requires_listen_current_generation_and_authenticated_scope():
+    lab = Network("ab")
+    lab.auto("ab")
+    a, b = lab.clients.values()
+    lab.originals.clear()
+    lab.say("a", preview("u1", "partial", 1))
+    frame = next(
+        event.frame
+        for source, _, event in reversed(lab.wire)
+        if source == "a" and event.frame["type"] == "original"
+    )
+    assert len(lab.originals) == 1
+    for altered in (
+        {**frame, "session": "other"},
+        {**frame, "sender": "usr_c"},
+        {**frame, "run": "0" * 32},
+    ):
+        events = b.receive(key("a"), altered)
+        assert not any(isinstance(event, Original) for event in events)
+    stale = {**frame, "generation": b.generation - 1, "id": "stale"}
+    assert not any(isinstance(event, Original) for event in b.receive(key("a"), stale))
+    lab.apply("b", b.set_receive_available(False))
+    lab.step(2)
+    assert not b.direct
+    assert not any(
+        isinstance(event, Original) for event in b.receive(key("a"), {**frame, "id": "listen-off"})
+    )
+    lab.apply("b", b.set_receive_available(True))
+    lab.step(4)
+    assert b.direct
+    lab.say("a", preview("u2", "partial", 1))
+    fresh = next(
+        event.frame
+        for source, _, event in reversed(lab.wire)
+        if source == "a" and event.frame["type"] == "original"
+    )
+    assert len(lab.originals) == 2
+    events = b.receive(key("a"), {**fresh, "gap": 0.2})
+    assert not any(isinstance(event, Original) for event in events)
+    lab.apply("b", events)
+    assert not b.direct and not a.can_publish
+
+
+def test_manual_invitation_requires_current_wire_version():
+    lab = Network("ab")
+    for client in lab.clients.values():
+        client.observe_room(None, vrchat_required=False)
+    group, _ = lab.clients["a"].create_manual(ttl_s=60)
+    assert group.version == 2
+    lab.apply("b", lab.clients["b"].join_manual(replace(group, version=1)))
+    assert lab.clients["b"].topic is None and not lab.clients["b"].enabled

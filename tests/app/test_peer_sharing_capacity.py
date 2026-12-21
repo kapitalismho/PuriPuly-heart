@@ -46,8 +46,8 @@ class ReceiverNetwork(Network):
 
 
 async def test_saturated_listener_drains_and_reopens_without_revoking_its_own_source(monkeypatch):
-    async with route() as (receiver, _, harness, backend, events, _clock):
-        harness.peer_owner.cloud_captions.max_requests = 2
+    limits = {"max_requests": 1, "max_shared_waiting": 1}
+    async with route(caption_limits=limits) as (receiver, _, harness, backend, events, _clock):
         lab = ReceiverNetwork(receiver, monkeypatch)
         lab.auto("abc")
         a, b, c = lab.clients.values()
@@ -59,13 +59,15 @@ async def test_saturated_listener_drains_and_reopens_without_revoking_its_own_so
         packet = next(e.frame for e in queued if isinstance(e, Outbound) and e.peer == key("b"))
         offered = b.receive(key("a"), packet)
         assert any(isinstance(e, Original) for e in offered)
-        lab.enqueue("a", a.publish(a.scope, unit("first", "first", gemini=True)))
+        lab.say("a", unit("first", "first", gemini=True))
+        assert receiver.direct and b.direct
         lab.enqueue("c", c.publish(c.scope, unit("second", "second", gemini=True)))
         lab.flush()
         lab.run.apply(offered)
         lab.deliver("a", "b", packet)
         await turn_loop()
-        assert [request.text for request in backend.calls] == ["first", "second"]
+        assert [request.text for request in backend.calls] == ["first"]
+        assert [e.text for e in harness.peer_runtime.translation_history] == ["first", "second"]
         assert not receiver.direct and not b.direct and a.direct and c.direct
         assert b.scope == scope and b.ready and b.can_publish
         lab.say("b", unit("reverse", "reverse", gemini=True))
@@ -73,10 +75,13 @@ async def test_saturated_listener_drains_and_reopens_without_revoking_its_own_so
         lab.say("a", unit("fallback", "fallback", gemini=True))
         assert [dest for _, dest, e in lab.wire if e.frame.get("id") == "fallback"] == ["c"]
 
-        backend.completions[0].set_result(None)
-        await turn_loop()
         lab.step(3)
         assert not receiver.direct and not b.direct
+        backend.completions[0].set_result(None)
+        await turn_loop()
+        assert [request.text for request in backend.calls] == ["first", "second"]
+        lab.step(4)
+        assert b.direct and receiver.direct and b.scope == scope
         backend.completions[1].set_result(None)
         await receiver.drain_direct()
         await idle(harness)
@@ -84,8 +89,6 @@ async def test_saturated_listener_drains_and_reopens_without_revoking_its_own_so
             "first",
             "second",
         ]
-        lab.step(4)
-        assert b.direct and receiver.direct and b.scope == scope
         backend.block = False
         lab.deliver("a", "b", packet)
         retransmit = {**packet, "generation": b.generation}

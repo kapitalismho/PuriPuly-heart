@@ -389,6 +389,18 @@ class OutputRuntime:
         async with self._batch_admission.lock:
             self._supersede_peer_previews(unit_ids)
 
+    def withdraw_peer_preview(self, utterance_id: UUID) -> None:
+        async def withdraw() -> None:
+            await self.supersede_peer_caption_previews((utterance_id,))
+            self._peer_caption_admission_started_at.pop(utterance_id, None)
+            sink = self.overlay_sink
+            if isinstance(sink, PeerCaptionPresentationPort):
+                await sink.withdraw_peer_preview(utterance_id)
+
+        task = self._create_task(withdraw(), task_name="withdraw-peer-preview")
+        self._active_delivery_tasks.add(task)
+        task.add_done_callback(self._active_delivery_tasks.discard)
+
     async def freeze_peer_caption_preview(self, utterance_id: UUID) -> None:
         sink = self.overlay_sink
         if isinstance(sink, PeerCaptionAdmissionPort):
