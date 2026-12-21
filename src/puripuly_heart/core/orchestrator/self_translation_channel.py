@@ -15,6 +15,7 @@ from puripuly_heart.core.audio.ownership import (
     AudioSegmentTerminalReceipt,
     OwnedStreamInput,
     OwnedVadEvent,
+    SegmentContinuation,
 )
 from puripuly_heart.core.clock import Clock
 from puripuly_heart.core.diagnostics import current_diagnostic_operation
@@ -355,6 +356,8 @@ class SelfTranslationChannelOwner:
         if owned is None:
             await self.local_asr_runtime.handle_vad_event("self", vad_event)
         else:
+            if isinstance(vad_event, SpeechEnd) and low_latency_mode:
+                owned = self._continue_recognition(owned)
             await self.local_asr_runtime.handle_owned_vad_event("self", owned)
         if isinstance(vad_event, SpeechEnd):
             await self.local_asr_runtime.commit_handoff("self")
@@ -406,6 +409,27 @@ class SelfTranslationChannelOwner:
             owned,
             preview_attempt=observation.preview_attempt,
             preview_budget_ms=remaining * 1000 // rate,
+        )
+
+    def _continue_recognition(self, owned: OwnedVadEvent) -> OwnedVadEvent:
+        segment = owned.segment
+        if (
+            segment.settings.provider_id not in LOCAL_OFFLINE_PROVIDERS
+            or segment.identity not in self._acoustic_continuations
+        ):
+            return owned
+        buffer = self.merge_buffer
+        continues = (
+            buffer is not None
+            and buffer.recognition_stream is None
+            and buffer.recognition_scope == segment.settings.recognition_scope
+        )
+        return replace(
+            owned,
+            continuation=SegmentContinuation(
+                segment_ids=tuple(buffer.utterance_ids) if continues else (),
+                is_current=lambda: self.merge_buffer is buffer,
+            ),
         )
 
     def _can_pretranslate(self) -> bool:
@@ -732,6 +756,7 @@ class SelfTranslationChannelOwner:
                         confirmed=(
                             event.outcome == "final" and event.text_authority == "authoritative"
                         ),
+                        continued_segment_ids=event.continued_segment_ids,
                     )
                 await self._settle_scoped_terminal(event)
             elif event.text and event.text_authority != "none":
@@ -824,6 +849,7 @@ class SelfTranslationChannelOwner:
         context: ReadingContext,
         *,
         confirmed: bool = False,
+        continued_segment_ids: tuple[UUID, ...] = (),
     ) -> None:
         recognition_scope = self._recognition_scope(identity)
         pretranslation_id = None
@@ -906,6 +932,7 @@ class SelfTranslationChannelOwner:
             recognition_scope=recognition_scope,
             source_identity=identity.segment,
             pretranslation_id=pretranslation_id,
+            continued_segment_ids=continued_segment_ids,
         )
 
     async def _settle_scoped_terminal(self, terminal: STTProviderTurnTerminal) -> None:
@@ -1625,6 +1652,8 @@ class SelfTranslationChannelOwner:
         parts = []
         previous = ""
         for uid, part in zip(buffer.utterance_ids, buffer.parts, strict=True):
+            if not part:
+                continue
             context = buffer.reading_contexts.get(uid, ReadingContext())
             if previous and self._needs_space(previous, part):
                 parts.append((" ", replace(context, language_runs=(), detected_language="")))
@@ -1932,6 +1961,7 @@ class SelfTranslationChannelOwner:
         source_identity: AudioSegmentIdentity | None = None,
         recognition_stream: RecognitionStreamIdentity | None = None,
         pretranslation_id: UUID | None = None,
+        continued_segment_ids: tuple[UUID, ...] = (),
     ) -> None:
         text = transcript.text if transcript.recognition_origins else transcript.text.strip()
         if not text:
@@ -1972,6 +2002,9 @@ class SelfTranslationChannelOwner:
         )
         if buffer.resume_utterance_id == acoustic_id:
             self._clear_resume_state(buffer)
+        for index, utterance_id in enumerate(buffer.utterance_ids):
+            if utterance_id in continued_segment_ids:
+                buffer.parts[index] = ""
         self._upsert_merge_part(buffer, transcript.utterance_id, text)
         context = transcript.reading_context
         if text != transcript.text:

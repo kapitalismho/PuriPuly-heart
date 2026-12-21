@@ -205,12 +205,19 @@ class AudioRetentionBinding:
 
 
 @dataclass(frozen=True, slots=True)
+class SegmentContinuation:
+    segment_ids: tuple[UUID, ...]
+    is_current: Callable[[], bool] = field(compare=False, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class OwnedVadEvent:
     event: object
     segment: AudioSegmentSnapshot
     retention: AudioRetentionBinding | None = None
     preview_attempt: int = 0
     preview_budget_ms: int = 0
+    continuation: SegmentContinuation | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -29,6 +29,7 @@ from puripuly_heart.core.network_diagnostics import (
 from puripuly_heart.core.stt.backend import (
     PermanentSTTScopedSessionError,
     STTChannelAvailability,
+    STTContinuationSession,
     STTFinalSpeakerEvidence,
     STTIndependentRecognitionSession,
     STTLocalPreviewSession,
@@ -1520,6 +1521,8 @@ class ScopedRecognitionEngine:
                 _, content_ranges = self._source_after_frontier(
                     content_ranges, turn.source_frontier
                 )
+            if owned.continuation is not None and isinstance(session, STTContinuationSession):
+                session.continue_from(turn.identity, owned.continuation)
             sent = await self._run_write(
                 session,
                 turn,
@@ -2158,6 +2161,12 @@ class ScopedRecognitionEngine:
         stats.seal_reason = None
         stats.preview_expires_at_s = None
         return True
+
+    @staticmethod
+    def _continuation_suffix(terminal: STTProviderTurnTerminal | STTProviderInputTerminal) -> str:
+        if isinstance(terminal, STTProviderTurnTerminal) and terminal.continued_segment_ids:
+            return f" continued_segments={len(terminal.continued_segment_ids)}"
+        return ""
 
     def _seal_recognition_units(self, seal_reason: str) -> str:
         stats = self._unit_state
@@ -3060,7 +3069,7 @@ class ScopedRecognitionEngine:
                     if terminal.outcome == "submitted"
                     and turn.seal_reason is not None
                     and turn.identity.provider_epoch_id == self._provider_epoch_id
-                    else ""
+                    else self._continuation_suffix(terminal)
                 ),
             )
             if (

@@ -18,6 +18,7 @@ from puripuly_heart.app.ports.asr_worker import (
 from puripuly_heart.core.audio.ownership import (
     AudioSegmentIdentity,
     AudioSegmentSettingsSnapshot,
+    SegmentContinuation,
 )
 from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_GPU_MODEL_ID,
@@ -1298,3 +1299,74 @@ async def test_scoped_abort_drains_staging_or_already_started_inference(
         await backend.close()
         await runtime.close()
     assert not paths[0].exists()
+
+
+@pytest.mark.parametrize(
+    ("case", "language", "source_mode", "texts", "lengths", "text", "joined"),
+    [
+        ("joined", "ko", "manual", ["one", "one two"], [160, 480], "one two", True),
+        ("empty", "ko", "manual", ["one", "", "two"], [160, 480, 320], "two", False),
+        ("hallucination", "ko", "manual", ["one", "acia", "two"], [160, 480, 320], "two", False),
+        ("stale", "ko", "manual", ["one", "one two", "two"], [160, 480, 320], "two", False),
+        ("japanese", "ja", "manual", ["one", "two"], [160, 320], "two", False),
+        ("auto", None, "auto", ["one", "two"], [160, 320], "two", False),
+    ],
+)
+async def test_self_gpu_continuation_decodes_retained_audio_together(
+    case, language, source_mode, texts, lengths, text, joined, tmp_path, monkeypatch
+):
+    runtime = FakeSharedGpuRuntime()
+    runtime.model_arch = "qwen3_asr"
+    pending = iter(texts)
+    submit = runtime.submit
+
+    async def submit_next(*args, **kwargs):
+        runtime.text = next(pending)
+        return await submit(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "submit", submit_next)
+    backend = LocalGpuSTTBackend(
+        runtime=runtime,
+        channel="self",
+        model_path=tmp_path / "model.gguf",
+        model_id=LOCAL_QWEN_GPU_MODEL_ID,
+        device_id="vk:0",
+        source_mode=source_mode,
+        language_hint=language,
+    )
+    session = await backend.open_session(projection=SCOPED_PROJECTION)
+    events = session.turn_events()
+    turns = [_scoped_request(order, channel="self") for order in (1, 2)]
+    try:
+        for index, turn in enumerate(turns):
+            await session.begin_turn(turn)
+            await session.send_turn_audio(
+                turn.identity,
+                b"\x00\x40" * 160 * (index + 1),
+                payload_sequence=1,
+                source_ranges=(),
+                context_only=False,
+            )
+            session.continue_from(
+                turn.identity,
+                SegmentContinuation(
+                    tuple(earlier.identity.segment.segment_id for earlier in turns[:index]),
+                    lambda: case != "stale",
+                ),
+            )
+            await session.seal_turn(
+                turn.identity,
+                sealed_content_ranges=(),
+                seal_reason="silence",
+                observed_trailing_silence_ms=400,
+            )
+            terminal = await asyncio.wait_for(anext(events), 1)
+        assert terminal.identity == turns[1].identity and terminal.outcome == "final"
+        assert terminal.text == text
+        assert terminal.continued_segment_ids == (
+            (turns[0].identity.segment.segment_id,) if joined else ()
+        )
+        assert [samples.size for _, samples, _, _ in runtime.submissions] == lengths
+    finally:
+        await session.close()
+        await backend.close()
