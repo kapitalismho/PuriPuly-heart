@@ -10,20 +10,12 @@ from puripuly_heart.config.desktop_overlay_values import (
 )
 from puripuly_heart.core.overlay.protocol import OverlayPresentationSnapshot
 from puripuly_heart.ui.fonts import FONT_FAMILY_NOTO_SANS_CJK_JP
-from puripuly_heart.ui.theme import COLOR_BACKGROUND
+from puripuly_heart.ui.theme import COLOR_BACKGROUND, SPEAKER_COLORS
 
 if TYPE_CHECKING:
     from puripuly_heart.core.readings import ReadingAnnotation
 
 _DESKTOP_CAPTION_WHITE = "#FFFFFF"
-
-_DESKTOP_SPEAKER_COLORS = {
-    "gold": "#FFD700",
-    "cyan": "#40DBFF",
-    "coral": "#FF7F5C",
-    "blue": "#7593FF",
-    "gray": "#B4B4B4",
-}
 
 _DESKTOP_SPEAKER_DIVIDER_FILL = "#E6E6E6"
 
@@ -130,7 +122,7 @@ def _desktop_caption_color_for_channel(
     speaker_style: str | None = None,
 ) -> str:
     if channel == "peer":
-        return _DESKTOP_SPEAKER_COLORS.get(speaker_style or "", _DESKTOP_SPEAKER_COLORS["gray"])
+        return SPEAKER_COLORS.get(speaker_style or "", SPEAKER_COLORS["gray"])
     return _DESKTOP_CAPTION_WHITE
 
 
@@ -183,7 +175,7 @@ DESKTOP_CAPTION_MAPPING_TABLE: tuple[DesktopCaptionMappingRule, ...] = (
         role="peer_translation",
         slot="primary",
         promoted=False,
-        color=_DESKTOP_SPEAKER_COLORS["gray"],
+        color=SPEAKER_COLORS["gray"],
         priority="90 peer translated primary; newer appearance wins ties",
         truncation="max 2 lines; outranks older finalized source/self lines",
     ),

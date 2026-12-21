@@ -427,6 +427,7 @@ class PeerTranslationChannelOwner:
         *,
         identity: UUID,
         speaker: str,
+        palette_index: int | None,
         room: str,
         scope: tuple[object, ...],
         generation: int,
@@ -454,6 +455,7 @@ class PeerTranslationChannelOwner:
             self.cloud_captions.preview_shared(
                 identity,
                 run,
+                palette_index=palette_index,
                 generation=generation,
                 order=order,
                 scope=scope,
@@ -470,7 +472,9 @@ class PeerTranslationChannelOwner:
             publication_generation=generation,
             source_order=order,
         )
-        await self.cloud_captions.shared_final(transcript, unit=unit, scope=scope, config=config)
+        await self.cloud_captions.shared_final(
+            transcript, unit=unit, palette_index=palette_index, scope=scope, config=config
+        )
 
     def _allocate_publication_order(
         self,

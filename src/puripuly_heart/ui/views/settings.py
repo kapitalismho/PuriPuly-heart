@@ -192,8 +192,8 @@ from puripuly_heart.ui.components.settings.api_key_verification_controller impor
     CompletionHandler,
 )
 from puripuly_heart.ui.components.settings.card_kit import SettingsCardKit
+from puripuly_heart.ui.components.settings.direct_link_panel import DirectLinkPanel
 from puripuly_heart.ui.components.settings.presets_panel import PresetsPanel
-from puripuly_heart.ui.components.settings.source_sharing_panel import SourceSharingPanel
 from puripuly_heart.ui.components.settings.voice_control_panel import VoiceControlPanel
 from puripuly_heart.ui.components.settings_hub import SettingsCategory, SettingsHubShell
 from puripuly_heart.ui.components.shared_card_wrapper import SharedCardWrapper
@@ -1330,7 +1330,7 @@ class SettingsView(ft.Column):
             run_task=self._schedule_page_task,
             translation_label=self._translation_value_label,
         )
-        self._sharing_panel = SourceSharingPanel(
+        self._sharing_panel = DirectLinkPanel(
             kit,
             sharing=lambda: self.peer_sharing(),
             run_task=self._schedule_page_task,
@@ -1354,6 +1354,9 @@ class SettingsView(ft.Column):
             self._voice_panel.will_hide()
         elif key == "presets":
             self._presets_panel.will_hide()
+
+    def open_direct_link(self) -> None:
+        self._settings_hub.open_category("sharing")
 
     def bind_presets(self, controller: PresetController) -> None:
         self._presets_panel.bind(controller)

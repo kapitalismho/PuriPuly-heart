@@ -816,6 +816,11 @@ class ClipboardIntent:
 
 
 @dataclass(frozen=True, slots=True)
+class PeerSharingIntent:
+    enabled: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class IntegratedContextIntent:
     enabled: bool = True
 
@@ -912,6 +917,7 @@ class UserIntentSettings:
     secrets: SecretsIntent = field(default_factory=SecretsIntent)
     ui: UiIntent = field(default_factory=UiIntent)
     clipboard: ClipboardIntent = field(default_factory=ClipboardIntent)
+    peer_sharing: PeerSharingIntent = field(default_factory=PeerSharingIntent)
     integrated_context: IntegratedContextIntent = field(default_factory=IntegratedContextIntent)
     telemetry: TelemetryIntent = field(default_factory=TelemetryIntent)
     prompts: PromptIntent = field(default_factory=PromptIntent)
@@ -1099,6 +1105,11 @@ class PeerTranslationState:
 
 
 @dataclass(frozen=True, slots=True)
+class PeerSharingState:
+    notice_version: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class IntegratedContextState:
     bootstrapped: bool = False
 
@@ -1130,6 +1141,7 @@ class PersistedOperationalState:
     managed_connection: ManagedConnectionState = field(default_factory=ManagedConnectionState)
     github_star_prompt: GithubStarPromptState = field(default_factory=GithubStarPromptState)
     peer_translation: PeerTranslationState = field(default_factory=PeerTranslationState)
+    peer_sharing: PeerSharingState = field(default_factory=PeerSharingState)
     integrated_context: IntegratedContextState = field(default_factory=IntegratedContextState)
     main_input_hint: MainInputHintState = field(default_factory=MainInputHintState)
     telemetry: TelemetryOperationalState = field(default_factory=TelemetryOperationalState)
@@ -1251,6 +1263,8 @@ __all__ = [
     "OscIntent",
     "OverlayIntent",
     "PeerSTTIntent",
+    "PeerSharingIntent",
+    "PeerSharingState",
     "PeerTranslationState",
     "PersistedOperationalState",
     "ProcessCaptureTargetIntent",

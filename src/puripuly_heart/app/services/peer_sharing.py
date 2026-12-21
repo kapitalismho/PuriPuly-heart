@@ -4,36 +4,50 @@ import asyncio
 import json
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from puripuly_heart.app.p2p_transport import P2PTransport
 from puripuly_heart.app.ports.peer_sharing import (
     PeerSharingMode,
     PeerSharingParticipant,
+    PeerSharingParticipantState,
     PeerSharingPresentation,
     PeerSharingReceiveRoute,
+    PeerSharingSpeech,
     unavailable_presentation,
 )
 from puripuly_heart.config.settings_vnext.schema import CaptureTargetIntent
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.orchestrator.peer_translation_channel import PeerTranslationChannelOwner
+from puripuly_heart.core.overlay.protocol import SPEAKER_IDENTITY_STYLES
 from puripuly_heart.core.peer_sharing.contracts import RoomObservation, SourceUnit
 from puripuly_heart.core.peer_sharing.receiver import PeerOriginalReceiver
 from puripuly_heart.core.peer_sharing.sender import SelfSourceSender
 from puripuly_heart.core.peer_sharing.session import (
     Cutoff,
     ManualGroup,
-    ManualSnapshot,
     Original,
     Outbound,
     Route,
     SessionEvent,
     SharingSession,
     Topic,
+    VerifiedPeer,
     WireRevoked,
 )
 from puripuly_heart.core.runtime.peer_channel import PeerCaptureSessionOwner
 from puripuly_heart.core.runtime.self_capture import SelfCaptureSessionOwner
 from puripuly_heart.core.vrchat_scene_service import VrchatSceneService
+
+_PERSON_PALETTE = tuple(SPEAKER_IDENTITY_STYLES.index(style) for style in ("cyan", "coral", "blue"))
+_MAX_OTHERS = 3
+_ROOM_REASONS = frozenset({"fifth_participant", "room_ineligible", "roster_unknown"})
+
+
+@dataclass(slots=True)
+class _Person:
+    number: int
+    palette_index: int | None = None
 
 
 class _SharingRun:
@@ -49,6 +63,7 @@ class _SharingRun:
         self.ready = False
         self.watching = False
         self.bound = False
+        self.network_failed = False
         self._on_change = on_change
         self.lifecycle = LifecycleScope("PeerSharing")
         self._keys: dict[int, str] = {}
@@ -61,7 +76,12 @@ class _SharingRun:
             on_connect=self._connect,
             on_frame=self._frame,
             on_disconnect=self._disconnect,
+            on_failed=self._network_failed,
         )
+
+    def _network_failed(self) -> None:
+        self.network_failed = True
+        self.apply([])
 
     def _connect(self, link: int, key: bytes, handshake: bytes) -> None:
         peer = key.hex()
@@ -174,6 +194,9 @@ class PeerSharingRuntime:
         self._lock = asyncio.Lock()
         self._frozen = False
         self._observers: set[Callable[[PeerSharingPresentation], None]] = set()
+        self._speech_observers: set[Callable[[PeerSharingSpeech], None]] = set()
+        self._people: dict[str, _Person] = {}
+        self._senders: dict[str, int] = {}
         self._published: PeerSharingPresentation | None = None
 
     @property
@@ -184,16 +207,24 @@ class PeerSharingRuntime:
     def ready(self) -> bool:
         return self._run is not None and self._run.session.ready
 
-    @property
-    def manual_snapshot(self) -> ManualSnapshot | None:
-        return self._run.session.manual_snapshot if self._run is not None else None
-
     def presentation(self) -> PeerSharingPresentation:
         return self._build_presentation()
 
     def observe(self, callback: Callable[[PeerSharingPresentation], None]) -> Callable[[], None]:
         self._observers.add(callback)
         return lambda: self._observers.discard(callback)
+
+    def observe_speech(self, callback: Callable[[PeerSharingSpeech], None]) -> Callable[[], None]:
+        self._speech_observers.add(callback)
+        return lambda: self._speech_observers.discard(callback)
+
+    def _on_speech(self, sender: str, turn: str, kind: str, text: str, final: bool) -> None:
+        number = self._senders.get(sender)
+        if number is None:
+            return
+        speech = PeerSharingSpeech(number, turn, kind, text, final)
+        for callback in tuple(self._speech_observers):
+            callback(speech)
 
     def _presentation_changed(self) -> None:
         snapshot = self._build_presentation()
@@ -212,6 +243,7 @@ class PeerSharingRuntime:
         run = self._run
         session = self._session
         if run is None or session is None or not session.enabled:
+            self._identify({}, {})
             return PeerSharingPresentation(
                 available=True,
                 unavailable_reason=None,
@@ -220,38 +252,32 @@ class PeerSharingRuntime:
                 receive_route="off",
                 outgoing_ready=False,
                 participants=(),
-                direct_count=0,
                 fallback_reason=None,
-                confirmation_pending=False,
             )
         participants = self._participants(session)
-        confirmation_pending = session.confirmation_pending
         mode: PeerSharingMode = "manual" if session.manual else "auto"
         peer = self._peer_capture.snapshot
         listen_state = getattr(peer, "state", None)
         listen_faulted = getattr(listen_state, "value", listen_state) == "faulted"
         listen_desired = peer.desired_active
         listen_running = peer.effective_active and self._channel.accepting_events
-        if confirmation_pending:
-            route: PeerSharingReceiveRoute = "confirmation_needed"
-            fallback_reason = None
-        elif self.direct:
+        route: PeerSharingReceiveRoute
+        if self.direct:
             route = "direct"
             fallback_reason = None
+        elif run.network_failed:
+            route, fallback_reason = "off", "network_unavailable"
         elif not listen_running:
             if listen_desired:
                 route = "connecting"
                 fallback_reason = None
             else:
                 route = "off"
-                fallback_reason = "listen_unavailable" if listen_faulted else "listen_off"
+                _, fallback_reason = self._route_with_listener(session)
+                if fallback_reason not in _ROOM_REASONS:
+                    fallback_reason = "listen_unavailable" if listen_faulted else "listen_off"
         else:
             route, fallback_reason = self._route_with_listener(session)
-        direct_count = (
-            sum(1 for participant in participants if participant.verified)
-            if route == "direct"
-            else 0
-        )
         return PeerSharingPresentation(
             available=True,
             unavailable_reason=None,
@@ -260,40 +286,78 @@ class PeerSharingRuntime:
             receive_route=route,
             outgoing_ready=session.ready,
             participants=participants,
-            direct_count=direct_count,
             fallback_reason=fallback_reason,
-            confirmation_pending=confirmation_pending,
         )
 
-    @staticmethod
-    def _participants(session: SharingSession) -> tuple[PeerSharingParticipant, ...]:
-        claims = session.verified_peers
-        if session.manual:
-            by_peer = {claim.peer: claim for claim in claims}
-            participants = []
-            for index, peer in enumerate(session.manual_members, 1):
-                claim = by_peer.get(peer)
-                neutral = f"peer {index}"
-                if claim is None:
-                    participants.append(PeerSharingParticipant(neutral, False))
-                elif claim.member != peer and claim.member.startswith("usr_"):
-                    participants.append(PeerSharingParticipant(claim.member, True))
-                else:
-                    participants.append(PeerSharingParticipant(neutral, True))
-            return tuple(participants)
+    def _participants(self, session: SharingSession) -> tuple[PeerSharingParticipant, ...]:
         room = session.observed_room
-        if room is None:
+        claims = {
+            claim.peer if session.manual else claim.member: claim
+            for claim in session.verified_peers
+        }
+        if session.manual:
+            present = tuple(session.manual_members)
+        elif room is not None and room.own_id in room.members:
+            present = tuple(sorted(room.members - {room.own_id}))
+        else:
+            present = ()
+        if len(present) > _MAX_OTHERS:
+            self._people = {key: self._people[key] for key in present if key in self._people}
+            self._senders = {}
             return ()
-        excluded = {room.own_id} if room.own_id is not None else set()
-        others = sorted(room.members - excluded)
-        verified_members = {claim.member for claim in claims}
-        participants = [
-            PeerSharingParticipant(member, member in verified_members) for member in others
-        ]
-        seen = set(others)
-        for member in sorted(verified_members - seen):
-            participants.append(PeerSharingParticipant(member, True))
-        return tuple(participants)
+        people = self._identify(dict.fromkeys(present), claims)
+        names = room.names if room is not None else {}
+        return tuple(
+            PeerSharingParticipant(
+                person.number,
+                names.get(claims[identity].member if identity in claims else identity),
+                self._participant_state(claims.get(identity)),
+                person.palette_index,
+            )
+            for identity, person in sorted(people.items(), key=lambda item: item[1].number)
+        )
+
+    def _identify(
+        self, present: dict[str, None], claims: dict[str, VerifiedPeer]
+    ) -> dict[str, _Person]:
+        people = {key: person for key, person in self._people.items() if key in present}
+        for identity in present:
+            if identity not in people:
+                taken = {person.number for person in people.values()}
+                free = set(range(1, len(present) + 1)) - taken
+                people[identity] = _Person(min(free))
+        for identity, person in people.items():
+            if person.palette_index is None and identity in claims:
+                taken = {other.palette_index for other in people.values()}
+                person.palette_index = next(
+                    index for index in _PERSON_PALETTE if index not in taken
+                )
+        self._people = people
+        self._senders = {
+            claims[identity].member: person.number
+            for identity, person in people.items()
+            if identity in claims
+        }
+        if self._receiver is not None:
+            self._receiver.set_palette(
+                {
+                    claims[identity].member: person.palette_index
+                    for identity, person in people.items()
+                    if identity in claims and person.palette_index is not None
+                },
+                reserved=frozenset(
+                    person.palette_index
+                    for person in people.values()
+                    if person.palette_index is not None
+                ),
+            )
+        return people
+
+    @staticmethod
+    def _participant_state(claim: VerifiedPeer | None) -> PeerSharingParticipantState:
+        if claim is None or (claim.heartbeated and not claim.live):
+            return "absent"
+        return "preparing" if claim.heartbeated and not claim.ready else "connected"
 
     def _route_with_listener(
         self, session: SharingSession
@@ -326,20 +390,20 @@ class PeerSharingRuntime:
 
     def _manual_route(self, session: SharingSession) -> tuple[PeerSharingReceiveRoute, str | None]:
         peers = frozenset(session.manual_members)
-        if not peers:
-            return "waiting", None
         if len(peers) > 3:
             return "game_audio", "fifth_participant"
         room = session.observed_room
-        if session.confirmed and session.scope is not None:
+        if not peers and not session.vrchat_required:
+            return "waiting", None
+        if session.scope is not None:
             if session.vrchat_required:
                 if room is None or room.own_id is None:
                     return "waiting", None
                 return self._evaluate_claims(session, frozenset(room.members - {room.own_id}))
             return self._evaluate_claims(session, peers)
         if session.vrchat_required:
-            if room is None:
-                return "waiting", None
+            if room is None or len(room.members) < 2:
+                return "waiting", "not_together"
             if len(room.members) > 4:
                 return "game_audio", "fifth_participant"
             if not room.eligible:
@@ -394,6 +458,7 @@ class PeerSharingRuntime:
             return self._run
         if self._receiver is None:
             self._receiver = PeerOriginalReceiver(self._peer_capture, self._channel)
+            self._receiver.on_speech = self._on_speech
         if self._session is None:
             self._session = SharingSession()
         run = self._run = _SharingRun(
@@ -437,11 +502,6 @@ class PeerSharingRuntime:
         if self._frozen or self._run is None:
             return None
         return self._run.session.reinvite(ttl_s=ttl_s)
-
-    def confirm_manual(self, reviewed: ManualSnapshot) -> None:
-        if self._frozen or self._run is None:
-            raise RuntimeError("Peer sharing is not active")
-        self._run.apply(self._run.session.confirm_manual(reviewed))
 
     def freeze(self) -> None:
         self._frozen = True

@@ -641,6 +641,7 @@ class RuntimePipelineLauncher:
     chatgpt_session: ChatGptAccessTokenPort | None = None
     voice_settings: Callable[[], AppSettingsVNext | None] | None = None
     peer_voice_allowed: Callable[[], bool] | None = None
+    peer_sharing_sink: Callable[[PeerSharingRuntime | None], None] = lambda _sharing: None
     failed_resources: RuntimePipelineResourceOwner | None = field(
         init=False,
         default=None,
@@ -664,6 +665,7 @@ class RuntimePipelineLauncher:
         if self.sharing_resources is not None:
             await self.sharing_resources.close_peer_sharing()
             self.sharing_resources = None
+            self.peer_sharing_sink(None)
 
     async def retry_failed_cleanup(self) -> None:
         resources = self.failed_resources
@@ -742,6 +744,7 @@ class RuntimePipelineLauncher:
             peer.last_intent_enabled = inputs.peer_translation_enabled
             await self.configure_vrc_mic(enabled=inputs.osc.vrc_mic_intercept)
             self.sharing_resources = resources
+            self.peer_sharing_sink(pipeline.peer_sharing)
             return pipeline
         except BaseException as exc:
             try:

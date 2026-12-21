@@ -1544,6 +1544,7 @@ class OverlayPresenter(OverlaySink):
             attribution = assignment.attribution
             if (
                 attribution.state == "identified"
+                and attribution.source != "peer_sharing"
                 and attribution.source
                 and attribution.speaker_scope_id
                 and assignment.scope_order > self._active_speaker_order
@@ -1560,6 +1561,7 @@ class OverlayPresenter(OverlaySink):
             and entry.speaker_style not in (None, "gray")
             and entry.speaker_assignment is not None
             and entry.speaker_assignment.attribution.state == "identified"
+            and entry.speaker_assignment.attribution.source != "peer_sharing"
             and (
                 entry.speaker_assignment.attribution.source,
                 entry.speaker_assignment.attribution.speaker_scope_id,
@@ -1600,7 +1602,7 @@ class OverlayPresenter(OverlaySink):
         if attribution.key is None:
             return "gray", "malformed"
         scope = (attribution.source, attribution.speaker_scope_id)
-        if (
+        if attribution.source != "peer_sharing" and (
             scope == entry.speaker_handoff_scope
             or scope != self._active_speaker_scope
             or colored_old_scope

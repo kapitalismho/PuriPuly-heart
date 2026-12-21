@@ -9,6 +9,11 @@ from itertools import combinations
 import pytest
 
 from puripuly_heart.core.peer_sharing.contracts import RoomObservation, SourceUnit
+from puripuly_heart.core.peer_sharing.invitation import (
+    contains_invitation,
+    decode_invitation,
+    encode_invitation,
+)
 from puripuly_heart.core.peer_sharing.session import (
     Original,
     Outbound,
@@ -345,27 +350,24 @@ def register_manual(lab, names="ab"):
     return group
 
 
-def confirm(lab, names):
+def settle(lab, names):
     for n in names:
-        c = lab.clients[n]
-        lab.apply(n, c.confirm_manual(c.manual_snapshot))
-        lab.apply(n, c.set_ready(True))
+        lab.apply(n, lab.clients[n].set_ready(True))
     lab.step(4)
 
 
-def test_manual_secret_discovers_keys_without_prior_exchange_and_never_shrinks_on_loss():
+def test_invitation_admits_members_directly_and_a_brief_loss_keeps_them():
     lab = Network("abc")
     group = register_manual(lab)
     a, b, c = lab.clients.values()
     assert a.topic == b.topic and set(a.manual_members) == {key("b")}
     assert not a.direct and not b.direct
-    confirm(lab, "ab")
+    settle(lab, "ab")
     assert a.direct and b.direct
-    previous = a.manual_snapshot
     lab.say("a", unit())
     assert lab.originals[0][1].sender == key("a")
     lab.disconnect("a", "b")
-    assert a.manual_snapshot == previous and not a.direct
+    assert set(a.manual_members) == {key("b")} and not a.direct
     lab.connect("a", "b")
     lab.step(4)
     assert a.direct and b.direct
@@ -373,10 +375,8 @@ def test_manual_secret_discovers_keys_without_prior_exchange_and_never_shrinks_o
     lab.connect("a", "c")
     lab.connect("b", "c")
     assert not a.direct and not b.direct
-    assert a.manual_snapshot.members == frozenset(map(key, "abc"))
-    lab.apply("a", a.confirm_manual(previous))
-    assert a.scope is None
-    confirm(lab, "abc")
+    assert set(a.manual_members) == {key("b"), key("c")}
+    settle(lab, "abc")
     assert all(client.direct for client in lab.clients.values())
     lab.say("c", unit("manual"))
     assert {n for n, o in lab.originals if o.unit.unit_id == "manual"} == {"a", "b"}
@@ -390,18 +390,51 @@ def test_manual_secret_discovers_keys_without_prior_exchange_and_never_shrinks_o
     assert a.topic is None
 
 
-def test_manual_fifth_member_revokes_confirmation():
+def test_manual_fifth_member_stops_direct_delivery():
     lab = Network("abcde")
     group = register_manual(lab, "abcd")
-    confirm(lab, "abcd")
+    settle(lab, "abcd")
     a = lab.clients["a"]
     assert a.direct
     lab.apply("e", lab.clients["e"].join_manual(group))
     lab.connect("a", "e")
     assert not a.can_publish and not a.direct and a.scope is None
-    lab.apply("a", a.confirm_manual(a.manual_snapshot))
     lab.apply("a", a.set_ready(True))
     assert a.scope is None
+
+
+def test_remaining_members_continue_after_one_leaves():
+    lab = Network("abc")
+    register_manual(lab, "abc")
+    settle(lab, "abc")
+    a, b, c = lab.clients.values()
+    assert a.direct and b.direct and c.direct
+    lab.apply("c", c.stop())
+    assert set(a.manual_members) == {key("b")} and set(b.manual_members) == {key("a")}
+    settle(lab, "ab")
+    assert a.direct and b.direct
+    lab.say("a", unit("after"))
+    assert [n for n, o in lab.originals if o.unit.unit_id == "after"] == ["b"]
+
+
+def test_member_gone_for_a_minute_no_longer_holds_the_group_on_game_audio():
+    lab = Network("abc")
+    group = register_manual(lab, "abc")
+    settle(lab, "abc")
+    a, b, c = lab.clients.values()
+    lab.disconnect("a", "c")
+    lab.disconnect("b", "c")
+    lab.step(118)
+    assert set(a.manual_members) == {key("b"), key("c")} and not a.direct
+    lab.step(4)
+    assert set(a.manual_members) == {key("b")}
+    settle(lab, "ab")
+    assert a.direct and b.direct
+    lab.apply("c", c.join_manual(group))
+    lab.connect("a", "c")
+    lab.connect("b", "c")
+    settle(lab, "abc")
+    assert all(client.direct for client in lab.clients.values())
 
 
 def pass_time(lab, seconds):
@@ -412,7 +445,7 @@ def pass_time(lab, seconds):
 def test_manual_group_outlives_its_invitation_until_left_alone_for_ten_minutes():
     lab = Network("abc")
     group = register_manual(lab)
-    confirm(lab, "ab")
+    settle(lab, "ab")
     a, b, c = lab.clients.values()
     lab.step(240)
     assert a.direct and b.direct and a.can_publish
@@ -425,7 +458,7 @@ def test_manual_group_outlives_its_invitation_until_left_alone_for_ten_minutes()
     lab.step()
     assert a.topic is not None
     lab.connect("a", "b")
-    lab.step(4)
+    settle(lab, "ab")
     assert a.direct and b.direct
     lab.disconnect("a", "b")
     old_scope = a.scope
@@ -441,7 +474,7 @@ def test_manual_group_outlives_its_invitation_until_left_alone_for_ten_minutes()
 def test_reinvitation_keeps_the_group_and_admits_a_late_member():
     lab = Network("abc")
     group = register_manual(lab)
-    confirm(lab, "ab")
+    settle(lab, "ab")
     a, b, c = lab.clients.values()
     lab.step(240)
     fresh = b.reinvite()
@@ -453,7 +486,7 @@ def test_reinvitation_keeps_the_group_and_admits_a_late_member():
     lab.connect("a", "c")
     lab.connect("b", "c")
     assert set(a.manual_members) == {key("b"), key("c")}
-    confirm(lab, "abc")
+    settle(lab, "abc")
     assert all(client.direct for client in lab.clients.values())
     assert lab.clients["c"].reinvite() is not None
     lab.apply("a", a.stop())
@@ -469,12 +502,11 @@ def test_manual_in_vrchat_requires_observed_instance_and_verified_vr_id_not_only
     lab.connect("a", "b")
     for n, client in lab.clients.items():
         lab.apply(n, client.observe_room(observation(n, "ab"), vrchat_required=False))
-    confirm(lab, "ab")
+    settle(lab, "ab")
     assert a.direct and b.direct
     lab.say("a", unit())
     assert lab.originals[0][1].sender == member("a")
     lab.apply("a", a.observe_room(observation("a", "abc"), vrchat_required=False))
-    lab.apply("a", a.confirm_manual(a.manual_snapshot))
     assert a.scope is None and not a.direct and not b.direct
     lab.apply("a", a.observe_room(observation("a", "ab", "wrld_x:9", False), vrchat_required=False))
     assert a.topic is None
@@ -557,7 +589,7 @@ def test_unrelated_manual_secret_never_registers_even_on_existing_authenticated_
     lab.apply("b", b.join_manual(group))
     assert set(a.manual_members) == {key("b")}
     assert set(b.manual_members) == {key("a")}
-    confirm(lab, "ab")
+    settle(lab, "ab")
     assert a.direct and b.direct
 
 
@@ -602,14 +634,14 @@ def test_malformed_current_unit_drops_direct_without_disrupting_route_for_stale_
     assert [o.unit.unit_id for _, o in lab.originals] == ["u1"]
 
 
-def test_current_manual_enrollment_retains_link_without_confirming_or_forgetting_members():
+def test_current_manual_enrollment_retains_link_until_the_member_leaves():
     lab = Network("abc")
     group = register_manual(lab)
     a, b, c = lab.clients.values()
     lab.connect("a", "c")
     assert a.retains_link(key("b")) and not a.retains_link(key("c")) and not a.direct
     lab.apply("b", b.stop())
-    assert not a.retains_link(key("b")) and key("b") in a.manual_members
+    assert not a.retains_link(key("b")) and key("b") not in a.manual_members
     lab.apply("c", c.join_manual(group))
     assert a.retains_link(key("c")) and not a.direct
 
@@ -742,6 +774,28 @@ def test_preview_requires_listen_current_generation_and_authenticated_scope():
     assert not any(isinstance(event, Original) for event in events)
     lab.apply("b", events)
     assert not b.direct and not a.can_publish
+
+
+def test_pasted_invitation_text_joins_the_group_and_damage_is_refused():
+    lab = Network("ab")
+    a, b = lab.clients.values()
+    for client in (a, b):
+        client.observe_room(None, vrchat_required=False)
+    group, _ = a.create_manual()
+    text = encode_invitation(group)
+    assert text.isalnum()
+    assert contains_invitation(f"join me: {text} !")
+    assert contains_invitation(f"{text[:9]}\n{text[9:]}") and contains_invitation(text[:80])
+    assert not contains_invitation("PuriPuly is a lovely translator and we use it every day " * 4)
+    pasted = decode_invitation(f"  {text[:20]}\n{text[20:]} ")
+    lab.apply("b", b.join_manual(pasted))
+    lab.connect("a", "b")
+    settle(lab, "ab")
+    assert a.direct and b.direct
+    flipped = text[:20] + ("A" if text[20] != "A" else "B") + text[21:]
+    old = encode_invitation(replace(group, version=1))
+    for bad in ("", "PURI", "hello", text[:-3], text[5:], flipped, "PURI한글", old):
+        assert decode_invitation(bad) is None
 
 
 def test_manual_invitation_requires_current_wire_version():

@@ -15,6 +15,7 @@ import httpx
 import pytest
 
 from puripuly_heart.app import p2p_transport
+from puripuly_heart.core.overlay.protocol import SPEAKER_IDENTITY_STYLES
 from tests.integration.p2p_desktop import desktop_caption_destination
 from tests.integration.p2p_fixture import Sdk, emit, participant, submitted_callbacks, until
 from tests.providers.test_gemini_transcribe_reuse import _go_away, _interim
@@ -432,7 +433,9 @@ async def test_private_dht_cutover_late_chat_and_clean_successor(tmp_path, monke
     assert all(not psutil.pid_exists(int(pid)) for pid in pids.read_text().splitlines())
 
 
-async def test_manual_invitation_independent_confirmation(tmp_path, monkeypatch, isolated):
+async def test_manual_invitation_admits_directly_and_ends_when_left(
+    tmp_path, monkeypatch, isolated
+):
     async with AsyncExitStack() as owned:
         await owned.enter_async_context(private_dht(tmp_path, monkeypatch))
         peers = [
@@ -446,46 +449,35 @@ async def test_manual_invitation_independent_confirmation(tmp_path, monkeypatch,
         await b.sharing.join_manual(invitation)
 
         def registration_complete():
-            return all(
-                p.sharing.manual_snapshot and len(p.sharing.manual_snapshot.members) == 2
-                for p in peers
-            )
+            return all(len(p.sharing.presentation().participants) == 1 for p in peers)
 
         await until(registration_complete, "manual DHT discovery and registration", 12)
-        reviews = [p.sharing.manual_snapshot for p in peers]
         assert not any(p.sharing.direct for p in peers)
-        for p, review in zip(peers, reviews, strict=True):
-            p.sharing.confirm_manual(review)
         await asyncio.sleep(1.7)
         live, other = await asyncio.gather(a.start_piece(), b.start_piece())
         await until(
-            lambda: a.sharing.direct and b.sharing.direct, "confirmed manual group receives", 12
+            lambda: a.sharing.direct and b.sharing.direct, "invited manual group receives", 12
         )
+        heard = []
+        b.sharing.observe_speech(heard.append)
         text = "Manual group."
         emit(live, text)
-        await until(lambda: b.captions(text), "confirmed group translated at receiver")
-        await asyncio.gather(*(p.sharing.stop() for p in peers))
+        await until(lambda: b.captions(text), "invited group translated at receiver")
+        assert [(s.number, s.kind, s.text) for s in heard if s.final] == [
+            (1, "original", text),
+            (1, "translation", f"Read: {text}"),
+        ]
+        await b.sharing.stop()
+        await until(lambda: a.sharing.presentation().participants == (), "leaving is announced", 3)
+        await a.sharing.stop()
         await asyncio.gather(*(p.sharing.join_manual(invitation) for p in peers))
-        for p, old in zip(peers, reviews, strict=True):
-            p.sharing.confirm_manual(old)
-            assert p.sharing.manual_snapshot is None
+        for p in peers:
+            assert p.sharing.presentation().mode == "off"
             assert not p.sharing.direct
         replacement = await a.sharing.create_manual()
         await b.sharing.join_manual(replacement)
         await until(registration_complete, "replacement manual group registration", 12)
-        for p, old in zip(peers, reviews, strict=True):
-            p.sharing.confirm_manual(old)
-            assert p.sharing.manual_snapshot != old
-            assert not p.sharing.direct
-        emit(live, "Before reconfirmation.")
         await a.seal(live)
-        await until(
-            lambda: any("Before reconfirmation." in msg for msg in a.chat.messages),
-            "unconfirmed speech stays at Self",
-        )
-        assert b.mt.requests == [text]
-        for p in peers:
-            p.sharing.confirm_manual(p.sharing.manual_snapshot)
         await b.seal(other)
         await asyncio.sleep(1.7)
         for stream in (live, other):
@@ -493,7 +485,7 @@ async def test_manual_invitation_independent_confirmation(tmp_path, monkeypatch,
         await until(lambda: live.closed and other.closed, "retired manual-group streams closed")
         fresh, _ = await asyncio.gather(a.start_piece(previous=live), b.start_piece(previous=other))
         await until(
-            lambda: all(p.sharing.direct for p in peers), "fresh invite confirmed after stop", 12
+            lambda: all(p.sharing.direct for p in peers), "fresh invite admitted after stop", 12
         )
         emit(fresh, "Replacement group.")
         await until(
@@ -555,7 +547,11 @@ async def test_all_members_receive_independent_originals(
             await until(lambda: len(history) >= len(expected), "distinct remote caption contexts")
             assert sorted(entry.text for entry in history) == expected
             assert len({entry.utterance_id for entry in history}) == len(expected)
-            assert len(received_styles[i]) == len(expected)
+            people = p.sharing.presentation().participants
+            assert received_styles[i] == {
+                SPEAKER_IDENTITY_STYLES[person.palette_index] for person in people
+            }
+            assert len(received_styles[i]) == len(expected) and "gold" not in received_styles[i]
 
 
 @pytest.mark.parametrize(
@@ -607,10 +603,10 @@ async def test_held_original_follows_observed_room_not_start_request(
             try:
                 if transition == "new_manual_group":
                     await b.sharing.create_manual()
-                    assert b.sharing.manual_snapshot is not None
+                    assert b.sharing.presentation().mode == "manual"
                 elif transition == "invalid_join":
                     await b.sharing.join_manual(ManualGroup(b"", "", 0))
-                    assert b.sharing.manual_snapshot is None
+                    assert b.sharing.presentation().mode == "off"
                 stop = tasks.create_task(b.sharing.stop())
                 await until(
                     lambda: not b.sharing.direct and not b.sharing.ready, "stop revoked sharing"
@@ -641,4 +637,4 @@ async def test_held_original_follows_observed_room_not_start_request(
         assert b.mt.requests.count(text) == 1
         assert len(displayed) == (0 if transition in {"observed_move", "new_manual_group"} else 1)
         if transition == "queued_create":
-            assert b.sharing.manual_snapshot is not None
+            assert b.sharing.presentation().mode == "manual"

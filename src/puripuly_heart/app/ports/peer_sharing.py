@@ -2,26 +2,21 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import Literal, Protocol
 
-if TYPE_CHECKING:
-    from puripuly_heart.core.peer_sharing.session import ManualGroup, ManualSnapshot
+PEER_SHARING_NOTICE_VERSION = 1
 
 PeerSharingMode = Literal["off", "auto", "manual"]
-PeerSharingReceiveRoute = Literal[
-    "off",
-    "waiting",
-    "connecting",
-    "direct",
-    "game_audio",
-    "confirmation_needed",
-]
+PeerSharingReceiveRoute = Literal["off", "waiting", "connecting", "direct", "game_audio"]
+PeerSharingParticipantState = Literal["absent", "preparing", "connected"]
 
 
 @dataclass(frozen=True, slots=True)
 class PeerSharingParticipant:
-    label: str
-    verified: bool
+    number: int
+    name: str | None
+    state: PeerSharingParticipantState
+    palette_index: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,9 +28,16 @@ class PeerSharingPresentation:
     receive_route: PeerSharingReceiveRoute
     outgoing_ready: bool
     participants: tuple[PeerSharingParticipant, ...]
-    direct_count: int
     fallback_reason: str | None
-    confirmation_pending: bool
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PeerSharingSpeech:
+    number: int
+    turn: str
+    kind: Literal["original", "translation", "withdrawn"]
+    text: str = ""
+    final: bool = False
 
 
 def unavailable_presentation(reason: str = "pipeline_stopped") -> PeerSharingPresentation:
@@ -47,21 +49,15 @@ def unavailable_presentation(reason: str = "pipeline_stopped") -> PeerSharingPre
         receive_route="off",
         outgoing_ready=False,
         participants=(),
-        direct_count=0,
         fallback_reason=None,
-        confirmation_pending=False,
     )
 
 
 class PeerSharingActions(Protocol):
     @property
-    def direct(self) -> bool: ...
+    def notice_accepted(self) -> bool: ...
 
-    @property
-    def ready(self) -> bool: ...
-
-    @property
-    def manual_snapshot(self) -> ManualSnapshot | None: ...
+    async def accept_notice(self) -> None: ...
 
     def presentation(self) -> PeerSharingPresentation: ...
 
@@ -69,14 +65,16 @@ class PeerSharingActions(Protocol):
         self, callback: Callable[[PeerSharingPresentation], None]
     ) -> Callable[[], None]: ...
 
-    async def start_auto(self) -> None: ...
+    def observe_speech(
+        self, callback: Callable[[PeerSharingSpeech], None]
+    ) -> Callable[[], None]: ...
 
-    async def create_manual(self, *, ttl_s: float = 1800) -> ManualGroup: ...
-
-    def reinvite_manual(self, *, ttl_s: float = 1800) -> ManualGroup | None: ...
-
-    async def join_manual(self, group: ManualGroup) -> None: ...
-
-    def confirm_manual(self, reviewed: ManualSnapshot) -> None: ...
+    async def start(self) -> None: ...
 
     async def stop(self) -> None: ...
+
+    async def leave(self) -> None: ...
+
+    async def invite(self) -> str: ...
+
+    async def join(self, invitation: str) -> bool: ...

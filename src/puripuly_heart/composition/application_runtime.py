@@ -39,6 +39,7 @@ from puripuly_heart.app.ports.local_asr_production_evidence import (
 from puripuly_heart.app.ports.managed_gemma_translation import (
     ManagedGemmaTranslationSelection,
 )
+from puripuly_heart.app.ports.peer_sharing import PEER_SHARING_NOTICE_VERSION
 from puripuly_heart.app.ports.provider_channel_runtime import ProviderChannelResetPort
 from puripuly_heart.app.ports.provider_verifier import ProviderVerifierPort
 from puripuly_heart.app.ports.runtime_pipeline_lifecycle import (
@@ -120,6 +121,10 @@ from puripuly_heart.app.services.overlay.overlay_application import (
 )
 from puripuly_heart.app.services.overlay.overlay_calibration_application import (
     OverlayCalibrationApplicationOwner,
+)
+from puripuly_heart.app.services.peer_sharing_access import (
+    PeerSharingAccess,
+    PeerSharingPreferences,
 )
 from puripuly_heart.app.services.photo_application import PhotoApplicationOwner
 from puripuly_heart.app.services.preset_readiness import PresetReadiness
@@ -254,7 +259,11 @@ from puripuly_heart.config.provider_values import (
 from puripuly_heart.config.resolved import OVERLAY_TARGET_STEAMVR
 from puripuly_heart.config.runtime_resolution import stt_supports_auto_language_detection
 from puripuly_heart.config.service_endpoints import DEFAULT_PHOTO_RELAY_ENDPOINT
-from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.config.settings_vnext.schema import (
+    AppSettingsVNext,
+    PeerSharingIntent,
+    PeerSharingState,
+)
 from puripuly_heart.config.translation_values import TranslationModel
 from puripuly_heart.config.voice_routing import (
     DirectVoiceCredentialStatus,
@@ -289,6 +298,7 @@ from puripuly_heart.core.orchestrator.configuration import (
 )
 from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.peer_capture import PeerCaptureSessionSnapshot
+from puripuly_heart.core.peer_sharing.invitation import contains_invitation
 from puripuly_heart.core.photo.fonts import provision_photo_fonts
 from puripuly_heart.core.photo.protocol import PHOTO_MODELS
 from puripuly_heart.core.photo.quota import HeliumQuota
@@ -795,9 +805,7 @@ def compose_application_runtime(
                     managed_gemma=managed_gemma,
                     settings=current,
                     desired=True,
-                    selection=managed_gemma_demand_selection(
-                        current, self_capture_active=key[2]
-                    ),
+                    selection=managed_gemma_demand_selection(current, self_capture_active=key[2]),
                 )
 
         managed_gemma.schedule_demand_sync(
@@ -1512,7 +1520,7 @@ def compose_application_runtime(
 
     async def submit_clipboard(text: str) -> None:
         owner = pipeline.self_translation_channel
-        if owner is not None:
+        if owner is not None and not contains_invitation(text):
             await owner.submit_text(text, source="Clipboard")
 
     def require_clipboard() -> ClipboardAutoTranslationOwner:
@@ -2418,6 +2426,41 @@ def compose_application_runtime(
         on_self_capture_state(components.self_capture.snapshot)
         llm_connection_readiness.sync()
 
+    def peer_sharing_preferences() -> PeerSharingPreferences:
+        current = settings.canonical
+        if current is None:
+            return PeerSharingPreferences()
+        return PeerSharingPreferences(
+            notice_accepted=(
+                current.state.peer_sharing.notice_version >= PEER_SHARING_NOTICE_VERSION
+            ),
+            enabled=current.intent.peer_sharing.enabled,
+        )
+
+    async def save_peer_sharing_preferences(preferences: PeerSharingPreferences) -> None:
+        current = application.compatibility_settings()
+        if current is not None:
+            await application.apply_settings(
+                replace(
+                    current,
+                    intent=replace(
+                        current.intent, peer_sharing=PeerSharingIntent(preferences.enabled)
+                    ),
+                    state=(
+                        replace(
+                            current.state,
+                            peer_sharing=PeerSharingState(PEER_SHARING_NOTICE_VERSION),
+                        )
+                        if preferences.notice_accepted
+                        else current.state
+                    ),
+                )
+            )
+
+    peer_sharing = PeerSharingAccess(
+        preferences=peer_sharing_preferences, save=save_peer_sharing_preferences
+    )
+
     pipeline_launcher = RuntimePipelineLauncher(
         config_path=config_path,
         clock=clock,
@@ -2438,6 +2481,7 @@ def compose_application_runtime(
         chatgpt_session=chatgpt_session,
         voice_settings=lambda: None if ingress.frozen else settings.canonical,
         peer_voice_allowed=peer_activation_requested,
+        peer_sharing_sink=peer_sharing.attach,
     )
 
     runtime_components = RuntimeCompositionComponents(
@@ -2727,7 +2771,7 @@ def compose_application_runtime(
         osc_state_publisher=lambda: require_vrc_mic_sync().publish_delta(),
         runtime_control_authority=runtime_control_authority,
         runtime_control_activity=runtime_control_activity,
-        peer_sharing_provider=lambda: pipeline_launcher.peer_sharing,
+        peer_sharing=peer_sharing,
         photo_status_provider=photo_status,
         photo_coordinate_tester=photo_provider.test_coordinates,
         photo_policy_changed=photo_key_changed,
@@ -2902,6 +2946,7 @@ def compose_application_runtime(
     settings.observe_commits(on_settings_committed)
 
     def freeze_peer_sharing() -> None:
+        peer_sharing.cancel_resume()
         if (sharing := pipeline_launcher.peer_sharing) is not None:
             sharing.freeze()
 

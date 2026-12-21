@@ -5,8 +5,10 @@ current group knowledge on this stream. The hello MAC binds the member and both
 challenges to the authenticated handshake, including after a return to the same room.
 Someone who knows the full roster can impersonate a member with a modified client.
 A manual invitation additionally proves possession of its secret, not the identity
-of a human. Unobservable call movement and unregistered participants remain the
-user's responsibility. A disconnect does not remove a registered member.
+of a human, and it admits its holder without a further review. Unobservable call
+movement and unregistered participants remain the user's responsibility. A member
+who leaves is removed at once; one who only disconnects keeps the group on game
+audio until they return or have been gone for a minute.
 
 The receiver proposes its generation on each verified link. A matching heartbeat
 commits that proposal on that stream; it does not propose another generation.
@@ -29,6 +31,7 @@ _SETTLE_S = 1.0
 _MAX_INVITE_S = 24 * 60 * 60
 _INVITE_S = 30 * 60
 _ALONE_S = 10 * 60
+_ABSENT_S = 60
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -37,13 +40,6 @@ class ManualGroup:
     session: str
     expires_at: float
     version: int = _wire.VERSION
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ManualSnapshot:
-    session: str
-    revision: int
-    members: frozenset[str]
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -163,7 +159,7 @@ class SharingSession:
         self._company_at = 0.0
         self._retired: set[str] = set()
         self._members: dict[str, str] = {}
-        self._confirmed = False
+        self._lost_at: dict[str, float] = {}
         self._auth: _Authority | None = None
         self._ready = False
         self._receive_available = True
@@ -196,19 +192,6 @@ class SharingSession:
     @property
     def manual(self) -> bool:
         return self._manual is not None
-
-    @property
-    def confirmed(self) -> bool:
-        return self._confirmed
-
-    @property
-    def confirmation_pending(self) -> bool:
-        return (
-            self._manual is not None
-            and self._local_key is not None
-            and bool(self._members)
-            and not self._confirmed
-        )
 
     @property
     def observed_room(self) -> RoomObservation | None:
@@ -248,14 +231,6 @@ class SharingSession:
         return self._members.copy()
 
     @property
-    def manual_snapshot(self) -> ManualSnapshot | None:
-        if self._manual is None or self._local_key is None:
-            return None
-        return ManualSnapshot(
-            self._manual.session, self._revision, frozenset((*self._members, self._local_key))
-        )
-
-    @property
     def can_publish(self) -> bool:
         now = self._clock()
         return not self._expired(now) and any(self._destinations(now))
@@ -275,8 +250,8 @@ class SharingSession:
             self._retired.add(self._manual.session)
             self._manual = None
         self._open_until = float("inf")
-        self._confirmed = False
         self._members.clear()
+        self._lost_at.clear()
 
     def _expire(self, events: list[SessionEvent], now: float) -> None:
         if self._company():
@@ -284,6 +259,14 @@ class SharingSession:
         elif self._expired(now):
             self._enabled = False
             self._retire_manual()
+            self._reset(events, now)
+
+    def _forget_absent(self, events: list[SessionEvent], now: float) -> None:
+        gone = [peer for peer, since in self._lost_at.items() if now - since >= _ABSENT_S]
+        for peer in gone:
+            del self._lost_at[peer]
+            self._members.pop(peer, None)
+        if gone:
             self._reset(events, now)
 
     def _room_valid(self) -> bool:
@@ -316,8 +299,7 @@ class SharingSession:
             )
         topic = _wire.derive(manual.secret, "manual topic", manual.session).hex()
         if (
-            not self._confirmed
-            or own_id is None
+            own_id is None
             or self._local_key is None
             or not 1 <= len(self._members) <= 3
             or len(self._members) + 1 != len(members)
@@ -385,7 +367,6 @@ class SharingSession:
         if vrchat != self._vrchat or old_instance != (room.instance if room else None):
             self._move_room()
         self._room, self._vrchat = room, vrchat
-        self._confirmed = False
         now = self._clock()
         if self._expired(now):
             self._expire(events, now)
@@ -406,7 +387,6 @@ class SharingSession:
         if self._expired(now):
             self._expire(events, now)
         elif self._manual is not None:
-            self._confirmed = False
             self._members.pop(peer, None)
             self._reset(events, now)
             for key, link in self._links.items():
@@ -474,23 +454,6 @@ class SharingSession:
         self._reset(events, now)
         return events
 
-    def confirm_manual(self, reviewed: ManualSnapshot) -> list[SessionEvent]:
-        events: list[SessionEvent] = []
-        now = self._clock()
-        self._expire(events, now)
-        if (
-            self._manual is not None
-            and self._local_key is not None
-            and self.topic is not None
-            and 1 <= len(self._members) <= 3
-            and (not self._vrchat or len(self._room.members) == len(self._members) + 1)
-            and reviewed == self.manual_snapshot
-            and not self._confirmed
-        ):
-            self._confirmed = True
-            self._reset(events, now)
-        return events
-
     def _register(self, events: list[SessionEvent], peer: str, link: _Link) -> None:
         group = self._manual
         key = self._local_key
@@ -526,7 +489,6 @@ class SharingSession:
             if len(self._members) >= 4:
                 return
             self._members[peer] = run
-            self._confirmed = False
             self._reset(events, now)
         elif self._members[peer] != run:
             self._members[peer] = run
@@ -640,6 +602,7 @@ class SharingSession:
         now = self._clock()
         self._expire(events, now)
         self._authorized.discard(peer)
+        self._lost_at.pop(peer, None)
         self._links[peer] = link = _Link(bytes.fromhex(handshake))
         self._register(events, peer, link)
         self._begin_proof(events, peer, link)
@@ -653,6 +616,8 @@ class SharingSession:
         self._authorized.discard(peer)
         events: list[SessionEvent] = []
         now = self._clock()
+        if peer in self._members:
+            self._lost_at[peer] = now
         self._expire(events, now)
         self._refresh(events, now)
         return events
@@ -777,6 +742,8 @@ class SharingSession:
             link.forget_proof()
             if frame.get("left") is True:
                 link.enrolled = False
+                if self._members.pop(peer, None) is not None:
+                    self._reset(events, now)
         elif kind in ("hello", "register", "challenge", "proof"):
             if type(frame.get("v")) is not int or frame["v"] != _wire.VERSION:
                 link.reject(events, peer)
@@ -824,6 +791,7 @@ class SharingSession:
         events: list[SessionEvent] = []
         now = self._clock()
         self._expire(events, now)
+        self._forget_absent(events, now)
         self._refresh(events, now)
         if now >= self._next_beat:
             self._next_beat = now + _HEARTBEAT_S

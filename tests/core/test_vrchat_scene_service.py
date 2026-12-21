@@ -1404,6 +1404,7 @@ async def test_room_replay_exposes_only_the_current_instance_in_private_observer
         await service._poll_once(service.generation)
         expected = RoomObservation(instance, frozenset({_USER_A, _USER_B}), _USER_A, eligible)
         assert events == [(None, True), (expected, True)]
+        assert events[-1][0].names == {_USER_A: "Synthetic Self", _USER_B: "Synthetic Peer"}
         assert service.room_state() == (expected, True)
         assert service.snapshot().participant_count == 2
         diagnostics = repr((service.lifecycle_owner_snapshot(), service.snapshot(), service))

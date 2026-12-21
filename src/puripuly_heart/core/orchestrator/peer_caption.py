@@ -252,6 +252,7 @@ class PeerCaptionOwner:
         default_factory=PeerSpeakerIdentityAllocator
     )
     speaker_diarization: Callable[[str], bool] = lambda _provider_id: False
+    shared_translated: Callable[[tuple[UUID, ...], str, bool], None] | None = None
     max_source_chars: int = 65536
     max_requests: int = 32
     request_timeout_s: float = 30.0
@@ -553,6 +554,7 @@ class PeerCaptionOwner:
         uid: UUID,
         run: FinalSpeakerRun,
         *,
+        palette_index: int | None,
         generation: int,
         order: int,
         scope: tuple[object, ...],
@@ -565,7 +567,9 @@ class PeerCaptionOwner:
             "peer_sharing",
             scope,
             speaker_assignment=SpeakerAssignment(
-                run.attribution, scope_order=(generation, order, 0)
+                run.attribution,
+                scope_order=(generation, order, 0),
+                palette_index=palette_index,
             ),
         )
         self._start_preview(caption, run.text, run.text, config)
@@ -923,11 +927,17 @@ class PeerCaptionOwner:
         transcript: Transcript,
         *,
         unit: SourceUnit,
+        palette_index: int | None,
         scope: tuple[object, ...],
         config: TranslationRuntimeConfigSnapshot,
     ) -> None:
-        assignment = self.speaker_identities.observe(transcript, child_sequence=0)
-        self.speaker_identities.retire(transcript.utterance_id)
+        assignment = SpeakerAssignment(
+            transcript.final_speaker_runs[0].attribution,
+            scope_order=(transcript.publication_generation or 0, transcript.source_order or 0, 0),
+            palette_index=palette_index,
+            source_text_range=transcript.source_text_range,
+            source_text_revision=transcript.source_text_revision,
+        )
         await self._final_fragment(
             transcript,
             assignment,
@@ -1976,6 +1986,16 @@ class PeerCaptionOwner:
                     text=submission.translation.text,
                 )
             caption.accepted_revision = revision
+            if (
+                self.shared_translated is not None
+                and caption.provider_id == "peer_sharing"
+                and submission.translation is not None
+            ):
+                self.shared_translated(
+                    (caption.utterance_id, *superseded),
+                    submission.translation.text,
+                    kind != "preview",
+                )
             await self.output.project_peer_overlay(
                 submission,
                 peer_preview_is_current=(

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import OrderedDict
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
@@ -9,6 +11,10 @@ from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.orchestrator.peer_translation_channel import PeerTranslationChannelOwner
 from puripuly_heart.core.peer_sharing.contracts import ReceivedOriginal
 from puripuly_heart.core.runtime.peer_channel import PeerCaptureSessionOwner
+
+_CAPTION_LIMIT = 64
+
+type SpeechSink = Callable[[str, str, str, str, bool], None]
 
 
 @dataclass(slots=True)
@@ -33,9 +39,32 @@ class PeerOriginalReceiver:
         self._speakers: dict[str, str] = {}
         self._seen: set[UUID] = set()
         self._previews: dict[str, _Preview] = {}
+        self._palette: dict[str, int] = {}
+        self._reserved: frozenset[int] = frozenset()
+        self._captions: OrderedDict[UUID, tuple[str, str]] = OrderedDict()
+        self.on_speech: SpeechSink | None = None
         self._work: set[asyncio.Task[None]] = set()
         self._lifecycle = LifecycleScope("PeerOriginalReceiver")
         channel.mixed_audio_blocked = lambda: self.direct
+        channel.cloud_captions.shared_translated = self._translated
+
+    def set_palette(self, palette: Mapping[str, int], *, reserved: frozenset[int]) -> None:
+        self._palette = dict(palette)
+        if reserved != self._reserved:
+            self._reserved = reserved
+            self._channel.cloud_captions.speaker_identities.reserve(reserved)
+
+    def _speech(self, sender: str, turn: str, kind: str, text: str, final: bool) -> None:
+        if self.on_speech is not None:
+            self.on_speech(sender, turn, kind, text, final)
+
+    def _translated(self, caption_ids: tuple[UUID, ...], text: str, final: bool) -> None:
+        captions = [self._captions[uid] for uid in caption_ids if uid in self._captions]
+        if final:
+            for uid in caption_ids:
+                self._captions.pop(uid, None)
+        if captions:
+            self._speech(*captions[-1], "translation", text, final)
 
     @property
     def has_capacity(self) -> bool:
@@ -106,13 +135,16 @@ class PeerOriginalReceiver:
             if not same_unit or preview.attempt != unit.attempt or preview.caption_id is None:
                 return False
             self._channel.cloud_captions.withdraw_shared(preview.caption_id)
+            self._captions.pop(preview.caption_id, None)
             preview.caption_id = None
+            self._speech(original.sender, str(identity), "withdrawn", "", True)
             return True
         if unit.stage == "preview":
             if same_unit and unit.attempt <= preview.attempt:
                 return False
             if preview is not None and preview.caption_id is not None:
                 self._channel.cloud_captions.withdraw_shared(preview.caption_id)
+                self._captions.pop(preview.caption_id, None)
             caption_id = uuid4()
             self._previews[original.sender] = _Preview(identity, unit.attempt, caption_id)
         else:
@@ -130,12 +162,19 @@ class PeerOriginalReceiver:
             self._speakers[original.sender] = speaker
         generation = self._capture.sharing_generation
         assert generation is not None
+        self._captions[caption_id] = (original.sender, str(identity))
+        if len(self._captions) > _CAPTION_LIMIT:
+            self._captions.popitem(last=False)
+        self._speech(
+            original.sender, str(identity), "original", unit.text.strip(), unit.stage == "final"
+        )
         task = start_lifecycle_task(
             self._lifecycle,
             self._channel.handle_shared_original(
                 unit,
                 identity=caption_id,
                 speaker=speaker,
+                palette_index=self._palette.get(original.sender),
                 room=self._room,
                 scope=(self._room, original.generation, speaker, original.run, generation),
                 generation=generation,
@@ -174,6 +213,9 @@ class PeerOriginalReceiver:
     async def close(self) -> None:
         self.cancel_direct()
         self._channel.mixed_audio_blocked = None
+        self._channel.cloud_captions.shared_translated = None
+        self.set_palette({}, reserved=frozenset())
+        self._captions.clear()
         self._seen.clear()
         self._speakers.clear()
         await self._lifecycle.close()

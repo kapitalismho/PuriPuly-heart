@@ -49,6 +49,14 @@ COLOR_WARNING_CONTROL = _window_color(ft.Colors.ERROR_CONTAINER, _LIGHT.warning)
 COLOR_ON_WARNING_CONTROL = _window_color(ft.Colors.ON_ERROR_CONTAINER, ft.Colors.WHITE)
 
 
+SPEAKER_COLORS = {
+    "gold": "#FFD700",
+    "cyan": "#40DBFF",
+    "coral": "#FF7F5C",
+    "blue": "#7593FF",
+    "gray": "#B4B4B4",
+}
+
 TEXT_BUTTON_PADDING = ft.Padding.symmetric(horizontal=8, vertical=8)
 
 

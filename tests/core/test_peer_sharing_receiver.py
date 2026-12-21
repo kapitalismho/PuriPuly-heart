@@ -182,6 +182,28 @@ async def test_shared_preview_does_not_reserve_history_order_or_block_another_sp
         ]
 
 
+async def test_speech_events_follow_the_newest_turn_when_utterances_join():
+    async with route() as (receiver, _, harness, _, _, _):
+        heard = []
+        receiver.on_speech = lambda *event: heard.append(event)
+        first = original("a", "1", "I want to", seal="silence")
+        second = original("a", "2", "go there.", gap=0.1, seal="silence")
+        assert receiver.admit(first)
+        await receiver.drain_direct()
+        await idle(harness)
+        assert receiver.admit(second)
+        await receiver.drain_direct()
+        await idle(harness)
+        turns = list(dict.fromkeys(turn for _, turn, *_ in heard))
+        assert len(turns) == 2
+        assert [(turns.index(turn), kind, text) for _, turn, kind, text, _ in heard] == [
+            (0, "original", "I want to"),
+            (0, "translation", "translated:I want to"),
+            (1, "original", "go there."),
+            (1, "translation", "translated:I want to go there."),
+        ]
+
+
 async def test_shared_preview_repair_uses_the_joined_source_not_a_fragment_translation():
     async with route() as (receiver, _, harness, backend, events, _):
         assert receiver.admit(original("a", "1", "First", seal="decay"))

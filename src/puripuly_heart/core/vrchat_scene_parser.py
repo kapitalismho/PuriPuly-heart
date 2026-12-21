@@ -86,10 +86,12 @@ def parse_vrchat_scene_line(line: str, *, include_room: bool = False) -> VrchatS
         user_id = _user_id_after(payload, len(_JOINED_VERB))
         if user_id is None:
             return IdlessPresence()
-        name_key = None
+        name_key = name = None
         if include_room and _MEMBER.fullmatch(user_id):
-            name_key = _name_key(payload[len(_JOINED_VERB) : -(len(user_id) + 3)])
-        return PlayerJoined(user_id=user_id, name_key=name_key)
+            spoken = payload[len(_JOINED_VERB) : -(len(user_id) + 3)]
+            name_key = _name_key(spoken)
+            name = spoken.strip() or None if name_key is not None else None
+        return PlayerJoined(user_id=user_id, name_key=name_key, name=name)
     if payload.startswith(_LEFT_VERB):
         user_id = _user_id_after(payload, len(_LEFT_VERB))
         if user_id is None:

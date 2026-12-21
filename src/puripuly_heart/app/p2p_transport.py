@@ -30,6 +30,7 @@ _TICK = 0.05
 _HANDOFF_TIMEOUT = 1.0
 _STARTUP_TIMEOUT = 22.0
 _STOP_TIMEOUT = 2.0
+_FAREWELL_TIMEOUT = 0.5
 _RETRY_DELAYS = (1.0, 2.0, 4.0)
 _REBIND_DELAY = 1.0
 _STABLE_LISTEN = 15.0
@@ -76,11 +77,13 @@ class P2PTransport:
         on_connect: Callable[[int, bytes, bytes], None],
         on_frame: Callable[[int, bytes], None],
         on_disconnect: Callable[[int], None],
+        on_failed: Callable[[], None] | None = None,
     ) -> None:
         self._on_local_key = on_local_key
         self._on_connect = on_connect
         self._on_frame = on_frame
         self._on_disconnect = on_disconnect
+        self._on_failed = on_failed
         self._topic: bytes | None = None
         self._seed = os.urandom(32)
         self._key: bytes | None = None
@@ -113,11 +116,20 @@ class P2PTransport:
         task = self._task
         if task is None:
             return
-        self._stop.set()
-        self._topic = None
-        if any(link.pending for link in self._links.values()):
-            self._abort("stop")
-        self._disconnect_all()
+        self.set_topic(None)
+        deadline = time.monotonic() + _FAREWELL_TIMEOUT
+        try:
+            while (
+                self._usable()
+                and any(link.pending for link in self._links.values())
+                and time.monotonic() < deadline
+            ):
+                await asyncio.sleep(0.01)
+        finally:
+            self._stop.set()
+            if any(link.pending for link in self._links.values()):
+                self._abort("stop")
+            self._disconnect_all()
         await asyncio.shield(task)
         if self._task is task:
             await self._scope.close()
@@ -460,3 +472,5 @@ class P2PTransport:
                     await asyncio.wait_for(self._stop.wait(), delay)
         finally:
             self._started.set()
+            if self._on_failed is not None and not self._stop.is_set():
+                self._on_failed()

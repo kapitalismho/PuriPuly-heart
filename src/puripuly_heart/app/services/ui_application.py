@@ -349,7 +349,7 @@ class UiApplicationBoundary:
         photo_policy_changed: Callable[[], Awaitable[None]] | None = None,
         http_extension_registry: object | None = None,
         scene_observation_provider: Callable[[], dict[str, object] | None] | None = None,
-        peer_sharing_provider: Callable[[], PeerSharingActions | None] | None = None,
+        peer_sharing: PeerSharingActions | None = None,
         runtime_control_authority: Callable[[str, asyncio.Task | None], bool | None] | None = None,
         runtime_control_activity: Callable[[], tuple[tuple[str, bool], ...]] | None = None,
         settings_results: SettingsTransactionResultOwner | None = None,
@@ -378,7 +378,7 @@ class UiApplicationBoundary:
         self._photo_coordinate_tester = photo_coordinate_tester
         self._photo_policy_changed = photo_policy_changed
         self._scene_observation_provider = scene_observation_provider
-        self._peer_sharing_provider = peer_sharing_provider
+        self._peer_sharing = peer_sharing
         self._runtime_control_authority = runtime_control_authority
         self._runtime_control_activity = runtime_control_activity
         self._translation_selection_intent = 0
@@ -447,7 +447,7 @@ class UiApplicationBoundary:
         self._control = control
 
     def peer_sharing(self) -> PeerSharingActions | None:
-        return self._peer_sharing_provider() if self._peer_sharing_provider is not None else None
+        return self._peer_sharing
 
     def agent_chat(self) -> AgentChatPort | None:
         return self._agent_chat

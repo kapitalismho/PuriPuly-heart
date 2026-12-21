@@ -144,6 +144,7 @@ class VrchatRoomTracker:
     _location: InstanceTransition | None = None
     _awaiting_enter: bool = False
     _members: set[str] = field(default_factory=set)
+    _names: dict[str, str] = field(default_factory=dict)
     _first_id_by_name: dict[bytes, str | None] = field(default_factory=dict)
     _local_name: bytes | None = None
     _login_id: str | None = None
@@ -176,6 +177,8 @@ class VrchatRoomTracker:
                 self._clear()
                 return
             self._members.add(event.user_id)
+            if event.name is not None:
+                self._names[event.user_id] = event.name
             if self._local_name is not None and event.name_key != self._local_name:
                 return
             previous = self._first_id_by_name.setdefault(event.name_key, event.user_id)
@@ -193,6 +196,7 @@ class VrchatRoomTracker:
                 self._clear()
                 return
             self._members.remove(event.user_id)
+            self._names.pop(event.user_id, None)
         elif isinstance(event, LocalPlayerInitialized):
             if event.name_key is None or (
                 self._local_name is not None and self._local_name != event.name_key
@@ -213,12 +217,19 @@ class VrchatRoomTracker:
         own = self._first_id_by_name.get(self._local_name) if self._local_name is not None else None
         if own not in self._members or (self._login_id is not None and own != self._login_id):
             own = None
-        return RoomObservation(location.instance, frozenset(self._members), own, location.eligible)
+        return RoomObservation(
+            location.instance,
+            frozenset(self._members),
+            own,
+            location.eligible,
+            self._names.copy(),
+        )
 
     def _clear(self) -> None:
         self._awaiting_enter = False
         self._location = None
         self._members.clear()
+        self._names.clear()
         self._first_id_by_name.clear()
         self._local_name = None
 

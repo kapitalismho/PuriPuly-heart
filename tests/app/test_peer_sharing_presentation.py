@@ -11,6 +11,10 @@ import pytest
 from puripuly_heart.app.ports import peer_sharing as peer_sharing_port
 from puripuly_heart.app.services import peer_sharing as peer_sharing_service
 from puripuly_heart.app.services.peer_sharing import PeerSharingRuntime
+from puripuly_heart.app.services.peer_sharing_access import (
+    PeerSharingAccess,
+    PeerSharingPreferences,
+)
 from puripuly_heart.config.settings_vnext.schema import CaptureTargetIntent
 from puripuly_heart.core.peer_sharing.contracts import RoomObservation
 from puripuly_heart.core.peer_sharing.recovery import PeerRecoveryAudio
@@ -27,8 +31,14 @@ def member(name):
     return f"usr_{name}"
 
 
-def observation(own, names, instance="wrld_x:1~friends(usr_z)", eligible=True):
-    return RoomObservation(instance, frozenset(map(member, names)), member(own), eligible)
+def observation(own, members, instance="wrld_x:1~friends(usr_z)", eligible=True, names=None):
+    return RoomObservation(
+        instance, frozenset(map(member, members)), member(own), eligible, names or {}
+    )
+
+
+def person(name, state, palette_index=None):
+    return peer_sharing_port.PeerSharingParticipant(1, name, state, palette_index)
 
 
 class Clock:
@@ -124,8 +134,19 @@ class FakePeerCapture:
             self.sharing_state_changed()
 
 
+class FakeSpeakerIdentities:
+    reserved = ()
+
+    def reserve(self, indexes):
+        self.reserved = tuple(indexes)
+
+
 class FakeCloudCaptions:
     shared_saturated = False
+    shared_translated = None
+
+    def __init__(self):
+        self.speaker_identities = FakeSpeakerIdentities()
 
     def sharing_boundary(self):
         pass
@@ -265,16 +286,14 @@ def test_unavailable_presentation_reports_stable_reason():
     assert snapshot.receive_route == "off"
     assert snapshot.outgoing_ready is False
     assert snapshot.participants == ()
-    assert snapshot.direct_count == 0
     assert snapshot.fallback_reason is None
-    assert snapshot.confirmation_pending is False
     assert peer_sharing_port.unavailable_presentation("listen_off").unavailable_reason == (
         "listen_off"
     )
 
 
 async def test_auto_presentation_derives_routes_fallback_and_stop(monkeypatch):
-    runtime, network, scene, _self_capture, peer_capture, _channel, clock = build_runtime(
+    runtime, network, scene, _self_capture, peer_capture, channel, clock = build_runtime(
         monkeypatch
     )
     snapshots = []
@@ -302,7 +321,7 @@ async def test_auto_presentation_derives_routes_fallback_and_stop(monkeypatch):
         assert started.outgoing_ready is False
         assert snapshots and snapshots[-1] == started
 
-        scene.emit(observation("a", "ab"))
+        scene.emit(observation("a", "ab", names={"usr_a": "Ann", "usr_b": "Bo"}))
         network.remote.observe_room(observation("b", "ab"))
         network.remote.enable_auto()
         network.remote.set_ready(True)
@@ -310,7 +329,8 @@ async def test_auto_presentation_derives_routes_fallback_and_stop(monkeypatch):
         assert waiting.active is True
         assert waiting.outgoing_ready is True
         assert waiting.receive_route == "waiting"
-        assert waiting.participants == (peer_sharing_port.PeerSharingParticipant("usr_b", False),)
+        assert waiting.participants == (person("Bo", "absent"),)
+        assert not channel.cloud_captions.speaker_identities.reserved
 
         network.connect()
         network.step(4)
@@ -318,8 +338,8 @@ async def test_auto_presentation_derives_routes_fallback_and_stop(monkeypatch):
         assert direct.receive_route == "direct"
         assert direct.outgoing_ready is True
         assert direct.fallback_reason is None
-        assert direct.direct_count == 1
-        assert direct.participants == (peer_sharing_port.PeerSharingParticipant("usr_b", True),)
+        assert direct.participants == (person("Bo", "connected", 1),)
+        assert channel.cloud_captions.speaker_identities.reserved == (1,)
         assert any(snapshot.receive_route == "direct" for snapshot in snapshots)
 
         clock.now += 2.0
@@ -329,7 +349,7 @@ async def test_auto_presentation_derives_routes_fallback_and_stop(monkeypatch):
         timeout = runtime.presentation()
         assert timeout.receive_route == "game_audio"
         assert timeout.fallback_reason == "heartbeat_timeout"
-        assert timeout.direct_count == 0
+        assert timeout.participants == (person("Bo", "absent", 1),)
         assert timeout.outgoing_ready is True
 
         network.step(8)
@@ -340,6 +360,7 @@ async def test_auto_presentation_derives_routes_fallback_and_stop(monkeypatch):
         not_ready = runtime.presentation()
         assert not_ready.receive_route == "game_audio"
         assert not_ready.fallback_reason == "peer_not_ready"
+        assert not_ready.participants == (person("Bo", "preparing", 1),)
         network.enqueue_remote(network.remote.set_ready(True))
         network.flush()
         network.step(6)
@@ -353,7 +374,6 @@ async def test_auto_presentation_derives_routes_fallback_and_stop(monkeypatch):
         assert listen_off.active is True
         assert listen_off.receive_route == "off"
         assert listen_off.fallback_reason == "listen_off"
-        assert listen_off.direct_count == 0
         assert listen_off.outgoing_ready is True
         peer_capture.set_listening(desired=True, effective=True)
         network.flush()
@@ -366,14 +386,11 @@ async def test_auto_presentation_derives_routes_fallback_and_stop(monkeypatch):
         too_large = runtime.presentation()
         assert too_large.receive_route == "game_audio"
         assert too_large.fallback_reason == "fifth_participant"
-        assert [participant.label for participant in too_large.participants] == [
-            "usr_b",
-            "usr_c",
-            "usr_d",
-            "usr_e",
-        ]
-        assert all(not participant.verified for participant in too_large.participants)
-        assert too_large.direct_count == 0
+        assert too_large.participants == ()
+        assert channel.cloud_captions.speaker_identities.reserved == (1,)
+        peer_capture.set_listening(desired=False, effective=False)
+        assert runtime.presentation().fallback_reason == "fifth_participant"
+        peer_capture.set_listening(desired=True, effective=True)
 
         await runtime.stop()
         stopped = runtime.presentation()
@@ -384,7 +401,6 @@ async def test_auto_presentation_derives_routes_fallback_and_stop(monkeypatch):
         assert stopped.outgoing_ready is False
         assert stopped.participants == ()
         assert stopped.fallback_reason is None
-        assert stopped.confirmation_pending is False
         assert snapshots[-1] == stopped
         assert callback_loops and all(callback_loops)
 
@@ -400,12 +416,10 @@ async def test_auto_presentation_derives_routes_fallback_and_stop(monkeypatch):
         await runtime.close()
 
 
-async def test_manual_presentation_tracks_confirmation_pending(monkeypatch):
+async def test_invited_member_connects_without_confirmation(monkeypatch):
     runtime, network, scene, _self_capture, _peer_capture, _channel, _clock = build_runtime(
         monkeypatch
     )
-    snapshots = []
-    unsubscribe = runtime.observe(snapshots.append)
     try:
         group = await runtime.create_manual(ttl_s=60)
         scene.emit(None, False)
@@ -413,50 +427,131 @@ async def test_manual_presentation_tracks_confirmation_pending(monkeypatch):
         assert created.active is True
         assert created.mode == "manual"
         assert created.receive_route == "waiting"
-        assert created.confirmation_pending is False
         assert created.participants == ()
 
         network.remote.observe_room(None, vrchat_required=False)
         network.remote.join_manual(group)
         network.connect()
-        network.flush()
-        pending = runtime.presentation()
-        assert pending.active is True
-        assert pending.mode == "manual"
-        assert pending.confirmation_pending is True
-        assert pending.receive_route == "confirmation_needed"
-        assert pending.fallback_reason is None
-        assert pending.outgoing_ready is False
-        assert pending.participants == (peer_sharing_port.PeerSharingParticipant("peer 1", False),)
-        assert network.remote_key_hex not in pending.participants[0].label
-        assert any(snapshot.confirmation_pending for snapshot in snapshots)
-
-        review = runtime.manual_snapshot
-        assert review is not None
-        runtime.confirm_manual(review)
-        network.flush()
-        confirmed = runtime.presentation()
-        assert confirmed.confirmation_pending is False
-        assert confirmed.receive_route == "waiting"
-        assert confirmed.fallback_reason is None
-        assert confirmed.outgoing_ready is True
-        assert confirmed.participants == (
-            peer_sharing_port.PeerSharingParticipant("peer 1", False),
-        )
-
-        remote_review = network.remote.manual_snapshot
-        assert remote_review is not None
-        network.enqueue_remote(network.remote.confirm_manual(remote_review))
         network.enqueue_remote(network.remote.set_ready(True))
         network.flush()
         network.step(4)
         direct = runtime.presentation()
         assert direct.receive_route == "direct"
-        assert direct.direct_count == 1
-        assert direct.participants == (peer_sharing_port.PeerSharingParticipant("peer 1", True),)
-        assert network.remote_key_hex not in direct.participants[0].label
+        assert direct.participants == (person(None, "connected", 1),)
+        network.enqueue_remote(network.remote.stop())
+        network.flush()
+        assert runtime.presentation().participants == ()
     finally:
-        unsubscribe()
+        await runtime.close()
+
+
+async def test_access_requires_the_notice_and_refuses_bad_invitations(monkeypatch):
+    runtime, _network, scene, *_ = build_runtime(monkeypatch)
+    saved = PeerSharingPreferences()
+
+    async def save(preferences):
+        nonlocal saved
+        saved = preferences
+
+    access = PeerSharingAccess(preferences=lambda: saved, save=save, clock=lambda: 10_000.0)
+    published = []
+    access.observe(published.append)
+    assert access.presentation().available is False
+    try:
+        access.attach(runtime)
+        assert published[-1].available is True
+        for start in (access.start, access.invite, lambda: access.join("PURI")):
+            with pytest.raises(PermissionError):
+                await start()
+        assert access.presentation().active is False
+        await access.accept_notice()
+        assert saved == PeerSharingPreferences(notice_accepted=True)
+        await access.start()
+        assert saved.enabled
+        scene.emit(None, True)
+        await access.invite()
+        assert published[-1].fallback_reason == "not_together"
+        await access.leave()
+        scene.emit(None, False)
+        assert published[-1].mode == "auto"
+        code = await access.invite()
+        assert published[-1].mode == "manual"
+        assert await access.invite() == code
+        await access.leave()
+        assert published[-1].mode == "auto"
+        assert await access.join("not an invitation") is False
+        assert await access.join(code) is False
+        assert access.presentation().mode == "auto"
+        await access.stop()
+        assert published[-1].active is False
+        assert saved == PeerSharingPreferences(notice_accepted=True)
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.parametrize(
+    ("preferences", "resumes"),
+    [
+        (PeerSharingPreferences(notice_accepted=True, enabled=True), True),
+        (PeerSharingPreferences(notice_accepted=False, enabled=True), False),
+        (PeerSharingPreferences(notice_accepted=True, enabled=False), False),
+    ],
+)
+async def test_direct_link_resumes_only_with_a_current_notice(monkeypatch, preferences, resumes):
+    runtime, *_ = build_runtime(monkeypatch)
+
+    async def save(_preferences):
+        raise AssertionError("resuming must not change preferences")
+
+    access = PeerSharingAccess(preferences=lambda: preferences, save=save)
+    try:
+        access.attach(runtime)
+        await asyncio.sleep(0.05)
+        assert access.presentation().active is resumes
+    finally:
+        await runtime.close()
+
+
+async def test_turning_off_is_remembered_before_the_connection_closes(monkeypatch):
+    runtime, *_ = build_runtime(monkeypatch)
+    saved = PeerSharingPreferences(notice_accepted=True, enabled=True)
+    events = []
+
+    async def save(preferences):
+        nonlocal saved
+        saved = preferences
+        events.append("saved")
+
+    stop = runtime.stop
+
+    async def failing_stop():
+        events.append("closing")
+        await stop()
+        raise RuntimeError("teardown failed")
+
+    access = PeerSharingAccess(preferences=lambda: saved, save=save)
+    try:
+        access.attach(runtime)
+        monkeypatch.setattr(runtime, "stop", failing_stop)
+        with pytest.raises(RuntimeError):
+            await access.stop()
+        assert events == ["saved", "closing"] and saved.enabled is False
+        await asyncio.sleep(0.05)
+        assert access.presentation().active is False
+    finally:
+        monkeypatch.setattr(runtime, "stop", stop)
+        await runtime.close()
+
+
+async def test_lost_network_is_reported_while_direct_link_stays_on(monkeypatch):
+    runtime, network, *_ = build_runtime(monkeypatch)
+    try:
+        await runtime.start_auto()
+        network._callbacks["on_failed"]()
+        failed = runtime.presentation()
+        assert failed.active is True
+        assert (failed.receive_route, failed.fallback_reason) == ("off", "network_unavailable")
+    finally:
         await runtime.close()
 
 

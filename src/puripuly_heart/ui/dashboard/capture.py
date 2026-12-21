@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import flet as ft
 
 from puripuly_heart.ui.components.power_button import PowerButton
+from puripuly_heart.ui.dashboard.link_tile import ListenLinkTile
 from puripuly_heart.ui.dashboard.renderer import (
     DASHBOARD_POWER_BUTTON_ICON_SIZE,
     DASHBOARD_POWER_BUTTON_LABEL_SIZE,
@@ -83,6 +84,7 @@ class DashboardCaptureControls:
         on_self_capture_click: Callable[[], None],
         on_peer_capture_click: Callable[[], None],
         on_overlay_click: Callable[[], None],
+        on_open_direct_link: Callable[[], None],
     ) -> None:
         self._self_button = PowerButton(
             label=t("dashboard.stt_label"),
@@ -98,6 +100,7 @@ class DashboardCaptureControls:
             icon_size=DASHBOARD_POWER_BUTTON_ICON_SIZE,
             label_size=DASHBOARD_POWER_BUTTON_LABEL_SIZE,
         )
+        self._peer_tile = ListenLinkTile(self._peer_button, on_open=on_open_direct_link)
         self._overlay_button = PowerButton(
             label=t("dashboard.overlay_label"),
             icon=ft.Icons.SUBTITLES,
@@ -110,7 +113,10 @@ class DashboardCaptureControls:
         return self._self_button
 
     def peer_capture_control(self) -> ft.Control:
-        return self._peer_button
+        return self._peer_tile
+
+    def set_direct_link(self, linked: bool) -> None:
+        self._peer_tile.set_linked(linked)
 
     def overlay_control(self) -> ft.Control:
         return self._overlay_button
@@ -152,7 +158,7 @@ class DashboardCaptureControls:
 
     def apply_locale(self) -> None:
         self._self_button.set_label(t("dashboard.stt_label"))
-        self._peer_button.set_label(t("dashboard.peer_label"))
+        self._peer_tile.apply_locale()
         self._overlay_button.set_label(t("dashboard.overlay_label"))
 
 

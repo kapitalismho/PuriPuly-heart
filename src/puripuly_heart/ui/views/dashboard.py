@@ -163,6 +163,7 @@ class DashboardView(ft.Column):
         self.on_toggle_overlay = None
         self.on_toggle_peer_translation = None
         self.on_retry_peer_process_capture = None
+        self.on_open_direct_link = None
         self.on_gpu_notice_action: Callable[[GpuNoticeAction], object] | None = None
         self.on_managed_gemma_notice_action: Callable[[ManagedGemmaNoticeAction], object] | None = (
             None
@@ -184,6 +185,7 @@ class DashboardView(ft.Column):
             on_self_capture_click=self._toggle_stt,
             on_peer_capture_click=self._toggle_peer_translation,
             on_overlay_click=self._toggle_overlay,
+            on_open_direct_link=self._open_direct_link,
         )
         self.trans_button = PowerButton(
             label=t("dashboard.trans_label"),
@@ -360,6 +362,13 @@ class DashboardView(ft.Column):
             enabled = not self._overlay_peer_contract.overlay.intent_enabled
         if self.on_toggle_overlay:
             self.on_toggle_overlay(enabled)
+
+    def set_direct_link(self, linked: bool) -> None:
+        self._capture_controls.set_direct_link(linked)
+
+    def _open_direct_link(self) -> None:
+        if self.on_open_direct_link:
+            self.on_open_direct_link()
 
     def _toggle_peer_translation(self) -> None:
         contract = self._overlay_peer_contract

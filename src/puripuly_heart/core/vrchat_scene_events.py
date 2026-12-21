@@ -23,6 +23,7 @@ class LeftRoom:
 class PlayerJoined:
     user_id: str = field(repr=False)
     name_key: bytes | None = field(default=None, repr=False)
+    name: str | None = field(default=None, repr=False)
     kind: str = "joined"
 
     def __post_init__(self) -> None:

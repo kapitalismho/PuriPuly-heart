@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from uuid import UUID
 
 from puripuly_heart.domain.models import (
@@ -40,16 +41,23 @@ class PeerSpeakerIdentityAllocator:
     def __init__(self) -> None:
         self._scope: tuple[str, str] | None = None
         self._keys: dict[SpeakerKey, int] = {}
-        self._allocated = 0
+        self._used: set[int] = set()
+        self._reserved: frozenset[int] = frozenset()
         self._assignments: dict[UUID, SpeakerAssignment] = {}
         self._last_order: tuple[int, int, int] | None = None
 
     def reset(self) -> None:
         self._scope = None
         self._keys.clear()
-        self._allocated = 0
+        self._used.clear()
         self._assignments.clear()
         self._last_order = None
+
+    def reserve(self, indexes: Iterable[int]) -> None:
+        self._reserved = frozenset(indexes)
+        self._keys = {
+            key: index for key, index in self._keys.items() if index not in self._reserved
+        }
 
     def observe(
         self,
@@ -79,21 +87,22 @@ class PeerSpeakerIdentityAllocator:
             if self._last_order is None or order > self._last_order:
                 self._scope = scope
                 self._keys.clear()
-                self._allocated = 0
+                self._used.clear()
         palette_index = None
         palette_overflow = False
         advances_order = self._last_order is None or order > self._last_order
         if advances_order:
             self._last_order = order
         if (advances_order or late) and key is not None and scope == self._scope:
-            if key in self._keys:
-                palette_index = self._keys[key]
-            elif self._allocated < self.CAPACITY:
-                palette_index = self._allocated
-                self._allocated += 1
-                self._keys[key] = palette_index
-            else:
-                palette_overflow = True
+            palette_index = self._keys.get(key)
+            if palette_index is None:
+                taken = self._used | self._reserved
+                palette_index = next((i for i in range(self.CAPACITY) if i not in taken), None)
+                if palette_index is None:
+                    palette_overflow = True
+                else:
+                    self._used.add(palette_index)
+                    self._keys[key] = palette_index
         self._assignments[transcript.utterance_id] = SpeakerAssignment(
             attribution,
             scope_order=order,

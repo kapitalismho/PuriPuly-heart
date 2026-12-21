@@ -453,6 +453,14 @@ class TranslatorApp:
         self.view_settings.on_detail_change = self._on_settings_detail_change
         self.view_settings.voice_latest_receipt = self.application.latest_voice_receipt
         self.view_settings.peer_sharing = self.application.peer_sharing
+        self.view_dashboard.on_open_direct_link = self._open_direct_link
+        sharing = self.application.peer_sharing()
+        if sharing is not None:
+            sharing.observe(
+                lambda presentation: self.view_dashboard.set_direct_link(
+                    presentation.receive_route == "direct"
+                )
+            )
         self.view_settings.on_voice_status_requested = lambda: self._run_page_task(
             self._refresh_voice_input_status
         )
@@ -1512,6 +1520,10 @@ class TranslatorApp:
         index = self._tab_index("settings")
         self._on_nav_change(index)
         self._set_bottom_nav_selected(index)
+
+    def _open_direct_link(self) -> None:
+        self._open_settings_tab()
+        self.view_settings.open_direct_link()
 
     def _open_agent_settings(self, section: str, provider: str | None) -> dict:
         if self._shutting_down:
