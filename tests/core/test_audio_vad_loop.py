@@ -19,6 +19,7 @@ from puripuly_heart.core.audio.ownership import (
     PeerAudioSegmentLedger,
 )
 from puripuly_heart.core.runtime.audio_vad_loop import run_audio_vad_loop
+from puripuly_heart.core.runtime_logging import _is_metadata_only_text
 from puripuly_heart.core.vad.gating import (
     SpeechChunk,
     SpeechEnd,
@@ -815,12 +816,15 @@ async def test_peer_vad_windows_distinguish_discarded_and_committed_candidates(c
     assert windows[1]["committed"] == "1"
     assert windows[1]["candidate_discarded"] == "0"
     assert float(windows[1]["input_rms"]) == 0.25
-    assert any(
-        f"utterance_id={starts[0].utterance_id}" in record.getMessage()
-        and "kind=onset" in record.getMessage()
+    committed = [
+        record.getMessage()
         for record in caplog.records
         if record.getMessage().startswith("[VAD] committed channel=peer")
-    )
+    ]
+    assert len(committed) == 1
+    assert f"utterance_id={starts[0].utterance_id} kind=onset" in committed[0]
+    assert "onset_threshold=0.4000 continuation_threshold=0.3000" in committed[0]
+    assert _is_metadata_only_text(committed[0])
 
 
 async def test_peer_vad_windows_include_unchanged_silence_and_unknown_fake_scores(caplog) -> None:

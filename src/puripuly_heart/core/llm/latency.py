@@ -22,6 +22,18 @@ _FIELDS = frozenset(
     "input_tokens output_tokens cached_input_tokens reasoning_tokens requested_tier actual_tier "
     "server_prompt_ms server_generation_ms server_generation_tps error_type http_status".split()
 )
+_BRIEF_CANCELLATION_MS = 1000
+_BRIEF_CANCELLATION_FIELDS = (
+    "request_id",
+    "utterance_id",
+    "parent_utterance_id",
+    "channel",
+    "kind",
+    "status",
+    "request_ms",
+    "queue_ms",
+    "attempts",
+)
 _REQUEST_IDS = count(1)
 
 
@@ -99,6 +111,7 @@ class RequestLatency:
     attempts: int = 0
     winner_attempt: int | None = None
     status: str | None = None
+    withheld_attempts: list[Mapping[str, object]] | None = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.started_at = self.clock()
@@ -110,29 +123,34 @@ class RequestLatency:
             return
 
     def finish(self, status: str) -> None:
-        self.emit(
-            "request_end",
-            {
-                "request_id": self.request_id,
-                "utterance_id": str(self.utterance_id),
-                "parent_utterance_id": (
-                    str(self.parent_utterance_id) if self.parent_utterance_id else None
-                ),
-                "channel": self.channel,
-                "kind": self.kind,
-                "source_language": self.source_language,
-                "target_language": self.target_language,
-                "provider_generation": self.provider_generation,
-                "input_chars": self.input_chars,
-                "prompt_chars": self.prompt_chars,
-                "context_chars": self.context_chars,
-                "status": self.status or status,
-                "request_ms": _milliseconds(self.started_at, self.clock()),
-                "queue_ms": self.queue_ms,
-                "attempts": self.attempts,
-                "winner_attempt": self.winner_attempt,
-            },
-        )
+        request_ms = _milliseconds(self.started_at, self.clock())
+        values = {
+            "request_id": self.request_id,
+            "utterance_id": str(self.utterance_id),
+            "parent_utterance_id": (
+                str(self.parent_utterance_id) if self.parent_utterance_id else None
+            ),
+            "channel": self.channel,
+            "kind": self.kind,
+            "source_language": self.source_language,
+            "target_language": self.target_language,
+            "provider_generation": self.provider_generation,
+            "input_chars": self.input_chars,
+            "prompt_chars": self.prompt_chars,
+            "context_chars": self.context_chars,
+            "status": self.status or status,
+            "request_ms": request_ms,
+            "queue_ms": self.queue_ms,
+            "attempts": self.attempts,
+            "winner_attempt": self.winner_attempt,
+        }
+        if values["status"] == "cancelled" and request_ms < _BRIEF_CANCELLATION_MS:
+            values = {key: values[key] for key in _BRIEF_CANCELLATION_FIELDS}
+        else:
+            withheld, self.withheld_attempts = self.withheld_attempts, None
+            for attempt in withheld or ():
+                self.emit("attempt_end", attempt)
+        self.emit("request_end", values)
 
 
 @dataclass(slots=True)
@@ -265,7 +283,11 @@ class AttemptLatency:
         if error is not None:
             values["error_type"] = type(error).__name__
             values["http_status"] = _count(getattr(error, "status_code", None))
-        self.request.emit("attempt_end", values)
+        withheld = self.request.withheld_attempts
+        if status == "cancelled" and self.first_text_at is None and withheld is not None:
+            withheld.append(values)
+        else:
+            self.request.emit("attempt_end", values)
 
 
 _REQUEST: ContextVar[RequestLatency | None] = ContextVar(

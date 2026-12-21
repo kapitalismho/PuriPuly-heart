@@ -40,7 +40,7 @@ from puripuly_heart.core.diagnostics import (
     safe_exception_fields,
     sanitize_diagnostic_fields,
 )
-from puripuly_heart.core.language import get_language_info
+from puripuly_heart.core.language import SUPPORTED_LANGUAGES, get_language_info
 from puripuly_heart.core.llm.latency import is_translation_latency_summary
 from puripuly_heart.core.messages import (
     CONTENT_POLICY_METADATA_ONLY,
@@ -212,6 +212,60 @@ _OUTPUT_STAGE_TOKENS = {
     "physical_ack": frozenset({"false"}),
     "wait_reason": frozenset({"replacement_gate", "protected_rows"}),
 }
+_SONIOX_TOKENS = {
+    "trigger": frozenset(
+        {
+            "fin",
+            "provider_error",
+            "protocol_error",
+            "transport_error",
+            "abort",
+            "local_stop",
+            "local_close",
+        }
+    ),
+    "protocol_detail": frozenset(
+        {
+            "none",
+            "fin_without_turn",
+            "fin_before_seal",
+            "fin_pending_count_mismatch",
+            "invalid_json",
+            "invalid_message_shape",
+            "invalid_response_sequence",
+            "invalid_tokens_shape",
+            "invalid_token_shape",
+            "invalid_reconnect_offer",
+            "invalid_reconnect_response",
+            "response_backlog_full",
+        }
+    ),
+    "exception_type": frozenset(
+        {
+            "none",
+            "unclassified",
+            "BrokenPipeError",
+            "ConnectionClosed",
+            "ConnectionClosedError",
+            "ConnectionClosedOK",
+            "ConnectionError",
+            "ConnectionResetError",
+            "JSONDecodeError",
+            "OSError",
+            "RuntimeError",
+            "TimeoutError",
+            "TypeError",
+            "UnicodeDecodeError",
+            "ValueError",
+        }
+    ),
+}
+_DASHBOARD_TRANSLATION_RE = re.compile(
+    r"\[Diagnostic\]\[UIEventBridge\] dashboard_translation_applied "
+    r"utterance_id=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12} channel=(?:self|peer) "
+    r'source_label="(?:Mic|You|Clipboard|Peer)" '
+    r"dashboard_target_language=(\S+) translation_target_language=(\S+) text_len=[0-9]{1,9}"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -469,10 +523,19 @@ def _is_recognition_metadata_text(tag: str, message: str) -> bool:
     return True
 
 
+def _is_dashboard_translation_text(message: str) -> bool:
+    match = _DASHBOARD_TRANSLATION_RE.fullmatch(message)
+    return match is not None and all(
+        code == "None" or code in SUPPORTED_LANGUAGES for code in match.groups()
+    )
+
+
 def _is_metadata_only_text(message: str) -> bool:
+    from puripuly_heart.core.stt.diagnostics import recognition_cause
+
     if len(message) > 4096 or "\n" in message or "\r" in message:
         return False
-    if is_translation_latency_summary(message):
+    if is_translation_latency_summary(message) or _is_dashboard_translation_text(message):
         return True
     prefix = _METADATA_PREFIX_RE.match(message)
     if prefix is None:
@@ -594,34 +657,11 @@ def _is_metadata_only_text(message: str) -> bool:
                 "fin_accepted",
             } and value in {"true", "false"}:
                 continue
-            if key == "exception_type" and (
-                value in {"none", "unclassified"} or stt_startup_failure_type(value) == value
+            if key in _SONIOX_TOKENS and value in _SONIOX_TOKENS[key]:
+                continue
+            if key == "reason" and (
+                value in {"none", "unclassified"} or recognition_cause(value) == value
             ):
-                continue
-            if key == "protocol_detail" and value == "none":
-                continue
-            if key == "reason" and value in {
-                "none",
-                "soniox_request_failed",
-                "soniox_transport_failed",
-                "soniox_protocol_failed",
-                "soniox_task_failed",
-                "final",
-                "empty",
-                "cancelled",
-            }:
-                continue
-            if key == "trigger" and value in {
-                "provider_error",
-                "receive_failed",
-                "protocol_failed",
-                "seal",
-                "abort",
-                "finished",
-                "task_cancelled",
-                "local_stop",
-                "local_close",
-            }:
                 continue
         if key in {"logger_sha256", "message_sha256"} and re.fullmatch(r"[0-9a-f]{16}", value):
             continue
