@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
-from google.genai import types
 from websockets.asyncio.client import ClientConnection
 from websockets.protocol import State
 
@@ -51,6 +50,24 @@ def _go_away_grace(time_left: str | None) -> float:
     return 0.0
 
 
+def _prepare_live_translate_resources_sync(
+    api_key: str, source_language: str, target_language: str, echo_target_language: bool
+) -> _GeminiClientResources:
+    from google.genai import types
+
+    config = types.LiveConnectConfig(
+        response_modalities=[types.Modality.AUDIO],
+        system_instruction=_source_instruction(source_language, target_language),
+        input_audio_transcription=types.AudioTranscriptionConfig(),
+        output_audio_transcription=types.AudioTranscriptionConfig(),
+        translation_config=types.TranslationConfig(
+            target_language_code=_TARGET_ALIASES.get(target_language.lower(), target_language),
+            echo_target_language=echo_target_language,
+        ),
+    )
+    return _prepare_live_resources_sync(api_key, config)
+
+
 @dataclass(slots=True)
 class GeminiLiveTranslateBackend:
     api_key: str
@@ -65,19 +82,14 @@ class GeminiLiveTranslateBackend:
         on_translation: Callable[[str], None],
         on_error: Callable[[], None],
     ) -> _GeminiLiveTranslateSession:
-        config = types.LiveConnectConfig(
-            response_modalities=[types.Modality.AUDIO],
-            system_instruction=_source_instruction(source_language, target_language),
-            input_audio_transcription=types.AudioTranscriptionConfig(),
-            output_audio_transcription=types.AudioTranscriptionConfig(),
-            translation_config=types.TranslationConfig(
-                target_language_code=_TARGET_ALIASES.get(target_language.lower(), target_language),
-                echo_target_language=echo_target_language,
-            ),
-        )
         loop = asyncio.get_running_loop()
         preparation = loop.run_in_executor(
-            None, partial(_prepare_live_resources_sync, self.api_key, config)
+            None,
+            _prepare_live_translate_resources_sync,
+            self.api_key,
+            source_language,
+            target_language,
+            echo_target_language,
         )
         session = _GeminiLiveTranslateSession(
             preparation, on_source, on_translation, on_error, target_language
@@ -167,6 +179,8 @@ class _GeminiLiveTranslateSession:
         self._live = None
 
     async def send_audio(self, pcm: bytes) -> None:
+        from google.genai import types
+
         await self._live.send_realtime_input(
             audio=types.Blob(data=pcm, mime_type="audio/pcm;rate=16000")
         )
