@@ -21,6 +21,7 @@ from puripuly_heart.core.openrouter.managed_openrouter_release import (
 from puripuly_heart.core.runtime_logging import (
     RuntimeLoggingSinks,
     SessionRuntimeLoggingService,
+    _is_metadata_only_text,
 )
 from puripuly_heart.domain.events import STTSessionState, UIEvent, UIEventType
 from puripuly_heart.domain.models import OSCMessage, Transcript, Translation
@@ -445,6 +446,7 @@ def assert_dashboard_translation_applied_marker(
     assert f"dashboard_target_language={dashboard_target_language}" in message
     assert f"translation_target_language={translation_target_language}" in message
     assert f"text_len={text_len}" in message
+    assert _is_metadata_only_text(message)
 
 
 @pytest.mark.asyncio
@@ -1083,12 +1085,12 @@ async def test_event_bridge_logs_peer_dashboard_translation_applied_detail_only(
         UIEvent(
             type=UIEventType.TRANSLATION_DONE,
             payload=translation,
-            source="Peer Mic",
+            source="Peer",
         )
     )
 
     assert app.view_dashboard.translation_calls == [("translated peer", "ja")]
-    assert app.history == [("Peer Mic", "translated peer", True, "ja")]
+    assert app.history == [("Peer", "translated peer", True, "ja")]
     assert runtime_logging.basic_messages == []
     assert len(runtime_logging.detailed_messages) == 1
     level, message = runtime_logging.detailed_messages[0]
@@ -1097,7 +1099,7 @@ async def test_event_bridge_logs_peer_dashboard_translation_applied_detail_only(
         message,
         utterance_id=str(utterance_id),
         channel="peer",
-        source_label="Peer Mic",
+        source_label="Peer",
         dashboard_target_language="ja",
         translation_target_language="ja",
         text_len=len("translated peer"),
