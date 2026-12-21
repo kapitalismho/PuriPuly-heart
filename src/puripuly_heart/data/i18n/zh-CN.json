@@ -1108,6 +1108,5 @@
   "settings.voice.result.status.blocked": "已阻止",
   "settings.voice.result.status.failed": "失败",
   "settings.voice.result.isolation_note": "命令音频和通知绝不会进入 Chatbox、历史记录或直连。",
-  "settings.voice.availability.steamvr": "SteamVR 不可用",
   "settings.voice.availability.microphone": "麦克风未就绪"
 }

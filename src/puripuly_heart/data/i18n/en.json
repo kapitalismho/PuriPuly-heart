@@ -1108,6 +1108,5 @@
   "settings.voice.result.status.blocked": "Blocked",
   "settings.voice.result.status.failed": "Failed",
   "settings.voice.result.isolation_note": "Command audio and notices never go to Chatbox, history, or Direct Link.",
-  "settings.voice.availability.steamvr": "SteamVR unavailable",
   "settings.voice.availability.microphone": "Microphone not ready"
 }

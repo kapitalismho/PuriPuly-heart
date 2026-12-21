@@ -1108,6 +1108,5 @@
   "settings.voice.result.status.blocked": "Заблокировано",
   "settings.voice.result.status.failed": "Ошибка",
   "settings.voice.result.isolation_note": "Аудио команд и уведомления никогда не попадают в Chatbox, историю или прямую связь.",
-  "settings.voice.availability.steamvr": "SteamVR недоступен",
   "settings.voice.availability.microphone": "Микрофон не готов"
 }

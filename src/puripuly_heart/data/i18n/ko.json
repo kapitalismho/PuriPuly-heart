@@ -1108,6 +1108,5 @@
   "settings.voice.result.status.blocked": "차단됨",
   "settings.voice.result.status.failed": "실패",
   "settings.voice.result.isolation_note": "명령 음성과 알림은 채팅박스, 대화 기록, 다이렉트 링크로 전송되지 않습니다.",
-  "settings.voice.availability.steamvr": "SteamVR 사용 불가",
   "settings.voice.availability.microphone": "마이크 준비 안 됨"
 }

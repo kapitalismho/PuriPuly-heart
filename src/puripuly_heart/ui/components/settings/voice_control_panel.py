@@ -283,11 +283,15 @@ class VoiceControlPanel:
     def _sync_availability(self) -> None:
         text = ""
         status = self._availability
-        if self._has_general and self._enabled and status is not None and status.get("enabled"):
-            if not status.get("available"):
-                text = t("settings.voice.availability.steamvr")
-            elif not status.get("capture_available"):
-                text = t("settings.voice.availability.microphone")
+        if (
+            self._has_general
+            and self._enabled
+            and status is not None
+            and status.get("enabled")
+            and status.get("available")
+            and not status.get("capture_available")
+        ):
+            text = t("settings.voice.availability.microphone")
         self._availability_text.value = text
         self._availability_text.visible = bool(text)
         self._availability_text.font_family = font_for_language(get_locale())
