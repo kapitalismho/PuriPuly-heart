@@ -421,7 +421,7 @@ class PeerSharingRuntime:
             run = await self._activate()
             run.apply(run.session.enable_auto())
 
-    async def create_manual(self, *, ttl_s: float = 3600) -> ManualGroup:
+    async def create_manual(self, *, ttl_s: float = 1800) -> ManualGroup:
         async with self._lock:
             run = await self._activate()
             invitation, events = run.session.create_manual(ttl_s=ttl_s)
@@ -432,6 +432,11 @@ class PeerSharingRuntime:
         async with self._lock:
             run = await self._activate()
             run.apply(run.session.join_manual(group))
+
+    def reinvite_manual(self, *, ttl_s: float = 1800) -> ManualGroup | None:
+        if self._frozen or self._run is None:
+            return None
+        return self._run.session.reinvite(ttl_s=ttl_s)
 
     def confirm_manual(self, reviewed: ManualSnapshot) -> None:
         if self._frozen or self._run is None:

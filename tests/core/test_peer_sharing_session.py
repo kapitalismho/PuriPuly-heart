@@ -381,7 +381,7 @@ def test_manual_secret_discovers_keys_without_prior_exchange_and_never_shrinks_o
     assert a.topic is None
 
 
-def test_manual_fifth_member_revokes_confirmation_and_expiry_needs_no_timer_tick():
+def test_manual_fifth_member_revokes_confirmation():
     lab = Network("abcde")
     group = register_manual(lab, "abcd")
     confirm(lab, "abcd")
@@ -393,16 +393,62 @@ def test_manual_fifth_member_revokes_confirmation_and_expiry_needs_no_timer_tick
     lab.apply("a", a.confirm_manual(a.manual_snapshot))
     lab.apply("a", a.set_ready(True))
     assert a.scope is None
-    b = lab.clients["b"]
-    old_scope = b.scope
-    lab.wall = group.expires_at
-    assert not b.can_publish
-    expires = b.publish(old_scope, unit())
-    assert not b.direct and b.topic is None
+
+
+def pass_time(lab, seconds):
+    lab.now += seconds
+    lab.wall += seconds
+
+
+def test_manual_group_outlives_its_invitation_until_left_alone_for_ten_minutes():
+    lab = Network("abc")
+    group = register_manual(lab)
+    confirm(lab, "ab")
+    a, b, c = lab.clients.values()
+    lab.step(240)
+    assert a.direct and b.direct and a.can_publish
+    lab.apply("c", c.join_manual(group))
+    assert c.topic is None and not c.enabled
+    lab.apply("a", a.join_manual(group))
+    assert a.direct and a.topic is not None
+    lab.disconnect("a", "b")
+    pass_time(lab, 599)
+    lab.step()
+    assert a.topic is not None
+    lab.connect("a", "b")
+    lab.step(4)
+    assert a.direct and b.direct
+    lab.disconnect("a", "b")
+    old_scope = a.scope
+    pass_time(lab, 600)
+    assert not a.can_publish
+    expires = a.publish(old_scope, unit())
+    assert a.topic is None and not a.enabled
     assert any(isinstance(e, Topic) and e.topic is None for e in expires)
-    lab.wall -= 5
-    lab.apply("b", b.join_manual(group))
-    assert b.topic is None
+    lab.apply("a", a.join_manual(group))
+    assert a.topic is None
+
+
+def test_reinvitation_keeps_the_group_and_admits_a_late_member():
+    lab = Network("abc")
+    group = register_manual(lab)
+    confirm(lab, "ab")
+    a, b, c = lab.clients.values()
+    lab.step(240)
+    fresh = b.reinvite()
+    assert (fresh.secret, fresh.session) == (group.secret, group.session)
+    assert fresh.expires_at == lab.wall + 30 * 60
+    lab.apply("a", a.join_manual(fresh))
+    assert a.direct and b.direct
+    lab.apply("c", c.join_manual(fresh))
+    lab.connect("a", "c")
+    lab.connect("b", "c")
+    assert set(a.manual_members) == {key("b"), key("c")}
+    confirm(lab, "abc")
+    assert all(client.direct for client in lab.clients.values())
+    assert lab.clients["c"].reinvite() is not None
+    lab.apply("a", a.stop())
+    assert a.reinvite() is None
 
 
 def test_manual_in_vrchat_requires_observed_instance_and_verified_vr_id_not_only_keys():

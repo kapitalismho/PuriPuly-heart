@@ -27,6 +27,8 @@ _HEARTBEAT_S = 0.5
 _LOSS_S = 1.5
 _SETTLE_S = 1.0
 _MAX_INVITE_S = 24 * 60 * 60
+_INVITE_S = 30 * 60
+_ALONE_S = 10 * 60
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -157,7 +159,8 @@ class SharingSession:
         self._enabled = False
         self._local_key: str | None = None
         self._manual: ManualGroup | None = None
-        self._expires = float("inf")
+        self._open_until = float("inf")
+        self._company_at = 0.0
         self._retired: set[str] = set()
         self._members: dict[str, str] = {}
         self._confirmed = False
@@ -261,21 +264,28 @@ class SharingSession:
         now = self._clock()
         return not self._expired(now) and any(self._destinations(now))
 
+    def _company(self) -> bool:
+        return any(peer in self._members for peer in self._links)
+
     def _expired(self, now: float) -> bool:
-        return self._manual is not None and (
-            now >= self._expires or self._wall_clock() >= self._manual.expires_at
+        return (
+            self._manual is not None
+            and not self._company()
+            and now >= max(self._open_until, self._company_at + _ALONE_S)
         )
 
     def _retire_manual(self) -> None:
         if self._manual is not None:
             self._retired.add(self._manual.session)
             self._manual = None
-        self._expires = float("inf")
+        self._open_until = float("inf")
         self._confirmed = False
         self._members.clear()
 
     def _expire(self, events: list[SessionEvent], now: float) -> None:
-        if self._expired(now):
+        if self._company():
+            self._company_at = now
+        elif self._expired(now):
             self._enabled = False
             self._retire_manual()
             self._reset(events, now)
@@ -407,7 +417,7 @@ class SharingSession:
                 self._register(events, key, link)
         return events
 
-    def create_manual(self, *, ttl_s: float = 3600) -> tuple[ManualGroup, list[SessionEvent]]:
+    def create_manual(self, *, ttl_s: float = _INVITE_S) -> tuple[ManualGroup, list[SessionEvent]]:
         if not _wire.seconds(ttl_s) or not 0 < ttl_s <= _MAX_INVITE_S:
             raise ValueError("invalid invitation lifetime")
         group = ManualGroup(
@@ -415,8 +425,36 @@ class SharingSession:
         )
         return group, self.join_manual(group)
 
+    def reinvite(self, *, ttl_s: float = _INVITE_S) -> ManualGroup | None:
+        if not _wire.seconds(ttl_s) or not 0 < ttl_s <= _MAX_INVITE_S:
+            raise ValueError("invalid invitation lifetime")
+        now = self._clock()
+        if self._manual is None or self._expired(now):
+            return None
+        self._manual = ManualGroup(
+            self._manual.secret, self._manual.session, self._wall_clock() + ttl_s
+        )
+        self._open_until = max(self._open_until, now + ttl_s)
+        return self._manual
+
     def join_manual(self, group: ManualGroup) -> list[SessionEvent]:
         now, wall = self._clock(), self._wall_clock()
+        current = self._manual
+        if (
+            current is not None
+            and isinstance(group, ManualGroup)
+            and (group.session, group.secret, group.version)
+            == (current.session, current.secret, current.version)
+            and not self._expired(now)
+        ):
+            if (
+                _wire.seconds(group.expires_at)
+                and group.expires_at > current.expires_at
+                and 0 < group.expires_at - wall <= _MAX_INVITE_S
+            ):
+                self._manual = group
+                self._open_until = max(self._open_until, now + (group.expires_at - wall))
+            return []
         if (
             not isinstance(group, ManualGroup)
             or type(group.version) is not int
@@ -427,17 +465,15 @@ class SharingSession:
             or not _wire.seconds(group.expires_at)
             or not 0 < group.expires_at - wall <= _MAX_INVITE_S
             or group.session in self._retired
-            or (self._manual and self._manual.session == group.session and self._manual != group)
-            or (self._manual == group and self._expired(now))
+            or (current is not None and current.session == group.session)
         ):
             return self.stop()
-        if self._manual == group:
-            return []
         events: list[SessionEvent] = []
         self._move_room()
         self._retire_manual()
         self._manual = group
-        self._expires = now + (group.expires_at - wall)
+        self._open_until = now + (group.expires_at - wall)
+        self._company_at = now
         self._enabled = True
         self._reset(events, now)
         return events
@@ -615,6 +651,8 @@ class SharingSession:
         return events
 
     def disconnected(self, peer: str) -> list[SessionEvent]:
+        if self._company():
+            self._company_at = self._clock()
         self._links.pop(peer, None)
         self._authorized.discard(peer)
         events: list[SessionEvent] = []
