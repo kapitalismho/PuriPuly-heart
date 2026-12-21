@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import AsyncIterator, Callable
+from uuid import UUID
 
 import numpy as np
 
@@ -14,7 +15,7 @@ from puripuly_heart.core.audio.format import (
     pcm16le_bytes_to_float32,
 )
 from puripuly_heart.core.audio.listen_delivery import ListenDeliveryController
-from puripuly_heart.core.audio.ownership import SegmentTerminalOutcome
+from puripuly_heart.core.audio.ownership import SegmentContinuation, SegmentTerminalOutcome
 from puripuly_heart.core.local_asr.local_stt_assets import (
     load_local_stt_asset_manifest,
     validate_local_stt_runtime_ready,
@@ -36,6 +37,7 @@ from puripuly_heart.core.stt.backend import (
 from puripuly_heart.core.stt.diagnostics import recognition_failure_diagnostics
 from puripuly_heart.core.stt.session_projection import STTSessionEventProjection
 from puripuly_heart.domain.models import FinalLanguageRun
+from puripuly_heart.providers.stt.local_continuation import LocalContinuationAudio
 from puripuly_heart.providers.stt.local_decode import (
     LocalDecodeBacklog,
     LocalDecodeCompletion,
@@ -68,6 +70,7 @@ def _sample_count_duration_ms(sample_count: int, sample_rate_hz: int) -> float:
 @dataclass(slots=True)
 class LocalOfflineSTTBackend(STTBackend):
     supports_decode_cancellation = False
+    joins_continuations = False
 
     model_dir: Path
     model_id: str
@@ -220,6 +223,8 @@ class LocalOfflineSTTSession(STTBackendSession):
     decode_start_after: asyncio.Event | None = field(default=None, repr=False)
     projection: STTSessionProjection = LEGACY_STT_SESSION_PROJECTION
     _buffer_f32: list[np.ndarray] = field(init=False, repr=False)
+    _continuation: SegmentContinuation | None = field(init=False, default=None, repr=False)
+    _continuation_audio: LocalContinuationAudio = field(init=False, repr=False)
     _event_projection: STTSessionEventProjection = field(init=False, repr=False)
     _closed: bool = field(init=False, default=False, repr=False)
     _stopping: bool = field(init=False, default=False, repr=False)
@@ -246,6 +251,7 @@ class LocalOfflineSTTSession(STTBackendSession):
 
     def __post_init__(self) -> None:
         self._buffer_f32 = []
+        self._continuation_audio = LocalContinuationAudio(self.backend.sample_rate_hz)
         self._event_projection = STTSessionEventProjection(
             self.projection,
             allows_sealed_turn_overlap=True,
@@ -295,6 +301,7 @@ class LocalOfflineSTTSession(STTBackendSession):
             raise RuntimeError("local STT session is unavailable")
         self._event_projection.begin(request)
         self._buffer_f32.clear()
+        self._continuation = None
 
     async def send_turn_audio(
         self,
@@ -372,6 +379,12 @@ class LocalOfflineSTTSession(STTBackendSession):
         if not self._stopping:
             projection.put_local_preview(identity, text, attempt=attempt)
 
+    def continue_from(
+        self, identity: STTProviderTurnIdentity, continuation: SegmentContinuation
+    ) -> None:
+        if self.backend.joins_continuations and self._event_projection.active_identity == identity:
+            self._continuation = continuation
+
     async def seal_turn(
         self,
         identity: STTProviderTurnIdentity,
@@ -386,7 +399,13 @@ class LocalOfflineSTTSession(STTBackendSession):
             self._preview_task.cancel()
         samples_f32 = self._buffered_samples()
         self._buffer_f32.clear()
-        job = self._decode_coordinator.enqueue_job(samples_f32, copy_samples=False)
+        joined = self._continuation_audio.seal(
+            identity.segment.segment_id, samples_f32, self._continuation
+        )
+        self._continuation = None
+        job = self._decode_coordinator.enqueue_job(
+            samples_f32 if joined is None else joined.audio, copy_samples=False, joined=joined
+        )
         if job is None:
             self._terminalize_scoped(
                 identity,
@@ -459,6 +478,7 @@ class LocalOfflineSTTSession(STTBackendSession):
         failure_reason: str | None = None,
         retire: bool = False,
         exception: BaseException | None = None,
+        continued_segment_ids: tuple[UUID, ...] = (),
     ) -> None:
         if not self._event_projection.can_terminal(identity):
             return
@@ -482,6 +502,7 @@ class LocalOfflineSTTSession(STTBackendSession):
                 ),
                 failure_retryable=self.backend.decode_failure_retryable(exception),
                 failure_resource_id=getattr(exception, "failure_resource_id", None),
+                continued_segment_ids=continued_segment_ids,
                 failure_diagnostics=(
                     recognition_failure_diagnostics(
                         exception,
@@ -538,6 +559,14 @@ class LocalOfflineSTTSession(STTBackendSession):
                 result="success",
             )
         sequence = completion.job.sequence
+        joined = completion.job.joined
+        if (
+            joined is not None
+            and sequence in self._scoped_job_identities
+            and not joined.accepts(text)
+        ):
+            text = await self._decode_samples(joined.own_audio)
+            joined = None
         retired_scoped = sequence in self._retired_scoped_job_sequences
         self._retired_scoped_job_sequences.discard(sequence)
         identity = self._scoped_job_identities.pop(sequence, None)
@@ -548,7 +577,12 @@ class LocalOfflineSTTSession(STTBackendSession):
             watchdog.cancel()
         if identity is not None:
             if text:
-                self._terminalize_scoped(identity, outcome="final", text=text)
+                self._terminalize_scoped(
+                    identity,
+                    outcome="final",
+                    text=text,
+                    continued_segment_ids=joined.segment_ids if joined is not None else (),
+                )
             else:
                 self._terminalize_scoped(identity, outcome="empty")
 
@@ -633,6 +667,7 @@ class LocalOfflineSTTSession(STTBackendSession):
             return
         self._closed = True
         self._buffer_f32.clear()
+        self._continuation_audio.clear()
         identities = self._event_projection.identities
         for index, identity in enumerate(identities):
             self._terminalize_scoped(

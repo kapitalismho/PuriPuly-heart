@@ -215,6 +215,8 @@ class KanariaWorkerProcess:
 
 @dataclass(slots=True)
 class LocalKanariaJapaneseSTTBackend(LocalOfflineSTTBackend):
+    joins_continuations = True
+
     model_id: str = field(default=KANARIA_JAPANESE_MODEL_ID, init=False)
     provider_id: str = field(
         default=LOCAL_CPU_DIRECT_PROVIDER_BY_MODEL[KANARIA_JAPANESE_MODEL_ID], init=False
