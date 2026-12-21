@@ -56,15 +56,11 @@ _STATES = (
 )
 
 _TALK = (
-    (1, ("今日", "今日どこ", "今日どこ行く？"), "오늘 어디 갈래?", 1.0),
-    (3, ("カラオケ", "カラオケ行きたい！"), "노래방 가고 싶어!", 0.6),
+    (1, "今日どこ行く？", "오늘 어디 갈래?", 1.0),
+    (3, "カラオケ行きたい！", "노래방 가고 싶어!", 0.6),
     (
         2,
-        (
-            "I know a great place",
-            "I know a great place by the lake",
-            "I know a great place by the lake where we can sing all night long together",
-        ),
+        "I know a great place by the lake where we can sing all night long together",
         "호숫가에 밤새 같이 노래할 수 있는 좋은 곳을 알아, 이따가 포탈 열어 줄게!",
         5.0,
     ),
@@ -126,14 +122,13 @@ class DirectLinkPreview:
                 self._show(presentation)
                 if not await after(seconds):
                     return
-            for number, drafts, translation, pause in _TALK:
+            for number, original, translation, pause in _TALK:
                 self._turn += 1
                 turn = str(self._turn)
-                for index, draft in enumerate(drafts, 1):
-                    self._say(number, turn, "original", draft, index == len(drafts))
-                    if not await after(0.45):
-                        return
-                self._say(number, turn, "translation", translation, True)
+                self._say(number, turn, "original", original)
+                if not await after(0.45):
+                    return
+                self._say(number, turn, "translation", translation)
                 if not await after(pause):
                     return
             self._show(_LISTEN_OFF)
@@ -143,8 +138,8 @@ class DirectLinkPreview:
             if not await after(1.4):
                 return
 
-    def _say(self, number: int, turn: str, kind: str, text: str, final: bool) -> None:
-        speech = PeerSharingSpeech(number, turn, kind, text, final)
+    def _say(self, number: int, turn: str, kind: str, text: str) -> None:
+        speech = PeerSharingSpeech(number, turn, kind, text)
         for callback in tuple(self._speech_observers):
             callback(speech)
 

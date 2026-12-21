@@ -35,9 +35,8 @@ class PeerSharingPresentation:
 class PeerSharingSpeech:
     number: int
     turn: str
-    kind: Literal["original", "translation", "withdrawn"]
-    text: str = ""
-    final: bool = False
+    kind: Literal["original", "translation"]
+    text: str
 
 
 def unavailable_presentation(reason: str = "pipeline_stopped") -> PeerSharingPresentation:

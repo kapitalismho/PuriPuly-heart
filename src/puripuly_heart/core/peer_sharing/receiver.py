@@ -4,7 +4,6 @@ import asyncio
 import json
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
@@ -14,14 +13,7 @@ from puripuly_heart.core.runtime.peer_channel import PeerCaptureSessionOwner
 
 _CAPTION_LIMIT = 64
 
-type SpeechSink = Callable[[str, str, str, str, bool], None]
-
-
-@dataclass(slots=True)
-class _Preview:
-    identity: UUID
-    attempt: int
-    caption_id: UUID | None
+type SpeechSink = Callable[[str, str, str, str], None]
 
 
 class PeerOriginalReceiver:
@@ -38,7 +30,6 @@ class PeerOriginalReceiver:
         self._room = uuid4().hex
         self._speakers: dict[str, str] = {}
         self._seen: set[UUID] = set()
-        self._previews: dict[str, _Preview] = {}
         self._palette: dict[str, int] = {}
         self._reserved: frozenset[int] = frozenset()
         self._captions: OrderedDict[UUID, tuple[str, str]] = OrderedDict()
@@ -54,17 +45,16 @@ class PeerOriginalReceiver:
             self._reserved = reserved
             self._channel.cloud_captions.speaker_identities.reserve(reserved)
 
-    def _speech(self, sender: str, turn: str, kind: str, text: str, final: bool) -> None:
+    def _speech(self, sender: str, turn: str, kind: str, text: str) -> None:
         if self.on_speech is not None:
-            self.on_speech(sender, turn, kind, text, final)
+            self.on_speech(sender, turn, kind, text)
 
-    def _translated(self, caption_ids: tuple[UUID, ...], text: str, final: bool) -> None:
-        captions = [self._captions[uid] for uid in caption_ids if uid in self._captions]
-        if final:
-            for uid in caption_ids:
-                self._captions.pop(uid, None)
+    def _translated(self, caption_ids: tuple[UUID, ...], text: str) -> None:
+        captions = [
+            caption for uid in caption_ids if (caption := self._captions.pop(uid, None)) is not None
+        ]
         if captions:
-            self._speech(*captions[-1], "translation", text, final)
+            self._speech(*captions[-1], "translation", text)
 
     @property
     def has_capacity(self) -> bool:
@@ -91,7 +81,6 @@ class PeerOriginalReceiver:
         direct = direct and session is not None and self.has_capacity
         if (session, generation, direct) == (self._session, self._generation, self._requested):
             return
-        self._withdraw_previews()
         if session != self._session:
             if self._observed_room:
                 retired = self._capture.cutoff_sharing_room()
@@ -107,20 +96,13 @@ class PeerOriginalReceiver:
         self._session, self._generation, self._requested = session, generation, direct
         self._capture.set_sharing_route(direct)
 
-    def _withdraw_previews(self) -> None:
-        for preview in self._previews.values():
-            if preview.caption_id is not None:
-                self._channel.cloud_captions.withdraw_shared(preview.caption_id)
-        self._previews.clear()
-
     def admit(self, original: ReceivedOriginal) -> bool:
-        unit = original.unit
         if (
             not self.direct
             or original.session != self._session
             or original.generation != self._generation
-            or (unit.stage != "cancel" and not unit.text.strip())
-            or len(unit.text) > self._channel.cloud_captions.max_source_chars
+            or not original.unit.text.strip()
+            or len(original.unit.text) > self._channel.cloud_captions.max_source_chars
         ):
             return False
         identity = uuid5(
@@ -129,50 +111,25 @@ class PeerOriginalReceiver:
         )
         if identity in self._seen:
             return False
-        preview = self._previews.get(original.sender)
-        same_unit = preview is not None and preview.identity == identity
-        if unit.stage == "cancel":
-            if not same_unit or preview.attempt != unit.attempt or preview.caption_id is None:
-                return False
-            self._channel.cloud_captions.withdraw_shared(preview.caption_id)
-            self._captions.pop(preview.caption_id, None)
-            preview.caption_id = None
-            self._speech(original.sender, str(identity), "withdrawn", "", True)
-            return True
-        if unit.stage == "preview":
-            if same_unit and unit.attempt <= preview.attempt:
-                return False
-            if preview is not None and preview.caption_id is not None:
-                self._channel.cloud_captions.withdraw_shared(preview.caption_id)
-                self._captions.pop(preview.caption_id, None)
-            caption_id = uuid4()
-            self._previews[original.sender] = _Preview(identity, unit.attempt, caption_id)
-        else:
-            self._seen.add(identity)
-            caption_id = identity
-            if same_unit:
-                self._previews.pop(original.sender)
-                caption_id = preview.caption_id or identity
-            self._capture.sharing_audio.received(
-                self._capture.clock.now(), unit.end_delay_s, estimated=unit.estimated
-            )
+        self._seen.add(identity)
         speaker = self._speakers.get(original.sender)
         if speaker is None:
             speaker = f"peer {len(self._speakers) + 1}"
             self._speakers[original.sender] = speaker
         generation = self._capture.sharing_generation
         assert generation is not None
-        self._captions[caption_id] = (original.sender, str(identity))
+        self._capture.sharing_audio.received(
+            self._capture.clock.now(), original.unit.end_delay_s, estimated=original.unit.estimated
+        )
+        self._captions[identity] = (original.sender, str(identity))
         if len(self._captions) > _CAPTION_LIMIT:
             self._captions.popitem(last=False)
-        self._speech(
-            original.sender, str(identity), "original", unit.text.strip(), unit.stage == "final"
-        )
+        self._speech(original.sender, str(identity), "original", original.unit.text.strip())
         task = start_lifecycle_task(
             self._lifecycle,
             self._channel.handle_shared_original(
-                unit,
-                identity=caption_id,
+                original.unit,
+                identity=identity,
                 speaker=speaker,
                 palette_index=self._palette.get(original.sender),
                 room=self._room,
@@ -200,7 +157,6 @@ class PeerOriginalReceiver:
         if self._frozen:
             return
         self._frozen = True
-        self._withdraw_previews()
         self._requested = False
         if any(not task.done() for task in self._work):
             self._channel.cutoff_sharing_room(self._capture.cutoff_sharing_room())

@@ -218,11 +218,11 @@ class PeerSharingRuntime:
         self._speech_observers.add(callback)
         return lambda: self._speech_observers.discard(callback)
 
-    def _on_speech(self, sender: str, turn: str, kind: str, text: str, final: bool) -> None:
+    def _on_speech(self, sender: str, turn: str, kind: str, text: str) -> None:
         number = self._senders.get(sender)
         if number is None:
             return
-        speech = PeerSharingSpeech(number, turn, kind, text, final)
+        speech = PeerSharingSpeech(number, turn, kind, text)
         for callback in tuple(self._speech_observers):
             callback(speech)
 

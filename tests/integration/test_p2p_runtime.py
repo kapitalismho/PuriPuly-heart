@@ -463,7 +463,7 @@ async def test_manual_invitation_admits_directly_and_ends_when_left(
         text = "Manual group."
         emit(live, text)
         await until(lambda: b.captions(text), "invited group translated at receiver")
-        assert [(s.number, s.kind, s.text) for s in heard if s.final] == [
+        assert [(s.number, s.kind, s.text) for s in heard] == [
             (1, "original", text),
             (1, "translation", f"Read: {text}"),
         ]

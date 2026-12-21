@@ -7,9 +7,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.core.audio.format import AudioCaptureSpan, AudioFrameF32
-from puripuly_heart.core.overlay.presenter import OverlayPresenter
 from puripuly_heart.core.peer_sharing.contracts import ReceivedOriginal, SourceUnit
 from puripuly_heart.core.peer_sharing.receiver import PeerOriginalReceiver
 from puripuly_heart.core.runtime.audio_vad_loop import run_audio_vad_loop
@@ -52,136 +50,6 @@ async def route(*, overlay_sink=None, caption_limits=None, **capture_options):
         await harness.stop()
 
 
-def provisional(message, attempt=1, *, cancel=False):
-    return replace(
-        message,
-        unit=SourceUnit(
-            message.unit.unit_id,
-            "" if cancel else message.unit.text,
-            None,
-            None,
-            0.0,
-            False,
-            "cancel" if cancel else "preview",
-            attempt,
-        ),
-    )
-
-
-@pytest.mark.parametrize(
-    "case", ["ready", "pending", "punctuation", "changed", "failure", "config"]
-)
-async def test_direct_preview_promotes_only_compatible_translation(case):
-    async with route() as (receiver, _, harness, backend, events, _):
-        initial = original("a", "1", "The blue car", seal="silence")
-        preview = provisional(initial)
-        backend.block = case == "pending"
-        if case == "failure":
-            backend.failures.add(initial.unit.text)
-        assert receiver.admit(preview)
-        assert not receiver.admit(preview)
-        await turn_loop()
-        assert [r.text for r in backend.calls] == ["The blue car"]
-        assert backend.calls[0].context == "Current speaker: peer 1"
-        assert not harness.peer_runtime.translation_history and not harness.osc.messages
-        if case not in {"pending", "failure"}:
-            assert [e.type for e in events] == ["translation_stream_update"]
-            assert events[0].source_text == "The blue car"
-        final_text = {"punctuation": "The blue car.", "changed": "The red car"}.get(
-            case, initial.unit.text
-        )
-        if case == "config":
-            harness.replace_configuration(peer_target_language="ja")
-        backend.failures.clear()
-        final = replace(initial, unit=replace(initial.unit, text=final_text))
-        assert receiver.admit(final)
-        assert not receiver.admit(final)
-        assert not receiver.admit(preview)
-        await turn_loop()
-        if backend.block:
-            assert len(backend.calls) == 1 and not backend.completions[0].cancelled()
-            backend.completions[0].set_result(None)
-        await asyncio.wait_for(receiver.drain_direct(), 1)
-        await idle(harness)
-        expected = ["The blue car"]
-        if case in {"changed", "failure", "config"}:
-            expected.append(final_text)
-        assert [r.text for r in backend.calls] == expected
-        (event,) = [e for e in events if e.type == "translation_final"]
-        assert event.utterance_id == backend.calls[0].utterance_id
-        assert event.source_text == final_text and event.text == f"translated:{expected[-1]}"
-        assert event.source_text_len == len(final_text)
-        (entry,) = harness.peer_runtime.translation_history
-        assert entry.text == final_text and entry.origin == "peer 1"
-        assert entry.translation_for(event.target_language) == event.text
-        assert not harness.osc.messages
-
-
-@pytest.mark.parametrize("boundary", ["resume", "route", "room", "listen"])
-async def test_direct_withdrawal_removes_visible_preview_without_retiring_final(boundary):
-    presenter = OverlayPresenter(OverlayCalibration())
-    try:
-        async with route(overlay_sink=presenter) as (receiver, capture, harness, backend, _, _):
-            initial = original("a", "1", "We can go", seal="silence")
-            preview = provisional(initial)
-            assert receiver.admit(preview)
-            await idle(harness)
-            assert [b.primary_text for b in presenter.snapshot().blocks] == ["translated:We can go"]
-            if boundary == "resume":
-                assert receiver.admit(provisional(initial, cancel=True))
-                assert not receiver.admit(preview)
-            elif boundary == "listen":
-                await capture.apply_intent(make_config(), enabled=False)
-                receiver.set_scope("room", 2, False)
-            else:
-                receiver.set_scope("other" if boundary == "room" else "room", 2, False)
-            await turn_loop()
-            assert not presenter.snapshot().blocks
-            assert not harness.peer_runtime.translation_history
-            if boundary == "resume":
-                second = original("a", "1", "We can go tomorrow.", seal="silence")
-                assert receiver.admit(provisional(second, 2))
-                assert not receiver.admit(provisional(initial, cancel=True))
-                await idle(harness)
-                (early,) = presenter.snapshot().blocks
-                assert receiver.admit(second)
-                await receiver.drain_direct()
-                await idle(harness)
-                (confirmed,) = presenter.snapshot().blocks
-                assert confirmed.id == early.id
-                assert confirmed.primary_text == "translated:We can go tomorrow."
-                assert len(backend.calls) == 2
-                assert [e.text for e in harness.peer_runtime.translation_history] == [
-                    second.unit.text
-                ]
-    finally:
-        await presenter.close()
-
-
-async def test_shared_preview_does_not_reserve_history_order_or_block_another_speaker():
-    async with route() as (receiver, _, harness, backend, events, _):
-        initial = original("a", "1", "Not confirmed", seal="silence")
-        backend.block = True
-        assert receiver.admit(provisional(initial))
-        await turn_loop()
-        backend.block = False
-        assert receiver.admit(original("b", "1", "First final.", seal="silence"))
-        await asyncio.wait_for(receiver.drain_direct(), 1)
-        assert backend.calls[-1].context == "Current speaker: peer 2"
-        assert [entry.text for entry in harness.peer_runtime.translation_history] == [
-            "First final."
-        ]
-        assert receiver.admit(initial)
-        await asyncio.wait_for(receiver.drain_direct(), 1)
-        await idle(harness)
-        assert backend.completions[0].cancelled()
-        assert "First final." in backend.calls[-1].context
-        assert [e.source_text for e in events if e.type == "translation_final"] == [
-            "First final.",
-            "Not confirmed",
-        ]
-
-
 async def test_speech_events_follow_the_newest_turn_when_utterances_join():
     async with route() as (receiver, _, harness, _, _, _):
         heard = []
@@ -196,27 +64,12 @@ async def test_speech_events_follow_the_newest_turn_when_utterances_join():
         await idle(harness)
         turns = list(dict.fromkeys(turn for _, turn, *_ in heard))
         assert len(turns) == 2
-        assert [(turns.index(turn), kind, text) for _, turn, kind, text, _ in heard] == [
+        assert [(turns.index(turn), kind, text) for _, turn, kind, text in heard] == [
             (0, "original", "I want to"),
             (0, "translation", "translated:I want to"),
             (1, "original", "go there."),
             (1, "translation", "translated:I want to go there."),
         ]
-
-
-async def test_shared_preview_repair_uses_the_joined_source_not_a_fragment_translation():
-    async with route() as (receiver, _, harness, backend, events, _):
-        assert receiver.admit(original("a", "1", "First", seal="decay"))
-        await receiver.drain_direct()
-        second = original("a", "2", "part.", gap=0.2, seal="silence")
-        assert receiver.admit(provisional(second))
-        await turn_loop()
-        assert receiver.admit(second)
-        await receiver.drain_direct()
-        await idle(harness)
-        assert [r.text for r in backend.calls] == ["First", "part.", "First part."]
-        assert [entry.text for entry in harness.peer_runtime.translation_history] == ["First part."]
-        assert events[-1].text == "translated:First part."
 
 
 async def test_verified_speakers_deduplicate_by_unit_and_keep_admitted_mt_across_loss():
@@ -467,7 +320,6 @@ async def test_estimated_fallback_counts_boundary_words_at_actual_peer_recogniti
             # accidentally advanced the recovery cut before checking capacity.
             assert not receiver.admit(replace(rejected, unit=replace(rejected.unit, end_delay_s=0)))
         else:
-            assert receiver.admit(provisional(original("a", "open", "not yet confirmed")))
             receiver.set_scope("room", 2, False)
         await turn_loop()
         assert words == [5, 6]

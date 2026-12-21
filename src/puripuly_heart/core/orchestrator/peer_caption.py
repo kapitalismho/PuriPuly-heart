@@ -13,10 +13,7 @@ from puripuly_heart.core.audio.ownership import AudioSegmentSnapshot
 from puripuly_heart.core.clock import Clock
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.orchestrator.channel_runtime import ChannelRuntime, ContextEntry
-from puripuly_heart.core.orchestrator.configuration import (
-    TranslationRuntimeConfigSnapshot,
-    translation_configs_match,
-)
+from puripuly_heart.core.orchestrator.configuration import TranslationRuntimeConfigSnapshot
 from puripuly_heart.core.orchestrator.translation_output_projection import (
     TranslationOutputProjectionOwner,
 )
@@ -232,8 +229,6 @@ class _Segment:
     closed: bool = False
     preview_frozen: bool = False
     local_preview: bool = False
-    shared_request: PreparedTranslationRequest | None = None
-    shared_result: TranslationOutputSubmission | None = None
     source_is_current: Callable[[], bool] | None = None
 
     @property
@@ -252,7 +247,7 @@ class PeerCaptionOwner:
         default_factory=PeerSpeakerIdentityAllocator
     )
     speaker_diarization: Callable[[str], bool] = lambda _provider_id: False
-    shared_translated: Callable[[tuple[UUID, ...], str, bool], None] | None = None
+    shared_translated: Callable[[tuple[UUID, ...], str], None] | None = None
     max_source_chars: int = 65536
     max_requests: int = 32
     request_timeout_s: float = 30.0
@@ -535,51 +530,13 @@ class PeerCaptionOwner:
         await self.output.output_runtime.freeze_peer_caption_preview(segment.caption.utterance_id)
 
     def can_preview_local(self) -> bool:
-        return len(self._segments) < 2 and self.can_preview_shared()
-
-    def can_preview_shared(self) -> bool:
         return (
-            not self._slots.locked()
+            len(self._segments) < 2
+            and not self._slots.locked()
             and self.output.has_overlay_destination
             and self.requests.preview_available
             and self.requests.translation_enabled_for("peer")
         )
-
-    def shared_preview_order(self, uid: UUID) -> int | None:
-        segment = self._segments.get(uid)
-        return segment.caption.source_order if segment is not None else None
-
-    def preview_shared(
-        self,
-        uid: UUID,
-        run: FinalSpeakerRun,
-        *,
-        palette_index: int | None,
-        generation: int,
-        order: int,
-        scope: tuple[object, ...],
-        config: TranslationRuntimeConfigSnapshot,
-    ) -> None:
-        caption = _Caption(
-            uid,
-            generation,
-            order,
-            "peer_sharing",
-            scope,
-            speaker_assignment=SpeakerAssignment(
-                run.attribution,
-                scope_order=(generation, order, 0),
-                palette_index=palette_index,
-            ),
-        )
-        self._start_preview(caption, run.text, run.text, config)
-
-    def withdraw_shared(self, uid: UUID) -> None:
-        segment = self._segments.get(uid)
-        if segment is not None:
-            self.abandon(uid)
-            if segment.caption.accepted_revision:
-                self.output.output_runtime.withdraw_peer_preview(uid)
 
     def preview_local(
         self,
@@ -615,27 +572,16 @@ class PeerCaptionOwner:
             ),
             reading_context=event.identity.reading_context,
         )
-        self._start_preview(caption, event.text, source, config, event.is_current)
-
-    def _start_preview(
-        self,
-        caption: _Caption,
-        text: str,
-        source: str,
-        config: TranslationRuntimeConfigSnapshot,
-        is_current: Callable[[], bool] | None = None,
-    ) -> None:
         segment = _Segment(
             caption,
             self.clock.now(),
             float("inf"),
-            text,
+            event.text,
             config,
             pending=source,
             local_preview=True,
-            source_is_current=is_current,
+            source_is_current=event.is_current,
         )
-        uid = caption.utterance_id
         self._segments[uid] = segment
         segment.preview_task = self._start(self._previews(segment), f"peer:preview:{uid}")
 
@@ -778,10 +724,7 @@ class PeerCaptionOwner:
                 or not self.output.has_overlay_destination
             ):
                 return
-            shared = segment.caption.provider_id == "peer_sharing"
-            prepared = self._prepare(
-                segment.caption, source, "final" if shared else "preview", segment.config
-            )
+            prepared = self._prepare(segment.caption, source, "preview", segment.config)
             await self._slots.acquire()
             if not self._preview_is_current(segment):
                 self._slots.release()
@@ -793,8 +736,6 @@ class PeerCaptionOwner:
                 return
             if prepared is not None:
                 prepared = replace(prepared, provider_generation=self.requests.provider_generation)
-            if shared:
-                segment.shared_request = prepared
             segment.caption.revision += 1
             revision = segment.caption.revision
             await self._execute(
@@ -875,52 +816,6 @@ class PeerCaptionOwner:
 
     def is_completed(self, utterance_id: UUID) -> bool:
         return utterance_id in self._completed
-
-    async def _confirm_shared(
-        self,
-        segment: _Segment,
-        source: str,
-        kind: PeerRequestKind,
-        revision: int,
-        config: TranslationRuntimeConfigSnapshot,
-        prepared: PreparedTranslationRequest | None,
-    ) -> TranslationOutputSubmission | None:
-        task = segment.preview_task
-        draft = segment.shared_request
-        if (
-            kind != "final"
-            or draft is None
-            or prepared is None
-            or not self._translation_active()
-            or not translation_configs_match(segment.config.value, config.value)
-            or replace(draft, requested_at=prepared.requested_at) != prepared
-            or not self.output.soft_reuse_mode(segment.partial, source, trailing_only=True)
-        ):
-            if task is not None:
-                task.cancel()
-            return None
-        if task is not None and segment.shared_result is None:
-            await task
-        result = segment.shared_result
-        if (
-            result is None
-            or result.translation is None
-            or draft.provider_generation != self.requests.provider_generation
-        ):
-            return None
-        translation = result.translation
-        if source != result.source_text:
-            translation = replace(
-                translation, source_text=source, source_text_hash=None, source_text_len=None
-            )
-        return replace(
-            result,
-            source_text=source,
-            translation=translation,
-            config_snapshot=config,
-            peer_request_kind="final",
-            peer_caption_revision=revision,
-        )
 
     async def shared_final(
         self,
@@ -1068,18 +963,16 @@ class PeerCaptionOwner:
         if segment is not None:
             segment.closed = True
             segment.pending = None
-            if shared_unit is None:
-                for task in (segment.timer, segment.preview_task):
-                    if task is not None:
-                        task.cancel()
-        if segment is not None and shared_unit is None:
-            caption = segment.caption
-        else:
-            caption = self._new_caption(
+            for task in (segment.timer, segment.preview_task):
+                if task is not None:
+                    task.cancel()
+        caption = (
+            segment.caption
+            if segment is not None
+            else self._new_caption(
                 transcript, provider_id, scope, track_scribe_lineage=scribe_commit is not None
             )
-            if segment is not None:
-                caption.revision = segment.caption.revision
+        )
         if scribe_commit is not None:
             if scribe_family is None:
                 scribe_family = _ScribeFamily(config, caption.lineage)
@@ -1287,13 +1180,7 @@ class PeerCaptionOwner:
         request_assignment = caption.speaker_assignment
         request_language = caption.source_language
         admission_epoch = self._epoch
-        promoted = None
-        if shared_unit is not None and segment is not None:
-            promoted = await self._confirm_shared(segment, source, kind, revision, config, prepared)
-            if admission_epoch != self._epoch:
-                return caption
-        waiting = shared_unit is not None and promoted is None
-        if waiting:
+        if shared_unit is not None:
             self._shared_waiting += 1
             if self._shared_waiting >= self.max_shared_waiting:
                 self.shared_saturated = True
@@ -1302,16 +1189,14 @@ class PeerCaptionOwner:
             if admission_epoch != self._epoch:
                 return caption
             request_predecessor = caption.predecessor
-            if promoted is None:
-                await self._slots.acquire()
+            await self._slots.acquire()
         finally:
-            if waiting:
+            if shared_unit is not None:
                 self._shared_waiting -= 1
                 if not self._shared_waiting:
                     self.shared_saturated = False
         if admission_epoch != self._epoch:
-            if promoted is None:
-                self._slots.release()
+            self._slots.release()
             return caption
         if caption.scribe_family is not None:
             caption.final_admissions.add(request_admission)
@@ -1344,7 +1229,6 @@ class PeerCaptionOwner:
             detected_language=request_language,
             admitted=request_admission,
             predecessor=request_predecessor,
-            promoted=promoted,
             peer_preview_lifetime=(
                 caption.preview_lifetime
                 if caption.provider_id == provider_id and caption.scope == scope
@@ -1897,7 +1781,6 @@ class PeerCaptionOwner:
         admitted: asyncio.Event,
         predecessor: asyncio.Event | None,
         peer_preview_lifetime: PeerPreviewLifetime | None = None,
-        promoted: TranslationOutputSubmission | None = None,
     ) -> None:
         epoch = self._epoch
         scribe_plan = caption.scribe_family is not None
@@ -1922,24 +1805,64 @@ class PeerCaptionOwner:
         try:
             if not is_current():
                 return
-            if promoted is not None:
-                submission = promoted
-            else:
-                submission = await self._translate(
-                    caption,
+            self.request_counts[kind] += 1
+            request = TranslationProcessRequest(
+                parent_utterance_id=caption.utterance_id,
+                utterance_id=caption.utterance_id,
+                sequence=0,
+                text=source,
+                channel="peer",
+                source="Peer",
+                target_language=target_language,
+                context_policy="integrated_preferred",
+                config_snapshot=config,
+                detected_language=source_language if source_language != "auto" else None,
+                publication_generation=caption.generation,
+                source_order=caption.source_order,
+                turn_kind="peer",
+                expected_provider_generation=(
+                    prepared.provider_generation
+                    if prepared is not None
+                    else self.requests.provider_generation
+                ),
+                draft=segment is not None and segment.local_preview,
+                peer_request_kind=kind,
+                peer_caption_revision=revision,
+                peer_superseded_unit_ids=superseded,
+            )
+            try:
+                async with asyncio.timeout(self.request_timeout_s):
+                    task = asyncio.current_task() if scribe_plan and kind != "preview" else None
+                    if task is not None:
+                        caption.translating_task = task
+                    try:
+                        result = await self.requests.process(request, prepared=prepared)
+                    finally:
+                        if task is not None and caption.translating_task is task:
+                            caption.translating_task = None
+                submission = result.output
+                if submission is None:
+                    raise RuntimeError("Peer translation completed without output")
+            except TimeoutError:
+                submission = TranslationOutputSubmission(
+                    caption.utterance_id,
+                    caption.utterance_id,
+                    0,
+                    "peer",
+                    "Peer",
                     source,
-                    kind,
-                    revision,
-                    config,
-                    prepared,
-                    segment,
-                    superseded,
                     source_language,
                     target_language,
-                    scribe_plan,
+                    "failed",
+                    config,
+                    failure_code="translation_timeout",
+                    publication_generation=caption.generation,
+                    source_order=caption.source_order,
+                    peer_request_kind=kind,
+                    peer_caption_revision=revision,
+                    peer_superseded_unit_ids=superseded,
+                    context_texts=prepared.context_texts if prepared is not None else None,
                 )
-                if segment is not None and segment.shared_request is not None:
-                    segment.shared_result = submission
             if not is_current():
                 return
             if scribe_plan:
@@ -1994,7 +1917,6 @@ class PeerCaptionOwner:
                 self.shared_translated(
                     (caption.utterance_id, *superseded),
                     submission.translation.text,
-                    kind != "preview",
                 )
             await self.output.project_peer_overlay(
                 submission,
@@ -2002,8 +1924,7 @@ class PeerCaptionOwner:
                     is_current
                     if segment is not None
                     and (
-                        segment.local_preview
-                        or segment.source_is_current is not None
+                        segment.source_is_current is not None
                         or caption.provider_id == "gemini_transcribe"
                     )
                     else None
@@ -2035,79 +1956,4 @@ class PeerCaptionOwner:
                     absorbed = caption.absorbed_admissions.pop(utterance_id, None)
                     if absorbed is not None:
                         absorbed.set()
-            if promoted is None:
-                self._slots.release()
-
-    async def _translate(
-        self,
-        caption: _Caption,
-        source: str,
-        kind: PeerRequestKind,
-        revision: int,
-        config: TranslationRuntimeConfigSnapshot,
-        prepared: PreparedTranslationRequest | None,
-        segment: _Segment | None,
-        superseded: tuple[UUID, ...],
-        source_language: str | None,
-        target_language: str,
-        scribe_plan: bool,
-    ) -> TranslationOutputSubmission:
-        self.request_counts[kind] += 1
-        request = TranslationProcessRequest(
-            parent_utterance_id=caption.utterance_id,
-            utterance_id=caption.utterance_id,
-            sequence=0,
-            text=source,
-            channel="peer",
-            source="Peer",
-            target_language=target_language,
-            context_policy="integrated_preferred",
-            config_snapshot=config,
-            detected_language=source_language if source_language != "auto" else None,
-            publication_generation=caption.generation,
-            source_order=caption.source_order,
-            turn_kind="peer",
-            expected_provider_generation=(
-                prepared.provider_generation
-                if prepared is not None
-                else self.requests.provider_generation
-            ),
-            draft=segment is not None and segment.local_preview,
-            peer_request_kind=kind,
-            peer_caption_revision=revision,
-            peer_superseded_unit_ids=superseded,
-        )
-        try:
-            async with asyncio.timeout(self.request_timeout_s):
-                task = asyncio.current_task() if scribe_plan and kind != "preview" else None
-                if task is not None:
-                    caption.translating_task = task
-                try:
-                    result = await self.requests.process(request, prepared=prepared)
-                finally:
-                    if task is not None and caption.translating_task is task:
-                        caption.translating_task = None
-            submission = result.output
-            if submission is None:
-                raise RuntimeError("Peer translation completed without output")
-        except TimeoutError:
-            submission = TranslationOutputSubmission(
-                caption.utterance_id,
-                caption.utterance_id,
-                0,
-                "peer",
-                "Peer",
-                source,
-                source_language,
-                target_language,
-                "failed",
-                config,
-                failure_code="translation_timeout",
-                publication_generation=caption.generation,
-                source_order=caption.source_order,
-                peer_request_kind=kind,
-                peer_caption_revision=revision,
-                peer_superseded_unit_ids=superseded,
-                context_texts=prepared.context_texts if prepared is not None else None,
-            )
-        return submission
+            self._slots.release()

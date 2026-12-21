@@ -13,8 +13,6 @@ from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
 from puripuly_heart.core.audio.ownership import PeerAudioSegmentLedger
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.osc.chatbox_paginator import ChatboxPaginator
-from puripuly_heart.core.peer_sharing.contracts import SourceUnit
-from puripuly_heart.core.peer_sharing.sender import SelfSourceSender
 from puripuly_heart.core.stt.backend import STTSessionProjection
 from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine
 from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart
@@ -260,108 +258,4 @@ async def test_self_pause_translation_requires_confirmed_audio(case, tmp_path, m
     finally:
         release_first.set()
         release.set()
-        await harness.stop()
-
-
-async def test_self_pause_shares_local_preview_with_translation_disabled(tmp_path, monkeypatch):
-    clock = FakeClock()
-    sender = FakeSender()
-    llm = ControlledBackend()
-    provider = OfflineBackendStub(model_dir=tmp_path, stream_label="self")
-    config = replace(settings(provider.provider_id), source_mode="manual", vad_hangover_ms=400)
-    ledger = PeerAudioSegmentLedger(activation_generation=1, settings=config)
-    uid = uuid4()
-    sizes = []
-
-    async def decode(samples):
-        sizes.append(samples.size)
-        return "ten" if len(sizes) == 1 else "ten again"
-
-    async def session_factory(_settings, epoch):
-        return await provider.open_session(projection=STTSessionProjection("scoped", epoch))
-
-    monkeypatch.setattr(provider, "_recognizer", object())
-    monkeypatch.setattr(provider, "_decode_owned", decode)
-    engine = ScopedRecognitionEngine(
-        session_factory=session_factory,
-        channel="self",
-        accepted_settings_scope=config.recognition_scope,
-        monotonic_clock=clock.now,
-        backend_close=provider.close,
-    )
-    harness = compose_translation_test_harness(
-        stt=engine,
-        llm=llm,
-        osc=ChatboxPaginator(sender=sender, clock=clock),
-        clock=clock,
-        source_language="en",
-        target_language="ja",
-        translation_enabled=False,
-        low_latency_mode=True,
-        low_latency_finalize_wait_ms=0,
-    )
-    owner = harness.self_owner
-    shared = []
-    sharing = SelfSourceSender(
-        lambda scope, unit: shared.append((scope, unit)),
-        lambda _: None,
-        clock=clock.now,
-    )
-    sharing.set_scope("room")
-    sharing.set_capture(1, config.provider_id)
-    sharing.set_dispatch_active(True)
-    source = sharing.capture
-    assert source is not None
-    position = 0
-    sequence = 0
-
-    async def deliver(event):
-        owned = ledger.observe_vad_event(event, now_monotonic_s=clock.now())
-        source.observe_vad(event)
-        await owner.handle_vad_event(replace(owned, self_source=source))
-
-    async def feed(samples, speech):
-        nonlocal position, sequence
-        ranges = (span(sequence, position, position + samples),)
-        block = np.full(samples, 0.1 if speech else 0, dtype=np.float32)
-        clock.advance(samples / 16000)
-        if not sequence:
-            await deliver(SpeechStart(uid, np.empty(0, np.float32), block, chunk_capture=ranges))
-        else:
-            await deliver(SpeechChunk(uid, block, ranges, speech_observed=speech))
-        sequence += 1
-        position += samples
-
-    try:
-        await harness.start()
-        await feed(16000, True)
-        await feed(2560, False)
-        await turn_loop()
-        assert not shared and not sizes and not llm.calls
-        await feed(512, False)
-        await wait_until(lambda: bool(shared), timeout=1)
-        assert shared[-1] == (
-            "room",
-            SourceUnit(str(uid), "ten", None, None, 0.0, False, "preview", 1),
-        )
-        assert len(sizes) == 1
-        assert not llm.calls and not harness.self_runtime.translation_history
-        assert not sender.sent
-
-        await feed(8000, True)
-        await wait_until(lambda: len(shared) == 2, timeout=1)
-        assert shared[-1] == (
-            "room",
-            SourceUnit(str(uid), "", None, None, 0.0, False, "cancel", 1),
-        )
-        await feed(3072, False)
-        await wait_until(lambda: len(shared) == 3, timeout=1)
-        assert shared[-1] == (
-            "room",
-            SourceUnit(str(uid), "ten again", None, None, 0.0, False, "preview", 2),
-        )
-        assert len(sizes) == 2
-        assert not llm.calls and not harness.self_runtime.translation_history
-        assert not sender.sent
-    finally:
         await harness.stop()

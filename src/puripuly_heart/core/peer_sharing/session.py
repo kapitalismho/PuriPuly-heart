@@ -777,14 +777,14 @@ class SharingSession:
                     link.reject(events, peer)
                 else:
                     identity = (claim.member, claim.run, unit.unit_id)
-                    if unit.stage != "final" or identity not in self._seen:
+                    if identity not in self._seen:
                         value = ReceivedOriginal(self.session, claim.member, claim.run, gen, unit)
                         events.append(Original(value))
         self._refresh(events, now)
         return events
 
     def original_admitted(self, original: ReceivedOriginal) -> None:
-        if original.session == self.session and original.unit.stage == "final":
+        if original.session == self.session:
             self._seen.add((original.sender, original.run, original.unit.unit_id))
 
     def tick(self) -> list[SessionEvent]:
@@ -810,12 +810,7 @@ class SharingSession:
         self._expire(events, now)
         self._refresh(events, now)
         auth = self._auth
-        if (
-            not self._ready
-            or auth is None
-            or scope != self.scope
-            or (unit.stage == "final" and unit.unit_id in self._sent)
-        ):
+        if not self._ready or auth is None or scope != self.scope or unit.unit_id in self._sent:
             return events
         targets = tuple(self._destinations(now))
         largest_generation = max((claim.generation for _, claim in targets), default=1)
@@ -828,13 +823,11 @@ class SharingSession:
             **_wire.unit_fields(unit),
         }
         if _wire.parse_unit(frame) is None or not _wire.fits(frame):
-            if unit.stage == "final":
-                self._publication_failed = True
-                self._ready = False
-                self._refresh(events, now)
+            self._publication_failed = True
+            self._ready = False
+            self._refresh(events, now)
             return events
-        if unit.stage == "final":
-            self._sent.add(unit.unit_id)
+        self._sent.add(unit.unit_id)
         for peer, claim in targets:
             row = (
                 frame

@@ -163,7 +163,7 @@ class DirectLinkPanel:
         self._render(animate=True)
 
     def _on_speech(self, speech: PeerSharingSpeech) -> None:
-        self._card.speak(speech.number, speech.kind, speech.turn, speech.text, speech.final)
+        self._card.speak(speech.number, speech.kind, speech.turn, speech.text)
 
     def _render(self, *, animate: bool) -> None:
         presentation = self._presentation

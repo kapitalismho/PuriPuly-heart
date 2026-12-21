@@ -129,10 +129,6 @@ class _CaptionLine(ft.Container):
             blend_mode=ft.BlendMode.DST_IN,
         )
 
-    def grow(self, text: str, color: str) -> None:
-        self.text = text
-        self._slots[0].content = self._content(text, color)
-
     def swap(self, text: str, color: str) -> None:
         if text == self.text and text:
             self._slots[0].content = self._content(text, color)
@@ -191,7 +187,6 @@ class _PersonRow(ft.Container):
         self.color = COLOR_SECONDARY
         self.live = False
         self.turn: str | None = None
-        self.translated = False
         self.note = ""
         size = min(_NAME_SIZE, int(_NAME_WIDTH / max(_ems(name), 1.0)))
         self._mark_height = round(size * _LINE_HEIGHT * _MARK_SHARE)
@@ -318,25 +313,16 @@ class _PersonRow(ft.Container):
         self._scope.later(self, clear_s, self._clear, key=(self, "clear"))
 
     def original(self, turn: str, text: str) -> None:
-        if turn != self.turn:
-            self.turn = turn
-            self.translated = False
-            self.caption.swap(text, COLOR_SECONDARY)
-        elif not self.translated:
-            self.caption.grow(text, COLOR_SECONDARY)
+        self.turn = turn
+        self.caption.swap(text, COLOR_SECONDARY)
         self.set_live(True)
         self._hold(_QUIET_S, _QUIET_S + _CAPTION_HOLD_S)
 
-    def translation(self, turn: str, text: str, *, final: bool) -> None:
+    def translation(self, turn: str, text: str) -> None:
         if turn != self.turn or not text.strip():
             return
-        self.translated = True
         self.caption.swap(text.strip(), COLOR_ON_BACKGROUND)
-        self._hold(_SETTLE_S if final else _QUIET_S, _CAPTION_HOLD_S)
-
-    def withdraw(self, turn: str) -> None:
-        if turn == self.turn:
-            self.end_speech()
+        self._hold(_SETTLE_S, _CAPTION_HOLD_S)
 
 
 @dataclass(frozen=True, slots=True)
@@ -507,16 +493,14 @@ class DirectLinkPeopleCard(ft.Container):
         self._scope.cancel((row, "pen"))
         motion.cancel(row.holder, update=False)
 
-    def speak(self, number: int, kind: str, turn: str, text: str, final: bool) -> None:
+    def speak(self, number: int, kind: str, turn: str, text: str) -> None:
         row = self._rows.get(number)
         if row is None or row.link != "direct" or not is_control_mounted(self):
             return
         if kind == "original":
             row.original(turn, text)
-        elif kind == "translation":
-            row.translation(turn, text, final=final)
         else:
-            row.withdraw(turn)
+            row.translation(turn, text)
         update_control_if_mounted(row)
 
     def reset(self) -> None:
