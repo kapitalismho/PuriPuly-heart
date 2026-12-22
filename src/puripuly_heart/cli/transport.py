@@ -8,8 +8,9 @@ import secrets
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from puripuly_heart.cli.session import MAX_CLIENT_MESSAGE_BYTES, encode, incompatible, rejection
 from puripuly_heart.core.diagnostics import (
     emit_failure,
     exception_diagnostics,
@@ -17,6 +18,10 @@ from puripuly_heart.core.diagnostics import (
     serialize_diagnostics,
 )
 from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.protocol.schema import SchemaError, protocol_version, validate
+
+if TYPE_CHECKING:
+    from puripuly_heart.cli.session import ClientSessions
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +75,14 @@ async def _read(reader: asyncio.StreamReader) -> dict[str, Any]:
 
 
 class ControlServer:
-    def __init__(self, control: Any, *, instance_id: str, token: str):
+    def __init__(
+        self,
+        control: Any,
+        *,
+        instance_id: str,
+        token: str,
+        clients: ClientSessions | None = None,
+    ):
         from puripuly_heart.app.services.application_control import (
             InvalidArgumentsError,
             UnknownOperationError,
@@ -82,6 +94,7 @@ class ControlServer:
         self.control = control
         self.instance_id = instance_id
         self._token = token
+        self._sessions = clients
         self._server: asyncio.AbstractServer | None = None
         self._closing = False
         self._clients: set[asyncio.Task[Any]] = set()
@@ -94,12 +107,14 @@ class ControlServer:
         if self._server is not None:
             raise RuntimeError("Control server already started")
         self._server = await asyncio.start_server(
-            self._serve, host="127.0.0.1", port=0, limit=MAX_REQUEST_BYTES + 1
+            self._serve, host="127.0.0.1", port=0, limit=MAX_CLIENT_MESSAGE_BYTES + 1
         )
         return self._server.sockets[0].getsockname()[1]
 
     def freeze(self) -> None:
         self._closing = True
+        if self._sessions is not None:
+            self._sessions.close("stopping")
         if self._server is not None:
             self._server.close()
 
@@ -136,6 +151,9 @@ class ControlServer:
         dispatching = False
         try:
             request = await _read(reader)
+            if request.get("type") == "hello":
+                await self._serve_client(reader, writer, request)
+                return
             request_id = (
                 request.get("request_id") if isinstance(request.get("request_id"), str) else None
             )
@@ -342,6 +360,34 @@ class ControlServer:
                 await writer.wait_closed()
             except OSError:
                 pass
+
+    async def _serve_client(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, hello: dict[str, Any]
+    ) -> None:
+        refusal = self._refuse_client(hello)
+        if refusal is not None:
+            writer.write(encode(refusal))
+            await asyncio.wait_for(writer.drain(), WRITE_TIMEOUT)
+            return
+        await self._sessions.serve(reader, writer, hello, instance_id=self.instance_id)
+
+    def _refuse_client(self, hello: dict[str, Any]) -> dict[str, Any] | None:
+        if hello.get("protocol") != protocol_version():
+            return incompatible()
+        token = hello.get("token")
+        if not isinstance(token, str) or not hmac.compare_digest(
+            token.encode("utf-8"), self._token.encode("utf-8")
+        ):
+            return rejection("unauthorized")
+        try:
+            validate("ClientMessage", hello)
+        except SchemaError as exc:
+            return rejection("invalid_message", rule=str(exc))
+        if hello["instance_id"] != self.instance_id:
+            return rejection("stale_instance")
+        if self._sessions is None:
+            return rejection("clients_unavailable")
+        return rejection("stopping") if self._closing else None
 
     async def _send(self, writer: asyncio.StreamWriter, response: dict[str, Any]) -> None:
         writer.write(_encode(response))

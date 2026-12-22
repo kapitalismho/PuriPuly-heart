@@ -141,6 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_headless = sub.add_parser("run-headless", help="Run the GUI-free application host")
     run_headless.add_argument("--config", type=Path, default=argparse.SUPPRESS)
     run_headless.add_argument("--ready-file", type=Path, help=argparse.SUPPRESS)
+    run_headless.add_argument("--attended", action="store_true", help=argparse.SUPPRESS)
 
     run_gui = sub.add_parser("run-gui", help="Run the Graphical User Interface (Flet)")
     run_gui.add_argument(
@@ -489,7 +490,9 @@ def main(argv: list[str] | None = None) -> int:
             from puripuly_heart.cli.host import run_headless
 
             try:
-                return asyncio.run(run_headless(args.config, ready_file=args.ready_file))
+                return asyncio.run(
+                    run_headless(args.config, ready_file=args.ready_file, attended=args.attended)
+                )
             except KeyboardInterrupt:
                 return 130
 

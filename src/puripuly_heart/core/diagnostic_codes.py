@@ -316,6 +316,7 @@ DOMAIN_CODES = (
             "github_star_prompt_save_failed",
             "github_star_prompt_task_cancel_timeout",
             "control_host_failed",
+            "client_state_failed",
             "capture.self.diagnostic_sink_failed",
             "capture.self.background_failed",
             "recognition_probe_no_final_result",

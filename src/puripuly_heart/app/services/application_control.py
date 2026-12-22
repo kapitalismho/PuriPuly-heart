@@ -518,7 +518,7 @@ _VERIFIABLE_SECRET_PROVIDERS = {
 }
 
 
-def _secret_keys(application: UiApplicationBoundary) -> tuple[str, ...]:
+def secret_keys(application: UiApplicationBoundary) -> tuple[str, ...]:
     from puripuly_heart.app.ports.settings_secrets import SettingsSecretKey
     from puripuly_heart.core.http_extensions import http_extension_secret_key
 
@@ -533,7 +533,7 @@ def _secret_keys(application: UiApplicationBoundary) -> tuple[str, ...]:
     return tuple(keys)
 
 
-def _effective_secret_presence(
+def effective_secret_presence(
     keys: tuple[str, ...], snapshot: SettingsSecretValuesSnapshot
 ) -> dict[str, bool]:
     from puripuly_heart.config.alibaba_connection import alibaba_credential_sources
@@ -563,7 +563,7 @@ def _effective_secret_presence(
     return presence
 
 
-def _photo_availability(photo: PhotoIntent | None, status: PhotoStatusSnapshot) -> dict:
+def photo_availability(photo: PhotoIntent | None, status: PhotoStatusSnapshot) -> dict:
     if photo is None:
         return {"availability": "unknown"}
     connected = status.route
@@ -699,7 +699,7 @@ def _accounts_status(application: object, retain: Callable[..., dict]) -> dict:
 
 
 def _known_secret(application: UiApplicationBoundary, name: str) -> str:
-    if name not in _secret_keys(application):
+    if name not in secret_keys(application):
         raise InvalidArgumentsError("unknown or undeclared secret")
     return name
 
@@ -840,6 +840,9 @@ class _Operation:
     interrupt_requested: bool = False
     audio_test_revision: int | None = None
     runtime_toggle: _RuntimeToggleIntent | None = None
+    work: Callable[[], Awaitable[object]] | None = None
+    is_current: Callable[[], bool] | None = None
+    message: Message | None = None
 
 
 class InvalidArgumentsError(ValueError):
@@ -1049,6 +1052,20 @@ class ApplicationControlOwner:
         if intent is not None and intent.resource == resource and intent.enabled == enabled:
             return intent
         return self.admit_runtime_toggle(resource, enabled)
+
+    def starting_toggles(self) -> frozenset[str]:
+        starting = {
+            operation.runtime_toggle.resource
+            for operation in self._operations.values()
+            if operation.runtime_toggle is not None
+            and operation.runtime_toggle.enabled
+            and not operation.receipt["terminal"]
+            and self.runtime_toggle_is_current(operation.runtime_toggle)
+        }
+        current = self._starting_runtime_toggle
+        if current is not None and not current.cancel_requested:
+            starting.add(current.resource)
+        return frozenset(starting)
 
     def runtime_toggle_is_current(self, intent: _RuntimeToggleIntent) -> bool:
         return not intent.enabled or intent.sequence > self._runtime_toggle_stops.get(
@@ -1302,7 +1319,7 @@ class ApplicationControlOwner:
                 },
             },
             "settings_fields": sorted(SETTINGS_FIELDS),
-            "secret_keys": list(_secret_keys(self.application)),
+            "secret_keys": list(secret_keys(self.application)),
             "topics": list(_EVENT_TOPICS),
         }
 
@@ -1314,7 +1331,7 @@ class ApplicationControlOwner:
             ),
         )
 
-    def _channels(self, *, details: bool = True) -> dict:
+    def capture_channels(self, *, details: bool = True) -> dict:
         canonical = self.application.compatibility_settings()
         runtime = getattr(self.pipeline, "local_asr_runtime", None)
         snapshot = runtime.snapshot if runtime is not None else None
@@ -1761,7 +1778,7 @@ class ApplicationControlOwner:
                         "background_alpha",
                     ],
                 },
-                "secrets.names": _secret_keys(self.application),
+                "secrets.names": secret_keys(self.application),
                 "audio.target.options": _json(capture_targets),
                 "models.install.ids": local_models,
             },
@@ -1976,13 +1993,13 @@ class ApplicationControlOwner:
                 "last_execution": self.voice_execution.last,
             }
         if name in {"capture.channels", "providers.status"}:
-            return {**base, "channels": self._channels()}
+            return {**base, "channels": self.capture_channels()}
         if name == "app.status":
             text_runtime = getattr(self.pipeline, "llm_runtime", None)
             return {
                 **base,
                 "host_pid": os.getpid(),
-                "channels": self._channels(),
+                "channels": self.capture_channels(),
                 "audio_test": self.application.audio_test_snapshot(),
                 "translation_enabled": self.application.state().translation_enabled,
                 "translation_runtime_ready": self.application.state().translation_runtime_ready,
@@ -2052,7 +2069,7 @@ class ApplicationControlOwner:
             status = await self.application.photo_status(refresh=arguments.get("refresh", False))
             return {
                 **base,
-                **_photo_availability(
+                **photo_availability(
                     canonical.intent.photo if canonical is not None else None, status
                 ),
             }
@@ -2077,7 +2094,7 @@ class ApplicationControlOwner:
                 "terms": self.localize("peer_translation_eula.body"),
             }
         if name == "secrets.presence":
-            keys = _secret_keys(self.application)
+            keys = secret_keys(self.application)
             result = self.application.settings_secrets().load_values((*keys, "alibaba_api_key"))
             if result.snapshot is None or result.diagnostics is not None:
                 diagnostic = (
@@ -2097,7 +2114,7 @@ class ApplicationControlOwner:
                 **base,
                 "status": "applied",
                 "presence": {key: bool(result.snapshot.get(key)) for key in keys},
-                "effective_presence": _effective_secret_presence(keys, result.snapshot),
+                "effective_presence": effective_secret_presence(keys, result.snapshot),
             }
         raise AssertionError(name)
 
@@ -2108,6 +2125,8 @@ class ApplicationControlOwner:
         *,
         request_id: str,
         expected_revision: int | None = None,
+        work: Callable[[], Awaitable[object]] | None = None,
+        is_current: Callable[[], bool] | None = None,
     ) -> dict:
         if self.instance_id is None:
             raise RuntimeError("host must bind instance before accepting control")
@@ -2187,6 +2206,8 @@ class ApplicationControlOwner:
             backend=arguments.get("backend", "gpu") if command == "models.install" else None,
             request_signature=signature,
             runtime_toggle=runtime_toggle,
+            work=work,
+            is_current=is_current,
             audio_test_revision=(
                 self.application.audio_test_start_revision()
                 if command == "audio.diagnose"
@@ -2497,7 +2518,11 @@ class ApplicationControlOwner:
             if operation.interrupt_requested:
                 raise asyncio.CancelledError
             operation.receipt["status"] = "running"
-            changes = arguments.get("changes", arguments) if command == "settings.apply" else None
+            changes = (
+                arguments.get("changes", arguments)
+                if command == "settings.apply" and operation.work is None
+                else None
+            )
             safe_capture_off = command == "capture.set" and arguments.get("enabled") is False
             safe_locale = (
                 command == "settings.apply"
@@ -2544,7 +2569,9 @@ class ApplicationControlOwner:
                     if not independent_stop and operation.runtime_toggle is None:
                         self._lock_owner = asyncio.current_task()
                     revision = self._current_revision()
-                    if expected_revision is not None and expected_revision != revision:
+                    if (expected_revision is not None and expected_revision != revision) or (
+                        operation.is_current is not None and not operation.is_current()
+                    ):
                         operation.receipt.update(
                             status="rejected",
                             error={"code": "revision_conflict", "current_revision": revision},
@@ -2642,6 +2669,8 @@ class ApplicationControlOwner:
                             operation.runtime_toggle,
                             lambda: self._dispatch(command, arguments, operation_id=operation_id),
                         )
+                    elif operation.work is not None:
+                        result = await operation.work()
                     else:
                         result = await self._dispatch(command, arguments, operation_id=operation_id)
                     if self._lock_owner is asyncio.current_task():
@@ -2721,7 +2750,7 @@ class ApplicationControlOwner:
                     if status == "applied" and command in {"provider.apply", "settings.apply"}:
                         mismatch = {
                             channel: state
-                            for channel, state in self._channels().items()
+                            for channel, state in self.capture_channels().items()
                             if state["selected_provider"] != state["runtime_provider"]
                             and state["failure_reason"] is not None
                             and not state["pending_handoff"]
@@ -3112,7 +3141,7 @@ class ApplicationControlOwner:
                 include_translations=False,
                 after=cursor,
             ):
-                state = self._channels()[channel]
+                state = self.capture_channels()[channel]
                 capture = state["capture"]
                 transaction_data = (
                     {"transaction": consent_transaction} if consent_transaction is not None else {}
@@ -3604,6 +3633,9 @@ class ApplicationControlOwner:
                 return {"status": status, "provider": provider, **transaction_data}
         if isinstance(result, tuple) and result:
             reason = result[0]
+            operation = self._operations.get(operation_id)
+            if operation is not None and isinstance(reason, str):
+                operation.message = Message(reason, dict(result[1]) if len(result) > 1 else {})
             action = (
                 provider == "qq"
                 and bool(transaction_data)
@@ -4435,6 +4467,17 @@ class ApplicationControlOwner:
             except TimeoutError:
                 pass
         return dict(operation.receipt)
+
+    def operation_message(self, operation_id: str) -> Message | None:
+        return self._get(operation_id).message
+
+    async def abandon(self, operation_id: str) -> None:
+        """Stop waiting for a browser sign-in the person gave up on."""
+        operation = self._get(operation_id)
+        if operation.task is not None and not operation.task.done():
+            operation.interrupt_requested = True
+            operation.task.cancel()
+            await asyncio.wait({operation.task})
 
     async def cancel(self, operation_id: str) -> dict:
         operation = self._get(operation_id)

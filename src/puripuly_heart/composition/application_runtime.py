@@ -66,6 +66,7 @@ from puripuly_heart.app.services.application_shutdown import application_shutdow
 from puripuly_heart.app.services.audio_diagnostics_application import (
     AudioDiagnosticsApplicationOwner,
 )
+from puripuly_heart.app.services.audio_levels import AudioLevelMeters
 from puripuly_heart.app.services.canonical_settings_persistence import (
     compose_settings_owner,
 )
@@ -2951,6 +2952,24 @@ def compose_application_runtime(
     )
     application.attach_agent_chat(agent_chat)
 
+    def capture_running(channel: str) -> bool:
+        components = pipeline.current
+        capture = (
+            pipeline.self_capture
+            if channel == "self"
+            else components.peer_capture if components is not None else None
+        )
+        return capture is not None and capture.snapshot.effective_active
+
+    audio_levels = AudioLevelMeters(
+        taps=capture_factory.level_taps,
+        plan=audio_test_runtime.plan,
+        vad_settings=audio_test_runtime.vad_settings,
+        capturing=capture_running,
+        signature=lambda: audio_test_runtime.audio_signature(settings.canonical),
+    )
+    application.attach_audio_levels(audio_levels)
+
     settings.observe_commits(on_settings_committed)
 
     def freeze_peer_sharing() -> None:
@@ -2989,6 +3008,12 @@ def compose_application_runtime(
                 owner_name="PeerSharingRuntime",
                 callback_name="close",
                 callback=pipeline_launcher.close_peer_sharing,
+            ),
+            application_shutdown_callback(
+                phase=SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
+                owner_name="AudioLevelMeters",
+                callback_name="close",
+                callback=audio_levels.close,
             ),
             application_shutdown_callback(
                 phase=SHUTDOWN_PHASE_FREEZE_INGRESS,

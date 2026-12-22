@@ -936,6 +936,8 @@ _COMPONENTS = _COMPONENTS | frozenset(
     {
         "github_star_prompt",
         "control.host",
+        "control.session",
+        "client.state",
         "recognition_probe",
         "secret_store",
         "overlay_application",
@@ -944,6 +946,14 @@ _COMPONENTS = _COMPONENTS | frozenset(
 _BOUNDARIES = _BOUNDARIES | frozenset(
     {
         "state_delivery",
+        "client_state",
+        "client_state_late",
+        "client_evidence",
+        "client_command",
+        "client_launch",
+        "client_absent",
+        "client_lost",
+        "level_measurement",
         "diagnostic_delivery",
         "inspection",
         "error_presented",

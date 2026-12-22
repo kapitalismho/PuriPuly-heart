@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import secrets
+import sys
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
@@ -19,6 +20,7 @@ from puripuly_heart.core.diagnostics import (
 )
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.owned_thread import run_owned_thread_call, wait_for_owned_future
+from puripuly_heart.protocol.schema import protocol_version
 
 logger = logging.getLogger(__name__)
 
@@ -56,14 +58,33 @@ def _retain_secondary(primary: BaseException, secondary: BaseException, operatio
 
 
 class HostedApplication:
-    def __init__(self, boundary: Any, lease: Any):
+    def __init__(
+        self, boundary: Any, lease: Any, *, presentation: Any = None, attended: bool = False
+    ):
         self.boundary = boundary
         self.lease = lease
         self.instance_id = str(uuid.uuid4())
         self.token = secrets.token_urlsafe(48)
         self.control = boundary.control()
         self.control.bind_instance(self.instance_id)
-        self.server = ControlServer(self.control, instance_id=self.instance_id, token=self.token)
+        self.clients = None
+        sessions = None
+        if presentation is not None:
+            from puripuly_heart.app.services.client_state.service import ClientService
+            from puripuly_heart.cli.session import ClientSessions
+
+            self.clients = ClientService(
+                boundary,
+                self.control,
+                presentation,
+                instance_id=self.instance_id,
+                attended=attended,
+            )
+            sessions = ClientSessions(self.clients)
+        self.server = ControlServer(
+            self.control, instance_id=self.instance_id, token=self.token, clients=sessions
+        )
+        self.port: int | None = None
         self._endpoint_lock = asyncio.Lock()
         self._closing = False
         self._failed_start_cleanup: asyncio.Task[None] | None = None
@@ -101,6 +122,8 @@ class HostedApplication:
                 return
             primary: BaseException | None = None
             try:
+                if self.clients is not None:
+                    await self.clients.close()
                 await self.server.close()
             except BaseException as exc:
                 primary = exc
@@ -151,12 +174,14 @@ class HostedApplication:
                 raise asyncio.CancelledError
             await self.boundary.start()
             runtime_started = True
+            if self.clients is not None:
+                self.clients.start()
             lifecycle = self.boundary.application_lifecycle()
             lifecycle.set_cleanup_settlement_required(True)
             async with self._endpoint_lock:
                 if self._closing:
                     raise asyncio.CancelledError
-                port = await self.server.start()
+                port = self.port = await self.server.start()
                 if self._closing:
                     raise asyncio.CancelledError
                 await run_owned_thread_call(
@@ -214,16 +239,28 @@ class HostedApplication:
                 _retain_secondary(primary, cleanup, "endpoint_close")
 
 
-async def run_headless(config_path: Path, *, ready_file: Path | None = None) -> int:
+async def run_headless(
+    config_path: Path, *, ready_file: Path | None = None, attended: bool = False
+) -> int:
+    from puripuly_heart.composition.client_presentation import ClientPresentation
     from puripuly_heart.composition.headless_application import compose_headless_application
-    from puripuly_heart.core.control_instance import acquire
+    from puripuly_heart.core.control_instance import InstanceAlreadyRunning, acquire, discover
 
     if os.name == "nt":
         from puripuly_heart.core.windows_process_ownership import retain_current_process_job
 
         retain_current_process_job()
 
-    lease = acquire(config_path)
+    try:
+        lease = acquire(config_path)
+    except InstanceAlreadyRunning:
+        running = discover(config_path) if attended else None
+        if running is None:
+            raise
+        _announce(
+            "running", port=running.port, token=running.token, instance_id=running.instance_id
+        )
+        return 0
     host: HostedApplication | None = None
     primary: BaseException | None = None
     failure_reported = False
@@ -231,9 +268,13 @@ async def run_headless(config_path: Path, *, ready_file: Path | None = None) -> 
     def report_failure(exc: BaseException) -> None:
         nonlocal failure_reported
         diagnostics = _record_failure(exc, "host_start")
-        if ready_file is None or failure_reported:
+        if failure_reported:
             return
         failure_reported = True
+        if attended:
+            _announce("failed", reason=type(exc).__name__, diagnostic_id=diagnostics.diagnostic_id)
+        if ready_file is None:
+            return
         try:
             _write_ready(
                 ready_file,
@@ -247,9 +288,12 @@ async def run_headless(config_path: Path, *, ready_file: Path | None = None) -> 
             _retain_secondary(exc, cleanup, "readiness")
 
     try:
-        boundary = compose_headless_application(config_path)
-        host = HostedApplication(boundary, lease)
+        presentation = ClientPresentation()
+        boundary = compose_headless_application(config_path, presentation=presentation)
+        host = HostedApplication(boundary, lease, presentation=presentation, attended=attended)
         await host.start(report_failure=report_failure)
+        if attended:
+            _announce("ready", port=host.port, token=host.token, instance_id=host.instance_id)
         if ready_file is not None:
             _write_ready(ready_file, {"state": "ready", "instance_id": host.instance_id})
         await host.wait_for_stop()
@@ -269,6 +313,12 @@ async def run_headless(config_path: Path, *, ready_file: Path | None = None) -> 
                 _record_failure(cleanup, "host_close")
                 raise
             _retain_secondary(primary, cleanup, "host_close")
+
+
+def _announce(state: str, **values: object) -> None:
+    """Tell the program that launched this core how to reach it, or why it cannot."""
+    sys.stdout.write(json.dumps({"state": state, "protocol": protocol_version(), **values}) + "\n")
+    sys.stdout.flush()
 
 
 def _write_ready(path: Path, status: dict[str, object]) -> None:

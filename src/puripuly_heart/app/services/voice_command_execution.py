@@ -371,7 +371,9 @@ class VoiceCommandExecution:
     def _states(self, keys: tuple[str, ...] = CONTROLS) -> dict[str, ControlState]:
         control = self.control
         states = {}
-        channels = control._channels(details=False) if "talk" in keys or "listen" in keys else {}
+        channels = (
+            control.capture_channels(details=False) if "talk" in keys or "listen" in keys else {}
+        )
         for name, ch in channels.items():
             peer = name == "peer"
             key = "listen" if peer else "talk"

@@ -8,7 +8,7 @@ from puripuly_heart.app.ports.settings_view import (
     PhotoGeminiFallbackSettingsIntent,
     PhotoStatusSnapshot,
 )
-from puripuly_heart.app.services.application_control import _photo_availability
+from puripuly_heart.app.services.application_control import photo_availability
 from puripuly_heart.app.services.settings.settings_application import (
     general_settings_snapshot,
     materialize_immediate_settings_intent,
@@ -88,7 +88,7 @@ def test_gemini_availability_dims_only_when_helium_and_managed_are_exhausted(
         allowance=25 if managed is not None else None,
         helium_remaining=helium,
     )
-    result = _photo_availability(photo, status)
+    result = photo_availability(photo, status)
     assert result["availability"] == expected
     assert result["helium_remaining"] == helium
     assert result["gemini_fallback"] == fallback

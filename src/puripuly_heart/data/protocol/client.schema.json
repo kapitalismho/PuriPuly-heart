@@ -1,0 +1,4249 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PuriPuly Heart client protocol",
+  "description": "One JSON object per line over the authenticated loopback connection. This file is the only definition; scripts/protocol/generate.py derives the Python and Dart types.",
+  "x-protocol": 2,
+  "$defs": {
+    "Message": {
+      "description": "A user-facing text by identifier. Values fill its placeholders; a nested message is itself translated first.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "$ref": "#/$defs/Message"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "Phrase": {
+      "description": "Text shown as it is, or a message to translate.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Message"
+        }
+      ]
+    },
+    "Need": {
+      "description": "What the person has to provide or change first.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "credential",
+            "account",
+            "model",
+            "server",
+            "setting",
+            "consent",
+            "extension"
+          ]
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "OscConnection": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "send_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "receive_port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "mode",
+        "send_port",
+        "receive_port"
+      ],
+      "additionalProperties": false
+    },
+    "Calibration": {
+      "type": "object",
+      "properties": {
+        "anchor": {
+          "type": "string"
+        },
+        "distance": {
+          "type": "number"
+        },
+        "offset_x": {
+          "type": "number"
+        },
+        "offset_y": {
+          "type": "number"
+        },
+        "text_scale": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "anchor",
+        "distance",
+        "offset_x",
+        "offset_y",
+        "text_scale"
+      ],
+      "additionalProperties": false
+    },
+    "SettingsChanges": {
+      "description": "Only the settings to change. Every setting not named keeps its value.",
+      "type": "object",
+      "properties": {
+        "audio.input_device": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "audio.input_host_api": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "audio.loopback_target": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "chatbox.activation_notice.enabled": {
+          "type": "boolean"
+        },
+        "chatbox.custom_format": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "chatbox.source": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "clipboard.enabled": {
+          "type": "boolean"
+        },
+        "languages.peer_source": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "languages.peer_target": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "languages.secondary_source": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "languages.secondary_target": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "languages.source": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "languages.target": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "local_llm.base_url": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "local_llm.extra_body_json": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "local_llm.model": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "locale": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "osc.connection": {
+          "$ref": "#/$defs/OscConnection"
+        },
+        "overlay.background_alpha": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "overlay.calibration": {
+          "$ref": "#/$defs/Calibration"
+        },
+        "overlay.desktop_size": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "overlay.mode": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "overlay.peer_original.enabled": {
+          "type": "boolean"
+        },
+        "overlay.swap_caption_languages": {
+          "type": "boolean"
+        },
+        "overlay.translation.enabled": {
+          "type": "boolean"
+        },
+        "peer_expected_languages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 1000
+        },
+        "peer_vad.hangover_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000
+        },
+        "peer_vad.pre_roll_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000
+        },
+        "peer_vad.speech_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "photo.base_url": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "photo.coordinates": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "photo.delete_translated": {
+          "type": "boolean"
+        },
+        "photo.enabled": {
+          "type": "boolean"
+        },
+        "photo.extra_body_json": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "photo.gemini_fallback": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "photo.model": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "photo.route": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "photo.selection": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "prompt.text": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "readings.japanese_furigana": {
+          "type": "boolean"
+        },
+        "readings.korean_romanization": {
+          "type": "boolean"
+        },
+        "readings.mandarin_pinyin": {
+          "type": "boolean"
+        },
+        "recognition.peer": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "recognition.self": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "self_vad.speech_threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "stt.cloud_free_tier_providers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 1000
+        },
+        "stt.custom.endpoint": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "stt.custom.extra_json": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "stt.custom.model": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "stt.custom.realtime_profile": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "stt.gpu_device_id": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "stt.speaker_diarization": {
+          "type": "boolean"
+        },
+        "telemetry.enabled": {
+          "type": "boolean"
+        },
+        "translation.connection": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "translation.gpu_device_id": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "translation.http_extension_id": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "translation.qwen.api_host": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "translation.qwen.region": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "translation.selection": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "vocabulary.terms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "maxItems": 1000
+        },
+        "voice_input.enabled": {
+          "type": "boolean"
+        },
+        "voice_input.guide_seen": {
+          "type": "boolean"
+        },
+        "voice_input.hand": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "voice_input.haptics": {
+          "type": "boolean"
+        },
+        "voice_input.sound_muted": {
+          "type": "boolean"
+        },
+        "voice_input.sound_volume": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "vrc_mic_intercept.enabled": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SettingsValues": {
+      "description": "Every setting. One listed in withheld is empty because it holds private data.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/SettingsChanges"
+        }
+      ],
+      "required": [
+        "audio.input_device",
+        "audio.input_host_api",
+        "audio.loopback_target",
+        "chatbox.activation_notice.enabled",
+        "chatbox.custom_format",
+        "chatbox.source",
+        "clipboard.enabled",
+        "languages.peer_source",
+        "languages.peer_target",
+        "languages.secondary_source",
+        "languages.secondary_target",
+        "languages.source",
+        "languages.target",
+        "local_llm.base_url",
+        "local_llm.extra_body_json",
+        "local_llm.model",
+        "locale",
+        "osc.connection",
+        "overlay.background_alpha",
+        "overlay.calibration",
+        "overlay.desktop_size",
+        "overlay.mode",
+        "overlay.peer_original.enabled",
+        "overlay.swap_caption_languages",
+        "overlay.translation.enabled",
+        "peer_expected_languages",
+        "peer_vad.hangover_ms",
+        "peer_vad.pre_roll_ms",
+        "peer_vad.speech_threshold",
+        "photo.base_url",
+        "photo.coordinates",
+        "photo.delete_translated",
+        "photo.enabled",
+        "photo.extra_body_json",
+        "photo.gemini_fallback",
+        "photo.model",
+        "photo.route",
+        "photo.selection",
+        "prompt.text",
+        "readings.japanese_furigana",
+        "readings.korean_romanization",
+        "readings.mandarin_pinyin",
+        "recognition.peer",
+        "recognition.self",
+        "self_vad.speech_threshold",
+        "stt.cloud_free_tier_providers",
+        "stt.custom.endpoint",
+        "stt.custom.extra_json",
+        "stt.custom.model",
+        "stt.custom.realtime_profile",
+        "stt.gpu_device_id",
+        "stt.speaker_diarization",
+        "telemetry.enabled",
+        "translation.connection",
+        "translation.gpu_device_id",
+        "translation.http_extension_id",
+        "translation.qwen.api_host",
+        "translation.qwen.region",
+        "translation.selection",
+        "vocabulary.terms",
+        "voice_input.enabled",
+        "voice_input.guide_seen",
+        "voice_input.hand",
+        "voice_input.haptics",
+        "voice_input.sound_muted",
+        "voice_input.sound_volume",
+        "vrc_mic_intercept.enabled"
+      ]
+    },
+    "AppState": {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string",
+          "enum": [
+            "ready"
+          ]
+        },
+        "core_version": {
+          "type": "string"
+        },
+        "instance_id": {
+          "type": "string"
+        },
+        "attended": {
+          "type": "boolean"
+        },
+        "log_directory": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "phase",
+        "core_version",
+        "instance_id",
+        "attended",
+        "log_directory"
+      ],
+      "additionalProperties": false
+    },
+    "Tile": {
+      "description": "On is what the person asked for; state is what is happening.",
+      "type": "object",
+      "properties": {
+        "on": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "off",
+            "starting",
+            "on",
+            "warning"
+          ]
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "needs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Need"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "on",
+        "state",
+        "code",
+        "message",
+        "needs"
+      ],
+      "additionalProperties": false
+    },
+    "CaptureTile": {
+      "description": "local_alternative: recognition.use_local gets past the problem. retry: audio.retry may.",
+      "type": "object",
+      "properties": {
+        "on": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "off",
+            "starting",
+            "on",
+            "warning"
+          ]
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "needs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Need"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "local_alternative": {
+          "type": "boolean"
+        },
+        "retry": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "on",
+        "state",
+        "code",
+        "message",
+        "needs",
+        "local_alternative",
+        "retry"
+      ],
+      "additionalProperties": false
+    },
+    "DashboardState": {
+      "type": "object",
+      "properties": {
+        "talk": {
+          "$ref": "#/$defs/CaptureTile"
+        },
+        "listen": {
+          "$ref": "#/$defs/CaptureTile"
+        },
+        "translation": {
+          "$ref": "#/$defs/Tile"
+        },
+        "captions": {
+          "$ref": "#/$defs/Tile"
+        },
+        "direct_link_active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "talk",
+        "listen",
+        "translation",
+        "captions",
+        "direct_link_active"
+      ],
+      "additionalProperties": false
+    },
+    "NoticeAction": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "Notice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "$ref": "#/$defs/Message"
+        },
+        "tone": {
+          "type": "string"
+        },
+        "progress_percent": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "working": {
+          "type": "boolean"
+        },
+        "action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoticeAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "message",
+        "tone",
+        "progress_percent",
+        "working",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "Alert": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "$ref": "#/$defs/Message"
+        },
+        "tone": {
+          "type": "string",
+          "enum": [
+            "info",
+            "error"
+          ]
+        },
+        "diagnostic_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "message",
+        "tone",
+        "diagnostic_id"
+      ],
+      "additionalProperties": false
+    },
+    "SettingsState": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer"
+        },
+        "values": {
+          "$ref": "#/$defs/SettingsValues"
+        },
+        "withheld": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "values",
+        "withheld"
+      ],
+      "additionalProperties": false
+    },
+    "Option": {
+      "description": "selectable: may be chosen. available: works as things are now; if not, reason says why. name is shown as it is when there is no label.",
+      "type": "object",
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "selectable": {
+          "type": "boolean"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "label": {
+          "$ref": "#/$defs/Message"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "$ref": "#/$defs/Message"
+        },
+        "section": {
+          "$ref": "#/$defs/Message"
+        },
+        "reason": {
+          "$ref": "#/$defs/Message"
+        },
+        "needs": {
+          "$ref": "#/$defs/Need"
+        },
+        "count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "value",
+        "selectable",
+        "available"
+      ],
+      "additionalProperties": false
+    },
+    "FieldRule": {
+      "description": "What a setting accepts now. A setting that does not apply has no effect with the current choices.",
+      "type": "object",
+      "properties": {
+        "applies": {
+          "type": "boolean"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Option"
+          }
+        },
+        "reason": {
+          "$ref": "#/$defs/Message"
+        },
+        "needs": {
+          "$ref": "#/$defs/Need"
+        },
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number"
+        },
+        "max_items": {
+          "type": "integer"
+        },
+        "max_length": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "applies"
+      ],
+      "additionalProperties": false
+    },
+    "NumberRange": {
+      "type": "object",
+      "properties": {
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "minimum",
+        "maximum"
+      ],
+      "additionalProperties": false
+    },
+    "TextScale": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "number"
+        },
+        "label": {
+          "$ref": "#/$defs/Message"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "CalibrationChoices": {
+      "type": "object",
+      "properties": {
+        "anchors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Option"
+          }
+        },
+        "distance": {
+          "$ref": "#/$defs/NumberRange"
+        },
+        "offset_step": {
+          "type": "number"
+        },
+        "text_scales": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextScale"
+          }
+        }
+      },
+      "required": [
+        "anchors",
+        "distance",
+        "offset_step",
+        "text_scales"
+      ],
+      "additionalProperties": false
+    },
+    "ChoicesState": {
+      "description": "checked is false until availability has been inspected once.",
+      "type": "object",
+      "properties": {
+        "checked": {
+          "type": "boolean"
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/FieldRule"
+          }
+        },
+        "calibration": {
+          "$ref": "#/$defs/CalibrationChoices"
+        },
+        "gpu_discovered": {
+          "type": "boolean"
+        },
+        "recent_languages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "checked",
+        "fields",
+        "calibration",
+        "gpu_discovered",
+        "recent_languages"
+      ],
+      "additionalProperties": false
+    },
+    "PresetValues": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "PresetSlot": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "integer"
+        },
+        "alias": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "checking",
+            "empty",
+            "unavailable",
+            "running",
+            "not_running",
+            "modified",
+            "saved"
+          ]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Message"
+          }
+        },
+        "needs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Need"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "values": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresetValues"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "slot",
+        "alias",
+        "revision",
+        "state",
+        "active",
+        "reasons",
+        "needs",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "PresetsState": {
+      "type": "object",
+      "properties": {
+        "active_slot": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PresetSlot"
+          }
+        }
+      },
+      "required": [
+        "active_slot",
+        "slots"
+      ],
+      "additionalProperties": false
+    },
+    "ModelEntry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string"
+        },
+        "progress_percent": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "required_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "can_download": {
+          "type": "boolean"
+        },
+        "can_import": {
+          "type": "boolean"
+        },
+        "can_delete": {
+          "type": "boolean"
+        },
+        "can_cancel": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "purpose",
+        "size_bytes",
+        "status",
+        "progress_percent",
+        "failure",
+        "required_files",
+        "can_download",
+        "can_import",
+        "can_delete",
+        "can_cancel"
+      ],
+      "additionalProperties": false
+    },
+    "ModelsState": {
+      "type": "object",
+      "properties": {
+        "busy": {
+          "type": "boolean"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelEntry"
+          }
+        }
+      },
+      "required": [
+        "busy",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "CredentialLink": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "Credential": {
+      "description": "Whether a secret is saved and works. The secret itself is never sent.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "present": {
+          "type": "boolean"
+        },
+        "verifiable": {
+          "type": "boolean"
+        },
+        "verification": {
+          "type": "string",
+          "enum": [
+            "unverified",
+            "verifying",
+            "verified",
+            "failed"
+          ]
+        },
+        "message": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CredentialLink"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "provider",
+        "label",
+        "name",
+        "present",
+        "verifiable",
+        "verification",
+        "message",
+        "links"
+      ],
+      "additionalProperties": false
+    },
+    "CredentialsState": {
+      "type": "object",
+      "properties": {
+        "readable": {
+          "type": "boolean"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Credential"
+          }
+        }
+      },
+      "required": [
+        "readable",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "ChatGptAccount": {
+      "type": "object",
+      "properties": {
+        "signed_in": {
+          "type": "boolean"
+        },
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "in_progress": {
+          "type": "boolean"
+        },
+        "sign_in_required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "signed_in",
+        "email",
+        "in_progress",
+        "sign_in_required"
+      ],
+      "additionalProperties": false
+    },
+    "ManagedAccount": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "selected": {
+          "type": "boolean"
+        },
+        "credential_present": {
+          "type": "boolean"
+        },
+        "in_progress": {
+          "type": "boolean"
+        },
+        "trial": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remaining_visible": {
+          "type": "boolean"
+        },
+        "remaining_percent": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sign_in_with": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "qq",
+                "discord"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "available",
+        "selected",
+        "credential_present",
+        "in_progress",
+        "trial",
+        "remaining_visible",
+        "remaining_percent",
+        "sign_in_with"
+      ],
+      "additionalProperties": false
+    },
+    "OpenRouterAccount": {
+      "type": "object",
+      "properties": {
+        "in_progress": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "in_progress"
+      ],
+      "additionalProperties": false
+    },
+    "SignIn": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "starting",
+            "authorization_required",
+            "callback_received",
+            "recovery_started"
+          ]
+        },
+        "authorization_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "phase",
+        "authorization_url"
+      ],
+      "additionalProperties": false
+    },
+    "AccountsState": {
+      "type": "object",
+      "properties": {
+        "chatgpt": {
+          "$ref": "#/$defs/ChatGptAccount"
+        },
+        "managed": {
+          "$ref": "#/$defs/ManagedAccount"
+        },
+        "openrouter": {
+          "$ref": "#/$defs/OpenRouterAccount"
+        },
+        "sign_in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SignIn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "chatgpt",
+        "managed",
+        "openrouter",
+        "sign_in"
+      ],
+      "additionalProperties": false
+    },
+    "PhotoState": {
+      "type": "object",
+      "properties": {
+        "route": {
+          "type": "string"
+        },
+        "available": {
+          "type": "string"
+        },
+        "remaining": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "allowance": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "helium_remaining": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "coordinates": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "can_test_coordinates": {
+          "type": "boolean"
+        },
+        "testing": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "route",
+        "available",
+        "remaining",
+        "allowance",
+        "helium_remaining",
+        "coordinates",
+        "can_test_coordinates",
+        "testing"
+      ],
+      "additionalProperties": false
+    },
+    "CaptionsRecovery": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "reopen",
+            "retry"
+          ]
+        },
+        "message": {
+          "$ref": "#/$defs/Message"
+        },
+        "label": {
+          "$ref": "#/$defs/Message"
+        }
+      },
+      "required": [
+        "id",
+        "message",
+        "label"
+      ],
+      "additionalProperties": false
+    },
+    "CaptionsState": {
+      "description": "calibration is the unsaved placement while the person is adjusting it.",
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effective_target": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lifecycle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "visible": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "failure_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recovery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaptionsRecovery"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "can_lock": {
+          "type": "boolean"
+        },
+        "calibration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Calibration"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "target",
+        "effective_target",
+        "lifecycle",
+        "running",
+        "visible",
+        "failure_code",
+        "recovery",
+        "locked",
+        "can_lock",
+        "calibration"
+      ],
+      "additionalProperties": false
+    },
+    "VoiceLine": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "$ref": "#/$defs/Phrase"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Phrase"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "kind",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "VoiceOutcome": {
+      "type": "object",
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VoiceLine"
+          }
+        },
+        "note": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Phrase"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "lines",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "VoiceControlState": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "listening"
+          ]
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoiceOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "available",
+        "ready",
+        "problem",
+        "phase",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "LinkPerson": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "link": {
+          "type": "string",
+          "enum": [
+            "none",
+            "direct",
+            "linked"
+          ]
+        },
+        "palette_index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "note": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "number",
+        "name",
+        "link",
+        "palette_index",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "DirectLinkState": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "auto",
+            "manual"
+          ]
+        },
+        "receive_route": {
+          "type": "string",
+          "enum": [
+            "off",
+            "waiting",
+            "connecting",
+            "direct",
+            "game_audio"
+          ]
+        },
+        "outgoing_ready": {
+          "type": "boolean"
+        },
+        "notice_accepted": {
+          "type": "boolean"
+        },
+        "people": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LinkPerson"
+          }
+        },
+        "can_invite": {
+          "type": "boolean"
+        },
+        "can_leave": {
+          "type": "boolean"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "passing": {
+          "type": "boolean"
+        },
+        "blocked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "available",
+        "active",
+        "mode",
+        "receive_route",
+        "outgoing_ready",
+        "notice_accepted",
+        "people",
+        "can_invite",
+        "can_leave",
+        "message",
+        "passing",
+        "blocked"
+      ],
+      "additionalProperties": false
+    },
+    "OscState": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "availability": {
+          "type": "string"
+        },
+        "effective_mode": {
+          "type": "string"
+        },
+        "send_port": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "receive_port": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "discovered": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mode",
+        "availability",
+        "effective_mode",
+        "send_port",
+        "receive_port",
+        "discovered"
+      ],
+      "additionalProperties": false
+    },
+    "ConsentState": {
+      "type": "object",
+      "properties": {
+        "peer_translation": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "direct_link": {
+          "type": "boolean"
+        },
+        "voice_guide_seen": {
+          "type": "boolean"
+        },
+        "telemetry": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "peer_translation",
+        "direct_link",
+        "voice_guide_seen",
+        "telemetry"
+      ],
+      "additionalProperties": false
+    },
+    "UpdateInfo": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "url",
+        "notes"
+      ],
+      "additionalProperties": false
+    },
+    "LaunchState": {
+      "type": "object",
+      "properties": {
+        "first_run": {
+          "type": "boolean"
+        },
+        "founder_letter": {
+          "type": "boolean"
+        },
+        "update": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UpdateInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "star_prompt": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "first_run",
+        "founder_letter",
+        "update",
+        "star_prompt"
+      ],
+      "additionalProperties": false
+    },
+    "NavigationState": {
+      "description": "Where Puri chat asked the window to go. Each request raises sequence.",
+      "type": "object",
+      "properties": {
+        "sequence": {
+          "type": "integer"
+        },
+        "section": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sequence",
+        "section",
+        "provider"
+      ],
+      "additionalProperties": false
+    },
+    "LiveSource": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "language"
+      ],
+      "additionalProperties": false
+    },
+    "LiveTurn": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LiveSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "translations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LiveSource"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "complete",
+            "failed",
+            "cancelled",
+            "expired"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "source",
+        "translations",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "LinkSpeech": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "VoiceCommand": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "LiveState": {
+      "type": "object",
+      "properties": {
+        "self": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LiveTurn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "peer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LiveTurn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "latest": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "self",
+                "peer"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "direct_link": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LinkSpeech"
+          }
+        },
+        "voice_command": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VoiceCommand"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "self",
+        "peer",
+        "latest",
+        "direct_link",
+        "voice_command"
+      ],
+      "additionalProperties": false
+    },
+    "ReadingSpan": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "reading": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "text",
+        "reading",
+        "language"
+      ],
+      "additionalProperties": false
+    },
+    "ConversationText": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "readings": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ReadingSpan"
+          }
+        },
+        "readings_pending": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text",
+        "language",
+        "readings",
+        "readings_pending"
+      ],
+      "additionalProperties": false
+    },
+    "ConversationEntry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string",
+          "enum": [
+            "self",
+            "peer"
+          ]
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConversationText"
+          }
+        },
+        "translations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConversationText"
+          }
+        },
+        "failed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "time",
+        "channel",
+        "origin",
+        "active",
+        "source",
+        "translations",
+        "failed"
+      ],
+      "additionalProperties": false
+    },
+    "ChatStatus": {
+      "type": "object",
+      "properties": {
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Phrase"
+          }
+        },
+        "busy": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "parts",
+        "busy"
+      ],
+      "additionalProperties": false
+    },
+    "ChatReply": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "lines"
+      ],
+      "additionalProperties": false
+    },
+    "ChatChange": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/Phrase"
+        },
+        "before": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Phrase"
+          }
+        },
+        "after": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Phrase"
+          }
+        },
+        "long": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "label",
+        "before",
+        "after",
+        "long"
+      ],
+      "additionalProperties": false
+    },
+    "ChatKeyEntryCard": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "key_entry"
+        },
+        "id": {
+          "type": "string"
+        },
+        "dismissible": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "console_action": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "failed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "dismissible",
+        "provider",
+        "console_action",
+        "failed"
+      ],
+      "additionalProperties": false
+    },
+    "ChatChangeCard": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "change"
+        },
+        "id": {
+          "type": "string"
+        },
+        "dismissible": {
+          "type": "boolean"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChatChange"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "dismissible",
+        "changes"
+      ],
+      "additionalProperties": false
+    },
+    "ChatReportCard": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "report"
+        },
+        "id": {
+          "type": "string"
+        },
+        "dismissible": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "offered",
+            "sending",
+            "sent",
+            "failed"
+          ]
+        },
+        "ticket": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "dismissible",
+        "status",
+        "ticket"
+      ],
+      "additionalProperties": false
+    },
+    "ChatAccountCard": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "account"
+        },
+        "id": {
+          "type": "string"
+        },
+        "dismissible": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "dismissible",
+        "provider",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "ChatKeyCard": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "key"
+        },
+        "id": {
+          "type": "string"
+        },
+        "dismissible": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "dismissible",
+        "provider",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "ChatCard": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ChatKeyEntryCard"
+        },
+        {
+          "$ref": "#/$defs/ChatChangeCard"
+        },
+        {
+          "$ref": "#/$defs/ChatReportCard"
+        },
+        {
+          "$ref": "#/$defs/ChatAccountCard"
+        },
+        {
+          "$ref": "#/$defs/ChatKeyCard"
+        }
+      ]
+    },
+    "ChatDictation": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "active",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "ChatState": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "unavailable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "busy": {
+          "type": "boolean"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reply": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatReply"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChatCard"
+          }
+        },
+        "dictation": {
+          "$ref": "#/$defs/ChatDictation"
+        }
+      },
+      "required": [
+        "enabled",
+        "unavailable",
+        "busy",
+        "status",
+        "reply",
+        "cards",
+        "dictation"
+      ],
+      "additionalProperties": false
+    },
+    "ChatMessage": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "assistant",
+            "notice",
+            "reset"
+          ]
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "greets": {
+          "type": "boolean"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "message": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Phrase"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "archived",
+        "greets",
+        "lines",
+        "message",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "Operation": {
+      "description": "One command any client issued. field names the setting a rejection is about.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "running",
+            "applied",
+            "noop",
+            "degraded",
+            "failed",
+            "persistence_failed",
+            "rejected",
+            "cancelled",
+            "interrupted",
+            "action_required"
+          ]
+        },
+        "progress_percent": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "field": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "needs": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Need"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diagnostic_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "command",
+        "status",
+        "progress_percent",
+        "code",
+        "message",
+        "field",
+        "needs",
+        "diagnostic_id"
+      ],
+      "additionalProperties": false
+    },
+    "Sections": {
+      "description": "live needs the conversation feed and chat needs the chat feed; every client gets the rest.",
+      "type": "object",
+      "properties": {
+        "app": {
+          "$ref": "#/$defs/AppState"
+        },
+        "dashboard": {
+          "$ref": "#/$defs/DashboardState"
+        },
+        "notices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Notice"
+          }
+        },
+        "alerts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Alert"
+          }
+        },
+        "settings": {
+          "$ref": "#/$defs/SettingsState"
+        },
+        "choices": {
+          "$ref": "#/$defs/ChoicesState"
+        },
+        "presets": {
+          "$ref": "#/$defs/PresetsState"
+        },
+        "models": {
+          "$ref": "#/$defs/ModelsState"
+        },
+        "credentials": {
+          "$ref": "#/$defs/CredentialsState"
+        },
+        "accounts": {
+          "$ref": "#/$defs/AccountsState"
+        },
+        "photo": {
+          "$ref": "#/$defs/PhotoState"
+        },
+        "captions": {
+          "$ref": "#/$defs/CaptionsState"
+        },
+        "voice_control": {
+          "$ref": "#/$defs/VoiceControlState"
+        },
+        "direct_link": {
+          "$ref": "#/$defs/DirectLinkState"
+        },
+        "osc": {
+          "$ref": "#/$defs/OscState"
+        },
+        "consent": {
+          "$ref": "#/$defs/ConsentState"
+        },
+        "launch": {
+          "$ref": "#/$defs/LaunchState"
+        },
+        "navigation": {
+          "$ref": "#/$defs/NavigationState"
+        },
+        "live": {
+          "$ref": "#/$defs/LiveState"
+        },
+        "chat": {
+          "$ref": "#/$defs/ChatState"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ConversationUpdate": {
+      "type": "object",
+      "properties": {
+        "reset": {
+          "type": "boolean"
+        },
+        "drop": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "put": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConversationEntry"
+          }
+        },
+        "order": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "reset",
+        "drop",
+        "put",
+        "order"
+      ],
+      "additionalProperties": false
+    },
+    "ChatMessagesUpdate": {
+      "type": "object",
+      "properties": {
+        "reset": {
+          "type": "boolean"
+        },
+        "drop": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "put": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChatMessage"
+          }
+        },
+        "order": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "reset",
+        "drop",
+        "put",
+        "order"
+      ],
+      "additionalProperties": false
+    },
+    "OperationsUpdate": {
+      "type": "object",
+      "properties": {
+        "reset": {
+          "type": "boolean"
+        },
+        "drop": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "put": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Operation"
+          }
+        },
+        "order": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "reset",
+        "drop",
+        "put",
+        "order"
+      ],
+      "additionalProperties": false
+    },
+    "Collections": {
+      "description": "For each list: clear it if reset, remove drop, add or replace put by id, then arrange by order when given; otherwise new items go last.",
+      "type": "object",
+      "properties": {
+        "conversation": {
+          "$ref": "#/$defs/ConversationUpdate"
+        },
+        "chat_messages": {
+          "$ref": "#/$defs/ChatMessagesUpdate"
+        },
+        "operations": {
+          "$ref": "#/$defs/OperationsUpdate"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NoArguments": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "CaptureSetArguments": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "enum": [
+            "self",
+            "peer"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "accept_terms": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "channel",
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "TranslationSetArguments": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "OverlaySetArguments": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "OverlayLockArguments": {
+      "type": "object",
+      "properties": {
+        "locked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "locked"
+      ],
+      "additionalProperties": false
+    },
+    "OverlayCalibrateArguments": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "begin",
+            "change",
+            "apply",
+            "cancel"
+          ]
+        },
+        "field": {
+          "type": "string",
+          "enum": [
+            "anchor",
+            "offset_x",
+            "offset_y",
+            "distance",
+            "text_scale"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "TextSubmitArguments": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "maxLength": 65536
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "TypingSetArguments": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "active"
+      ],
+      "additionalProperties": false
+    },
+    "SettingsApplyArguments": {
+      "type": "object",
+      "properties": {
+        "changes": {
+          "$ref": "#/$defs/SettingsChanges"
+        }
+      },
+      "required": [
+        "changes"
+      ],
+      "additionalProperties": false
+    },
+    "SettingsPreviewArguments": {
+      "description": "What the app would show with these changes on top of the current settings, or of a preset. Changes nothing.",
+      "type": "object",
+      "properties": {
+        "changes": {
+          "$ref": "#/$defs/SettingsChanges"
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        }
+      },
+      "required": [
+        "changes"
+      ],
+      "additionalProperties": false
+    },
+    "LanguagesSwapArguments": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "enum": [
+            "self",
+            "peer"
+          ]
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "additionalProperties": false
+    },
+    "RecognitionUseLocalArguments": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "enum": [
+            "self",
+            "peer"
+          ]
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "additionalProperties": false
+    },
+    "PresetsApplyArguments": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "slot_revision": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "slot",
+        "slot_revision"
+      ],
+      "additionalProperties": false
+    },
+    "PresetsSaveArguments": {
+      "description": "Saves the current settings, or changes on top of them or of the preset named by base.",
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "slot_revision": {
+          "type": "integer"
+        },
+        "changes": {
+          "$ref": "#/$defs/SettingsChanges"
+        },
+        "base": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        }
+      },
+      "required": [
+        "slot",
+        "slot_revision"
+      ],
+      "additionalProperties": false
+    },
+    "PresetsRenameArguments": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "alias": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "slot",
+        "alias"
+      ],
+      "additionalProperties": false
+    },
+    "ModelsDownloadArguments": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "ModelsImportArguments": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "directory": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "model",
+        "directory"
+      ],
+      "additionalProperties": false
+    },
+    "ModelsDeleteArguments": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "ModelsCancelArguments": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "additionalProperties": false
+    },
+    "GpuActArguments": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "rediscover",
+            "restart"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "CredentialsSetArguments": {
+      "description": "The value is write-only: it never appears in state, results or logs.",
+      "type": "object",
+      "properties": {
+        "credential": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 65536
+        }
+      },
+      "required": [
+        "credential",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "CredentialsClearArguments": {
+      "type": "object",
+      "properties": {
+        "credential": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "credential"
+      ],
+      "additionalProperties": false
+    },
+    "CredentialsVerifyArguments": {
+      "type": "object",
+      "properties": {
+        "credential": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "credential"
+      ],
+      "additionalProperties": false
+    },
+    "AccountsSignInArguments": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "chatgpt",
+            "discord",
+            "qq",
+            "openrouter"
+          ]
+        },
+        "open_browser": {
+          "type": "boolean"
+        },
+        "qq_identity": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "credential": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "enable_translation": {
+          "type": "boolean"
+        },
+        "select_translation": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "additionalProperties": false
+    },
+    "AccountsSignOutArguments": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "chatgpt",
+            "discord",
+            "qq",
+            "openrouter"
+          ]
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "additionalProperties": false
+    },
+    "DirectLinkStartArguments": {
+      "type": "object",
+      "properties": {
+        "accept_notice": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DirectLinkJoinArguments": {
+      "type": "object",
+      "properties": {
+        "invitation": {
+          "type": "string",
+          "maxLength": 65536
+        }
+      },
+      "required": [
+        "invitation"
+      ],
+      "additionalProperties": false
+    },
+    "ChatSendArguments": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "diagnostic_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "ChatConfirmArguments": {
+      "type": "object",
+      "properties": {
+        "card": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "card"
+      ],
+      "additionalProperties": false
+    },
+    "ChatDismissArguments": {
+      "type": "object",
+      "properties": {
+        "card": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "card"
+      ],
+      "additionalProperties": false
+    },
+    "ChatEnterKeyArguments": {
+      "type": "object",
+      "properties": {
+        "card": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 65536
+        }
+      },
+      "required": [
+        "card",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "ChatSendReportArguments": {
+      "type": "object",
+      "properties": {
+        "card": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "card"
+      ],
+      "additionalProperties": false
+    },
+    "ChatOpenSetupArguments": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "ChatDictationStartArguments": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string",
+          "maxLength": 65536
+        }
+      },
+      "additionalProperties": false
+    },
+    "ChatDictationStopArguments": {
+      "type": "object",
+      "properties": {
+        "send": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "LaunchDismissArguments": {
+      "type": "object",
+      "properties": {
+        "item": {
+          "type": "string",
+          "enum": [
+            "founder_letter",
+            "update",
+            "star_prompt"
+          ]
+        },
+        "opened": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item"
+      ],
+      "additionalProperties": false
+    },
+    "AlertsDismissArguments": {
+      "type": "object",
+      "properties": {
+        "alert": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "alert"
+      ],
+      "additionalProperties": false
+    },
+    "CommandArguments": {
+      "description": "Every command and what it takes. Exactly these names are accepted.",
+      "type": "object",
+      "properties": {
+        "app.stop": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "capture.set": {
+          "$ref": "#/$defs/CaptureSetArguments"
+        },
+        "translation.set": {
+          "$ref": "#/$defs/TranslationSetArguments"
+        },
+        "overlay.set": {
+          "$ref": "#/$defs/OverlaySetArguments"
+        },
+        "overlay.lock": {
+          "$ref": "#/$defs/OverlayLockArguments"
+        },
+        "overlay.position.reset": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "overlay.calibrate": {
+          "$ref": "#/$defs/OverlayCalibrateArguments"
+        },
+        "text.submit": {
+          "$ref": "#/$defs/TextSubmitArguments"
+        },
+        "typing.set": {
+          "$ref": "#/$defs/TypingSetArguments"
+        },
+        "settings.apply": {
+          "$ref": "#/$defs/SettingsApplyArguments"
+        },
+        "settings.preview": {
+          "$ref": "#/$defs/SettingsPreviewArguments"
+        },
+        "languages.swap": {
+          "$ref": "#/$defs/LanguagesSwapArguments"
+        },
+        "prompt.reset": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "recognition.use_local": {
+          "$ref": "#/$defs/RecognitionUseLocalArguments"
+        },
+        "presets.apply": {
+          "$ref": "#/$defs/PresetsApplyArguments"
+        },
+        "presets.save": {
+          "$ref": "#/$defs/PresetsSaveArguments"
+        },
+        "presets.rename": {
+          "$ref": "#/$defs/PresetsRenameArguments"
+        },
+        "models.download": {
+          "$ref": "#/$defs/ModelsDownloadArguments"
+        },
+        "models.import": {
+          "$ref": "#/$defs/ModelsImportArguments"
+        },
+        "models.delete": {
+          "$ref": "#/$defs/ModelsDeleteArguments"
+        },
+        "models.cancel": {
+          "$ref": "#/$defs/ModelsCancelArguments"
+        },
+        "models.refresh": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "gemma.cancel": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "gpu.discover": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "gpu.act": {
+          "$ref": "#/$defs/GpuActArguments"
+        },
+        "credentials.set": {
+          "$ref": "#/$defs/CredentialsSetArguments"
+        },
+        "credentials.clear": {
+          "$ref": "#/$defs/CredentialsClearArguments"
+        },
+        "credentials.verify": {
+          "$ref": "#/$defs/CredentialsVerifyArguments"
+        },
+        "accounts.sign_in": {
+          "$ref": "#/$defs/AccountsSignInArguments"
+        },
+        "accounts.cancel_sign_in": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "accounts.sign_out": {
+          "$ref": "#/$defs/AccountsSignOutArguments"
+        },
+        "accounts.refresh": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "photo.test_coordinates": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "photo.refresh": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "audio.retry": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "audio.refresh_devices": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "osc.retry": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "direct_link.start": {
+          "$ref": "#/$defs/DirectLinkStartArguments"
+        },
+        "direct_link.stop": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "direct_link.leave": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "direct_link.invite": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "direct_link.join": {
+          "$ref": "#/$defs/DirectLinkJoinArguments"
+        },
+        "chat.send": {
+          "$ref": "#/$defs/ChatSendArguments"
+        },
+        "chat.cancel": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "chat.reset": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "chat.confirm": {
+          "$ref": "#/$defs/ChatConfirmArguments"
+        },
+        "chat.dismiss": {
+          "$ref": "#/$defs/ChatDismissArguments"
+        },
+        "chat.enter_key": {
+          "$ref": "#/$defs/ChatEnterKeyArguments"
+        },
+        "chat.send_report": {
+          "$ref": "#/$defs/ChatSendReportArguments"
+        },
+        "chat.open_setup": {
+          "$ref": "#/$defs/ChatOpenSetupArguments"
+        },
+        "chat.dictation.start": {
+          "$ref": "#/$defs/ChatDictationStartArguments"
+        },
+        "chat.dictation.stop": {
+          "$ref": "#/$defs/ChatDictationStopArguments"
+        },
+        "launch.dismiss": {
+          "$ref": "#/$defs/LaunchDismissArguments"
+        },
+        "alerts.dismiss": {
+          "$ref": "#/$defs/AlertsDismissArguments"
+        }
+      },
+      "additionalProperties": false
+    },
+    "InvitationResult": {
+      "type": "object",
+      "properties": {
+        "invitation": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "invitation"
+      ],
+      "additionalProperties": false
+    },
+    "PreviewResult": {
+      "type": "object",
+      "properties": {
+        "values": {
+          "$ref": "#/$defs/SettingsValues"
+        },
+        "choices": {
+          "$ref": "#/$defs/ChoicesState"
+        }
+      },
+      "required": [
+        "values",
+        "choices"
+      ],
+      "additionalProperties": false
+    },
+    "SetupResult": {
+      "description": "Open url in the browser, or start signing in with sign_in.",
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sign_in": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "url",
+        "sign_in"
+      ],
+      "additionalProperties": false
+    },
+    "DictationResult": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "CommandResults": {
+      "description": "What a finished command returns besides its operation. Every other command returns null.",
+      "type": "object",
+      "properties": {
+        "settings.preview": {
+          "$ref": "#/$defs/PreviewResult"
+        },
+        "direct_link.invite": {
+          "$ref": "#/$defs/InvitationResult"
+        },
+        "chat.open_setup": {
+          "$ref": "#/$defs/SetupResult"
+        },
+        "chat.dictation.stop": {
+          "$ref": "#/$defs/DictationResult"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Feed": {
+      "description": "What a client has to ask for: private text and live sound levels. Levels are measured only while asked for.",
+      "type": "string",
+      "enum": [
+        "conversation",
+        "chat",
+        "levels.self",
+        "levels.peer"
+      ]
+    },
+    "ClientInfo": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "Hello": {
+      "description": "The first line. attend: this is the app's window, and the core must not keep listening without it.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "hello"
+        },
+        "protocol": {
+          "type": "integer"
+        },
+        "token": {
+          "type": "string"
+        },
+        "instance_id": {
+          "type": "string"
+        },
+        "client": {
+          "$ref": "#/$defs/ClientInfo"
+        },
+        "attend": {
+          "type": "boolean"
+        },
+        "feeds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Feed"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "type",
+        "protocol",
+        "token",
+        "instance_id",
+        "client"
+      ],
+      "additionalProperties": false
+    },
+    "Command": {
+      "description": "Runs once per id; sending the same id and arguments again only asks for its result. revision is the settings revision the change was based on.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "command"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object"
+        },
+        "revision": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "name",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    "Watch": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "watch"
+        },
+        "feeds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Feed"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "type",
+        "feeds"
+      ],
+      "additionalProperties": false
+    },
+    "Sync": {
+      "description": "Asks for the complete state again.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "sync"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "Cancel": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "cancel"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "Bye": {
+      "description": "The window closed on purpose.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "bye"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "ClientMessage": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Hello"
+        },
+        {
+          "$ref": "#/$defs/Command"
+        },
+        {
+          "$ref": "#/$defs/Watch"
+        },
+        {
+          "$ref": "#/$defs/Sync"
+        },
+        {
+          "$ref": "#/$defs/Cancel"
+        },
+        {
+          "$ref": "#/$defs/Bye"
+        }
+      ]
+    },
+    "Welcome": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "welcome"
+        },
+        "protocol": {
+          "type": "integer"
+        },
+        "core_version": {
+          "type": "string"
+        },
+        "instance_id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "protocol",
+        "core_version",
+        "instance_id",
+        "session"
+      ],
+      "additionalProperties": false
+    },
+    "ErrorValues": {
+      "type": "object",
+      "properties": {
+        "supported": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "core_version": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ProtocolError": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "error"
+        },
+        "code": {
+          "type": "string",
+          "enum": [
+            "incompatible_protocol",
+            "unauthorized",
+            "stale_instance",
+            "clients_unavailable",
+            "stopping",
+            "invalid_message",
+            "message_too_large"
+          ]
+        },
+        "values": {
+          "$ref": "#/$defs/ErrorValues"
+        }
+      },
+      "required": [
+        "type",
+        "code",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "StateUpdate": {
+      "description": "previous is null when this is the complete state; otherwise it is the version this one follows. If it is not the version you hold, send sync.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "state"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "previous": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sections": {
+          "$ref": "#/$defs/Sections"
+        },
+        "collections": {
+          "$ref": "#/$defs/Collections"
+        }
+      },
+      "required": [
+        "type",
+        "version",
+        "previous",
+        "sections",
+        "collections"
+      ],
+      "additionalProperties": false
+    },
+    "Accepted": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "accepted"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "RefusalError": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "invalid_message",
+            "unknown_command",
+            "invalid_arguments",
+            "revision_required",
+            "id_reused",
+            "busy",
+            "stopping",
+            "internal_error",
+            "not_running",
+            "not_cancellable"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
+    "Refused": {
+      "description": "The command did not start.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "refused"
+        },
+        "id": {
+          "type": "string"
+        },
+        "error": {
+          "$ref": "#/$defs/RefusalError"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "Finished": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "finished"
+        },
+        "id": {
+          "type": "string"
+        },
+        "operation": {
+          "$ref": "#/$defs/Operation"
+        },
+        "result": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "operation",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "Level": {
+      "type": "object",
+      "properties": {
+        "level": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "probability": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "speech": {
+          "type": "boolean"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "level",
+        "probability",
+        "threshold",
+        "speech",
+        "failure"
+      ],
+      "additionalProperties": false
+    },
+    "LevelChannels": {
+      "type": "object",
+      "properties": {
+        "self": {
+          "$ref": "#/$defs/Level"
+        },
+        "peer": {
+          "$ref": "#/$defs/Level"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Levels": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "levels"
+        },
+        "channels": {
+          "$ref": "#/$defs/LevelChannels"
+        }
+      },
+      "required": [
+        "type",
+        "channels"
+      ],
+      "additionalProperties": false
+    },
+    "Closing": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "closing"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "stopping",
+            "protocol_error",
+            "failed"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "ServerMessage": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Welcome"
+        },
+        {
+          "$ref": "#/$defs/ProtocolError"
+        },
+        {
+          "$ref": "#/$defs/StateUpdate"
+        },
+        {
+          "$ref": "#/$defs/Accepted"
+        },
+        {
+          "$ref": "#/$defs/Refused"
+        },
+        {
+          "$ref": "#/$defs/Finished"
+        },
+        {
+          "$ref": "#/$defs/Levels"
+        },
+        {
+          "$ref": "#/$defs/Closing"
+        }
+      ]
+    },
+    "LaunchReport": {
+      "description": "The line run-headless --attended prints: how to reach the core it started, or the one already running for these settings.",
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "running",
+            "failed"
+          ]
+        },
+        "protocol": {
+          "type": "integer"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "token": {
+          "type": "string"
+        },
+        "instance_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "diagnostic_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "protocol"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
