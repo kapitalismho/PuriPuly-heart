@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import inspect
+import asyncio
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -15,7 +15,7 @@ from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core.audio.diagnostics import AudioFaultProfile, FaultInjectingAudioSource
 from puripuly_heart.core.audio.gate import VrcMicAudioGate
 from puripuly_heart.core.audio.levels import AudioLevelTap
-from puripuly_heart.core.audio.source import AudioSource
+from puripuly_heart.core.audio.source import AudioSource, AudioSourceOpenFailure
 from puripuly_heart.core.clock import Clock
 from puripuly_heart.core.diagnostic_validation import (
     stt_startup_failure_code,
@@ -26,6 +26,7 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimePort,
     ProviderRuntimeBuildRequest,
 )
+from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.peer_capture import (
     PeerCaptureAdmission,
     PeerCaptureDiagnostic,
@@ -207,9 +208,24 @@ class CaptureOwnerFactory:
         )
 
         async def open_peer_source(config: PeerCaptureSessionConfig, target: object) -> object:
+            source: object | None = None
+
+            def open_device() -> object:
+                nonlocal source
+                try:
+                    source = open_source(config, target)
+                except AudioSourceOpenFailure as exc:
+                    source = exc.source
+                    raise
+                return source
+
             async with self.level_taps["peer"].opening_device():
-                opening = open_source(config, target)
-                return await opening if inspect.isawaitable(opening) else opening
+                try:
+                    return await run_owned_thread_call(open_device)
+                except asyncio.CancelledError:
+                    if source is not None:
+                        await source.close()
+                    raise
 
         return compose_peer_capture_session_owner(
             provider_runtime=provider_runtime,

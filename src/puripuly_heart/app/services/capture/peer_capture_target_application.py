@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -139,10 +140,11 @@ class PeerCaptureTargetApplicationOwner:
         return resolve_desktop_audio_capture_target(canonical.intent.desktop_audio.capture_target)
 
     async def apply(self, value: str) -> None:
-        current = self.settings.canonical
-        if current is None:
+        if self.settings.canonical is None:
             return
-        if not any(option.value == value and not option.disabled for option in self.options()):
+        options = await asyncio.to_thread(self.options)
+        current = self.settings.canonical
+        if not any(option.value == value and not option.disabled for option in options):
             raise PeerCaptureTargetUnavailable("capture target is not available")
         if value != self.current_value():
             await self.stop_audio_test()

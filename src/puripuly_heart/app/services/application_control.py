@@ -1491,7 +1491,7 @@ class ApplicationControlOwner:
                     "available": False,
                 }
             )
-        target_options = self.application.list_loopback_capture_options()
+        target_options = await asyncio.to_thread(self.application.list_loopback_capture_options)
         capture_targets = [
             {
                 "value": str(getattr(option, "value", "")),
@@ -2015,10 +2015,10 @@ class ApplicationControlOwner:
                 "scene_observation": self.application.scene_observation(),
             }
         if name in {"audio.target", "audio.processes"}:
-            options = (
-                self.application.list_loopback_process_options()
+            options = await asyncio.to_thread(
+                self.application.list_loopback_process_options
                 if name == "audio.processes"
-                else self.application.list_loopback_capture_options()
+                else self.application.list_loopback_capture_options
             )
             return {
                 **base,
@@ -3262,7 +3262,7 @@ class ApplicationControlOwner:
             }
         if command == "audio.target.set":
             value = args["value"]
-            options = app.list_loopback_capture_options()
+            options = await asyncio.to_thread(app.list_loopback_capture_options)
             selected = next(
                 (item for item in options if item.value == value),
                 None,

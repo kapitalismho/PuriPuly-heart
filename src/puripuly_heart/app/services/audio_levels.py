@@ -142,6 +142,8 @@ class AudioLevelMeters:
                         channel,
                         safe_exception_fields(exc)["exception_class"],
                     )
+                if asyncio.current_task().cancelling():
+                    raise asyncio.CancelledError from exc
             self._publish(
                 LevelReading(
                     channel,
