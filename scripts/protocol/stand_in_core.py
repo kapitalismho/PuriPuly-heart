@@ -72,7 +72,8 @@ class RecordedSound:
             block = self._sound[position : position + size]
             position += size
             capture = progression.observe_frame(
-                sample_count=size, observed_at_monotonic_s=time.monotonic()
+                sample_count=size,
+                observed_at_monotonic_s=started + (position - size) / self.actual_sample_rate_hz,
             )
             progression.mark_admitted(capture)
             yield AudioFrameF32(
