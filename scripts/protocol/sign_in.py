@@ -129,7 +129,7 @@ class Companies:
                         body,
                         self.headers.get("authorization", "").removeprefix("Bearer "),
                     )
-                except KeyError, ValueError, StopIteration:
+                except KeyError, ValueError:
                     status, value = 400, {"error": "invalid_request"}
                 data = json.dumps(value).encode("utf-8")
                 self.send_response(status)
@@ -258,11 +258,14 @@ class Companies:
         if route == "POST /api/v1/guardrails/stand-in-guardrail/assignments/keys":
             return 200, {"assigned_count": len(json.loads(body)["key_hashes"])}
         method, _, tail = route.partition(" /api/v1/keys/")
-        value = next(value for value, key in self.keys.items() if key["hash"] == tail)
+        value = next((value for value, key in self.keys.items() if key["hash"] == tail), None)
+        if value is None:
+            return 404, {"error": {"message": "not found"}}
         if method == "PATCH":
             self.keys[value].update(json.loads(body))
         elif method == "DELETE":
-            return 200, {"data": shown(self.keys.pop(value))}
+            self.keys.pop(value)
+            return 200, {"deleted": True}
         return 200, {"data": shown(self.keys[value])}
 
     def _new_key(self, name: str, limit: float) -> str:
