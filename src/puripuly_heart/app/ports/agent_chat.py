@@ -4,9 +4,13 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol, TypedDict
 
+from puripuly_heart.app.ports.client_messages import Message
 from puripuly_heart.core.messages import DiagnosticCategory, DiagnosticFieldValue, ErrorDiagnostics
 
 AGENT_CHAT_PROTOCOL = 11
+APP_NOTICE_PREFIX = "[app notice]"
+MANUAL_RESET = "새 대화로 시작했어요"
+IDLE_RESET = "30분이 지나 새 대화로 시작했어요"
 
 AgentEffort = Literal["low", "medium", "high"]
 AgentRoute = Literal["work", "social", "out_of_scope", "unclear"]
@@ -118,6 +122,7 @@ class AgentMessage:
     role: Literal["user", "assistant", "notice"]
     text: str
     archived: bool = False
+    message: Message | None = None
 
 
 @dataclass(frozen=True, slots=True)

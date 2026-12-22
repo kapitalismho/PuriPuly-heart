@@ -6,13 +6,13 @@ from collections.abc import Callable
 
 from puripuly_heart.app.ports.agent_chat import AgentSecureEntryRequest
 from puripuly_heart.app.services.agent_chat.provider_setup import PROVIDER_SETUPS
-from puripuly_heart.core.messages import ErrorDiagnostics
-from puripuly_heart.ui.components.settings.api_key_verification_controller import (
+from puripuly_heart.app.services.api_key_verification import (
     ApiKeyVerificationController,
     CompletionHandler,
     SaveHandler,
     VerifyHandler,
 )
+from puripuly_heart.core.messages import ErrorDiagnostics
 
 
 class AgentSecureEntryController:

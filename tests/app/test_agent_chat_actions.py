@@ -9,8 +9,8 @@ import pytest
 from puripuly_heart.app.ports.provider_verifier import ProviderCredentialVerificationOutcome
 from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
 from puripuly_heart.app.services.agent_chat.provider_setup import official_link_destination
+from puripuly_heart.app.services.agent_chat.secure_entry import AgentSecureEntryController
 from puripuly_heart.ui.app import TranslatorApp
-from puripuly_heart.ui.components.agent_secure_entry import AgentSecureEntryController
 from tests.app.test_agent_chat import Records, Responses, answer, tool
 from tests.app.test_agent_chat_report import ReportResponses, contents, proposal
 from tests.helpers.agent_chat import failure

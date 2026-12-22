@@ -96,6 +96,9 @@ from puripuly_heart.app.ports.settings_view import (
 )
 from puripuly_heart.app.ports.ui_models import OscControlPresentationState
 from puripuly_heart.app.ports.ui_presentation import SettingsRenderResult
+from puripuly_heart.app.services.api_key_verification import (
+    CompletionHandler,
+)
 from puripuly_heart.app.services.http_extension_registry import (
     HttpExtensionRegistryService,
 )
@@ -213,9 +216,6 @@ from puripuly_heart.ui.components.settings import (
 from puripuly_heart.ui.components.settings.api_key_field import (
     PasswordRevealButton,
     set_credential_visibility,
-)
-from puripuly_heart.ui.components.settings.api_key_verification_controller import (
-    CompletionHandler,
 )
 from puripuly_heart.ui.components.settings.card_kit import SettingsCardKit
 from puripuly_heart.ui.components.settings.direct_link_panel import DirectLinkPanel

@@ -4,6 +4,7 @@ import contextlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from puripuly_heart.app.ports.client_messages import Message
 from puripuly_heart.app.ports.peer_capture_target import (
     LoopbackDeviceInventoryPort,
     PeerCaptureTargetRuntimeEffectsPort,
@@ -82,6 +83,8 @@ class PeerCaptureTargetApplicationOwner:
                     label=self._process_option_label(candidate.target, candidate.name),
                     disabled=not candidate.enabled,
                     section=section,
+                    message=self._process_message(candidate.target),
+                    count=self._process_count(candidate.name),
                 )
             )
         current_value = self.current_value()
@@ -94,6 +97,7 @@ class PeerCaptureTargetApplicationOwner:
                         value=current_value,
                         label=self._process_option_label(process, ""),
                         section=section,
+                        message=self._process_message(process),
                     ),
                 )
         options.sort(key=lambda option: option.disabled)
@@ -106,6 +110,7 @@ class PeerCaptureTargetApplicationOwner:
                 value="device:",
                 label=self.localize("settings.default_option"),
                 section=section,
+                message=Message("settings.default_option"),
             ),
             *[
                 OptionItem(
@@ -203,21 +208,32 @@ class PeerCaptureTargetApplicationOwner:
             return ProcessCaptureTargetIntent.vrchat(target.executable_identity or "")
         return ProcessCaptureTargetIntent.generic_executable(target.executable_identity or "")
 
+    @staticmethod
+    def _process_message(target: ProcessCaptureTargetIntent) -> Message | None:
+        if target.kind == "vrchat":
+            return Message("settings.desktop_audio.process.vrchat")
+        if target.kind == "discord":
+            channel = target.discord_channel
+            return Message(
+                "settings.desktop_audio.process.discord_"
+                + (channel if channel in {"ptb", "canary"} else "stable")
+            )
+        return None
+
+    @staticmethod
+    def _process_count(name: str) -> int | None:
+        _base, separator, count = name.rpartition(" (")
+        count = count.removesuffix(")") if separator and count.endswith(")") else ""
+        return int(count) if count.isdigit() else None
+
     def _process_option_label(
         self,
         target: ProcessCaptureTargetIntent,
         fallback_name: str,
     ) -> str:
-        if target.kind == "vrchat":
-            base = self.localize("settings.desktop_audio.process.vrchat")
-        elif target.kind == "discord":
-            channel = target.discord_channel or "stable"
-            if channel == "ptb":
-                base = self.localize("settings.desktop_audio.process.discord_ptb")
-            elif channel == "canary":
-                base = self.localize("settings.desktop_audio.process.discord_canary")
-            else:
-                base = self.localize("settings.desktop_audio.process.discord_stable")
+        known = self._process_message(target)
+        if known is not None:
+            base = self.localize(known.id)
         elif fallback_name:
             return fallback_name
         else:
@@ -226,13 +242,8 @@ class PeerCaptureTargetApplicationOwner:
             if basename.lower().endswith(".exe"):
                 basename = basename[:-4]
             base = basename or self.localize("settings.default_option")
-        if target.kind in {"vrchat", "discord"} and fallback_name:
-            count_suffix = fallback_name.rsplit(" (", 1)
-            if len(count_suffix) == 2 and count_suffix[1].endswith(")"):
-                count = count_suffix[1][:-1]
-                if count.isdigit():
-                    return f"{base} ({count})"
-        return base
+        count = self._process_count(fallback_name) if known is not None else None
+        return base if count is None else f"{base} ({count})"
 
 
 __all__ = ["PeerCaptureTargetApplicationOwner", "PeerCaptureTargetUnavailable"]

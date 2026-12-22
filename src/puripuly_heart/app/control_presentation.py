@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from puripuly_heart.app.ports.settings_view import READING_SETTINGS
@@ -257,11 +257,11 @@ def command_field_kind(field: str) -> str | None:
     return None
 
 
-def _owner_name(code: str, localize: Callable[[str], str]) -> str:
+def _owner_name(code: str, localize: Callable[..., str]) -> str:
     return _translated(f"provider.{code}", _BRAND_NAMES.get(code, code), localize)
 
 
-def _command_label(field: str, kind: str, localize: Callable[[str], str]) -> str:
+def _command_label(field: str, kind: str, localize: Callable[..., str]) -> str:
     name = field.split(".", 1)[1]
     if kind == "secret":
         key = _SECRET_OWNERS.get(name)
@@ -274,15 +274,13 @@ def _command_label(field: str, kind: str, localize: Callable[[str], str]) -> str
                 else name
             )
         )
-        return localize("settings.presentation.secret").format(owner=owner)
+        return localize("settings.presentation.secret", owner=owner)
     if kind == "account":
-        return localize("settings.presentation.account").format(
-            provider=_owner_name(name, localize)
-        )
+        return localize("settings.presentation.account", provider=_owner_name(name, localize))
     return localize("settings.presentation.desktop_position")
 
 
-def _command_value(kind: str, value: object, localize: Callable[[str], str]) -> str:
+def _command_value(kind: str, value: object, localize: Callable[..., str]) -> str:
     keys = {
         ("secret", True): "settings.presentation.secret.saved",
         ("secret", False): "settings.presentation.secret.none",
@@ -294,7 +292,7 @@ def _command_value(kind: str, value: object, localize: Callable[[str], str]) -> 
     return localize(key or "settings.presentation.unknown")
 
 
-def setting_label(field: str, localize: Callable[[str], str]) -> str:
+def setting_label(field: str, localize: Callable[..., str]) -> str:
     kind = command_field_kind(field)
     if kind is not None:
         return _command_label(field, kind, localize)
@@ -302,7 +300,7 @@ def setting_label(field: str, localize: Callable[[str], str]) -> str:
     return localize(descriptor.label_key) if descriptor else field
 
 
-def _translated(key: str, fallback: str, localize: Callable[[str], str]) -> str:
+def _translated(key: str, fallback: str, localize: Callable[..., str]) -> str:
     text = localize(key)
     return fallback if text == key else text
 
@@ -310,9 +308,10 @@ def _translated(key: str, fallback: str, localize: Callable[[str], str]) -> str:
 def setting_value_text(
     field: str,
     value: object,
-    localize: Callable[[str], str],
+    localize: Callable[..., str],
     *,
     choice_labels: Mapping[str, str] | None = None,
+    join: Callable[[Iterable[object]], object] = " · ".join,
 ) -> str:
     command_kind = command_field_kind(field)
     if command_kind is not None:
@@ -345,16 +344,24 @@ def setting_value_text(
         )
     if kind in {"languages", "providers"} and isinstance(value, list | tuple):
         leaf = "languages.source" if kind == "languages" else "stt.provider"
-        return " · ".join(setting_value_text(leaf, item, localize) for item in value)
+        return join(setting_value_text(leaf, item, localize) for item in value)
     if isinstance(value, dict):
         if kind == "language_group":
-            return " · ".join(
-                f"{setting_label(f'languages.{name}', localize)}: {setting_value_text(f'languages.{name}', item, localize)}"
+            return join(
+                localize(
+                    "settings.presentation.pair",
+                    label=setting_label(f"languages.{name}", localize),
+                    value=setting_value_text(f"languages.{name}", item, localize),
+                )
                 for name, item in value.items()
             )
         if kind == "connections":
-            return " · ".join(
-                f"{setting_value_text('translation.model', name, localize)}: {setting_value_text('translation.connection', item, localize)}"
+            return join(
+                localize(
+                    "settings.presentation.pair",
+                    label=setting_value_text("translation.model", name, localize),
+                    value=setting_value_text("translation.connection", item, localize),
+                )
                 for name, item in value.items()
             )
         if kind == "osc":
@@ -363,8 +370,12 @@ def setting_value_text(
                 "send_port": "settings.osc.send_port",
                 "receive_port": "settings.osc.receive_port",
             }
-            return " · ".join(
-                f"{localize(labels.get(name, name))}: {localize(f'settings.osc.mode.{item}') if name == 'mode' else item}"
+            return join(
+                localize(
+                    "settings.presentation.pair",
+                    label=localize(labels.get(name, name)),
+                    value=localize(f"settings.osc.mode.{item}") if name == "mode" else item,
+                )
                 for name, item in value.items()
             )
         return localize("settings.presentation.unknown")
@@ -394,7 +405,7 @@ def setting_value_text(
     if kind == "gpu" and text == "auto":
         return localize("settings.gpu_device.auto")
     if kind == "gpu":
-        return localize("settings.gpu_device.unavailable").format(device=text)
+        return localize("settings.gpu_device.unavailable", device=text)
     if kind == "host":
         host_keys = {
             "MME": "windows_mme",
@@ -408,7 +419,7 @@ def setting_value_text(
     return text
 
 
-def setting_catalog(catalog: dict, localize: Callable[[str], str]) -> dict:
+def setting_catalog(catalog: dict, localize: Callable[..., str]) -> dict:
     fields = list(catalog.get("fields", ()))
     fields.extend(f"languages.{name}" for name in (*_LANGUAGE_CODE_FIELDS, *_LANGUAGE_MODE_FIELDS))
     choices = catalog.get("choices", {})

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from puripuly_heart.app.ports.agent_chat import AgentMessage
+from puripuly_heart.app.ports.client_messages import Message
 
 
 @dataclass(slots=True)
@@ -126,10 +127,15 @@ class AgentConversation:
                 self._module_contexts[module] = (deepcopy(context[module]), group)
 
     def display(
-        self, role: Literal["user", "assistant", "notice"], text: str, *, grouped: bool = True
+        self,
+        role: Literal["user", "assistant", "notice"],
+        text: str,
+        *,
+        grouped: bool = True,
+        message: Message | None = None,
     ) -> int:
         index = len(self.messages)
-        self.messages.append(AgentMessage(role, text))
+        self.messages.append(AgentMessage(role, text, message=message))
         if grouped and self._groups:
             self._groups[-1].messages.append(index)
         return index

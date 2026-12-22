@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from puripuly_heart.app.ports.client_messages import Message
+
 GpuNoticeAction = Literal["install", "repair", "reinstall", "rediscover", "restart"]
 ManagedGemmaNoticeAction = Literal["cancel"]
 
@@ -14,6 +16,8 @@ class OptionItem:
     description: str = ""
     disabled: bool = False
     section: str = ""
+    message: Message | None = None
+    count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

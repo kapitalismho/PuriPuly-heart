@@ -12,6 +12,7 @@ from typing import Protocol
 import flet as ft
 from puri_scroll import PuriReadingText, PuriScrollView
 
+from puripuly_heart.app.agent_chat_presentation import applied_label, change_blocks
 from puripuly_heart.app.ports.agent_chat import AgentChatPort, AgentChatSnapshot
 from puripuly_heart.core.conversation_history import ConversationHistory
 from puripuly_heart.ui import motion
@@ -21,9 +22,7 @@ from puripuly_heart.ui.agent_chat_model import (
     HistoryRow,
     LeftView,
     TranslationTarget,
-    applied_label,
     assistant_lines,
-    change_blocks,
     chat_items,
     done_status,
     history_rows,
@@ -1031,7 +1030,7 @@ class AgentChatView(ft.Row):
     # Cards
 
     def _change_card(self, card: dict) -> ft.Control:
-        blocks = change_blocks(card)
+        blocks = change_blocks(card, t)
         card_id = card["id"]
         if len(blocks) <= 1:
             block = blocks[0] if blocks else None
@@ -1604,7 +1603,7 @@ class AgentChatView(ft.Row):
                 result = await self._owner.confirm(card_id, approved)
                 if approved and result.get("status") in {"applied", "degraded"}:
                     changes = result.get("changes")
-                    label = applied_label(changes) if isinstance(changes, dict) else None
+                    label = applied_label(changes, t) if isinstance(changes, dict) else None
                     if label:
                         self._pending_lines.append(label)
             finally:
