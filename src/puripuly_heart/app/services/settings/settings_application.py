@@ -614,6 +614,7 @@ def materialize_immediate_settings_intent(
             osc=replace(
                 updated.intent.osc,
                 connection_mode=intent.connection_mode,
+                port=intent.send_port,
                 send_port=intent.send_port,
                 receive_port=intent.receive_port,
             ),

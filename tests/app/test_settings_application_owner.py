@@ -15,7 +15,10 @@ from puripuly_heart.app.ports.settings_runtime_effects import (
     SettingsRuntimeState,
     SettingsRuntimeTransition,
 )
-from puripuly_heart.app.ports.settings_view import ActivationNoticeSettingsIntent
+from puripuly_heart.app.ports.settings_view import (
+    ActivationNoticeSettingsIntent,
+    OscConnectionSettingsIntent,
+)
 from puripuly_heart.app.ports.ui_presentation import SettingsRenderResult
 from puripuly_heart.app.services.canonical_settings_persistence import SettingsOwner
 from puripuly_heart.app.services.capture.self_capture_application import (
@@ -24,7 +27,10 @@ from puripuly_heart.app.services.capture.self_capture_application import (
 from puripuly_heart.app.services.settings import (
     settings_application as settings_application_module,
 )
-from puripuly_heart.app.services.settings.settings_application import SettingsApplicationOwner
+from puripuly_heart.app.services.settings.settings_application import (
+    SettingsApplicationOwner,
+    materialize_immediate_settings_intent,
+)
 from puripuly_heart.app.services.settings.settings_mutation_legacy import apply_settings_path_patch
 from puripuly_heart.app.services.settings.settings_projection import SettingsProjectionOwner
 from puripuly_heart.config.settings_vnext import serialization
@@ -701,3 +707,12 @@ async def test_activation_notice_edit_commits_or_restores_without_generic_runtim
         if save_fails
         else TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_APPLIED
     )
+
+
+def test_osc_send_port_keeps_following_later_changes() -> None:
+    settings = AppSettingsVNext()
+    for port in (9005, 9010, 9000):
+        settings = materialize_immediate_settings_intent(
+            settings, OscConnectionSettingsIntent("manual", port, 9001)
+        )
+        assert settings.intent.osc.send_port == port

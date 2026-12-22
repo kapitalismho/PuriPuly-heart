@@ -285,6 +285,7 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimePort,
 )
 from puripuly_heart.core.local_asr.local_asr_provisioning import (
+    LocalASRModelProvisioningState,
     LocalASRProvisioningDiagnostic,
     LocalASRProvisioningPort,
     LocalASRProvisioningSnapshot,
@@ -522,6 +523,7 @@ def compose_application_runtime(
     peer: PeerApplicationRuntime | None = None
     local_asr: LocalASRApplicationRuntime | None = None
     provisioning: LocalASRProvisioningPort | None = None
+    provisioned_models: tuple[LocalASRModelProvisioningState, ...] | None = None
     gpu: GpuRuntimeInteractionOwner | None = None
     gpu_recovery: GpuProviderRecoveryApplicationOwner | None = None
     local_asr_diagnostics: LocalASRDiagnosticsOwner | None = None
@@ -1139,8 +1141,12 @@ def compose_application_runtime(
     def on_provisioning_state(
         snapshot: LocalASRProvisioningSnapshot,
     ) -> None:
+        nonlocal provisioned_models
         require_gpu().observe_provisioning(snapshot)
         require_local_asr().adapters.notice.sync()
+        if snapshot.models != provisioned_models:
+            provisioned_models = snapshot.models
+            application.invalidate_preset_presentation()
 
     def require_provisioning() -> LocalASRProvisioningPort:
         nonlocal provisioning

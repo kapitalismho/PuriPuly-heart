@@ -15,6 +15,10 @@ from puripuly_heart.app.wiring.wiring_secrets_factory import SECRETS_PASSPHRASE_
 from puripuly_heart.config import paths
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, SecretsIntent
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry
+from puripuly_heart.core.local_asr.local_asr_provisioning import (
+    LocalASRModelProvisioningState,
+    LocalASRProvisioningSnapshot,
+)
 from puripuly_heart.core.local_asr.local_stt_assets import (
     COHERE_NANO_MODEL_ID,
     InstalledLocalSTTManifest,
@@ -125,6 +129,30 @@ def _translation(
             ),
         ),
     )
+
+
+@pytest.mark.parametrize("latest", ["ready", "invalid", "missing"])
+async def test_model_state_read_again_during_the_check_only_matters_when_it_changed(
+    settings, installed_nano, latest
+):
+    states = iter(["ready", latest])
+
+    class Provisioning:
+        @property
+        def snapshot(self):
+            return LocalASRProvisioningSnapshot(
+                models=(LocalASRModelProvisioningState(COHERE_NANO_MODEL_ID, "cpu", next(states)),),
+                required_cpu_model_ids=(COHERE_NANO_MODEL_ID,),
+                gpu_model_id="",
+            )
+
+    readiness = PresetReadiness(
+        _Application(installed_nano.parent.parent / "settings.json"),
+        preset_readiness_runtime(provisioning=Provisioning),
+        lambda: settings,
+    )
+    (reasons,) = await readiness.inspect((settings,), resources=frozenset({"Self"}))
+    assert bool(reasons) is (latest != "ready")
 
 
 @pytest.mark.parametrize("all_patch", [False, True])

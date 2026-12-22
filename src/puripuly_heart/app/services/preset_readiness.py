@@ -301,7 +301,7 @@ def _asset_change_problem(
     operation_changed = initial.asset_generations.get(model_id) != latest.asset_generations.get(
         model_id
     )
-    observation_changed = new_model is not old_model
+    observation_changed = new_model != old_model
     missing = model_id in latest.missing_model_ids and model_id not in initial.missing_model_ids
     if missing or (
         observation_changed and new_model is not None and new_model.integrity == "missing"
