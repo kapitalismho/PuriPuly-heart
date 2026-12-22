@@ -10,6 +10,7 @@ import '../ui/enter.dart';
 import '../ui/fit_text.dart';
 import '../ui/kit.dart';
 import '../ui/tokens.dart';
+import 'asking.dart';
 
 String fileSize(int bytes) {
   final megabytes = bytes / (1 << 20);
@@ -45,7 +46,19 @@ class _ModelsSheet extends StatefulWidget {
 
 class _ModelsSheetState extends State<_ModelsSheet> {
   late String? _open = widget.first;
-  String? _sure;
+  late final _asking = Asking(() => setState(() {}));
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(context.app.core.run(const ModelsRefreshCommand()));
+  }
+
+  @override
+  void dispose() {
+    _asking.dispose();
+    super.dispose();
+  }
 
   Future<void> _import(AppModel app, ModelEntry model) async {
     final folder = await app.window.pickFolder(
@@ -63,7 +76,33 @@ class _ModelsSheetState extends State<_ModelsSheet> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        SheetTop.words(text('settings.model_assets')),
+        SheetTop(
+          child: Row(
+            spacing: 48,
+            children: [
+              Flexible(
+                child: FitText(
+                  text('settings.model_assets'),
+                  size: 44,
+                  height: 1.3,
+                ),
+              ),
+              Expanded(
+                child: ValueListenableBuilder(
+                  valueListenable: app.core.models,
+                  builder: (context, models, _) => FitText(
+                    _message(app, models),
+                    size: 22,
+                    lines: 2,
+                    height: 1.25,
+                    align: TextAlign.right,
+                    color: Tones.of(context).primary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
         SheetBody(
           child: ValueListenableBuilder(
             valueListenable: app.core.models,
@@ -72,17 +111,6 @@ class _ModelsSheetState extends State<_ModelsSheet> {
               children: [
                 for (final model in models?.entries ?? const <ModelEntry>[])
                   _row(app, model),
-                SizedBox(
-                  height: 34,
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: FitText(
-                      _message(app, models),
-                      size: 24,
-                      color: Tones.of(context).primary,
-                    ),
-                  ),
-                ),
               ],
             ),
           ),
@@ -117,10 +145,11 @@ class _ModelsSheetState extends State<_ModelsSheet> {
     final open = _open == model.id && !working;
     final size = fileSize(model.sizeBytes);
     final missing = !installed && !working;
+    final damaged = model.status == 'invalid';
     return Enter(
       kind: EnterKind.line,
       child: SizedBox(
-        height: 57,
+        height: 47,
         child: Row(
           children: [
             Expanded(
@@ -131,13 +160,18 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                   label: model.name,
                   onTap: working
                       ? null
-                      : () => setState(() {
-                          _open = open ? null : model.id;
-                          _sure = null;
-                        }),
+                      : () {
+                          _asking.stop();
+                          setState(() => _open = open ? null : model.id);
+                        },
                   builder: (context, hover, down) => _Grow(
                     share: installed ? 1 : (percent ?? 0) / 100,
-                    child: FitText(modelName(model), size: 33, height: 1.15),
+                    child: FitText(
+                      modelName(model),
+                      size: 33,
+                      lines: open ? 2 : 1,
+                      height: 1.15,
+                    ),
                   ),
                 ),
               ),
@@ -177,32 +211,37 @@ class _ModelsSheetState extends State<_ModelsSheet> {
               if (model.canDelete)
                 _wide(
                   text(
-                    _sure == model.id
+                    _asking.about(model.id)
                         ? 'model_assets.action.delete_confirm'
                         : 'model_assets.action.delete',
                   ),
-                  () {
-                    if (_sure != model.id) {
-                      setState(() => _sure = model.id);
-                      return;
-                    }
-                    setState(() => _sure = null);
-                    unawaited(app.run(ModelsDeleteCommand(model: model.id)));
-                  },
+                  () => _asking.press(
+                    model.id,
+                    () => app.run(ModelsDeleteCommand(model: model.id)),
+                  ),
                 ),
-            ] else if (missing)
+            ] else if (missing) ...[
+              if (damaged) ...[
+                FitText(
+                  text('model_assets.status.invalid'),
+                  size: 27,
+                  color: tones.primary,
+                ),
+                const SizedBox(width: 28),
+              ],
               SizedBox(
                 width: 270,
                 child: _small(
-                  model.status == 'invalid'
+                  damaged
                       ? '${text('model_assets.action.redownload')} $size'
                       : '${text('model_assets.action.download')} $size',
                   model.canDownload
                       ? () => app.run(ModelsDownloadCommand(model: model.id))
                       : null,
+                  tone: damaged ? KeyTone.warn : KeyTone.normal,
                 ),
-              )
-            else
+              ),
+            ] else
               FlatWord(size, onTap: () => setState(() => _open = model.id)),
           ],
         ),
@@ -211,13 +250,18 @@ class _ModelsSheetState extends State<_ModelsSheet> {
   }
 
   Widget _wide(String label, VoidCallback onTap) => Padding(
-    padding: const EdgeInsets.only(left: 16),
-    child: SizedBox(width: 216, child: _small(label, onTap)),
+    padding: const EdgeInsets.only(left: 12),
+    child: SizedBox(width: 190, child: _small(label, onTap)),
   );
 
-  Widget _small(String label, VoidCallback? onTap) => KeyCap(
+  Widget _small(
+    String label,
+    VoidCallback? onTap, {
+    KeyTone tone = KeyTone.normal,
+  }) => KeyCap(
     label,
     size: KeySize.sub,
+    tone: tone,
     height: 46,
     textSize: 22,
     enabled: onTap != null,

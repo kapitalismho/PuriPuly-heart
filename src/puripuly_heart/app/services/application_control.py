@@ -123,6 +123,7 @@ from puripuly_heart.config.settings_vnext.preset_projection import (
 )
 from puripuly_heart.config.settings_vnext.preset_schema import (
     PRESET_SLOTS,
+    PresetSettings,
     PresetSlot,
     validate_preset_alias,
 )
@@ -350,6 +351,7 @@ COMMAND_ARGUMENTS = {
         "qq_identity": "required non-empty string for QQ",
         "credential": "required non-empty secret for QQ (stdin/hidden input only)",
         "open_browser": "optional boolean, default false (OAuth only)",
+        "key_only": "optional boolean, default false; keep the translation connection (OpenRouter only)",
     },
     "auth.logout": {"provider": ["qq", "discord", "openrouter", "chatgpt"]},
     "models.cancel": {
@@ -3588,20 +3590,9 @@ class ApplicationControlOwner:
                     ),
                 )
             else:
-                target = app.build_managed_openrouter_byok_target()
-                if target is None:
-                    from puripuly_heart.app.ports.settings_view import OpenRouterPkceTarget
-                    from puripuly_heart.config.provider_values import OpenRouterSelectionAlias
-
-                    current = app.compatibility_settings()
-                    alias = current.intent.translation.openrouter_selection_alias
-                    if alias is None:
-                        return {
-                            "status": "action_required",
-                            "action": "select_openrouter_byok_model",
-                            "provider": provider,
-                        }
-                    target = OpenRouterPkceTarget(OpenRouterSelectionAlias(alias))
+                target = (
+                    None if args.get("key_only") else app.build_managed_openrouter_byok_target()
+                )
                 result = await app.connect_openrouter_via_pkce(
                     target=target,
                     launch_source="cli",
@@ -3958,7 +3949,26 @@ class ApplicationControlOwner:
             self.results.mark_settings_committed()
             return configuration is not None
 
-    def _commit_active_slot(self, slot: int) -> None:
+    async def activate_preset(self, slot: int | None) -> dict:
+        async with self._resource_lock, self._lock:
+            try:
+                self._commit_active_slot(slot)
+            except Exception:
+                return {"status": "persistence_failed", "saved": False}
+            return {"status": "applied", "saved": True}
+
+    async def clear_preset(self, slot: int, revision: int) -> dict:
+        async with self._resource_lock, self._lock:
+            current = self.settings.require_committed()
+            presets = current.intent.presets
+            if presets.slot(slot).revision != revision:
+                return {"status": "rejected", "error": {"code": "slot_revision_conflict"}}
+            cleared = presets.update(PresetSlot(slot))
+            if cleared.active_slot == slot:
+                cleared = cleared.activate(None)
+            return self._save_presets(current, cleared, slot)
+
+    def _commit_active_slot(self, slot: int | None) -> None:
         current = self.settings.require_committed()
         presets = current.intent.presets.activate(slot)
         if presets is current.intent.presets:
@@ -3988,7 +3998,7 @@ class ApplicationControlOwner:
         activate = False
         if command == "presets.rename":
             try:
-                alias = validate_preset_alias(args["alias"])
+                alias = validate_preset_alias(args["alias"]) if args["alias"].strip() else ""
             except ValueError:
                 return {"status": "rejected", "error": {"code": "invalid_or_reserved_alias"}}
             duplicate = presets.resolve(alias)
@@ -4037,7 +4047,11 @@ class ApplicationControlOwner:
     def _save_preset_metadata(
         self, current: AppSettingsVNext, slot: PresetSlot, *, activate: bool = False
     ) -> dict:
-        presets = current.intent.presets.update(slot, activate=activate)
+        return self._save_presets(
+            current, current.intent.presets.update(slot, activate=activate), slot.slot
+        )
+
+    def _save_presets(self, current: AppSettingsVNext, presets: PresetSettings, slot: int) -> dict:
         updated = replace(current, intent=replace(current.intent, presets=presets))
         try:
             self.settings.commit_delta(current, updated)
@@ -4047,8 +4061,11 @@ class ApplicationControlOwner:
             )
             return {"status": "persistence_failed", "saved": False}
         self.results.mark_settings_committed()
-        revision = next(item.revision for item in presets.slots if item.slot == slot.slot)
-        return {"status": "applied", "saved": True, "slot_revision": revision}
+        return {
+            "status": "applied",
+            "saved": True,
+            "slot_revision": presets.slot(slot).revision,
+        }
 
     async def _apply_validated_candidate(
         self,
@@ -4757,7 +4774,13 @@ def _validate_auth_login_args(args: dict, provider: str) -> None:
         if open_browser:
             raise InvalidArgumentsError("QQ login does not support browser opening")
         return
-    if args.keys() - {"provider", "open_browser"}:
+    if type(args.get("key_only", False)) is not bool:
+        raise InvalidArgumentsError("key_only must be a boolean")
+    if args.keys() - {
+        "provider",
+        "open_browser",
+        *(("key_only",) if provider == "openrouter" else ()),
+    }:
         raise InvalidArgumentsError("OAuth login has unsupported arguments")
 
 

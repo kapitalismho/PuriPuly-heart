@@ -7,6 +7,7 @@ import '../app/model.dart';
 import '../app/stage.dart';
 import '../core/protocol.dart';
 import '../covers/voice_cover.dart';
+import '../ui/fonts.dart';
 import '../ui/gesture_art.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
@@ -34,7 +35,9 @@ const _personScale = .46;
 const _personY = 200.0;
 const _titleLeft = 24.0;
 const _exampleWidth = 228.0;
+const _exampleRoom = 240.0;
 const _resultWidth = 318.0;
+const _footRoom = 322.0;
 const _volumes = [0, 30, 70, 100];
 
 enum _Phase { idle, listening, live, kept }
@@ -264,31 +267,33 @@ class _VoiceScreenState extends State<VoiceScreen>
       : 3;
 
   @override
-  Widget build(BuildContext context) => Board(
-    panels: [
-      PanelSpec(
-        id: 'voice',
-        box: const Rect.fromLTWH(0, 0, _tileWidth, _height),
-        child: FlatTile('VOICE', Icons$.hubVoice, on: _on, onTap: _press),
-      ),
-      PanelSpec(
-        id: 'cuts',
-        box: const Rect.fromLTWH(_tileWidth + _gap, 0, _cutsWidth, _height),
-        child: _cuts(context),
-      ),
-    ],
+  Widget build(BuildContext context) => FlatType(
+    child: Board(
+      panels: [
+        PanelSpec(
+          id: 'voice',
+          box: const Rect.fromLTWH(0, 0, _tileWidth, _height),
+          child: FlatTile('VOICE', Icons$.hubVoice, on: _on, onTap: _press),
+        ),
+        PanelSpec(
+          id: 'cuts',
+          box: const Rect.fromLTWH(_tileWidth + _gap, 0, _cutsWidth, _height),
+          child: _cuts(context),
+        ),
+      ],
+    ),
   );
 
   Widget _cuts(BuildContext context) {
     final text = _app.text;
     final tones = Tones.of(context);
-    final style = DefaultTextStyle.of(context).style;
     final settings = _app.core.settings;
     final narrow = _widths(true).first;
     final names = [
       for (final step in const ['head', 'hold', 'speak'])
         text('settings.voice.step.$step'),
     ];
+    final style = flatStyle(context);
     final titleSize = evenSize(
       names,
       style,
@@ -502,19 +507,14 @@ class _VoiceScreenState extends State<VoiceScreen>
         width: _exampleWidth,
         size: 44,
         lines: 4,
+        room: _exampleRoom,
       );
       body = Rise(
         key: ValueKey('phrase-$_example'),
         animate: _example > 0,
         by: 14,
         child: link(
-          fitRows(
-            phrase,
-            style,
-            width: _exampleWidth,
-            size: size,
-            lines: 4,
-          ).rows.join('\n'),
+          wrapRows(phrase, _exampleWidth / size).join('\n'),
           size,
           problem == null ? tones.on : tones.label,
           1.3,
@@ -530,7 +530,13 @@ class _VoiceScreenState extends State<VoiceScreen>
         animate: _fresh,
       );
     }
-    final foot = fitRows(phrase, style, width: _resultWidth, size: 26);
+    final foot = lineSize(
+      phrase,
+      style,
+      width: _resultWidth,
+      size: 26,
+      room: _footRoom,
+    );
     return [
       Positioned(
         left: _titleLeft,
@@ -549,7 +555,7 @@ class _VoiceScreenState extends State<VoiceScreen>
             key: ValueKey(_example),
             animate: _example > 0,
             by: 10,
-            child: link(foot.rows.first, foot.size, tones.label, 1.25),
+            child: link(phrase, foot, tones.label, 1.25),
           ),
         ),
       ),
@@ -610,36 +616,60 @@ class _Result extends StatelessWidget {
   static const _small = 28.0;
   static const _between = 16.0;
 
-  FittedRows _rows(String text, TextStyle style) {
-    final share = textWidth(text, style, 100) / 100;
-    final size = (_resultWidth / (share + .24)).floorToDouble();
-    return size >= 34
-        ? (rows: [text], size: size)
-        : fitRows(text, style, width: _resultWidth * .97, size: _cap, lines: 2);
+  static FittedRows _rows(String text, TextStyle style) =>
+      (_resultWidth / (ems(text) + .24)).floor() >= 34
+      ? (
+          rows: [text],
+          size: lineSize(
+            text,
+            style,
+            width: _resultWidth,
+            size: _cap,
+            margin: .24,
+          ),
+        )
+      : fitRows(text, style, width: _resultWidth * .97, size: _cap, lines: 2);
+
+  static String _wrapped(String text, TextStyle style, double room) {
+    const widest = _resultWidth / _small;
+    for (var limit = widest; limit > widest * .6; limit -= .25) {
+      final rows = wrapRows(text, limit);
+      if (rows.take(3).every((row) => textWidth(row, style, _small) <= room)) {
+        return rows.join('\n');
+      }
+    }
+    return keepWords(text);
   }
 
   @override
   Widget build(BuildContext context) {
     final text = context.app.text;
     final tones = Tones.of(context);
-    final style = DefaultTextStyle.of(context).style;
+    final base = flatStyle(context);
     final quiet = live ? tones.onPrimary.withValues(alpha: .85) : tones.label;
 
-    Widget small(String shown, {double left = 0, double top = 0}) => Padding(
-      padding: EdgeInsets.only(left: left, top: top),
-      child: Text(
-        fitRows(
-          shown,
-          style,
-          width: _resultWidth - left,
-          size: _small,
-          lines: 3,
-        ).rows.join('\n'),
-        maxLines: 3,
-        overflow: TextOverflow.ellipsis,
-        style: style.copyWith(fontSize: _small, height: 1.3, color: quiet),
-      ),
-    );
+    Widget small(
+      String shown, {
+      TextStyle? said,
+      double left = 0,
+      double top = 0,
+    }) {
+      final style = (said ?? base).copyWith(
+        fontSize: _small,
+        height: 1.3,
+        color: quiet,
+      );
+      return Padding(
+        padding: EdgeInsets.only(left: left, top: top),
+        child: Text(
+          _wrapped(shown, style, _resultWidth - left),
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          semanticsLabel: shown,
+          style: style,
+        ),
+      );
+    }
 
     final note = result.note == null ? null : text.any(result.note!);
     final lines = [
@@ -647,7 +677,7 @@ class _Result extends StatelessWidget {
         (
           line: line,
           reason: line.reason == null ? null : text.any(line.reason!),
-          fitted: _rows(text.any(line.text), style),
+          fitted: _rows(text.any(line.text), base),
         ),
     ];
     final said = heard == null
@@ -655,14 +685,8 @@ class _Result extends StatelessWidget {
         : text('settings.voice.quote', {'text': heard});
     var taken = _between;
     if (said != null) {
-      final rows = fitRows(
-        said,
-        style,
-        width: _resultWidth,
-        size: _small,
-        lines: 3,
-      ).rows.length;
-      taken += rows * _small * 1.3;
+      final rows = (ems(said) * _small / _resultWidth + .2).ceil();
+      taken += math.min(3, rows) * _small * 1.3;
     }
     final notes =
         lines.where((item) => item.reason != null).length +
@@ -681,7 +705,10 @@ class _Result extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (said != null) ...[small(said), const SizedBox(height: _between)],
+        if (said != null) ...[
+          small(said, said: flatStyle(context, said: said)),
+          const SizedBox(height: _between),
+        ],
         for (final (index, item) in lines.indexed) ...[
           Builder(
             builder: (context) {
@@ -699,11 +726,11 @@ class _Result extends StatelessWidget {
                   item.line.kind == 'applied' || item.line.kind == 'noop';
               return Padding(
                 padding: EdgeInsets.only(
-                  left: size * .12,
-                  top: index > 0 ? cap * .17 : 0,
+                  left: strokeInset(size),
+                  top: index > 0 ? (cap * .17).roundToDouble() : 0,
                 ),
                 child: Column(
-                  spacing: size * .08,
+                  spacing: (size * .08).roundToDouble(),
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     for (final row in item.fitted.rows)

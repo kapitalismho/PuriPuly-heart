@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../app/model.dart';
+import '../app/needs.dart';
 import '../app/stage.dart';
 import '../core/protocol.dart';
+import '../covers/engine_cover.dart';
 import '../covers/options_cover.dart';
 import '../covers/server_cover.dart';
 import '../ui/enter.dart';
@@ -12,6 +14,7 @@ import '../ui/fit_text.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
 import '../ui/press.dart';
+import '../ui/reverted.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
 import 'setting_card.dart';
@@ -26,11 +29,42 @@ class PhotoScreen extends StatefulWidget {
 class _PhotoScreenState extends State<PhotoScreen> {
   static const _heliumDaily = 20;
 
+  late final AppModel _app = context.app;
+  late String _counted = _source;
+  bool? _on;
+  int _swaps = 0;
+
+  String get _source =>
+      '${_app.core.settings.text('photo.route')}:'
+      '${_app.core.settings.text('photo.gemini_fallback')}';
+
   @override
   void initState() {
     super.initState();
-    unawaited(context.app.core.run(const PhotoRefreshCommand()));
+    _app.core.settings.addListener(_recount);
+    _refresh();
   }
+
+  @override
+  void dispose() {
+    _app.core.settings.removeListener(_recount);
+    super.dispose();
+  }
+
+  void _recount() {
+    if (_app.core.settings.changing || _counted == _source) {
+      return;
+    }
+    _counted = _source;
+    _refresh();
+  }
+
+  void _signedIn() {
+    _app.nav.setFold(null);
+    _refresh();
+  }
+
+  void _refresh() => unawaited(_app.core.run(const PhotoRefreshCommand()));
 
   @override
   Widget build(BuildContext context) {
@@ -39,19 +73,42 @@ class _PhotoScreenState extends State<PhotoScreen> {
       listenable: Listenable.merge([app.live, app.nav, app.core.photo]),
       builder: (context, _) {
         final on = app.core.settings.flag('photo.enabled');
+        if (_on != null && _on != on) {
+          _swaps++;
+        }
+        _on = on;
+        final stage = on
+            ? _stage(context, app)
+            : Center(
+                child: Enter(
+                  kind: EnterKind.item,
+                  child: FitText(
+                    'Zzz...',
+                    size: 72,
+                    color: Tones.of(context).label,
+                  ),
+                ),
+              );
         return Board(
           panels: [
             PanelSpec(
               id: 'photo',
               box: const Rect.fromLTWH(0, 0, 240, 673),
-              child: Slab(
-                kind: tileKind(context),
-                on: on,
-                label: 'PHOTO',
-                onTap: () => app.change({'photo.enabled': !on}),
-                child: const TileFace(
-                  icon: Glyph(Icons$.photo, size: 80),
+              child: Reverted(
+                fields: const {'photo.enabled'},
+                child: Slab(
+                  kind: tileKind(context),
+                  on: on,
                   label: 'PHOTO',
+                  toggle: true,
+                  onTap: () {
+                    app.nav.setFold(null);
+                    app.change({'photo.enabled': !on});
+                  },
+                  child: const TileFace(
+                    icon: Glyph(Icons$.photo, size: 80),
+                    label: 'PHOTO',
+                  ),
                 ),
               ),
             ),
@@ -59,19 +116,9 @@ class _PhotoScreenState extends State<PhotoScreen> {
               id: 'stage',
               box: const Rect.fromLTWH(256, 0, 848, 689),
               color: Tones.of(context).surface,
-              child: AnimatedSwitcher(
-                duration: Time.enter,
-                child: on
-                    ? _stage(context, app)
-                    : Center(
-                        key: const ValueKey('off'),
-                        child: FitText(
-                          'Zzz...',
-                          size: 72,
-                          color: Tones.of(context).label,
-                        ),
-                      ),
-              ),
+              child: _swaps == 0
+                  ? stage
+                  : EnterScope(key: ValueKey(_swaps), child: stage),
             ),
           ],
         );
@@ -91,7 +138,6 @@ class _PhotoScreenState extends State<PhotoScreen> {
     final all = gemini ? _heliumDaily : photo?.allowance;
     final fold = app.nav.fold;
     return Stack(
-      key: const ValueKey('on'),
       children: [
         CardTitle(
           text(
@@ -117,10 +163,13 @@ class _PhotoScreenState extends State<PhotoScreen> {
             left: 32,
             top: 300,
             width: 440,
-            child: FitText(
-              text('settings.photo.remaining.promotion'),
-              size: 26,
-              color: tones.primary,
+            child: Enter(
+              kind: EnterKind.item,
+              child: FitText(
+                text('settings.photo.remaining.promotion'),
+                size: 26,
+                color: tones.primary,
+              ),
             ),
           ),
         const Positioned(right: 50, top: 46, child: _Sample()),
@@ -135,10 +184,13 @@ class _PhotoScreenState extends State<PhotoScreen> {
               'route' => optionKeys(context, 'photo.route'),
               'fallback' => optionKeys(context, 'photo.gemini_fallback'),
               _ => [
-                KeyCap(
-                  _chosen(app, 'photo.selection'),
-                  size: KeySize.value,
-                  onTap: () => app.nav.setFold('model'),
+                Reverted(
+                  fields: const {'photo.selection'},
+                  child: KeyCap(
+                    _chosen(app, 'photo.selection'),
+                    size: KeySize.value,
+                    onTap: () => app.nav.setFold('model'),
+                  ),
                 ),
                 gemini ? _fallback(app) : _route(app),
                 const ToggleKey(
@@ -163,14 +215,28 @@ class _PhotoScreenState extends State<PhotoScreen> {
   Widget _route(AppModel app) {
     final custom = app.core.settings['photo.selection'] == 'custom';
     final many = (app.core.rule('photo.route')?.options?.length ?? 0) > 1;
-    return KeyCap(
-      _chosen(app, 'photo.route'),
-      height: 68,
-      textSize: 28,
-      tone: many || custom ? KeyTone.normal : KeyTone.still,
-      onTap: custom
-          ? () => app.nav.open(ServerCover(Server.photo))
-          : () => app.nav.setFold('route'),
+    final route = app.core.chosen('photo.route');
+    final missing = route != null && lacksKey(route);
+    return Reverted(
+      fields: const {'photo.route'},
+      child: KeyCap(
+        _chosen(app, 'photo.route'),
+        height: 68,
+        textSize: 28,
+        tone: missing
+            ? KeyTone.warn
+            : many || custom
+            ? KeyTone.normal
+            : KeyTone.still,
+        onTap: custom
+            ? () => app.nav.open(ServerCover(Server.photo))
+            : () {
+                app.nav.setFold('route');
+                if (missing) {
+                  openNeed(app, route.needs!, then: _signedIn);
+                }
+              },
+      ),
     );
   }
 
@@ -180,22 +246,28 @@ class _PhotoScreenState extends State<PhotoScreen> {
     return Row(
       children: [
         Expanded(
-          child: KeyCap(
-            _chosen(app, 'photo.route'),
-            height: 68,
-            textSize: 28,
-            tone: ready ? KeyTone.still : KeyTone.warn,
-            onTap: () => pickOption(app, 'photo.route', route!),
+          child: Reverted(
+            fields: const {'photo.route'},
+            child: KeyCap(
+              _chosen(app, 'photo.route'),
+              height: 68,
+              textSize: 28,
+              tone: ready ? KeyTone.still : KeyTone.warn,
+              onTap: () => pickOption(app, 'photo.route', route!),
+            ),
           ),
         ),
         const SizedBox(width: 16),
         Expanded(
-          child: KeyCap(
-            '${app.text('settings.photo.gemini_fallback.title')}  '
-            '${_chosen(app, 'photo.gemini_fallback')}',
-            height: 68,
-            textSize: 28,
-            onTap: () => app.nav.setFold('fallback'),
+          child: Reverted(
+            fields: const {'photo.gemini_fallback'},
+            child: KeyCap(
+              '${app.text('settings.photo.gemini_fallback.title')}  '
+              '${_chosen(app, 'photo.gemini_fallback')}',
+              height: 68,
+              textSize: 28,
+              onTap: () => app.nav.setFold('fallback'),
+            ),
           ),
         ),
       ],
@@ -310,7 +382,7 @@ class _SampleState extends State<_Sample> {
                         horizontal: 18,
                         vertical: 8,
                       ),
-                      constraints: const BoxConstraints(maxWidth: 240),
+                      constraints: const BoxConstraints(maxWidth: 256),
                       decoration: BoxDecoration(
                         color: tones.panel,
                         borderRadius: BorderRadius.circular(8),
@@ -321,14 +393,12 @@ class _SampleState extends State<_Sample> {
                             ? FitText(
                                 app.text.locale == 'ja' ? '어서 오세요' : 'いらっしゃいませ',
                                 size: 27,
-                                height: 1.15,
                               )
                             : Mark(
                                 key: const ValueKey('translated'),
                                 child: FitText(
                                   app.text('settings.photo.sample_sign'),
                                   size: 27,
-                                  height: 1.15,
                                 ),
                               ),
                       ),

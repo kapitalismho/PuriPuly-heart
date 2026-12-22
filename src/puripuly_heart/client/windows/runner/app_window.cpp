@@ -5,6 +5,7 @@
 #include <flutter_windows.h>
 #include <shellapi.h>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -21,8 +22,9 @@ namespace {
 
 constexpr const wchar_t kClassName[] = L"PuriPulyHeartWindow";
 constexpr UINT kCheckOrder = WM_APP + 1;
+constexpr UINT kLeave = WM_APP + 2;
 constexpr UINT_PTR kForceExitTimer = 1;
-constexpr UINT kForceExitMs = 15000;
+constexpr UINT kForceExitMs = 30000;
 
 AppWindow *g_order_watcher = nullptr;
 
@@ -67,27 +69,39 @@ double Number(const flutter::EncodableMap &values, const char *name) {
 }
 
 std::optional<POINT> MonitorHolding(double x, double y, double width,
-                                    double height, double *scale) {
+                                    double height, HMONITOR current,
+                                    double *scale) {
   struct Search {
     double x, y, width, height;
+    HMONITOR current;
+    int fit = 0;
     double scale = 0;
-  } search{x, y, width, height};
+  } search{x, y, width, height, current};
   ::EnumDisplayMonitors(
       nullptr, nullptr,
       [](HMONITOR monitor, HDC, RECT *area, LPARAM data) -> BOOL {
         auto *wanted = reinterpret_cast<Search *>(data);
         const double factor = MonitorScale(monitor);
-        const POINT center = {
-            static_cast<LONG>((wanted->x + wanted->width / 2) * factor),
-            static_cast<LONG>((wanted->y + wanted->height / 2) * factor)};
+        const double left = wanted->x * factor;
+        const double top = wanted->y * factor;
+        const double right = left + wanted->width * factor;
+        const double bottom = top + wanted->height * factor;
+        const POINT center = {static_cast<LONG>((left + right) / 2),
+                              static_cast<LONG>((top + bottom) / 2)};
         if (!::PtInRect(area, center)) {
           return TRUE;
         }
-        wanted->scale = factor;
-        return FALSE;
+        const bool whole = left >= area->left && top >= area->top &&
+                           right <= area->right && bottom <= area->bottom;
+        const int fit = monitor == wanted->current ? 3 : whole ? 2 : 1;
+        if (fit > wanted->fit) {
+          wanted->fit = fit;
+          wanted->scale = factor;
+        }
+        return TRUE;
       },
       reinterpret_cast<LPARAM>(&search));
-  if (search.scale == 0) {
+  if (search.fit == 0) {
     return std::nullopt;
   }
   *scale = search.scale;
@@ -112,23 +126,49 @@ AppWindow::~AppWindow() {
   }
 }
 
-RECT AppWindow::Placement() const {
-  POINT cursor{};
-  ::GetCursorPos(&cursor);
-  const HMONITOR monitor =
-      ::MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY);
+SIZE AppWindow::Fitting(HMONITOR monitor, RECT *work) const {
   MONITORINFO info{};
   info.cbSize = sizeof(info);
   ::GetMonitorInfoW(monitor, &info);
-  const RECT work = info.rcWork;
-  double scale = MonitorScale(monitor);
-  scale = std::min({scale, static_cast<double>(work.right - work.left) / kWidth,
-                    static_cast<double>(work.bottom - work.top) / kHeight});
-  const LONG width = static_cast<LONG>(std::lround(kWidth * scale));
-  const LONG height = static_cast<LONG>(std::lround(kHeight * scale));
-  const LONG left = work.left + (work.right - work.left - width) / 2;
-  const LONG top = work.top + (work.bottom - work.top - height) / 2;
-  return RECT{left, top, left + width, top + height};
+  *work = info.rcWork;
+  const double scale =
+      std::min({MonitorScale(monitor),
+                static_cast<double>(work->right - work->left) / kWidth,
+                static_cast<double>(work->bottom - work->top) / kHeight});
+  return SIZE{static_cast<LONG>(std::lround(kWidth * scale)),
+              static_cast<LONG>(std::lround(kHeight * scale))};
+}
+
+RECT AppWindow::Placement() const {
+  POINT cursor{};
+  ::GetCursorPos(&cursor);
+  RECT work;
+  const SIZE size =
+      Fitting(::MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &work);
+  const LONG left = work.left + (work.right - work.left - size.cx) / 2;
+  const LONG top = work.top + (work.bottom - work.top - size.cy) / 2;
+  return RECT{left, top, left + size.cx, top + size.cy};
+}
+
+void AppWindow::Refit(const RECT &wanted) {
+  RECT work;
+  const SIZE size =
+      Fitting(::MonitorFromRect(&wanted, MONITOR_DEFAULTTONEAREST), &work);
+  POINT cursor{};
+  ::GetCursorPos(&cursor);
+  LONG left = wanted.left;
+  LONG top = wanted.top;
+  if (::PtInRect(&wanted, cursor)) {
+    left = cursor.x - ::MulDiv(cursor.x - wanted.left, size.cx,
+                               wanted.right - wanted.left);
+    top = cursor.y - ::MulDiv(cursor.y - wanted.top, size.cy,
+                              wanted.bottom - wanted.top);
+  } else {
+    left = std::clamp(left, work.left, work.right - size.cx);
+    top = std::clamp(top, work.top, work.bottom - size.cy);
+  }
+  ::SetWindowPos(window_, nullptr, left, top, size.cx, size.cy,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 bool AppWindow::Create() {
@@ -211,7 +251,13 @@ LRESULT AppWindow::Handle(UINT message, WPARAM wparam,
   switch (message) {
     case WM_CLOSE:
       Tell("close");
-      ::SetTimer(window_, kForceExitTimer, kForceExitMs, nullptr);
+      if (!closing_) {
+        closing_ = true;
+        ::SetTimer(window_, kForceExitTimer, kForceExitMs, nullptr);
+      }
+      return 0;
+    case kLeave:
+      ::DestroyWindow(window_);
       return 0;
     case WM_TIMER:
       if (wparam == kForceExitTimer) {
@@ -227,21 +273,32 @@ LRESULT AppWindow::Handle(UINT message, WPARAM wparam,
       return 0;
     case WM_DPICHANGED: {
       const auto *area = reinterpret_cast<RECT *>(lparam);
+      if (kind_ == WindowKind::kApp) {
+        Refit(*area);
+        return 0;
+      }
       ::SetWindowPos(window_, nullptr, area->left, area->top,
                      area->right - area->left, area->bottom - area->top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
       return 0;
     }
+    case WM_DISPLAYCHANGE:
+      if (kind_ == WindowKind::kApp && !::IsIconic(window_)) {
+        RECT area;
+        ::GetWindowRect(window_, &area);
+        Refit(area);
+      }
+      break;
     case WM_SIZE:
-      if (view_ != nullptr && wparam != SIZE_MINIMIZED) {
+      if (view_ != nullptr) {
         ::MoveWindow(view_, 0, 0, LOWORD(lparam), HIWORD(lparam), TRUE);
       }
       return 0;
-    case WM_WINDOWPOSCHANGED:
-      if ((reinterpret_cast<WINDOWPOS *>(lparam)->flags & SWP_NOMOVE) == 0) {
+    case WM_EXITSIZEMOVE:
+      if (!::IsIconic(window_)) {
         Tell("moved");
       }
-      break;
+      return 0;
     case WM_ACTIVATE:
       if (view_ != nullptr && LOWORD(wparam) != WA_INACTIVE) {
         ::SetFocus(view_);
@@ -388,7 +445,11 @@ flutter::EncodableValue AppWindow::Bounds() const {
 
 void AppWindow::SetBounds(double x, double y, double width, double height) {
   double scale = FlutterDesktopGetDpiForHWND(window_) / 96.0;
-  const auto found = MonitorHolding(x, y, width, height, &scale);
+  const HMONITOR current =
+      ::IsWindowVisible(window_)
+          ? ::MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST)
+          : nullptr;
+  const auto found = MonitorHolding(x, y, width, height, current, &scale);
   const POINT origin =
       found.value_or(POINT{static_cast<LONG>(std::lround(x * scale)),
                            static_cast<LONG>(std::lround(y * scale))});
@@ -425,15 +486,16 @@ void AppWindow::HandleCall(
   } else if (name == "title" && text != nullptr) {
     ::SetWindowTextW(window_, Utf16FromUtf8(*text).c_str());
   } else if (name == "destroy") {
-    result->Success();
-    ::DestroyWindow(window_);
-    return;
+    ::PostMessageW(window_, kLeave, 0, 0);
   } else if (name == "open" && text != nullptr) {
     const auto opened = reinterpret_cast<INT_PTR>(
         ::ShellExecuteW(window_, L"open", Utf16FromUtf8(*text).c_str(),
                         nullptr, nullptr, SW_SHOWNORMAL));
     result->Success(Value(opened > 32));
     return;
+  } else if (name == "openFolder" && text != nullptr) {
+    ::ShellExecuteW(window_, L"explore", Utf16FromUtf8(*text).c_str(), nullptr,
+                    nullptr, SW_SHOWNORMAL);
   } else if (name == "pickFolder") {
     const auto folder =
         PickFolder(window_, text == nullptr ? L"" : Utf16FromUtf8(*text));

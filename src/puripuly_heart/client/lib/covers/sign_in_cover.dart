@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../app/covers.dart';
@@ -16,7 +17,13 @@ import 'slab_card.dart';
 typedef Provider = AccountsSignInCommandProvider;
 
 final class SignInCover extends CoverPage {
-  SignInCover(this.provider, {this.then, this.translate = false, this.select});
+  SignInCover(
+    this.provider, {
+    this.then,
+    this.translate = false,
+    this.select = false,
+    this.start = false,
+  });
 
   factory SignInCover.managed(
     AppModel app, {
@@ -34,7 +41,8 @@ final class SignInCover extends CoverPage {
   final Provider provider;
   final VoidCallback? then;
   final bool translate;
-  final bool? select;
+  final bool select;
+  final bool start;
 
   @override
   String get name => 'sign-in:${provider.name}';
@@ -61,127 +69,185 @@ class _SignInSheetState extends State<_SignInSheet> {
   late final AppModel _app = context.app;
   final _identity = TextEditingController();
   final _credential = TextEditingController();
+  final _secret = FocusNode();
   Provider? _running;
+  bool _quiet = false;
+  SignIn? _sign;
   Message? _problem;
   Provider? _failed;
+
+  AccountsState? get _accounts => _app.core.accounts.value;
 
   @override
   void initState() {
     super.initState();
-    final sign = _app.core.accounts.value?.signIn;
-    if (sign != null) {
-      unawaited(_start(Provider.fromJson(sign.provider)));
-    } else if (widget.page.provider == Provider.openrouter) {
-      unawaited(_start(Provider.openrouter));
+    _sign = _accounts?.signIn;
+    _app.core.accounts.addListener(_followed);
+    final page = widget.page;
+    if (_sign == null && (page.start || page.provider == Provider.openrouter)) {
+      unawaited(_start(page.provider));
     }
   }
 
   @override
   void dispose() {
-    if (_running != null) {
+    if (_running != null || _sign != null) {
       unawaited(_app.core.run(const AccountsCancelSignInCommand()));
     }
+    _app.core.accounts.removeListener(_followed);
     _identity.dispose();
     _credential.dispose();
+    _secret.dispose();
     super.dispose();
   }
 
-  Future<void> _start(Provider provider) async {
-    if (_running != null) {
+  void _followed() {
+    final before = _sign;
+    final now = _accounts?.signIn;
+    if (now == null && _running != null) {
+      setState(() {});
       return;
     }
+    setState(() => _sign = now);
+    if (before != null &&
+        now == null &&
+        _connected(Provider.fromJson(before.provider)) &&
+        CoverScope.isOpen(context)) {
+      _app.nav.close(page: widget.page, wash: true);
+      widget.page.then?.call();
+    }
+  }
+
+  bool _connected(Provider provider) => switch (provider) {
+    Provider.chatgpt => _accounts?.chatgpt.signedIn ?? false,
+    Provider.openrouter =>
+      _app.core.credential('openrouter_api_key')?.present ?? false,
+    Provider.discord ||
+    Provider.qq => _accounts?.managed.credentialPresent ?? false,
+  };
+
+  bool _acceptable(String identity, String credential) =>
+      identity.isNotEmpty &&
+      identity.length <= 128 &&
+      !identity.contains(RegExp(r'\s')) &&
+      _certificate.hasMatch(credential);
+
+  Future<void> _start(Provider provider) async {
+    if (_running != null || _sign != null) {
+      return;
+    }
+    final qq = provider == Provider.qq;
     final identity = _identity.text.trim();
-    if (provider == Provider.qq &&
-        (identity.isEmpty ||
-            identity.length > 128 ||
-            identity.contains(RegExp(r'\s')) ||
-            !_certificate.hasMatch(_credential.text.trim()))) {
+    final credential = _credential.text.trim();
+    if (qq && !_acceptable(identity, credential)) {
       setState(() {
         _failed = provider;
         _problem = const Message(id: 'qq_auth.error.invalid_input', values: {});
       });
       return;
     }
-    setState(() {
-      _running = provider;
-      _problem = null;
-    });
     final page = widget.page;
     final chatgpt = provider == Provider.chatgpt;
     final other = chatgpt && page.provider != Provider.chatgpt;
+    final managed = qq || provider == Provider.discord;
+    setState(() {
+      _running = provider;
+      _quiet = chatgpt && _connected(provider);
+      _problem = null;
+    });
     final reply = await _app.core.run(
       AccountsSignInCommand(
         provider: provider,
-        qqIdentity: provider == Provider.qq ? identity : null,
-        credential: provider == Provider.qq ? _credential.text.trim() : null,
-        enableTranslation: page.translate ? true : null,
-        selectTranslation: chatgpt && (other || (page.select ?? false))
+        qqIdentity: qq ? identity : null,
+        credential: qq ? credential : null,
+        enableTranslation:
+            page.translate || other || (managed && page.then == null)
             ? true
             : null,
+        selectTranslation: other || (chatgpt && page.select) ? true : null,
       ),
     );
     if (!mounted) {
       return;
     }
     _running = null;
+    _sign = _accounts?.signIn;
     final operation = reply.operation;
-    if (operation?.code == 'in_progress') {
-      return;
-    }
-    if (operation?.status == OperationStatus.applied ||
-        operation?.status == OperationStatus.degraded) {
-      final message = operation?.message;
-      if (message != null) {
-        _app.tell(
-          message,
-          tone: operation!.status == OperationStatus.applied
-              ? ToastTone.plain
-              : ToastTone.warn,
-        );
-      }
-      if (CoverScope.isOpen(context)) {
-        _app.nav.close(page: page, wash: true);
-        if (!other) {
-          page.then?.call();
+    switch (operation?.status) {
+      case OperationStatus.applied || OperationStatus.degraded:
+        if (operation!.message case final message?) {
+          _app.tell(
+            message,
+            tone: operation.status == OperationStatus.applied
+                ? ToastTone.plain
+                : ToastTone.warn,
+          );
         }
-      }
-      return;
+        if (CoverScope.isOpen(context)) {
+          _app.nav.close(page: page, wash: true);
+          if (!other) {
+            page.then?.call();
+          }
+        }
+      case OperationStatus.cancelled:
+        if (CoverScope.isOpen(context)) {
+          _app.nav.close(page: page);
+        }
+      case OperationStatus.noop:
+        setState(() {});
+      default:
+        setState(() {
+          _failed = provider;
+          _problem =
+              operation?.message ??
+              const Message(id: 'operation.failed', values: {});
+        });
     }
-    if (operation?.status == OperationStatus.cancelled) {
-      if (CoverScope.isOpen(context)) {
-        _app.nav.close(page: page);
-      }
-      return;
+  }
+
+  void _reopen(Provider provider) =>
+      unawaited(_app.core.run(AccountsSignInCommand(provider: provider)));
+
+  Widget? _waiting() {
+    final running =
+        _running ??
+        switch (_sign) {
+          final sign? => Provider.fromJson(sign.provider),
+          null => null,
+        };
+    final live = _accounts?.signIn;
+    if (running == null || (live == null && _quiet)) {
+      return null;
     }
-    setState(() {
-      _failed = provider;
-      _problem =
-          operation?.message ??
-          const Message(id: 'operation.failed', values: {});
-    });
+    final sign = live ?? _sign;
+    final opens =
+        live?.authorizationUrl != null &&
+        (live!.phase == SignInPhase.authorizationRequired ||
+            (running == Provider.chatgpt &&
+                live.phase == SignInPhase.recoveryStarted));
+    return _Waiting(
+      key: const ValueKey('waiting'),
+      provider: running,
+      phase: sign?.phase,
+      onReopen: opens ? () => _reopen(running) : null,
+      onCancel: () => _app.nav.close(page: widget.page),
+    );
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _app.core.accounts,
-    builder: (context, _) => switch (_running) {
-      final running? => _Waiting(
-        key: const ValueKey('waiting'),
-        provider: running,
-        sign: _app.core.accounts.value?.signIn,
-        onReopen: () => _app.core.run(AccountsSignInCommand(provider: running)),
-        onCancel: () => _app.nav.close(page: widget.page),
-      ),
-      null when widget.page.provider == Provider.chatgpt => _chatGpt(),
-      null when widget.page.provider == Provider.qq => _qq(),
-      null when widget.page.provider == Provider.openrouter => _openRouter(),
-      null => _discord(),
-    },
-  );
+  Widget build(BuildContext context) =>
+      _waiting() ??
+      switch (widget.page.provider) {
+        Provider.chatgpt => _chatGpt(),
+        Provider.qq => _qq(),
+        Provider.openrouter => _openRouter(),
+        Provider.discord => _discord(),
+      };
 
-  String get _again => (_problem?.id.contains('pending') ?? false)
-      ? 'discord_auth.resume'
-      : 'discord_auth.retry';
+  bool get _paused =>
+      _problem != null &&
+      (_problem!.id.endsWith('.recovery_pending') ||
+          _problem!.id.endsWith('.delivery_ack_pending'));
 
   Widget _trouble() => FitText(
     _problem == null ? '' : _app.text.message(_problem!),
@@ -218,7 +284,11 @@ class _SignInSheetState extends State<_SignInSheet> {
                   child: SlabCard(
                     word: '800',
                     label: _failed == Provider.discord
-                        ? text(_again)
+                        ? text(
+                            _paused
+                                ? 'discord_auth.resume'
+                                : 'discord_auth.retry',
+                          )
                         : text('discord_auth.continue'),
                     about: about(discord),
                     hot: true,
@@ -241,7 +311,7 @@ class _SignInSheetState extends State<_SignInSheet> {
           SizedBox(
             height: 118,
             child: Align(
-              alignment: Alignment.centerLeft,
+              alignment: Alignment.bottomLeft,
               child: _problem != null
                   ? _trouble()
                   : Enter(
@@ -264,6 +334,7 @@ class _SignInSheetState extends State<_SignInSheet> {
   Widget _qq() {
     final text = _app.text;
     final [first, steps, last] = text('qq_auth.body').split('\n\n');
+    final group = RegExp(r'\d{9}').stringMatch(steps)!;
     final tones = Tones.of(context);
     return SheetBody(
       top: 44,
@@ -282,9 +353,21 @@ class _SignInSheetState extends State<_SignInSheet> {
           Expanded(
             child: Enter(
               kind: EnterKind.item,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: FitText(steps, size: 25, lines: null, height: 1.5),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FitText(steps, size: 25, lines: null, height: 1.5),
+                  ),
+                  const SizedBox(width: 24),
+                  KeyCap(
+                    group,
+                    note: text('menu.copy'),
+                    width: 240,
+                    height: 92,
+                    textSize: 32,
+                    onTap: () => _copy(group),
+                  ),
+                ],
               ),
             ),
           ),
@@ -296,6 +379,7 @@ class _SignInSheetState extends State<_SignInSheet> {
                   label: text('qq_auth.qq_identity.label'),
                   controller: _identity,
                   maxLength: 128,
+                  onSubmitted: (_) => _secret.requestFocus(),
                 ),
               ),
               const SizedBox(width: 20),
@@ -303,14 +387,36 @@ class _SignInSheetState extends State<_SignInSheet> {
                 child: LabelField(
                   label: text('qq_auth.credential.label'),
                   controller: _credential,
+                  focusNode: _secret,
                   obscure: true,
                   onSubmitted: (_) => _start(Provider.qq),
                 ),
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              for (final (index, field) in const [
+                'qq_identity',
+                'credential',
+              ].indexed) ...[
+                if (index > 0) const SizedBox(width: 20),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: FitText(
+                      text('qq_auth.$field.helper'),
+                      size: 18,
+                      color: tones.label,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
           SizedBox(
-            height: 90,
+            height: 96,
             child: Align(
               alignment: Alignment.centerLeft,
               child: _problem != null
@@ -331,11 +437,7 @@ class _SignInSheetState extends State<_SignInSheet> {
                 Expanded(
                   child: SlabCard(
                     label: _failed == Provider.qq
-                        ? text(
-                            _again == 'discord_auth.resume'
-                                ? 'qq_auth.resume'
-                                : 'qq_auth.retry',
-                          )
+                        ? text(_paused ? 'qq_auth.resume' : 'qq_auth.retry')
                         : text('qq_auth.submit'),
                     word: '800',
                     hot: true,
@@ -359,6 +461,11 @@ class _SignInSheetState extends State<_SignInSheet> {
         ],
       ),
     );
+  }
+
+  void _copy(String words) {
+    unawaited(Clipboard.setData(ClipboardData(text: words)));
+    _app.say('menu.copied');
   }
 
   Widget _openRouter() => SheetBody(
@@ -433,20 +540,20 @@ class _Waiting extends StatelessWidget {
   const _Waiting({
     super.key,
     required this.provider,
-    required this.sign,
+    required this.phase,
     required this.onReopen,
     required this.onCancel,
   });
 
   final Provider provider;
-  final SignIn? sign;
-  final VoidCallback onReopen;
+  final SignInPhase? phase;
+  final VoidCallback? onReopen;
   final VoidCallback onCancel;
 
   @override
   Widget build(BuildContext context) {
     final text = context.app.text;
-    final body = text(switch ((provider, sign?.phase)) {
+    final body = text(switch ((provider, phase)) {
       (Provider.qq, _) => 'qq_auth.waiting_body',
       (Provider.discord, SignInPhase.callbackReceived) =>
         'discord_auth.callback_received_body',
@@ -474,7 +581,7 @@ class _Waiting extends StatelessWidget {
             children: [
               Ring(size: 72, color: Tones.of(context).primary),
               const Spacer(),
-              if (sign?.authorizationUrl != null) ...[
+              if (onReopen != null) ...[
                 SizedBox(
                   width: 420,
                   child: KeyCap(

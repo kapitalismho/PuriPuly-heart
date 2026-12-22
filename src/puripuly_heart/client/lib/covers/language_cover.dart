@@ -7,6 +7,7 @@ import '../app/choosing.dart';
 import '../app/covers.dart';
 import '../app/model.dart';
 import '../app/nav.dart';
+import '../core/language_order.dart';
 import '../core/protocol.dart';
 import '../screens/deck.dart';
 import '../ui/enter.dart';
@@ -95,8 +96,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
             code,
       ...?app.core.choices.value?.recentLanguages,
     };
-    final rest = [...all]
-      ..sort((a, b) => app.text.language(a).compareTo(app.text.language(b)));
+    final rest = inReadingOrder(app.text, all);
     return {
       for (final code in [..._used, ..._common, ...rest])
         if (all.contains(code)) code,
@@ -158,10 +158,10 @@ class _LanguageSheetState extends State<_LanguageSheet> {
           if (word > 0) const SizedBox(width: 12),
           if (at == cell && word == index)
             Mark(
-              child: FitText(shortLanguage(text, code), size: 44, height: 1.15),
+              child: FitText(languageName(text, code), size: 44, height: 1.15),
             )
           else
-            FitText(shortLanguage(text, code), size: 44, height: 1.15),
+            FitText(languageName(text, code), size: 44, height: 1.15),
         ],
         if (at == cell && index >= words.length) ...[
           const SizedBox(width: 24),
@@ -181,25 +181,22 @@ class _LanguageSheetState extends State<_LanguageSheet> {
           child: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Glyph(
-                    row == 0 ? Icons$.mic : Icons$.headset,
-                    size: 40,
-                    color: tones.label,
-                  ),
-                  const SizedBox(width: 18),
-                  ...side(row * 2),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12),
-                    child: FitText('→', size: 44, height: 1.15),
-                  ),
-                  ...side(row * 2 + 1),
-                ],
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Glyph(
+                  row == 0 ? Icons$.mic : Icons$.headset,
+                  size: 40,
+                  color: tones.label,
+                ),
+                const SizedBox(width: 18),
+                ...side(row * 2),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12),
+                  child: FitText('→', size: 44, height: 1.15),
+                ),
+                ...side(row * 2 + 1),
+              ],
             ),
           ),
         ),
@@ -216,7 +213,9 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                   child: _AutoKey(
                     on: _auto,
                     enabled: auto?.selectable ?? false,
-                    note: _hinting ? text('settings.peer_auto_languages') : '',
+                    note: _hinting
+                        ? text('settings.peer_auto_languages.title')
+                        : '',
                     onTap: auto?.selectable ?? false
                         ? _toggleAuto
                         : () => auto?.reason == null
@@ -255,6 +254,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                         depth: 14,
                         height: 124,
                         textSize: 40,
+                        lines: 1,
                         strong: true,
                         on: on,
                         tone: _used.contains(code)

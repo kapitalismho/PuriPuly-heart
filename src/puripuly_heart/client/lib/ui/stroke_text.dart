@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import 'fit_text.dart';
@@ -8,8 +10,56 @@ const strokeShare = .44;
 const underline = 8.0;
 
 final _break = RegExp('(?<!→) (?!\\d)|(?<=[ぁ-ん])(?=[ァ-ヶ一-龯\\d])');
+final _kana = RegExp('[\u3040-\u30ff]');
+final _hangul = RegExp('[\uac00-\ud7a3]');
+final _han = RegExp('[\u4e00-\u9fff]');
+
+TextStyle flatStyle(BuildContext context, {String said = ''}) {
+  final style = DefaultTextStyle.of(context).style;
+  final language = _kana.hasMatch(said)
+      ? 'ja'
+      : _hangul.hasMatch(said)
+      ? 'ko'
+      : _han.hasMatch(said)
+      ? 'zh-CN'
+      : null;
+  return languageStyle(style, language).copyWith(
+    height: 1.43,
+    letterSpacing: switch (style.locale?.languageCode) {
+      'ja' => .5,
+      'zh' => .4,
+      _ => .25,
+    },
+  );
+}
 
 typedef FittedRows = ({List<String> rows, double size});
+
+class FlatType extends StatelessWidget {
+  const FlatType({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      DefaultTextStyle(style: flatStyle(context), child: child);
+}
+
+double ems(String text) {
+  var width = 0.0;
+  for (final rune in text.runes) {
+    width += rune >= 0x1100
+        ? 1
+        : rune == 0x20
+        ? .35
+        : _capital(String.fromCharCode(rune))
+        ? .95
+        : .62;
+  }
+  return width;
+}
+
+bool _capital(String char) => char != char.toLowerCase();
 
 double textWidth(String text, TextStyle style, double size) {
   final painter = TextPainter(
@@ -24,18 +74,10 @@ double textWidth(String text, TextStyle style, double size) {
   return width;
 }
 
-FittedRows fitRows(
-  String text,
-  TextStyle style, {
-  required double width,
-  required double size,
-  int lines = 1,
-}) {
-  const probe = 100.0;
-  final widths = <String, double>{};
-  double ems(String row) =>
-      widths[row] ??= textWidth(row, style, probe) / probe;
-
+List<String> wrapRows(String text, double limit) {
+  if (text.contains('\n')) {
+    return text.split('\n');
+  }
   final cuts = [
     0,
     for (final cut in _break.allMatches(text)) cut.start,
@@ -58,31 +100,34 @@ FittedRows fitRows(
     return [for (final row in rows) row.trim()];
   }
 
-  List<String> wrap(double size) {
-    if (text.contains('\n')) {
-      return text.split('\n');
+  var rows = fill(limit);
+  while (rows.length > 1 && limit > .25) {
+    limit -= .25;
+    final tighter = fill(limit);
+    if (tighter.length > rows.length) {
+      break;
     }
-    var limit = width / size;
-    var rows = fill(limit);
-    while (rows.length > 1 && limit > .25) {
-      limit -= .25;
-      final tighter = fill(limit);
-      if (tighter.length > rows.length) {
-        break;
-      }
-      rows = tighter;
-    }
-    return rows;
+    rows = tighter;
   }
+  return rows;
+}
 
-  final most = lines > 1 || !text.contains('\n')
-      ? lines
-      : '\n'.allMatches(text).length + 1;
+FittedRows fitRows(
+  String text,
+  TextStyle style, {
+  required double width,
+  required double size,
+  int lines = 1,
+  double? room,
+}) {
+  final most = math.max(lines, '\n'.allMatches(text).length + 1);
+  final free = (room ?? width) + 1;
   while (true) {
-    final rows = wrap(size);
-    final fits =
-        rows.length <= most && rows.every((row) => ems(row) * size <= width);
-    if (fits || size <= smallestText) {
+    final rows = wrapRows(text, width / size);
+    if (size <= smallestText ||
+        rows.length <= most &&
+            rows.every((row) => ems(row) * size <= width) &&
+            rows.every((row) => textWidth(row, style, size) <= free)) {
       return (rows: rows, size: size);
     }
     size -= 1;
@@ -95,11 +140,35 @@ double evenSize(
   required double width,
   required double size,
   int lines = 1,
+  double? room,
 }) => texts.fold(
   size,
-  (size, text) =>
-      fitRows(text, style, width: width, size: size, lines: lines).size,
+  (size, text) => fitRows(
+    text,
+    style,
+    width: width,
+    size: size,
+    lines: lines,
+    room: room,
+  ).size,
 );
+
+double lineSize(
+  String text,
+  TextStyle style, {
+  required double width,
+  required double size,
+  double margin = 0,
+  double? room,
+}) {
+  final free = (room ?? width) + 1;
+  var fitted = math.min(size, (width / (ems(text) + margin)).floorToDouble());
+  while (fitted > smallestText &&
+      textWidth(text, style, fitted) + margin * fitted > free) {
+    fitted -= 1;
+  }
+  return fitted;
+}
 
 void paintStroke(Canvas canvas, Rect track, Color color, double drawn) {
   if (drawn <= 0) {
@@ -118,6 +187,11 @@ void paintStroke(Canvas canvas, Rect track, Color color, double drawn) {
     ..restore();
 }
 
+double strokeUnder(double size) =>
+    (size * strokeHeight * strokeShare).roundToDouble();
+
+double strokeInset(double size) => (size * .12).roundToDouble();
+
 final class Stroke {
   const Stroke({
     required this.color,
@@ -127,9 +201,9 @@ final class Stroke {
   });
 
   Stroke.under(double size, {required this.color, bool line = false})
-    : height = line ? underline : size * strokeHeight * strokeShare,
-      outset = size * .12,
-      bottom = line ? 0 : size * .045;
+    : height = line ? underline : strokeUnder(size),
+      outset = strokeInset(size),
+      bottom = line ? 0 : (size * .045).roundToDouble();
 
   final Color color;
   final double height;
@@ -142,13 +216,6 @@ final class Stroke {
     size.width + outset,
     size.height - bottom,
   );
-
-  static Stroke lerp(Stroke a, Stroke b, double t) => Stroke(
-    color: Color.lerp(a.color, b.color, t)!,
-    height: a.height + (b.height - a.height) * t,
-    outset: a.outset + (b.outset - a.outset) * t,
-    bottom: a.bottom + (b.bottom - a.bottom) * t,
-  );
 }
 
 class StrokeText extends StatefulWidget {
@@ -158,7 +225,6 @@ class StrokeText extends StatefulWidget {
     required this.size,
     required this.color,
     this.stroke,
-    this.language,
     this.delay = Duration.zero,
     this.animate = true,
   });
@@ -167,7 +233,6 @@ class StrokeText extends StatefulWidget {
   final double size;
   final Color color;
   final Stroke? stroke;
-  final String? language;
   final Duration delay;
   final bool animate;
 
@@ -197,12 +262,11 @@ class _StrokeTextState extends State<StrokeText>
     final label = Text(
       widget.text,
       softWrap: false,
-      style: languageStyle(DefaultTextStyle.of(context).style, widget.language)
-          .copyWith(
-            fontSize: widget.size,
-            height: strokeHeight,
-            color: widget.color,
-          ),
+      style: flatStyle(context).copyWith(
+        fontSize: widget.size,
+        height: strokeHeight,
+        color: widget.color,
+      ),
     );
     if (stroke == null) {
       return label;

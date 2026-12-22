@@ -7,6 +7,7 @@
 #include <cwctype>
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 #include "app_window.h"
 #include "utils.h"
@@ -16,18 +17,30 @@ namespace {
 constexpr char kCaptionsCommand[] = "run-desktop-overlay";
 
 std::wstring InstanceKey(const std::vector<std::string> &arguments) {
+  constexpr std::string_view kOption = "--config";
   std::wstring config;
-  for (size_t index = 0; index + 1 < arguments.size(); ++index) {
-    if (arguments[index] == "--config") {
+  for (size_t index = 0; index < arguments.size(); ++index) {
+    const std::string &argument = arguments[index];
+    if (argument == kOption && index + 1 < arguments.size()) {
       config = Utf16FromUtf8(arguments[index + 1]);
+      break;
+    }
+    if (argument.rfind("--config=", 0) == 0) {
+      config = Utf16FromUtf8(argument.substr(kOption.size() + 1));
+      break;
     }
   }
-  if (!config.empty()) {
-    std::error_code error;
-    const auto full = std::filesystem::absolute(config, error);
-    config = error ? config : full.lexically_normal().wstring();
-    std::transform(config.begin(), config.end(), config.begin(), std::towlower);
+  if (config.empty()) {
+    wchar_t folder[MAX_PATH];
+    const DWORD length =
+        ::GetEnvironmentVariableW(L"LOCALAPPDATA", folder, MAX_PATH);
+    config = std::wstring(folder, length < MAX_PATH ? length : 0) +
+             L"\\puripuly-heart\\settings.json";
   }
+  std::error_code error;
+  const auto full = std::filesystem::absolute(config, error);
+  config = error ? config : full.lexically_normal().wstring();
+  std::transform(config.begin(), config.end(), config.begin(), std::towlower);
   uint64_t hash = 14695981039346656037ull;
   for (const wchar_t character : config) {
     hash = (hash ^ character) * 1099511628211ull;

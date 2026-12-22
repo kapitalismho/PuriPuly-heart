@@ -18,9 +18,12 @@ import '../ui/press.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
 
-String shortLanguage(Catalog text, String code) => code == 'auto'
+String languageName(Catalog text, String code) => code == 'auto'
     ? text('dashboard.peer_source.automatic')
-    : splitNote(text.language(code)).$1;
+    : text.language(code);
+
+String shortLanguage(Catalog text, String code) =>
+    code == 'auto' ? text('dashboard.peer_source.auto') : text.language(code);
 
 final class Pairs {
   const Pairs(this.own, this.ownTo, this.peer, this.peerTo);
@@ -103,12 +106,16 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
     super.initState();
     _app.refusedPreset.addListener(_refused);
     _app.reverted.addListener(_reverted);
+    _app.swapping.addListener(_swapped);
+    _app.nav.addListener(_uncovered);
   }
 
   @override
   void dispose() {
     _app.refusedPreset.removeListener(_refused);
     _app.reverted.removeListener(_reverted);
+    _app.swapping.removeListener(_swapped);
+    _app.nav.removeListener(_uncovered);
     _return?.cancel();
     _settle.dispose();
     super.dispose();
@@ -120,12 +127,24 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
     }
   }
 
+  void _uncovered() {
+    if (_app.nav.covers.isEmpty && !_hover) {
+      _leave();
+    }
+  }
+
+  void _swapped() {
+    _expect();
+    _roll = Roll(_roll.serial + 1, Offset.zero, swapped: 0);
+  }
+
   void _reverted() =>
       _turn(Offset(0, _app.reverted.value!.direction.toDouble()));
 
-  void _turn(Offset direction, {double far = 1}) {
+  void _turn(Offset direction, {bool whole = false}) {
     _expect();
-    _roll = Roll(_roll.serial + 1, direction, far: far);
+    final serial = _roll.serial + 1;
+    _roll = Roll(serial, direction, whole: whole ? serial : 0);
   }
 
   void _expect() =>
@@ -140,11 +159,10 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
     if (slot.state == PresetSlotState.unavailable) {
       _shake.value++;
       setState(() => _visiting = null);
-      final reason = slot.reasons.firstOrNull;
-      reason == null ? _app.say('presets.error.default') : _app.tell(reason);
+      _app.explain(slot);
       return;
     }
-    _turn(direction);
+    _turn(direction, whole: slot.values != null);
     setState(() => _visiting = to);
     if (slot.values != null) {
       unawaited(_use(to, direction));
@@ -241,7 +259,7 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
     final pairs = _pairsAt(at);
     final cells = [
       for (final cell in pairs.cells)
-        [for (final code in cell) shortLanguage(text, code)],
+        [for (final code in cell) languageName(text, code)],
     ];
     final before = _shown;
     if (before != null && !_same(before, cells)) {
@@ -375,26 +393,25 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
                                       PresetCover.fresh(app, at),
                                     ),
                                   )
-                                : LanguageCard(
-                                    cells: cells,
-                                    roll: _roll,
-                                    canAdd: [
-                                      app.core
+                                : IgnorePointer(
+                                    ignoring: _dragging,
+                                    child: LanguageCard(
+                                      cells: cells,
+                                      roll: _roll,
+                                      canAdd:
+                                          app.core
                                               .rule(
                                                 'languages.secondary_source',
                                               )
                                               ?.applies ??
                                           false,
-                                      true,
-                                      false,
-                                      false,
-                                    ],
-                                    onLanguage: (cell, index) => app.nav.open(
-                                      LanguageCover(
-                                        languageFields[cell][index],
+                                      onLanguage: (cell, index) => app.nav.open(
+                                        LanguageCover(
+                                          languageFields[cell][index],
+                                        ),
                                       ),
+                                      onSwap: _swap,
                                     ),
-                                    onSwap: _swap,
                                   ),
                           ),
                           Positioned(
@@ -438,16 +455,16 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
   }
 
   void _swap(int row) {
+    if (row == 0) {
+      _app.swapOwnLanguages();
+      return;
+    }
     _expect();
     _roll = Roll(_roll.serial + 1, Offset.zero, swapped: row);
     unawaited(
       _app.recorded(
         () => _app.core.run(
-          LanguagesSwapCommand(
-            channel: row == 0
-                ? LanguagesSwapCommandChannel.self
-                : LanguagesSwapCommandChannel.peer,
-          ),
+          const LanguagesSwapCommand(channel: LanguagesSwapCommandChannel.peer),
         ),
       ),
     );
@@ -463,20 +480,22 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
     right: second ? 34 : 16,
     bottom: 13,
     child: AnimatedSlide(
-      duration: Time.hover,
+      duration: shown ? Time.hover : const Duration(milliseconds: 150),
       curve: Curve$.out,
       offset: Offset(0, shown ? (second ? 13 / 306 : 7 / 320) : 0),
       child: AnimatedOpacity(
-        duration: Time.hover,
-        opacity: shown ? (second ? .9 : 1) : 0,
+        duration: shown ? Time.hover : const Duration(milliseconds: 150),
+        opacity: shown ? 1 : 0,
         child: Pressable(
           focusable: false,
           onTap: () => _go(second ? -1 : 1, Offset(0, second ? 1 : -1)),
           builder: (context, hover, down) => DecoratedBox(
             decoration: BoxDecoration(
-              color: second
+              color: hover
+                  ? tones.skin
+                  : second
                   ? mix(tones.container, .55, tones.bg)
-                  : (hover ? tones.skin : tones.container),
+                  : tones.container,
               borderRadius: BorderRadius.circular(panelRadius),
             ),
           ),
@@ -544,10 +563,10 @@ class _Plus extends StatelessWidget {
         child: AnimatedScale(
           duration: Time.hover,
           curve: Curve$.out,
-          scale: hover ? 1.08 : 1,
+          scale: down ? .97 : (hover ? 1.08 : 1),
           child: InkFade(
-            color: hover ? tones.primary : tones.skin,
-            child: const FitText('+', size: 120),
+            color: hover ? tones.primary : tones.label,
+            child: const Glyph(Icons$.add, size: 62),
           ),
         ),
       ),
@@ -608,35 +627,28 @@ class _FlipState extends State<_Flip> with SingleTickerProviderStateMixin {
 }
 
 final class Roll {
-  const Roll(this.serial, this.direction, {this.far = 1, this.swapped});
+  const Roll(
+    this.serial,
+    this.direction, {
+    this.far = 1,
+    this.swapped,
+    this.whole = 0,
+  });
 
   final int serial;
   final Offset direction;
   final double far;
   final int? swapped;
+  final int whole;
 }
 
-typedef CardShape = ({
-  EdgeInsets inset,
-  double text,
-  double icon,
-  double iconColumn,
-  double middle,
-  double gap,
-  double arrow,
-});
+const _cardSizes = [40.0, 36.0, 32.0, 28.0, 24.0, 20.0, 16.0];
+const _cardGap = 10.0;
+const _slotInset = 12.0;
+const _slotGap = 2.0;
+const _rowGap = 20.0;
 
-const deckShape = (
-  inset: EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-  text: 40.0,
-  icon: 34.0,
-  iconColumn: 36.0,
-  middle: 56.0,
-  gap: 10.0,
-  arrow: 46.0,
-);
-
-class LanguageCard extends StatelessWidget {
+class LanguageCard extends StatefulWidget {
   const LanguageCard({
     super.key,
     required this.cells,
@@ -648,67 +660,359 @@ class LanguageCard extends StatelessWidget {
 
   final List<List<String>> cells;
   final Roll roll;
-  final List<bool> canAdd;
+  final bool canAdd;
   final void Function(int cell, int index) onLanguage;
   final void Function(int row) onSwap;
 
   @override
+  State<LanguageCard> createState() => _LanguageCardState();
+}
+
+class _LanguageCardState extends State<LanguageCard> {
+  final _turns = <(int, int), int>{};
+  int _serial = 0;
+  bool _covered = false;
+
+  static double _units(String word) => word.runes.fold(
+    0,
+    (sum, rune) =>
+        sum +
+        (rune >= 0x3000
+            ? 2
+            : rune >= 0x400 && rune < 0x530
+            ? 1.26
+            : 1),
+  );
+
+  static double _column(double size) => size - 6;
+  static double _middle(double size) => size + 16;
+
+  double _size(double width) {
+    final longest = widget.cells
+        .expand((cell) => cell)
+        .fold(0.0, (most, word) => math.max(most, _units(word)));
+    return _cardSizes.firstWhere(
+      (size) =>
+          longest * size / 2 <=
+          (width - _column(size) - _middle(size) - _cardGap * 3) / 2 -
+              _slotInset * 2,
+      orElse: () => _cardSizes.last,
+    );
+  }
+
+  static String _at(List<List<String>> cells, int cell, int index) =>
+      cells[cell].elementAtOrNull(index) ?? '';
+
+  @override
+  void didUpdateWidget(LanguageCard old) {
+    super.didUpdateWidget(old);
+    final slots = [
+      for (var cell = 0; cell < 4; cell++)
+        for (var index = 0; index < (cell < 2 ? 2 : 1); index++) (cell, index),
+    ];
+    var moving = [
+      for (final (cell, index) in slots)
+        if (_at(old.cells, cell, index) != _at(widget.cells, cell, index))
+          (cell, index),
+    ];
+    if (moving.isEmpty && widget.roll.whole > old.roll.whole) {
+      moving = [
+        for (final (cell, index) in slots)
+          if (_at(widget.cells, cell, index).isNotEmpty) (cell, index),
+      ];
+    }
+    if (moving.isEmpty || old.cells.every((cell) => cell.join().isEmpty)) {
+      return;
+    }
+    _serial++;
+    _covered = context.app.nav.covers.isNotEmpty;
+    _turns
+      ..clear()
+      ..addAll({for (final (turn, slot) in moving.indexed) slot: turn});
+  }
+
+  @override
   Widget build(BuildContext context) => Padding(
-    padding: deckShape.inset,
+    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
     child: LayoutBuilder(
       builder: (context, box) {
-        final width =
-            (box.maxWidth -
-                deckShape.iconColumn -
-                deckShape.middle -
-                deckShape.gap * 3) /
-            2;
-        final size = sharedSize(context, cells, deckShape.text, width);
+        final size = _size(box.maxWidth);
+        final height = 16 + (size * 1.3).roundToDouble();
         return Column(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            for (var row = 0; row < 2; row++)
-              Expanded(
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: deckShape.iconColumn,
-                      child: Glyph(
-                        row == 0 ? Icons$.mic : Icons$.headset,
-                        size: deckShape.icon,
-                        color: Tones.of(context).label,
-                      ),
-                    ),
-                    SizedBox(width: deckShape.gap),
-                    _cell(row * 2, size),
-                    SizedBox(width: deckShape.gap),
-                    SwapKey(
-                      width: deckShape.middle,
-                      size: deckShape.arrow,
-                      onTap: () => onSwap(row),
-                    ),
-                    SizedBox(width: deckShape.gap),
-                    _cell(row * 2 + 1, size),
-                  ],
-                ),
-              ),
+            _row(0, size, height),
+            const SizedBox(height: _rowGap),
+            _row(1, size, height),
           ],
         );
       },
     ),
   );
 
-  Widget _cell(int index, double size) => Expanded(
-    child: LanguageCell(
-      words: cells[index],
-      size: size,
-      roll: roll,
-      order: index,
-      row: index ~/ 2,
-      side: index % 2,
-      canAdd: canAdd[index],
-      onTap: (word) => onLanguage(index, word),
+  Widget _row(int row, double size, double height) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      SizedBox(
+        width: _column(size),
+        height: height,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Glyph(
+            row == 0 ? Icons$.mic : Icons$.headset,
+            size: _column(size),
+            color: Tones.of(context).label,
+          ),
+        ),
+      ),
+      const SizedBox(width: _cardGap),
+      _cell(row * 2, size, height),
+      const SizedBox(width: _cardGap),
+      SizedBox(
+        height: height,
+        child: SwapKey(
+          width: _middle(size),
+          size: size + 6,
+          onTap: () => widget.onSwap(row),
+        ),
+      ),
+      const SizedBox(width: _cardGap),
+      _cell(row * 2 + 1, size, height),
+    ],
+  );
+
+  Widget _cell(int cell, double size, double height) => Expanded(
+    child: _SlotPair(
+      builder: (shown) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var index = 0; index < (cell < 2 ? 2 : 1); index++) ...[
+            if (index > 0) const SizedBox(height: _slotGap),
+            SizedBox(
+              height: height,
+              child: _LanguageSlot(
+                word: _at(widget.cells, cell, index),
+                size: size,
+                serial: _turns.containsKey((cell, index)) ? _serial : 0,
+                turn: _turns[(cell, index)] ?? 0,
+                roll: widget.roll,
+                covered: _covered,
+                row: cell ~/ 2,
+                side: cell % 2,
+                offered: shown && index > 0,
+                onTap: index > 0 && cell == 0 && !widget.canAdd
+                    ? null
+                    : () => widget.onLanguage(cell, index),
+              ),
+            ),
+          ],
+        ],
+      ),
     ),
   );
+}
+
+class _SlotPair extends StatefulWidget {
+  const _SlotPair({required this.builder});
+
+  final Widget Function(bool hover) builder;
+
+  @override
+  State<_SlotPair> createState() => _SlotPairState();
+}
+
+class _SlotPairState extends State<_SlotPair> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => setState(() => _hover = true),
+    onExit: (_) => setState(() => _hover = false),
+    child: widget.builder(_hover),
+  );
+}
+
+class _LanguageSlot extends StatefulWidget {
+  const _LanguageSlot({
+    required this.word,
+    required this.size,
+    required this.serial,
+    required this.turn,
+    required this.roll,
+    required this.covered,
+    required this.row,
+    required this.side,
+    required this.offered,
+    required this.onTap,
+  });
+
+  final String word;
+  final double size;
+  final int serial;
+  final int turn;
+  final Roll roll;
+  final bool covered;
+  final int row;
+  final int side;
+  final bool offered;
+  final VoidCallback? onTap;
+
+  @override
+  State<_LanguageSlot> createState() => _LanguageSlotState();
+}
+
+class _LanguageSlotState extends State<_LanguageSlot>
+    with SingleTickerProviderStateMixin {
+  static const _leave = 150.0;
+  static const _enter = 200.0;
+  static const _pop = 230.0;
+
+  late final _motion = AnimationController(vsync: this, value: 1);
+  String? _old;
+  Offset _way = Offset.zero;
+  Offset _shift = Offset.zero;
+  bool _added = false;
+  double _delay = 0;
+
+  @override
+  void didUpdateWidget(_LanguageSlot old) {
+    super.didUpdateWidget(old);
+    if (widget.serial == 0 || widget.serial == old.serial) {
+      return;
+    }
+    final roll = widget.roll;
+    _old = null;
+    _way = _shift = Offset.zero;
+    _added = false;
+    _delay = 0;
+    if (roll.swapped == widget.row) {
+      _shift = Offset(widget.side == 0 ? 12 : -12, 0);
+    } else if (roll.direction != Offset.zero) {
+      _way = roll.direction;
+      _old = old.word;
+      _delay = widget.turn * 30;
+    } else if (widget.word.isEmpty) {
+      _motion.value = 1;
+      return;
+    } else {
+      _added = old.word.isEmpty;
+      _shift = Offset(0, _added ? -7 : -6);
+      _delay = widget.covered ? 490 : 60;
+    }
+    _motion
+      ..duration = Duration(
+        milliseconds:
+            (_delay + (_old == null ? 0 : 60) + (_added ? _pop : _enter))
+                .round(),
+      )
+      ..forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
+
+  double _part(double start, double length) =>
+      ((_motion.value * _motion.duration!.inMilliseconds - start) / length)
+          .clamp(0, 1);
+
+  @override
+  Widget build(BuildContext context) => Pressable(
+    onTap: widget.word.isEmpty && !widget.offered ? null : widget.onTap,
+    radius: 12,
+    builder: (context, hover, down) => AnimatedScale(
+      duration: const Duration(milliseconds: 100),
+      curve: Curve$.out,
+      scale: down ? .96 : 1,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: LayoutBuilder(
+          builder: (context, box) => AnimatedBuilder(
+            animation: _motion,
+            child: widget.word.isEmpty
+                ? _add(hover)
+                : _word(widget.word, hover: hover),
+            builder: (context, child) => _motion.isAnimating
+                ? _moving(box.biggest, child!, hover)
+                : child!,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _moving(Size size, Widget child, bool hover) {
+    final way = Offset(_way.dx * size.width * .7, _way.dy * size.height);
+    final old = _old;
+    final start = _delay + (old == null ? 0 : 60);
+    final entering = Curve$.cubic.transform(_part(start, _enter));
+    final leaving = Curve$.out.transform(_part(_delay, _leave));
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (old != null && old.isNotEmpty && leaving < 1)
+          Opacity(
+            opacity: 1 - leaving,
+            child: Transform.translate(
+              offset: way * widget.roll.far * leaving,
+              child: _word(old, hover: false),
+            ),
+          ),
+        Opacity(
+          opacity: entering,
+          child: Transform.translate(
+            offset:
+                (old == null ? _shift : -way * widget.roll.far) *
+                (1 - entering),
+            child: Transform.scale(
+              scale: _added
+                  ? .9 + .1 * Curve$.back.transform(_part(start, _pop))
+                  : 1,
+              child: child,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _word(String word, {required bool hover}) => Center(
+    child: InkFade(
+      color: hover ? Tones.of(context).primary : Ink.of(context),
+      child: FitText(
+        word,
+        size: widget.size,
+        height: 1.12,
+        align: TextAlign.center,
+      ),
+    ),
+  );
+
+  Widget _add(bool hover) {
+    final tones = Tones.of(context);
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 150),
+      curve: Curve$.out,
+      opacity: widget.offered ? 1 : 0,
+      child: AnimatedScale(
+        duration: const Duration(milliseconds: 200),
+        curve: Curve$.back,
+        scale: widget.offered ? 1 : .84,
+        child: Center(
+          child: InkFade(
+            color: widget.onTap == null
+                ? Ink.of(context).withValues(alpha: .35)
+                : hover
+                ? tones.primary
+                : tones.label,
+            child: Glyph(Icons$.add, size: widget.size - 6),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 double sharedSize(
@@ -764,218 +1068,6 @@ class SwapKey extends StatelessWidget {
               color: hover ? tones.primary : ink ?? tones.label,
               child: DrawnIcon(Drawn.arrow, size: size),
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class LanguageCell extends StatefulWidget {
-  const LanguageCell({
-    super.key,
-    required this.words,
-    required this.size,
-    required this.roll,
-    required this.order,
-    required this.row,
-    required this.side,
-    required this.canAdd,
-    required this.onTap,
-    this.align = CrossAxisAlignment.center,
-  });
-
-  final List<String> words;
-  final double size;
-  final Roll roll;
-  final int order;
-  final int row;
-  final int side;
-  final bool canAdd;
-  final void Function(int index)? onTap;
-  final CrossAxisAlignment align;
-
-  @override
-  State<LanguageCell> createState() => _LanguageCellState();
-}
-
-class _LanguageCellState extends State<LanguageCell>
-    with SingleTickerProviderStateMixin {
-  late final _motion = AnimationController(vsync: this, value: 1);
-  List<String>? _old;
-  Offset _way = Offset.zero;
-  Offset _shift = Offset.zero;
-  double _delay = 0;
-  bool _hover = false;
-
-  @override
-  void didUpdateWidget(LanguageCell old) {
-    super.didUpdateWidget(old);
-    if (old.words.join('\n') == widget.words.join('\n')) {
-      return;
-    }
-    final roll = widget.roll;
-    final swapped = roll.swapped == widget.row;
-    _way = swapped ? Offset.zero : roll.direction;
-    _shift = swapped ? Offset(widget.side == 0 ? 12 : -12, 0) : Offset.zero;
-    _old = _way == Offset.zero ? null : old.words;
-    _delay = _way == Offset.zero ? 0 : widget.order * 30;
-    _motion
-      ..duration = Duration(
-        milliseconds: (_delay + (_way == Offset.zero ? 200 : 260)).round(),
-      )
-      ..forward(from: 0);
-  }
-
-  @override
-  void dispose() {
-    _motion.dispose();
-    super.dispose();
-  }
-
-  double _part(double start, double length) =>
-      ((_motion.value * _motion.duration!.inMilliseconds - start) / length)
-          .clamp(0, 1);
-
-  @override
-  Widget build(BuildContext context) => MouseRegion(
-    onEnter: (_) => setState(() => _hover = true),
-    onExit: (_) => setState(() => _hover = false),
-    child: ClipRect(
-      child: LayoutBuilder(
-        builder: (context, box) => AnimatedBuilder(
-          animation: _motion,
-          child: _words(widget.words, live: true),
-          builder: (context, child) {
-            if (!_motion.isAnimating) {
-              return child!;
-            }
-            final way = Offset(
-              _way.dx * box.maxWidth * .7 * widget.roll.far,
-              _way.dy * box.maxHeight * widget.roll.far,
-            );
-            final rolls = _way != Offset.zero;
-            final entering = Curve$.cubic.transform(
-              _part(_delay + (rolls ? 60 : 0), 200),
-            );
-            final leaving = Curve$.out.transform(_part(_delay, 150));
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                if (_old case final old? when leaving < 1)
-                  Opacity(
-                    opacity: 1 - leaving,
-                    child: Transform.translate(
-                      offset: way * leaving,
-                      child: _words(old, live: false),
-                    ),
-                  ),
-                Opacity(
-                  opacity: entering,
-                  child: Transform.translate(
-                    offset: (rolls ? -way : _shift) * (1 - entering),
-                    child: child,
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    ),
-  );
-
-  Widget _words(List<String> words, {required bool live}) {
-    final alone = words.length < 2;
-    final list = Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: widget.align,
-      children: [
-        for (final (index, word) in words.indexed) ...[
-          if (index > 0) const SizedBox(height: 4),
-          _word(word, index, live: live),
-        ],
-      ],
-    );
-    if (!live || !widget.canAdd || !alone) {
-      return SizedBox.expand(child: list);
-    }
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        list,
-        Padding(
-          padding: EdgeInsets.only(top: widget.size * 1.68 + 2),
-          child: Align(
-            alignment: switch (widget.align) {
-              CrossAxisAlignment.start => Alignment.centerLeft,
-              CrossAxisAlignment.end => Alignment.centerRight,
-              _ => Alignment.center,
-            },
-            child: _add(),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _add() => AnimatedOpacity(
-    duration: const Duration(milliseconds: 150),
-    opacity: _hover ? 1 : 0,
-    child: AnimatedScale(
-      duration: const Duration(milliseconds: 200),
-      curve: Curve$.back,
-      scale: _hover ? 1 : .84,
-      child: _Word(
-        '+',
-        size: widget.size * .56,
-        rest: Tones.of(context).label,
-        height: 1,
-        onTap: widget.onTap == null ? null : () => widget.onTap!(1),
-      ),
-    ),
-  );
-
-  Widget _word(String word, int index, {required bool live}) => _Word(
-    word,
-    size: widget.size,
-    height: 1.12,
-    onTap: live && widget.onTap != null ? () => widget.onTap!(index) : null,
-  );
-}
-
-class _Word extends StatelessWidget {
-  const _Word(
-    this.word, {
-    required this.size,
-    required this.height,
-    required this.onTap,
-    this.rest,
-  });
-
-  final String word;
-  final double size;
-  final double height;
-  final VoidCallback? onTap;
-  final Color? rest;
-
-  @override
-  Widget build(BuildContext context) {
-    final tones = Tones.of(context);
-    final ink = rest ?? Ink.of(context);
-    return Pressable(
-      onTap: onTap,
-      radius: 8,
-      builder: (context, hover, down) => AnimatedScale(
-        duration: const Duration(milliseconds: 100),
-        scale: down ? .96 : 1,
-        child: InkFade(
-          color: hover && onTap != null ? tones.primary : ink,
-          child: FitText(
-            word,
-            size: size,
-            height: height,
-            align: TextAlign.center,
           ),
         ),
       ),

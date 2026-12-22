@@ -124,46 +124,44 @@ class _BentoState extends State<Bento> with SingleTickerProviderStateMixin {
     double size,
     Color face,
     Color ink,
+    TextStyle style,
     VoidCallback onTap,
-  ) {
-    final style = DefaultTextStyle.of(context).style;
-    return Pressable(
-      radius: _radius,
-      face: face,
-      label: label,
-      onTap: onTap,
-      builder: (context, hover, down) => AnimatedScale(
-        duration: Time.hover,
-        curve: Curves.easeOut,
-        scale: down ? .97 : (hover ? 1.02 : 1),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: face,
-            borderRadius: BorderRadius.circular(_radius),
-          ),
-          child: Center(
-            child: Text(
-              label,
-              softWrap: false,
-              style: style.copyWith(
-                fontSize: fitRows(
-                  label,
-                  style,
-                  width: cell.rect.width - 2 * _textLeft,
-                  size: size,
-                ).size,
-                color: ink,
+  ) => Pressable(
+    radius: _radius,
+    face: face,
+    label: label,
+    onTap: onTap,
+    builder: (context, hover, down) => AnimatedScale(
+      duration: Time.hover,
+      curve: Curves.easeOut,
+      scale: down ? .97 : (hover ? 1.02 : 1),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: face,
+          borderRadius: BorderRadius.circular(_radius),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            softWrap: false,
+            style: style.copyWith(
+              fontSize: lineSize(
+                label,
+                style,
+                width: cell.rect.width - 2 * _textLeft,
+                size: size,
               ),
+              color: ink,
             ),
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 
   Widget _tile(BentoTile tile) {
     final tones = Tones.of(context);
-    final style = DefaultTextStyle.of(context).style;
+    final style = flatStyle(context);
     final fitted = fitRows(
       tile.text,
       style,
@@ -204,6 +202,7 @@ class _BentoState extends State<Bento> with SingleTickerProviderStateMixin {
     final tones = Tones.of(context);
     final text = context.app.text;
     final count = widget.tiles.length;
+    final style = flatStyle(context);
     return ColoredBox(
       color: tones.bg,
       child: Stack(
@@ -220,6 +219,7 @@ class _BentoState extends State<Bento> with SingleTickerProviderStateMixin {
               34,
               tones.tonal,
               tones.onContainer,
+              style,
               widget.onLater,
             ),
           ),
@@ -232,6 +232,7 @@ class _BentoState extends State<Bento> with SingleTickerProviderStateMixin {
               60,
               tones.primary,
               tones.onPrimary,
+              style,
               () {
                 if (_enter.isCompleted) {
                   widget.onStart();

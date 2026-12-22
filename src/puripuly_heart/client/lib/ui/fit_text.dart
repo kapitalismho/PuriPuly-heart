@@ -21,28 +21,34 @@ double fittedSize(
     textDirection: TextDirection.ltr,
     textAlign: align,
   );
-  var size = from;
-  while (true) {
+  painter
+    ..text = span(from)
+    ..layout();
+  final wide = lines == 1 ? painter.width - 1 : painter.minIntrinsicWidth;
+  final widest = wide <= maxWidth
+      ? from
+      : math.max(smallest, (from * maxWidth / wide).floorToDouble());
+  bool fits(double size) {
     painter
       ..text = span(size)
       ..layout(maxWidth: lines == 1 ? double.infinity : maxWidth);
-    final wide = lines == 1 ? painter.width : painter.minIntrinsicWidth;
-    final fits =
-        wide <= maxWidth + 1 &&
-        painter.height <= maxHeight + 1 &&
+    return painter.height <= maxHeight + 1 &&
         (lines == null ||
             lines == 1 ||
             painter.computeLineMetrics().length <= lines);
-    if (fits || size <= smallest) {
-      painter.dispose();
-      return size;
-    }
-    final step = size > 60 ? 2.0 : 1.0;
-    final guess = wide > maxWidth
-        ? (size * maxWidth / wide).ceilToDouble()
-        : size;
-    size = math.max(smallest, math.min(size - step, guess));
   }
+
+  var low = widest;
+  if (!fits(widest)) {
+    var high = widest;
+    low = smallest;
+    while (high - low > 1) {
+      final middle = ((low + high) / 2).floorToDouble();
+      fits(middle) ? low = middle : high = middle;
+    }
+  }
+  painter.dispose();
+  return low;
 }
 
 class FitText extends StatelessWidget {
@@ -144,10 +150,7 @@ class _RenderFitText extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   _FitText _widget;
   BoxConstraints? _fittedFor;
   double _fitted = 0;
-  final _painter = TextPainter(
-    textDirection: TextDirection.ltr,
-    textWidthBasis: TextWidthBasis.longestLine,
-  );
+  final _painter = TextPainter(textDirection: TextDirection.ltr);
 
   set widget(_FitText value) {
     final old = _widget;
@@ -212,7 +215,6 @@ class _RenderFitText extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         TextPainter(
           textDirection: TextDirection.ltr,
           textAlign: _widget.align,
-          textWidthBasis: TextWidthBasis.longestLine,
           text: _widget.at(_fit(constraints)),
         )..layout(
           maxWidth: _widget.lines == 1 ? double.infinity : constraints.maxWidth,

@@ -143,44 +143,69 @@ class _ChatboxSheetState extends State<_ChatboxSheet> {
 
   final _text = TextEditingController();
   late final AppModel _app = context.app;
-  String? _shown;
+  late final Where _view;
+  String _shown = '';
+  String _usable = '';
 
   String get _draft =>
       _text.text.replaceAll('\r\n', '\n').replaceAll('\n', r'\n');
 
+  String get _saved => _app.core.settings.text(_custom);
+
   @override
   void initState() {
     super.initState();
+    _view = _app.nav.view;
     _app.core.settings.addListener(_changed);
+    _text.addListener(_typed);
     _changed();
   }
 
-  void _changed() {
-    final saved = _app.core.settings.text(_custom);
-    if (saved != _shown) {
-      _shown = saved;
-      _text.text = saved.replaceAll(r'\n', '\n');
+  void _typed() {
+    final draft = _draft;
+    if (validChatboxFormat(draft)) {
+      _usable = draft;
     }
   }
+
+  void _changed() {
+    final saved = _saved;
+    if (saved != _shown) {
+      if (_draft == _shown) {
+        _write(saved);
+      }
+      _shown = saved;
+    }
+  }
+
+  void _write(String format) => _text.text = format.replaceAll(r'\n', '\n');
 
   void _save() {
     final draft = _draft;
-    if (draft == _app.core.settings.text(_custom)) {
-      return;
-    }
-    if (validChatboxFormat(draft)) {
-      unawaited(_app.change({_custom: draft}));
-    } else {
-      _text.text = _app.core.settings.text(_custom).replaceAll(r'\n', '\n');
+    if (draft != _saved && validChatboxFormat(draft)) {
+      unawaited(_app.change({_custom: draft}, view: _view));
     }
   }
 
+  void _reset() {
+    _write(defaultChatboxFormat);
+    _save();
+  }
+
+  void _choose(String mode) => unawaited(
+    _app.change({
+      _source: mode,
+      if (_draft == _usable && _usable != _saved) _custom: _usable,
+    }, view: _view),
+  );
+
   @override
   void dispose() {
-    final draft = _draft;
-    if (validChatboxFormat(draft) &&
-        draft != _app.core.settings.text(_custom)) {
-      unawaited(_app.change({_custom: draft}));
+    final usable = _usable;
+    if (_draft != _shown && usable != _shown) {
+      scheduleMicrotask(
+        () => unawaited(_app.change({_custom: usable}, view: _view)),
+      );
     }
     _app.core.settings.removeListener(_changed);
     _text.dispose();
@@ -200,11 +225,7 @@ class _ChatboxSheetState extends State<_ChatboxSheet> {
     final custom = source == 'custom';
     final draft = _draft;
     final valid = validChatboxFormat(draft);
-    final sample = chatboxSample(
-      _app,
-      source,
-      valid ? draft : _app.core.settings.text(_custom),
-    );
+    final sample = chatboxSample(_app, source, _usable);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -220,7 +241,7 @@ class _ChatboxSheetState extends State<_ChatboxSheet> {
                         child: ConstrainedBox(
                           constraints: BoxConstraints(
                             maxWidth: 480,
-                            maxHeight: custom ? 340 : 440,
+                            maxHeight: custom ? 320 : 440,
                           ),
                           child: Bubble(
                             radius: 44,
@@ -267,9 +288,7 @@ class _ChatboxSheetState extends State<_ChatboxSheet> {
                                 FlatWord(
                                   text('settings.chatbox_source.reset'),
                                   size: 24,
-                                  onTap: () => _app.change({
-                                    _custom: defaultChatboxFormat,
-                                  }),
+                                  onTap: _reset,
                                 ),
                               ],
                             ),
@@ -278,7 +297,7 @@ class _ChatboxSheetState extends State<_ChatboxSheet> {
                               onFocusChange: (focused) =>
                                   focused ? null : _save(),
                               child: Well(
-                                height: 176,
+                                height: 204,
                                 padding: const EdgeInsets.fromLTRB(
                                   26,
                                   18,
@@ -315,10 +334,7 @@ class _ChatboxSheetState extends State<_ChatboxSheet> {
                         text('settings.chatbox_source.$mode'),
                         size: KeySize.value,
                         on: mode == source,
-                        onTap: () {
-                          _save();
-                          unawaited(_app.change({_source: mode}));
-                        },
+                        onTap: () => _choose(mode),
                       ),
                     ],
                   ],

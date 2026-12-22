@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/widgets.dart';
 
 import 'app/model.dart';
@@ -11,6 +13,15 @@ Future<void> main(List<String> arguments) async {
   }
   WidgetsFlutterBinding.ensureInitialized();
   final model = AppModel(arguments: arguments);
+  final report = FlutterError.onError;
+  FlutterError.onError = (details) {
+    model.core.journal.write('$details');
+    report?.call(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    model.core.journal.write('$error\n$stack');
+    return false;
+  };
   await (model.firstRun.value ? loadUiFonts() : loadUiFont(model.text.locale));
   runApp(AppWindow(model: model));
   model.start();

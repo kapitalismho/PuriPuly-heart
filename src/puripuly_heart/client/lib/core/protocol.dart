@@ -2807,12 +2807,14 @@ final class PresetsSaveCommand extends ClientCommand {
     required this.slotRevision,
     this.changes,
     this.base,
+    this.swap,
   });
 
   final int slot;
   final int slotRevision;
   final SettingsChanges? changes;
   final int? base;
+  final PresetsSaveCommandSwap? swap;
 
   @override
   String get name => "presets.save";
@@ -2823,6 +2825,42 @@ final class PresetsSaveCommand extends ClientCommand {
     "slot_revision": slotRevision,
     if (changes case final value?) "changes": value.toJson(),
     if (base case final value?) "base": value,
+    if (swap case final value?) "swap": value.value,
+  };
+}
+
+final class PresetsActivateCommand extends ClientCommand {
+  const PresetsActivateCommand({
+    required this.slot,
+  });
+
+  final int? slot;
+
+  @override
+  String get name => "presets.activate";
+
+  @override
+  Map<String, Object?> get arguments => {
+    if (slot case final value?) "slot": value,
+  };
+}
+
+final class PresetsClearCommand extends ClientCommand {
+  const PresetsClearCommand({
+    required this.slot,
+    required this.slotRevision,
+  });
+
+  final int slot;
+  final int slotRevision;
+
+  @override
+  String get name => "presets.clear";
+
+  @override
+  Map<String, Object?> get arguments => {
+    "slot": slot,
+    "slot_revision": slotRevision,
   };
 }
 
@@ -3012,6 +3050,22 @@ final class CredentialsVerifyCommand extends ClientCommand {
 
   @override
   String get name => "credentials.verify";
+
+  @override
+  Map<String, Object?> get arguments => {
+    "credential": credential,
+  };
+}
+
+final class CredentialsRevealCommand extends ClientCommand {
+  const CredentialsRevealCommand({
+    required this.credential,
+  });
+
+  final String credential;
+
+  @override
+  String get name => "credentials.reveal";
 
   @override
   Map<String, Object?> get arguments => {
@@ -3903,6 +3957,18 @@ enum RecognitionUseLocalCommandChannel {
   final String value;
 
   static RecognitionUseLocalCommandChannel fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum PresetsSaveCommandSwap {
+  self("self"),
+  peer("peer");
+
+  const PresetsSaveCommandSwap(this.value);
+
+  final String value;
+
+  static PresetsSaveCommandSwap fromJson(Object? value) =>
       values.firstWhere((item) => item.value == value);
 }
 

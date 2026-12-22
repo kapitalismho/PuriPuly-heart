@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -122,6 +122,7 @@ def dashboard_section(
     availability: Availability,
     translation_ready: bool,
     sharing: PeerSharingPresentation | None,
+    tried_talk: bool,
 ) -> DashboardState:
     state = application.state()
     overlay_state = application.overlay_peer_presentation_state()
@@ -133,8 +134,9 @@ def dashboard_section(
     capture = capture_presentation_from_contract(contract)
     own, peer = recognition_choice(settings, "self"), recognition_choice(settings, "peer")
     talk = channels["self"]
-    talk_failure = talk["failure_reason"]
+    talk_failure = talk["failure_reason"] if tried_talk or talk["desired_active"] else None
     talk_blocked = availability.recognition.get(("self", own), ())
+    talk_status = projections.get("capture_status")
     if talk["effective_active"]:
         talk_state = "on"
     elif "self" in starting:
@@ -181,7 +183,16 @@ def dashboard_section(
                 talk_state,
                 on=bool(talk["desired_active"]) or "self" in starting,
                 reasons=talk_blocked,
-                code=str(talk_failure) if talk_failure is not None else None,
+                code=(
+                    str(talk_failure)
+                    if talk_failure is not None
+                    else "stopping" if talk_status == "stopping" else None
+                ),
+                detail=(
+                    message("display.failed")
+                    if talk_status == "failed" and not talk_blocked
+                    else None
+                ),
             ),
             "local_alternative": bool(talk_blocked) and own not in _LOCAL_RECOGNITION,
             "retry": False,
@@ -275,6 +286,7 @@ def preset_values(settings: AppSettingsVNext) -> PresetValues:
 
 def presets_section(presentation: PresetPresentation, settings: AppSettingsVNext) -> PresetsState:
     slots = []
+    active = settings.intent.presets.active_slot
     for slot in settings.intent.presets.slots:
         shown = presentation.slot(slot.slot)
         checked = shown is not None and shown.slot_revision == slot.revision
@@ -288,7 +300,7 @@ def presets_section(presentation: PresetPresentation, settings: AppSettingsVNext
                     if checked
                     else "checking" if slot.configuration is not None else "empty"
                 ),
-                "active": checked and shown.active,
+                "active": slot.slot == active,
                 "reasons": [reason.to_json() for reason in shown.reasons] if checked else [],
                 "needs": (shown.needs.to_json() if checked and shown.needs is not None else None),
                 "values": (
@@ -298,7 +310,7 @@ def presets_section(presentation: PresetPresentation, settings: AppSettingsVNext
                 ),
             }
         )
-    return {"active_slot": presentation.active_slot, "slots": slots}
+    return {"active_slot": active, "slots": slots}
 
 
 def models_section(
@@ -346,11 +358,21 @@ def model_failure(code: str | None) -> Message | None:
     )
 
 
+def unproven_credentials(settings: AppSettingsVNext, stored: Collection[str]) -> frozenset[str]:
+    verified = provider_settings_snapshot(settings).verified
+    return frozenset(
+        identifier
+        for identifier, provider in VERIFIED_PROVIDERS.items()
+        if identifier in stored and not getattr(verified, provider, False)
+    )
+
+
 def credentials_section(
     settings: AppSettingsVNext,
     *,
     readable: bool,
     present: Mapping[str, bool],
+    stored: Collection[str],
     extension_labels: Mapping[str, str],
     verifications: Mapping[str, Verification],
 ) -> CredentialsState:
@@ -377,7 +399,7 @@ def credentials_section(
                 ),
                 "name": extension_labels.get(identifier),
                 "present": known,
-                "verifiable": provider is not None,
+                "verifiable": provider is not None and (not known or identifier in stored),
                 "verification": state.state,
                 "message": optional(state.message),
                 "links": (
@@ -618,5 +640,6 @@ __all__ = [
     "photo_section",
     "preset_values",
     "presets_section",
+    "unproven_credentials",
     "voice_control_section",
 ]

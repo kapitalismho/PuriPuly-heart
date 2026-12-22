@@ -21,6 +21,7 @@ final class PanelSpec {
     this.page,
     this.radius = panelRadius,
     this.still = false,
+    this.live = false,
   });
 
   final String id;
@@ -31,6 +32,7 @@ final class PanelSpec {
   final int? page;
   final double radius;
   final bool still;
+  final bool live;
 }
 
 const pageStep = 641.0;
@@ -46,20 +48,22 @@ class Board extends StatefulWidget {
 }
 
 class _BoardState extends State<Board> {
+  late final bool _enters;
   late final bool _grows;
 
   @override
   void initState() {
     super.initState();
-    _grows = widget.animate && growthOrigin() != null;
+    _enters = widget.animate && context.app.nav.arrival != Arrival.still;
+    _grows = _enters && growthOrigin() != null;
   }
 
   @override
   Widget build(BuildContext context) {
     final nav = context.app.nav;
     return EnterScope(
-      animate: widget.animate && !_grows,
-      fromPress: false,
+      animate: _enters,
+      fromPress: _grows,
       child: ListenableBuilder(
         listenable: nav,
         builder: (context, _) => Stack(
@@ -70,7 +74,7 @@ class _BoardState extends State<Board> {
                 key: ValueKey(panel.id),
                 spec: panel,
                 shown: nav.page,
-                grow: widget.animate,
+                grow: _grows,
               ),
           ],
         ),
@@ -111,6 +115,7 @@ class _PanelViewState extends State<_PanelView>
   late Rect _from;
   late Rect _to = _target;
   bool _flows = false;
+  bool _sprouting = false;
   int _direction = 0;
 
   Rect get _target => switch (widget.spec.page) {
@@ -127,6 +132,7 @@ class _PanelViewState extends State<_PanelView>
     final origin = widget.grow ? growthOrigin() : null;
     _from = origin ?? _to;
     if (origin != null) {
+      _sprouting = true;
       _run(Time.move);
     } else {
       _motion.value = 1;
@@ -148,6 +154,7 @@ class _PanelViewState extends State<_PanelView>
     }
     _from = _now;
     _to = target;
+    _sprouting = false;
     _flows = old.shown != widget.shown;
     _direction = (widget.shown - old.shown).sign;
     _run(_flows ? const Duration(milliseconds: _flow) : Time.move);
@@ -170,10 +177,9 @@ class _PanelViewState extends State<_PanelView>
     if (!_flows || !_motion.isAnimating) {
       return 0;
     }
-    final t = (_motion.value * _flow / 560).clamp(0.0, 1.0);
-    return t < .35
-        ? Curve$.out.transform(t / .35)
-        : 1 - Curve$.out.transform((t - .35) / .65);
+    return _peak(
+      Curve$.out.transform((_motion.value * _flow / 560).clamp(0.0, 1.0)),
+    );
   }
 
   @override
@@ -209,29 +215,28 @@ class _PanelViewState extends State<_PanelView>
       child: body,
       builder: (context, child) {
         final rect = _now;
-        var view = child!;
-        if (growing && _motion.isAnimating) {
-          view = OverflowBox(
-            alignment: Alignment.center,
-            minWidth: _to.width,
-            maxWidth: _to.width,
-            minHeight: _to.height,
-            maxHeight: _to.height,
-            child: view,
-          );
-        }
+        final changing = growing && _motion.isAnimating;
+        final full =
+            changing && !_sprouting && !(spec.live && _from.width == _to.width);
+        Widget view = OverflowBox(
+          alignment: _sprouting ? Alignment.topCenter : Alignment.center,
+          minWidth: changing ? _to.width : null,
+          maxWidth: changing ? _to.width : null,
+          minHeight: full ? _to.height : null,
+          maxHeight: full ? _to.height : null,
+          child: child,
+        );
         if (spec.color case final color?) {
           view = DecoratedBox(
             decoration: BoxDecoration(
               color: color,
               borderRadius: BorderRadius.circular(spec.radius),
             ),
-            child: spec.clip || (growing && _motion.isAnimating)
-                ? ClipRRect(
-                    borderRadius: BorderRadius.circular(spec.radius),
-                    child: view,
-                  )
-                : view,
+            child: ClipRRect(
+              clipBehavior: spec.clip || changing ? Clip.antiAlias : Clip.none,
+              borderRadius: BorderRadius.circular(spec.radius),
+              child: view,
+            ),
           );
         }
         return Positioned.fromRect(
@@ -239,7 +244,7 @@ class _PanelViewState extends State<_PanelView>
           child: Visibility(
             visible: spec.page == null || _visible(rect),
             maintainState: true,
-            child: spec.still
+            child: spec.still || widget.grow
                 ? view
                 : Enter(kind: EnterKind.panel, child: view),
           ),
@@ -295,7 +300,49 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
     return false;
   }
 
-  void _wheel(PointerScrollEvent event) {
+  void signal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) {
+      GestureBinding.instance.pointerSignalResolver.register(
+        event,
+        (event) => _roll(
+          (event as PointerScrollEvent).scrollDelta.dy *
+              View.of(context).devicePixelRatio,
+        ),
+      );
+    }
+  }
+
+  ScrollPosition? _gripped;
+
+  void grip(PointerPanZoomStartEvent event) {
+    final result = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(result, event.position, event.viewId);
+    _gripped = result.path
+        .map((entry) => entry.target)
+        .whereType<RenderViewportBase>()
+        .map((viewport) => viewport.offset)
+        .whereType<ScrollPosition>()
+        .where((position) => position.axis == Axis.vertical)
+        .firstOrNull;
+  }
+
+  void glide(PointerPanZoomUpdateEvent event) {
+    final delta = -event.panDelta.dy;
+    final list = _gripped;
+    if (list != null) {
+      final toward = axisDirectionIsReversed(list.axisDirection)
+          ? -delta
+          : delta;
+      if (toward < 0
+          ? list.pixels > list.minScrollExtent
+          : list.pixels < list.maxScrollExtent) {
+        return;
+      }
+    }
+    _roll(delta * 2);
+  }
+
+  void _roll(double delta) {
     final now = DateTime.now();
     if (now.difference(_scrolled) < _sameRoll) {
       _scrolled = now;
@@ -305,7 +352,6 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
     if (now.isBefore(_held) || nav.covers.isNotEmpty) {
       return;
     }
-    final delta = event.scrollDelta.dy;
     final next = switch (nav.place) {
       Place.dash => (-1, Place.chat),
       Place.chat => (1, Place.dash),
@@ -313,6 +359,7 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
     };
     if (nav.place == Place.about ||
         delta == 0 ||
+        (nav.place == Place.chat && !context.app.chatResting) ||
         (next != null && delta.sign != next.$1)) {
       return;
     }
@@ -342,26 +389,21 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
     }
   }
 
-  Future<void> _bump(int direction) async {
-    await _pull.animateTo(
-      -direction * 22.0,
-      duration: const Duration(milliseconds: 147),
-      curve: Curve$.out,
-    );
-    await _pull.animateTo(
-      0,
-      duration: const Duration(milliseconds: 273),
-      curve: Curve$.out,
-    );
-  }
+  TickerFuture _bump(int direction) =>
+      _pull.animateWith(_Bump(-direction * 22));
 
   Future<void> _swap(Place to, int direction) async {
     _arriving = false;
     _from = Offset.zero;
     _to = Offset(0, -direction * 120);
     _swipe.duration = const Duration(milliseconds: 130);
+    final visit = _nav.visit;
     await _swipe.forward(from: 0);
     if (!mounted) {
+      return;
+    }
+    if (_nav.visit != visit || _nav.covers.isNotEmpty) {
+      setState(() => _arriving = true);
       return;
     }
     _nav.go(to, arrival: Arrival.still);
@@ -373,46 +415,58 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) => Listener(
-    onPointerSignal: (event) {
-      if (event is PointerScrollEvent) {
-        GestureBinding.instance.pointerSignalResolver.register(
-          event,
-          (event) => _wheel(event as PointerScrollEvent),
-        );
-      }
-    },
-    behavior: HitTestBehavior.translucent,
-    child: NotificationListener<ScrollNotification>(
-      onNotification: scrolled,
-      child: AnimatedBuilder(
-        animation: Listenable.merge([_swipe, _pull]),
-        child: ListenableBuilder(
-          listenable: _nav,
-          builder: (context, _) => KeyedSubtree(
-            key: ValueKey(_nav.visit),
-            child: widget.builder(context, _nav.place),
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollNotification>(
+        onNotification: scrolled,
+        child: AnimatedBuilder(
+          animation: Listenable.merge([_swipe, _pull]),
+          child: ListenableBuilder(
+            listenable: _nav,
+            builder: (context, _) => KeyedSubtree(
+              key: ValueKey(_nav.visit),
+              child: widget.builder(context, _nav.place),
+            ),
           ),
+          builder: (context, child) {
+            final moving = _swipe.isAnimating;
+            final t = moving
+                ? (_arriving ? Curve$.cubic : Curve$.out).transform(
+                    _swipe.value,
+                  )
+                : 1.0;
+            final offset = moving
+                ? Offset.lerp(_from, _to, t)!
+                : (_swipe.isCompleted && !_arriving ? _to : Offset.zero);
+            final opacity = moving
+                ? (_arriving ? t : 1 - t)
+                : (_swipe.isCompleted && !_arriving ? 0.0 : 1.0);
+            return Transform.translate(
+              offset: offset + Offset(0, _pull.value),
+              child: _Fade(opacity: opacity, child: child),
+            );
+          },
         ),
-        builder: (context, child) {
-          final moving = _swipe.isAnimating;
-          final t = moving
-              ? (_arriving ? Curve$.cubic : Curve$.out).transform(_swipe.value)
-              : 1.0;
-          final offset = moving
-              ? Offset.lerp(_from, _to, t)!
-              : (_swipe.isCompleted && !_arriving ? _to : Offset.zero);
-          final opacity = moving
-              ? (_arriving ? t : 1 - t)
-              : (_swipe.isCompleted && !_arriving ? 0.0 : 1.0);
-          return Transform.translate(
-            offset: offset + Offset(0, _pull.value),
-            child: _Fade(opacity: opacity, child: child),
-          );
-        },
-      ),
-    ),
-  );
+      );
+}
+
+double _peak(double t) => t < .35 ? t / .35 : (1 - t) / .65;
+
+class _Bump extends Simulation {
+  _Bump(this.reach);
+
+  static const _length = .42;
+
+  final double reach;
+
+  @override
+  double x(double time) =>
+      reach * _peak(Curve$.out.transform((time / _length).clamp(0.0, 1.0)));
+
+  @override
+  double dx(double time) => 0;
+
+  @override
+  bool isDone(double time) => time >= _length;
 }
 
 class _Fade extends SingleChildRenderObjectWidget {
@@ -430,8 +484,14 @@ class _Fade extends SingleChildRenderObjectWidget {
 }
 
 class ShakeOn extends StatefulWidget {
-  const ShakeOn({super.key, required this.signal, required this.child});
+  const ShakeOn({
+    super.key,
+    required this.signal,
+    required this.child,
+    this.by = 12,
+  });
 
+  final double by;
   final ValueNotifier<int> signal;
   final Widget child;
 
@@ -479,7 +539,10 @@ class _ShakeOnState extends State<ShakeOn> with SingleTickerProviderStateMixin {
       final at = Curves.easeInOut.transform(_motion.value) * 5;
       final step = math.min(at.floor(), 4);
       final x = _steps[step] + (_steps[step + 1] - _steps[step]) * (at - step);
-      return Transform.translate(offset: Offset(x * 12, 0), child: child);
+      return Transform.translate(
+        offset: Offset(x * widget.by, 0),
+        child: child,
+      );
     },
   );
 }

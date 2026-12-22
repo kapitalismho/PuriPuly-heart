@@ -64,7 +64,7 @@ final class Glyphs {
         )
         ..layout();
     }
-    _painter.paint(canvas, at);
+    _painter.paint(canvas, at.translate(-(_style.letterSpacing ?? 0) / 2, 0));
   }
 
   void centre(Canvas canvas, Size size, Color ink) => paint(

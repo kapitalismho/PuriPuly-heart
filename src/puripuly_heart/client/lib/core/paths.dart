@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 final Directory sharedData = _findSharedData();
 
 Directory _findSharedData() {
@@ -13,15 +15,19 @@ Directory _findSharedData() {
   if (installed.existsSync()) {
     return installed;
   }
-  final source = _above([executable, Directory.current], (folder) {
+  final source = _fromSource((folder) {
     final data = Directory('${folder.path}/src/puripuly_heart/data');
     return data.existsSync() ? data : null;
   });
   return source ?? installed;
 }
 
-T? _above<T>(List<Directory> starts, T? Function(Directory folder) look) {
-  for (final start in starts) {
+T? _fromSource<T>(T? Function(Directory folder) look) {
+  if (kReleaseMode) {
+    return null;
+  }
+  final executable = File(Platform.resolvedExecutable).parent;
+  for (final start in [executable, Directory.current]) {
     for (var folder = start.absolute; ; folder = folder.parent) {
       final found = look(folder);
       if (found != null) {
@@ -45,7 +51,7 @@ List<String> coreCommand() {
   if (installed.existsSync()) {
     return [installed.path];
   }
-  final python = _above([executable, Directory.current], (folder) {
+  final python = _fromSource((folder) {
     final file = File('${folder.path}/.venv/Scripts/python.exe');
     return file.existsSync() ? file : null;
   });
@@ -55,9 +61,13 @@ List<String> coreCommand() {
 }
 
 File settingsFile(List<String> arguments) {
-  final option = arguments.indexOf('--config');
-  if (option >= 0 && option + 1 < arguments.length) {
-    return File(arguments[option + 1]).absolute;
+  for (final (index, argument) in arguments.indexed) {
+    if (argument == '--config' && index + 1 < arguments.length) {
+      return File(arguments[index + 1]).absolute;
+    }
+    if (argument.startsWith('--config=')) {
+      return File(argument.substring('--config='.length)).absolute;
+    }
   }
   final environment = Platform.environment;
   final base = environment['LOCALAPPDATA'] ?? environment['APPDATA'];

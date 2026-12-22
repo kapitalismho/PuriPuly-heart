@@ -14,14 +14,6 @@ import '../ui/slab.dart';
 import '../ui/tokens.dart';
 import 'sign_in_cover.dart';
 
-String accountState(AppModel app, ChatGptAccount? account) => switch (account) {
-  ChatGptAccount(signedIn: true, :final email?) => email,
-  ChatGptAccount(signedIn: true) => app.text(
-    'settings.chatgpt_account.connected',
-  ),
-  _ => app.text('settings.chatgpt_account.connect'),
-};
-
 class AccountKeys extends StatelessWidget {
   const AccountKeys({super.key});
 
@@ -50,9 +42,10 @@ class AccountKeys extends StatelessWidget {
                 context,
                 depth: 12,
                 strong: true,
+                calm: true,
                 tone: warn ? KeyTone.warn : KeyTone.normal,
               ),
-              height: 84,
+              height: 72,
               on: signedIn && !warn,
               label: 'ChatGPT',
               onTap: () => app.nav.open(
@@ -68,7 +61,11 @@ class AccountKeys extends StatelessWidget {
                     const FitText('ChatGPT', size: 28, height: 1.16),
                     Expanded(
                       child: FitText(
-                        accountState(app, chatgpt),
+                        app.text(
+                          signedIn
+                              ? 'settings.chatgpt_account.connected'
+                              : 'settings.chatgpt_account.connect',
+                        ),
                         size: 22,
                         opacity: .72,
                         align: TextAlign.right,
@@ -86,35 +83,32 @@ class AccountKeys extends StatelessWidget {
             child: Enter(
               kind: EnterKind.key,
               child: SizedBox(
-                height: 84,
+                height: 72,
                 child: Row(
                   spacing: 20,
                   children: [
-                    FitText(
-                      app.text('settings.managed_key.title'),
-                      size: 28,
-                      height: 1.16,
-                      color: tones.label,
-                    ),
                     Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: Mark(
-                          share: (left ?? 0) / 100,
-                          child: FitText(
-                            left == null
-                                ? app.text(
-                                    'settings.managed_trial_usage'
-                                    '.remaining_placeholder',
-                                  )
-                                : app.text(
-                                    'settings.managed_trial_usage.remaining',
-                                    {'percent': left},
-                                  ),
-                            size: 34,
-                            height: 1.16,
-                          ),
-                        ),
+                      child: FitText(
+                        app.text('settings.managed_key.title'),
+                        size: 28,
+                        height: 1.16,
+                        color: tones.label,
+                      ),
+                    ),
+                    Mark(
+                      share: (left ?? 0) / 100,
+                      child: FitText(
+                        left == null
+                            ? app.text(
+                                'settings.managed_trial_usage'
+                                '.remaining_placeholder',
+                              )
+                            : app.text(
+                                'settings.managed_trial_usage.remaining',
+                                {'percent': left},
+                              ),
+                        size: 34,
+                        height: 1.16,
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -166,7 +160,8 @@ final class AccountCover extends CoverPage {
               child: Enter(
                 kind: EnterKind.item,
                 child: FitText(
-                  accountState(app, app.core.accounts.value?.chatgpt),
+                  app.core.accounts.value?.chatgpt.email ??
+                      text('settings.chatgpt_account.connected'),
                   size: 44,
                   height: 1.35,
                 ),

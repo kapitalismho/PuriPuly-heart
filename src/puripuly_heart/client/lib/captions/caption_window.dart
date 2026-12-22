@@ -26,7 +26,7 @@ Future<void> runCaptions(List<String> arguments) async {
   }
   final captions = _Captions(CaptionBridge(manifest), Catalog(manifest.locale));
   PlatformDispatcher.instance.onError = (error, trace) {
-    unawaited(captions.fail('runtime_crashed'));
+    unawaited(captions.fail('runtime_crashed', error, trace));
     return true;
   };
   await captions.start();
@@ -40,6 +40,7 @@ final class _Captions extends ChangeNotifier {
   final _window = NativeWindow();
   final _planner = CaptionPlanner();
   final _waiting = <CaptionScene>[];
+  final _early = <Map<String, Object?>>[];
   CaptionScene _scene = const CaptionScene();
   int _revision = -1;
   Rect? _place;
@@ -48,9 +49,7 @@ final class _Captions extends ChangeNotifier {
   bool _editing = true;
   bool _ready = false;
   bool _leaving = false;
-  Offset? _echo;
-  Offset? _told;
-  Timer? _settling;
+  String _phase = 'launched';
   CaptionPlan? _plan;
 
   Future<void> start() async {
@@ -69,6 +68,7 @@ final class _Captions extends ChangeNotifier {
     try {
       final fonts = loadFont(captionCjk);
       final opening = await _bridge.open(_receive, _lost);
+      _phase = 'connected';
       final controls = opening['startup_runtime_controls'];
       if (controls is! List ||
           !controls.every((item) => item is Map && item['command'] is String)) {
@@ -85,31 +85,37 @@ final class _Captions extends ChangeNotifier {
       }
       _window
         ..onClose = (() => unawaited(_leave(0)))
-        ..onMoved = _moved;
+        ..onMoved = (() => unawaited(_moved()));
       await fonts;
       await _window.title(_texts('desktop_overlay.window.title'));
-      await _put(place);
+      await _window.setBounds(place);
+      _phase = 'bounds_confirmed';
       _render(moving: false);
       SchedulerBinding.instance.scheduleForcedFrame();
       await SchedulerBinding.instance.endOfFrame;
       await _window.show();
       if (!_editing) {
-        await _window.clickThrough(enabled: true);
+        await _pass();
       }
       if ((await _window.bounds())['visible'] != true) {
         throw const CaptionFailure('window_reveal_lost');
       }
-    } on CaptionFailure catch (failure) {
-      return fail(failure.reason);
-    } on Exception {
-      return fail('window_configuration_failed');
+      _phase = 'visible_confirmed';
+    } on CaptionFailure catch (failure, trace) {
+      return fail(failure.reason, failure, trace);
+    } on Exception catch (error, trace) {
+      return fail('window_configuration_failed', error, trace);
     }
     _bridge.visible();
     if (!_editing) {
       _tellMode();
     }
     _ready = true;
+    _phase = 'ready';
     _bridge.ready();
+    _early
+      ..forEach(_apply)
+      ..clear();
   }
 
   Widget _build(BuildContext context, Widget? child) => switch (_plan) {
@@ -167,8 +173,12 @@ final class _Captions extends ChangeNotifier {
           unawaited(fail('runtime_control_invalid'));
           return;
         }
+        if (!_ready) {
+          _early.add(control.cast());
+          return;
+        }
         _flush();
-        _apply(control.cast<String, Object?>());
+        _apply(control.cast());
     }
   }
 
@@ -214,8 +224,7 @@ final class _Captions extends ChangeNotifier {
         }
         _place = place;
         if (_ready) {
-          _settling?.cancel();
-          unawaited(_put(place));
+          unawaited(_window.setBounds(place));
           _render(moving: false);
         }
       case {
@@ -230,9 +239,10 @@ final class _Captions extends ChangeNotifier {
     }
   }
 
-  Future<void> _put(Rect place) {
-    _echo = place.topLeft;
-    return _window.setBounds(place);
+  Future<void> _pass() async {
+    if (!await _window.clickThrough(enabled: !_editing)) {
+      stderr.writeln('caption window was not raised');
+    }
   }
 
   void _edit(bool editing) {
@@ -241,7 +251,7 @@ final class _Captions extends ChangeNotifier {
     }
     _editing = editing;
     if (_ready) {
-      unawaited(_window.clickThrough(enabled: !editing));
+      unawaited(_pass());
       _render(moving: false);
       _tellMode();
     }
@@ -252,29 +262,15 @@ final class _Captions extends ChangeNotifier {
     'mode': _editing ? 'edit' : 'pass_through',
   });
 
-  void _moved() {
+  Future<void> _moved() async {
     if (!_ready || !_editing || _leaving) {
       return;
     }
-    _settling?.cancel();
-    _settling = Timer(const Duration(milliseconds: 150), _settled);
-  }
-
-  Future<void> _settled() async {
     final bounds = await _window.bounds();
     final at = Offset(bounds['x']! as double, bounds['y']! as double);
-    if (!_editing || _leaving) {
+    if (!_editing || _leaving || (at - _place!.topLeft).distance < .9) {
       return;
     }
-    if (_echo case final echo?
-        when (at.dx - echo.dx).abs() <= 2 && (at.dy - echo.dy).abs() <= 2) {
-      _echo = null;
-      return;
-    }
-    if (at == _told) {
-      return;
-    }
-    _told = at;
     final size = _place!.size;
     _place = at & size;
     _bridge.happened({
@@ -291,12 +287,30 @@ final class _Captions extends ChangeNotifier {
 
   void _lost() => unawaited(fail('runtime_disconnected'));
 
-  Future<void> fail(String reason) async {
+  Future<void> fail(String reason, [Object? error, StackTrace? trace]) async {
     if (_leaving) {
       return;
     }
+    if (error != null) {
+      stderr.writeln('$error\n${trace ?? ''}');
+    }
+    final place = _place;
     _bridge.tell(_ready ? 'runtime_error' : 'startup_error', {
       'failure_reason': reason,
+      'startup_phase': _phase,
+      if (place != null)
+        'evidence': {
+          'startup_phase': _phase,
+          'target': 'desktop',
+          'desktop_target': true,
+          'generation': CaptionBridge.generation,
+          'canonical_bounds': [
+            place.left,
+            place.top,
+            place.width,
+            place.height,
+          ],
+        },
     });
     await _leave(1);
   }
@@ -306,11 +320,13 @@ final class _Captions extends ChangeNotifier {
       return;
     }
     _leaving = true;
-    _settling?.cancel();
-    _bridge.tell('shutdown_ack');
-    await _window.retire();
-    _bridge.tell('shutdown_complete');
-    await _bridge.close();
-    exit(code);
+    try {
+      _bridge.tell('shutdown_ack');
+      await _window.retire();
+      _bridge.tell('shutdown_complete');
+      await _bridge.close();
+    } finally {
+      exit(code);
+    }
   }
 }

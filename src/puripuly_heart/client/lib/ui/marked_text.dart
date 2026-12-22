@@ -1,5 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
+import '../app/model.dart';
+import 'entry_menu.dart';
 import 'fit_text.dart';
 import 'fonts.dart';
 import 'kit.dart';
@@ -86,11 +90,20 @@ class _MarkedTextState extends State<MarkedText>
           text: text,
           style: style.copyWith(fontSize: size),
         );
+        final lines = size > smallestText || !box.hasBoundedHeight
+            ? null
+            : math.max(1, (box.maxHeight / (size * widget.height)).floor());
         return CustomPaint(
           painter: widget.marked
-              ? _LinesPainter(_fill, span, Tones.of(context).stroke)
+              ? _LinesPainter(_fill, span, Tones.of(context).stroke, lines)
               : null,
-          child: Text.rich(span, textWidthBasis: TextWidthBasis.parent),
+          child: Text.rich(
+            span,
+            maxLines: lines,
+            overflow: lines == null ? null : TextOverflow.ellipsis,
+            textWidthBasis: TextWidthBasis.parent,
+            semanticsLabel: widget.text,
+          ),
         );
       },
     );
@@ -98,17 +111,23 @@ class _MarkedTextState extends State<MarkedText>
 }
 
 class _LinesPainter extends CustomPainter {
-  _LinesPainter(this.fill, this.span, this.color) : super(repaint: fill);
+  _LinesPainter(this.fill, this.span, this.color, this.most)
+    : super(repaint: fill);
 
   final Animation<double> fill;
   final TextSpan span;
   final Color color;
+  final int? most;
   List<LineMetrics>? _lines;
   double _width = 0;
 
   List<LineMetrics> _measure(double width) {
-    final painter = TextPainter(text: span, textDirection: TextDirection.ltr)
-      ..layout(maxWidth: width);
+    final painter = TextPainter(
+      text: span,
+      textDirection: TextDirection.ltr,
+      maxLines: most,
+      ellipsis: most == null ? null : '\u2026',
+    )..layout(maxWidth: width);
     final lines = painter.computeLineMetrics();
     painter.dispose();
     _width = width;
@@ -148,7 +167,7 @@ class _LinesPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_LinesPainter old) =>
-      old.color != color || old.span != span;
+      old.color != color || old.span != span || old.most != most;
 }
 
 class PickableText extends StatefulWidget {
@@ -173,6 +192,7 @@ class _PickableTextState extends State<PickableText> {
 
   @override
   Widget build(BuildContext context) => TapRegion(
+    groupId: _region,
     onTapOutside: (_) => _region.currentState?.clearSelection(),
     child: DefaultSelectionStyle(
       selectionColor: Tones.of(context).stroke,
@@ -181,6 +201,19 @@ class _PickableTextState extends State<PickableText> {
         key: _region,
         focusNode: _focus,
         selectionControls: desktopEntryControls,
+        contextMenuBuilder: (menu, region) => EntryMenu(
+          from: context,
+          anchor: region.contextMenuAnchors.primaryAnchor,
+          onClose: region.hideToolbar,
+          group: _region,
+          items: [
+            if (context.app.hasPick) (MenuWord.copy, context.app.copyPick),
+            (
+              MenuWord.selectAll,
+              () => region.selectAll(SelectionChangedCause.toolbar),
+            ),
+          ],
+        ),
         onSelectionChanged: (content) => widget.onPicked(
           content?.plainText.replaceAll('\u2060', ''),
           () => _region.currentState?.clearSelection(),

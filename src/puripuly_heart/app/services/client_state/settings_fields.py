@@ -105,6 +105,7 @@ from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import (
     ASR_LLM_VOICE_ROUTE,
     GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+    TRANSLATION_CONNECTION_PRIORITY,
     TranslationConnection,
     TranslationModel,
     default_translation_connection,
@@ -191,7 +192,7 @@ def recognition_choice(settings: AppSettingsVNext, channel: str) -> str:
         return GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
     stt = settings.intent.stt
     provider = stt.provider if channel == "self" else settings.intent.peer_stt.provider
-    return STTProviderName(display_stt_provider(provider, custom_mode=stt.custom.mode)).value
+    return display_stt_provider(STTProviderName(provider), custom_mode=stt.custom.mode).value
 
 
 def translation_choice(settings: AppSettingsVNext) -> str:
@@ -385,6 +386,9 @@ def _language(field: str, code: object) -> str:
     return code
 
 
+Connected = Callable[[TranslationModel, TranslationConnection], bool]
+
+
 class _Draft:
     def __init__(
         self,
@@ -392,9 +396,11 @@ class _Draft:
         *,
         materialize_translation: Callable[[object], object],
         with_telemetry: Callable[[AppSettingsVNext, bool], AppSettingsVNext],
+        connected: Connected,
     ) -> None:
         self.settings = settings
         self.loopback_target: str | None = None
+        self._connected = connected
         self._materialize_translation = materialize_translation
         self._with_telemetry = with_telemetry
 
@@ -562,10 +568,15 @@ class _Draft:
             if model == selection.model:
                 return
             saved = dict(selection.connection_history).get(model)
-            connection = (
-                saved
-                if saved in supported_translation_connections(model)
-                else default_translation_connection(model)
+            supported = supported_translation_connections(model)
+            wanted = saved if saved in supported else default_translation_connection(model)
+            connection = next(
+                (
+                    candidate
+                    for candidate in (wanted, *TRANSLATION_CONNECTION_PRIORITY, *supported)
+                    if candidate in supported and self._connected(model, candidate)
+                ),
+                wanted,
             )
         self._translate_with(model, connection)
 
@@ -837,10 +848,14 @@ def plan_settings(
     *,
     materialize_translation: Callable[[object], object],
     with_telemetry: Callable[[AppSettingsVNext, bool], AppSettingsVNext],
+    connected: Connected,
     swap: str | None = None,
 ) -> SettingsPlan:
     draft = _Draft(
-        settings, materialize_translation=materialize_translation, with_telemetry=with_telemetry
+        settings,
+        materialize_translation=materialize_translation,
+        with_telemetry=with_telemetry,
+        connected=connected,
     )
     for name, apply in _FIELDS.items():
         if name not in changes:

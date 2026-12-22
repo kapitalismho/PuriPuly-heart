@@ -28,6 +28,7 @@ class LevelReading:
     threshold: float = 0.0
     speech: bool = False
     failure: str | None = None
+    fallback: bool = False
 
 
 @dataclass(slots=True)
@@ -160,6 +161,10 @@ class AudioLevelMeters:
         acquired: list[object] = []
         try:
             opened = await plan.opener.open(on_acquired=acquired.append)
+            fallback = bool(opened.device.get("default_fallback"))
+            self._publish(
+                LevelReading(channel, threshold=settings.speech_threshold, fallback=fallback)
+            )
             async for frame in opened.source.frames():
                 current = self.vad_settings(channel)
                 if current != settings:
@@ -173,6 +178,7 @@ class AudioLevelMeters:
                             sample.probability,
                             sample.threshold,
                             sample.probability >= sample.threshold,
+                            fallback=fallback,
                         )
                     )
         finally:

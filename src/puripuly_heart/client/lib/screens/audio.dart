@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import '../app/model.dart';
+import '../app/nav.dart';
 import '../app/stage.dart';
 import '../core/protocol.dart';
 import '../covers/options_cover.dart';
 import '../ui/fit_text.dart';
 import '../ui/kit.dart';
+import '../ui/reverted.dart';
 import '../ui/tokens.dart';
 import 'setting_card.dart';
 
@@ -27,6 +29,7 @@ class _AudioScreenState extends State<AudioScreen> {
   static const _always = {Feed.conversation, Feed.chat};
 
   final _last = <bool, String>{};
+  bool _turned = false;
   late final AppModel _app = context.app;
 
   @override
@@ -53,8 +56,6 @@ class _AudioScreenState extends State<AudioScreen> {
   }
 
   void _turnLoopback(bool process) {
-    final now = _app.core.settings.text(_loopback);
-    _last[process] = now;
     final wanted = process ? 'device:' : 'process:';
     final options = _app.core.rule(_loopback)?.options ?? const <Option>[];
     final next =
@@ -71,6 +72,7 @@ class _AudioScreenState extends State<AudioScreen> {
     if (next == null) {
       _app.nav.open(OptionsCover(_loopback, _title));
     } else {
+      _turned = true;
       _app.change({_loopback: next});
     }
   }
@@ -87,6 +89,7 @@ class _AudioScreenState extends State<AudioScreen> {
         final process = app.core.settings
             .text(_loopback)
             .startsWith('process:');
+        _last[process] = app.core.settings.text(_loopback);
         PanelSpec card(
           int index,
           String title,
@@ -132,30 +135,47 @@ class _AudioScreenState extends State<AudioScreen> {
               picking,
               const Meter(peer: false),
               picking
-                  ? optionKeys(context, _host)
+                  ? optionKeys(
+                      context,
+                      _host,
+                      onPicked: (option) =>
+                          app.change({_host: option.value, _input: ''}),
+                    )
                   : [
-                      KeyCap(
-                        _name(_input),
-                        size: KeySize.value,
-                        onTap: () => app.nav.open(
-                          OptionsCover(
-                            _input,
-                            'settings.section.microphone_audio',
+                      Reverted(
+                        fields: const {_input},
+                        child: KeyCap(
+                          _name(_input),
+                          size: KeySize.value,
+                          onTap: () => app.nav.open(
+                            OptionsCover(
+                              _input,
+                              'settings.section.microphone_audio',
+                            ),
                           ),
                         ),
                       ),
-                      KeyCap(
-                        _name(_host),
-                        size: KeySize.sub,
-                        onTap: () => app.nav.setFold('host'),
+                      Reverted(
+                        fields: const {_host},
+                        child: KeyCap(
+                          app.core.settings.text(_host).isEmpty
+                              ? text('settings.audio_host_api')
+                              : _name(_host),
+                          size: KeySize.sub,
+                          onTap: () => app.nav.setFold('host'),
+                        ),
                       ),
                     ],
             ),
             card(1, _title, false, const Meter(peer: true), [
-              KeyCap(
-                _name(_loopback),
-                size: KeySize.value,
-                onTap: () => app.nav.open(OptionsCover(_loopback, _title)),
+              Reverted(
+                fields: const {_loopback},
+                child: KeyCap(
+                  _name(_loopback),
+                  size: KeySize.value,
+                  rise: _turned ? Duration.zero : null,
+                  onTap: () => app.nav.open(OptionsCover(_loopback, _title)),
+                ),
               ),
               KeyCap(
                 text(
@@ -164,6 +184,7 @@ class _AudioScreenState extends State<AudioScreen> {
                       : 'settings.desktop_audio.section.device',
                 ),
                 size: KeySize.sub,
+                rise: _turned ? const Duration(milliseconds: 40) : null,
                 onTap: () => _turnLoopback(process),
               ),
             ]),
@@ -202,11 +223,16 @@ class _MeterState extends State<Meter> {
   void initState() {
     super.initState();
     _app.core.levels.addListener(_hear);
+    _app.live.addListener(_moved);
   }
+
+  void _moved() => setState(() {});
 
   @override
   void dispose() {
     _app.core.levels.removeListener(_hear);
+    _app.live.removeListener(_moved);
+    _commit();
     _heard.dispose();
     super.dispose();
   }
@@ -237,14 +263,17 @@ class _MeterState extends State<Meter> {
   }
 
   void _drop() {
+    if (_held != null) {
+      setState(_commit);
+    }
+  }
+
+  void _commit() {
     final held = _held;
-    if (held == null) {
-      return;
+    _held = null;
+    if (held != null && held != _app.core.settings.number(_field)) {
+      unawaited(_app.change({_field: held}, view: (Place.audio, 0)));
     }
-    if (held != _app.core.settings.number(_field)) {
-      _app.change({_field: held});
-    }
-    setState(() => _held = null);
   }
 
   @override
@@ -294,19 +323,6 @@ class _MeterState extends State<Meter> {
             ),
           ),
         ),
-        if (_failure case final failure?)
-          Positioned(
-            left: 32,
-            right: 160,
-            top: 104,
-            child: FitText(
-              _app.text.message(failure),
-              size: 28,
-              lines: 3,
-              height: 1.3,
-              color: tones.primary,
-            ),
-          ),
         Positioned(
           left: 0,
           right: 32,
@@ -323,6 +339,28 @@ class _MeterState extends State<Meter> {
             ),
           ),
         ),
+        if (_failure case final failure?)
+          Positioned(
+            left: 32,
+            right: 140,
+            top: 104,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: ColoredBox(
+                color: tones.surface,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 12, bottom: 8),
+                  child: FitText(
+                    _app.text.message(failure),
+                    size: 28,
+                    lines: 5,
+                    height: 1.3,
+                    color: tones.primary,
+                  ),
+                ),
+              ),
+            ),
+          ),
         Positioned(
           right: 18,
           top: line - 26,
@@ -333,35 +371,38 @@ class _MeterState extends State<Meter> {
               duration: Time.hover,
               curve: Curve$.back,
               offset: Offset(dragging ? -21 / 104 : 0, 0),
-              child: AnimatedScale(
-                duration: Time.hover,
-                curve: Curve$.back,
-                scale: dragging
-                    ? 1.5
-                    : _hover
-                    ? 1.06
-                    : 1,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: tones.on,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Color.lerp(
-                          const Color(0xff000000),
-                          tones.on,
-                          .7,
-                        )!,
-                        offset: const Offset(0, 7),
+              child: Reverted(
+                fields: {_field},
+                child: AnimatedScale(
+                  duration: Time.hover,
+                  curve: Curve$.back,
+                  scale: dragging
+                      ? 1.5
+                      : _hover
+                      ? 1.06
+                      : 1,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tones.on,
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Color.lerp(
+                            const Color(0xff000000),
+                            tones.on,
+                            .7,
+                          )!,
+                          offset: const Offset(0, 7),
+                        ),
+                      ],
+                    ),
+                    child: Center(
+                      child: FitText(
+                        threshold.toStringAsFixed(2),
+                        size: 28,
+                        height: 1,
+                        color: tones.bg,
                       ),
-                    ],
-                  ),
-                  child: Center(
-                    child: FitText(
-                      threshold.toStringAsFixed(2),
-                      size: 28,
-                      height: 1,
-                      color: tones.bg,
                     ),
                   ),
                 ),
@@ -380,22 +421,44 @@ class MeterHistory extends ChangeNotifier {
 
   final List<double> values;
   final Duration span;
+  static const _silent = Duration(milliseconds: 300);
+
   final _clock = Stopwatch()..start();
   double _peak = 0;
+  Timer? _quiet;
 
   void add(double value) {
+    _quiet?.cancel();
+    _quiet = Timer(_silent, _drain);
     if (value > _peak) {
       _peak = value;
     }
     if (_clock.elapsed >= span) {
-      _clock.reset();
-      for (var index = 1; index < values.length; index++) {
-        values[index - 1] = values[index];
-      }
-      values.last = _peak;
-      _peak = 0;
-      notifyListeners();
+      _shift();
     }
+  }
+
+  void _shift() {
+    _clock.reset();
+    for (var index = 1; index < values.length; index++) {
+      values[index - 1] = values[index];
+    }
+    values.last = _peak;
+    _peak = 0;
+    notifyListeners();
+  }
+
+  void _drain() {
+    _shift();
+    if (values.any((value) => value > 0)) {
+      _quiet = Timer(span, _drain);
+    }
+  }
+
+  @override
+  void dispose() {
+    _quiet?.cancel();
+    super.dispose();
   }
 }
 

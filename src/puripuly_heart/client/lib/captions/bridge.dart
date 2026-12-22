@@ -133,15 +133,21 @@ final class CaptionBridge {
   }
 
   void tell(String type, [Map<String, Object?> details = const {}]) {
-    final event = jsonEncode({
-      'type': type,
-      'overlay_instance_id': ?manifest?.instance,
-      ...details,
-    });
+    final event = _event(type, details);
+    _send(event);
+    stdout.writeln(event);
+  }
+
+  String _event(String type, Map<String, Object?> details) => jsonEncode({
+    'type': type,
+    'overlay_instance_id': ?manifest?.instance,
+    ...details,
+  });
+
+  void _send(String event) {
     if (_socket case final socket? when socket.readyState == WebSocket.open) {
       socket.add(event);
     }
-    stdout.writeln(event);
   }
 
   void visible() =>
@@ -154,10 +160,10 @@ final class CaptionBridge {
   });
 
   void happened(Map<String, Object?> payload) =>
-      tell('overlay_event', {'payload': payload});
+      _send(_event('overlay_event', {'payload': payload}));
 
   Future<void> close() async {
-    await stdout.flush();
+    await stdout.flush().timeout(const Duration(seconds: 1), onTimeout: () {});
     await _socket?.close().timeout(
       const Duration(seconds: 1),
       onTimeout: () {},

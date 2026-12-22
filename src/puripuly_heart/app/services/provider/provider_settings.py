@@ -96,7 +96,13 @@ class ProviderStrictSettingsSaveFailed(Exception):
         super().__init__("Provider settings persistence failed")
 
 
-class _HttpExtensionSecretSettingsRepository:
+_SERVER_BY_SECRET_KEY = {
+    "local_llm_api_key": "local_llm",
+    "custom_stt_api_key": "custom_stt",
+}
+
+
+class _SecretOnlySettingsRepository:
     async def load(self) -> SettingsSnapshot:
         return SettingsSnapshot(values={}, revision=None)
 
@@ -774,31 +780,34 @@ class ProviderSettingsOwner:
         )
 
     async def change_secret(self, secret_key: str, value: str) -> bool:
-        if secret_key.startswith("http_extension."):
-            return await self._change_http_extension_secret(secret_key, value)
+        owner = (
+            "http_extension"
+            if secret_key.startswith("http_extension.")
+            else _SERVER_BY_SECRET_KEY.get(secret_key)
+        )
         return await self.secret_change.change(
-            lambda: self._secret_change_execution(secret_key, value)
+            lambda: (
+                self._secret_change_execution(secret_key, value)
+                if owner is None
+                else self._secret_only_change_execution(owner, secret_key, value)
+            )
         )
 
-    async def _change_http_extension_secret(self, secret_key: str, value: str) -> bool:
-        return await self.secret_change.change(
-            lambda: self._http_extension_secret_change_execution(secret_key, value)
-        )
-
-    def _http_extension_secret_change_execution(
+    def _secret_only_change_execution(
         self,
+        owner: str,
         secret_key: str,
         value: str,
     ) -> ProviderSecretChangeExecution:
         current = self._current()
         transaction = SecretSettingsTransaction(
             secret_store=self.secret_store_factory(current),
-            settings_repository=_HttpExtensionSecretSettingsRepository(),
+            settings_repository=_SecretOnlySettingsRepository(),
         )
         return ProviderSecretChangeExecution(
             transaction=transaction,
             request=ProviderSecretChangeRequest(
-                provider="http_extension",
+                provider=owner,
                 secret_key=secret_key,
                 secret_value=value,
                 settings_values=self.settings.snapshot_values(current),

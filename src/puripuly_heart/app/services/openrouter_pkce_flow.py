@@ -138,7 +138,7 @@ class OpenRouterPkceApplicationOwner:
     async def connect(
         self,
         *,
-        target: OpenRouterPkceTarget,
+        target: OpenRouterPkceTarget | None,
         launch_source: str,
         open_browser: bool = True,
         authorization_url_sink: Callable[[str], None] | None = None,
@@ -146,12 +146,12 @@ class OpenRouterPkceApplicationOwner:
         current = self.settings.canonical
         if current is None:
             return False
-        selection_alias = target.selection_alias
-        profile = profile_for_alias(selection_alias.value)
-        if profile.openrouter_source != OpenRouterCredentialSource.BYOK.value:
-            raise ValueError("PKCE connection requires a BYOK OpenRouter alias")
-        if profile.openrouter_model is None:
-            raise ValueError("PKCE connection requires a BYOK OpenRouter model")
+        if target is not None:
+            profile = profile_for_alias(target.selection_alias.value)
+            if profile.openrouter_source != OpenRouterCredentialSource.BYOK.value:
+                raise ValueError("PKCE connection requires a BYOK OpenRouter alias")
+            if profile.openrouter_model is None:
+                raise ValueError("PKCE connection requires a BYOK OpenRouter model")
 
         try:
             if authorization_url_sink is None and open_browser:
@@ -181,38 +181,45 @@ class OpenRouterPkceApplicationOwner:
         current = self.settings.canonical
         if current is None:
             return False
-        updated = materialize_provider_apply_intent(
-            current,
-            target.provider_intent,
-            materialize_translation=self.settings.materialize_translation,
-        )
-        next_prompts = updated.intent.prompts
-        if target.system_prompt is not None:
-            next_prompts = replace(
-                next_prompts,
-                system_prompt_override=normalize_system_prompt_override(target.system_prompt),
+        updated = current
+        if target is not None:
+            updated = materialize_provider_apply_intent(
+                current,
+                target.provider_intent,
+                materialize_translation=self.settings.materialize_translation,
+            )
+            next_prompts = updated.intent.prompts
+            if target.system_prompt is not None:
+                next_prompts = replace(
+                    next_prompts,
+                    system_prompt_override=normalize_system_prompt_override(target.system_prompt),
+                )
+            translation = updated.intent.translation
+            updated = replace(
+                updated,
+                intent=replace(
+                    updated.intent,
+                    translation=replace(
+                        translation,
+                        openrouter_selection_alias=profile.alias,
+                        openrouter_selected_source="byok",
+                        openrouter_model=(
+                            translation.openrouter_model
+                            if translation.connection == "openrouter_korea"
+                            else profile.openrouter_model
+                        ),
+                    ),
+                    prompts=next_prompts,
+                ),
             )
         translation = updated.intent.translation
-        updated = replace(
-            updated,
-            intent=replace(
-                updated.intent,
-                translation=replace(
-                    translation,
-                    openrouter_selection_alias=profile.alias,
-                    openrouter_selected_source="byok",
-                    openrouter_model=(
-                        translation.openrouter_model
-                        if translation.connection == "openrouter_korea"
-                        else profile.openrouter_model
-                    ),
-                ),
-                prompts=next_prompts,
-            ),
+        in_use = (
+            translation.connection in {"openrouter", "openrouter_korea"}
+            and translation.openrouter_selected_source == "byok"
         )
         plan = self.provider_runtime.build_plan(
             updated,
-            force_rebuild_llm=True,
+            force_rebuild_llm=in_use,
         )
         settings_repository = self.settings.create_canonical_patch_repository(
             base_settings=current,
@@ -257,6 +264,9 @@ class OpenRouterPkceApplicationOwner:
                     stage="settings_commit",
                 )
                 return False
+            if not in_use:
+                self.results.set(commit_result)
+                return True
 
             runtime_result = await runtime_apply.apply_runtime(
                 RuntimeApplyRequest(

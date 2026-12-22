@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../app/links.dart';
 import '../app/model.dart';
 import '../app/nav.dart';
+import '../core/protocol.dart';
 import '../ui/enter.dart';
 import '../ui/fit_text.dart';
 import '../ui/icons.dart';
@@ -38,6 +41,30 @@ class _LetterSheetState extends State<_LetterSheet> {
     super.dispose();
   }
 
+  void _chatGpt() {
+    _app.nav.close(page: widget.page);
+    if (_app.core.accounts.value?.chatgpt.signedIn ?? false) {
+      unawaited(
+        _app.run(
+          const AccountsSignInCommand(
+            provider: Provider.chatgpt,
+            selectTranslation: true,
+            enableTranslation: true,
+          ),
+        ),
+      );
+    } else {
+      _app.nav.open(
+        SignInCover(
+          Provider.chatgpt,
+          select: true,
+          translate: true,
+          start: true,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final text = _app.text;
@@ -55,15 +82,13 @@ class _LetterSheetState extends State<_LetterSheet> {
             children: [
               for (var part = 1; part <= 6; part++) ...[
                 if (part > 1) const SizedBox(height: 20),
-                Flexible(
-                  child: Enter(
-                    kind: EnterKind.item,
-                    child: FitText(
-                      text('openrouter.handoff.letter.p$part'),
-                      size: part == 1 ? 33 : 24,
-                      lines: null,
-                      height: part == 1 ? 1.4 : 1.55,
-                    ),
+                Enter(
+                  kind: EnterKind.item,
+                  child: FitText(
+                    text('openrouter.handoff.letter.p$part'),
+                    size: part == 1 ? 33 : 24,
+                    lines: null,
+                    height: part == 1 ? 1.4 : 1.55,
                   ),
                 ),
               ],
@@ -82,10 +107,7 @@ class _LetterSheetState extends State<_LetterSheet> {
                   word: 'Plus',
                   label: text('openrouter.handoff.chatgpt'),
                   hot: true,
-                  onTap: () {
-                    _app.nav.close(page: widget.page);
-                    _app.nav.open(SignInCover(Provider.chatgpt, select: true));
-                  },
+                  onTap: _chatGpt,
                 ),
               ),
               const SizedBox(height: 34),
@@ -93,7 +115,10 @@ class _LetterSheetState extends State<_LetterSheet> {
                 child: SlabCard(
                   icon: Drawn.key,
                   label: text('openrouter.handoff.guide'),
-                  onTap: () => _app.open(apiGuideUrl(text.locale)),
+                  onTap: () {
+                    _app.nav.close(page: widget.page);
+                    _app.open(apiGuideUrl(text.locale));
+                  },
                 ),
               ),
             ],

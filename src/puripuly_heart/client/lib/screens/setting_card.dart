@@ -6,6 +6,7 @@ import '../covers/options_cover.dart';
 import '../ui/enter.dart';
 import '../ui/fit_text.dart';
 import '../ui/kit.dart';
+import '../ui/reverted.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
 
@@ -84,8 +85,8 @@ class CardTitle extends StatelessWidget {
   Widget build(BuildContext context) => Positioned(
     left: narrow ? 22 : 24,
     right: right,
-    top: narrow ? 16.8 : 15.2,
-    child: FitText(text, size: narrow ? 36 : 44, height: 1.5),
+    top: 24,
+    child: FitText(text, size: narrow ? 36 : 44, height: 1.1),
   );
 }
 
@@ -138,30 +139,36 @@ List<Widget> optionKeys(
   BuildContext context,
   String field, {
   KeySize size = KeySize.middle,
+  int noteLines = 1,
   void Function(Option option)? onPicked,
 }) {
   final app = context.app;
   final chosen = app.core.settings[field];
   return [
     for (final option in app.core.rule(field)?.options ?? const <Option>[])
-      KeyCap(
-        app.text.option(option),
-        size: size,
-        note: switch (option.description) {
-          null => '',
-          final about => app.text.any(about),
-        },
-        on: option.value == chosen,
-        enabled: option.selectable,
-        onBlocked: () => pickOption(app, field, option),
-        onTap: () {
-          if (onPicked == null) {
-            pickOption(app, field, option);
-          } else {
-            onPicked(option);
-          }
-          app.nav.setFold(null);
-        },
+      Reverted(
+        fields: {field},
+        child: KeyCap(
+          app.text.option(option),
+          size: size,
+          height: noteLines > 1 && option.description != null ? 108 : null,
+          note: switch (option.description) {
+            null => '',
+            final about => app.text.any(about),
+          },
+          noteLines: noteLines,
+          on: option.value == chosen,
+          enabled: option.selectable,
+          onBlocked: () => pickOption(app, field, option),
+          onTap: () {
+            if (onPicked == null) {
+              pickOption(app, field, option);
+            } else {
+              onPicked(option);
+            }
+            app.nav.setFold(null);
+          },
+        ),
       ),
   ];
 }
@@ -185,17 +192,26 @@ class ToggleKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final app = context.app;
-    final rule = app.core.rule(field);
-    final on = app.core.settings.flag(field);
-    return KeyCap(
-      app.text(label),
-      size: size,
-      height: height,
-      textSize: textSize,
-      on: on && (rule?.applies ?? true),
-      enabled: rule?.applies ?? true,
-      onBlocked: () => rule?.reason == null ? null : app.tell(rule!.reason!),
-      onTap: () => app.change({field: !on}),
+    return ListenableBuilder(
+      listenable: app.live,
+      builder: (context, _) {
+        final rule = app.core.rule(field);
+        final on = app.core.settings.flag(field);
+        return Reverted(
+          fields: {field},
+          child: KeyCap(
+            app.text(label),
+            size: size,
+            height: height,
+            textSize: textSize,
+            on: on && (rule?.applies ?? true),
+            enabled: rule?.applies ?? true,
+            onBlocked: () =>
+                rule?.reason == null ? null : app.tell(rule!.reason!),
+            onTap: () => app.change({field: !on}),
+          ),
+        );
+      },
     );
   }
 }
@@ -215,20 +231,24 @@ class SettingTile extends StatelessWidget {
       listenable: app.live,
       builder: (context, _) {
         final on = app.core.settings.flag(field);
-        return Slab(
-          kind: tileKind(context),
-          on: on,
-          label: text,
-          onTap: () => app.change({field: !on}),
-          child: TileFace(
-            icon: picture,
+        return Reverted(
+          fields: {field},
+          child: Slab(
+            kind: tileKind(context),
+            on: on,
+            toggle: true,
             label: text,
-            size: 36,
-            gap: 34,
-            padding: 22,
-            lines: 2,
-            labelHeight: 90,
-            lineHeight: 1.2,
+            onTap: () => app.change({field: !on}),
+            child: TileFace(
+              icon: picture,
+              label: text,
+              size: 36,
+              gap: 34,
+              padding: 22,
+              lines: 2,
+              labelHeight: 90,
+              lineHeight: 1.2,
+            ),
           ),
         );
       },

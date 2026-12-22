@@ -13,7 +13,9 @@ import '../core/protocol.dart';
 import '../ui/enter.dart';
 import '../ui/fit_text.dart';
 import '../ui/kit.dart';
+import '../ui/slab.dart';
 import '../ui/tokens.dart';
+import 'kept_field.dart';
 import 'keys_cover.dart';
 
 const _suffixes = {
@@ -52,6 +54,9 @@ final class QwenCover extends CoverPage {
 
   @override
   bool get once => true;
+
+  @override
+  CoverTone get tone => warn ? CoverTone.warn : CoverTone.plain;
 
   @override
   Widget build(BuildContext context) => _QwenSheet(page: this);
@@ -98,9 +103,22 @@ class _QwenSheetState extends State<_QwenSheet>
     super.initState();
     _app.core.settings.addListener(_settings);
     _settings();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _begin());
+  }
+
+  Future<void> _begin() async {
     final region = widget.page.region;
     if (region != null && region != _region) {
-      unawaited(_app.change({'translation.qwen.region': region}));
+      await _app.change({'translation.qwen.region': region});
+    }
+    if (mounted && _work == KeyWork.idle && unproven(_credential)) {
+      setState(() => _work = KeyWork.verifying);
+      _finish(
+        await _app.core.run(
+          CredentialsVerifyCommand(credential: 'alibaba_api_key_$_region'),
+        ),
+        '',
+      );
     }
   }
 
@@ -158,8 +176,12 @@ class _QwenSheetState extends State<_QwenSheet>
     }
     final address = qwenHost(value);
     final web = value.contains('.') || value.contains('/');
-    if (host && value.isEmpty) {
-      await _saveHost(_region, '');
+    if (value.isEmpty) {
+      if (host) {
+        await _saveHost(_region, '');
+      } else {
+        _shakeKey.value++;
+      }
       return;
     }
     if (web && address == null || host && address == null) {
@@ -185,6 +207,7 @@ class _QwenSheetState extends State<_QwenSheet>
           value: value,
         ),
       ),
+      value,
     );
   }
 
@@ -200,7 +223,7 @@ class _QwenSheetState extends State<_QwenSheet>
       'translation.qwen.region': region,
       'translation.qwen.api_host': host,
     });
-    _app.edits.record(_app.nav.place, before, _app.facts());
+    _app.edits.record(_app.nav.view, before, _app.facts());
     if (!mounted) {
       return;
     }
@@ -215,32 +238,26 @@ class _QwenSheetState extends State<_QwenSheet>
     if (!present) {
       return;
     }
-    final credential = _credential;
-    final failed = credential?.verification == CredentialVerification.failed;
-    setState(() {
-      _work = failed ? KeyWork.idle : KeyWork.verified;
-      _problem = failed
-          ? credential?.message == null
-                ? _app.text('api_key.status.error')
-                : _app.text.message(credential!.message!)
-          : null;
-    });
+    final failed = _credential?.verification == CredentialVerification.failed;
+    setState(() => _work = failed ? KeyWork.idle : KeyWork.verified);
     if (!failed) {
       _done();
     }
   }
 
-  void _finish(Reply reply) {
+  void _finish(Reply reply, String value) {
     if (!mounted) {
       return;
     }
-    final status = reply.operation?.status;
-    if (status != OperationStatus.applied && status != OperationStatus.noop) {
+    if (!accepted(reply)) {
       setState(() {
         _work = KeyWork.idle;
         _problem = replyProblem(_app, reply);
+        _key.text = reply.operation == null ? value : '';
       });
-      _shakeKey.value++;
+      if (value.isNotEmpty) {
+        _shakeKey.value++;
+      }
       return;
     }
     setState(() {
@@ -279,6 +296,12 @@ class _QwenSheetState extends State<_QwenSheet>
     final app = _app;
     final text = app.text;
     final tones = Tones.of(context);
+    final ink = Ink.of(context);
+    final warn = widget.page.warn;
+    final words = warn ? ink.withValues(alpha: .85) : null;
+    final problem =
+        _problem ??
+        (_work == KeyWork.idle ? rejection(app, _credential) : null);
     final present = _credential?.present ?? false;
     final hostDraft = _host.text.trim() != _shownHost && _host.text.isNotEmpty;
     return SheetBody(
@@ -307,8 +330,9 @@ class _QwenSheetState extends State<_QwenSheet>
                             child: FlatWord(
                               text('api_key.action.use_local'),
                               size: 28,
+                              ink: words,
                               onTap: () {
-                                app.nav.close(page: widget.page);
+                                app.nav.close(page: widget.page, wash: warn);
                                 useLocal();
                               },
                             ),
@@ -319,6 +343,7 @@ class _QwenSheetState extends State<_QwenSheet>
                           child: FlatWord(
                             text('settings.api_keys_guide'),
                             size: 28,
+                            ink: words,
                             onTap: () => app.open(apiGuideUrl(text.locale)),
                           ),
                         ),
@@ -349,13 +374,22 @@ class _QwenSheetState extends State<_QwenSheet>
           _line(
             shake: _shakeKey,
             order: 0,
-            field: LabelField(
-              label: text('settings.section.api_keys'),
+            field: KeptField(
+              key: ValueKey(_region),
+              label: text('api_key.label'),
               controller: _key,
               focusNode: _keyFocus,
               obscure: true,
-              saved: present,
+              kept: present && _key.text.isEmpty,
+              onReveal: () => revealKey(app, 'alibaba_api_key_$_region'),
               onSubmitted: (value) => _take(value.trim(), host: false),
+              onDelete: () => unawaited(
+                app.run(
+                  CredentialsClearCommand(
+                    credential: 'alibaba_api_key_$_region',
+                  ),
+                ),
+              ),
             ),
             action: _key.text.isEmpty
                 ? text('api_key.action.paste')
@@ -380,15 +414,15 @@ class _QwenSheetState extends State<_QwenSheet>
             height: 90,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-              child: _problem != null
+              child: problem != null
                   ? Align(
                       alignment: Alignment.centerLeft,
                       child: FitText(
-                        _problem!,
+                        problem,
                         size: 32,
                         lines: 2,
                         height: 1.2,
-                        color: tones.primary,
+                        color: warn ? ink : tones.primary,
                       ),
                     )
                   : Row(
@@ -399,10 +433,11 @@ class _QwenSheetState extends State<_QwenSheet>
                             key: ValueKey('$section$_region'),
                             on: _work != KeyWork.idle,
                             slow: _work == KeyWork.verifying,
+                            color: warn ? ink.withValues(alpha: .34) : null,
                             child: InkFade(
                               color: _work == KeyWork.verified
-                                  ? tones.on
-                                  : tones.label,
+                                  ? ink
+                                  : words ?? tones.label,
                               child: FitText(
                                 text('settings.section.$section'),
                                 size: 44,
@@ -445,6 +480,7 @@ class _QwenSheetState extends State<_QwenSheet>
       child: ShakeOn(
         signal: shake,
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(child: field),
             const SizedBox(width: 20),

@@ -6,6 +6,7 @@ const contentLeft = 16.0;
 const contentTop = 64.0;
 const contentWidth = 1104.0;
 const contentHeight = 689.0;
+const deckHang = 13.0;
 const barHeight = 80.0;
 const windowRadius = 14.0;
 const panelRadius = 16.0;

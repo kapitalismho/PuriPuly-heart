@@ -54,7 +54,7 @@ class Opener:
         await self.device.acquire("meter")
         source = Source(self.device)
         on_acquired(source)
-        return SimpleNamespace(source=source)
+        return SimpleNamespace(source=source, device={})
 
 
 def level_meters(device, tap, talking=lambda: False):

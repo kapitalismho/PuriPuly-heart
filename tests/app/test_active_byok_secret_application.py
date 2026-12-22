@@ -555,6 +555,39 @@ async def test_browser_login_commits_route_and_applies_verified_key(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("route", "connection", "arguments"),
+    [
+        pytest.param(ROUTES[0], ROUTES[0].connection, {}, id="other-provider"),
+        pytest.param(ROUTES[-1], "managed", {"key_only": True}, id="managed-gemma"),
+    ],
+)
+async def test_browser_login_without_a_route_saves_the_key_and_keeps_the_translation(
+    composed, pkce_exchange, route, connection, arguments
+):
+    pkce_exchange(NEW_CREDENTIAL)
+    translation = replace(
+        AppSettingsVNext().intent.translation,
+        model=route.model,
+        connection=connection,
+        openrouter_selected_source="managed",
+        connection_history={route.model: connection},
+    )
+    async with composed(route, initial=None, translation=translation) as (
+        app,
+        _store,
+        _requests,
+        _path,
+    ):
+        before = app.compatibility_settings().intent.translation
+        result = await _submit(app, "auth.login", {"provider": "openrouter", **arguments})
+        assert result["status"] == "applied"
+        assert app.compatibility_settings().intent.translation == before
+        _assert_saved_credential(app, "openrouter_api_key", NEW_CREDENTIAL)
+        assert _verification(app, ROUTES[-1]).status == "verified"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ("verification", "settings-replace"))
 async def test_failed_korea_browser_login_keeps_previous_key_and_settings(
     composed, pkce_exchange, monkeypatch, capsys, failure

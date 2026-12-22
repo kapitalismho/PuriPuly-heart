@@ -64,7 +64,12 @@ TextStyle uiTextStyle(String locale, Color color) {
     fontSize: 26,
     fontWeight: FontWeight.w700,
     fontFamily: families.first,
-    fontFamilyFallback: [...families.skip(1), 'Malgun Gothic', 'Segoe UI'],
+    fontFamilyFallback: [
+      ...families.skip(1),
+      'Malgun Gothic',
+      'Segoe UI',
+      'Leelawadee UI',
+    ],
     leadingDistribution: TextLeadingDistribution.even,
     textBaseline: TextBaseline.alphabetic,
     decoration: TextDecoration.none,
@@ -122,13 +127,14 @@ String keepWords(String text) {
     return text;
   }
   final joined = StringBuffer();
-  var previous = 0;
-  for (final rune in text.runes) {
-    if (previous != 0 && _joins(previous) && _joins(rune)) {
+  var open = false;
+  for (final cluster in text.characters) {
+    final joins = _joins(cluster.runes.first);
+    if (open && joins) {
       joined.writeCharCode(0x2060);
     }
-    joined.writeCharCode(rune);
-    previous = rune;
+    joined.write(cluster);
+    open = joins;
   }
   return joined.toString();
 }

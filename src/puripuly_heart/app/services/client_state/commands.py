@@ -34,6 +34,7 @@ from puripuly_heart.config.settings_vnext.preset_projection import (
 )
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationModel
+from puripuly_heart.core.language import get_stt_compatibility_warning
 from puripuly_heart.core.stt.custom import bump_custom_stt_secret_generation
 
 if TYPE_CHECKING:
@@ -86,8 +87,9 @@ def outcome_from_receipt(receipt: Mapping[str, Any], *, prefix: str | None = Non
     status = receipt["status"]
     error = receipt.get("error") or {}
     code = error.get("code") or receipt.get("reason") or receipt.get("action")
-    if status in ("applied", "noop", "cancelled"):
-        return Outcome(status, code=code)
+    problems = error.get("problems") or ()
+    if status in ("applied", "noop", "cancelled") or (status == "degraded" and not problems):
+        return Outcome(status, code=code, diagnostic_id=receipt.get("diagnostic_id"))
     text = None
     needs = _ACTION_NEEDS.get(receipt.get("action") or "")
     if needs is not None:
@@ -96,14 +98,10 @@ def outcome_from_receipt(receipt: Mapping[str, Any], *, prefix: str | None = Non
         text = message(f"{prefix}.{code}")
     if text is None:
         text = message(
-            {
-                "persistence_failed": "operation.save_failed",
-                "degraded": "operation.saved_not_running",
-            }.get(status, "operation.failed")
+            {"persistence_failed": "operation.save_failed"}.get(status, "operation.failed")
             if code != "revision_conflict"
             else "operation.changed_elsewhere"
         )
-    problems = error.get("problems") or ()
     if problems:
         text = Message.from_json(problems[0]["message"])
         first = next((item["needs"] for item in problems if item["needs"]), None)
@@ -143,6 +141,8 @@ class ClientCommands:
             "recognition.use_local": self._use_local,
             "presets.apply": self._preset_apply,
             "presets.save": self._preset_save,
+            "presets.activate": self._preset_activate,
+            "presets.clear": self._preset_clear,
             "presets.rename": self._preset_rename,
             "models.download": self._model("models.download"),
             "models.import": self._model("models.import"),
@@ -155,6 +155,7 @@ class ClientCommands:
             "credentials.set": self._credential_set,
             "credentials.clear": self._credential_clear,
             "credentials.verify": self._credential_verify,
+            "credentials.reveal": self._credential_reveal,
             "accounts.sign_in": self._sign_in,
             "accounts.cancel_sign_in": self._cancel_sign_in,
             "accounts.sign_out": self._sign_out,
@@ -217,12 +218,27 @@ class ClientCommands:
 
     async def _capture(self, call: Call) -> Outcome:
         arguments = call.arguments
+        field = f"recognition.{arguments['channel']}"
+        if arguments["channel"] == "self":
+            self._service.tried_talk = arguments["enabled"]
+        if arguments["enabled"] and (rejected := self._key_rejected(field)) is not None:
+            return rejected
         receipt = await self._run(call, "capture.set", arguments)
         outcome = outcome_from_receipt(receipt)
         if outcome.status not in _NOT_APPLIED and outcome.status != "degraded":
             return outcome
-        blocked = self._service.blocked_by(f"recognition.{arguments['channel']}")
-        return self._explained(outcome, blocked)
+        return self._explained(outcome, self._service.blocked_by(field))
+
+    def _key_rejected(self, field: str) -> Outcome | None:
+        for reason in self._service.blocked_by(field):
+            if reason.needs is not None and self._service.rejected(reason.needs.id):
+                return Outcome(
+                    "action_required",
+                    code="credential_rejected",
+                    message=reason.message,
+                    needs=reason.needs,
+                )
+        return None
 
     @staticmethod
     def _explained(outcome: Outcome, reasons: tuple[UnavailableReason, ...]) -> Outcome:
@@ -280,6 +296,8 @@ class ClientCommands:
                     ),
                     needs=Need("account", "qq" if kind == "qq" else "discord"),
                 )
+            if (rejected := self._key_rejected("translation.selection")) is not None:
+                return rejected
         receipt = await self._run(call, "translation.set", call.arguments)
         outcome = outcome_from_receipt(receipt)
         if outcome.status not in _NOT_APPLIED and outcome.status != "degraded":
@@ -299,6 +317,7 @@ class ClientCommands:
             changes,
             materialize_translation=settings.materialize_translation,
             with_telemetry=settings.with_telemetry_enabled,
+            connected=self._service.connected(),
             **options,
         )
         self._service.reject_unlisted(plan, changes)
@@ -309,14 +328,16 @@ class ClientCommands:
     ) -> Outcome:
         application = self._application
         rejected: FieldRejected | None = None
+        unsuited: Message | None = None
 
         async def work() -> object:
-            nonlocal rejected
+            nonlocal rejected, unsuited
             try:
                 plan = self._plan(changes, **options)
             except FieldRejected as exc:
                 rejected = exc
                 return {"status": "rejected", "error": {"code": "invalid_value"}}
+            unsuited = self._unsuited_language(plan.candidate)
             result: object = {"status": "noop"}
             if plan.changed:
                 result = (
@@ -349,7 +370,19 @@ class ClientCommands:
         outcome = outcome_from_receipt(receipt)
         if outcome.status in ("applied", "degraded", "noop"):
             await self._after_settings(changes)
+        if outcome.status in ("applied", "degraded") and unsuited is not None:
+            return replace(outcome, status="degraded", message=unsuited)
         return outcome
+
+    def _unsuited_language(self, candidate: AppSettingsVNext) -> Message | None:
+        source = candidate.intent.languages.source_language
+        current = self._control.settings.require_committed().intent.languages.source_language
+        if source == current:
+            return None
+        warning = get_stt_compatibility_warning(source, candidate.intent.stt.provider)
+        if warning is None:
+            return None
+        return message(warning.key, language=message(f"language.{warning.language_code}"))
 
     async def _after_settings(self, changes: Mapping[str, object]) -> None:
         if changes.keys() & {
@@ -414,7 +447,9 @@ class ClientCommands:
         if "changes" in call.arguments:
             try:
                 plan = self._plan(
-                    call.arguments["changes"], base=self._preview_base(call.arguments.get("base"))
+                    call.arguments["changes"],
+                    base=self._preview_base(call.arguments.get("base")),
+                    swap=call.arguments.get("swap"),
                 )
             except FieldRejected as exc:
                 return Outcome(
@@ -423,6 +458,19 @@ class ClientCommands:
             arguments["configuration"] = snapshot_preset(plan.candidate)
         return outcome_from_receipt(
             await self._run(call, "presets.save", arguments), prefix="presets.error"
+        )
+
+    async def _preset_activate(self, call: Call) -> Outcome:
+        return outcome_from_receipt(
+            await self._control.activate_preset(call.arguments["slot"]), prefix="presets.error"
+        )
+
+    async def _preset_clear(self, call: Call) -> Outcome:
+        return outcome_from_receipt(
+            await self._control.clear_preset(
+                call.arguments["slot"], call.arguments["slot_revision"]
+            ),
+            prefix="presets.error",
         )
 
     async def _preset_rename(self, call: Call) -> Outcome:
@@ -491,7 +539,7 @@ class ClientCommands:
         if not self._service.known_credential(key):
             return Outcome("rejected", code="unknown_credential", message=_failed())
         if not value:
-            return await self._credential_clear(call)
+            return Outcome("rejected", code="empty_credential", message=_failed())
         self._service.verifications.pop(key, None)
         saved = await self._save_secret(call, key, value)
         if saved.status in _NOT_APPLIED or saved.status == "persistence_failed":
@@ -550,6 +598,15 @@ class ClientCommands:
     async def _credential_verify(self, call: Call) -> Outcome:
         return await self._verify_saved(call.arguments["credential"])
 
+    async def _credential_reveal(self, call: Call) -> Outcome:
+        key = call.arguments["credential"]
+        if not self._service.known_credential(key):
+            return Outcome("rejected", code="unknown_credential", message=_failed())
+        value = await asyncio.to_thread(self._service.saved_secret, key)
+        if not value:
+            return Outcome("rejected", code="credential_missing", message=_failed())
+        return Outcome(result={"value": value})
+
     async def _credential_clear(self, call: Call) -> Outcome:
         key = call.arguments["credential"]
         if not self._service.known_credential(key):
@@ -590,6 +647,14 @@ class ClientCommands:
             login.update(qq_identity=identity, credential=credential)
         else:
             login["open_browser"] = arguments.get("open_browser", True)
+            if provider == "openrouter":
+                login["key_only"] = True
+            if (
+                provider == "chatgpt"
+                and arguments.get("select_translation")
+                and self._application.chatgpt_account_snapshot().signed_in
+            ):
+                return await self._signed_in(call)
         self._sign_in_call = call
         service.set_sign_in({"provider": provider, "phase": "starting", "authorization_url": None})
         try:
@@ -606,8 +671,14 @@ class ClientCommands:
             return self._sign_in_failure(provider, receipt, text)
         service.credentials_changed()
         if provider == "openrouter":
+            service.verifications.pop("openrouter_api_key", None)
             self._application.refresh_settings_after_openrouter_pkce_success()
             return Outcome(message=message("openrouter.pkce.connected"))
+        return await self._signed_in(call)
+
+    async def _signed_in(self, call: Call) -> Outcome:
+        arguments = call.arguments
+        provider = arguments["provider"]
         if provider == "chatgpt" and arguments.get("select_translation"):
             if not await self._application.select_chatgpt_translation():
                 return Outcome("degraded", code="select_failed", message=_failed())
@@ -675,13 +746,9 @@ class ClientCommands:
         receipt = await self._run(call, "auth.logout", {"provider": provider})
         self._service.credentials_changed()
         if provider == "chatgpt" and receipt["status"] == "applied":
-            return Outcome(
-                message=message(
-                    "chatgpt_auth.signed_out"
-                    if receipt.get("remote_revoked")
-                    else "chatgpt_auth.signed_out_local_only"
-                )
-            )
+            if receipt.get("remote_revoked"):
+                return Outcome(message=message("chatgpt_auth.signed_out"))
+            return Outcome("degraded", message=message("chatgpt_auth.signed_out_local_only"))
         return outcome_from_receipt(receipt)
 
     async def _accounts_refresh(self, call: Call) -> Outcome:
@@ -800,6 +867,7 @@ class ClientCommands:
 
     async def _save_from_chat(self, key: str, value: str) -> bool:
         saved = await self._application.persist_provider_secret_change(key, value)
+        self._service.verifications.pop(key, None)
         self._service.credentials_changed()
         return saved
 
@@ -919,7 +987,6 @@ class ClientCommands:
         owner = self._service.chat.owner
         if owner is None:
             return _chat_unavailable()
-        owner.mark_report_displayed(call.arguments["card"])
         result = await owner.send_report(call.arguments["card"])
         if result.get("status") == "failed":
             return Outcome("failed", message=message("agent_chat.report.failed"))

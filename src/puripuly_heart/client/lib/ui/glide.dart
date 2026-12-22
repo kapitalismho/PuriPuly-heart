@@ -11,7 +11,7 @@ class GlideController extends ScrollController {
     ScrollPhysics physics,
     ScrollContext context,
     ScrollPosition? oldPosition,
-  ) => _GlidePosition(
+  ) => GlidePosition(
     physics: physics,
     context: context,
     initialPixels: initialScrollOffset,
@@ -19,24 +19,58 @@ class GlideController extends ScrollController {
   );
 }
 
-class _GlidePosition extends ScrollPositionWithSingleContext {
-  _GlidePosition({
+class GlidePosition extends ScrollPositionWithSingleContext {
+  GlidePosition({
     required super.physics,
     required super.context,
     super.initialPixels,
     super.oldPosition,
   });
 
-  double? _aim;
+  double _aim = 0;
+  double _shift = 0;
+
+  bool get _driven => activity is DrivenScrollActivity;
+
+  double get heading => _driven ? _aim + _shift : pixels;
+
+  void shiftBy(double by) {
+    correctPixels(pixels + by);
+    if (_driven) {
+      _shift += by;
+    }
+  }
+
+  void rebase(double by) {
+    shiftBy(by);
+    applyContentDimensions(minScrollExtent + by, maxScrollExtent + by);
+  }
+
+  @override
+  double setPixels(double newPixels) => super.setPixels(newPixels + _shift);
+
+  @override
+  void beginActivity(ScrollActivity? newActivity) {
+    _shift = 0;
+    super.beginActivity(newActivity);
+  }
+
+  @override
+  Future<void> animateTo(
+    double to, {
+    required Duration duration,
+    required Curve curve,
+  }) {
+    _aim = to;
+    return super.animateTo(to, duration: duration, curve: curve);
+  }
 
   @override
   void pointerScroll(double delta) {
-    final from = activity is DrivenScrollActivity ? _aim ?? pixels : pixels;
-    final aim = (from + delta).clamp(minScrollExtent, maxScrollExtent);
-    if (aim == pixels && activity is! DrivenScrollActivity) {
+    final aim = (heading + delta).clamp(minScrollExtent, maxScrollExtent);
+    if (aim == pixels && !_driven) {
       return;
     }
-    _aim = aim;
     updateUserScrollDirection(
       delta > 0 ? ScrollDirection.reverse : ScrollDirection.forward,
     );

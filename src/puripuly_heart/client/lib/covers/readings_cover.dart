@@ -6,6 +6,7 @@ import '../app/covers.dart';
 import '../app/model.dart';
 import '../app/nav.dart';
 import '../core/protocol.dart';
+import '../screens/caption_preview.dart';
 import '../ui/enter.dart';
 import '../ui/fit_text.dart';
 import '../ui/fonts.dart';
@@ -116,24 +117,20 @@ class _ReadingKey extends StatelessWidget {
               child: Builder(
                 builder: (context) {
                   final ink = Ink.of(context);
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        reading,
-                        style: captionTextStyle(
-                          40,
-                          height: 1.25,
-                        ).copyWith(color: ink),
+                  return Spelled(
+                    word,
+                    reading,
+                    size: 96,
+                    readingSize: 40,
+                    gap: 12,
+                    text: (text, style) => Text(
+                      text,
+                      style: style.copyWith(color: ink),
+                      strutStyle: StrutStyle.fromTextStyle(
+                        style,
+                        forceStrutHeight: true,
                       ),
-                      Text(
-                        word,
-                        style: captionTextStyle(
-                          96,
-                          height: 1.1,
-                        ).copyWith(color: ink),
-                      ),
-                    ],
+                    ),
                   );
                 },
               ),

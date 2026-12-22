@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'catalog.dart';
+import 'journal.dart';
 import 'link.dart';
 import 'protocol.dart';
 
@@ -47,22 +48,52 @@ final class Items<T> extends ChangeNotifier {
 }
 
 final class SettingsModel extends ChangeNotifier {
-  SettingsModel(this._send);
+  SettingsModel(this._send, this._preview);
+
+  static const _applied = {
+    'recognition.self',
+    'recognition.peer',
+    'stt.cloud_free_tier_providers',
+    'stt.speaker_diarization',
+    'stt.gpu_device_id',
+    'translation.selection',
+    'translation.connection',
+    'translation.gpu_device_id',
+    'prompt.text',
+  };
 
   final Future<Reply> Function(Map<String, Object?> changes) _send;
+  final Future<Reply> Function(Map<String, Object?> changes) _preview;
+  bool Function() holds = () => false;
   Map<String, Object?> _saved = const {};
+  final _held = <String, Object?>{};
+  Map<String, Object?> _shown = const {};
+  Map<String, FieldRule>? _rules;
+  int _looks = 0;
   final _wanted = <String, Object?>{};
+  final _asked = <String, int>{};
+  int _clock = 0;
   Map<String, Object?>? _next;
   Completer<Reply>? _nextReply;
-  bool _sending = false;
+  int _sending = 0;
   int? revision;
   Set<String> withheld = const {};
 
   bool get known => _saved.isNotEmpty;
   Map<String, Object?> get saved => _saved;
 
-  Object? operator [](String key) =>
-      _wanted.containsKey(key) ? _wanted[key] : _saved[key];
+  bool get holding => _held.isNotEmpty;
+  FieldRule? rule(String key) => _rules?[key];
+
+  Object? operator [](String key) => _wanted.containsKey(key)
+      ? _wanted[key]
+      : _shown.containsKey(key)
+      ? _shown[key]
+      : _saved[key];
+
+  bool get loaded => revision != null;
+  bool get changing => _wanted.isNotEmpty;
+  bool pending(String key) => _wanted.containsKey(key);
 
   String text(String key) => this[key] as String? ?? '';
   bool flag(String key) => this[key] as bool? ?? false;
@@ -77,6 +108,9 @@ final class SettingsModel extends ChangeNotifier {
     withheld = state.withheld.toSet();
     _saved = values;
     notifyListeners();
+    if (holding) {
+      unawaited(_look());
+    }
   }
 
   void restore(Map<String, Object?> values) {
@@ -86,10 +120,79 @@ final class SettingsModel extends ChangeNotifier {
     }
   }
 
-  Future<Reply> apply(Map<String, Object?> changes) {
-    _wanted.addAll(changes);
+  Future<Reply> apply(Map<String, Object?> changes) async {
+    final held = {
+      if (holds())
+        for (final MapEntry(:key, :value) in changes.entries)
+          if (_applied.contains(key)) key: value,
+    };
+    final rest = {...changes}..removeWhere((key, _) => held.containsKey(key));
+    final replies = await Future.wait([
+      if (held.isNotEmpty) _hold(held),
+      if (rest.isNotEmpty || held.isEmpty) _apply(rest),
+    ]);
+    return replies.firstWhere(
+      (reply) => !reply.done,
+      orElse: () => replies.last,
+    );
+  }
+
+  Future<Reply> _hold(Map<String, Object?> changes) async {
+    final before = {..._held};
+    _held.addAll(changes);
+    _want(changes);
+    final reply = await _look();
+    for (final MapEntry(:key, :value) in changes.entries) {
+      if (_wanted[key] == value) {
+        _wanted.remove(key);
+      }
+      if (!reply.done && _held[key] == value) {
+        before.containsKey(key) ? _held[key] = before[key] : _held.remove(key);
+      }
+    }
     notifyListeners();
-    if (_sending) {
+    return reply;
+  }
+
+  Future<Reply> _look() async {
+    final look = ++_looks;
+    final reply = await _preview({..._held});
+    final result = reply.result;
+    if (look == _looks && result != null && holding) {
+      _shown = (result['values']! as Map).cast<String, Object?>();
+      _rules = ChoicesState.fromJson(
+        (result['choices']! as Map).cast<String, Object?>(),
+      ).fields;
+      notifyListeners();
+    }
+    return reply;
+  }
+
+  Future<Reply> settle() async {
+    final held = {..._held};
+    _held.clear();
+    _looks++;
+    final reply = await _apply(held);
+    if (!holding) {
+      _shown = const {};
+      _rules = null;
+      notifyListeners();
+    }
+    return reply;
+  }
+
+  void _want(Map<String, Object?> changes) {
+    _clock++;
+    for (final MapEntry(:key, :value) in changes.entries) {
+      _wanted[key] = value;
+      _asked[key] = _clock;
+    }
+    notifyListeners();
+  }
+
+  Future<Reply> _apply(Map<String, Object?> changes) {
+    _want(changes);
+    if (_sending > 0) {
       (_next ??= {}).addAll(changes);
       return (_nextReply ??= Completer()).future;
     }
@@ -97,15 +200,23 @@ final class SettingsModel extends ChangeNotifier {
   }
 
   Future<Reply> _run(Map<String, Object?> changes) async {
-    _sending = true;
+    final asked = _clock;
+    _sending++;
     final reply = await _send(changes);
-    _sending = false;
+    _sending--;
     for (final key in changes.keys) {
-      if (!(_next?.containsKey(key) ?? false)) {
+      if (_asked[key]! <= asked) {
         _wanted.remove(key);
       }
     }
     notifyListeners();
+    if (_sending == 0) {
+      flush();
+    }
+    return reply;
+  }
+
+  void flush() {
     final next = _next;
     if (next != null) {
       final waiting = _nextReply!;
@@ -113,7 +224,6 @@ final class SettingsModel extends ChangeNotifier {
       _nextReply = null;
       unawaited(_run(next).then(waiting.complete));
     }
-    return reply;
   }
 }
 
@@ -125,6 +235,7 @@ final class CoreState {
     required File settingsFile,
     required void Function() onStopped,
   }) : _cache = File('${settingsFile.path}.window') {
+    journal = Journal(settingsFile.parent);
     link = CoreLink(
       command: command,
       settings: settingsFile,
@@ -132,6 +243,7 @@ final class CoreState {
       onLevels: (value) => levels.value = value,
       onPhase: (value) => phase.value = value,
       onStopped: onStopped,
+      onNoise: (text) => journal.write('[core] $text'),
     );
     _remember();
   }
@@ -148,6 +260,7 @@ final class CoreState {
 
   final File _cache;
   String? _cached;
+  late final Journal journal;
   late final CoreLink link;
   final phase = ValueNotifier(LinkPhase.starting);
   final app = ValueNotifier<AppState?>(null);
@@ -179,9 +292,11 @@ final class CoreState {
     (changes) => link.run('settings.apply', {
       'changes': changes,
     }, revision: () => settings.revision),
+    (changes) => link.run('settings.preview', {'changes': changes}),
   );
 
-  FieldRule? rule(String field) => choices.value?.fields[field];
+  FieldRule? rule(String field) =>
+      settings.rule(field) ?? choices.value?.fields[field];
 
   Option? chosen(String field) {
     final value = settings[field];
@@ -199,7 +314,21 @@ final class CoreState {
   Future<Reply> run(
     ClientCommand command, {
     void Function(String id)? started,
-  }) => link.run(command.name, command.arguments, started: started);
+  }) => send(command.name, command.arguments, started: started);
+
+  Future<Reply> send(
+    String name,
+    Map<String, Object?> arguments, {
+    void Function(String id)? started,
+  }) {
+    settings.flush();
+    return link.run(
+      name,
+      arguments,
+      revision: () => settings.revision,
+      started: started,
+    );
+  }
 
   Saved snapshot() =>
       (settings: settings.saved, presets: presets.value?.slots ?? const []);

@@ -4,7 +4,9 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../app/model.dart';
+import '../app/nav.dart';
 import '../app/stage.dart';
+import '../app/toasts.dart';
 import '../core/protocol.dart';
 import '../covers/readings_cover.dart';
 import '../ui/enter.dart';
@@ -12,8 +14,11 @@ import '../ui/fit_text.dart';
 import '../ui/fonts.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
+import '../ui/press.dart';
+import '../ui/reverted.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
+import 'caption_preview.dart';
 import 'setting_card.dart';
 
 const _calibration = 'overlay.calibration';
@@ -24,28 +29,6 @@ const _translation = 'overlay.translation.enabled';
 const _original = 'overlay.peer_original.enabled';
 
 const _settle = Duration(milliseconds: 210);
-
-const captionGold = Color(0xffffd700);
-
-const captionLines = {
-  'ko': '오늘 어디 갈래?',
-  'ja': '今日どこ行く？',
-  'zh-CN': '今天去哪儿？',
-  'en': 'Where to today?',
-  'ru': 'Куда сегодня?',
-};
-
-const _spelled = {
-  'ja': [('今日', 'きょう'), ('どこ', ''), ('行', 'い'), ('く？', '')],
-  'ko': [
-    ('오늘', 'oneul'),
-    (' ', ''),
-    ('어디', 'eodi'),
-    (' ', ''),
-    ('갈래?', 'gallae?'),
-  ],
-  'zh-CN': [('今天', 'jīntiān'), ('去', 'qù'), ('哪儿？', 'nǎr')],
-};
 
 const _readings = {
   'ja': 'readings.japanese_furigana',
@@ -74,6 +57,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
   Offset _from = Offset.zero;
   bool _sending = false;
   bool _leaping = false;
+  final _late = <String, Duration>{};
 
   @override
   void initState() {
@@ -83,6 +67,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
 
   @override
   void dispose() {
+    unawaited(_settleDrag());
     _placed.dispose();
     super.dispose();
   }
@@ -122,8 +107,16 @@ class _OverlayScreenState extends State<OverlayScreen> {
     double snap(double value, double low, double high) =>
         (value.clamp(low, high) * 20).round() / 20;
     final next = Offset(
-      snap(_from.dx + by.dx / 210, -1, 1),
-      snap(_from.dy - by.dy / 300, -1, .6),
+      snap(
+        _from.dx + by.dx / 210,
+        math.min(-1, _from.dx),
+        math.max(1, _from.dx),
+      ),
+      snap(
+        _from.dy - by.dy / 300,
+        math.min(-1, _from.dy),
+        math.max(.6, _from.dy),
+      ),
     );
     if (next != _placed.value) {
       _placed.value = next;
@@ -159,24 +152,36 @@ class _OverlayScreenState extends State<OverlayScreen> {
   }
 
   Future<void> _dragEnd() async {
-    final app = _app;
+    if (_placed.value == null) {
+      return;
+    }
+    if (_placed.value != _from) {
+      _app.nav.setFold(null);
+    }
+    final settled = _settleDrag();
+    _placed.value = null;
+    setState(() {});
+    await settled;
+  }
+
+  Future<void> _settleDrag() async {
     final placed = _placed.value;
     if (placed == null) {
       return;
     }
     if (placed != _from) {
-      app.nav.setFold(null);
-      final change = app.change({
-        _calibration: {..._place, 'offset_x': placed.dx, 'offset_y': placed.dy},
-      });
-      _placed.value = null;
-      setState(() {});
-      await change;
-    } else {
-      _placed.value = null;
-      setState(() {});
+      await _app.change(
+        {
+          _calibration: {
+            ..._place,
+            'offset_x': placed.dx,
+            'offset_y': placed.dy,
+          },
+        },
+        view: (Place.overlay, 0),
+      );
     }
-    await app.core.run(
+    await _app.core.run(
       const OverlayCalibrateCommand(
         action: OverlayCalibrateCommandAction.cancel,
       ),
@@ -188,11 +193,22 @@ class _OverlayScreenState extends State<OverlayScreen> {
       unawaited(_app.run(const OverlayPositionResetCommand()));
       return;
     }
-    setState(() => _leaping = true);
+    setState(() {
+      _leaping = true;
+      _late.clear();
+      for (final key in const ['distance', 'offset_x', 'offset_y']) {
+        if (_place[key] != _home[key]) {
+          _late[key] = Duration(milliseconds: 67 * _late.length);
+        }
+      }
+    });
     _setPlace(_home);
     Timer(Time.move, () {
       if (mounted) {
-        setState(() => _leaping = false);
+        setState(() {
+          _leaping = false;
+          _late.clear();
+        });
       }
     });
   }
@@ -229,10 +245,13 @@ class _OverlayScreenState extends State<OverlayScreen> {
                 608,
                 unfolded ? height : height - 12,
               ),
-              color: unfolded ? Tones.of(context).surface : null,
-              child: unfolded
-                  ? _open(context, app, id, name, desktop)
-                  : _shut(context, app, id, name, desktop),
+              live: true,
+              child: _Fold(
+                name: name,
+                brief: _brief(app, id, desktop),
+                onOpen: () => app.nav.setFold(id),
+                child: unfolded ? _open(app, id, name, desktop) : null,
+              ),
             ),
           );
           top += height + 16;
@@ -253,37 +272,6 @@ class _OverlayScreenState extends State<OverlayScreen> {
     );
   }
 
-  Widget _shut(
-    BuildContext context,
-    AppModel app,
-    String id,
-    String name,
-    bool desktop,
-  ) => Slab(
-    kind: tileKind(context, depth: 12),
-    label: name,
-    onTap: () => app.nav.setFold(id),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 30),
-      child: Row(
-        children: [
-          FitText(name, size: 38),
-          const SizedBox(width: 24),
-          Expanded(
-            child: Opacity(
-              opacity: .85,
-              child: FitText(
-                _brief(app, id, desktop),
-                size: 26,
-                align: TextAlign.end,
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-
   String _brief(AppModel app, String id, bool desktop) {
     String chosen(String field) => switch (app.core.chosen(field)) {
       null => '',
@@ -294,7 +282,9 @@ class _OverlayScreenState extends State<OverlayScreen> {
       'text' when desktop => app.text(
         app.core.settings.flag(_translation)
             ? 'settings.overlay.show_translation'
-            : 'settings.overlay.show_peer_original',
+            : app.core.settings.flag(_original)
+            ? 'settings.overlay.show_peer_original'
+            : 'settings.option.off',
       ),
       'text' => _scaleName(app),
       _ when desktop => '${chosen(_size)}  ${_clear(app)}',
@@ -338,66 +328,67 @@ class _OverlayScreenState extends State<OverlayScreen> {
         : app.text.message(scales[_scaleAt(app)]['label']! as Message);
   }
 
-  Widget _open(
-    BuildContext context,
-    AppModel app,
-    String id,
-    String name,
-    bool desktop,
-  ) => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTap: () {},
-    child: Stack(
-      children: [
-        Positioned(
-          left: 30,
-          right: 110,
-          top: 16.4,
-          child: FitText(name, size: 38, height: 1.5),
-        ),
-        if (id == 'place')
-          Positioned(
-            right: 22,
-            top: 18,
-            child: RoundKey(
-              Drawn.fresh,
-              iconSize: 28,
-              size: 56,
-              depth: 7,
-              label: app.text('settings.overlay.position_reset.vr.title'),
-              onTap: () => _reset(desktop),
+  Widget _open(AppModel app, String id, String name, bool desktop) =>
+      GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {},
+        child: Stack(
+          children: [
+            Positioned(
+              left: 30,
+              right: 110,
+              top: 24,
+              child: FitText(name, size: 38, height: 1.1),
             ),
-          ),
-        Positioned(
-          left: 28,
-          right: 28,
-          bottom: 30,
-          child: EnterScope(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final (index, row) in switch (id) {
-                  'mode' => _modes(app),
-                  'text' => _texts(app, desktop),
-                  _ => _places(app, desktop),
-                }.indexed) ...[if (index > 0) const SizedBox(height: 20), row],
-              ],
+            if (id == 'place')
+              Positioned(
+                right: 22,
+                top: 18,
+                child: RoundKey(
+                  Drawn.fresh,
+                  iconSize: 28,
+                  size: 56,
+                  depth: 7,
+                  label: app.text('settings.overlay.position_reset.vr.title'),
+                  onTap: () => _reset(desktop),
+                ),
+              ),
+            Positioned(
+              left: 28,
+              right: 28,
+              bottom: 30,
+              child: EnterScope(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final (index, row) in switch (id) {
+                      'mode' => _modes(app),
+                      'text' => _texts(app, desktop),
+                      _ => _places(app, desktop),
+                    }.indexed) ...[
+                      if (index > 0) const SizedBox(height: 20),
+                      row,
+                    ],
+                  ],
+                ),
+              ),
             ),
-          ),
+          ],
         ),
-      ],
-    ),
-  );
+      );
 
   List<Widget> _modes(AppModel app) => [
     for (final option
         in app.core.rule('overlay.mode')?.options ?? const <Option>[])
-      KeyCap(
-        app.text.option(option),
-        size: KeySize.middle,
-        on: option.value == app.core.settings['overlay.mode'],
-        onTap: () => app.change({'overlay.mode': option.value}),
+      Reverted(
+        fields: const {'overlay.mode'},
+        child: KeyCap(
+          app.text.option(option),
+          size: KeySize.middle,
+          on: option.value == app.core.settings['overlay.mode'],
+          onTap: () => app.change({'overlay.mode': option.value}),
+        ),
       ),
   ];
 
@@ -416,31 +407,25 @@ class _OverlayScreenState extends State<OverlayScreen> {
             'text_scale': scales[(_scaleAt(app) + 1) % scales.length]['value'],
           }),
         ),
-      const ToggleKey(
-        _translation,
-        'settings.overlay.show_translation',
-        height: 62,
-      ),
-      const ToggleKey(
-        _original,
-        'settings.overlay.show_peer_original',
-        height: 62,
-      ),
-      _WordKey(
-        label: app.text('settings.readings'),
-        value: switch (read) {
-          [] => '',
-          [final only] => app.text('settings.$only'),
-          _ => app.text('settings.readings.count', {'count': read.length}),
-        },
-        on: read.isNotEmpty,
-        onTap: () => app.nav.open(ReadingsCover()),
+      const ToggleKey(_translation, 'settings.overlay.show_translation'),
+      const ToggleKey(_original, 'settings.overlay.show_peer_original'),
+      Reverted(
+        fields: {for (final (field, _, _) in readingFields) field},
+        child: _WordKey(
+          label: app.text('settings.readings'),
+          value: switch (read) {
+            [] => '',
+            [final only] => app.text('settings.$only'),
+            _ => app.text('settings.readings.count', {'count': read.length}),
+          },
+          on: read.isNotEmpty,
+          onTap: () => app.nav.open(ReadingsCover()),
+        ),
       ),
       if (desktop)
         const ToggleKey(
           _swap,
           'settings.overlay.desktop.swap_caption_languages.title',
-          height: 62,
         ),
     ];
   }
@@ -454,40 +439,51 @@ class _OverlayScreenState extends State<OverlayScreen> {
       );
       final captions = app.core.captions.value;
       return [
-        NumberRow(
-          label: text('settings.overlay.desktop.size.title'),
-          value: at < 0 ? '' : text.option(sizes[at]),
-          onStep: (by) {
-            final next = at + by;
-            if (next < 0 || next >= sizes.length) {
-              return false;
-            }
-            app.change({_size: sizes[next].value});
-            return true;
-          },
+        Reverted(
+          fields: const {_size},
+          child: NumberRow(
+            label: text('settings.overlay.desktop.size.title'),
+            value: at < 0 ? '' : text.option(sizes[at]),
+            onStep: (by) {
+              final next = at + by;
+              if (next < 0 || next >= sizes.length) {
+                return false;
+              }
+              app.change({_size: sizes[next].value});
+              return true;
+            },
+          ),
         ),
-        NumberRow(
-          label: text('settings.overlay.desktop.background_alpha.title'),
-          value: _clear(app),
-          onStep: (by) {
-            final now = app.core.settings.number(_alpha);
-            final next = ((now * 10).round() - by) / 10;
-            if (next < 0 || next > 1) {
-              return false;
-            }
-            app.change({_alpha: next});
-            return true;
-          },
+        Reverted(
+          fields: const {_alpha},
+          child: NumberRow(
+            label: text('settings.overlay.desktop.background_alpha.title'),
+            value: _clear(app),
+            onStep: (by) {
+              final now = app.core.settings.number(_alpha);
+              final next = ((now * 10).round() - by) / 10;
+              if (next < 0 || next > 1) {
+                return false;
+              }
+              app.change({_alpha: next});
+              return true;
+            },
+          ),
         ),
-        Duo(
-          first: text('settings.overlay.desktop.lock.value.move'),
-          second: text('settings.overlay.desktop.lock.value.locked'),
-          value: captions?.locked ?? false,
-          onChanged: captions?.canLock ?? false
-              ? (value) => app.recorded(
-                  () => app.core.run(OverlayLockCommand(locked: value)),
-                )
-              : null,
+        Reverted(
+          fields: const {'captions.locked'},
+          child: Duo(
+            first: text('settings.overlay.desktop.lock.value.move'),
+            second: text('settings.overlay.desktop.lock.value.locked'),
+            value: captions?.locked ?? false,
+            onChanged: captions?.canLock ?? false
+                ? (value) => app.recorded(
+                    () => app.core.run(OverlayLockCommand(locked: value)),
+                  )
+                : null,
+            onBlocked: () =>
+                app.say('availability.captions_off', tone: ToastTone.warn),
+          ),
         ),
       ];
     }
@@ -496,8 +492,11 @@ class _OverlayScreenState extends State<OverlayScreen> {
         NumberRow(
           label: text(label),
           value: _fixed(_place[key]! as num),
-          live: _placed.value == null ? null : _placed,
+          live: _placed.value == null || !key.startsWith('offset')
+              ? null
+              : _placed,
           read: (placed) => _fixed(key == 'offset_x' ? placed.dx : placed.dy),
+          delay: _late[key] ?? Duration.zero,
           onStep: (by) {
             final step = limits?.offsetStep ?? .05;
             final now = (_place[key]! as num).toDouble();
@@ -544,22 +543,33 @@ class _OverlayScreenState extends State<OverlayScreen> {
     final at = sizes.indexWhere((item) => item.value == settings[_size]);
     final distance = (_place['distance']! as num).toDouble();
     final scale = desktop
-        ? .44 *
+        ? 33.44 /
+              DesktopCaption.textSize *
               const [20, 29, 35, 41, 50, 56][at < 0 ? 3 : math.min(at, 5)] /
-              41
+              DesktopCaption.textSize
         : .62 / distance * (_place['text_scale']! as num);
+    final read = {
+      for (final MapEntry(:key, :value) in _readings.entries)
+        if (settings.flag(value)) key,
+    };
+    final headset = HeadsetCaption(lines: lines, read: read);
+    final half = (desktop ? DesktopCaption.height : headset.height) * scale / 2;
     final caption = AnimatedScale(
       duration: _leaping ? Time.move : _settle,
       curve: Curve$.back,
       scale: scale,
-      child: CaptionPreview(
-        lines: lines,
-        read: {
-          for (final MapEntry(:key, :value) in _readings.entries)
-            if (settings.flag(value)) key,
-        },
-        box: desktop ? settings.number(_alpha) : null,
-      ),
+      child: desktop
+          ? TweenAnimationBuilder(
+              duration: _settle,
+              tween: Tween(end: settings.number(_alpha)),
+              builder: (context, opacity, _) => DesktopCaption(
+                lines: lines,
+                read: read,
+                opacity: opacity,
+                widest: 448 / scale,
+              ),
+            )
+          : headset,
     );
     return Stack(
       clipBehavior: Clip.none,
@@ -568,7 +578,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
         if (desktop)
           Positioned(
             left: 240 - 1000,
-            top: 330 - 200,
+            top: _screenY - 200,
             width: 2000,
             height: 400,
             child: Center(child: caption),
@@ -586,7 +596,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
                     : _settle,
                 curve: Curve$.back,
                 left: 240 + offset.dx * 210 - 1000,
-                top: 290 - offset.dy * 300 - 200,
+                top: _seenY(offset) - 200,
                 width: 2000,
                 height: 400,
                 child: child!,
@@ -597,54 +607,186 @@ class _OverlayScreenState extends State<OverlayScreen> {
                 cursor: _placed.value == null
                     ? SystemMouseCursors.grab
                     : SystemMouseCursors.grabbing,
-                child: Listener(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {},
-                    onPanStart: _dragStart,
-                    onPanUpdate: _dragUpdate,
-                    onPanEnd: (_) => _dragEnd(),
-                    onPanCancel: _dragEnd,
-                    child: caption,
-                  ),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {},
+                  onPanStart: _dragStart,
+                  onPanUpdate: _dragUpdate,
+                  onPanEnd: (_) => _dragEnd(),
+                  onPanCancel: _dragEnd,
+                  child: caption,
                 ),
               ),
             ),
           ),
-        Positioned(left: 24, right: 24, bottom: 28, child: _trouble(app)),
+        if (_trouble(app) case final trouble?)
+          Positioned.fill(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: ValueListenableBuilder(
+                valueListenable: _placed,
+                child: trouble,
+                builder: (context, placed, trouble) {
+                  final at = desktop ? _screenY : _seenY(placed ?? _offset());
+                  final above = at - half - 32;
+                  final below = 689 - at - half - 32;
+                  final over = above > below;
+                  return AnimatedSwitcher(
+                    duration: Time.hover,
+                    child: Align(
+                      key: ValueKey(over),
+                      alignment: over
+                          ? Alignment.topCenter
+                          : Alignment.bottomCenter,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: math.max(above, below),
+                        ),
+                        child: trouble,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
       ],
     );
   }
 
-  Widget _trouble(AppModel app) {
+  static const _screenY = 330.0;
+
+  static double _seenY(Offset offset) => 290 - offset.dy * 300;
+
+  Widget? _trouble(AppModel app) {
     final recovery = app.core.captions.value?.recovery;
     final tile = app.core.dashboard.value?.captions;
     final failed = recovery != null || tile?.state == TileState.warning;
     final message = recovery?.message ?? tile?.message;
     if (!failed || message == null) {
-      return const SizedBox.shrink();
+      return null;
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        FitText(
-          app.text.message(message),
-          size: 26,
-          lines: 4,
-          height: 1.3,
-          align: TextAlign.center,
-          color: Tones.of(context).primary,
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 22),
+      decoration: BoxDecoration(
+        color: Tones.of(context).surface,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Flexible(
+            child: FitText(
+              app.text.message(message),
+              size: 26,
+              lines: 4,
+              height: 1.3,
+              align: TextAlign.center,
+              color: Tones.of(context).primary,
+            ),
+          ),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: KeyCap(
+                  recovery == null
+                      ? app.text(
+                          'settings.overlay.desktop.recovery.action.retry',
+                        )
+                      : app.text.message(recovery.label),
+                  size: KeySize.middle,
+                  tone: KeyTone.warn,
+                  onTap: () => app.run(const OverlaySetCommand(enabled: true)),
+                ),
+              ),
+              const SizedBox(width: 24),
+              FlatWord(
+                app.text(
+                  'settings.overlay.desktop.recovery.action.view_details',
+                ),
+                onTap: () => app.askAbout(
+                  app.text.message(tile?.message ?? message),
+                  null,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Fold extends StatefulWidget {
+  const _Fold({
+    required this.name,
+    required this.brief,
+    required this.onOpen,
+    required this.child,
+  });
+
+  final String name;
+  final String brief;
+  final VoidCallback onOpen;
+  final Widget? child;
+
+  @override
+  State<_Fold> createState() => _FoldState();
+}
+
+class _FoldState extends State<_Fold> {
+  static final _corners = BorderRadius.circular(panelRadius);
+
+  final _face = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
+    final tones = Tones.of(context);
+    final kind = tileKind(context, depth: 12);
+    if (widget.child case final child?) {
+      return SlabSurface(
+        key: _face,
+        look: SlabLook(
+          lift: 0,
+          depth: 0,
+          face: tones.surface,
+          edge: kind.edge,
+          ink: tones.on,
         ),
-        const SizedBox(height: 18),
-        KeyCap(
-          recovery == null
-              ? app.text('settings.overlay.desktop.recovery.action.retry')
-              : app.text.message(recovery.label),
-          size: KeySize.middle,
-          tone: KeyTone.warn,
-          onTap: () => app.run(const OverlaySetCommand(enabled: true)),
+        radius: _corners,
+        child: ClipRRect(borderRadius: _corners, child: child),
+      );
+    }
+    SlabLook look(bool hover, bool down) =>
+        kind.look(on: false, hover: hover, down: down);
+    return Pressable(
+      onTap: widget.onOpen,
+      radius: kind.radius,
+      face: kind.face,
+      label: widget.name,
+      lift: (hover, down) => look(hover, down).lift,
+      builder: (context, hover, down) => SlabSurface(
+        key: _face,
+        look: look(hover, down),
+        radius: _corners,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 30),
+          child: Row(
+            children: [
+              FitText(widget.name, size: 38),
+              const SizedBox(width: 24),
+              Expanded(
+                child: Opacity(
+                  opacity: .85,
+                  child: FitText(widget.brief, size: 26, align: TextAlign.end),
+                ),
+              ),
+            ],
+          ),
         ),
-      ],
+      ),
     );
   }
 }
@@ -666,8 +808,8 @@ class _WordKey extends StatelessWidget {
   Widget build(BuildContext context) => Enter(
     kind: EnterKind.key,
     child: Slab(
-      kind: keyKind(context, depth: 8),
-      height: 62,
+      kind: keyKind(context, depth: 9),
+      height: 66,
       on: on,
       label: '$label $value',
       onTap: onTap,
@@ -681,11 +823,10 @@ class _WordKey extends StatelessWidget {
                 FitText(label, size: 26, height: 1.12),
                 if (value.isNotEmpty) ...[
                   const SizedBox(width: 13),
-                  FitText(
+                  _Rolling(
                     value,
                     size: 26,
-                    height: 1.12,
-                    color: on ? null : Tones.of(context).on,
+                    color: on ? Ink.of(context) : Tones.of(context).on,
                   ),
                 ],
               ],
@@ -697,6 +838,106 @@ class _WordKey extends StatelessWidget {
   );
 }
 
+class _Rolling extends StatefulWidget {
+  const _Rolling(
+    this.text, {
+    required this.size,
+    required this.color,
+    this.from,
+    this.delay = Duration.zero,
+    this.onRoll,
+  });
+
+  final String text;
+  final double size;
+  final Color color;
+  final int Function()? from;
+  final Duration delay;
+  final VoidCallback? onRoll;
+
+  @override
+  State<_Rolling> createState() => _RollingState();
+}
+
+class _RollingState extends State<_Rolling>
+    with SingleTickerProviderStateMixin {
+  late final _roll = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 200),
+    value: 1,
+  );
+  late String _shown = widget.text;
+  int _from = 1;
+  Timer? _due;
+
+  @override
+  void didUpdateWidget(_Rolling old) {
+    super.didUpdateWidget(old);
+    if (old.text == widget.text) {
+      return;
+    }
+    _due?.cancel();
+    _from = widget.from?.call() ?? 1;
+    if (widget.delay == Duration.zero) {
+      _show();
+    } else {
+      _due = Timer(widget.delay, () => setState(_show));
+    }
+  }
+
+  void _show() {
+    _shown = widget.text;
+    _roll.forward(from: 0);
+    widget.onRoll?.call();
+  }
+
+  @override
+  void dispose() {
+    _due?.cancel();
+    _roll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _roll,
+    child: _Value(_shown, size: widget.size, color: widget.color),
+    builder: (context, child) {
+      final at = Curve$.cubic.transform(_roll.value);
+      return Opacity(
+        opacity: at.clamp(0, 1),
+        child: Transform.translate(
+          offset: Offset(0, _from * .35 * widget.size * (1 - at)),
+          child: child,
+        ),
+      );
+    },
+  );
+}
+
+class _Value extends StatelessWidget {
+  const _Value(this.text, {required this.size, required this.color});
+
+  final String text;
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DefaultTextStyle.of(context).style
+        .copyWith(fontSize: size, height: 1, color: color);
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(
+        text,
+        softWrap: false,
+        style: style,
+        strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
+      ),
+    );
+  }
+}
+
 class NumberRow extends StatefulWidget {
   const NumberRow({
     super.key,
@@ -705,6 +946,7 @@ class NumberRow extends StatefulWidget {
     required this.onStep,
     this.live,
     this.read,
+    this.delay = Duration.zero,
   });
 
   final String label;
@@ -712,6 +954,7 @@ class NumberRow extends StatefulWidget {
   final bool Function(int by) onStep;
   final ValueNotifier<Offset?>? live;
   final String Function(Offset placed)? read;
+  final Duration delay;
 
   @override
   State<NumberRow> createState() => _NumberRowState();
@@ -720,50 +963,48 @@ class NumberRow extends StatefulWidget {
 class _NumberRowState extends State<NumberRow>
     with SingleTickerProviderStateMixin {
   final _refused = ValueNotifier(0);
-  late final _roll = AnimationController(
+  late final _bounce = AnimationController(
     vsync: this,
-    duration: _settle,
+    duration: Time.move,
     value: 1,
   );
-  int _direction = 1;
-
-  @override
-  void didUpdateWidget(NumberRow old) {
-    super.didUpdateWidget(old);
-    if (old.value != widget.value && widget.live == null && old.live == null) {
-      _roll.forward(from: 0);
-    }
-  }
+  late final _scale = _bounce.drive(
+    Tween(begin: .985, end: 1.0).chain(CurveTween(curve: Curve$.back)),
+  );
+  int _by = 1;
 
   @override
   void dispose() {
     _refused.dispose();
-    _roll.dispose();
+    _bounce.dispose();
     super.dispose();
   }
 
-  void _step(int by) {
-    _direction = by;
-    if (!widget.onStep(by)) {
+  bool _step(int by) {
+    _by = by;
+    final done = widget.onStep(by);
+    if (!done) {
+      _by = 1;
       _refused.value++;
     }
+    return done;
+  }
+
+  int _from() {
+    final by = _by;
+    _by = 1;
+    return by;
   }
 
   @override
   Widget build(BuildContext context) {
     final wordy = const {'ru', 'en', 'ja'}.contains(context.app.text.locale);
     final size = wordy ? 38.0 : 50.0;
-    Widget value(String text) => FitText(
-      text,
-      size: size,
-      height: 1,
-      align: TextAlign.center,
-      color: Tones.of(context).on,
-    );
-    return Enter(
-      kind: EnterKind.item,
-      child: ShakeOn(
-        signal: _refused,
+    final color = Tones.of(context).on;
+    return ShakeOn(
+      signal: _refused,
+      child: ScaleTransition(
+        scale: _scale,
         child: SizedBox(
           height: 66,
           child: Row(
@@ -778,186 +1019,89 @@ class _NumberRowState extends State<NumberRow>
                   ),
                 ),
               ),
-              _StepKey(icon: Icons$.minus, onTap: () => _step(-1)),
+              _StepKey(by: -1, onStep: _step),
               SizedBox(
                 width: 160,
-                child: switch (widget.live) {
-                  final live? => ValueListenableBuilder(
-                    valueListenable: live,
-                    builder: (context, placed, _) => value(
-                      placed == null ? widget.value : widget.read!(placed),
+                child: Center(
+                  child: switch (widget.live) {
+                    final live? => ValueListenableBuilder(
+                      valueListenable: live,
+                      builder: (context, placed, _) => _Value(
+                        placed == null ? widget.value : widget.read!(placed),
+                        size: size,
+                        color: color,
+                      ),
                     ),
-                  ),
-                  null => AnimatedBuilder(
-                    animation: _roll,
-                    child: value(widget.value),
-                    builder: (context, child) {
-                      final at = Curve$.cubic.transform(_roll.value);
-                      return Opacity(
-                        opacity: at.clamp(0, 1),
-                        child: Transform.translate(
-                          offset: Offset(0, _direction * .35 * size * (1 - at)),
-                          child: child,
-                        ),
-                      );
-                    },
-                  ),
-                },
-              ),
-              _StepKey(icon: Icons$.plus, onTap: () => _step(1)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StepKey extends StatelessWidget {
-  const _StepKey({required this.icon, required this.onTap});
-
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 88,
-    child: Slab(
-      kind: keyKind(context, depth: 8),
-      height: 56,
-      onTap: onTap,
-      child: Center(child: Glyph(icon, size: 32)),
-    ),
-  );
-}
-
-class CaptionPreview extends StatelessWidget {
-  const CaptionPreview({
-    super.key,
-    required this.lines,
-    required this.read,
-    this.box,
-  });
-
-  final List<String> lines;
-  final Set<String> read;
-  final double? box;
-
-  @override
-  Widget build(BuildContext context) {
-    const size = 76.0;
-    final spelled = lines.any(read.contains);
-    final body = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _Line(
-          language: lines.first,
-          read: read.contains(lines.first),
-          size: spelled ? size * .9 : size,
-          readingShare: .596,
-          readingHeight: 1.25,
-          height: 1.136,
-          outlined: box == null,
-        ),
-        if (lines.length > 1) ...[
-          SizedBox(height: size * .62 * (box == null ? .366 : .2)),
-          _Line(
-            language: lines[1],
-            read: read.contains(lines[1]),
-            size: size * .62,
-            readingShare: .72,
-            readingHeight: 1.25,
-            height: 1.27,
-            outlined: box == null,
-          ),
-        ],
-      ],
-    );
-    return switch (box) {
-      null => body,
-      final alpha => AnimatedContainer(
-        duration: _settle,
-        padding: const EdgeInsets.symmetric(
-          vertical: size * .244,
-          horizontal: size * .537,
-        ),
-        decoration: BoxDecoration(
-          color: const Color(0xff000000).withValues(alpha: alpha),
-          borderRadius: BorderRadius.circular(size * .39),
-        ),
-        child: body,
-      ),
-    };
-  }
-}
-
-class _Line extends StatelessWidget {
-  const _Line({
-    required this.language,
-    required this.read,
-    required this.size,
-    required this.readingShare,
-    required this.readingHeight,
-    required this.height,
-    required this.outlined,
-  });
-
-  final String language;
-  final bool read;
-  final double size;
-  final double readingShare;
-  final double readingHeight;
-  final double height;
-  final bool outlined;
-
-  @override
-  Widget build(BuildContext context) {
-    final spelled = read ? _spelled[language] : null;
-    if (spelled == null) {
-      return _outlined(captionLines[language]!, size, height);
-    }
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        for (final (word, reading) in spelled)
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (reading.isNotEmpty)
-                _outlined(reading, size * readingShare, readingHeight),
-              _outlined(word, size, height),
-            ],
-          ),
-      ],
-    );
-  }
-
-  Widget _outlined(String text, double size, double height) {
-    final style = captionTextStyle(size, height: height);
-    final fill = Text(
-      text,
-      softWrap: false,
-      style: style.copyWith(color: captionGold),
-    );
-    return outlined
-        ? Stack(
-            children: [
-              Text(
-                text,
-                softWrap: false,
-                style: style.copyWith(
-                  foreground: Paint()
-                    ..style = PaintingStyle.stroke
-                    ..strokeWidth = 76 * .076
-                    ..color = const Color(0xff000000),
+                    null => _Rolling(
+                      widget.value,
+                      size: size,
+                      color: color,
+                      from: _from,
+                      delay: widget.delay,
+                      onRoll: () => _bounce.forward(from: 0),
+                    ),
+                  },
                 ),
               ),
-              fill,
+              _StepKey(by: 1, onStep: _step),
             ],
-          )
-        : fill;
+          ),
+        ),
+      ),
+    );
   }
+}
+
+class _StepKey extends StatefulWidget {
+  const _StepKey({required this.by, required this.onStep});
+
+  final int by;
+  final bool Function(int by) onStep;
+
+  @override
+  State<_StepKey> createState() => _StepKeyState();
+}
+
+class _StepKeyState extends State<_StepKey>
+    with SingleTickerProviderStateMixin {
+  late final _nudge = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 350),
+  );
+  double get _shift {
+    final at = Curve$.back.transform(_nudge.value);
+    final share = at < .2 ? at / .2 : math.min(1, (1 - at) / .6);
+    return 9 * widget.by * share.toDouble();
+  }
+
+  @override
+  void dispose() {
+    _nudge.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Enter(
+    kind: EnterKind.key,
+    child: Slab(
+      kind: keyKind(context, depth: 8),
+      width: 88,
+      height: 56,
+      onTap: () {
+        if (widget.onStep(widget.by)) {
+          _nudge.forward(from: 0);
+        }
+      },
+      child: Center(
+        child: AnimatedBuilder(
+          animation: _nudge,
+          child: Glyph(widget.by < 0 ? Icons$.minus : Icons$.plus, size: 32),
+          builder: (context, child) =>
+              Transform.translate(offset: Offset(_shift, 0), child: child),
+        ),
+      ),
+    ),
+  );
 }
 
 class _Scene extends CustomPainter {

@@ -12,6 +12,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from puripuly_heart.app.ports.canonical_settings_persistence import (
+    CanonicalSettingsPersistenceError,
+)
 from puripuly_heart.cli.transport import ControlServer
 from puripuly_heart.core.diagnostics import (
     emit_failure,
@@ -256,7 +259,10 @@ async def run_headless(
     except InstanceAlreadyRunning:
         running = discover(config_path) if attended else None
         if running is None:
-            raise
+            if not attended:
+                raise
+            _announce("failed", reason="busy")
+            return 1
         _announce(
             "running", port=running.port, token=running.token, instance_id=running.instance_id
         )
@@ -272,7 +278,7 @@ async def run_headless(
             return
         failure_reported = True
         if attended:
-            _announce("failed", reason=type(exc).__name__, diagnostic_id=diagnostics.diagnostic_id)
+            _announce("failed", reason=_cause(exc), diagnostic_id=diagnostics.diagnostic_id)
         if ready_file is None:
             return
         try:
@@ -313,6 +319,16 @@ async def run_headless(
                 _record_failure(cleanup, "host_close")
                 raise
             _retain_secondary(primary, cleanup, "host_close")
+
+
+def _cause(exc: BaseException) -> str:
+    if not isinstance(exc, CanonicalSettingsPersistenceError):
+        return "failed"
+    return (
+        "settings_damaged"
+        if exc.status in {"parse_failed", "migration_failed"}
+        else "settings_locked"
+    )
 
 
 def _announce(state: str, **values: object) -> None:

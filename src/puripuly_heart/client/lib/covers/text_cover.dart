@@ -5,7 +5,6 @@ import 'package:flutter/widgets.dart';
 import '../app/covers.dart';
 import '../app/model.dart';
 import '../app/nav.dart';
-import '../core/protocol.dart';
 import '../ui/kit.dart';
 
 enum Writing {
@@ -19,7 +18,7 @@ enum Writing {
 }
 
 List<String> hintTerms(String text) => {
-  for (final term in text.split(RegExp(r'[,，、;\n]')))
+  for (final term in text.split(RegExp(r'[,，、;\s]+')))
     if (term.trim().isNotEmpty) term.trim(),
 }.toList();
 
@@ -50,7 +49,10 @@ class _TextSheetState extends State<_TextSheet> {
   late final AppModel _app = context.app;
   final _gesture = Object();
   Timer? _pause;
+  late final Where _view;
   Object? _shown;
+  String _sent = '';
+  bool _touched = false;
 
   bool get _hints => widget.writing == Writing.hints;
   String get _setting => widget.writing.setting;
@@ -64,8 +66,12 @@ class _TextSheetState extends State<_TextSheet> {
   @override
   void initState() {
     super.initState();
+    _view = _app.nav.view;
     _app.core.settings.addListener(_changed);
     _changed();
+    if (!_hints) {
+      _text.selection = const TextSelection.collapsed(offset: 0);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
   }
 
@@ -74,43 +80,73 @@ class _TextSheetState extends State<_TextSheet> {
     final value = _value(saved);
     if (value != _shown) {
       _shown = value;
-      if (value != _value(_text.text)) {
+      if (saved.trim() != _sent.trim() &&
+          (!_touched || _text.text.isEmpty) &&
+          value != _value(_text.text)) {
         _text.text = saved;
+        _touched = false;
       }
     }
   }
 
   void _typed(String _) {
+    _touched = true;
     _pause?.cancel();
-    _pause = Timer(const Duration(milliseconds: 800), _save);
+    _pause = Timer(const Duration(milliseconds: 800), () {
+      if (_hints || _text.text.trim().isNotEmpty) {
+        _save(_text.text);
+      }
+    });
   }
 
-  void _save() {
+  void _save(String text) {
     _pause?.cancel();
-    _pause = null;
-    final value = _value(_text.text);
-    if (value == _value(_saved)) {
+    _touched = false;
+    if (_value(text) == _value(_saved)) {
       return;
     }
     if (!_hints) {
-      _shown = value;
-      unawaited(_app.change({_setting: _text.text}, gesture: _gesture));
+      _sent = text;
+      unawaited(
+        text.trim().isEmpty
+            ? _restore()
+            : _app.change({_setting: text}, gesture: _gesture, view: _view),
+      );
       return;
     }
-    var terms = hintTerms(_text.text);
+    var terms = hintTerms(text);
     final most = _app.core.rule(_setting)?.maxItems ?? terms.length;
     if (terms.length > most) {
       terms = terms.take(most).toList();
       _app.say('snackbar.custom_vocabulary_limit', values: {'max_terms': most});
     }
-    _shown = terms.join('\n');
-    unawaited(_app.change({_setting: terms}, gesture: _gesture));
+    _sent = terms.join(', ');
+    unawaited(_app.change({_setting: terms}, gesture: _gesture, view: _view));
+  }
+
+  Future<void> _restore() => _app.recorded(
+    () => _app.core.settings.apply({_setting: ''}),
+    view: _view,
+  );
+
+  Future<void> _reset() async {
+    if (_text.text.trim().isNotEmpty) {
+      _save(_text.text);
+    }
+    _sent = '';
+    await _restore();
+    if (mounted) {
+      _text.text = _saved;
+      _touched = false;
+    }
   }
 
   @override
   void dispose() {
-    if (_pause != null) {
-      _save();
+    _pause?.cancel();
+    final text = _text.text;
+    if (_touched) {
+      scheduleMicrotask(() => _save(text));
     }
     _app.core.settings.removeListener(_changed);
     _text.dispose();
@@ -132,18 +168,7 @@ class _TextSheetState extends State<_TextSheet> {
             width: 220,
             child: Align(
               alignment: Alignment.centerRight,
-              child: FlatWord(
-                text('settings.reset_prompt'),
-                onTap: () {
-                  _pause?.cancel();
-                  _pause = null;
-                  unawaited(
-                    _app.recorded(
-                      () => _app.core.run(const PromptResetCommand()),
-                    ),
-                  );
-                },
-              ),
+              child: FlatWord(text('settings.reset_prompt'), onTap: _reset),
             ),
           ),
         SheetBody(

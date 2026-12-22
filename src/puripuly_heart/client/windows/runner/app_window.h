@@ -39,7 +39,9 @@ class AppWindow {
   void HandleCall(const flutter::MethodCall<Value> &call,
                   std::unique_ptr<flutter::MethodResult<Value>> result);
   void Tell(const char *event);
+  SIZE Fitting(HMONITOR monitor, RECT *work) const;
   RECT Placement() const;
+  void Refit(const RECT &wanted);
   void Activate();
   void Retire();
   void SetClickThrough(bool enabled);
@@ -60,6 +62,7 @@ class AppWindow {
   std::unique_ptr<flutter::MethodChannel<Value>> channel_;
   std::vector<HWINEVENTHOOK> hooks_;
   std::vector<HWND> ahead_;
+  bool closing_ = false;
   bool order_pending_ = false;
   bool others_moved_ = false;
 };

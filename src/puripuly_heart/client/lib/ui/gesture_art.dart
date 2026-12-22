@@ -235,6 +235,7 @@ void paintRings(
   double since, {
   required int level,
   double? reach,
+  double width = 11,
 }) {
   final end = reach ?? .95 + level / 3 * .55;
   final stroke = Paint()..style = PaintingStyle.stroke;
@@ -252,7 +253,7 @@ void paintRings(
       center,
       radius * scale,
       stroke
-        ..strokeWidth = 11 * scale
+        ..strokeWidth = width * scale
         ..color = color.withValues(alpha: color.a * shown),
     );
   }
@@ -267,6 +268,7 @@ class HoldPainter extends CustomPainter {
     required this.center,
     required this.scale,
     required this.ringRadius,
+    this.ringWidth = 11,
     this.level = 2,
     this.reach,
     this.haptics = false,
@@ -280,6 +282,7 @@ class HoldPainter extends CustomPainter {
   final Offset center;
   final double scale;
   final double ringRadius;
+  final double ringWidth;
   final int level;
   final double? reach;
   final bool haptics;
@@ -304,6 +307,7 @@ class HoldPainter extends CustomPainter {
       now - .84,
       level: level,
       reach: reach,
+      width: ringWidth,
     );
     final pop = this.pop;
     final grown = pop == null

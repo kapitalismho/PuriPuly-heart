@@ -73,7 +73,7 @@ class SlabCard extends StatelessWidget {
                 children: [
                   FitText(label, size: 42, lines: lines, height: 1.2),
                   if (about.isNotEmpty) ...[
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 21),
                     SizedBox(
                       height: 70,
                       child: FitText(about, size: 24, lines: 2, height: 1.35),

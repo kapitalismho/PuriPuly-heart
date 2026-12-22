@@ -4,6 +4,7 @@ import asyncio
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import reduce
 from typing import TYPE_CHECKING
 
 from puripuly_heart.app.agent_chat_presentation import (
@@ -46,10 +47,13 @@ def _last_reply(snapshot: AgentChatSnapshot) -> int | None:
 
 def _done_parts(snapshot: AgentChatSnapshot) -> list[object]:
     subjects, others = done_labels(snapshot.tool_results, as_message)
-    return [
-        *(as_message("agent_chat.status.check.done", subject=subject) for subject in subjects),
-        *others,
-    ]
+    if not subjects:
+        return others
+    checked = reduce(
+        lambda first, next: as_message("agent_chat.status.check.list", first=first, next=next),
+        subjects,
+    )
+    return [as_message("agent_chat.status.check.done", subject=checked), *others]
 
 
 def _status(snapshot: AgentChatSnapshot) -> dict[str, object] | None:
@@ -253,9 +257,15 @@ class Dictation:
 
 class ChatProjection:
     def __init__(
-        self, store: StateStore, owner: AgentChatPort | None, history: ConversationHistory
+        self,
+        store: StateStore,
+        owner: AgentChatPort | None,
+        history: ConversationHistory,
+        *,
+        watched: Callable[[], bool],
     ) -> None:
         self._store = store
+        self._watched = watched
         self.owner = owner
         self.dictation = Dictation(self.refresh)
         self.failed_keys: set[str] = set()
@@ -288,7 +298,11 @@ class ChatProjection:
             self._status_lines.clear()
         self._record_status(snapshot)
         self._messages = snapshot.messages
-        self._store.set("chat", self._section(snapshot))
+        section = self._section(snapshot)
+        self._store.set("chat", section)
+        shown = next(iter(section["cards"]), None)
+        if shown is not None and shown["kind"] == "report" and self._watched():
+            self.owner.mark_report_displayed(shown["id"])
         self._store.replace_items(
             "chat_messages",
             {
@@ -372,7 +386,7 @@ class ChatProjection:
             ),
             "dictation": {
                 "active": self.dictation.active,
-                "text": self.dictation.text if self.dictation.active else "",
+                "text": self.dictation.text,
             },
         }
 

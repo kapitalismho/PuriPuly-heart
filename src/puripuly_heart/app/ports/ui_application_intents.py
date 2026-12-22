@@ -152,7 +152,7 @@ class UiProviderRuntimePort(Protocol):
     async def connect_openrouter_via_pkce(
         self,
         *,
-        target: OpenRouterPkceTarget,
+        target: OpenRouterPkceTarget | None,
         launch_source: str,
         open_browser: bool = True,
         authorization_url_sink: Callable[[str], None] | None = None,

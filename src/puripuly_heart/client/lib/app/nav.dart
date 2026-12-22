@@ -34,6 +34,8 @@ enum Place {
   };
 }
 
+typedef Where = (Place place, int page);
+
 enum CoverTone { plain, warn, hot }
 
 abstract class CoverPage {
@@ -50,12 +52,14 @@ abstract class CoverPage {
 }
 
 final class OpenCover {
-  OpenCover(this.page, this.origin);
+  OpenCover(this.page, this.origin, this.layer);
 
   final CoverPage page;
   final PressOrigin? origin;
+  final int layer;
   final key = GlobalKey();
   final shake = ValueNotifier(0);
+  bool Function()? onEscape;
   bool washed = false;
 }
 
@@ -103,15 +107,19 @@ final class Nav extends ChangeNotifier {
   Arrival arrival = Arrival.enter;
   int visit = 0;
   String? fold;
-  int page = 0;
+  final _pages = <Place, int>{};
   Aside? aside;
   final covers = <OpenCover>[];
   final leaving = <OpenCover>[];
   final _past = <Spot>[];
   final _next = <Spot>[];
   Spot _now = const Spot(Place.dash, null, []);
+  final _origins = Expando<PressOrigin>();
   bool _travelling = false;
+  int _layer = 0;
 
+  int get page => _pages[place] ?? 0;
+  Where get view => (place, page);
   OpenCover? get top => covers.lastOrNull;
 
   List<CoverPage> get _kept => [
@@ -121,7 +129,7 @@ final class Nav extends ChangeNotifier {
 
   Spot get _here => Spot(place, aside, _kept);
 
-  void _track() {
+  void _track({required bool closing}) {
     final here = _here;
     if (_travelling) {
       return;
@@ -130,18 +138,21 @@ final class Nav extends ChangeNotifier {
       _now = here;
       return;
     }
-    if (_past.isNotEmpty && _past.last == here) {
+    if (closing && _past.isNotEmpty && _past.last == here) {
       _past.removeLast();
       _next.add(_now);
     } else {
       _past.add(_now);
+      if (_past.length > 60) {
+        _past.removeAt(0);
+      }
       _next.clear();
     }
     _now = here;
   }
 
-  void _changed() {
-    _track();
+  void _changed({bool closing = false}) {
+    _track(closing: closing);
     notifyListeners();
   }
 
@@ -154,7 +165,6 @@ final class Nav extends ChangeNotifier {
     visit++;
     place = to;
     fold = null;
-    page = 0;
     aside = null;
     _changed();
   }
@@ -171,7 +181,7 @@ final class Nav extends ChangeNotifier {
   void setAside(Aside? value) {
     if (aside != value) {
       aside = value;
-      _changed();
+      _changed(closing: value == null);
     }
   }
 
@@ -180,14 +190,18 @@ final class Nav extends ChangeNotifier {
     if (to < 0 || to >= place.pages) {
       return false;
     }
-    page = to;
+    _pages[place] = to;
     fold = null;
     notifyListeners();
     return true;
   }
 
-  void open(CoverPage cover) {
-    covers.add(OpenCover(cover, PressOrigin.current));
+  void open(CoverPage page, {PressOrigin? origin}) {
+    final from = origin ?? PressOrigin.current;
+    if (from != null && !_travelling) {
+      _origins[page] = from;
+    }
+    covers.add(OpenCover(page, _origins[page], _layer++));
     _changed();
   }
 
@@ -200,7 +214,7 @@ final class Nav extends ChangeNotifier {
     }
     final cover = covers.removeAt(index)..washed = wash;
     leaving.add(cover);
-    _changed();
+    _changed(closing: true);
   }
 
   void left(OpenCover cover) {
@@ -243,7 +257,7 @@ final class Nav extends ChangeNotifier {
       close();
       return;
     }
-    if (fold != null && place != Place.overlay) {
+    if (cover == null && fold != null && place != Place.overlay) {
       setFold(null);
       return;
     }
@@ -261,6 +275,9 @@ final class Nav extends ChangeNotifier {
 
   void up() {
     final cover = top;
+    if (cover?.onEscape?.call() ?? false) {
+      return;
+    }
     if (cover != null) {
       cover.page.required ? cover.shake.value++ : close();
     } else if (fold != null && place != Place.overlay) {

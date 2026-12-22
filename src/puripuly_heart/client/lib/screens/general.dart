@@ -7,6 +7,7 @@ import '../covers/osc_cover.dart';
 import '../ui/fit_text.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
+import '../ui/reverted.dart';
 import '../ui/tokens.dart';
 import 'setting_card.dart';
 
@@ -63,10 +64,13 @@ class GeneralScreen extends StatelessWidget {
                           ),
                       ]
                     : [
-                        KeyCap(
-                          locale.$2,
-                          size: KeySize.value,
-                          onTap: () => app.nav.setFold('locale'),
+                        Reverted(
+                          fields: const {'locale'},
+                          child: KeyCap(
+                            locale.$2,
+                            size: KeySize.value,
+                            onTap: () => app.nav.setFold('locale'),
+                          ),
                         ),
                       ],
               ),
@@ -96,12 +100,15 @@ class GeneralScreen extends StatelessWidget {
                   ),
                 ),
                 keys: [
-                  KeyCap(
-                    text(
-                      'settings.chatbox_source.${settings.text('chatbox.source')}',
+                  Reverted(
+                    fields: const {'chatbox.source', 'chatbox.custom_format'},
+                    child: KeyCap(
+                      text(
+                        'settings.chatbox_source.${settings.text('chatbox.source')}',
+                      ),
+                      size: KeySize.value,
+                      onTap: () => app.nav.open(ChatboxCover()),
                     ),
-                    size: KeySize.value,
-                    onTap: () => app.nav.open(ChatboxCover()),
                   ),
                 ],
               ),
@@ -122,10 +129,13 @@ class GeneralScreen extends StatelessWidget {
                   ),
                 ),
                 keys: [
-                  KeyCap(
-                    text('settings.osc.mode.$mode'),
-                    size: KeySize.value,
-                    onTap: () => app.nav.open(OscCover()),
+                  Reverted(
+                    fields: const {'osc.connection'},
+                    child: KeyCap(
+                      text('settings.osc.mode.$mode'),
+                      size: KeySize.value,
+                      onTap: () => app.nav.open(OscCover()),
+                    ),
                   ),
                 ],
               ),

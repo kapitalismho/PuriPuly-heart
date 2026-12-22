@@ -182,9 +182,9 @@ class FakeRuntimeEffects:
     async def prepare_overlay_persistence(
         self,
         _previous_settings: AppSettingsVNext,
-        _next_settings: AppSettingsVNext,
-    ) -> None:
-        return None
+        next_settings: AppSettingsVNext,
+    ) -> AppSettingsVNext:
+        return next_settings
 
     def restore_memory(self, _settings: AppSettingsVNext) -> None:
         return None

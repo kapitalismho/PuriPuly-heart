@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -218,11 +219,14 @@ class BigWord extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => Text(
-    text,
-    softWrap: false,
-    style: bigWordStyle(size)
-        .copyWith(color: color ?? Tones.of(context).onActive),
+  Widget build(BuildContext context) => Transform.translate(
+    offset: Offset(size * .0175, 0),
+    child: Text(
+      text,
+      softWrap: false,
+      style: bigWordStyle(size)
+          .copyWith(color: color ?? Tones.of(context).onActive),
+    ),
   );
 }
 
@@ -254,20 +258,27 @@ class _AboutScreenState extends State<AboutScreen>
   )..forward();
   int? _top;
   int? _pointed;
+  Timer? _leaving;
 
   @override
   void dispose() {
     _pop.dispose();
+    _leaving?.cancel();
     super.dispose();
   }
 
-  void _point(int index, bool over) => setState(() {
+  void _point(int index, bool over) {
     if (over) {
-      _top = _pointed = index;
+      _leaving?.cancel();
+      setState(() => _top = _pointed = index);
     } else if (_pointed == index) {
-      _pointed = null;
+      setState(() => _pointed = null);
+      _leaving = Timer(
+        const Duration(milliseconds: 160),
+        () => setState(() => _top = null),
+      );
     }
-  });
+  }
 
   @override
   Widget build(BuildContext context) {

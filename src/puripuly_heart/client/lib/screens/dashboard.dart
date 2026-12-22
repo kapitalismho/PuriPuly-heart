@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../app/model.dart';
 import '../app/nav.dart';
 import '../app/stage.dart';
+import '../core/link.dart';
 import '../core/protocol.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
@@ -93,9 +94,15 @@ class PowerTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = context.app;
     return ListenableBuilder(
-      listenable: Listenable.merge([app.core.dashboard, app.wanted]),
+      listenable: Listenable.merge([
+        app.core.dashboard,
+        app.core.phase,
+        app.core.catalog,
+        app.wanted,
+      ]),
       builder: (context, _) {
-        final state = look(app.core.dashboard.value, power);
+        final failed = app.core.phase.value == LinkPhase.failed;
+        final state = look(failed ? null : app.core.dashboard.value, power);
         final wanted = app.wanted.value[power];
         final on = wanted ?? state.on;
         final starting = wanted == true || (wanted == null && state.starting);
@@ -109,56 +116,131 @@ class PowerTile extends StatelessWidget {
         final text = label == 'link'
             ? app.text('dashboard.link_label')
             : app.text('dashboard.${label}_label');
-        return Slab(
-          kind: tileKind(context, warn: state.warning && !on && !starting),
-          on: on || starting,
-          label: text,
-          onTap: () => app.power(power, on: !(on || starting)),
-          overlay: state.linked
-              ? (context, hover) => _Lift(shown: hover)
-              : null,
-          child: TileFace(
-            icon: starting ? const Ring() : Glyph(icon, size: 80),
+        final warn = state.warning && !starting;
+        final tile = _WarnShake(
+          warn: warn,
+          child: Slab(
+            kind: tileKind(context, warn: warn),
+            on: on || starting,
+            toggle: true,
             label: text,
+            onTap: () => app.power(power, on: !(on || starting)),
+            child: TileFace(
+              icon: starting ? const Ring() : Glyph(icon, size: 80),
+              label: text,
+            ),
           ),
         );
+        return power == Power.listen
+            ? _LinkBehind(linked: state.linked, child: tile)
+            : tile;
       },
     );
   }
 }
 
-class _Lift extends StatelessWidget {
-  const _Lift({required this.shown});
+class _WarnShake extends StatefulWidget {
+  const _WarnShake({required this.warn, required this.child});
 
-  final bool shown;
+  final bool warn;
+  final Widget child;
 
   @override
-  Widget build(BuildContext context) => Align(
-    alignment: Alignment.bottomCenter,
-    child: AnimatedOpacity(
-      duration: Time.hover,
-      opacity: shown ? 1 : 0,
-      child: Pressable(
-        focusable: false,
-        onTap: () => context.app.nav.go(Place.link),
-        label: context.app.text('settings.subtab.sharing'),
-        builder: (context, hover, down) {
-          final ink = Ink.of(context);
-          return Container(
-            height: 72,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: ink.withValues(alpha: hover ? .28 : .18),
-              borderRadius: const BorderRadius.vertical(
-                bottom: Radius.circular(panelRadius),
+  State<_WarnShake> createState() => _WarnShakeState();
+}
+
+class _WarnShakeState extends State<_WarnShake> {
+  final _signal = ValueNotifier(0);
+
+  @override
+  void didUpdateWidget(_WarnShake old) {
+    super.didUpdateWidget(old);
+    if (widget.warn && !old.warn) {
+      _signal.value++;
+    }
+  }
+
+  @override
+  void dispose() {
+    _signal.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ShakeOn(signal: _signal, by: 6, child: widget.child);
+}
+
+class _LinkBehind extends StatefulWidget {
+  const _LinkBehind({required this.linked, required this.child});
+
+  final bool linked;
+  final Widget child;
+
+  @override
+  State<_LinkBehind> createState() => _LinkBehindState();
+}
+
+class _LinkBehindState extends State<_LinkBehind> {
+  static const _peek = 72.0;
+  static const _tuck = 32.0;
+
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tones = Tones.of(context);
+    final shown = widget.linked && _hover;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          if (widget.linked)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 0,
+              height: _peek + _tuck - 16,
+              child: AnimatedOpacity(
+                duration: Time.hover,
+                curve: Curve$.out,
+                opacity: shown ? 1 : 0,
+                child: Pressable(
+                  onTap: () => context.app.nav.go(Place.link),
+                  radius: panelRadius,
+                  face: tones.container,
+                  label: context.app.text('settings.subtab.sharing'),
+                  builder: (context, hover, down) => Container(
+                    padding: const EdgeInsets.only(top: _tuck),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: hover ? tones.skin : tones.container,
+                      borderRadius: BorderRadius.circular(panelRadius),
+                    ),
+                    child: DrawnIcon(
+                      Drawn.go,
+                      size: 34,
+                      color: tones.onContainer,
+                    ),
+                  ),
+                ),
               ),
             ),
-            child: const DrawnIcon(Drawn.go, size: 36),
-          );
-        },
+          AnimatedPositioned(
+            duration: Time.hover,
+            curve: Curve$.out,
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: shown ? _peek : 0,
+            child: widget.child,
+          ),
+        ],
       ),
-    ),
-  );
+    );
+  }
 }
 
 typedef _Shown = ({
@@ -187,8 +269,50 @@ class _DisplayState extends State<Display> {
   static final _random = _hints[Random().nextInt(_hints.length)];
   static const _yielding = {'overlay_fallback', 'overlay_failure'};
 
+  late final AppModel _app = context.app;
+  final _entry = FocusNode(debugLabel: 'dashboard entry');
   String? _turn;
+  String? _echo;
   double _cap = 48;
+  Key? _key;
+  String? _spoken;
+  String? _warned;
+  bool _urgent = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _app.entryFocus = _entry;
+    _entry.addListener(_left);
+  }
+
+  void _left() {
+    if (!_entry.hasFocus) {
+      _app.typing('');
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_app.entryFocus == _entry) {
+      _app.entryFocus = null;
+    }
+    _entry
+      ..removeListener(_left)
+      ..dispose();
+    _app.typing('');
+    super.dispose();
+  }
+
+  void _weigh(String? warning, String? spoken) {
+    if (warning != _warned) {
+      _urgent = warning != null;
+    } else if (spoken != _spoken) {
+      _urgent = false;
+    }
+    _warned = warning;
+    _spoken = spoken;
+  }
 
   _Shown _content(AppModel app, {Notice? notice}) {
     final text = app.text;
@@ -199,6 +323,13 @@ class _DisplayState extends State<Display> {
       LiveStateLatest.peer => live!.peer,
       null => null,
     };
+    final failed = app.core.phase.value == LinkPhase.failed;
+    final state = failed ? null : app.core.dashboard.value;
+    final warning = state == null ? null : _warning(state);
+    _weigh(
+      warning == null ? null : text.message(warning),
+      echo ?? (turn == null ? null : '${live!.latest!.value}:${turn.id}'),
+    );
     if (notice != null &&
         !((notice.working || _yielding.contains(notice.id)) &&
             (echo != null || turn != null))) {
@@ -209,6 +340,9 @@ class _DisplayState extends State<Display> {
         translated: false,
         source: false,
       );
+    }
+    if (_urgent) {
+      return _status(text.message(warning!));
     }
     if (echo != null) {
       return (
@@ -232,36 +366,33 @@ class _DisplayState extends State<Display> {
         );
       }
     }
-    final state = app.core.dashboard.value;
-    final warning = switch (state) {
-      null => null,
-      _ when state.talk.state == CaptureTileState.warning => state.talk.message,
-      _ when state.listen.state == CaptureTileState.warning =>
-        state.listen.message,
-      _ when state.translation.state == TileState.warning =>
-        state.translation.message,
-      _ when state.captions.state == TileState.warning =>
-        state.captions.message,
-      _ => null,
-    };
-    final status = switch (state) {
+    return _status(switch (state) {
       _ when warning != null => text.message(warning),
-      null => text('core.starting'),
+      null => text(failed ? 'display.disconnected' : 'core.starting'),
+      _ when state.talk.code == 'stopping' => text('display.stopping'),
       _
           when state.talk.state == CaptureTileState.starting ||
               state.listen.state == CaptureTileState.starting =>
         text('display.connecting'),
       _ when state.talk.on || state.listen.on => text('display.connected'),
       _ => text('display.disconnected'),
-    };
-    return (
-      id: 'status:$status',
-      text: status,
-      language: null,
-      translated: false,
-      source: false,
-    );
+    });
   }
+
+  static _Shown _status(String text) => (
+    id: 'status:$text',
+    text: text,
+    language: null,
+    translated: false,
+    source: false,
+  );
+
+  static Message? _warning(DashboardState state) => [
+    if (state.talk.state == CaptureTileState.warning) state.talk.message,
+    if (state.listen.state == CaptureTileState.warning) state.listen.message,
+    if (state.translation.state == TileState.warning) state.translation.message,
+    if (state.captions.state == TileState.warning) state.captions.message,
+  ].nonNulls.firstOrNull;
 
   @override
   Widget build(BuildContext context) {
@@ -277,23 +408,33 @@ class _DisplayState extends State<Display> {
           child: ListenableBuilder(
             listenable: Listenable.merge([
               app.core.dashboard,
+              app.core.phase,
               app.core.notices,
               app.core.live,
+              app.core.catalog,
               app.echo,
             ]),
             builder: (context, _) {
               final notice = app.core.notices.value.firstOrNull;
               final shown = _content(app, notice: notice);
               if (shown.id != _turn) {
+                final landed =
+                    _echo != null && shown.source && shown.text == _echo;
                 _turn = shown.id;
-                _cap = 48;
+                _echo = shown.id == 'echo' ? shown.text : null;
+                if (!landed) {
+                  _cap = 48;
+                  _key = UniqueKey();
+                }
               }
+              final key = shown.translated
+                  ? ValueKey('${shown.id}:translated')
+                  : _key!;
               final action = shown.id.startsWith('notice:')
                   ? notice?.action
                   : null;
               final body = MarkedText(
                 shown.text,
-                key: ValueKey('${shown.id}:${shown.translated}'),
                 size: 48,
                 cap: shown.translated ? _cap : null,
                 height: 1.36,
@@ -303,7 +444,7 @@ class _DisplayState extends State<Display> {
                 onSized: (size) => shown.source ? _cap = size : null,
               );
               return Rise(
-                key: ValueKey('${shown.id}:${shown.translated}'),
+                key: key,
                 child: action?.label == null
                     ? Align(
                         alignment: Alignment.topLeft,
@@ -334,13 +475,16 @@ class _DisplayState extends State<Display> {
           bottom: 24,
           child: Well(
             height: 66,
-            child: Entry(
-              controller: app.dashText,
-              focusNode: app.entryFocus,
-              hint: app.text(app.newcomer ? _hints.first : _random),
-              hintSize: 24,
-              onChanged: app.typing,
-              onSubmitted: app.submit,
+            child: ValueListenableBuilder(
+              valueListenable: app.core.catalog,
+              builder: (context, text, _) => Entry(
+                controller: app.dashText,
+                focusNode: _entry,
+                hint: text(app.newcomer ? _hints.first : _random),
+                hintSize: 24,
+                onChanged: app.typing,
+                onSubmitted: app.submit,
+              ),
             ),
           ),
         ),

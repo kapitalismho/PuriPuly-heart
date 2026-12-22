@@ -131,11 +131,13 @@ class ZeroconfOscQueryService(OscQueryServicePort):
 
     async def stop(self) -> None:
         await self.unadvertise_receiver()
-        for browser in self._browsers:
+        self._loop = None
+        browsers = tuple(self._browsers)
+        self._browsers.clear()
+        for browser in browsers:
             cancel = getattr(browser, "cancel", None)
             if callable(cancel):
-                cancel()
-        self._browsers.clear()
+                await asyncio.to_thread(cancel)
         await self._callback_scope.close()
         self._callback_scope = LifecycleScope("ZeroconfOscQueryService")
         zeroconf = self._zeroconf
@@ -147,7 +149,6 @@ class ZeroconfOscQueryService(OscQueryServicePort):
         self._services.clear()
         self._raw_services.clear()
         self._services_changed = None
-        self._loop = None
         self.started = False
 
     async def discover_vrchat(
@@ -416,6 +417,9 @@ class ZeroconfOscQueryService(OscQueryServicePort):
         name: str,
         state_change: object,
     ) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
         state_name = getattr(state_change, "name", str(state_change)).casefold()
         removed = state_name == "removed"
         info = None
@@ -426,9 +430,6 @@ class ZeroconfOscQueryService(OscQueryServicePort):
                     info = get_info(service_type, name, timeout=1000)
                 except Exception as exc:
                     self._observation_failure(exc, "discovery")
-        loop = self._loop
-        if loop is None or loop.is_closed():
-            return
         with contextlib.suppress(RuntimeError):
             loop.call_soon_threadsafe(
                 self._queue_service_update,

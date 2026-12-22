@@ -185,6 +185,7 @@ class _NoticeState extends State<_Notice> with SingleTickerProviderStateMixin {
                       center: const Offset(190, 250),
                       scale: 1.4,
                       ringRadius: 118 * 1.4,
+                      ringWidth: 11 * 1.4,
                       reach: .95,
                     ),
                   ),
@@ -290,11 +291,14 @@ class _PhraseRollState extends State<_PhraseRoll>
   Widget build(BuildContext context) {
     final phrases = voicePhrases(context.app.text);
     final phrase = phrases[_index % phrases.length];
-    final style = DefaultTextStyle.of(context).style;
     final ink = Tones.of(context).onPrimary;
-    final size = math.min(
-      86.0,
-      widget.width / (textWidth(phrase.done, style, 100) / 100 + .24),
+    final style = flatStyle(context);
+    final size = lineSize(
+      phrase.done,
+      style,
+      width: widget.width,
+      size: 86,
+      margin: .24,
     );
     return AnimatedBuilder(
       animation: _clock,
@@ -319,17 +323,17 @@ class _PhraseRollState extends State<_PhraseRoll>
             phrase.said,
             softWrap: false,
             style: style.copyWith(
-              fontSize: fitRows(
+              fontSize: lineSize(
                 phrase.said,
                 style,
                 width: widget.width,
                 size: 48,
-              ).size,
+              ),
               color: ink,
             ),
           ),
           Padding(
-            padding: EdgeInsets.only(top: 24, left: size * .12),
+            padding: EdgeInsets.only(top: 24, left: strokeInset(size)),
             child: StrokeText(
               phrase.done,
               size: size,
@@ -461,13 +465,7 @@ class _VoiceIntroState extends State<VoiceIntro> with TickerProviderStateMixin {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _script?.dispose();
-    _script = _Script(
-      text: context.app.text,
-      style: DefaultTextStyle.of(context).style
-          .copyWith(color: Tones.of(context).onPrimary),
-      right: widget.right,
-      phrase: widget.phrase,
-    );
+    _script = _Script(context, right: widget.right, phrase: widget.phrase);
   }
 
   @override
@@ -498,12 +496,15 @@ class _VoiceIntroState extends State<VoiceIntro> with TickerProviderStateMixin {
 }
 
 final class _Script {
-  _Script({
-    required Catalog text,
-    required TextStyle style,
+  _Script(
+    BuildContext context, {
     required this.right,
     required VoicePhrase phrase,
   }) {
+    final text = context.app.text;
+    final ink = Tones.of(context).onPrimary;
+    final style = flatStyle(context).copyWith(color: ink);
+
     _Word word(
       String key,
       double size,
@@ -511,10 +512,11 @@ final class _Script {
       required double show,
       required double hide,
     }) {
-      final fitted = fitRows(text(key), style, width: _wordWidth, size: size);
+      final shown = text(key);
+      final fitted = lineSize(shown, style, width: _wordWidth, size: size);
       final painter = _painter(
-        fitted.rows.join('\n'),
-        style.copyWith(fontSize: fitted.size, height: 1.15),
+        shown,
+        style.copyWith(fontSize: fitted, height: strokeHeight),
       );
       return _Word(
         painter,
@@ -530,11 +532,11 @@ final class _Script {
       word('settings.voice.step.speak', 128, 230, show: 4.55, hide: 6.45),
     ];
 
-    final share = textWidth(phrase.said, style, 100) / 100;
-    final size = math.min(50.0, _wordWidth / share);
+    final size = lineSize(phrase.said, style, width: _wordWidth, size: 50);
+    final typed = style.copyWith(fontSize: size, height: 1.3);
     final runes = [
       for (final char in phrase.said.characters)
-        (char, textWidth(char, style, size)),
+        (char, textWidth(char, typed, size)),
     ];
     final length = runes.fold(0.0, (sum, item) => sum + item.$2);
     var cursor = right ? designWidth - _edge - length : _edge;
@@ -542,15 +544,20 @@ final class _Script {
     letters = [
       for (final (index, (char, width)) in runes.indexed)
         _Letter(
-          _painter(char, style.copyWith(fontSize: size, height: 1.3)),
+          _painter(char, typed),
           Offset(cursor, 424),
           mouth - Offset((cursor += width) - width / 2, 424 + size * .65),
           4.8 + index * 1.4 / runes.length,
         ),
     ];
 
-    final doneShare = textWidth(phrase.done, style, 100) / 100;
-    doneSize = math.min(128, _wordWidth / (doneShare + .24));
+    doneSize = lineSize(
+      phrase.done,
+      style,
+      width: _wordWidth,
+      size: 128,
+      margin: .24,
+    );
     final painter = _painter(
       phrase.done,
       style.copyWith(fontSize: doneSize, height: strokeHeight),

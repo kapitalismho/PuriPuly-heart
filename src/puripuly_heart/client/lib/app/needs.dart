@@ -9,6 +9,7 @@ import '../covers/models_cover.dart';
 import '../covers/server_cover.dart';
 import '../covers/sign_in_cover.dart';
 import '../covers/text_cover.dart';
+import '../ui/press.dart';
 import 'model.dart';
 import 'nav.dart';
 
@@ -18,12 +19,15 @@ bool openNeed(
   VoidCallback? then,
   VoidCallback? useLocal,
   bool translate = false,
+  bool warn = false,
+  int? slot,
+  PressOrigin? origin,
 }) {
   final CoverPage? page = switch (need.kind) {
     NeedKind.credential => coverForKey(
       app,
       need.id,
-      warn: true,
+      warn: warn,
       then: then,
       useLocal: useLocal,
     ),
@@ -42,10 +46,10 @@ bool openNeed(
       'custom_stt' => Server.recognition,
       'photo' => Server.photo,
       _ => Server.translation,
-    }),
-    NeedKind.extension => ExtensionCover(),
+    }, slot: slot),
+    NeedKind.extension => ExtensionCover(slot: slot),
     NeedKind.setting when need.id == 'translation.http_extension_id' =>
-      ExtensionCover(),
+      ExtensionCover(slot: slot),
     NeedKind.consent when need.id == 'peer_translation' =>
       ConsentCover.listening(then ?? () {}),
     NeedKind.consent when need.id == 'direct_link' => LinkNotice(
@@ -56,12 +60,16 @@ bool openNeed(
   };
   if (page == null) {
     if (need.kind == NeedKind.setting) {
-      app.nav.go(Place.translation);
-      return true;
+      app.nav.go(switch (need.id.split('.').first) {
+        'audio' => Place.audio,
+        'photo' => Place.photo,
+        'overlay' => Place.overlay,
+        _ => Place.translation,
+      });
     }
     return false;
   }
-  app.nav.open(page);
+  app.nav.open(page, origin: origin);
   return true;
 }
 
@@ -74,6 +82,8 @@ void openSection(AppModel app, String section, String? provider) {
         app.nav.open(coverForKey(app, id));
       } else if (provider == 'chatgpt') {
         app.nav.open(SignInCover(Provider.chatgpt));
+      } else {
+        app.nav.open(KeysCover());
       }
     case 'photo':
       app.nav.go(Place.photo);

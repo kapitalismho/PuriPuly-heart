@@ -1741,7 +1741,7 @@ class SettingsApplicationOwner:
         notice_only = set(patch_values) == {"intent.osc.activation_notice_enabled"}
         next_settings = copy.deepcopy(next_settings)
         if not notice_only:
-            await self.runtime_effects.prepare_overlay_persistence(
+            next_settings = await self.runtime_effects.prepare_overlay_persistence(
                 base_settings,
                 next_settings,
             )

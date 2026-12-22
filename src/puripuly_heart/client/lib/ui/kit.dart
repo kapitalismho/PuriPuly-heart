@@ -1,14 +1,15 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'enter.dart';
+import 'entry_menu.dart';
 import 'fit_text.dart';
 import 'fonts.dart';
 import 'icons.dart';
 import 'press.dart';
+import 'rise.dart';
 import 'slab.dart';
 import 'tokens.dart';
 
@@ -48,6 +49,7 @@ SlabKind keyKind(
   required double depth,
   KeyTone tone = KeyTone.normal,
   bool strong = false,
+  bool calm = false,
   double radius = 18,
 }) {
   final tones = Tones.of(context);
@@ -77,7 +79,7 @@ SlabKind keyKind(
     face: face,
     edge: edge,
     ink: ink,
-    hoverInk: hover,
+    hoverInk: calm ? ink : hover,
     onFace: tones.primary,
     onEdge: tones.primaryEdge,
     onInk: tones.onPrimary,
@@ -104,6 +106,10 @@ class KeyCap extends StatelessWidget {
     this.depth,
     this.onBlocked,
     this.strong,
+    this.margin = 14,
+    this.lines = 2,
+    this.noteLines = 1,
+    this.rise,
   });
 
   final String label;
@@ -122,6 +128,10 @@ class KeyCap extends StatelessWidget {
   final double? depth;
   final VoidCallback? onBlocked;
   final bool? strong;
+  final double margin;
+  final int lines;
+  final int noteLines;
+  final Duration? rise;
 
   @override
   Widget build(BuildContext context) {
@@ -130,13 +140,23 @@ class KeyCap extends StatelessWidget {
         size == KeySize.value ||
             size == KeySize.middle ||
             size == KeySize.narrow;
-    final text = FitText(
+    final words = FitText(
       label,
       size: textSize ?? size.text,
-      lines: 2,
+      lines: lines,
       align: TextAlign.center,
       height: 1.12,
     );
+    final text = rise == null
+        ? words
+        : Rise(
+            key: ValueKey(label),
+            by: .35 * (textSize ?? size.text),
+            duration: const Duration(milliseconds: 200),
+            delay: rise!,
+            curve: Curve$.cubic,
+            child: words,
+          );
     final key = Slab(
       kind: keyKind(
         context,
@@ -152,7 +172,10 @@ class KeyCap extends StatelessWidget {
       onSecondaryTap: onSecondaryTap,
       label: note.isEmpty ? label : '$label, $note',
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        padding: EdgeInsets.symmetric(
+          horizontal: margin,
+          vertical: note.isEmpty ? 9 : 6.5,
+        ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -170,7 +193,14 @@ class KeyCap extends StatelessWidget {
             if (note.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: FitText(note, size: size.note, opacity: .8, height: 1.2),
+                child: FitText(
+                  note,
+                  size: size.note,
+                  lines: noteLines,
+                  align: TextAlign.center,
+                  opacity: .8,
+                  height: 1.2,
+                ),
               ),
           ],
         ),
@@ -215,23 +245,29 @@ class RoundKey extends StatelessWidget {
 SlabKind tileKind(
   BuildContext context, {
   bool warn = false,
+  bool hovers = true,
   double depth = 16,
   Color? ink,
 }) {
   final tones = Tones.of(context);
+  final rest = ink ?? (warn ? tones.onWarn : tones.label);
   return SlabKind(
     depth: depth,
     radius: panelRadius,
     face: warn ? tones.warn : tones.tonal,
     edge: warn ? tones.warnEdge : tones.edge,
-    ink: ink ?? (warn ? tones.onWarn : tones.label),
-    hoverInk: warn ? tones.onWarn : tones.primary,
+    ink: rest,
+    hoverInk: !hovers
+        ? rest
+        : warn
+        ? tones.onWarn
+        : tones.primary,
     onFace: tones.active,
     onEdge: tones.activeEdge,
     onInk: tones.onActive,
     sink: .62,
     hoverSink: .54,
-    hoverLift: 2,
+    hoverLift: hovers ? 2 : 0,
   );
 }
 
@@ -484,6 +520,8 @@ class Well extends StatelessWidget {
     this.padding = const EdgeInsets.fromLTRB(26, 6, 26, 0),
     this.radius = 18,
     this.enabled = true,
+    this.warn = false,
+    this.lit = false,
   });
 
   final double? height;
@@ -491,12 +529,17 @@ class Well extends StatelessWidget {
   final EdgeInsets padding;
   final double radius;
   final bool enabled;
+  final bool warn;
+  final bool lit;
 
   @override
   Widget build(BuildContext context) {
     final tones = Tones.of(context);
     final well = CustomPaint(
-      painter: _WellPainter(tones.well, tones.edge, radius),
+      painter: warn
+          ? _WellPainter(tones.warn, tones.warnEdge, radius)
+          : _WellPainter(tones.well, tones.edge, radius),
+      foregroundPainter: lit ? _RimPainter(tones.primary, radius) : null,
       child: SizedBox(
         height: height,
         child: Padding(
@@ -509,6 +552,29 @@ class Well extends StatelessWidget {
         ? well
         : IgnorePointer(child: Opacity(opacity: .45, child: well));
   }
+}
+
+class _RimPainter extends CustomPainter {
+  const _RimPainter(this.color, this.radius);
+
+  final Color color;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawRRect(
+    RRect.fromRectAndRadius(
+      (Offset.zero & size).deflate(1.5),
+      Radius.circular(radius - 1.5),
+    ),
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..color = color,
+  );
+
+  @override
+  bool shouldRepaint(_RimPainter old) =>
+      old.color != color || old.radius != radius;
 }
 
 class _WellPainter extends CustomPainter {
@@ -552,6 +618,7 @@ class Entry extends StatelessWidget {
     required this.controller,
     this.focusNode,
     this.size = 28,
+    this.label,
     this.hint,
     this.hintSize,
     this.onSubmitted,
@@ -564,13 +631,16 @@ class Entry extends StatelessWidget {
     this.lineHeight,
     this.align = TextAlign.start,
     this.autofocus = false,
+    this.readOnly = false,
     this.color,
+    this.cursor,
     this.undo,
   });
 
   final TextEditingController controller;
   final FocusNode? focusNode;
   final double size;
+  final String? label;
   final String? hint;
   final double? hintSize;
   final ValueChanged<String>? onSubmitted;
@@ -583,7 +653,9 @@ class Entry extends StatelessWidget {
   final double? lineHeight;
   final TextAlign align;
   final bool autofocus;
+  final bool readOnly;
   final Color? color;
+  final Color? cursor;
   final UndoHistoryController? undo;
 
   @override
@@ -633,7 +705,7 @@ class _EntryFieldState extends State<_EntryField>
       height: entry.lineHeight,
     );
     final strut = StrutStyle.fromTextStyle(style, forceStrutHeight: true);
-    final field = RepaintBoundary(
+    Widget field = RepaintBoundary(
       child: EditableText(
         key: editableTextKey,
         controller: entry.controller,
@@ -642,7 +714,7 @@ class _EntryFieldState extends State<_EntryField>
         scrollController: _scroll,
         style: style,
         strutStyle: strut,
-        cursorColor: tones.primary,
+        cursorColor: entry.cursor ?? tones.primary,
         cursorWidth: 2.5,
         cursorRadius: const Radius.circular(2),
         backgroundCursorColor: tones.label,
@@ -659,6 +731,8 @@ class _EntryFieldState extends State<_EntryField>
         expands: entry.expands,
         textAlign: entry.align,
         autofocus: entry.autofocus,
+        readOnly: entry.readOnly,
+        selectAllOnFocus: false,
         inputFormatters: [
           if (entry.maxLength case final length?)
             LengthLimitingTextInputFormatter(length),
@@ -673,10 +747,31 @@ class _EntryFieldState extends State<_EntryField>
         onChanged: entry.onChanged,
         onEditingComplete: entry.multiline || entry.expands ? null : () {},
         onSubmitted: entry.onSubmitted,
-        contextMenuBuilder: null,
+        contextMenuBuilder: (menu, state) => EntryMenu(
+          from: context,
+          anchor: state.contextMenuAnchors.primaryAnchor,
+          onClose: state.hideToolbar,
+          items: [
+            for (final item in state.contextMenuButtonItems)
+              if (switch (item.type) {
+                    ContextMenuButtonType.cut => MenuWord.cut,
+                    ContextMenuButtonType.copy => MenuWord.copy,
+                    ContextMenuButtonType.paste => MenuWord.paste,
+                    ContextMenuButtonType.selectAll => MenuWord.selectAll,
+                    _ => null,
+                  }
+                  case final word? when item.onPressed != null)
+                (word, item.onPressed!),
+          ],
+        ),
         onTapOutside: (_) {},
       ),
     );
+    if (entry.label ?? entry.hint case final label?) {
+      field = MergeSemantics(
+        child: Semantics(label: label, child: field),
+      );
+    }
     return MouseRegion(
       cursor: SystemMouseCursors.text,
       child: _gestures.buildGestureDetector(
@@ -693,7 +788,7 @@ class _EntryFieldState extends State<_EntryField>
                     valueListenable: entry.controller,
                     builder: (context, value, child) =>
                         Visibility(visible: value.text.isEmpty, child: child!),
-                    child: IgnorePointer(
+                    child: ExcludeSemantics(
                       child: FitText(
                         entry.hint!,
                         size: entry.hintSize ?? entry.size,
@@ -719,7 +814,8 @@ class LabelField extends StatefulWidget {
     this.onSubmitted,
     this.onChanged,
     this.onLeft,
-    this.saved = false,
+    this.stored,
+    this.trailing,
     this.maxLength,
     this.height = 108,
     this.multiline = false,
@@ -734,7 +830,8 @@ class LabelField extends StatefulWidget {
   final ValueChanged<String>? onSubmitted;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onLeft;
-  final bool saved;
+  final String? stored;
+  final Widget? trailing;
   final int? maxLength;
   final double? height;
   final bool multiline;
@@ -781,41 +878,53 @@ class _LabelFieldState extends State<LabelField> {
       child: ValueListenableBuilder(
         valueListenable: widget.controller,
         builder: (context, value, entry) {
+          final stored = widget.stored;
           final small =
               widget.multiline ||
-              widget.saved ||
+              stored != null ||
               _focus.hasFocus ||
               value.text.isNotEmpty;
-          return Stack(
+          final field = Stack(
             children: [
               AnimatedPositioned(
                 duration: Time.hover,
                 curve: Curve$.out,
                 left: 30,
-                right: 30,
+                right: 20,
                 top: small ? 16 : 38,
-                child: IgnorePointer(
-                  child: AnimatedDefaultTextStyle(
+                child: ExcludeSemantics(
+                  child: TweenAnimationBuilder(
                     duration: Time.hover,
                     curve: Curve$.out,
-                    maxLines: 1,
-                    style: DefaultTextStyle.of(context).style.copyWith(
-                      fontSize: small ? 21 : 32,
-                      height: 1.3,
-                      color: Tones.of(context).label,
+                    tween: Tween(end: small ? 21.0 : 32.0),
+                    builder: (context, size, _) => SizedBox(
+                      height: size * 1.3,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FitText(
+                          widget.label,
+                          size: size,
+                          height: 1.3,
+                          color: Tones.of(context).label,
+                        ),
+                      ),
                     ),
-                    child: Text(widget.label, softWrap: false),
                   ),
                 ),
               ),
-              if (widget.saved && value.text.isEmpty)
+              if (stored != null && value.text.isEmpty)
                 Positioned(
                   left: 30,
-                  top: 50,
-                  child: IgnorePointer(
+                  right: 20,
+                  top: 46,
+                  height: 46,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
                     child: FitText(
-                      '••••••••••••',
+                      stored,
                       size: 27,
+                      lines: null,
+                      height: 1.15,
                       color: Tones.of(context).on,
                     ),
                   ),
@@ -835,8 +944,26 @@ class _LabelFieldState extends State<LabelField> {
               ),
             ],
           );
+          return Row(
+            crossAxisAlignment: widget.multiline
+                ? CrossAxisAlignment.stretch
+                : CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: widget.multiline
+                    ? field
+                    : SizedBox(height: widget.height, child: field),
+              ),
+              if (widget.trailing case final trailing?)
+                Padding(
+                  padding: const EdgeInsets.only(right: 26, top: 6),
+                  child: widget.multiline ? Center(child: trailing) : trailing,
+                ),
+            ],
+          );
         },
         child: Entry(
+          label: widget.label,
           controller: widget.controller,
           focusNode: _focus,
           size: widget.multiline ? 23 : 27,
@@ -855,7 +982,8 @@ class _LabelFieldState extends State<LabelField> {
 
 final desktopEntryControls = _EntryControls();
 
-class _EntryControls extends TextSelectionControls {
+class _EntryControls extends TextSelectionControls
+    with TextSelectionHandleControls {
   @override
   Widget buildHandle(
     BuildContext context,
@@ -863,18 +991,6 @@ class _EntryControls extends TextSelectionControls {
     double textLineHeight, [
     VoidCallback? onTap,
   ]) => const SizedBox.shrink();
-
-  @override
-  Widget buildToolbar(
-    BuildContext context,
-    Rect globalEditableRegion,
-    double textLineHeight,
-    Offset selectionMidpoint,
-    List<TextSelectionPoint> endpoints,
-    TextSelectionDelegate delegate,
-    ValueListenable<ClipboardStatus>? clipboardStatus,
-    Offset? lastSecondaryTapDownPosition,
-  ) => const SizedBox.shrink();
 
   @override
   Offset getHandleAnchor(TextSelectionHandleType type, double textLineHeight) =>
@@ -891,19 +1007,25 @@ class Duo extends StatelessWidget {
     required this.second,
     required this.value,
     required this.onChanged,
+    this.onBlocked,
   });
 
   final String first;
   final String second;
   final bool value;
   final ValueChanged<bool>? onChanged;
+  final VoidCallback? onBlocked;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => onChanged == null
+      ? Opacity(opacity: .45, child: _switch(context))
+      : _switch(context);
+
+  Widget _switch(BuildContext context) {
     final tones = Tones.of(context);
     return Pressable(
       radius: 20,
-      onTap: onChanged == null ? null : () => onChanged!(!value),
+      onTap: onChanged == null ? onBlocked : () => onChanged!(!value),
       label: value ? second : first,
       builder: (context, hover, down) => CustomPaint(
         painter: _WellPainter(tones.well, tones.edge, 20),

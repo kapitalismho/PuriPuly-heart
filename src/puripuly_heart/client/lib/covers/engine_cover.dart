@@ -14,6 +14,7 @@ import '../ui/fit_text.dart';
 import '../ui/glide.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
+import '../ui/press.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
 import 'free_tier_cover.dart';
@@ -64,6 +65,7 @@ class _EngineSheet extends StatelessWidget {
 
   Future<void> _pick(BuildContext context, Option option) async {
     final app = context.app;
+    final origin = PressOrigin.current;
     final needs = option.available ? null : option.needs;
     if (!option.selectable) {
       if (option.reason case final reason?) {
@@ -76,8 +78,9 @@ class _EngineSheet extends StatelessWidget {
       openNeed(
         app,
         needs,
+        slot: page.slot,
         then: () async {
-          unawaited(choosing.write({page.field: option.value}));
+          unawaited(_write(app, option.value));
           await Future<void>.delayed(const Duration(milliseconds: 420));
           app.nav.close(page: page);
         },
@@ -91,25 +94,43 @@ class _EngineSheet extends StatelessWidget {
     };
     if (option.value == choosing[page.field]) {
       if (option.value == 'rolling_free') {
-        app.nav.open(FreeTierCover());
+        app.nav.open(FreeTierCover(slot: page.slot));
       } else if (server != null) {
-        app.nav.open(ServerCover(server));
+        app.nav.open(ServerCover(server, slot: page.slot));
       } else {
         app.nav.close(page: page);
       }
       return;
     }
-    final open =
-        needs != null &&
-        (needs.kind == NeedKind.server || needs.kind == NeedKind.extension);
-    final written = choosing.write({page.field: option.value});
+    final open = switch (needs) {
+      Need(kind: NeedKind.server || NeedKind.extension) => true,
+      Need(id: 'translation.http_extension_id') => true,
+      _ => false,
+    };
+    final written = _write(app, option.value);
     if (open) {
       await written;
-      openNeed(app, needs);
+      openNeed(app, needs!, slot: page.slot, origin: origin);
       return;
     }
     await Future<void>.delayed(const Duration(milliseconds: 190));
     app.nav.close(page: page);
+  }
+
+  Future<void> _write(AppModel app, Object? value) async {
+    if (!await choosing.write({page.field: value})) {
+      return;
+    }
+    if (choosing.chosen(page.field)
+        case Option(
+          value: final chosen,
+          available: false,
+          needs: null,
+          :final reason?,
+        )
+        when chosen == value) {
+      app.tell(reason);
+    }
   }
 
   @override
@@ -142,13 +163,14 @@ class _EngineSheet extends StatelessWidget {
         children: [
           SheetTop.words(text(EngineCover.heading(page.field))),
           SheetBody(
+            top: 110,
             bottom: 0,
             left: sheetLeft - 6,
             right: 58,
             child: Glide(
               builder: (context, controller) => SingleChildScrollView(
                 controller: controller,
-                padding: const EdgeInsets.fromLTRB(6, 2, 6, 34),
+                padding: const EdgeInsets.fromLTRB(6, 8, 6, 34),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -170,8 +192,7 @@ class _EngineSheet extends StatelessWidget {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                for (final (place, section)
-                                    in group.indexed) ...[
+                                for (final section in group) ...[
                                   if (options
                                           .where(
                                             (option) =>
@@ -182,7 +203,6 @@ class _EngineSheet extends StatelessWidget {
                                           )
                                           .toList()
                                       case final list when list.isNotEmpty) ...[
-                                    SizedBox(height: place > 0 ? 8 : 0),
                                     SheetHeading(
                                       text.message(list.first.section!),
                                     ),
@@ -247,7 +267,7 @@ class _BigKey extends StatelessWidget {
     return Enter(
       kind: EnterKind.key,
       child: Slab(
-        kind: keyKind(context, depth: 15, tone: KeyTone.tonal),
+        kind: keyKind(context, depth: 15, tone: KeyTone.tonal, calm: true),
         height: 216,
         on: on,
         onTap: onTap,
@@ -336,7 +356,7 @@ class _SmallKey extends StatelessWidget {
           'local_llm',
         }.contains(option.value);
     final key = Slab(
-      kind: keyKind(context, depth: 9, strong: true),
+      kind: keyKind(context, depth: 9, strong: true, calm: true),
       height: about.isEmpty ? 70 : 96,
       on: on,
       onTap: onTap,

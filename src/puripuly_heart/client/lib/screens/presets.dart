@@ -5,12 +5,15 @@ import 'package:flutter/widgets.dart';
 import '../app/choosing.dart';
 import '../app/model.dart';
 import '../app/stage.dart';
+import '../core/catalog.dart';
 import '../core/protocol.dart';
 import '../covers/preset_cover.dart';
 import '../ui/fit_text.dart';
+import '../ui/fonts.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
 import '../ui/press.dart';
+import '../ui/reverted.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
 import 'deck.dart';
@@ -72,11 +75,10 @@ class _ColumnState extends State<_Column> {
     }
     if (entry.state == PresetSlotState.unavailable) {
       _shake.value++;
-      final reason = entry.reasons.firstOrNull;
-      reason == null ? _app.say('presets.error.default') : _app.tell(reason);
+      _app.explain(entry);
       return;
     }
-    if (entry.active && entry.state == PresetSlotState.running) {
+    if (_app.resting(entry)) {
       return;
     }
     if (!await _app.applyPreset(widget.slot) && mounted) {
@@ -102,23 +104,26 @@ class _ColumnState extends State<_Column> {
         onExit: (_) => setState(() => _hover = false),
         child: ShakeOn(
           signal: _shake,
-          child: Slab(
-            kind: tileKind(context),
-            on: !empty && entry.active,
-            label: empty
-                ? _app.text('presets.deck.create')
-                : presetName(_app.text, entry),
-            onTap: () => unawaited(_press(entry)),
-            child: empty
-                ? Center(
-                    child: InkFade(
-                      color: _hover
-                          ? Tones.of(context).primary
-                          : Tones.of(context).skin,
-                      child: const FitText('+', size: 150),
-                    ),
-                  )
-                : _face(context, entry),
+          child: Reverted(
+            fields: {'preset.${widget.slot}'},
+            child: Slab(
+              kind: tileKind(context),
+              on: !empty && entry.active,
+              label: empty
+                  ? _app.text('presets.deck.create')
+                  : presetName(_app.text, entry),
+              onTap: () => unawaited(_press(entry)),
+              child: empty
+                  ? Center(
+                      child: InkFade(
+                        color: _hover
+                            ? Tones.of(context).primary
+                            : Tones.of(context).skin,
+                        child: const FitText('+', size: 150),
+                      ),
+                    )
+                  : _face(context, entry),
+            ),
           ),
         ),
       );
@@ -168,7 +173,7 @@ class _ColumnState extends State<_Column> {
             height: 238,
             child: Opacity(
               opacity: dim,
-              child: _half(context, 0, 'recognition.self', cells),
+              child: _half(0, 'recognition.self', cells),
             ),
           ),
           for (final top in const [328.0, 594.0])
@@ -194,14 +199,14 @@ class _ColumnState extends State<_Column> {
             height: 238,
             child: Opacity(
               opacity: dim,
-              child: _half(context, 1, 'recognition.peer', cells),
+              child: _half(1, 'recognition.peer', cells),
             ),
           ),
           Positioned(
             left: 26,
             right: 24,
             top: 606,
-            height: 40,
+            height: 32,
             child: Opacity(
               opacity: dim,
               child: _engine(Icons$.translate, 'translation.selection'),
@@ -212,25 +217,43 @@ class _ColumnState extends State<_Column> {
     );
   }
 
-  Widget _engine(IconData icon, String field) => Row(
-    children: [
-      Opacity(opacity: .75, child: Glyph(icon, size: 32)),
-      const SizedBox(width: 14),
-      Expanded(
-        child: FitText(
-          engineOf(_app.text, _choosing, field).replaceFirst(' 35B A3B', ''),
-          size: 25,
-        ),
-      ),
-    ],
-  );
+  Widget _engine(IconData icon, String field) {
+    final option = _choosing.chosen(field);
+    final (name, note) = option == null
+        ? ('${_choosing[field] ?? ''}', '')
+        : splitNote(_app.text.option(option));
+    return Builder(
+      builder: (context) {
+        final ink = Ink.of(context);
+        return Row(
+          children: [
+            Opacity(opacity: .75, child: Glyph(icon, size: 32)),
+            const SizedBox(width: 14),
+            Expanded(
+              child: FitText.rich(
+                (size) => TextSpan(
+                  text: keepWords(name.replaceFirst(' 35B A3B', '')),
+                  children: [
+                    if (note.isNotEmpty)
+                      TextSpan(
+                        text: ' ${keepWords(note)}',
+                        style: TextStyle(
+                          fontSize: size * .74,
+                          color: ink.withValues(alpha: .75),
+                        ),
+                      ),
+                  ],
+                ),
+                size: 25,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 
-  Widget _half(
-    BuildContext context,
-    int row,
-    String engine,
-    List<List<String>> cells,
-  ) => Column(
+  Widget _half(int row, String engine, List<List<String>> cells) => Column(
     children: [
       SizedBox(
         height: 40,
@@ -241,19 +264,20 @@ class _ColumnState extends State<_Column> {
         child: LayoutBuilder(
           builder: (context, box) {
             final own = cells.sublist(row * 2, row * 2 + 2);
-            final size = sharedSize(context, own, 48, (box.maxWidth - 46) / 2);
+            final size = sharedSize(
+              context,
+              cells,
+              48,
+              (box.maxWidth - 46) / 2,
+            );
             Widget cell(int side) => Expanded(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   for (final (index, word) in own[side].indexed) ...[
                     if (index > 0) const SizedBox(height: 4),
-                    FitText(
-                      word,
-                      size: size,
-                      height: 1.12,
-                      align: TextAlign.center,
-                    ),
+                    FitText(word, size: size, height: 1.12),
                   ],
                 ],
               ),

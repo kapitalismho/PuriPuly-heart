@@ -16,9 +16,11 @@ import '../ui/icons.dart';
 import '../ui/kit.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
-import 'engine_cover.dart';
 import 'account_cover.dart';
+import 'asking.dart';
+import 'engine_cover.dart';
 import 'free_tier_cover.dart';
+import 'kept_field.dart';
 import 'qwen_cover.dart';
 import 'sign_in_cover.dart';
 
@@ -54,6 +56,18 @@ int savedKeys(AppModel app) =>
 
 bool hasQwen(AppModel app) =>
     app.core.credential('alibaba_api_key_${_region(app)}')?.present ?? false;
+
+bool unproven(Credential? credential) =>
+    credential != null &&
+    credential.present &&
+    credential.verifiable &&
+    credential.verification != CredentialVerification.verified;
+
+String? rejection(AppModel app, Credential? credential) =>
+    credential?.verification == CredentialVerification.failed &&
+        credential?.message != null
+    ? app.text.message(credential!.message!)
+    : null;
 
 String _region(AppModel app) {
   final region = app.core.settings.text('translation.qwen.region');
@@ -104,12 +118,7 @@ final class KeysCover extends CoverPage {
           note: isQwen(id) && hasQwen(app)
               ? text('region.${_region(app)}')
               : '',
-          present: isQwen(id)
-              ? hasQwen(app)
-              : app.core.credential(id)?.present ?? false,
-          failed: isQwen(id)
-              ? _failed(app, 'alibaba_api_key_${_region(app)}')
-              : _failed(app, id),
+          credential: app.core.credential(id),
           missing: missing.contains(id),
           big: big,
           onTap: () => app.nav.open(coverForKey(app, id)),
@@ -151,7 +160,7 @@ final class KeysCover extends CoverPage {
                       ],
                     ],
                   ),
-                  const SizedBox(height: 56),
+                  const SizedBox(height: 77),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -200,7 +209,7 @@ final class KeysCover extends CoverPage {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 36),
+                  const SizedBox(height: 28),
                   const AccountKeys(),
                 ],
               ),
@@ -210,17 +219,13 @@ final class KeysCover extends CoverPage {
       },
     );
   }
-
-  static bool _failed(AppModel app, String id) =>
-      app.core.credential(id)?.verification == CredentialVerification.failed;
 }
 
 class _KeyKey extends StatelessWidget {
   const _KeyKey({
     required this.name,
     required this.note,
-    required this.present,
-    required this.failed,
+    required this.credential,
     required this.missing,
     required this.big,
     required this.onTap,
@@ -228,15 +233,17 @@ class _KeyKey extends StatelessWidget {
 
   final String name;
   final String note;
-  final bool present;
-  final bool failed;
+  final Credential? credential;
   final bool missing;
   final bool big;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final warn = failed || (missing && !present);
+    final present = credential?.present ?? false;
+    final checking =
+        credential?.verification == CredentialVerification.verifying;
+    final warn = !checking && unproven(credential) || missing && !present;
     final tones = Tones.of(context);
     return Enter(
       kind: EnterKind.key,
@@ -245,10 +252,11 @@ class _KeyKey extends StatelessWidget {
           context,
           depth: big ? 16 : 14,
           strong: true,
+          calm: true,
           tone: warn ? KeyTone.warn : (big ? KeyTone.tonal : KeyTone.normal),
         ),
         height: big ? 260 : 172,
-        on: present && !warn,
+        on: present && !warn && !checking,
         onTap: onTap,
         label: name,
         child: Stack(
@@ -312,10 +320,20 @@ final class KeyCover extends CoverPage {
 
 String replyProblem(AppModel app, Reply reply) {
   final message = reply.operation?.message;
-  return message == null
-      ? app.text('api_key.status.error')
-      : app.text.message(message);
+  if (message != null) {
+    return app.text.message(message);
+  }
+  return app.text(
+    reply.operation == null && app.core.phase.value != LinkPhase.ready
+        ? 'core.restarting'
+        : 'operation.failed',
+  );
 }
+
+bool accepted(Reply reply) => switch (reply.operation?.status) {
+  OperationStatus.applied || OperationStatus.noop => true,
+  _ => false,
+};
 
 class _KeySheet extends StatefulWidget {
   const _KeySheet({required this.page});
@@ -328,29 +346,46 @@ class _KeySheet extends StatefulWidget {
 
 class _KeySheetState extends State<_KeySheet> {
   KeyWork _work = KeyWork.idle;
+  bool _again = false;
+  int _check = 0;
   String? _problem;
-  bool _sure = false;
+  bool _open = false;
+  String? _shown;
+  int _length = 0;
+  late final _asking = Asking(() => setState(() {}));
   final _typed = TextEditingController();
   final _focus = FocusNode();
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _focus.requestFocus();
+      if (unproven(context.app.core.credential(widget.page.id))) {
+        unawaited(_checkAgain());
+      }
+    });
   }
 
   @override
   void dispose() {
+    _asking.dispose();
     _typed.dispose();
     _focus.dispose();
     super.dispose();
   }
 
-  int _length = 0;
+  bool get _busy => _work != KeyWork.idle && !_again;
+
+  void _put(String value) {
+    _typed.text = value;
+    _length = value.length;
+  }
 
   void _entered(String value) {
     final pasted = value.length - _length > 6;
     _length = value.length;
+    _shown = null;
     if (pasted) {
       unawaited(_take(context.app, value.trim()));
     }
@@ -372,50 +407,102 @@ class _KeySheetState extends State<_KeySheet> {
   }
 
   Future<void> _take(AppModel app, String value) async {
-    if (_work != KeyWork.idle || !mounted) {
+    if (_busy || !mounted) {
       return;
     }
+    if (value.isEmpty) {
+      CoverScope.of(context).shake.value++;
+      return;
+    }
+    _asking.stop();
+    final check = ++_check;
     setState(() {
       _work = KeyWork.verifying;
+      _again = false;
       _problem = null;
-      _sure = false;
+      _open = false;
+      _shown = null;
     });
     final reply = await app.core.run(
       CredentialsSetCommand(credential: widget.page.id, value: value),
     );
-    if (!mounted) {
+    if (!mounted || check != _check) {
       return;
     }
-    final status = reply.operation?.status;
-    if (status != OperationStatus.applied && status != OperationStatus.noop) {
+    if (!accepted(reply)) {
       setState(() {
         _work = KeyWork.idle;
         _problem = replyProblem(app, reply);
-        _typed.clear();
+        _put(reply.operation == null ? value : '');
       });
       CoverScope.of(context).shake.value++;
       return;
     }
+    await _verified(app, check, close: true);
+  }
+
+  Future<void> _checkAgain() async {
+    final app = context.app;
+    final check = ++_check;
+    setState(() {
+      _work = KeyWork.verifying;
+      _again = true;
+    });
+    final reply = await app.core.run(
+      CredentialsVerifyCommand(credential: widget.page.id),
+    );
+    if (!mounted || check != _check) {
+      return;
+    }
+    if (accepted(reply)) {
+      await _verified(app, check, close: widget.page.then != null);
+    } else {
+      setState(() => _work = KeyWork.idle);
+    }
+  }
+
+  Future<void> _verified(AppModel app, int check, {required bool close}) async {
     setState(() => _work = KeyWork.verified);
     await Future<void>.delayed(const Duration(milliseconds: 700));
-    if (mounted && CoverScope.isOpen(context)) {
+    if (!mounted || check != _check) {
+      return;
+    }
+    if (!close) {
+      setState(() => _work = KeyWork.idle);
+    } else if (CoverScope.isOpen(context)) {
       app.nav.close(page: widget.page, wash: widget.page.warn);
       widget.page.then?.call();
     }
   }
 
-  void _delete() {
-    if (!_sure) {
-      setState(() => _sure = true);
+  void _delete() => _asking.press(widget.page, () {
+    final app = context.app;
+    setState(() {
+      _check++;
+      _work = KeyWork.idle;
+      _problem = null;
+      _open = false;
+      _shown = null;
+    });
+    unawaited(app.run(CredentialsClearCommand(credential: widget.page.id)));
+  });
+
+  Future<void> _look() async {
+    final stored = !_open && _typed.text.isEmpty;
+    setState(() {
+      _open = !_open;
+      _shown = null;
+    });
+    if (!stored) {
       return;
     }
-    setState(() {
-      _sure = false;
-      _problem = null;
-    });
-    unawaited(
-      context.app.run(CredentialsClearCommand(credential: widget.page.id)),
-    );
+    final value = await revealKey(context.app, widget.page.id);
+    if (mounted && _open && _typed.text.isEmpty) {
+      setState(() {
+        _open = value != null;
+        _shown = value;
+      });
+    }
   }
 
   @override
@@ -431,26 +518,26 @@ class _KeySheetState extends State<_KeySheet> {
     final credential = app.core.credential(page.id);
     final present = credential?.present ?? false;
     final ink = Ink.of(context);
-    final busy = _work != KeyWork.idle;
-    final problem =
-        _problem ??
-        (credential?.verification == CredentialVerification.failed &&
-                credential?.message != null
-            ? text.message(credential!.message!)
-            : null);
+    final words = page.warn ? ink.withValues(alpha: .85) : null;
+    final typed = _typed.text;
     final says = switch (_work) {
+      _ when !_busy && typed.isNotEmpty => breakable(
+        _open ? typed : '•' * typed.length,
+      ),
+      _ when !_busy && _shown != null => breakable(_shown!),
       KeyWork.verifying => text('api_key.status.verifying'),
       KeyWork.verified => text('api_key.status.success'),
-      KeyWork.idle when _typed.text.isNotEmpty => '•' * _typed.text.length,
       KeyWork.idle =>
-        problem ?? (present ? '••••••••••••' : text('api_key.status.needed')),
+        _problem ??
+            rejection(app, credential) ??
+            (present ? hiddenKey : text('api_key.status.needed')),
     };
     return Stack(
       fit: StackFit.expand,
       children: [
         Positioned(
-          right: -70 + 64,
-          bottom: -150 + 34,
+          right: -70,
+          bottom: -150,
           child: IgnorePointer(
             child: Transform.rotate(
               angle: -.41888,
@@ -474,7 +561,7 @@ class _KeySheetState extends State<_KeySheet> {
                   child: Enter(
                     kind: EnterKind.item,
                     child: Mark(
-                      on: busy,
+                      on: _work != KeyWork.idle,
                       slow: _work == KeyWork.verifying,
                       color: ink.withValues(alpha: .34),
                       child: FitText(
@@ -489,14 +576,36 @@ class _KeySheetState extends State<_KeySheet> {
               Positioned(
                 left: 12,
                 right: 12,
-                top: 197,
+                top: 191,
                 child: Enter(
                   kind: EnterKind.item,
                   child: SizedBox(
                     height: 130,
-                    child: Align(
-                      alignment: Alignment.topLeft,
-                      child: FitText(says, size: 44, lines: 2, height: 1.35),
+                    child: Row(
+                      spacing: 24,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Flexible(
+                          child: FitText(
+                            says,
+                            size: 44,
+                            lines: 2,
+                            height: 1.35,
+                          ),
+                        ),
+                        if (!_busy && (present || typed.isNotEmpty))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: RevealEye(
+                              open: _open,
+                              size: 38,
+                              color: page.warn
+                                  ? ink.withValues(alpha: .7)
+                                  : null,
+                              onTap: _look,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
@@ -512,6 +621,7 @@ class _KeySheetState extends State<_KeySheet> {
                     maxHeight: 40,
                     alignment: Alignment.bottomRight,
                     child: Entry(
+                      label: keyName(app, page.id),
                       controller: _typed,
                       focusNode: _focus,
                       obscure: true,
@@ -521,27 +631,29 @@ class _KeySheetState extends State<_KeySheet> {
                   ),
                 ),
               ),
-              if (!busy)
+              if (!_busy)
                 Positioned(
                   left: 12,
+                  right: 0,
                   bottom: 32,
-                  width: 480,
                   child: Column(
+                    spacing: 26,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       KeyCap(
-                        _typed.text.isEmpty
+                        typed.isEmpty
                             ? text('api_key.action.paste')
                             : text('presets.apply'),
                         size: KeySize.value,
+                        width: 480,
                         tone: KeyTone.go,
                         onTap: _paste,
                       ),
-                      if (page.id == 'openrouter_api_key') ...[
-                        const SizedBox(height: 26),
+                      if (page.id == 'openrouter_api_key')
                         KeyCap(
                           text('settings.openrouter_authenticate'),
                           size: KeySize.middle,
+                          width: 480,
                           onTap: () {
                             app.nav.close(page: page, wash: page.warn);
                             app.nav.open(
@@ -549,61 +661,47 @@ class _KeySheetState extends State<_KeySheet> {
                             );
                           },
                         ),
-                      ],
-                      const SizedBox(height: 38),
                       Row(
+                        spacing: 36,
                         children: [
-                          Flexible(
-                            child: FlatWord(
-                              text('settings.api_keys_guide'),
-                              ink: page.warn
-                                  ? ink.withValues(alpha: .85)
-                                  : null,
-                              onTap: () => app.open(apiGuideUrl(text.locale)),
-                            ),
+                          FlatWord(
+                            text('settings.api_keys_guide'),
+                            ink: words,
+                            onTap: () => app.open(apiGuideUrl(text.locale)),
                           ),
-                          if (credential?.links.firstOrNull
-                              case final link?) ...[
-                            const SizedBox(width: 36),
-                            Flexible(
-                              child: FlatWord(
-                                Uri.parse(link.url).host,
-                                ink: page.warn
-                                    ? ink.withValues(alpha: .85)
-                                    : null,
-                                onTap: () => app.open(link.url),
-                              ),
+                          if (credential?.links.firstOrNull case final link?)
+                            FlatWord(
+                              Uri.parse(link.url).host,
+                              ink: words,
+                              onTap: () => app.open(link.url),
                             ),
-                          ],
-                          if (present) ...[
-                            const SizedBox(width: 36),
-                            Flexible(
-                              child: FlatWord(
+                        ],
+                      ),
+                      if (present || page.useLocal != null)
+                        Row(
+                          spacing: 36,
+                          children: [
+                            if (page.useLocal case final useLocal?)
+                              FlatWord(
+                                text('api_key.action.use_local'),
+                                ink: words,
+                                onTap: () {
+                                  app.nav.close(page: page, wash: true);
+                                  useLocal();
+                                },
+                              ),
+                            if (present)
+                              FlatWord(
                                 text(
-                                  _sure
+                                  _asking.about(page)
                                       ? 'model_assets.action.delete_confirm'
                                       : 'model_assets.action.delete',
                                 ),
-                                ink: page.warn
-                                    ? ink.withValues(alpha: .85)
-                                    : null,
+                                ink: words,
                                 onTap: _delete,
                               ),
-                            ),
                           ],
-                        ],
-                      ),
-                      if (page.useLocal case final useLocal?) ...[
-                        const SizedBox(height: 26),
-                        FlatWord(
-                          text('api_key.action.use_local'),
-                          ink: page.warn ? ink.withValues(alpha: .85) : null,
-                          onTap: () {
-                            app.nav.close(page: page, wash: true);
-                            useLocal();
-                          },
                         ),
-                      ],
                     ],
                   ),
                 ),

@@ -7,7 +7,6 @@ class Rise extends StatefulWidget {
     super.key,
     required this.child,
     this.animate = true,
-    this.grow = false,
     this.by = 5,
     this.duration = const Duration(milliseconds: 195),
     this.delay = Duration.zero,
@@ -16,7 +15,6 @@ class Rise extends StatefulWidget {
 
   final Widget child;
   final bool animate;
-  final bool grow;
   final double by;
   final Duration duration;
   final Duration delay;
@@ -62,7 +60,7 @@ class _RiseState extends State<Rise> with SingleTickerProviderStateMixin {
         ),
       ),
     );
-    final risen = AnimatedBuilder(
+    return AnimatedBuilder(
       animation: motion,
       child: widget.child,
       builder: (context, child) => Opacity(
@@ -73,12 +71,5 @@ class _RiseState extends State<Rise> with SingleTickerProviderStateMixin {
         ),
       ),
     );
-    return widget.grow
-        ? SizeTransition(
-            sizeFactor: shown,
-            alignment: Alignment.topLeft,
-            child: risen,
-          )
-        : risen;
   }
 }

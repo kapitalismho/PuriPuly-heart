@@ -28,6 +28,19 @@ class CoverScope extends InheritedWidget {
   bool updateShouldNotify(CoverScope oldWidget) => false;
 }
 
+class Shut extends StatelessWidget {
+  const Shut({super.key, required this.shut, required this.child});
+
+  final bool shut;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    excluding: shut,
+    child: ExcludeFocus(excluding: shut, child: child),
+  );
+}
+
 class CoverLayer extends StatelessWidget {
   const CoverLayer({super.key});
 
@@ -36,27 +49,31 @@ class CoverLayer extends StatelessWidget {
     final nav = context.app.nav;
     return ListenableBuilder(
       listenable: nav,
-      builder: (context, _) => Stack(
-        fit: StackFit.expand,
-        children: [
-          for (final cover in nav.covers)
-            _CoverView(
-              key: cover.key,
-              cover: cover,
-              open: true,
-              top: identical(cover, nav.top),
-            ),
-          for (final cover in nav.leaving)
-            _CoverView(key: cover.key, cover: cover, open: false, top: false),
-        ],
-      ),
+      builder: (context, _) {
+        final layers = [...nav.covers, ...nav.leaving]
+          ..sort((a, b) => a.layer - b.layer);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            for (final cover in layers)
+              Shut(
+                key: cover.key,
+                shut: !identical(cover, nav.top),
+                child: _CoverView(
+                  cover: cover,
+                  open: !nav.leaving.contains(cover),
+                  top: identical(cover, nav.top),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
 
 class _CoverView extends StatefulWidget {
   const _CoverView({
-    super.key,
     required this.cover,
     required this.open,
     required this.top,
@@ -96,10 +113,16 @@ class _CoverViewState extends State<_CoverView> with TickerProviderStateMixin {
         context.app.nav.left(widget.cover);
       }
     });
-    if (widget.open) {
-      _focus.requestFocus();
+    if (widget.top) {
+      _takeFocus();
     }
   }
+
+  void _takeFocus() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted && widget.top && !_focus.hasFocus) {
+      _focus.requestFocus();
+    }
+  });
 
   @override
   void didUpdateWidget(_CoverView old) {
@@ -108,7 +131,7 @@ class _CoverViewState extends State<_CoverView> with TickerProviderStateMixin {
       _closing.forward();
     }
     if (widget.top && !old.top) {
-      _focus.requestFocus();
+      _takeFocus();
     }
   }
 
@@ -191,23 +214,27 @@ class _CoverViewState extends State<_CoverView> with TickerProviderStateMixin {
                         color: ink,
                         child: EnterScope(
                           hold: const Duration(milliseconds: 160),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              const Positioned(
-                                left: 0,
-                                right: 0,
-                                top: 0,
-                                height: 100,
-                                child: DragArea(),
-                              ),
-                              Builder(builder: page.build),
-                              if (page.strip)
-                                _Strip(
-                                  opening: _opening,
-                                  warm: page.tone == CoverTone.warn,
+                          fromPress: false,
+                          child: _Settling(
+                            opening: _opening,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                const Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  top: 0,
+                                  height: 100,
+                                  child: DragArea(),
                                 ),
-                            ],
+                                Builder(builder: page.build),
+                                if (page.strip)
+                                  _Strip(
+                                    opening: _opening,
+                                    warm: page.tone == CoverTone.warn,
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -280,6 +307,21 @@ class _FloodPainter extends CustomPainter {
       old.middle != middle ||
       old.end != end ||
       old.wash != wash;
+}
+
+class _Settling extends StatelessWidget {
+  const _Settling({required this.opening, required this.child});
+
+  final Animation<double> opening;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: opening,
+    child: child,
+    builder: (context, child) =>
+        AbsorbPointer(absorbing: opening.value < .5, child: child),
+  );
 }
 
 class _Strip extends StatelessWidget {

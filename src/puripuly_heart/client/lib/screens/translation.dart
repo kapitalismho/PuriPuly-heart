@@ -14,6 +14,7 @@ import '../covers/server_cover.dart';
 import '../covers/text_cover.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
+import '../ui/reverted.dart';
 import '../ui/tokens.dart';
 import 'setting_card.dart';
 
@@ -21,6 +22,7 @@ class TranslationScreen extends StatelessWidget {
   const TranslationScreen({super.key});
 
   static const _connection = 'translation.connection';
+  static const _extension = 'translation.http_extension_id';
 
   @override
   Widget build(BuildContext context) {
@@ -52,6 +54,7 @@ class TranslationScreen extends StatelessWidget {
           child: child,
         );
         final connecting = app.nav.fold == 'connection';
+        final hints = app.core.rule('vocabulary.terms');
         final saved = [
           for (final MapEntry(:key, :value) in keyNames.entries)
             if (app.core.credential(key)?.present ?? false) value,
@@ -70,10 +73,17 @@ class TranslationScreen extends StatelessWidget {
                 lit: dashboard?.talk.on ?? false,
                 keys: [
                   _engine(app, 'recognition.self'),
-                  KeyCap(
-                    text('settings.section.custom_vocabulary'),
-                    size: KeySize.sub,
-                    onTap: () => app.nav.open(TextCover(Writing.hints)),
+                  Reverted(
+                    fields: const {'vocabulary.terms'},
+                    child: KeyCap(
+                      text('settings.section.custom_vocabulary'),
+                      size: KeySize.sub,
+                      enabled: hints?.applies ?? true,
+                      onBlocked: () => hints?.reason == null
+                          ? null
+                          : app.tell(hints!.reason!),
+                      onTap: () => app.nav.open(TextCover(Writing.hints)),
+                    ),
                   ),
                 ],
               ),
@@ -102,7 +112,7 @@ class TranslationScreen extends StatelessWidget {
                 lit: dashboard?.translation.on ?? false,
                 open: connecting,
                 keys: connecting
-                    ? optionKeys(context, _connection)
+                    ? optionKeys(context, _connection, noteLines: 2)
                     : [_engine(app, 'translation.selection'), _route(app)],
               ),
             ),
@@ -116,7 +126,7 @@ class TranslationScreen extends StatelessWidget {
                   KeyCap(
                     '$installed',
                     size: KeySize.narrow,
-                    note: text('model_assets.status.installed'),
+                    note: text('model_assets.installed_count'),
                     onTap: () => app.nav.open(ModelsCover()),
                   ),
                 ],
@@ -133,6 +143,7 @@ class TranslationScreen extends StatelessWidget {
                     '${saved.length}',
                     size: KeySize.narrow,
                     note: saved.join(', '),
+                    noteLines: 2,
                     onTap: () => app.nav.open(KeysCover()),
                   ),
                 ],
@@ -145,10 +156,13 @@ class TranslationScreen extends StatelessWidget {
                 picture: const DrawnIcon(Drawn.bubble, size: 150),
                 narrow: true,
                 keys: [
-                  KeyCap(
-                    text('presets.edit'),
-                    size: KeySize.narrow,
-                    onTap: () => app.nav.open(TextCover(Writing.prompt)),
+                  Reverted(
+                    fields: const {'prompt.text'},
+                    child: KeyCap(
+                      text('presets.edit'),
+                      size: KeySize.narrow,
+                      onTap: () => app.nav.open(TextCover(Writing.prompt)),
+                    ),
                   ),
                 ],
               ),
@@ -181,11 +195,14 @@ class TranslationScreen extends StatelessWidget {
         ? ('', '')
         : splitNote(app.text.option(option));
     final (words, build) = _modelBuild(name);
-    return KeyCap(
-      words,
-      size: KeySize.value,
-      note: note.isEmpty ? build : note,
-      onTap: () => app.nav.open(EngineCover(field)),
+    return Reverted(
+      fields: {field},
+      child: KeyCap(
+        words,
+        size: KeySize.value,
+        note: note.isEmpty ? build : note,
+        onTap: () => app.nav.open(EngineCover(field)),
+      ),
     );
   }
 
@@ -198,38 +215,51 @@ class TranslationScreen extends StatelessWidget {
 
   Widget _route(AppModel app) {
     final options = app.core.rule(_connection)?.options ?? const <Option>[];
-    final chosen = app.core.chosen(_connection);
+    final extensions =
+        app.core.settings['translation.selection'] == 'custom_http';
+    final chosen = app.core.chosen(extensions ? _extension : _connection);
     final page = switch (app.core.settings['translation.selection']) {
       'local_llm' => () => ServerCover(Server.translation),
       'custom_http' => ExtensionCover.new,
       _ => null,
     };
-    final many = options.length > 1;
-    return KeyCap(
-      chosen == null ? '' : app.text.option(chosen),
-      size: KeySize.sub,
-      tone: many || page != null ? KeyTone.normal : KeyTone.still,
-      onTap: page != null
-          ? () => app.nav.open(page())
-          : () => app.nav.setFold('connection'),
+    final many =
+        options.length > 1 && (app.core.rule(_connection)?.applies ?? false);
+    return Reverted(
+      fields: const {_connection, _extension},
+      child: KeyCap(
+        chosen != null
+            ? app.text.option(chosen)
+            : extensions
+            ? app.text('settings.http_extension.none')
+            : '',
+        size: KeySize.sub,
+        tone: many || page != null ? KeyTone.normal : KeyTone.still,
+        onTap: page != null
+            ? () => app.nav.open(page())
+            : () => app.nav.setFold('connection'),
+      ),
     );
   }
 
   Widget _gpu(AppModel app, String field, String label) {
     final rule = app.core.rule(field);
     final chosen = app.core.chosen(field);
-    return KeyCap(
-      chosen == null
-          ? app.text('settings.gpu_device.auto')
-          : app.text.option(chosen),
-      size: KeySize.narrow,
-      note: app.text(label),
-      enabled: rule?.applies ?? false,
-      onBlocked: () => rule?.reason == null ? null : app.tell(rule!.reason!),
-      onTap: () {
-        unawaited(app.run(const GpuDiscoverCommand()));
-        app.nav.open(OptionsCover(field, label));
-      },
+    return Reverted(
+      fields: {field},
+      child: KeyCap(
+        chosen == null
+            ? app.text('settings.gpu_device.auto')
+            : app.text.option(chosen),
+        size: KeySize.narrow,
+        note: app.text(label),
+        enabled: rule?.applies ?? false,
+        onBlocked: () => rule?.reason == null ? null : app.tell(rule!.reason!),
+        onTap: () {
+          unawaited(app.run(const GpuDiscoverCommand()));
+          app.nav.open(OptionsCover(field, label));
+        },
+      ),
     );
   }
 }

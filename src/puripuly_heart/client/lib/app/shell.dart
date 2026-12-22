@@ -95,6 +95,7 @@ class _AppWindowState extends State<AppWindow>
               RepaintBoundary(
                 key: _picture,
                 child: FittedBox(
+                  alignment: Alignment.topLeft,
                   child: SizedBox(
                     width: designWidth,
                     height: designHeight,
@@ -153,6 +154,7 @@ class _Window extends StatefulWidget {
 
 class _WindowState extends State<_Window> {
   final _dashboard = GlobalKey();
+  final _stage = GlobalKey<StageState>();
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
@@ -160,48 +162,100 @@ class _WindowState extends State<_Window> {
     builder: (context, first, child) => Stack(
       fit: StackFit.expand,
       children: [
-        ExcludeFocus(excluding: first, child: child!),
+        Shut(shut: first, child: child!),
         if (first) FirstRun(dashboard: _dashboard),
+        _OverBar(raised: !first),
       ],
     ),
     child: RepaintBoundary(
       key: _dashboard,
-      child: const Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned(
-            left: contentLeft,
-            top: contentTop,
-            width: contentWidth,
-            height: contentHeight,
-            child: OverflowBox(
-              maxWidth: contentWidth,
-              maxHeight: contentHeight,
-              child: _FoldAway(child: Stage(builder: buildScreen)),
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerSignal: (event) => _stage.currentState!.signal(event),
+        onPointerPanZoomStart: (event) => _stage.currentState!.grip(event),
+        onPointerPanZoomUpdate: (event) => _stage.currentState!.glide(event),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _Behind(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Positioned(
+                    left: contentLeft,
+                    top: contentTop,
+                    width: contentWidth,
+                    height: contentHeight + deckHang,
+                    child: _FoldAway(
+                      child: Stage(key: _stage, builder: buildScreen),
+                    ),
+                  ),
+                  const Positioned(left: 0, right: 0, top: 0, child: _Mask()),
+                  const Positioned(
+                    left: 0,
+                    right: 0,
+                    top: 0,
+                    height: 48,
+                    child: DragArea(),
+                  ),
+                  const _Bar(child: _BottomBar()),
+                  const _Bar(child: ToastBar(over: false)),
+                ],
+              ),
             ),
-          ),
-          Positioned(left: 0, right: 0, top: 0, child: _Mask()),
-          Positioned(left: 0, right: 0, top: 0, height: 48, child: DragArea()),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: barHeight,
-            child: _BottomBar(),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: barHeight,
-            child: ToastBar(),
-          ),
-          CoverLayer(),
-          Positioned(right: 0, top: 0, child: _TitleKeys()),
-        ],
+            const CoverLayer(),
+            const Positioned(right: 0, top: 0, child: _TitleKeys()),
+          ],
+        ),
       ),
     ),
   );
+}
+
+class _OverBar extends StatelessWidget {
+  const _OverBar({required this.raised});
+
+  final bool raised;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: context.app.core.phase,
+    child: const ToastBar(over: true),
+    builder: (context, phase, child) => Positioned(
+      left: 0,
+      right: 0,
+      bottom: raised && phase == LinkPhase.failed ? barHeight : 0,
+      height: barHeight,
+      child: child!,
+    ),
+  );
+}
+
+class _Bar extends StatelessWidget {
+  const _Bar({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      Positioned(left: 0, right: 0, bottom: 0, height: barHeight, child: child);
+}
+
+class _Behind extends StatelessWidget {
+  const _Behind({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final nav = context.app.nav;
+    return ListenableBuilder(
+      listenable: nav,
+      child: child,
+      builder: (context, child) =>
+          Shut(shut: nav.covers.isNotEmpty, child: child!),
+    );
+  }
 }
 
 class _FoldAway extends StatelessWidget {
@@ -226,7 +280,7 @@ class _Mask extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: context.app.nav,
-    builder: (context, _) => context.app.nav.place.pages > 1
+    builder: (context, _) => context.app.nav.place != Place.about
         ? ColoredBox(
             color: Tones.of(context).bg,
             child: const SizedBox(height: 56),
@@ -272,12 +326,21 @@ class TitleKeys extends StatelessWidget {
         TitleKey(
           tones.dark ? Icons$.lightMode : Icons$.darkMode,
           ink: ink,
+          label: app.text(
+            tones.dark ? 'theme.switch_to_light' : 'theme.switch_to_dark',
+          ),
           onTap: app.toggleTheme,
         ),
-        TitleKey(Icons$.minimize, ink: ink, onTap: app.window.minimize),
+        TitleKey(
+          Icons$.minimize,
+          ink: ink,
+          label: app.text('window.minimize'),
+          onTap: app.window.minimize,
+        ),
         TitleKey(
           Icons$.close,
           ink: ink ?? tones.primary,
+          label: app.text('window.close'),
           onTap: app.leave,
           leave: true,
         ),
@@ -292,6 +355,8 @@ class TitleKey extends StatelessWidget {
     super.key,
     required this.onTap,
     this.ink,
+    this.hoverInk,
+    this.size = 18,
     this.label,
     this.leave = false,
   });
@@ -299,6 +364,8 @@ class TitleKey extends StatelessWidget {
   final IconData icon;
   final VoidCallback onTap;
   final Color? ink;
+  final Color? hoverInk;
+  final double size;
   final String? label;
   final bool leave;
 
@@ -322,9 +389,23 @@ class TitleKey extends StatelessWidget {
           scale: down ? .92 : 1,
           child: InkFade(
             color: hover
-                ? (leave ? tones.onPrimary : ink ?? tones.on)
+                ? (leave ? tones.onPrimary : hoverInk ?? ink ?? tones.on)
                 : ink ?? tones.label,
-            child: Glyph(icon, size: 18),
+            child: AnimatedSwitcher(
+              duration: Time.hover,
+              reverseDuration: Duration.zero,
+              switchInCurve: Curve$.cubic,
+              transitionBuilder: (child, shown) => FadeTransition(
+                opacity: shown,
+                child: SlideTransition(
+                  position: shown.drive(
+                    Tween(begin: const Offset(0, .25), end: Offset.zero),
+                  ),
+                  child: child,
+                ),
+              ),
+              child: Glyph(icon, key: ValueKey(icon), size: size),
+            ),
           ),
         ),
       ),
@@ -336,6 +417,12 @@ class _BottomBar extends StatelessWidget {
   const _BottomBar();
 
   static const _places = [Place.dash, Place.chat, Place.hub, Place.about];
+  static const _names = [
+    'nav.dashboard',
+    'agent_chat.ask_puri',
+    'nav.settings',
+    'nav.about',
+  ];
   static const _icons = [
     Icons$.dashboard,
     Icons$.chat,
@@ -349,11 +436,12 @@ class _BottomBar extends StatelessWidget {
     final tones = Tones.of(context);
     return ListenableBuilder(
       listenable: nav,
-      builder: (context, _) => DecoratedBox(
+      builder: (context, _) => Container(
         decoration: BoxDecoration(
           color: tones.bg,
           border: Border(top: BorderSide(color: tones.line)),
         ),
+        padding: const EdgeInsets.only(top: 1),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -363,6 +451,7 @@ class _BottomBar extends StatelessWidget {
                   icon: index == 2 && nav.place.inSettings
                       ? Icons$.back
                       : _icons[index],
+                  name: context.app.text(_names[index]),
                   first: index == 0,
                   chosen: nav.place.tab == index,
                   back: index == 2 && nav.place.inSettings,
@@ -383,6 +472,7 @@ class _BottomBar extends StatelessWidget {
 class _Tab extends StatefulWidget {
   const _Tab({
     required this.icon,
+    required this.name,
     required this.first,
     required this.chosen,
     required this.back,
@@ -390,6 +480,7 @@ class _Tab extends StatefulWidget {
   });
 
   final IconData icon;
+  final String name;
   final bool first;
   final bool chosen;
   final bool back;
@@ -405,6 +496,27 @@ class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
     duration: const Duration(milliseconds: 230),
     value: 1,
   );
+
+  static final _settle = Tween(
+    begin: .84,
+    end: 1.0,
+  ).chain(CurveTween(curve: Curve$.back));
+  static final _bounce = TweenSequence([
+    TweenSequenceItem(
+      tween: Tween(
+        begin: .86,
+        end: 1.14,
+      ).chain(CurveTween(curve: Curves.easeOut)),
+      weight: 1,
+    ),
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 1.14,
+        end: 1.0,
+      ).chain(CurveTween(curve: Curves.easeInOut)),
+      weight: 1,
+    ),
+  ]);
 
   @override
   void didUpdateWidget(_Tab old) {
@@ -426,6 +538,8 @@ class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
     return Pressable(
       onTap: widget.onTap,
       focusable: false,
+      label: widget.name,
+      selected: widget.chosen,
       builder: (context, hover, down) => AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         decoration: BoxDecoration(
@@ -438,9 +552,7 @@ class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
         ),
         alignment: Alignment.center,
         child: ScaleTransition(
-          scale: _pop.drive(
-            Tween(begin: .86, end: 1.0).chain(CurveTween(curve: Curve$.back)),
-          ),
+          scale: _pop.drive(widget.back ? _settle : _bounce),
           child: InkFade(
             color: widget.back
                 ? tones.onContainer
@@ -454,7 +566,9 @@ class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
 }
 
 class ToastBar extends StatefulWidget {
-  const ToastBar({super.key});
+  const ToastBar({super.key, required this.over});
+
+  final bool over;
 
   @override
   State<ToastBar> createState() => _ToastBarState();
@@ -489,16 +603,19 @@ class _ToastBarState extends State<ToastBar>
   Toast? get _wanted {
     final app = context.app;
     if (app.core.phase.value == LinkPhase.failed) {
+      if (!widget.over) {
+        return null;
+      }
       return Toast(
         id: 'core.failed',
-        text: () => app.text('core.failed'),
+        text: () => app.failure,
         tone: ToastTone.warn,
         action: () =>
             app.text('settings.overlay.desktop.recovery.action.retry'),
         onAction: app.start,
       );
     }
-    return app.toasts.current;
+    return app.toasts.over == widget.over ? app.toasts.current : null;
   }
 
   void _changed() {
@@ -565,6 +682,7 @@ class _ToastBarState extends State<ToastBar>
                           child: KeyCap(
                             action(),
                             height: 50,
+                            margin: 26,
                             tone: toast.tone == ToastTone.hot
                                 ? KeyTone.go
                                 : KeyTone.normal,
@@ -576,11 +694,23 @@ class _ToastBarState extends State<ToastBar>
                         ),
                       ),
                     ],
-                    if (toast.id != 'core.failed') ...[
+                    if (toast.id == 'core.failed') ...[
+                      const SizedBox(width: 24),
+                      Pressable(
+                        onTap: () => app.openFolder(app.logFolder),
+                        label: app.text('core.logs'),
+                        radius: 8,
+                        builder: (context, hover, down) => Opacity(
+                          opacity: hover ? .7 : 1,
+                          child: const DrawnIcon(Drawn.folder, size: 34),
+                        ),
+                      ),
+                    ] else ...[
                       const SizedBox(width: 24),
                       Pressable(
                         onTap: app.toasts.dismiss,
                         focusable: false,
+                        label: app.text('window.close'),
                         builder: (context, hover, down) => Opacity(
                           opacity: hover ? .7 : 1,
                           child: const DrawnIcon(Drawn.cross, size: 28),

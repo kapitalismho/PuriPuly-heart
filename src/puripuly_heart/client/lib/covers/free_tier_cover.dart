@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import '../app/choosing.dart';
 import '../app/covers.dart';
 import '../app/model.dart';
 import '../app/nav.dart';
@@ -15,29 +16,43 @@ import '../ui/slab.dart';
 import 'engine_cover.dart';
 
 final class FreeTierCover extends CoverPage {
+  FreeTierCover({this.slot});
+
   static const _field = 'stt.cloud_free_tier_providers';
+
+  final int? slot;
 
   @override
   String get name => 'free-tier';
 
-  void _toggle(AppModel app, Option option) {
-    final chosen = [...app.core.settings.list(_field)];
+  static List<String> _chosen(Choosing choosing) =>
+      (choosing[_field] as List<Object?>? ?? const []).cast<String>();
+
+  void _toggle(BuildContext context, Choosing choosing, Option option) {
+    final chosen = _chosen(choosing);
     final value = option.value as String;
     if (chosen.contains(value)) {
       if (chosen.length == 1) {
+        CoverScope.of(context).shake.value++;
         return;
       }
-      chosen.remove(value);
-      unawaited(app.change({_field: chosen}));
+      unawaited(
+        choosing.write({
+          _field: [
+            for (final other in chosen)
+              if (other != value) other,
+          ],
+        }),
+      );
       return;
     }
     void add() => unawaited(
-      app.change({
-        _field: [...app.core.settings.list(_field), value],
+      choosing.write({
+        _field: [..._chosen(choosing), value],
       }),
     );
     if (lacksKey(option)) {
-      openNeed(app, option.needs!, then: add);
+      openNeed(context.app, option.needs!, slot: slot, then: add);
     } else {
       add();
     }
@@ -46,12 +61,13 @@ final class FreeTierCover extends CoverPage {
   @override
   Widget build(BuildContext context) {
     final app = context.app;
+    final choosing = app.choosing(slot);
     return ListenableBuilder(
-      listenable: app.live,
+      listenable: choosing,
       builder: (context, _) {
         final text = app.text;
-        final chosen = app.core.settings.list(_field);
-        final options = app.core.rule(_field)?.options ?? const <Option>[];
+        final chosen = _chosen(choosing);
+        final options = choosing.rule(_field)?.options ?? const <Option>[];
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -70,7 +86,7 @@ final class FreeTierCover extends CoverPage {
                             kind: keyKind(context, depth: 16, strong: true),
                             height: 640,
                             on: chosen.contains(option.value),
-                            onTap: () => _toggle(app, option),
+                            onTap: () => _toggle(context, choosing, option),
                             label: text.option(option),
                             child: Padding(
                               padding: const EdgeInsets.all(24),

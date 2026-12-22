@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -8,11 +9,13 @@ import 'package:flutter/widgets.dart';
 import '../app/model.dart';
 import '../app/covers.dart';
 import '../app/shell.dart';
+import '../core/language_order.dart';
 import '../screens/deck.dart';
 import '../ui/fit_text.dart';
 import '../ui/fonts.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
+import '../ui/press.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
 import 'film.dart';
@@ -32,6 +35,7 @@ class FirstRun extends StatefulWidget {
 
 class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   static const _skipRate = 9.0;
+  static const _longestStep = 50.0;
 
   late final AppModel _app = context.app;
   late final _ticker = createTicker(_tick);
@@ -40,9 +44,9 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     duration: const Duration(milliseconds: 200),
     value: 1,
   );
-  final _focus = FocusNode(debugLabel: 'first run');
+  final _focus = FocusScopeNode(debugLabel: 'first run');
   final _frame = ValueNotifier(0);
-  late String _own = _app.text.locale;
+  String? _mine;
   String? _first;
   Film? _film;
   Ending? _ending;
@@ -56,6 +60,7 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   _Grid? _grid;
 
   Film get film => _film!;
+  String get _own => _mine ?? _app.text.locale;
 
   @override
   void initState() {
@@ -67,6 +72,7 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _ending?.forget();
     _make();
   }
 
@@ -77,16 +83,11 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     _fade.dispose();
     _focus.dispose();
     _frame.dispose();
-    _ending?.dashboard?.dispose();
+    _ending?.forget();
     super.dispose();
   }
 
-  void _localeChanged() => setState(() {
-    if (_phase == _Phase.waiting) {
-      _own = _app.text.locale;
-    }
-    _make();
-  });
+  void _localeChanged() => setState(_make);
 
   void _make() {
     final sway = _film?.sway ?? 0;
@@ -110,8 +111,16 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     _title = film.titleAt(_time);
   }
 
+  void _resume() {
+    _last = Duration.zero;
+    _ticker.start();
+  }
+
   void _tick(Duration elapsed) {
-    final passed = (elapsed - _last).inMicroseconds / 1000;
+    final passed = math.min(
+      (elapsed - _last).inMicroseconds / 1000,
+      _longestStep,
+    );
     _last = elapsed;
     switch (_phase) {
       case _Phase.waiting:
@@ -135,6 +144,7 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
       _skip = null;
     }
     if (_ending == null && _time >= film.asked) {
+      _ticker.stop();
       setState(() {
         _time = film.asked;
         _phase = _Phase.asking;
@@ -179,14 +189,17 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     _skip = math.min(stop, film.length - 20);
   }
 
-  void _again() => setState(() {
-    _grid = null;
-    _time = film.stops.first;
-    _phase = _Phase.playing;
-  });
+  void _again() {
+    setState(() {
+      _grid = null;
+      _time = film.stops.first;
+      _phase = _Phase.playing;
+    });
+    _resume();
+  }
 
   void _setOwn(String code) => setState(() {
-    _own = code;
+    _mine = code;
     if (_first == code) {
       _first = null;
     }
@@ -199,14 +212,12 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
       _first = code;
     }
     unawaited(
-      _app.core.settings
-          .apply({
-            'languages.source': _own,
-            'languages.target': code,
-            'languages.peer_source': code,
-            'languages.peer_target': _own,
-          })
-          .then(_app.report),
+      _app.settleFirstRun({
+        'languages.source': _own,
+        'languages.target': code,
+        'languages.peer_source': code,
+        'languages.peer_target': _own,
+      }),
     );
     setState(() {
       _ending = Ending(
@@ -218,6 +229,7 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
       _make();
       _time = film.asked;
     });
+    _resume();
   }
 
   void _takeDashboard(Ending ending) {
@@ -228,12 +240,45 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     ending.dashboard = boundary.toImageSync(pixelRatio: ending.scale);
   }
 
+  void _press(PointerDownEvent event) {
+    _touched = true;
+    if (event.buttons & kBackMouseButton != 0) {
+      _closeGrid();
+    }
+  }
+
+  void _closeGrid() {
+    if (_grid != null) {
+      setState(() => _grid = null);
+    }
+  }
+
   KeyEventResult _key(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) {
+    if (event is KeyUpEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final back =
+        key == LogicalKeyboardKey.escape ||
+        key == LogicalKeyboardKey.arrowLeft &&
+            HardwareKeyboard.instance.isAltPressed;
+    if (_phase == _Phase.asking && !back) {
+      final way = switch (key) {
+        LogicalKeyboardKey.arrowLeft => const Offset(-1, 0),
+        LogicalKeyboardKey.arrowRight => const Offset(1, 0),
+        LogicalKeyboardKey.arrowUp => const Offset(0, -1),
+        LogicalKeyboardKey.arrowDown => const Offset(0, 1),
+        _ => null,
+      };
+      if (way != null) {
+        aim(_focus, way.dx, way.dy);
+        return KeyEventResult.handled;
+      }
+    }
+    if (event is KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
     _touched = false;
-    final key = event.logicalKey;
     final go =
         key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter ||
@@ -243,8 +288,8 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
         _begin();
       case _Phase.playing when go:
         _next();
-      case _Phase.asking when _grid != null && key == LogicalKeyboardKey.escape:
-        setState(() => _grid = null);
+      case _Phase.asking when back:
+        _closeGrid();
       default:
         return KeyEventResult.ignored;
     }
@@ -255,9 +300,9 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   Widget build(BuildContext context) => FadeTransition(
     opacity: _fade,
     child: Listener(
-      onPointerDown: (_) => _touched = true,
-      child: Focus(
-        focusNode: _focus,
+      onPointerDown: _press,
+      child: FocusScope(
+        node: _focus,
         autofocus: true,
         onKeyEvent: _key,
         child: BlockSemantics(
@@ -278,11 +323,15 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
                 ),
               if (_phase == _Phase.waiting) _start(context),
               if (_phase == _Phase.asking)
-                _QuestionKeys(
-                  question: film.question,
-                  onOwn: () => setState(() => _grid = _Grid.own),
-                  onMore: () => setState(() => _grid = _Grid.other),
-                  onChoose: _choose,
+                ExcludeFocus(
+                  excluding: _grid != null,
+                  child: _QuestionKeys(
+                    question: film.question,
+                    covered: _grid != null,
+                    onOwn: () => setState(() => _grid = _Grid.own),
+                    onMore: () => setState(() => _grid = _Grid.other),
+                    onChoose: _choose,
+                  ),
                 ),
               if (_grid case final grid?)
                 _LanguageGrid(
@@ -290,7 +339,7 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
                   grid: grid,
                   own: _own,
                   onChosen: grid == _Grid.own ? _setOwn : _choose,
-                  onClose: () => setState(() => _grid = null),
+                  onClose: _closeGrid,
                 ),
               const Positioned(
                 left: 0,
@@ -311,7 +360,8 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
                       opacity: _phase == _Phase.asking ? 1 : 0,
                       child: TitleKey(
                         Icons$.replay,
-                        ink: _title,
+                        size: 20,
+                        hoverInk: Tones.of(context).primary,
                         label: _app.text('first_run.again'),
                         onTap: _again,
                       ),
@@ -388,12 +438,14 @@ class _Lettering extends StatelessWidget {
 class _QuestionKeys extends StatefulWidget {
   const _QuestionKeys({
     required this.question,
+    required this.covered,
     required this.onOwn,
     required this.onMore,
     required this.onChoose,
   });
 
   final Question question;
+  final bool covered;
   final VoidCallback onOwn;
   final VoidCallback onMore;
   final ValueChanged<String> onChoose;
@@ -404,30 +456,64 @@ class _QuestionKeys extends StatefulWidget {
 
 class _QuestionKeysState extends State<_QuestionKeys>
     with SingleTickerProviderStateMixin {
-  late final _nudge = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 2600),
-  )..repeat();
-  final _shown = Stopwatch()..start();
+  static const _round = 2600;
+  static const _between = 160;
+  static const _hopping = _round * 24 ~/ 100 + 3 * _between;
+
+  late final _nudge =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: _hopping),
+      )..addStatusListener((status) {
+        if (status == AnimationStatus.completed) {
+          _rest(_round - _hopping);
+        }
+      });
+  Timer? _pause;
   String? _over;
   bool _calm = false;
 
   @override
+  void initState() {
+    super.initState();
+    _rest(500);
+  }
+
+  @override
+  void didUpdateWidget(_QuestionKeys old) {
+    super.didUpdateWidget(old);
+    if (widget.covered != old.covered) {
+      _settle();
+    }
+  }
+
+  @override
   void dispose() {
+    _pause?.cancel();
     _nudge.dispose();
     super.dispose();
   }
 
-  double _lift(int index) {
-    final passed = _shown.elapsedMilliseconds - 500 - index * 160;
-    if (_calm || passed < 0) {
-      return 0;
+  void _rest(int milliseconds) => _pause = Timer(
+    Duration(milliseconds: milliseconds),
+    () => _nudge.forward(from: 0),
+  );
+
+  void _settle() {
+    _pause?.cancel();
+    _nudge.value = 0;
+    if (!_calm && !widget.covered) {
+      _rest(500);
     }
-    final share = (passed % 2600) / 2600;
+  }
+
+  double _lift(int index) {
+    final share = (_nudge.value * _hopping - index * _between) / _round;
     double move(double from, double to, double start, double stop) =>
         from +
         (to - from) * Ease.soft.transform((share - start) / (stop - start));
     return switch (share) {
+      <= 0 => 0,
       < .09 => move(0, -9, 0, .09),
       < .17 => move(-9, 2, .09, .17),
       < .24 => move(2, 0, .17, .24),
@@ -435,10 +521,13 @@ class _QuestionKeysState extends State<_QuestionKeys>
     };
   }
 
-  void _hover(String? code, bool calm) => setState(() {
-    _over = code;
-    _calm = calm;
-  });
+  void _hover(String? code, bool calm) {
+    setState(() {
+      _over = code;
+      _calm = calm;
+    });
+    _settle();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -563,10 +652,10 @@ class _LanguageGridState extends State<_LanguageGrid>
     final text = context.app.text;
     final tones = Tones.of(context);
     final own = widget.grid == _Grid.own;
-    final codes = [
+    final codes = inReadingOrder(text, [
       for (final code in text.languages)
         if (own || code != widget.own) code,
-    ]..sort((a, b) => text.language(a).compareTo(text.language(b)));
+    ]);
     return AnimatedBuilder(
       animation: _slide,
       builder: (context, child) => Opacity(
@@ -621,18 +710,17 @@ class _LanguageGridState extends State<_LanguageGrid>
                                 child: switch (codes.elementAtOrNull(
                                   column * _rows + row,
                                 )) {
-                                  final code? => Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: WordButton(
-                                      onTap: () => widget.onChosen(code),
-                                      ink: tones.on,
-                                      label: text.language(code),
-                                      builder: (context, hover, down) =>
-                                          FitText(
-                                            text.language(code),
-                                            size: 30,
-                                            height: 1.2,
-                                          ),
+                                  final code? => WordButton(
+                                    onTap: () => widget.onChosen(code),
+                                    ink: tones.on,
+                                    label: text.language(code),
+                                    builder: (context, hover, down) => Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: FitText(
+                                        text.language(code),
+                                        size: 30,
+                                        height: 1.2,
+                                      ),
                                     ),
                                   ),
                                   null => const SizedBox(),

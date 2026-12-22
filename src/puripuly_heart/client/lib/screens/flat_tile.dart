@@ -14,12 +14,14 @@ class FlatTile extends StatelessWidget {
     required this.on,
     required this.onTap,
     this.busy = false,
+    this.enabled = true,
   });
 
   final String label;
   final IconData icon;
   final bool on;
   final bool busy;
+  final bool enabled;
   final VoidCallback onTap;
 
   @override
@@ -31,8 +33,8 @@ class FlatTile extends StatelessWidget {
       radius: panelRadius,
       face: face,
       label: label,
-      selected: on ? true : null,
-      onTap: onTap,
+      toggled: on,
+      onTap: enabled ? onTap : null,
       builder: (context, hover, down) => AnimatedScale(
         duration: const Duration(milliseconds: 200),
         curve: Curves.easeOut,

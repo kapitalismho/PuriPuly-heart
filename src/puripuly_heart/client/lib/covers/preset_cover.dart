@@ -6,13 +6,16 @@ import '../app/choosing.dart';
 import '../app/covers.dart';
 import '../app/model.dart';
 import '../app/nav.dart';
+import '../app/toasts.dart';
 import '../core/catalog.dart';
-import '../core/link.dart';
 import '../core/protocol.dart';
 import '../screens/deck.dart';
 import '../ui/enter.dart';
+import '../ui/fit_text.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
+import '../ui/press.dart';
+import '../ui/slab.dart';
 import '../ui/tokens.dart';
 import 'engine_cover.dart';
 import 'language_cover.dart';
@@ -20,28 +23,13 @@ import 'language_cover.dart';
 String presetName(Catalog text, PresetSlot slot) =>
     slot.alias.isEmpty ? text('presets.slot', {'slot': slot.slot}) : slot.alias;
 
-String engineOf(Catalog text, Choosing choosing, String field) {
-  final option = choosing.chosen(field);
-  return option == null
-      ? '${choosing[field] ?? ''}'
-      : splitNote(text.option(option)).$1;
-}
-
 final class PresetCover extends CoverPage {
   PresetCover(this.slot);
 
   factory PresetCover.fresh(AppModel app, int slot) {
     final entry = app.slot(slot);
     if (entry != null && entry.values == null) {
-      unawaited(
-        app.core.link
-            .run('presets.save', {
-              'slot': slot,
-              'slot_revision': entry.revision,
-              'changes': const <String, Object?>{},
-            })
-            .then(app.report),
-      );
+      unawaited(app.createPreset(slot));
     }
     return PresetCover(slot);
   }
@@ -66,21 +54,37 @@ class _PresetSheet extends StatefulWidget {
 
 class _PresetSheetState extends State<_PresetSheet> {
   late final AppModel _app = context.app;
-  late final _choosing = _app.choosing(widget.slot);
+  late final _choosing = _app.choosing(widget.slot) as PresetChoosing;
   Roll _roll = const Roll(0, Offset.zero);
+  int? _opened;
+
+  @override
+  void initState() {
+    super.initState();
+    _opened = _app.slot(widget.slot)?.revision;
+  }
+
+  @override
+  void dispose() {
+    final entry = _app.slot(widget.slot);
+    if (entry != null &&
+        entry.revision != _opened &&
+        entry.state == PresetSlotState.unavailable &&
+        entry.reasons.isNotEmpty) {
+      scheduleMicrotask(
+        () => _app.say(
+          'presets.saved_unavailable',
+          tone: ToastTone.warn,
+          values: {'reason': _app.text.message(entry.reasons.first)},
+        ),
+      );
+    }
+    super.dispose();
+  }
 
   void _swap(int row) {
-    final fields = [languageFields[row * 2], languageFields[row * 2 + 1]];
-    final source = fields[0][0];
-    final target = fields[1][0];
-    final auto = _choosing[source] == 'auto';
     setState(() => _roll = Roll(_roll.serial + 1, Offset.zero, swapped: row));
-    unawaited(
-      _choosing.write({
-        if (!auto) source: _choosing[target],
-        target: auto ? _choosing['languages.target'] : _choosing[source],
-      }),
-    );
+    unawaited(_choosing.swap(row));
   }
 
   @override
@@ -95,16 +99,15 @@ class _PresetSheetState extends State<_PresetSheet> {
       return const SizedBox();
     }
     final tones = Tones.of(context);
-    return Stack(
+    final sheet = Stack(
       fit: StackFit.expand,
       children: [
         Positioned(
           left: sheetLeft,
           right: 160,
-          top: 24,
-          height: 76,
+          top: 38,
           child: Align(
-            alignment: Alignment.centerLeft,
+            alignment: Alignment.topLeft,
             child: PresetNameField(slot: widget.slot, size: 40),
           ),
         ),
@@ -137,6 +140,11 @@ class _PresetSheetState extends State<_PresetSheet> {
           ),
       ],
     );
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+      child: sheet,
+    );
   }
 
   Widget _engine(String field, {required double height}) {
@@ -158,6 +166,7 @@ class _PresetSheetState extends State<_PresetSheet> {
   Widget _side(int row, String engine) {
     final text = _app.text;
     final tones = Tones.of(context);
+    final second = _choosing.rule('languages.secondary_source');
     final cells = [
       for (final cell in Pairs.of((key) => _choosing[key]).cells)
         [for (final code in cell) shortLanguage(text, code)],
@@ -189,7 +198,7 @@ class _PresetSheetState extends State<_PresetSheet> {
                 builder: (context, box) {
                   final width = (box.maxWidth - 72) / 2;
                   final own = cells.sublist(row * 2, row * 2 + 2);
-                  final size = sharedSize(context, own, 46, width);
+                  final size = sharedSize(context, cells, 46, width);
                   Widget cell(int side) => Expanded(
                     child: LanguageCell(
                       words: own[side],
@@ -201,13 +210,10 @@ class _PresetSheetState extends State<_PresetSheet> {
                       align: side == 0
                           ? CrossAxisAlignment.end
                           : CrossAxisAlignment.start,
-                      canAdd:
-                          row == 0 &&
-                          (side == 1 ||
-                              (_choosing
-                                      .rule('languages.secondary_source')
-                                      ?.applies ??
-                                  false)),
+                      canAdd: row == 0,
+                      refusal: side == 0 && !(second?.applies ?? false)
+                          ? second?.reason
+                          : null,
                       onTap: (word) => _app.nav.open(
                         LanguageCover(
                           languageFields[row * 2 + side][word],
@@ -220,7 +226,7 @@ class _PresetSheetState extends State<_PresetSheet> {
                     children: [
                       cell(0),
                       const SizedBox(width: 16),
-                      SwapKey(width: 40, size: 40, onTap: () => _swap(row)),
+                      SwapKey(width: 40, size: 46, onTap: () => _swap(row)),
                       const SizedBox(width: 16),
                       cell(1),
                     ],
@@ -255,22 +261,40 @@ class _PresetNameFieldState extends State<PresetNameField> {
   final _text = TextEditingController();
   final _focus = FocusNode();
   late final AppModel _app = context.app;
+  late final Where _view;
+  String? _sent;
 
   PresetSlot? get _entry => _app.slot(widget.slot);
-  String get _standing => _app.text('presets.slot', {'slot': widget.slot});
 
   @override
   void initState() {
     super.initState();
+    _view = _app.nav.view;
+    CoverScope.of(context).onEscape = _escape;
     _focus.addListener(_moved);
     _app.core.presets.addListener(_changed);
-    _changed();
+    _restore();
+  }
+
+  void _restore() {
+    if (_entry case final entry?) {
+      _text.text = presetName(_app.text, entry);
+    }
   }
 
   void _changed() {
-    if (!_focus.hasFocus && _entry != null) {
-      _text.text = presetName(_app.text, _entry!);
+    if (!_focus.hasFocus && _sent == null) {
+      _restore();
     }
+  }
+
+  bool _escape() {
+    if (!_focus.hasFocus) {
+      return false;
+    }
+    _restore();
+    _focus.unfocus();
+    return true;
   }
 
   void _moved() {
@@ -279,31 +303,37 @@ class _PresetNameFieldState extends State<PresetNameField> {
         baseOffset: 0,
         extentOffset: _text.text.length,
       );
+    } else if (_draft case final alias?) {
+      unawaited(_save(alias));
     } else {
-      unawaited(_save());
+      _changed();
     }
     setState(() {});
   }
 
-  Future<void> _save() async {
-    final entry = _entry;
+  String? get _draft {
     final typed = _text.text.trim();
-    final alias = typed == _standing ? '' : typed;
-    if (entry == null || alias == entry.alias || typed.isEmpty) {
-      _changed();
-      return;
-    }
-    final place = _app.nav.place;
-    final before = _app.facts();
-    final Reply reply = await _app.core.run(
-      PresetsRenameCommand(
-        slot: widget.slot,
-        slotRevision: entry.revision,
-        alias: alias,
+    final standing = _app.text('presets.slot', {'slot': widget.slot});
+    final alias = typed == standing ? '' : typed;
+    final entry = _entry;
+    return entry == null || alias == entry.alias || alias == _sent
+        ? null
+        : alias;
+  }
+
+  Future<void> _save(String alias) async {
+    _sent = alias;
+    await _app.recorded(
+      () => _app.core.run(
+        PresetsRenameCommand(
+          slot: widget.slot,
+          slotRevision: _entry!.revision,
+          alias: alias,
+        ),
       ),
+      view: _view,
     );
-    _app.edits.record(place, before, _app.facts());
-    _app.report(reply);
+    _sent = null;
     if (mounted) {
       _changed();
     }
@@ -311,8 +341,8 @@ class _PresetNameFieldState extends State<PresetNameField> {
 
   @override
   void dispose() {
-    if (_focus.hasFocus) {
-      unawaited(_save());
+    if (_draft case final alias?) {
+      scheduleMicrotask(() => unawaited(_save(alias)));
     }
     _focus.removeListener(_moved);
     _app.core.presets.removeListener(_changed);
@@ -352,4 +382,219 @@ class _PresetNameFieldState extends State<PresetNameField> {
       ],
     ),
   );
+}
+
+class LanguageCell extends StatefulWidget {
+  const LanguageCell({
+    super.key,
+    required this.words,
+    required this.size,
+    required this.roll,
+    required this.order,
+    required this.row,
+    required this.side,
+    required this.canAdd,
+    required this.refusal,
+    required this.onTap,
+    this.align = CrossAxisAlignment.center,
+  });
+
+  final List<String> words;
+  final double size;
+  final Roll roll;
+  final int order;
+  final int row;
+  final int side;
+  final bool canAdd;
+  final Message? refusal;
+  final void Function(int index) onTap;
+  final CrossAxisAlignment align;
+
+  @override
+  State<LanguageCell> createState() => _LanguageCellState();
+}
+
+class _LanguageCellState extends State<LanguageCell>
+    with SingleTickerProviderStateMixin {
+  late final _motion = AnimationController(vsync: this, value: 1);
+  List<String>? _old;
+  Offset _way = Offset.zero;
+  Offset _shift = Offset.zero;
+  double _delay = 0;
+  bool _hover = false;
+
+  @override
+  void didUpdateWidget(LanguageCell old) {
+    super.didUpdateWidget(old);
+    if (old.words.join('\n') == widget.words.join('\n')) {
+      return;
+    }
+    final roll = widget.roll;
+    final swapped = roll.swapped == widget.row;
+    _way = swapped ? Offset.zero : roll.direction;
+    _shift = swapped ? Offset(widget.side == 0 ? 12 : -12, 0) : Offset.zero;
+    _old = _way == Offset.zero ? null : old.words;
+    _delay = _way == Offset.zero ? 0 : widget.order * 30;
+    _motion
+      ..duration = Duration(
+        milliseconds: (_delay + (_way == Offset.zero ? 200 : 260)).round(),
+      )
+      ..forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
+
+  double _part(double start, double length) =>
+      ((_motion.value * _motion.duration!.inMilliseconds - start) / length)
+          .clamp(0, 1);
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => setState(() => _hover = true),
+    onExit: (_) => setState(() => _hover = false),
+    child: ClipRect(
+      child: LayoutBuilder(
+        builder: (context, box) => AnimatedBuilder(
+          animation: _motion,
+          child: _words(widget.words, live: true),
+          builder: (context, child) {
+            if (!_motion.isAnimating) {
+              return child!;
+            }
+            final way = Offset(
+              _way.dx * box.maxWidth * .7 * widget.roll.far,
+              _way.dy * box.maxHeight * widget.roll.far,
+            );
+            final rolls = _way != Offset.zero;
+            final entering = Curve$.cubic.transform(
+              _part(_delay + (rolls ? 60 : 0), 200),
+            );
+            final leaving = Curve$.out.transform(_part(_delay, 150));
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                if (_old case final old? when leaving < 1)
+                  Opacity(
+                    opacity: 1 - leaving,
+                    child: Transform.translate(
+                      offset: way * leaving,
+                      child: _words(old, live: false),
+                    ),
+                  ),
+                Opacity(
+                  opacity: entering,
+                  child: Transform.translate(
+                    offset: (rolls ? -way : _shift) * (1 - entering),
+                    child: child,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    ),
+  );
+
+  Widget _words(List<String> words, {required bool live}) {
+    final adds = live && widget.canAdd && words.length < 2;
+    return SizedBox.expand(
+      child: Align(
+        alignment: switch (widget.align) {
+          CrossAxisAlignment.start => Alignment.centerLeft,
+          CrossAxisAlignment.end => Alignment.centerRight,
+          _ => Alignment.center,
+        },
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: adds ? CrossAxisAlignment.center : widget.align,
+          children: [
+            if (adds) SizedBox(height: widget.size + 8),
+            for (final (index, word) in words.indexed) ...[
+              if (index > 0) const SizedBox(height: 4),
+              _Word(
+                word,
+                size: widget.size,
+                onTap: live ? () => widget.onTap(index) : null,
+              ),
+            ],
+            if (adds) SizedBox(height: widget.size + 8, child: _add()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _add() {
+    final tones = Tones.of(context);
+    final refusal = widget.refusal;
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 150),
+      curve: Curve$.out,
+      opacity: _hover ? 1 : 0,
+      child: AnimatedScale(
+        duration: const Duration(milliseconds: 200),
+        curve: Curve$.back,
+        scale: _hover ? 1 : .84,
+        child: Pressable(
+          onTap: () =>
+              refusal == null ? widget.onTap(1) : context.app.tell(refusal),
+          radius: 12,
+          builder: (context, hover, down) => AnimatedScale(
+            duration: const Duration(milliseconds: 100),
+            scale: down && refusal == null ? .96 : 1,
+            child: InkFade(
+              color: refusal != null
+                  ? tones.on.withValues(alpha: .35)
+                  : hover
+                  ? tones.primary
+                  : tones.label,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                child: Glyph(Icons$.add, size: widget.size - 4),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Word extends StatelessWidget {
+  const _Word(this.word, {required this.size, required this.onTap});
+
+  final String word;
+  final double size;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tones = Tones.of(context);
+    final ink = Ink.of(context);
+    return Pressable(
+      onTap: onTap,
+      radius: 8,
+      builder: (context, hover, down) => AnimatedScale(
+        duration: const Duration(milliseconds: 100),
+        scale: down ? .96 : 1,
+        child: InkFade(
+          color: hover && onTap != null ? tones.primary : ink,
+          child: FitText(
+            word,
+            size: size,
+            height: 1.12,
+            align: TextAlign.center,
+          ),
+        ),
+      ),
+    );
+  }
 }

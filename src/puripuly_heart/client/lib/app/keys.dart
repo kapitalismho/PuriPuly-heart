@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../ui/entry_menu.dart';
 import '../ui/press.dart';
 import 'model.dart';
 import 'nav.dart';
@@ -45,6 +46,9 @@ final class AppKeys {
     if (field != null && field.textEditingValue.composing.isValid) {
       return KeyEventResult.ignored;
     }
+    if (event.logicalKey == LogicalKeyboardKey.escape && EntryMenu.dismiss()) {
+      return KeyEventResult.handled;
+    }
     final action = _action(event, field);
     if (action == null) {
       return KeyEventResult.ignored;
@@ -56,6 +60,20 @@ final class AppKeys {
       action();
     }
     return KeyEventResult.handled;
+  }
+
+  static LogicalKeyboardKey _letter(KeyEvent event) {
+    final key = event.logicalKey;
+    if (key.keyId < 0x80) {
+      return key;
+    }
+    return switch (event.physicalKey) {
+      PhysicalKeyboardKey.keyC => LogicalKeyboardKey.keyC,
+      PhysicalKeyboardKey.keyY => LogicalKeyboardKey.keyY,
+      PhysicalKeyboardKey.keyZ => LogicalKeyboardKey.keyZ,
+      PhysicalKeyboardKey.comma => LogicalKeyboardKey.comma,
+      _ => key,
+    };
   }
 
   static Offset? _way(LogicalKeyboardKey key) => switch (key) {
@@ -81,7 +99,7 @@ final class AppKeys {
       };
     }
     if (control && !alt) {
-      if (event.physicalKey == PhysicalKeyboardKey.keyC &&
+      if (_letter(event) == LogicalKeyboardKey.keyC &&
           app.hasPick &&
           (field == null || field.textEditingValue.selection.isCollapsed)) {
         return app.copyPick;
@@ -96,15 +114,21 @@ final class AppKeys {
       if (number != null) {
         return () => app.presetKey(number);
       }
-      return switch (event.physicalKey) {
-        PhysicalKeyboardKey.keyZ when !writing => shift ? _redo : _undo,
-        PhysicalKeyboardKey.keyY when !writing => _redo,
-        PhysicalKeyboardKey.comma => () {
-          if (nav.covers.isEmpty && nav.place != Place.hub) {
+      return switch (_letter(event)) {
+        LogicalKeyboardKey.keyZ when !writing => shift ? _redo : _undo,
+        LogicalKeyboardKey.keyY when !writing => _redo,
+        LogicalKeyboardKey.keyY => () => Actions.maybeInvoke(
+          field!.context,
+          const RedoTextIntent(SelectionChangedCause.keyboard),
+        ),
+        LogicalKeyboardKey.comma => () {
+          if (nav.top?.page.required ?? false) {
+            nav.back();
+          } else if (nav.covers.isNotEmpty || nav.place != Place.hub) {
             nav.go(Place.hub);
           }
         },
-        PhysicalKeyboardKey.tab => () => _tab(shift ? -1 : 1),
+        LogicalKeyboardKey.tab => () => _tab(shift ? -1 : 1),
         _ => null,
       };
     }
@@ -119,7 +143,8 @@ final class AppKeys {
     if (nav.covers.isNotEmpty) {
       final step = _way(key);
       final scope = FocusManager.instance.primaryFocus?.nearestScope;
-      return step == null || field != null || scope == null
+      final writing = field != null && field.textEditingValue.text.isNotEmpty;
+      return step == null || writing || scope == null
           ? null
           : () => aim(scope, step.dx, step.dy);
     }
@@ -140,9 +165,8 @@ final class AppKeys {
     }
     if (field == null &&
         (nav.place == Place.dash || nav.place == Place.chat) &&
-        (event.character?.trim().isNotEmpty ?? false) &&
-        app.entryFocus.context != null) {
-      app.entryFocus.requestFocus();
+        (event.character?.trim().isNotEmpty ?? false)) {
+      app.entryFocus?.requestFocus();
     }
     return null;
   }

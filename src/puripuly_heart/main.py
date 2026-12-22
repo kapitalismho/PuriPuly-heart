@@ -464,7 +464,8 @@ def main(argv: list[str] | None = None) -> int:
     logging_sinks = configure_main_logging(
         log_dir=(
             settings_config_path.parent
-            if explicit_settings_config and args.command in {None, "run-gui"}
+            if explicit_settings_config
+            and (args.command in {None, "run-gui"} or getattr(args, "attended", False))
             else None
         )
     )

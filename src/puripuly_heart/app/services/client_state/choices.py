@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from puripuly_heart.app.message_catalog import known_message
 from puripuly_heart.app.ports.client_messages import Message, Need, UnavailableReason, message
@@ -144,6 +144,22 @@ class Availability:
     translation: dict[str, tuple[UnavailableReason, ...]] = field(default_factory=dict)
     connection: dict[str, tuple[UnavailableReason, ...]] = field(default_factory=dict)
     extension: dict[str, tuple[UnavailableReason, ...]] = field(default_factory=dict)
+
+    def trusting(self, credentials: frozenset[str]) -> Availability:
+        def rest(reasons: tuple[UnavailableReason, ...]) -> tuple[UnavailableReason, ...]:
+            return tuple(
+                reason
+                for reason in reasons
+                if reason.needs is None
+                or reason.needs.kind != "credential"
+                or reason.needs.id not in credentials
+            )
+
+        return replace(
+            self,
+            recognition={key: rest(reasons) for key, reasons in self.recognition.items()},
+            translation={key: rest(reasons) for key, reasons in self.translation.items()},
+        )
 
 
 def option(
@@ -615,6 +631,9 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
                 option(
                     route,
                     label=f"settings.photo.route.{route}",
+                    description=(
+                        "settings.photo.route.managed.description" if route == "managed" else None
+                    ),
                     reason=(
                         None
                         if _photo_ready(route, evidence)

@@ -65,6 +65,11 @@ final class Ending {
   final int key;
   ui.Image? dashboard;
   double scale = 1;
+
+  void forget() {
+    dashboard?.dispose();
+    dashboard = null;
+  }
 }
 
 abstract final class _Rose {
@@ -149,9 +154,9 @@ final class Film extends Timeline {
     final page = _root.add(Node(_full));
     final field = page.add(Node(_full, fill: tones.active));
     for (final (word, at, size, way, color) in [
-      ('Puri', const Offset(34, 40), 372.0, -1, tones.onActive),
-      ('Puly', const Offset(34, 352.48), 372.0, 1, tones.onActive),
-      ('<3', const Offset(770, 232), 290.0, 1, tones.soft),
+      ('Puri', const Offset(34, 39), 372.0, -1, tones.onActive),
+      ('Puly', const Offset(34, 351.5), 372.0, 1, tones.onActive),
+      ('<3', const Offset(770, 231.6), 290.0, 1, tones.soft),
     ]) {
       final glyphs = Glyphs.styled(word, bigWordStyle(size));
       final node = page.add(

@@ -61,6 +61,8 @@ class Pressable extends StatefulWidget {
     this.face,
     this.label,
     this.selected,
+    this.toggled,
+    this.lift,
   });
 
   final Widget Function(BuildContext context, bool hover, bool down) builder;
@@ -72,6 +74,8 @@ class Pressable extends StatefulWidget {
   final Color? face;
   final String? label;
   final bool? selected;
+  final bool? toggled;
+  final double Function(bool hover, bool down)? lift;
 
   @override
   State<Pressable> createState() => _PressableState();
@@ -83,6 +87,17 @@ class _PressableState extends State<Pressable> {
   bool _hover = false;
   bool _focus = false;
   int? _pointer;
+
+  @override
+  void didUpdateWidget(Pressable old) {
+    super.didUpdateWidget(old);
+    if (widget.onTap == null && old.onTap != null) {
+      _claimed.remove(_pointer);
+      _pointer = null;
+      _hover = false;
+      _focus = false;
+    }
+  }
 
   @override
   void dispose() {
@@ -125,7 +140,11 @@ class _PressableState extends State<Pressable> {
     Widget child = widget.builder(context, _hover, _pointer != null);
     if (_focus) {
       child = CustomPaint(
-        foregroundPainter: _FocusRing(Tones.of(context).on, widget.radius),
+        foregroundPainter: _FocusRing(
+          Tones.of(context).on,
+          widget.radius,
+          widget.lift?.call(_hover, _pointer != null) ?? 0,
+        ),
         child: child,
       );
     }
@@ -135,55 +154,68 @@ class _PressableState extends State<Pressable> {
         child: child,
       );
     }
+    final cursor = widget.cursor ?? SystemMouseCursors.click;
+    final face = Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: enabled ? _down : null,
+      onPointerUp: (_) => _release(),
+      onPointerCancel: (_) => _release(),
+      child: GestureDetector(
+        excludeFromSemantics: true,
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? _tap : null,
+        onTapCancel: _release,
+        onSecondaryTap: widget.onSecondaryTap,
+        child: child,
+      ),
+    );
     return Semantics(
+      container: true,
       button: true,
       enabled: enabled,
       selected: widget.selected,
+      toggled: widget.toggled,
       label: widget.label,
+      excludeSemantics: widget.label != null,
       onTap: _tap,
-      child: FocusableActionDetector(
-        enabled: widget.focusable && enabled,
-        mouseCursor: widget.cursor ?? SystemMouseCursors.click,
-        onShowHoverHighlight: (value) => setState(() => _hover = value),
-        onShowFocusHighlight: (value) => setState(() => _focus = value),
-        actions: {
-          ActivateIntent: CallbackAction<ActivateIntent>(
-            onInvoke: (_) {
-              _tap();
-              return null;
-            },
-          ),
-        },
-        child: Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: enabled ? _down : null,
-          onPointerUp: (_) => _release(),
-          onPointerCancel: (_) => _release(),
-          child: GestureDetector(
-            excludeFromSemantics: true,
-            behavior: HitTestBehavior.opaque,
-            onTap: enabled ? _tap : null,
-            onTapCancel: _release,
-            onSecondaryTap: widget.onSecondaryTap,
-            child: child,
-          ),
-        ),
-      ),
+      child: widget.focusable
+          ? FocusableActionDetector(
+              enabled: enabled,
+              mouseCursor: cursor,
+              onShowHoverHighlight: (value) => setState(() => _hover = value),
+              onShowFocusHighlight: (value) => setState(() => _focus = value),
+              actions: {
+                ActivateIntent: CallbackAction<ActivateIntent>(
+                  onInvoke: (_) {
+                    _tap();
+                    return null;
+                  },
+                ),
+              },
+              child: face,
+            )
+          : MouseRegion(
+              cursor: cursor,
+              onEnter: (_) => setState(() => _hover = enabled),
+              onExit: (_) => setState(() => _hover = false),
+              child: face,
+            ),
     );
   }
 }
 
 class _FocusRing extends CustomPainter {
-  const _FocusRing(this.color, this.radius);
+  const _FocusRing(this.color, this.radius, this.lift);
 
   final Color color;
   final double radius;
+  final double lift;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        (Offset.zero & size).inflate(5.5),
+        (Offset(0, lift) & size).inflate(5.5),
         Radius.circular(radius + 5.5),
       ),
       Paint()
@@ -195,7 +227,7 @@ class _FocusRing extends CustomPainter {
 
   @override
   bool shouldRepaint(_FocusRing old) =>
-      old.color != color || old.radius != radius;
+      old.color != color || old.radius != radius || old.lift != lift;
 }
 
 void aim(FocusScopeNode scope, double dx, double dy) {

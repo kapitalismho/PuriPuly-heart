@@ -391,8 +391,8 @@ class SettingsRuntimeEffectsAdapter:
         self,
         previous_settings: AppSettingsVNext,
         next_settings: AppSettingsVNext,
-    ) -> None:
-        await self._desktop_overlay.prepare_persistence(
+    ) -> AppSettingsVNext:
+        return await self._desktop_overlay.prepare_persistence(
             previous_settings,
             next_settings,
         )

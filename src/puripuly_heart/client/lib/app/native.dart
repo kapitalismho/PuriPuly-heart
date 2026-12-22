@@ -26,6 +26,8 @@ final class NativeWindow {
   Future<void> title(String text) => _channel.invokeMethod('title', text);
   Future<bool> open(String target) async =>
       await _channel.invokeMethod<bool>('open', target) ?? false;
+  Future<void> openFolder(String path) =>
+      _channel.invokeMethod('openFolder', path);
   Future<String?> pickFolder(String title) =>
       _channel.invokeMethod<String>('pickFolder', title);
 

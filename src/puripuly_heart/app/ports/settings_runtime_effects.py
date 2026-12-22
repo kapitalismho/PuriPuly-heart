@@ -47,6 +47,8 @@ class SettingsRuntimeEffectsPort(Protocol[SettingsT]):
         self,
         current_settings: SettingsT | None,
         next_settings: SettingsT,
+        *,
+        desktop_base: SettingsT | None = None,
     ) -> SettingsRuntimeTransition[SettingsT]: ...
 
     def activate_before_persist(
@@ -58,7 +60,7 @@ class SettingsRuntimeEffectsPort(Protocol[SettingsT]):
         self,
         previous_settings: SettingsT,
         next_settings: SettingsT,
-    ) -> None: ...
+    ) -> SettingsT: ...
 
     def restore_memory(self, settings: SettingsT) -> None: ...
 

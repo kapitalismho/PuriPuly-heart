@@ -121,7 +121,7 @@ class Slab extends StatelessWidget {
     this.label,
     this.radius,
     this.held = false,
-    this.overlay,
+    this.toggle = false,
   });
 
   final SlabKind kind;
@@ -134,7 +134,13 @@ class Slab extends StatelessWidget {
   final String? label;
   final BorderRadius? radius;
   final bool held;
-  final Widget Function(BuildContext context, bool hover)? overlay;
+  final bool toggle;
+
+  SlabLook _look(bool hover, bool down) => kind.look(
+    on: on,
+    hover: hover && onTap != null,
+    down: (down && onTap != null) || held,
+  );
 
   @override
   Widget build(BuildContext context) => SizedBox(
@@ -145,23 +151,14 @@ class Slab extends StatelessWidget {
       onSecondaryTap: onSecondaryTap,
       radius: kind.radius,
       face: on ? kind.onFace ?? kind.face : kind.face,
-      selected: on ? true : null,
+      selected: on && !toggle ? true : null,
+      toggled: toggle ? on : null,
       label: label,
+      lift: (hover, down) => _look(hover, down).lift,
       builder: (context, hover, down) => SlabSurface(
-        look: kind.look(
-          on: on,
-          hover: hover && onTap != null,
-          down: (down && onTap != null) || held,
-        ),
+        look: _look(hover, down),
         radius: radius ?? BorderRadius.circular(kind.radius),
-        child: switch (overlay) {
-          null => child,
-          final overlay => Stack(
-            fit: StackFit.expand,
-            clipBehavior: Clip.none,
-            children: [child, overlay(context, hover)],
-          ),
-        },
+        child: child,
       ),
     ),
   );

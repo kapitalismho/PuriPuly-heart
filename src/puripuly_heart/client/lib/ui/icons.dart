@@ -27,12 +27,15 @@ abstract final class Icons$ {
   static const bolt = IconData(0xf5ca, fontFamily: _family);
   static const stop = IconData(0xe606, fontFamily: _family);
   static const minus = IconData(0xf00f1, fontFamily: _family);
+  static const add = IconData(0xe047, fontFamily: _family);
   static const plus = IconData(0xf537, fontFamily: _family);
   static const minimize = IconData(0xe516, fontFamily: _family);
   static const close = IconData(0xe16a, fontFamily: _family);
   static const darkMode = IconData(0xef9f, fontFamily: _family);
   static const lightMode = IconData(0xf162, fontFamily: _family);
   static const replay = IconData(0xe523, fontFamily: _family);
+  static const visible = IconData(0xf0293, fontFamily: _family);
+  static const hidden = IconData(0xf0292, fontFamily: _family);
 }
 
 class Glyph extends StatelessWidget {

@@ -90,7 +90,7 @@ final class ConsentCover extends CoverPage {
               ink: tones.on,
               text: parts.elementAtOrNull(index + 1) ?? '',
               size: 25,
-              height: height - 58,
+              height: height - 52,
               right: 190,
               picture: Positioned(
                 right: right,
@@ -114,7 +114,7 @@ final class ConsentCover extends CoverPage {
                   then();
                 },
               ),
-              const SizedBox(height: 26),
+              const SizedBox(height: 18),
               KeyCap(
                 text(cancel),
                 size: KeySize.sub,
@@ -186,7 +186,7 @@ class _Panel extends StatelessWidget {
                             TextSpan(
                               text: '\n\n',
                               style: style.copyWith(
-                                fontSize: size * .32,
+                                fontSize: size * .64,
                                 height: 1,
                               ),
                             ),

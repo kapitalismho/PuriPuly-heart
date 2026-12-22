@@ -8,8 +8,10 @@ import '../app/model.dart';
 import '../app/nav.dart';
 import '../app/needs.dart';
 import '../core/protocol.dart';
+import '../ui/fit_text.dart';
 import '../ui/glide.dart';
 import '../ui/kit.dart';
+import '../ui/tokens.dart';
 import 'engine_cover.dart';
 
 Future<void> pickOption(
@@ -65,6 +67,7 @@ final class OptionsCover extends CoverPage {
           children: [
             SheetTop.words(app.text(title)),
             SheetBody(
+              top: sections.length < 2 ? 114 : 118,
               bottom: 0,
               left: sheetLeft - 6,
               right: 58,
@@ -81,11 +84,16 @@ final class OptionsCover extends CoverPage {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Padding(
-                                  padding: const EdgeInsets.only(left: 6),
-                                  child: SheetHeading(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    10,
+                                    0,
+                                    0,
+                                    12,
+                                  ),
+                                  child: FitText(
                                     app.text(key),
                                     size: 28,
-                                    gap: 12,
+                                    color: Tones.of(context).label,
                                   ),
                                 ),
                                 Expanded(

@@ -6,14 +6,16 @@ import 'package:flutter/widgets.dart';
 
 import '../app/model.dart';
 import '../app/stage.dart';
-import '../app/toasts.dart';
 import '../core/link.dart';
 import '../core/protocol.dart';
 import '../covers/link_cover.dart';
 import '../ui/fit_text.dart';
+import '../ui/fonts.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
+import '../ui/press.dart';
 import '../ui/rise.dart';
+import '../ui/slab.dart';
 import '../ui/stroke_text.dart';
 import '../ui/tokens.dart';
 import 'flat_tile.dart';
@@ -25,6 +27,7 @@ const _nameBox = 129.0;
 const _captionTop = 137.0;
 const _captionHeight = 46.0;
 const _captionSize = 34.0;
+const _captionEms = 20.5;
 const _swell = Duration(milliseconds: 320);
 
 class LinkScreen extends StatefulWidget {
@@ -37,7 +40,7 @@ class LinkScreen extends StatefulWidget {
 class _LinkScreenState extends State<LinkScreen> {
   late final AppModel _app = context.app;
   late DirectLinkState? _state = _app.core.directLink.value;
-  late final Set<LinkSpeech> _past = {...?_app.core.live.value?.directLink};
+  final _said = <int, _Said>{};
   Timer? _wait;
   bool _waited = true;
   bool _busy = false;
@@ -46,6 +49,10 @@ class _LinkScreenState extends State<LinkScreen> {
   @override
   void initState() {
     super.initState();
+    for (final speech
+        in _app.core.live.value?.directLink ?? const <LinkSpeech>[]) {
+      (_said[speech.number] ??= _Said()).note(speech);
+    }
     _app.core.directLink.addListener(_changed);
   }
 
@@ -81,16 +88,20 @@ class _LinkScreenState extends State<LinkScreen> {
       return null;
     }
     setState(() => _busy = true);
+    final origin = PressOrigin.current;
     final reply = await _app.core.run(command);
     if (mounted) {
       setState(() => _busy = false);
     }
-    _app.report(reply);
+    _app.report(reply, origin: origin);
     return reply;
   }
 
   void _press() {
     final state = _state;
+    if (_busy) {
+      return;
+    }
     if (state?.active ?? false) {
       unawaited(_run(const DirectLinkStopCommand()));
     } else if (state?.noticeAccepted ?? false) {
@@ -109,9 +120,6 @@ class _LinkScreenState extends State<LinkScreen> {
     final reply = await _run(const DirectLinkInviteCommand());
     if (reply?.result?['invitation'] case final String invitation) {
       await Clipboard.setData(ClipboardData(text: invitation));
-      if (reply!.operation?.message case final message?) {
-        _app.tell(message, tone: ToastTone.plain);
-      }
     }
   }
 
@@ -136,27 +144,30 @@ class _LinkScreenState extends State<LinkScreen> {
   @override
   Widget build(BuildContext context) {
     final tones = Tones.of(context);
-    return Board(
-      panels: [
-        PanelSpec(
-          id: 'link',
-          box: const Rect.fromLTWH(0, 0, 240, _height),
-          child: FlatTile(
-            'LINK',
-            Icons$.link,
-            on: _state?.active ?? false,
-            busy: _busy,
-            onTap: _press,
+    return FlatType(
+      child: Board(
+        panels: [
+          PanelSpec(
+            id: 'link',
+            box: const Rect.fromLTWH(0, 0, 240, _height),
+            child: FlatTile(
+              'LINK',
+              Icons$.link,
+              on: _state?.active ?? false,
+              busy: _busy,
+              enabled: _state?.available ?? false,
+              onTap: _press,
+            ),
           ),
-        ),
-        PanelSpec(
-          id: 'people',
-          box: const Rect.fromLTWH(256, 0, _width, _height),
-          color: tones.surface,
-          clip: true,
-          child: _people(context),
-        ),
-      ],
+          PanelSpec(
+            id: 'people',
+            box: const Rect.fromLTWH(256, 0, _width, _height),
+            color: tones.surface,
+            clip: true,
+            child: _people(context),
+          ),
+        ],
+      ),
     );
   }
 
@@ -221,11 +232,9 @@ class _LinkScreenState extends State<LinkScreen> {
               curve: Curves.easeOutBack,
               child: _Person(
                 person: person,
-                name:
-                    person.name ??
-                    text('direct_link.person', {'number': person.number}),
+                called: text('direct_link.person', {'number': person.number}),
                 note: person.note == null ? '' : text.message(person.note!),
-                past: _past,
+                said: _said[person.number] ??= _Said(),
               ),
             ),
           ),
@@ -258,7 +267,7 @@ class _LinkScreenState extends State<LinkScreen> {
             child: Rise(
               key: ValueKey(say),
               animate: _arrived,
-              by: 27,
+              by: 31,
               duration: _swell,
               curve: Curves.easeOutBack,
               child: FitText(say, size: 44, lines: 2, color: tones.on),
@@ -271,9 +280,24 @@ class _LinkScreenState extends State<LinkScreen> {
             child: WordButton(
               label: text('direct_link.leave'),
               onTap: () => unawaited(_run(const DirectLinkLeaveCommand())),
-              builder: (context, hover, down) => Padding(
-                padding: const EdgeInsets.all(8),
-                child: FitText(text('direct_link.leave'), size: 20),
+              builder: (context, hover, down) => Container(
+                height: 32,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                alignment: Alignment.center,
+                child: Text(
+                  text('direct_link.leave'),
+                  strutStyle: const StrutStyle(
+                    fontFamily: nanum,
+                    fontSize: 20,
+                    forceStrutHeight: true,
+                  ),
+                  style: flatStyle(context).copyWith(
+                    fontSize: 20,
+                    height: kTextHeightNone,
+                    fontWeight: FontWeight.w500,
+                    color: Ink.of(context),
+                  ),
+                ),
               ),
             ),
           ),
@@ -282,18 +306,36 @@ class _LinkScreenState extends State<LinkScreen> {
   }
 }
 
+final class _Said {
+  LinkSpeech? _last;
+  final _turns = <String>{};
+
+  bool has(LinkSpeech speech) {
+    final last = _last;
+    return last != null &&
+        last.turn == speech.turn &&
+        last.kind == speech.kind &&
+        last.text == speech.text;
+  }
+
+  bool note(LinkSpeech speech) {
+    _last = speech;
+    return _turns.add(speech.turn);
+  }
+}
+
 class _Person extends StatefulWidget {
   const _Person({
     required this.person,
-    required this.name,
+    required this.called,
     required this.note,
-    required this.past,
+    required this.said,
   });
 
   final LinkPerson person;
-  final String name;
+  final String called;
   final String note;
-  final Set<LinkSpeech> past;
+  final _Said said;
 
   @override
   State<_Person> createState() => _PersonState();
@@ -307,32 +349,41 @@ class _PersonState extends State<_Person> with TickerProviderStateMixin {
   static const _keep = Duration(seconds: 5);
 
   late final AppModel _app = context.app;
-  late final _base = AnimationController(vsync: this, duration: _draw);
+  late final _base = AnimationController(
+    vsync: this,
+    duration: _draw,
+    value: _linked ? 1 : 0,
+  );
   late final _pen = AnimationController(vsync: this, duration: _draw);
   late final _ink = AnimationController(vsync: this, duration: _fade, value: 1);
   Timer? _quieting;
   Timer? _clearing;
+  late Color _color = _speakerColor;
   LinkSpeech? _speech;
   bool _live = false;
 
   bool get _linked => widget.person.link != LinkPersonLink.none;
   bool get _direct => widget.person.link == LinkPersonLink.direct;
+  Color get _speakerColor => switch (widget.person.paletteIndex) {
+    null => const Color(0xffb4b4b4),
+    final index => speakerColors[index],
+  };
 
   @override
   void initState() {
     super.initState();
-    if (_linked) {
-      _base.forward();
-    }
     _app.core.live.addListener(_heard);
   }
 
   @override
   void didUpdateWidget(_Person old) {
     super.didUpdateWidget(old);
+    if (_linked) {
+      _color = _speakerColor;
+    }
     final linked = old.person.link != LinkPersonLink.none;
     if (_linked != linked) {
-      _base.animateTo(_linked ? 1 : 0);
+      _base.animateTo(_linked ? 1 : 0, curve: Curves.easeOutCubic);
     }
     if (!_direct) {
       _stop();
@@ -350,26 +401,18 @@ class _PersonState extends State<_Person> with TickerProviderStateMixin {
     super.dispose();
   }
 
-  static bool _same(LinkSpeech a, LinkSpeech b) =>
-      a.number == b.number &&
-      a.turn == b.turn &&
-      a.kind == b.kind &&
-      a.text == b.text;
-
   void _heard() {
     final speech = _app.core.live.value?.directLink
         .where((item) => item.number == widget.person.number)
         .firstOrNull;
-    if (speech == null ||
-        !_direct ||
-        speech.text.trim().isEmpty ||
-        widget.past.any((item) => _same(item, speech)) ||
-        (_speech != null && _same(_speech!, speech))) {
+    if (speech == null || widget.said.has(speech)) {
       return;
     }
-    widget.past.add(speech);
+    final fresh = widget.said.note(speech);
     final translated = speech.kind == LinkSpeechKind.translation;
-    if (translated && _speech != null && _speech!.turn != speech.turn) {
+    if (!_direct ||
+        speech.text.trim().isEmpty ||
+        translated && !fresh && speech.turn != _speech?.turn) {
       return;
     }
     setState(() {
@@ -384,8 +427,10 @@ class _PersonState extends State<_Person> with TickerProviderStateMixin {
   void _speak() {
     if (!_live) {
       _live = true;
+      if (_ink.isCompleted) {
+        _pen.forward(from: 0);
+      }
       _ink.value = 0;
-      _pen.forward(from: 0);
     }
   }
 
@@ -418,14 +463,18 @@ class _PersonState extends State<_Person> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final tones = Tones.of(context);
-    final style = DefaultTextStyle.of(context).style;
-    final share = textWidth(widget.name, style, 100) / 100;
-    final size = math.min(112.0, (720 / math.max(share, 1)).floorToDouble());
-    final palette = widget.person.paletteIndex;
-    final color = palette == null
-        ? const Color(0xffb4b4b4)
-        : speakerColors[palette];
-    final wide = size * strokeHeight * strokeShare;
+    final given = widget.person.name;
+    final name = given ?? widget.called;
+    final style = flatStyle(context, said: given ?? '');
+    final size = lineSize(
+      name,
+      style,
+      width: 720,
+      size: 112,
+      room: _width - 2 * _edge,
+    );
+    final color = _color;
+    final wide = strokeUnder(size);
     final speech = _speech;
     return Stack(
       clipBehavior: Clip.none,
@@ -447,6 +496,7 @@ class _PersonState extends State<_Person> with TickerProviderStateMixin {
                 tween: Tween(end: _direct ? wide : underline),
                 builder: (context, height, child) => TweenAnimationBuilder(
                   duration: _draw,
+                  curve: Curves.easeOutCubic,
                   tween: ColorTween(
                     end: _direct ? color.withValues(alpha: .2) : color,
                   ),
@@ -465,7 +515,7 @@ class _PersonState extends State<_Person> with TickerProviderStateMixin {
                   ),
                 ),
                 child: Text(
-                  widget.name,
+                  name,
                   softWrap: false,
                   style: style.copyWith(
                     fontSize: size,
@@ -486,6 +536,7 @@ class _PersonState extends State<_Person> with TickerProviderStateMixin {
           height: _captionHeight,
           child: _Caption(
             speech?.text.trim() ?? widget.note,
+            said: speech != null,
             strong: speech?.kind == LinkSpeechKind.translation,
           ),
         ),
@@ -511,12 +562,7 @@ class _NamePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    paintStroke(
-      canvas,
-      stroke.track(size),
-      stroke.color,
-      Curves.easeOutCubic.transform(base.value),
-    );
+    paintStroke(canvas, stroke.track(size), stroke.color, base.value);
     final left = 1 - Curves.easeOut.transform(ink.value);
     if (left > 0) {
       paintStroke(
@@ -533,40 +579,42 @@ class _NamePainter extends CustomPainter {
 }
 
 class _Caption extends StatelessWidget {
-  const _Caption(this.text, {required this.strong});
+  const _Caption(this.text, {required this.said, required this.strong});
 
   final String text;
+  final bool said;
   final bool strong;
 
-  static String _latest(String text, TextStyle style, double width) {
-    if (textWidth(text, style, _captionSize) <= width) {
+  static String _cut(String text, double most) {
+    if (ems(text) <= most) {
       return text;
     }
     final chars = text.characters.toList();
-    var low = 0;
-    var high = chars.length;
-    while (low < high) {
-      final middle = (low + high) ~/ 2;
-      final part = '…${chars.skip(middle).join()}';
-      if (textWidth(part, style, _captionSize) <= width) {
-        high = middle;
-      } else {
-        low = middle + 1;
-      }
+    var start = chars.length;
+    var room = most - ems('…');
+    while (start > 0 && (room -= ems(chars[start - 1])) >= 0) {
+      start--;
     }
-    final space = chars.indexOf(' ', math.max(0, low - 1));
-    final start = space >= 0 && space < low + 12 ? space + 1 : low;
-    return '…${chars.skip(start).join()}';
+    final space = chars.indexOf(' ', math.max(0, start - 1));
+    return '…${chars.skip(space >= 0 && space < start + 12 ? space + 1 : start).join()}';
+  }
+
+  static String _latest(String text, TextStyle style, double width) {
+    var most = _captionEms;
+    var part = _cut(text, most);
+    while (most > 1 && textWidth(part, style, _captionSize) > width) {
+      part = _cut(text, most -= 1);
+    }
+    return part;
   }
 
   @override
   Widget build(BuildContext context) {
     final tones = Tones.of(context);
-    final style = DefaultTextStyle.of(context).style.copyWith(
-      fontSize: _captionSize,
-      height: 1.2,
-      color: strong ? tones.on : tones.label,
-    );
+    final style = flatStyle(
+      context,
+      said: said ? text : '',
+    ).copyWith(fontSize: _captionSize, color: strong ? tones.on : tones.label);
     return ClipRect(
       child: AnimatedSwitcher(
         duration: const Duration(milliseconds: 200),
