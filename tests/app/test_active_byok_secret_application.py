@@ -16,6 +16,9 @@ import httpx
 import numpy as np
 import pytest
 
+from puripuly_heart.app.services.api_key_verification import (
+    ApiKeyVerificationController,
+)
 from puripuly_heart.app.services.provider.provider_runtime_apply import ProviderRuntimeApplyPlan
 from puripuly_heart.app.services.settings.settings_application import (
     settings_view_surface_snapshots,
@@ -56,9 +59,6 @@ from puripuly_heart.core.vad.gating import VadGating
 from puripuly_heart.providers.llm.deepseek import DeepSeekLLMProvider
 from puripuly_heart.providers.llm.openai import OpenAILLMProvider
 from puripuly_heart.providers.llm.openrouter import OpenRouterLLMProvider
-from puripuly_heart.ui.components.settings.api_key_verification_controller import (
-    ApiKeyVerificationController,
-)
 from puripuly_heart.ui.views.settings import SettingsView
 
 
@@ -1385,7 +1385,7 @@ async def test_direct_voice_cleanup_failure_is_retained_and_stop_retry_recovers(
     monkeypatch.setattr(
         wiring_capture_runtime,
         "create_self_capture_vad_adapter",
-        lambda: (
+        lambda _tap: (
             lambda _cfg: VadGating(
                 SignalVad(), sample_rate_hz=16_000, ring_buffer_ms=50, hangover_ms=0
             )

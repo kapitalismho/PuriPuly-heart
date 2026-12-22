@@ -79,6 +79,7 @@ from puripuly_heart.app.services.application_shutdown import (
     application_shutdown_callback,
 )
 from puripuly_heart.app.services.application_startup import ApplicationStartupOwner
+from puripuly_heart.app.services.audio_levels import AudioLevelMeters
 from puripuly_heart.app.services.preset_presentation import (
     PresetEditorValues,
     PresetLanguages,
@@ -396,6 +397,7 @@ class UiApplicationBoundary:
         self._application_lifecycle: ApplicationShutdownCoordinator | None = None
         self._control: ApplicationControlOwner | None = None
         self._agent_chat: AgentChatPort | None = None
+        self._audio_levels: AudioLevelMeters | None = None
         self._presentation_close: Callable[[], Awaitable[None]] | None = None
 
     def _boundary_application_shutdown_callbacks(
@@ -454,6 +456,12 @@ class UiApplicationBoundary:
 
     def attach_agent_chat(self, owner: AgentChatPort) -> None:
         self._agent_chat = owner
+
+    def audio_levels(self) -> AudioLevelMeters | None:
+        return self._audio_levels
+
+    def attach_audio_levels(self, meters: AudioLevelMeters) -> None:
+        self._audio_levels = meters
 
     def osc_pending_controls(self) -> tuple[tuple[str, bool], ...]:
         pending = []
@@ -886,6 +894,8 @@ class UiApplicationBoundary:
         self._audio_test.release_audio_test_capture_restore(channel)
         if enabled:
             self._audio_test_start_revision += 1
+            if self._audio_levels is not None:
+                await self._audio_levels.release(channel)
         if enabled and self.state().audio_test_active:
             await self._audio_test.stop_audio_test()
             if self.state().audio_test_active:
