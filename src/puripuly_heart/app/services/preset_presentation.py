@@ -6,6 +6,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
+from puripuly_heart.app.ports.client_messages import Message
+
 logger = logging.getLogger(__name__)
 
 PresetSlotState = Literal["empty", "unavailable", "running", "not_running", "modified", "saved"]
@@ -37,7 +39,7 @@ class PresetSlotPresentation:
     slot_revision: int
     state: PresetSlotState
     active: bool
-    reasons: tuple[str, ...] = ()
+    reasons: tuple[Message, ...] = ()
     languages: PresetLanguages | None = None
     self_stt: str | None = None
     peer_stt: str | None = None
@@ -86,7 +88,9 @@ def preset_presentation_from_inspection(inspection: Mapping[str, object]) -> Pre
                 slot_revision=raw["slot_revision"],
                 state=state,
                 active=active,
-                reasons=tuple(str(reason) for reason in raw.get("reasons", ())),
+                reasons=tuple(
+                    Message.from_json(problem["message"]) for problem in raw.get("problems", ())
+                ),
                 languages=languages,
                 self_stt=self_stt,
                 peer_stt=peer_stt,

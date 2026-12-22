@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 
 from puripuly_heart.app.control_presentation import SETTINGS_PRESENTATION
 from puripuly_heart.app.language_selection import LanguageSelectionChange
+from puripuly_heart.app.ports.client_messages import Message, UnavailableReason, reason_fields
 from puripuly_heart.app.ports.managed_gemma_translation import ManagedGemmaTranslationSelection
 from puripuly_heart.app.ports.settings_secrets import SettingsSecretValuesSnapshot
 from puripuly_heart.app.ports.settings_view import (
@@ -185,6 +186,9 @@ if TYPE_CHECKING:
     from puripuly_heart.core.peer_capture import PeerCaptureSessionConfig
 
 
+_PRESET_UNREADABLE = UnavailableReason(
+    Message("presets.error.invalid_snapshot_resave"), "invalid_snapshot_resave"
+)
 TERMINAL = frozenset(
     {
         "applied",
@@ -3756,14 +3760,23 @@ class ApplicationControlOwner:
             raise InvalidArgumentsError("provider.apply requires self or peer")
         return await self.application.apply_provider_intent(ProviderApplyIntent(tuple(edits)))
 
-    async def validate_preset_candidate(self, candidate: AppSettingsVNext) -> tuple[str, ...]:
+    async def validate_preset_candidate(
+        self, candidate: AppSettingsVNext
+    ) -> tuple[UnavailableReason, ...]:
         return (await self._validate_preset_candidates((candidate,)))[0]
 
     async def _validate_preset_candidates(
         self, candidates: tuple[AppSettingsVNext, ...]
-    ) -> list[tuple[str, ...]]:
+    ) -> list[tuple[UnavailableReason, ...]]:
         if self.preset_readiness is None:
-            return [("Preset readiness is unavailable in this application.",)] * len(candidates)
+            return [
+                (
+                    UnavailableReason(
+                        Message("availability.unchecked"),
+                        "Preset readiness is unavailable in this application.",
+                    ),
+                )
+            ] * len(candidates)
         return await self.preset_readiness.inspect(candidates)
 
     def _selected_http_extension(self, settings: AppSettingsVNext) -> LoadedHttpExtension | None:
@@ -3782,13 +3795,19 @@ class ApplicationControlOwner:
         slot: PresetSlot,
         candidate: AppSettingsVNext,
         extension: LoadedHttpExtension | None,
-    ) -> str | None:
+    ) -> UnavailableReason | None:
         if candidate.intent.translation.model != TranslationModel.CUSTOM_HTTP.value:
             return None
         if slot.http_extension_fingerprint is None:
-            return "Translation: save this preset again with the selected HTTP extension installed."
+            return UnavailableReason(
+                Message("availability.preset_extension_unbound"),
+                "Translation: save this preset again with the selected HTTP extension installed.",
+            )
         if extension is None:
-            return "Translation: restore the HTTP extension saved in this preset."
+            return UnavailableReason(
+                Message("availability.preset_extension_missing"),
+                "Translation: restore the HTTP extension saved in this preset.",
+            )
         if extension.fingerprint != slot.http_extension_fingerprint:
             return PresetHttpExtensionChanged.reason
         return None
@@ -3811,7 +3830,7 @@ class ApplicationControlOwner:
             if include_configuration:
                 slot["configuration"] = _redact(entry.configuration)
             if entry.invalid_configuration:
-                slot.update(state="unavailable", reasons=["invalid_snapshot_resave"])
+                slot.update(state="unavailable", **reason_fields((_PRESET_UNREADABLE,)))
             elif entry.configuration is None:
                 slot["state"] = "empty"
             else:
@@ -3829,7 +3848,7 @@ class ApplicationControlOwner:
                     entry, candidate, self._selected_http_extension(candidate)
                 )
                 if problem:
-                    slot.update(state="unavailable", reasons=[problem])
+                    slot.update(state="unavailable", **reason_fields((problem,)))
                 else:
                     candidates.append(
                         (slot, entry, candidate, preset_matches(current, entry.configuration))
@@ -3847,7 +3866,8 @@ class ApplicationControlOwner:
                 )
                 if problem or reasons:
                     slot.update(
-                        state="unavailable", reasons=[problem] if problem else list(reasons)
+                        state="unavailable",
+                        **reason_fields((problem,) if problem else reasons),
                     )
                 elif matching:
                     slot["state"] = "matching"
@@ -3970,7 +3990,7 @@ class ApplicationControlOwner:
             if edited and not reasons:
                 reasons = list(await self.validate_preset_candidate(source))
             if reasons:
-                availability = {"configuration_state": "unavailable", "reasons": reasons}
+                availability = {"configuration_state": "unavailable", **reason_fields(reasons)}
         receipt = (
             {"status": "noop", "saved": True}
             if updated == slot and (not activate or current.intent.presets.active_slot == slot.slot)
@@ -4009,7 +4029,7 @@ class ApplicationControlOwner:
 
     async def _inspect_candidate(
         self, candidate: AppSettingsVNext, slot: PresetSlot | None
-    ) -> tuple[LoadedHttpExtension | None, tuple[str, ...]]:
+    ) -> tuple[LoadedHttpExtension | None, tuple[UnavailableReason, ...]]:
         extension = self._selected_http_extension(candidate)
         problem = (
             self._preset_extension_problem(slot, candidate, extension) if slot is not None else None
@@ -4023,7 +4043,7 @@ class ApplicationControlOwner:
         candidate: AppSettingsVNext,
         revision: int,
         extension: LoadedHttpExtension | None,
-        reasons: tuple[str, ...],
+        reasons: tuple[UnavailableReason, ...],
         *,
         slot: PresetSlot | None = None,
     ) -> dict:
@@ -4050,7 +4070,7 @@ class ApplicationControlOwner:
         candidate: AppSettingsVNext,
         revision: int,
         extension: LoadedHttpExtension | None,
-        reasons: tuple[str, ...],
+        reasons: tuple[UnavailableReason, ...],
     ) -> dict:
         actual_revision = self._current_revision()
         if revision != actual_revision:
@@ -4065,7 +4085,7 @@ class ApplicationControlOwner:
         if reasons:
             return {
                 "status": "rejected",
-                "error": {"code": "configuration_unavailable", "reasons": list(reasons)},
+                "error": {"code": "configuration_unavailable", **reason_fields(reasons)},
             }
         if preset_configuration_equal(
             current, candidate
@@ -4086,7 +4106,7 @@ class ApplicationControlOwner:
         ):
             receipt["error"] = {
                 "code": "configuration_unavailable",
-                "reasons": [PresetHttpExtensionChanged.reason],
+                **reason_fields((PresetHttpExtensionChanged.reason,)),
             }
         return receipt
 

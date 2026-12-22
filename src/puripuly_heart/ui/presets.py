@@ -4,6 +4,7 @@ import logging
 from collections.abc import Callable
 from typing import Protocol
 
+from puripuly_heart.app.ports.client_messages import Message
 from puripuly_heart.app.services.preset_presentation import (
     PresetEditorValues,
     PresetLanguages,
@@ -11,7 +12,7 @@ from puripuly_heart.app.services.preset_presentation import (
     PresetSlotPresentation,
 )
 from puripuly_heart.core.language import get_language_info
-from puripuly_heart.ui.i18n import language_name, t
+from puripuly_heart.ui.i18n import language_name, localize_message, t
 
 logger = logging.getLogger(__name__)
 
@@ -90,15 +91,20 @@ def state_label(entry: PresetSlotPresentation) -> str:
 
 
 def first_reason(entry: PresetSlotPresentation) -> str | None:
-    return entry.reasons[0] if entry.reasons else None
+    return localize_message(entry.reasons[0]) if entry.reasons else None
+
+
+def result_problem(result: dict) -> str | None:
+    problems = result.get("problems")
+    return localize_message(Message.from_json(problems[0]["message"])) if problems else None
 
 
 def result_message(result: dict) -> str | None:
     error = result.get("error")
     if isinstance(error, dict):
-        reasons = error.get("reasons")
-        if isinstance(reasons, list) and reasons:
-            return str(reasons[0])
+        problem = result_problem(error)
+        if problem is not None:
+            return problem
         code = error.get("code")
         return t(f"presets.error.{code}", default=t("presets.error.default"))
     if result.get("status") in {"failed", "persistence_failed", "interrupted"}:
@@ -211,6 +217,7 @@ __all__ = [
     "pair_label",
     "peer_source_label",
     "result_message",
+    "result_problem",
     "short_language",
     "slot_name",
     "slot_title",

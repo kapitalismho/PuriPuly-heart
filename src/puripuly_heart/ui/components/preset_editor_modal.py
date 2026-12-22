@@ -44,6 +44,7 @@ from puripuly_heart.ui.presets import (
     effective_peer_target,
     peer_source_label,
     result_message,
+    result_problem,
 )
 from puripuly_heart.ui.theme import (
     COLOR_DISPLAY_SOURCE,
@@ -1135,11 +1136,9 @@ class PresetEditorModal:
             result = {"status": "failed"}
         if result.get("saved"):
             self._saved = True
-            reasons = result.get("reasons") or ()
-            if reasons and self._show_snackbar is not None:
-                self._show_snackbar(
-                    t("presets.saved_unavailable", reason=reasons[0]), COLOR_SECONDARY
-                )
+            problem = result_problem(result)
+            if problem is not None and self._show_snackbar is not None:
+                self._show_snackbar(t("presets.saved_unavailable", reason=problem), COLOR_SECONDARY)
             return
         if self._show_snackbar is not None:
             self._show_snackbar(result_message(result) or t("presets.error.default"), COLOR_ERROR)

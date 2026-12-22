@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import flet as ft
 import pytest
 
+from puripuly_heart.app.ports.client_messages import Message
 from puripuly_heart.app.ports.ui_models import OptionItem
 from puripuly_heart.app.services.preset_presentation import (
     PresetEditorValues,
@@ -530,7 +531,7 @@ def test_presets_panel_renders_equal_pipelines_and_routes_actions() -> None:
                     slot_revision=2,
                     state="unavailable",
                     active=False,
-                    reasons=("missing_api_key",),
+                    reasons=(Message("availability.chatgpt_sign_in"),),
                     languages=ko_en,
                     self_stt="soniox",
                     peer_stt="deepgram",
