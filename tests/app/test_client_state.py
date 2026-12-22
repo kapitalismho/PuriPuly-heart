@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +17,7 @@ from puripuly_heart.cli import session as client_session
 from puripuly_heart.cli.host import HostedApplication
 from puripuly_heart.composition.client_presentation import ClientPresentation
 from puripuly_heart.composition.headless_application import compose_headless_application
+from puripuly_heart.core.asr_worker import ASRWorkerDevice
 from puripuly_heart.core.control_instance import acquire
 from puripuly_heart.protocol.schema import validate
 from scripts.protocol.client import CoreClient, ProtocolFailure
@@ -126,6 +128,31 @@ async def test_everything_unavailable_says_why_whatever_is_selected(tmp_path, mo
 
 
 @pytest.mark.asyncio
+async def test_saved_gpu_is_missing_only_once_the_search_for_gpus_ended(tmp_path, monkeypatch):
+    def seen(phase, *devices):
+        return SimpleNamespace(gpu=SimpleNamespace(phase=phase, devices=devices))
+
+    async with running_core(tmp_path, monkeypatch) as host:
+        gpu = host.control.gpu()
+
+        def saved():
+            host.clients.flush()
+            rule = host.clients.store.section("choices")["fields"]["stt.gpu_device_id"]
+            return next(option for option in rule["options"] if option["value"] == "gpu:saved")
+
+        async with CoreClient(endpoint(host)) as client:
+            changed = await client.change(**{"stt.gpu_device_id": "gpu:saved"})
+            assert changed["operation"]["status"] == "applied"
+            for unfinished in ("idle", "discovering", "discovery_pending", "failed"):
+                gpu.observe_runtime(seen(unfinished))
+                assert saved()["available"], unfinished
+            other = ASRWorkerDevice("gpu:other", 0, "Vulkan0", "Other GPU", "gpu", 1, 1)
+            for finished in (seen("unsupported"), seen("idle", other)):
+                gpu.observe_runtime(finished)
+                assert not saved()["available"] and saved()["reason"]
+
+
+@pytest.mark.asyncio
 async def test_osc_connection_can_be_changed(tmp_path, monkeypatch):
     connection = {"mode": "manual", "send_port": 9123, "receive_port": 9124}
     async with running_core(tmp_path, monkeypatch) as host:
@@ -169,6 +196,27 @@ async def test_conversation_and_secrets_reach_no_client_that_did_not_ask(
 
 
 @pytest.mark.asyncio
+async def test_unsaved_caption_placement_lasts_until_the_last_client_placing_leaves(
+    tmp_path, monkeypatch
+):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as watching:
+            placing, leaving = CoreClient(endpoint(host)), CoreClient(endpoint(host))
+            await placing.connect()
+            await leaving.connect()
+            await placing.command("overlay.calibrate", action="begin")
+            await placing.command("overlay.calibrate", action="change", field="offset_x", value=0.2)
+            await leaving.command("overlay.calibrate", action="begin")
+            await leaving.close()
+            await placing.command("overlay.calibrate", action="change", field="distance", value=1.5)
+            placed = watching.sections["captions"]["calibration"]
+            assert (placed["offset_x"], placed["distance"]) == (0.2, 1.5)
+
+            await placing.close()
+            await watching.wait(lambda state: state["captions"]["calibration"] is None)
+
+
+@pytest.mark.asyncio
 async def test_change_based_on_an_outdated_revision_is_refused(tmp_path, monkeypatch):
     async with running_core(tmp_path, monkeypatch) as host:
         async with CoreClient(endpoint(host)) as first, CoreClient(endpoint(host)) as second:
@@ -200,6 +248,9 @@ async def test_client_that_missed_an_update_or_its_connection_returns_to_current
             complete = client.full_states
             await steady.change(**{"languages.target": "ja"})
             await client.wait(lambda _state: client.full_states > complete)
+            async with asyncio.timeout(10):
+                while client.version != steady.version:
+                    await asyncio.sleep(0.02)
             assert client.sections == steady.sections
 
             command, waiting = await client.start("text.submit", text="once")

@@ -124,7 +124,7 @@ class ClientCommands:
         self._control = service.control
         self._opened: dict[str, object] = {}
         self._sign_in_call: Call | None = None
-        self._placing: str | None = None
+        self._placing: set[str] = set()
         self._dictation_lock = asyncio.Lock()
         self.handlers: dict[str, Handler] = {
             "app.stop": self._control_command("app.stop"),
@@ -238,13 +238,17 @@ class ClientCommands:
 
     async def _calibrate(self, call: Call) -> Outcome:
         outcome = outcome_from_receipt(await self._run(call, "overlay.calibrate", call.arguments))
-        self._placing = call.session if call.arguments["action"] in ("begin", "change") else None
+        if call.arguments["action"] in ("begin", "change"):
+            self._placing.add(call.session)
+        else:
+            self._placing.clear()
         return outcome
 
     def end_placement(self, session: str) -> None:
-        if self._placing == session:
-            self._placing = None
-            self._application.cancel_overlay_calibration()
+        if session in self._placing:
+            self._placing.remove(session)
+            if not self._placing:
+                self._application.cancel_overlay_calibration()
 
     async def _translation(self, call: Call) -> Outcome:
         application = self._application
