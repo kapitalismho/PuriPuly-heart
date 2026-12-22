@@ -700,7 +700,8 @@
         clip-path: polygon(0 0, 100% 0, 50% 100%);
       }
       .hole {
-        background: none;
+        z-index: 7;
+        background: var(--bg);
         border: 4px dashed var(--skin);
       }
       .hole .c {
@@ -3019,13 +3020,15 @@ const SHOT = {"voice-0": "UklGRlhJAABXRUJQVlA4IExJAADQ5AGdASpwBFIDPkkkkUYioiIhIb
         const s = said();
         return `<div class="one ft rise ${s?.[0] ?? ''}">${s ? (s[0] === 'tr' ? mark(s[1]) : s[1]) : calm()}</div>`;
       };
-      const hole = (box) => panel('hole', box, 'hole', { c: '<div class="c">첫 실행 애니메이션 자리</div>' });
-      const dash = () => [
-        ...IDS.map((id, n) => tile(id, QUAD[n])),
-        ...(S.first
-          ? [hole(RIGHT)]
-          : [panel('show', [503, 0, 601, 339], '', { b: one(), a: `<div class="ask">${well(t('display.input_hint'))}</div>` }), deck()]),
-      ];
+      const hole = () => panel('hole', [-16, -64, 1136, 850], 'hole', { c: '<div class="c">첫 실행 애니메이션 자리</div>' });
+      const dash = () =>
+        S.first
+          ? [hole()]
+          : [
+              ...IDS.map((id, n) => tile(id, QUAD[n])),
+              panel('show', [503, 0, 601, 339], '', { b: one(), a: `<div class="ask">${well(t('display.input_hint'))}</div>` }),
+              deck(),
+            ];
 
       const DOES = [
         ['hist', 'HISTORY', ic('hist')],
