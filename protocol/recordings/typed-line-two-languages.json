@@ -1,0 +1,207 @@
+{
+  "about": "A typed line is translated into two languages.",
+  "translations": {
+    "안녕하세요, 오늘 뭐 해요?": {
+      "English": "Hi, what are you up to today?",
+      "Japanese": "こんにちは、今日は何をしますか?"
+    }
+  },
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "ko",
+          "languages.target": "en",
+          "languages.peer_source": "en",
+          "languages.peer_target": "ko",
+          "translation.selection": "local_llm",
+          "local_llm.base_url": "$services",
+          "local_llm.model": "stand-in",
+          "recognition.self": "custom_offline",
+          "recognition.peer": "custom_offline",
+          "stt.custom.endpoint": "$services",
+          "stt.custom.model": "stand-in",
+          "overlay.mode": "desktop",
+          "languages.secondary_target": "ja"
+        }
+      }
+    },
+    {
+      "command": "translation.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "overlay.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "text.submit",
+      "arguments": {
+        "text": "안녕하세요, 오늘 뭐 해요?"
+      }
+    },
+    {
+      "conversation": 1
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "translation.set",
+        "status": "applied"
+      },
+      {
+        "command": "overlay.set",
+        "status": "applied"
+      },
+      {
+        "command": "text.submit",
+        "status": "applied"
+      }
+    ],
+    "conversation": [
+      {
+        "channel": "self",
+        "origin": {
+          "id": "source.you",
+          "values": {}
+        },
+        "source": [
+          {
+            "text": "안녕하세요, 오늘 뭐 해요?",
+            "language": "ko"
+          }
+        ],
+        "translations": [
+          {
+            "text": "Hi, what are you up to today?",
+            "language": "en"
+          },
+          {
+            "text": "こんにちは、今日は何をしますか?",
+            "language": "ja"
+          }
+        ],
+        "failed": false
+      }
+    ],
+    "alerts": [],
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255,
+        16
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        8
+      ],
+      "/chatbox/input": [
+        [
+          "Hi, what are you up to today?",
+          true,
+          false
+        ],
+        [
+          "Hi, what are you up to today?\nこんにちは、今日は何をしますか?",
+          true,
+          false
+        ]
+      ],
+      "/chatbox/typing": [
+        true,
+        false
+      ]
+    },
+    "scenes": [
+      [],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "안녕하세요, 오늘 뭐 해요?",
+              "language": "ko"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "안녕하세요, 오늘 뭐 해요?",
+              "language": "ko"
+            },
+            {
+              "text": "Hi, what are you up to today?",
+              "language": "en"
+            }
+          ]
+        }
+      ]
+    ]
+  }
+}
