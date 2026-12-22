@@ -217,6 +217,38 @@ async def test_unsaved_caption_placement_lasts_until_the_last_client_placing_lea
 
 
 @pytest.mark.asyncio
+async def test_placement_command_outliving_its_client_leaves_no_placement_behind(
+    tmp_path, monkeypatch
+):
+    submit = ApplicationControlOwner.submit
+    leaving: list[CoreClient] = []
+
+    async def submit_after_leaving(owner, name, *args, **options):
+        if name == "overlay.calibrate" and leaving:
+            await leaving.pop().close()
+            async with asyncio.timeout(5):
+                while len(host.clients._clients) > 1:
+                    await asyncio.sleep(0.01)
+        return await submit(owner, name, *args, **options)
+
+    monkeypatch.setattr(ApplicationControlOwner, "submit", submit_after_leaving)
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as watching:
+            client = CoreClient(endpoint(host))
+            await client.connect()
+            leaving.append(client)
+            with pytest.raises(ProtocolFailure):
+                await client.command("overlay.calibrate", action="begin")
+
+            placing = CoreClient(endpoint(host))
+            await placing.connect()
+            await placing.command("overlay.calibrate", action="begin")
+            assert watching.sections["captions"]["calibration"] is not None
+            await placing.close()
+            await watching.wait(lambda state: state["captions"]["calibration"] is None)
+
+
+@pytest.mark.asyncio
 async def test_change_based_on_an_outdated_revision_is_refused(tmp_path, monkeypatch):
     async with running_core(tmp_path, monkeypatch) as host:
         async with CoreClient(endpoint(host)) as first, CoreClient(endpoint(host)) as second:

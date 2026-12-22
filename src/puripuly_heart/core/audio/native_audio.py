@@ -19,11 +19,14 @@ def _make_com_available_to_worker_threads() -> None:
 
 
 def import_sounddevice() -> ModuleType:
-    with native_audio_lock:
-        _make_com_available_to_worker_threads()
+    _make_com_available_to_worker_threads()
+    if "sounddevice" not in sys.modules:
+        with native_audio_lock:
+            import sounddevice
+    else:
         import sounddevice
 
-        return sounddevice
+    return sounddevice
 
 
 def open_loopback_manager(pyaudio: Any) -> Any:

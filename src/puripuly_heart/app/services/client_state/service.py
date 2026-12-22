@@ -259,6 +259,9 @@ class ClientService:
         self.feeds_changed(client)
         self.flush()
 
+    def attached(self, session: str) -> bool:
+        return any(client.id == session for client in self._clients)
+
     def detach(self, client: Client, *, farewell: bool) -> None:
         self._clients.remove(client)
         self.feeds_changed(client)

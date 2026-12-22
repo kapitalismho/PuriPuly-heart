@@ -224,7 +224,10 @@ class CaptureOwnerFactory:
                     return await run_owned_thread_call(open_device)
                 except asyncio.CancelledError:
                     if source is not None:
-                        await source.close()
+                        try:
+                            await source.close()
+                        except Exception as exc:
+                            raise AudioSourceOpenFailure(source, exc) from exc
                     raise
 
         return compose_peer_capture_session_owner(

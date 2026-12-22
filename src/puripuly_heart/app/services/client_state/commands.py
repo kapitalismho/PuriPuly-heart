@@ -240,6 +240,8 @@ class ClientCommands:
         outcome = outcome_from_receipt(await self._run(call, "overlay.calibrate", call.arguments))
         if call.arguments["action"] in ("begin", "change"):
             self._placing.add(call.session)
+            if not self._service.attached(call.session):
+                self.end_placement(call.session)
         else:
             self._placing.clear()
         return outcome
