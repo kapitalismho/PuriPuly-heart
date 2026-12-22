@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -25,6 +27,23 @@ class GpuDeviceOption:
     device_id: str
     display_name: str
     backend_name: str
+
+    @property
+    def backend_label(self) -> str:
+        return re.sub(
+            r"(?i)^vulkan\s*(\d+)$", lambda found: f"Vulkan {found[1]}", self.backend_name.strip()
+        )
+
+
+def physical_gpu_id(selected: str, devices: Iterable[GpuDeviceOption]) -> str:
+    devices = tuple(devices)
+    if any(device.device_id == selected for device in devices):
+        return selected
+    physical = selected.removeprefix("vulkan:")
+    for device in devices:
+        if device.device_id.startswith("gpu:") and device.backend_name == physical:
+            return device.device_id
+    return physical
 
 
 @dataclass(frozen=True, slots=True)

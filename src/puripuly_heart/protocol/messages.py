@@ -21,7 +21,7 @@ class Need(TypedDict):
 
 
 class OscConnection(TypedDict):
-    mode: str
+    mode: Literal["automatic", "manual", "off"]
     send_port: int
     receive_port: int
 
@@ -42,7 +42,7 @@ SettingsChanges = TypedDict(
         "audio.loopback_target": "NotRequired[str]",
         "chatbox.activation_notice.enabled": "NotRequired[bool]",
         "chatbox.custom_format": "NotRequired[str]",
-        "chatbox.source": "NotRequired[str]",
+        "chatbox.source": 'NotRequired[Literal["on", "off", "custom"]]',
         "clipboard.enabled": "NotRequired[bool]",
         "languages.peer_source": "NotRequired[str]",
         "languages.peer_target": "NotRequired[str]",
@@ -58,7 +58,7 @@ SettingsChanges = TypedDict(
         "overlay.background_alpha": "NotRequired[float]",
         "overlay.calibration": "NotRequired[Calibration]",
         "overlay.desktop_size": "NotRequired[str]",
-        "overlay.mode": "NotRequired[str]",
+        "overlay.mode": 'NotRequired[Literal["steamvr", "steamvr_compatibility", "desktop"]]',
         "overlay.peer_original.enabled": "NotRequired[bool]",
         "overlay.swap_caption_languages": "NotRequired[bool]",
         "overlay.translation.enabled": "NotRequired[bool]",
@@ -74,7 +74,7 @@ SettingsChanges = TypedDict(
         "photo.gemini_fallback": "NotRequired[str]",
         "photo.model": "NotRequired[str]",
         "photo.route": "NotRequired[str]",
-        "photo.selection": "NotRequired[str]",
+        "photo.selection": 'NotRequired[Literal["luna", "gemini", "custom"]]',
         "prompt.text": "NotRequired[str]",
         "readings.japanese_furigana": "NotRequired[bool]",
         "readings.korean_romanization": "NotRequired[bool]",
@@ -99,7 +99,7 @@ SettingsChanges = TypedDict(
         "vocabulary.terms": "NotRequired[list[str]]",
         "voice_input.enabled": "NotRequired[bool]",
         "voice_input.guide_seen": "NotRequired[bool]",
-        "voice_input.hand": "NotRequired[str]",
+        "voice_input.hand": 'NotRequired[Literal["left", "right"]]',
         "voice_input.haptics": "NotRequired[bool]",
         "voice_input.sound_muted": "NotRequired[bool]",
         "voice_input.sound_volume": "NotRequired[int]",
@@ -116,7 +116,7 @@ SettingsValues = TypedDict(
         "audio.loopback_target": "str",
         "chatbox.activation_notice.enabled": "bool",
         "chatbox.custom_format": "str",
-        "chatbox.source": "str",
+        "chatbox.source": 'Literal["on", "off", "custom"]',
         "clipboard.enabled": "bool",
         "languages.peer_source": "str",
         "languages.peer_target": "str",
@@ -132,7 +132,7 @@ SettingsValues = TypedDict(
         "overlay.background_alpha": "float",
         "overlay.calibration": "Calibration",
         "overlay.desktop_size": "str",
-        "overlay.mode": "str",
+        "overlay.mode": 'Literal["steamvr", "steamvr_compatibility", "desktop"]',
         "overlay.peer_original.enabled": "bool",
         "overlay.swap_caption_languages": "bool",
         "overlay.translation.enabled": "bool",
@@ -148,7 +148,7 @@ SettingsValues = TypedDict(
         "photo.gemini_fallback": "str",
         "photo.model": "str",
         "photo.route": "str",
-        "photo.selection": "str",
+        "photo.selection": 'Literal["luna", "gemini", "custom"]',
         "prompt.text": "str",
         "readings.japanese_furigana": "bool",
         "readings.korean_romanization": "bool",
@@ -173,7 +173,7 @@ SettingsValues = TypedDict(
         "vocabulary.terms": "list[str]",
         "voice_input.enabled": "bool",
         "voice_input.guide_seen": "bool",
-        "voice_input.hand": "str",
+        "voice_input.hand": 'Literal["left", "right"]',
         "voice_input.haptics": "bool",
         "voice_input.sound_muted": "bool",
         "voice_input.sound_volume": "int",
@@ -249,7 +249,7 @@ class Option(TypedDict):
     available: bool
     label: NotRequired[Message]
     name: NotRequired[str]
-    description: NotRequired[Message]
+    description: NotRequired[Phrase]
     section: NotRequired[Message]
     reason: NotRequired[Message]
     needs: NotRequired[Need]
@@ -332,7 +332,19 @@ class ModelEntry(TypedDict):
 
 class ModelsState(TypedDict):
     busy: bool
+    blocked: Message | None
     entries: list[ModelEntry]
+
+
+class ExtensionProblem(TypedDict):
+    file: str
+    detail: str
+
+
+class ExtensionsState(TypedDict):
+    directory: str
+    message: Message | None
+    problems: list[ExtensionProblem]
 
 
 class CredentialLink(TypedDict):
@@ -672,6 +684,7 @@ class Sections(TypedDict):
     choices: NotRequired[ChoicesState]
     presets: NotRequired[PresetsState]
     models: NotRequired[ModelsState]
+    extensions: NotRequired[ExtensionsState]
     credentials: NotRequired[CredentialsState]
     accounts: NotRequired[AccountsState]
     photo: NotRequired[PhotoState]
@@ -780,6 +793,7 @@ class PresetsSaveArguments(TypedDict):
 
 class PresetsRenameArguments(TypedDict):
     slot: int
+    slot_revision: int
     alias: str
 
 
@@ -917,6 +931,7 @@ CommandArguments = TypedDict(
         "accounts.cancel_sign_in": "NotRequired[NoArguments]",
         "accounts.sign_out": "NotRequired[AccountsSignOutArguments]",
         "accounts.refresh": "NotRequired[NoArguments]",
+        "extensions.reload": "NotRequired[NoArguments]",
         "photo.test_coordinates": "NotRequired[NoArguments]",
         "photo.refresh": "NotRequired[NoArguments]",
         "audio.retry": "NotRequired[NoArguments]",

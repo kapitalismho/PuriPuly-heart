@@ -947,13 +947,9 @@ _BOUNDARIES = _BOUNDARIES | frozenset(
     {
         "state_delivery",
         "client_state",
-        "client_state_late",
         "client_evidence",
         "client_command",
         "client_launch",
-        "client_absent",
-        "client_lost",
-        "level_measurement",
         "diagnostic_delivery",
         "inspection",
         "error_presented",
@@ -987,6 +983,8 @@ _BOUNDARIES = _BOUNDARIES | frozenset(
 )
 _ENUM_FIELDS.update(
     {
+        "phase": _ENUM_FIELDS["phase"]
+        | {"client_absent", "client_lost", "client_state_late", "level_measurement"},
         "asset_failure_code": frozenset(
             {
                 "unknown",

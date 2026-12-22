@@ -78,7 +78,12 @@
       "type": "object",
       "properties": {
         "mode": {
-          "type": "string"
+          "type": "string",
+          "enum": [
+            "automatic",
+            "manual",
+            "off"
+          ]
         },
         "send_port": {
           "type": "integer",
@@ -151,7 +156,11 @@
         },
         "chatbox.source": {
           "type": "string",
-          "maxLength": 4096
+          "enum": [
+            "on",
+            "off",
+            "custom"
+          ]
         },
         "clipboard.enabled": {
           "type": "boolean"
@@ -213,7 +222,11 @@
         },
         "overlay.mode": {
           "type": "string",
-          "maxLength": 4096
+          "enum": [
+            "steamvr",
+            "steamvr_compatibility",
+            "desktop"
+          ]
         },
         "overlay.peer_original.enabled": {
           "type": "boolean"
@@ -279,7 +292,11 @@
         },
         "photo.selection": {
           "type": "string",
-          "maxLength": 4096
+          "enum": [
+            "luna",
+            "gemini",
+            "custom"
+          ]
         },
         "prompt.text": {
           "type": "string",
@@ -381,7 +398,10 @@
         },
         "voice_input.hand": {
           "type": "string",
-          "maxLength": 4096
+          "enum": [
+            "left",
+            "right"
+          ]
         },
         "voice_input.haptics": {
           "type": "boolean"
@@ -794,7 +814,7 @@
           "type": "string"
         },
         "description": {
-          "$ref": "#/$defs/Message"
+          "$ref": "#/$defs/Phrase"
         },
         "section": {
           "$ref": "#/$defs/Message"
@@ -1133,6 +1153,16 @@
         "busy": {
           "type": "boolean"
         },
+        "blocked": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "entries": {
           "type": "array",
           "items": {
@@ -1142,7 +1172,56 @@
       },
       "required": [
         "busy",
+        "blocked",
         "entries"
+      ],
+      "additionalProperties": false
+    },
+    "ExtensionProblem": {
+      "description": "detail is the technical reason, in English.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
+    "ExtensionsState": {
+      "description": "Custom HTTP API files are read from directory; extensions.reload reads them again.",
+      "type": "object",
+      "properties": {
+        "directory": {
+          "type": "string"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtensionProblem"
+          }
+        }
+      },
+      "required": [
+        "directory",
+        "message",
+        "problems"
       ],
       "additionalProperties": false
     },
@@ -2716,6 +2795,9 @@
         "models": {
           "$ref": "#/$defs/ModelsState"
         },
+        "extensions": {
+          "$ref": "#/$defs/ExtensionsState"
+        },
         "credentials": {
           "$ref": "#/$defs/CredentialsState"
         },
@@ -3121,6 +3203,9 @@
           "minimum": 1,
           "maximum": 3
         },
+        "slot_revision": {
+          "type": "integer"
+        },
         "alias": {
           "type": "string",
           "maxLength": 4096
@@ -3128,6 +3213,7 @@
       },
       "required": [
         "slot",
+        "slot_revision",
         "alias"
       ],
       "additionalProperties": false
@@ -3551,6 +3637,9 @@
           "$ref": "#/$defs/AccountsSignOutArguments"
         },
         "accounts.refresh": {
+          "$ref": "#/$defs/NoArguments"
+        },
+        "extensions.reload": {
           "$ref": "#/$defs/NoArguments"
         },
         "photo.test_coordinates": {

@@ -15,6 +15,7 @@ from puripuly_heart.composition.headless_application import (
 from puripuly_heart.core.conversation_history import ConversationHistory
 from puripuly_heart.core.readings import ReadingService
 from puripuly_heart.domain.events import SelfTurnPresentation, UIEvent
+from puripuly_heart.domain.models import Transcript
 from puripuly_heart.ui.event_dispatch import (
     AppErrorEventDestination,
     AppHistoryEventDestination,
@@ -86,7 +87,15 @@ class ClientPresentation(HeadlessApplicationPresentation):
         self.history = ConversationHistory()
         self.dashboard = _LiveDashboard(self.live)
         self._changed: Callable[[str], None] | None = None
+        self._mic_finals: Callable[[Transcript], None] | None = None
         self._founder_letter_due = False
+
+    def mic_final_sink(self, transcript: Transcript) -> None:
+        if self._mic_finals is not None:
+            self._mic_finals(transcript)
+
+    def observe_mic_finals(self, observer: Callable[[Transcript], None]) -> None:
+        self._mic_finals = observer
 
     def connect(self, changed: Callable[[str], None]) -> None:
         self._changed = changed

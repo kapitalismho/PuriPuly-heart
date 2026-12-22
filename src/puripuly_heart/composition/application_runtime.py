@@ -2953,6 +2953,8 @@ def compose_application_runtime(
     application.attach_agent_chat(agent_chat)
 
     def capture_running(channel: str) -> bool:
+        if channel in control.starting_toggles():
+            return True
         components = pipeline.current
         capture = (
             pipeline.self_capture

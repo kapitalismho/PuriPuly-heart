@@ -7,7 +7,7 @@ from puripuly_heart.app.message_catalog import known_message
 from puripuly_heart.app.ports.client_messages import Message, Need, UnavailableReason, message
 from puripuly_heart.app.ports.osc_control import OSC_CONNECTION_MODES
 from puripuly_heart.app.ports.settings_view import READING_SETTINGS
-from puripuly_heart.app.ports.ui_models import OptionItem
+from puripuly_heart.app.ports.ui_models import GpuDeviceOption, OptionItem, physical_gpu_id
 from puripuly_heart.app.services.client_state.settings_fields import (
     AUTOMATIC,
     LOOPBACK_TARGET,
@@ -106,6 +106,12 @@ _PHOTO_NEEDS = {
     "managed": Need("account", "managed"),
 }
 _SOUND_VOLUMES = (0, 30, 70, 100)
+_RECOGNITION_UNUSED = "availability.not_used.recognition"
+_TRANSLATION_UNUSED = "availability.not_used.translation"
+_PHOTO_UNUSED = "availability.not_used.photo"
+_DESKTOP_CAPTIONS_ONLY = "availability.not_used.desktop_captions"
+_VR_CAPTIONS_ONLY = "availability.not_used.vr_captions"
+_MISSING_DEVICE = message("availability.device_missing")
 DIRECT_VOICE_LABEL = f"settings.voice_translation.{GEMINI_LIVE_TRANSLATE_VOICE_ROUTE}"
 
 Candidate = Callable[[Mapping[str, object]], AppSettingsVNext]
@@ -117,8 +123,8 @@ class Devices:
     host_apis: tuple[str, ...] = ()
     microphones: tuple[tuple[str, str], ...] = ()
     loopback: tuple[OptionItem, ...] = ()
-    recognition_gpus: tuple[tuple[str, str], ...] = ()
-    translation_gpus: tuple[tuple[str, str], ...] = ()
+    recognition_gpus: tuple[GpuDeviceOption, ...] = ()
+    translation_gpus: tuple[GpuDeviceOption, ...] = ()
     gpu_discovered: bool = False
 
 
@@ -129,7 +135,7 @@ class ChoiceEvidence:
     devices: Devices
     credentials: Mapping[str, bool]
     accounts: frozenset[str]
-    extensions: tuple[tuple[str, str], ...]
+    extensions: tuple[tuple[str, str, str | None], ...]
     installed_models: frozenset[str]
 
 
@@ -147,6 +153,7 @@ def option(
     label: str | Message | None = None,
     name: str | None = None,
     description: str | None = None,
+    note: str | None = None,
     section: str | None = None,
     selectable: bool = True,
     reasons: Sequence[UnavailableReason] = (),
@@ -167,6 +174,8 @@ def option(
         entry["name"] = name
     if description is not None and known_message(description):
         entry["description"] = message(description).to_json()
+    elif note:
+        entry["description"] = note
     if section is not None:
         entry["section"] = message(section).to_json()
     if reason is not None:
@@ -259,7 +268,7 @@ def availability_scopes(
                 translation,
             )
         if current.model == TranslationModel.CUSTOM_HTTP.value:
-            for identifier, _name in evidence.extensions:
+            for identifier, _name, _description in evidence.extensions:
                 add(
                     "extension",
                     identifier,
@@ -277,12 +286,27 @@ def availability_scopes(
 
 
 def _languages(
-    *, disabled: frozenset[str] = frozenset(), leading: Iterable[dict[str, object]] = ()
+    *,
+    taken: str | None = None,
+    supported: frozenset[str] | None = None,
+    leading: Iterable[dict[str, object]] = (),
 ) -> list[dict[str, object]]:
+    def reason(code: str) -> Message | None:
+        if code == taken:
+            return message("availability.language_in_use")
+        if supported is not None and code not in supported:
+            return message("settings.rejected.secondary_source")
+        return None
+
     return [
         *leading,
         *(
-            option(code, label=f"language.{code}", selectable=code not in disabled)
+            option(
+                code,
+                label=f"language.{code}",
+                selectable=reason(code) is None,
+                reason=reason(code),
+            )
             for code, _name in get_all_language_options()
         ),
     ]
@@ -337,14 +361,33 @@ def _translation_options(availability: Availability) -> list[dict[str, object]]:
     ]
 
 
-def _device_options(
-    selected: str, devices: Iterable[tuple[str, str]], *, automatic: str
-) -> list[dict[str, object]]:
-    known = list(devices)
-    options = [option(AUTOMATIC, label=automatic)]
-    options.extend(option(value, name=name) for value, name in known)
-    if selected not in {AUTOMATIC, *(value for value, _name in known)}:
-        options.append(option(selected, name=selected, selectable=False))
+def _gpu_options(selected: str, devices: tuple[GpuDeviceOption, ...]) -> list[dict[str, object]]:
+    names = [device.display_name for device in devices]
+    options = [
+        option(AUTOMATIC, label="settings.gpu_device.auto"),
+        *(
+            option(
+                device.device_id,
+                name=device.display_name,
+                note=device.backend_label if names.count(device.display_name) > 1 else None,
+            )
+            for device in devices
+        ),
+    ]
+    if selected in {entry["value"] for entry in options}:
+        return options
+    physical = physical_gpu_id(selected, devices)
+    device = next((item for item in devices if item.device_id == physical), None)
+    options.append(
+        option(selected, name=f"Vulkan · {device.display_name}")
+        if device is not None
+        else option(
+            selected,
+            label=message("settings.gpu_device.unavailable", device=selected),
+            selectable=False,
+            reason=_MISSING_DEVICE,
+        )
+    )
     return options
 
 
@@ -359,6 +402,7 @@ def loopback_option(item: OptionItem) -> dict[str, object]:
             else "settings.desktop_audio.section.device"
         ),
         selectable=not item.disabled,
+        reason=message("settings.rejected.choice") if item.disabled else None,
         count=item.count,
     )
 
@@ -382,7 +426,6 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
     custom_stt = any(is_custom_stt_provider(item) for item in recognizers)
     desktop = intent.overlay.target == OVERLAY_TARGET_DESKTOP
     secondary_codes = self_secondary_source_language_codes(settings)
-    codes = frozenset(code for code, _name in get_all_language_options())
     source = intent.languages.source_language
     own_provider = None if direct else STTProviderName(own)
     peer_provider = None if peer == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE else STTProviderName(peer)
@@ -410,17 +453,13 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
         "locale": _rule(option(code, name=code) for code in evidence.locales),
         "languages.source": _rule(_languages()),
         "languages.secondary_source": _rule(
-            _languages(
-                leading=[none_option], disabled=(codes - secondary_codes) | frozenset({source})
-            ),
+            _languages(leading=[none_option], taken=source, supported=secondary_codes),
             applies=source in secondary_codes,
             reason="settings.rejected.secondary_source",
         ),
         "languages.target": _rule(_languages()),
         "languages.secondary_target": _rule(
-            _languages(
-                leading=[none_option], disabled=frozenset({intent.languages.target_language})
-            )
+            _languages(leading=[none_option], taken=intent.languages.target_language)
         ),
         "languages.peer_source": _rule(
             _languages(
@@ -480,22 +519,21 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
             reason="settings.speaker_diarization.inactive",
         ),
         "stt.gpu_device_id": _rule(
-            _device_options(
-                intent.stt.gpu_device_id,
-                devices.recognition_gpus,
-                automatic="settings.gpu_device.auto",
-            ),
+            _gpu_options(intent.stt.gpu_device_id, devices.recognition_gpus),
             applies=bool(recognizers & LOCAL_GPU_PROVIDERS),
+            reason=_RECOGNITION_UNUSED,
         ),
-        "stt.custom.endpoint": _rule(applies=custom_stt),
-        "stt.custom.model": _rule(applies=custom_stt),
-        "stt.custom.extra_json": _rule(applies=custom_stt),
+        **{
+            name: _rule(applies=custom_stt, reason=_RECOGNITION_UNUSED)
+            for name in ("stt.custom.endpoint", "stt.custom.model", "stt.custom.extra_json")
+        },
         "stt.custom.realtime_profile": _rule(
             (
                 option(profile, label=f"settings.custom_stt.realtime_profile.{profile}")
                 for profile in CUSTOM_STT_REALTIME_PROFILES
             ),
             applies=STTProviderName.CUSTOM_REALTIME.value in recognizers,
+            reason=_RECOGNITION_UNUSED,
         ),
         "vocabulary.terms": _rule(
             applies=own_provider in VOCABULARY_PROVIDERS
@@ -503,10 +541,13 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
                 own_provider is not None
                 and local_asr_uses_kanaria_hotwords(own_provider.value, source)
             ),
+            reason=_RECOGNITION_UNUSED,
             max_items=MAX_CUSTOM_VOCAB_TERMS,
         ),
         "peer_expected_languages": _rule(
-            _languages(), applies=peer_provider in PEER_LANGUAGE_HINT_PROVIDERS
+            _languages(),
+            applies=peer_provider in PEER_LANGUAGE_HINT_PROVIDERS,
+            reason=_RECOGNITION_UNUSED,
         ),
         "translation.selection": _rule(_translation_options(availability)),
         "translation.connection": _rule(
@@ -520,31 +561,42 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
                 for connection in supported_translation_connections(model)
             ),
             applies=not direct and not custom_http and model not in MANAGED_GEMMA_MODELS,
+            reason=_TRANSLATION_UNUSED,
         ),
         "translation.gpu_device_id": _rule(
-            _device_options(
-                translation.gpu_device_id,
-                devices.translation_gpus,
-                automatic="settings.gpu_device.auto",
-            ),
+            _gpu_options(translation.gpu_device_id, devices.translation_gpus),
             applies=not direct
             and (selection == "managed_gemma_gpu" or model == TranslationModel.MANAGED_GEMMA_26B),
+            reason=_TRANSLATION_UNUSED,
         ),
         "translation.http_extension_id": _rule(
-            (
-                option(identifier, name=name, reasons=availability.extension.get(identifier, ()))
-                for identifier, name in evidence.extensions
-            ),
+            [
+                option("", label="settings.http_extension.none"),
+                *(
+                    option(
+                        identifier,
+                        name=name,
+                        note=description,
+                        reasons=availability.extension.get(identifier, ()),
+                    )
+                    for identifier, name, description in evidence.extensions
+                ),
+            ],
             applies=custom_http,
+            reason=_TRANSLATION_UNUSED,
         ),
         "translation.qwen.region": _rule(
             (option(region.value, label=f"region.{region.value}") for region in QwenRegion),
             applies=qwen,
+            reason=_TRANSLATION_UNUSED,
         ),
-        "translation.qwen.api_host": _rule(applies=qwen),
+        "translation.qwen.api_host": _rule(applies=qwen, reason=_TRANSLATION_UNUSED),
         "prompt.text": _rule(),
         **{
-            name: _rule(applies=not direct and model == TranslationModel.LOCAL_LLM)
+            name: _rule(
+                applies=not direct and model == TranslationModel.LOCAL_LLM,
+                reason=_TRANSLATION_UNUSED,
+            )
             for name in ("local_llm.base_url", "local_llm.model", "local_llm.extra_body_json")
         },
         "photo.enabled": _rule(),
@@ -588,6 +640,7 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
                 for route in PHOTO_MODEL_ROUTES[photo]
             ),
             applies=len(PHOTO_MODEL_ROUTES[photo]) > 1,
+            reason=_PHOTO_UNUSED,
         ),
         "photo.gemini_fallback": _rule(
             (
@@ -595,9 +648,10 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
                 for value in PHOTO_GEMINI_FALLBACKS
             ),
             applies=photo == "gemini",
+            reason=_PHOTO_UNUSED,
         ),
         **{
-            name: _rule(applies=photo == "custom")
+            name: _rule(applies=photo == "custom", reason=_PHOTO_UNUSED)
             for name in ("photo.base_url", "photo.model", "photo.extra_body_json")
         },
         "photo.coordinates": _rule(
@@ -606,6 +660,7 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
                 for value in PHOTO_COORDINATES
             ),
             applies=photo == "custom",
+            reason=_PHOTO_UNUSED,
         ),
         "photo.delete_translated": _rule(),
         "chatbox.source": _rule(
@@ -646,17 +701,22 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
         "overlay.translation.enabled": _rule(),
         "overlay.peer_original.enabled": _rule(),
         "overlay.background_alpha": _rule(
-            applies=desktop, minimum=0.0, maximum=1.0, step=DESKTOP_OVERLAY_BACKGROUND_ALPHA_STEP
+            applies=desktop,
+            reason=_DESKTOP_CAPTIONS_ONLY,
+            minimum=0.0,
+            maximum=1.0,
+            step=DESKTOP_OVERLAY_BACKGROUND_ALPHA_STEP,
         ),
-        "overlay.swap_caption_languages": _rule(applies=desktop),
+        "overlay.swap_caption_languages": _rule(applies=desktop, reason=_DESKTOP_CAPTIONS_ONLY),
         "overlay.desktop_size": _rule(
             (
                 option(size, label=f"settings.overlay.desktop.size.option.{size}")
                 for size in DESKTOP_FLET_SIZE_PRESET_DISPLAY_ORDER
             ),
             applies=desktop,
+            reason=_DESKTOP_CAPTIONS_ONLY,
         ),
-        "overlay.calibration": _rule(applies=not desktop),
+        "overlay.calibration": _rule(applies=not desktop, reason=_VR_CAPTIONS_ONLY),
         "audio.input_host_api": _rule(
             [
                 option(host, label=_HOST_API_LABELS.get(host, "settings.default_option"))
@@ -668,6 +728,7 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
                         intent.audio.input_host_api,
                         name=intent.audio.input_host_api,
                         selectable=False,
+                        reason=_MISSING_DEVICE,
                     )
                 ]
                 if intent.audio.input_host_api not in host_values
@@ -682,7 +743,10 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
             + (
                 [
                     option(
-                        intent.audio.input_device, name=intent.audio.input_device, selectable=False
+                        intent.audio.input_device,
+                        name=intent.audio.input_device,
+                        selectable=False,
+                        reason=_MISSING_DEVICE,
                     )
                 ]
                 if intent.audio.input_device not in {"", *microphones}

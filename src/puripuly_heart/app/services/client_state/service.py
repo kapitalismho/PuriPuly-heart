@@ -43,6 +43,7 @@ from puripuly_heart.app.services.client_state.sections import (
     credentials_section,
     dashboard_section,
     direct_link_section,
+    extensions_section,
     models_section,
     notices_section,
     osc_section,
@@ -122,9 +123,10 @@ class ClientPresentation(Protocol):
     live: LiveSpeech
     history: ConversationHistory
     projections: dict[str, object]
-    mic_final_sink: Callable[[Any], None] | None
 
     def connect(self, changed: Callable[[str], None]) -> None: ...
+
+    def observe_mic_finals(self, observer: Callable[[Any], None]) -> None: ...
 
     def available_locales(self) -> tuple[str, ...]: ...
 
@@ -186,12 +188,13 @@ class ClientService:
         self._evidence_due = asyncio.Event()
         self._evidence_ready = asyncio.Event()
         self._closing = False
+        self._stuck = False
         self._commands = ClientCommands(self)
         self.store.set("navigation", {"sequence": 0, "section": None, "provider": None})
 
     def start(self) -> None:
         presentation = self._presentation
-        presentation.mic_final_sink = self.chat.dictation.on_final
+        presentation.observe_mic_finals(self.chat.dictation.on_final)
         presentation.connect(self._presented)
         presentation.history.observe_records(self._conversation_moved)
         for topic in _OBSERVED_TOPICS:
@@ -263,12 +266,7 @@ class ClientService:
         if dictation.active and dictation.owner == client.id:
             self.spawn(self._commands.end_dictation(), "client-state-dictation")
         self._commands.end_placement(client.id)
-        if (
-            self._closing
-            or not client.attends
-            or any(item.attends for item in self._clients)
-            or (farewell and not self._attended)
-        ):
+        if self._closing or not client.attends or any(item.attends for item in self._clients):
             self.changed()
             return
         self._unattended = self.spawn(
@@ -281,13 +279,15 @@ class ClientService:
         await self._stop_application()
 
     async def _stop_unattended(self, *, farewell: bool) -> None:
+        if farewell and self._attended:
+            await self._stop_application()
+            return
         if not farewell:
             await asyncio.sleep(UNATTENDED_GRACE)
-            await self._attempt("client_state", self._stop_listening)
-            if not self._attended:
-                return
+        await self._attempt("client_state", self._stop_listening)
+        if self._attended:
             await asyncio.sleep(UNATTENDED_SHUTDOWN)
-        await self._stop_application()
+            await self._stop_application()
 
     async def _stop_listening(self) -> None:
         starting = self.control.starting_toggles()
@@ -399,7 +399,7 @@ class ClientService:
                 message=message("operation.failed"),
                 diagnostic_id=self.retain_failure("client_command", exc),
             )
-        self.flush()
+        self._refresh()
         self._operations.finish(operation, outcome)
 
     def cancel(self, client: Client, identifier: str) -> dict[str, Any]:
@@ -518,6 +518,8 @@ class ClientService:
                 continue
             listed = {option["value"]: option for option in options}
             value = values[field]
+            if isinstance(value, Mapping):
+                value = value["mode"]
             for item in value if isinstance(value, list) else [value]:
                 option = listed.get(item)
                 if (option is None or not option["selectable"]) and values[field] != held[field]:
@@ -641,8 +643,18 @@ class ClientService:
                 self._dirty.clear()
                 continue
             started = loop.time()
-            self.flush()
+            self._refresh()
             await asyncio.sleep(min(1.0, (loop.time() - started) * 2))
+
+    def _refresh(self) -> None:
+        try:
+            self.flush()
+        except Exception as exc:
+            if not self._stuck:
+                self._stuck = True
+                self.retain_failure("client_state", exc)
+        else:
+            self._stuck = False
 
     def flush(self) -> None:
         self._dirty.clear()
@@ -684,6 +696,9 @@ class ClientService:
             self.spawn(self._transfers_ended(), "client-state-models")
         self._transferring = bool(transfers)
         store.set("models", models_section(application, transfers))
+        registry = application.http_extension_registry()
+        if registry is not None:
+            store.set("extensions", extensions_section(registry))
         store.set("accounts", accounts_section(application, projections, self.sign_in))
         store.set(
             "credentials",
@@ -855,15 +870,19 @@ class ClientService:
                 host_apis=devices.host_apis,
                 microphones=devices.microphones,
                 loopback=devices.loopback,
-                recognition_gpus=_gpus(gpu.get("devices")),
-                translation_gpus=_gpus(projections.get("llm_gpu_devices")),
+                recognition_gpus=tuple(gpu.get("devices") or ()),
+                translation_gpus=tuple(projections.get("llm_gpu_devices") or ()),
                 gpu_discovered=bool(gpu) or "llm_gpu_devices" in projections,
             ),
             credentials=self._credentials,
             accounts=self._accounts(),
             extensions=(
                 tuple(
-                    (loaded.definition.id, loaded.definition.name)
+                    (
+                        loaded.definition.id,
+                        loaded.definition.name,
+                        loaded.definition.description,
+                    )
                     for loaded in registry.snapshot.extensions
                 )
                 if registry is not None
@@ -1008,10 +1027,6 @@ class ClientService:
         self._launch["star_prompt"] = True
         self.changed()
         return True
-
-
-def _gpus(options: object) -> tuple[tuple[str, str], ...]:
-    return tuple((option.device_id, option.display_name) for option in options or ())
 
 
 def _refused(identifier: str, code: str, *, detail: str | None = None) -> dict[str, Any]:

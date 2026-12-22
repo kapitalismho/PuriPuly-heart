@@ -33,6 +33,7 @@ from puripuly_heart.config.settings_vnext.preset_projection import (
     snapshot_preset,
 )
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.config.translation_values import TranslationModel
 from puripuly_heart.core.stt.custom import bump_custom_stt_secret_generation
 
 if TYPE_CHECKING:
@@ -158,6 +159,7 @@ class ClientCommands:
             "accounts.cancel_sign_in": self._cancel_sign_in,
             "accounts.sign_out": self._sign_out,
             "accounts.refresh": self._accounts_refresh,
+            "extensions.reload": self._extensions_reload,
             "photo.test_coordinates": self._photo_test,
             "photo.refresh": self._photo_refresh,
             "audio.retry": self._control_command("audio.retry"),
@@ -682,6 +684,29 @@ class ClientCommands:
     async def _accounts_refresh(self, call: Call) -> Outcome:
         await self._application.refresh_managed_account_usage()
         return Outcome()
+
+    def _extension_in_use(self) -> str | None:
+        translation = self._control.settings.require_committed().intent.translation
+        registry = self._application.http_extension_registry()
+        if translation.model != TranslationModel.CUSTOM_HTTP or registry is None:
+            return None
+        loaded = registry.snapshot.get(translation.http_extension_id or "")
+        return loaded.fingerprint if loaded is not None else None
+
+    async def _extensions_reload(self, call: Call) -> Outcome:
+        registry = self._application.http_extension_registry()
+        if registry is None:
+            return Outcome("rejected", code="unavailable", message=_failed())
+        used = self._extension_in_use()
+        await asyncio.to_thread(registry.reload)
+        self._service.credentials_changed()
+        if self._extension_in_use() == used:
+            return Outcome()
+        return outcome_from_receipt(
+            await self._run(
+                call, "settings.apply", {"fields": []}, work=self._application.apply_providers
+            )
+        )
 
     async def _photo_test(self, call: Call) -> Outcome:
         outcome = outcome_from_receipt(await self._run(call, "photo.test_coordinates", {}))

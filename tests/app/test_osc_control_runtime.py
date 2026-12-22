@@ -2450,10 +2450,15 @@ def test_osc_publisher_reports_the_shared_language_when_the_other_person_uses_mi
         ),
     )
 
-    values = OscStatePublisher.values_for_state(state_from_settings(settings))
+    state = state_from_settings(settings)
+    values = OscStatePublisher.values_for_state(state)
+    shown = osc_control_presentation_state(
+        settings, canonical_state=state, changed_control="PuriPuly_SelfSrcLang"
+    )
 
     assert values["PuriPuly_PeerSrcLang"] == values["PuriPuly_SelfSrcLang"]
     assert values["PuriPuly_PeerDstLang"] == values["PuriPuly_SelfDstLang"]
+    assert (shown.peer_source_language, shown.peer_target_language) == ("", "")
 
 
 def test_osc_publisher_reports_active_preset_only_while_matching() -> None:

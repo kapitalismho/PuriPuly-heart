@@ -97,6 +97,46 @@ async def test_first_state_fits_the_schema_and_names_only_known_messages(tmp_pat
     assert {identifier for identifier in identifiers if not known_message(identifier)} == set()
 
 
+def unexplained(sections):
+    fields = sections["choices"]["fields"]
+    yield from (
+        name for name, rule in fields.items() if not rule["applies"] and "reason" not in rule
+    )
+    yield from (
+        f"{name}={option['value']}"
+        for name, rule in fields.items()
+        for option in rule.get("options", ())
+        if not (option["selectable"] and option["available"]) and "reason" not in option
+    )
+
+
+@pytest.mark.asyncio
+async def test_everything_unavailable_says_why_whatever_is_selected(tmp_path, monkeypatch):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            assert list(unexplained(client.sections)) == []
+            for changes in (
+                {"overlay.mode": "steamvr", "photo.selection": "custom"},
+                {"translation.selection": "custom_http", "photo.selection": "gemini"},
+                {"languages.source": "ko", "languages.secondary_target": "fr"},
+            ):
+                previewed = await client.command("settings.preview", changes=changes)
+                assert previewed["operation"]["status"] == "applied", previewed
+                assert list(unexplained(previewed["result"])) == []
+
+
+@pytest.mark.asyncio
+async def test_osc_connection_can_be_changed(tmp_path, monkeypatch):
+    connection = {"mode": "manual", "send_port": 9123, "receive_port": 9124}
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            changed = await client.change(**{"osc.connection": connection})
+            assert changed["operation"]["status"] in ("applied", "degraded")
+            assert client.sections["settings"]["values"]["osc.connection"] == connection
+            unlisted = await client.change(**{"osc.connection": {**connection, "mode": "radio"}})
+            assert unlisted["error"]["code"] == "invalid_arguments"
+
+
 @pytest.mark.asyncio
 async def test_conversation_and_secrets_reach_no_client_that_did_not_ask(
     tmp_path, monkeypatch, caplog

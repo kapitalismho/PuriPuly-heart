@@ -9,7 +9,6 @@ import inspect
 import json
 import logging
 import math
-import re
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from time import monotonic
@@ -94,7 +93,11 @@ from puripuly_heart.app.ports.settings_view import (
     VoiceInputSettingsIntent,
     VrcMicInterceptSettingsIntent,
 )
-from puripuly_heart.app.ports.ui_models import OscControlPresentationState
+from puripuly_heart.app.ports.ui_models import (
+    GpuDeviceOption,
+    OscControlPresentationState,
+    physical_gpu_id,
+)
 from puripuly_heart.app.ports.ui_presentation import SettingsRenderResult
 from puripuly_heart.app.services.api_key_verification import (
     CompletionHandler,
@@ -229,7 +232,6 @@ from puripuly_heart.ui.flet_runtime import (
     update_control_if_mounted,
 )
 from puripuly_heart.ui.fonts import TypeFace, font_for_language, locale_body_letter_spacing
-from puripuly_heart.ui.gpu_device import GpuDeviceOption
 from puripuly_heart.ui.i18n import (
     available_locales,
     get_locale,
@@ -3267,16 +3269,6 @@ class SettingsView(ft.Column):
             )
         )
 
-    @staticmethod
-    def _physical_gpu_id(selected: str, devices: tuple[GpuDeviceOption, ...]) -> str:
-        if any(device.device_id == selected for device in devices):
-            return selected
-        physical = selected.removeprefix("vulkan:")
-        for device in devices:
-            if device.device_id.startswith("gpu:") and device.backend_name == physical:
-                return device.device_id
-        return physical
-
     def _gpu_column_label(
         self,
         selected: str,
@@ -3284,7 +3276,7 @@ class SettingsView(ft.Column):
     ) -> str:
         if selected == "auto":
             return t("settings.gpu_device.auto")
-        physical_id = self._physical_gpu_id(selected, devices)
+        physical_id = physical_gpu_id(selected, devices)
         selected_device = next(
             (device for device in devices if device.device_id == physical_id), None
         )
@@ -3333,13 +3325,6 @@ class SettingsView(ft.Column):
                 modal.replace_options(self._gpu_column_options(selected, llm_devices))
         self._sync_gpu_device_card()
 
-    @staticmethod
-    def _gpu_backend_label(name: str) -> str:
-        match = re.fullmatch(r"Vulkan\s*(\d+)", name.strip(), flags=re.IGNORECASE)
-        if match is not None:
-            return f"Vulkan {match.group(1)}"
-        return name.strip()
-
     def _gpu_column_options(
         self,
         selected: str,
@@ -3356,14 +3341,14 @@ class SettingsView(ft.Column):
                 value=device.device_id,
                 label=device.display_name,
                 description=(
-                    self._gpu_backend_label(device.backend_name)
+                    device.backend_label
                     if sum(d.display_name == device.display_name for d in devices) > 1
                     else None
                 ),
             )
             for device in devices
         )
-        selected = self._physical_gpu_id(selected, devices)
+        selected = physical_gpu_id(selected, devices)
         if selected != "auto" and all(device.device_id != selected for device in devices):
             options.append(
                 OptionItem(
@@ -3388,7 +3373,7 @@ class SettingsView(ft.Column):
             on_select,
             show_description=True,
         )
-        modal.open(self._physical_gpu_id(selected, devices))
+        modal.open(physical_gpu_id(selected, devices))
         if self.on_gpu_discovery_requested is not None:
             self.on_gpu_discovery_requested()
         return modal

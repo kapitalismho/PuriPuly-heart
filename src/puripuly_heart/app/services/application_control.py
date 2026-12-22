@@ -311,7 +311,11 @@ COMMAND_ARGUMENTS = {
         "configuration": "optional complete preset configuration; default is the current one",
         "slot_revision": "optional nonnegative revision from presets.inspect",
     },
-    "presets.rename": {"slot": "integer slot 1..3", "alias": "short unique alias"},
+    "presets.rename": {
+        "slot": "integer slot 1..3",
+        "alias": "short unique alias",
+        "slot_revision": "optional nonnegative revision from presets.inspect",
+    },
     "presets.apply": {
         "selector": "integer slot 1..3 or exact normalized alias",
         "slot_revision": "optional nonnegative revision from presets.inspect",
@@ -4556,11 +4560,14 @@ def _validate_command_args(command: str, args: dict, *, locale_choices: tuple[st
             raise InvalidArgumentsError("preset save requires a slot number")
         return
     if command == "presets.rename":
+        revision = args.get("slot_revision", 0)
         if (
-            args.keys() != {"slot", "alias"}
+            args.keys() - {"slot_revision"} != {"slot", "alias"}
             or type(args["slot"]) is not int
             or args["slot"] not in PRESET_SLOTS
             or type(args["alias"]) is not str
+            or type(revision) is not int
+            or revision < 0
         ):
             raise InvalidArgumentsError("preset rename requires a slot number and alias")
         return

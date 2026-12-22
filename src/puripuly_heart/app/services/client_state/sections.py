@@ -9,6 +9,7 @@ from puripuly_heart.app.dashboard_notices import (
     NoticeInputs,
     NoticeOrder,
     capture_notices,
+    overlay_failure_notice,
 )
 from puripuly_heart.app.direct_link_presentation import PASSING_MESSAGES, direct_link_group
 from puripuly_heart.app.message_catalog import known_message
@@ -44,6 +45,24 @@ from puripuly_heart.core.photo.coordinates import inferred_coordinates
 
 if TYPE_CHECKING:
     from puripuly_heart.app.services.ui_application import UiApplicationBoundary
+    from puripuly_heart.core.http_extensions import HttpExtensionRegistry
+    from puripuly_heart.protocol.messages import (
+        AccountsState,
+        CaptionsState,
+        ConsentState,
+        CredentialsState,
+        DashboardState,
+        DirectLinkState,
+        ExtensionsState,
+        ModelsState,
+        Notice,
+        OscState,
+        PhotoState,
+        PresetsState,
+        PresetValues,
+        Tile,
+        VoiceControlState,
+    )
 
 _CREDENTIAL_LABELS = {
     "openrouter_api_key": "settings.openrouter_api_key",
@@ -79,7 +98,7 @@ def _tile(
     code: str | None = None,
     detail: Message | None = None,
     needs: Need | None = None,
-) -> dict[str, object]:
+) -> Tile:
     if reasons and detail is None:
         detail = reasons[0].message
     if reasons and needs is None:
@@ -103,7 +122,7 @@ def dashboard_section(
     availability: Availability,
     translation_ready: bool,
     sharing: PeerSharingPresentation | None,
-) -> dict[str, object]:
+) -> DashboardState:
     state = application.state()
     overlay_state = application.overlay_peer_presentation_state()
     contract = (
@@ -154,6 +173,7 @@ def dashboard_section(
                 else "on"
             )
         )
+    captions_failure = overlay_failure_notice(contract)
     accepted = state.peer_translation_eula_accepted is True
     return {
         "talk": {
@@ -187,6 +207,7 @@ def dashboard_section(
             captions_state,
             on=contract.overlay.intent_enabled if contract is not None else False,
             code=contract.overlay.failure_reason if contract is not None else None,
+            detail=captions_failure.message if captions_failure is not None else None,
         ),
         "direct_link_active": sharing is not None and sharing.receive_route == "direct",
     }
@@ -194,7 +215,7 @@ def dashboard_section(
 
 def notices_section(
     application: UiApplicationBoundary, projections: Mapping[str, object], order: NoticeOrder
-) -> list[dict[str, object]]:
+) -> list[Notice]:
     local = projections.get("local_stt") or {}
     gpu = projections.get("gpu") or {}
     overlay_state = application.overlay_peer_presentation_state()
@@ -243,7 +264,7 @@ def notices_section(
     ]
 
 
-def preset_values(settings: AppSettingsVNext) -> dict[str, object]:
+def preset_values(settings: AppSettingsVNext) -> PresetValues:
     return {
         **{f"languages.{name}": code for name, code in language_values(settings).items()},
         "recognition.self": recognition_choice(settings, "self"),
@@ -252,9 +273,7 @@ def preset_values(settings: AppSettingsVNext) -> dict[str, object]:
     }
 
 
-def presets_section(
-    presentation: PresetPresentation, settings: AppSettingsVNext
-) -> dict[str, object]:
+def presets_section(presentation: PresetPresentation, settings: AppSettingsVNext) -> PresetsState:
     slots = []
     for slot in settings.intent.presets.slots:
         shown = presentation.slot(slot.slot)
@@ -284,13 +303,14 @@ def presets_section(
 
 def models_section(
     application: UiApplicationBoundary, transfers: Mapping[str, int | None]
-) -> dict[str, object]:
+) -> ModelsState:
     entries = application.model_asset_entries()
     busy = bool(transfers) or any(
         entry.status in ("downloading", "importing", "deleting") for entry in entries
     )
     return {
         "busy": busy,
+        "blocked": message("model_assets.error.task_busy").to_json() if busy else None,
         "entries": [
             {
                 "id": entry.model_id,
@@ -333,7 +353,7 @@ def credentials_section(
     present: Mapping[str, bool],
     extension_labels: Mapping[str, str],
     verifications: Mapping[str, Verification],
-) -> dict[str, object]:
+) -> CredentialsState:
     verified = provider_settings_snapshot(settings).verified
     entries = []
     for identifier in (*_CREDENTIAL_LABELS, *extension_labels):
@@ -373,11 +393,30 @@ def credentials_section(
     return {"readable": readable, "entries": entries}
 
 
+def extensions_section(registry: HttpExtensionRegistry) -> ExtensionsState:
+    errors = registry.snapshot.errors
+    return {
+        "directory": str(registry.directory),
+        "message": (
+            message("settings.http_extension.reload_errors", count=len(errors)).to_json()
+            if errors
+            else None
+        ),
+        "problems": [
+            {
+                "file": error.source_path.name,
+                "detail": error.message.removeprefix(f"{error.source_path}: "),
+            }
+            for error in errors
+        ],
+    }
+
+
 def accounts_section(
     application: UiApplicationBoundary,
     projections: Mapping[str, object],
     sign_in: Mapping[str, object] | None,
-) -> dict[str, object]:
+) -> AccountsState:
     chatgpt = application.chatgpt_account_snapshot()
     managed = application.managed_account_snapshot()
     prompt = application.dashboard_managed_auth_prompt_kind()
@@ -412,7 +451,7 @@ def photo_section(
     *,
     availability: Mapping[str, object],
     testing: bool,
-) -> dict[str, object]:
+) -> PhotoState:
     general = general_settings_snapshot(settings)
     return {
         "route": general.photo_route,
@@ -434,7 +473,7 @@ def captions_section(
     *,
     output: Mapping[str, object],
     draft: OverlayCalibration | None,
-) -> dict[str, object]:
+) -> CaptionsState:
     state = application.state()
     contract_state = application.overlay_peer_presentation_state()
     failed = contract_state is not None and contract_state.overlay_state == "failed"
@@ -479,7 +518,7 @@ def voice_control_section(
     outcome: tuple[Mapping[str, object], Mapping[str, object] | None] | None,
     localize: Callable[..., object],
     part: Callable[[object], object],
-) -> dict[str, object]:
+) -> VoiceControlState:
     ready = (
         not status.get("enabled")
         or not status.get("available")
@@ -512,7 +551,7 @@ def voice_control_section(
 
 def direct_link_section(
     presentation: PeerSharingPresentation, *, notice_accepted: bool
-) -> dict[str, object]:
+) -> DirectLinkState:
     group = direct_link_group(presentation)
     return {
         "available": presentation.available,
@@ -539,7 +578,7 @@ def direct_link_section(
     }
 
 
-def osc_section(output: Mapping[str, object]) -> dict[str, object]:
+def osc_section(output: Mapping[str, object]) -> OscState:
     return {
         "mode": output["configured_mode"],
         "availability": output["local_availability"],
@@ -552,7 +591,7 @@ def osc_section(output: Mapping[str, object]) -> dict[str, object]:
 
 def consent_section(
     application: UiApplicationBoundary, settings: AppSettingsVNext, *, direct_link: bool
-) -> dict[str, object]:
+) -> ConsentState:
     return {
         "peer_translation": application.state().peer_translation_eula_accepted,
         "direct_link": direct_link,
@@ -570,6 +609,7 @@ __all__ = [
     "credentials_section",
     "dashboard_section",
     "direct_link_section",
+    "extensions_section",
     "model_failure",
     "models_section",
     "notices_section",

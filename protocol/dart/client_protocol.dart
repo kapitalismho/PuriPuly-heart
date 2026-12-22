@@ -49,17 +49,17 @@ final class OscConnection {
   });
 
   factory OscConnection.fromJson(Map<String, Object?> json) => OscConnection(
-    mode: json["mode"] as String,
+    mode: OscConnectionMode.fromJson(json["mode"]),
     sendPort: json["send_port"] as int,
     receivePort: json["receive_port"] as int,
   );
 
-  final String mode;
+  final OscConnectionMode mode;
   final int sendPort;
   final int receivePort;
 
   Map<String, Object?> toJson() => {
-    "mode": mode,
+    "mode": mode.value,
     "send_port": sendPort,
     "receive_port": receivePort,
   };
@@ -174,7 +174,7 @@ final class SettingsChanges {
   final String? audioLoopbackTarget;
   final bool? chatboxActivationNoticeEnabled;
   final String? chatboxCustomFormat;
-  final String? chatboxSource;
+  final SettingsChangesChatboxSource? chatboxSource;
   final bool? clipboardEnabled;
   final String? languagesPeerSource;
   final String? languagesPeerTarget;
@@ -190,7 +190,7 @@ final class SettingsChanges {
   final double? overlayBackgroundAlpha;
   final Calibration? overlayCalibration;
   final String? overlayDesktopSize;
-  final String? overlayMode;
+  final SettingsChangesOverlayMode? overlayMode;
   final bool? overlayPeerOriginalEnabled;
   final bool? overlaySwapCaptionLanguages;
   final bool? overlayTranslationEnabled;
@@ -206,7 +206,7 @@ final class SettingsChanges {
   final String? photoGeminiFallback;
   final String? photoModel;
   final String? photoRoute;
-  final String? photoSelection;
+  final SettingsChangesPhotoSelection? photoSelection;
   final String? promptText;
   final bool? readingsJapaneseFurigana;
   final bool? readingsKoreanRomanization;
@@ -231,7 +231,7 @@ final class SettingsChanges {
   final List<String>? vocabularyTerms;
   final bool? voiceInputEnabled;
   final bool? voiceInputGuideSeen;
-  final String? voiceInputHand;
+  final SettingsChangesVoiceInputHand? voiceInputHand;
   final bool? voiceInputHaptics;
   final bool? voiceInputSoundMuted;
   final int? voiceInputSoundVolume;
@@ -243,7 +243,7 @@ final class SettingsChanges {
     if (audioLoopbackTarget case final value?) "audio.loopback_target": value,
     if (chatboxActivationNoticeEnabled case final value?) "chatbox.activation_notice.enabled": value,
     if (chatboxCustomFormat case final value?) "chatbox.custom_format": value,
-    if (chatboxSource case final value?) "chatbox.source": value,
+    if (chatboxSource case final value?) "chatbox.source": value.value,
     if (clipboardEnabled case final value?) "clipboard.enabled": value,
     if (languagesPeerSource case final value?) "languages.peer_source": value,
     if (languagesPeerTarget case final value?) "languages.peer_target": value,
@@ -259,7 +259,7 @@ final class SettingsChanges {
     if (overlayBackgroundAlpha case final value?) "overlay.background_alpha": value,
     if (overlayCalibration case final value?) "overlay.calibration": value.toJson(),
     if (overlayDesktopSize case final value?) "overlay.desktop_size": value,
-    if (overlayMode case final value?) "overlay.mode": value,
+    if (overlayMode case final value?) "overlay.mode": value.value,
     if (overlayPeerOriginalEnabled case final value?) "overlay.peer_original.enabled": value,
     if (overlaySwapCaptionLanguages case final value?) "overlay.swap_caption_languages": value,
     if (overlayTranslationEnabled case final value?) "overlay.translation.enabled": value,
@@ -275,7 +275,7 @@ final class SettingsChanges {
     if (photoGeminiFallback case final value?) "photo.gemini_fallback": value,
     if (photoModel case final value?) "photo.model": value,
     if (photoRoute case final value?) "photo.route": value,
-    if (photoSelection case final value?) "photo.selection": value,
+    if (photoSelection case final value?) "photo.selection": value.value,
     if (promptText case final value?) "prompt.text": value,
     if (readingsJapaneseFurigana case final value?) "readings.japanese_furigana": value,
     if (readingsKoreanRomanization case final value?) "readings.korean_romanization": value,
@@ -300,7 +300,7 @@ final class SettingsChanges {
     if (vocabularyTerms case final value?) "vocabulary.terms": value,
     if (voiceInputEnabled case final value?) "voice_input.enabled": value,
     if (voiceInputGuideSeen case final value?) "voice_input.guide_seen": value,
-    if (voiceInputHand case final value?) "voice_input.hand": value,
+    if (voiceInputHand case final value?) "voice_input.hand": value.value,
     if (voiceInputHaptics case final value?) "voice_input.haptics": value,
     if (voiceInputSoundMuted case final value?) "voice_input.sound_muted": value,
     if (voiceInputSoundVolume case final value?) "voice_input.sound_volume": value,
@@ -386,7 +386,7 @@ final class SettingsValues {
     audioLoopbackTarget: json["audio.loopback_target"] as String,
     chatboxActivationNoticeEnabled: json["chatbox.activation_notice.enabled"] as bool,
     chatboxCustomFormat: json["chatbox.custom_format"] as String,
-    chatboxSource: json["chatbox.source"] as String,
+    chatboxSource: SettingsValuesChatboxSource.fromJson(json["chatbox.source"]),
     clipboardEnabled: json["clipboard.enabled"] as bool,
     languagesPeerSource: json["languages.peer_source"] as String,
     languagesPeerTarget: json["languages.peer_target"] as String,
@@ -402,7 +402,7 @@ final class SettingsValues {
     overlayBackgroundAlpha: (json["overlay.background_alpha"] as num).toDouble(),
     overlayCalibration: Calibration.fromJson(_map(json["overlay.calibration"])),
     overlayDesktopSize: json["overlay.desktop_size"] as String,
-    overlayMode: json["overlay.mode"] as String,
+    overlayMode: SettingsValuesOverlayMode.fromJson(json["overlay.mode"]),
     overlayPeerOriginalEnabled: json["overlay.peer_original.enabled"] as bool,
     overlaySwapCaptionLanguages: json["overlay.swap_caption_languages"] as bool,
     overlayTranslationEnabled: json["overlay.translation.enabled"] as bool,
@@ -418,7 +418,7 @@ final class SettingsValues {
     photoGeminiFallback: json["photo.gemini_fallback"] as String,
     photoModel: json["photo.model"] as String,
     photoRoute: json["photo.route"] as String,
-    photoSelection: json["photo.selection"] as String,
+    photoSelection: SettingsValuesPhotoSelection.fromJson(json["photo.selection"]),
     promptText: json["prompt.text"] as String,
     readingsJapaneseFurigana: json["readings.japanese_furigana"] as bool,
     readingsKoreanRomanization: json["readings.korean_romanization"] as bool,
@@ -443,7 +443,7 @@ final class SettingsValues {
     vocabularyTerms: [for (final item in json["vocabulary.terms"] as List) item as String],
     voiceInputEnabled: json["voice_input.enabled"] as bool,
     voiceInputGuideSeen: json["voice_input.guide_seen"] as bool,
-    voiceInputHand: json["voice_input.hand"] as String,
+    voiceInputHand: SettingsValuesVoiceInputHand.fromJson(json["voice_input.hand"]),
     voiceInputHaptics: json["voice_input.haptics"] as bool,
     voiceInputSoundMuted: json["voice_input.sound_muted"] as bool,
     voiceInputSoundVolume: json["voice_input.sound_volume"] as int,
@@ -455,7 +455,7 @@ final class SettingsValues {
   final String audioLoopbackTarget;
   final bool chatboxActivationNoticeEnabled;
   final String chatboxCustomFormat;
-  final String chatboxSource;
+  final SettingsValuesChatboxSource chatboxSource;
   final bool clipboardEnabled;
   final String languagesPeerSource;
   final String languagesPeerTarget;
@@ -471,7 +471,7 @@ final class SettingsValues {
   final double overlayBackgroundAlpha;
   final Calibration overlayCalibration;
   final String overlayDesktopSize;
-  final String overlayMode;
+  final SettingsValuesOverlayMode overlayMode;
   final bool overlayPeerOriginalEnabled;
   final bool overlaySwapCaptionLanguages;
   final bool overlayTranslationEnabled;
@@ -487,7 +487,7 @@ final class SettingsValues {
   final String photoGeminiFallback;
   final String photoModel;
   final String photoRoute;
-  final String photoSelection;
+  final SettingsValuesPhotoSelection photoSelection;
   final String promptText;
   final bool readingsJapaneseFurigana;
   final bool readingsKoreanRomanization;
@@ -512,7 +512,7 @@ final class SettingsValues {
   final List<String> vocabularyTerms;
   final bool voiceInputEnabled;
   final bool voiceInputGuideSeen;
-  final String voiceInputHand;
+  final SettingsValuesVoiceInputHand voiceInputHand;
   final bool voiceInputHaptics;
   final bool voiceInputSoundMuted;
   final int voiceInputSoundVolume;
@@ -726,7 +726,7 @@ final class Option {
     available: json["available"] as bool,
     label: json["label"] == null ? null : Message.fromJson(_map(json["label"])),
     name: json["name"] == null ? null : json["name"] as String,
-    description: json["description"] == null ? null : Message.fromJson(_map(json["description"])),
+    description: json["description"] == null ? null : _plainOrMessage(json["description"]),
     section: json["section"] == null ? null : Message.fromJson(_map(json["section"])),
     reason: json["reason"] == null ? null : Message.fromJson(_map(json["reason"])),
     needs: json["needs"] == null ? null : Need.fromJson(_map(json["needs"])),
@@ -738,7 +738,7 @@ final class Option {
   final bool available;
   final Message? label;
   final String? name;
-  final Message? description;
+  final Object? description;
   final Message? section;
   final Message? reason;
   final Need? needs;
@@ -958,16 +958,54 @@ final class ModelEntry {
 final class ModelsState {
   const ModelsState({
     required this.busy,
+    required this.blocked,
     required this.entries,
   });
 
   factory ModelsState.fromJson(Map<String, Object?> json) => ModelsState(
     busy: json["busy"] as bool,
+    blocked: json["blocked"] == null ? null : Message.fromJson(_map(json["blocked"])),
     entries: [for (final item in json["entries"] as List) ModelEntry.fromJson(_map(item))],
   );
 
   final bool busy;
+  final Message? blocked;
   final List<ModelEntry> entries;
+}
+
+/// detail is the technical reason, in English.
+final class ExtensionProblem {
+  const ExtensionProblem({
+    required this.file,
+    required this.detail,
+  });
+
+  factory ExtensionProblem.fromJson(Map<String, Object?> json) => ExtensionProblem(
+    file: json["file"] as String,
+    detail: json["detail"] as String,
+  );
+
+  final String file;
+  final String detail;
+}
+
+/// Custom HTTP API files are read from directory; extensions.reload reads them again.
+final class ExtensionsState {
+  const ExtensionsState({
+    required this.directory,
+    required this.message,
+    required this.problems,
+  });
+
+  factory ExtensionsState.fromJson(Map<String, Object?> json) => ExtensionsState(
+    directory: json["directory"] as String,
+    message: json["message"] == null ? null : Message.fromJson(_map(json["message"])),
+    problems: [for (final item in json["problems"] as List) ExtensionProblem.fromJson(_map(item))],
+  );
+
+  final String directory;
+  final Message? message;
+  final List<ExtensionProblem> problems;
 }
 
 final class CredentialLink {
@@ -1925,6 +1963,7 @@ final class Sections {
     this.choices,
     this.presets,
     this.models,
+    this.extensions,
     this.credentials,
     this.accounts,
     this.photo,
@@ -1948,6 +1987,7 @@ final class Sections {
     choices: json["choices"] == null ? null : ChoicesState.fromJson(_map(json["choices"])),
     presets: json["presets"] == null ? null : PresetsState.fromJson(_map(json["presets"])),
     models: json["models"] == null ? null : ModelsState.fromJson(_map(json["models"])),
+    extensions: json["extensions"] == null ? null : ExtensionsState.fromJson(_map(json["extensions"])),
     credentials: json["credentials"] == null ? null : CredentialsState.fromJson(_map(json["credentials"])),
     accounts: json["accounts"] == null ? null : AccountsState.fromJson(_map(json["accounts"])),
     photo: json["photo"] == null ? null : PhotoState.fromJson(_map(json["photo"])),
@@ -1970,6 +2010,7 @@ final class Sections {
   final ChoicesState? choices;
   final PresetsState? presets;
   final ModelsState? models;
+  final ExtensionsState? extensions;
   final CredentialsState? credentials;
   final AccountsState? accounts;
   final PhotoState? photo;
@@ -2778,10 +2819,12 @@ final class PresetsSaveCommand extends ClientCommand {
 final class PresetsRenameCommand extends ClientCommand {
   const PresetsRenameCommand({
     required this.slot,
+    required this.slotRevision,
     required this.alias,
   });
 
   final int slot;
+  final int slotRevision;
   final String alias;
 
   @override
@@ -2790,6 +2833,7 @@ final class PresetsRenameCommand extends ClientCommand {
   @override
   Map<String, Object?> get arguments => {
     "slot": slot,
+    "slot_revision": slotRevision,
     "alias": alias,
   };
 }
@@ -3028,6 +3072,17 @@ final class AccountsRefreshCommand extends ClientCommand {
 
   @override
   String get name => "accounts.refresh";
+
+  @override
+  Map<String, Object?> get arguments => {
+  };
+}
+
+final class ExtensionsReloadCommand extends ClientCommand {
+  const ExtensionsReloadCommand();
+
+  @override
+  String get name => "extensions.reload";
 
   @override
   Map<String, Object?> get arguments => {
@@ -3359,6 +3414,121 @@ enum NeedKind {
   final String value;
 
   static NeedKind fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum OscConnectionMode {
+  automatic("automatic"),
+  manual("manual"),
+  off("off");
+
+  const OscConnectionMode(this.value);
+
+  final String value;
+
+  static OscConnectionMode fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum SettingsChangesChatboxSource {
+  on("on"),
+  off("off"),
+  custom("custom");
+
+  const SettingsChangesChatboxSource(this.value);
+
+  final String value;
+
+  static SettingsChangesChatboxSource fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum SettingsChangesOverlayMode {
+  steamvr("steamvr"),
+  steamvrCompatibility("steamvr_compatibility"),
+  desktop("desktop");
+
+  const SettingsChangesOverlayMode(this.value);
+
+  final String value;
+
+  static SettingsChangesOverlayMode fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum SettingsChangesPhotoSelection {
+  luna("luna"),
+  gemini("gemini"),
+  custom("custom");
+
+  const SettingsChangesPhotoSelection(this.value);
+
+  final String value;
+
+  static SettingsChangesPhotoSelection fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum SettingsChangesVoiceInputHand {
+  left("left"),
+  right("right");
+
+  const SettingsChangesVoiceInputHand(this.value);
+
+  final String value;
+
+  static SettingsChangesVoiceInputHand fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum SettingsValuesChatboxSource {
+  on("on"),
+  off("off"),
+  custom("custom");
+
+  const SettingsValuesChatboxSource(this.value);
+
+  final String value;
+
+  static SettingsValuesChatboxSource fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum SettingsValuesOverlayMode {
+  steamvr("steamvr"),
+  steamvrCompatibility("steamvr_compatibility"),
+  desktop("desktop");
+
+  const SettingsValuesOverlayMode(this.value);
+
+  final String value;
+
+  static SettingsValuesOverlayMode fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum SettingsValuesPhotoSelection {
+  luna("luna"),
+  gemini("gemini"),
+  custom("custom");
+
+  const SettingsValuesPhotoSelection(this.value);
+
+  final String value;
+
+  static SettingsValuesPhotoSelection fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum SettingsValuesVoiceInputHand {
+  left("left"),
+  right("right");
+
+  const SettingsValuesVoiceInputHand(this.value);
+
+  final String value;
+
+  static SettingsValuesVoiceInputHand fromJson(Object? value) =>
       values.firstWhere((item) => item.value == value);
 }
 
