@@ -49,9 +49,8 @@ bool openNeed(
     NeedKind.consent when need.id == 'peer_translation' =>
       ConsentCover.listening(then ?? () {}),
     NeedKind.consent when need.id == 'direct_link' => LinkNotice(
-      () => unawaited(
-        app.run(const DirectLinkStartCommand(acceptNotice: true)),
-      ),
+      () =>
+          unawaited(app.run(const DirectLinkStartCommand(acceptNotice: true))),
     ),
     _ => null,
   };

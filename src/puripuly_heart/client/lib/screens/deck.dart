@@ -65,8 +65,7 @@ double _soft(double value, double limit) {
   final knee = limit * .6;
   final shift = way <= knee
       ? way
-      : knee +
-            (limit - knee) * (1 - math.exp(-(way - knee) / (limit - knee)));
+      : knee + (limit - knee) * (1 - math.exp(-(way - knee) / (limit - knee)));
   return value.sign * shift;
 }
 
@@ -142,9 +141,7 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
       _shake.value++;
       setState(() => _visiting = null);
       final reason = slot.reasons.firstOrNull;
-      reason == null
-          ? _app.say('presets.error.default')
-          : _app.tell(reason);
+      reason == null ? _app.say('presets.error.default') : _app.tell(reason);
       return;
     }
     _turn(direction);
@@ -196,10 +193,7 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
     setState(() => _dragging = false);
     _settle.forward(from: 0);
     if (go) {
-      _go(
-        way < 0 ? 1 : -1,
-        across ? Offset(way.sign, 0) : Offset(0, way.sign),
-      );
+      _go(way < 0 ? 1 : -1, across ? Offset(way.sign, 0) : Offset(0, way.sign));
     }
     if (!_hover) {
       _leave();
@@ -276,9 +270,7 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
         setState(() => _hover = false);
         _leave();
       },
-      cursor: _dragging
-          ? SystemMouseCursors.grabbing
-          : SystemMouseCursors.grab,
+      cursor: _dragging ? SystemMouseCursors.grabbing : SystemMouseCursors.grab,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -388,7 +380,9 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
                                     roll: _roll,
                                     canAdd: [
                                       app.core
-                                              .rule('languages.secondary_source')
+                                              .rule(
+                                                'languages.secondary_source',
+                                              )
                                               ?.applies ??
                                           false,
                                       true,

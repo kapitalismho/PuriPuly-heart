@@ -142,58 +142,64 @@ class _AppWindowState extends State<AppWindow>
   }
 }
 
-class _Window extends StatelessWidget {
+class _Window extends StatefulWidget {
   const _Window();
 
   @override
-  Widget build(BuildContext context) {
-    final model = context.app;
-    return ValueListenableBuilder(
-      valueListenable: model.firstRun,
-      builder: (context, first, _) => Stack(
+  State<_Window> createState() => _WindowState();
+}
+
+class _WindowState extends State<_Window> {
+  final _dashboard = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: context.app.firstRun,
+    builder: (context, first, child) => Stack(
+      fit: StackFit.expand,
+      children: [
+        ExcludeFocus(excluding: first, child: child!),
+        if (first) FirstRun(dashboard: _dashboard),
+      ],
+    ),
+    child: RepaintBoundary(
+      key: _dashboard,
+      child: const Stack(
         fit: StackFit.expand,
-        children: first
-            ? const [FirstRun()]
-            : const [
-                Positioned(
-                  left: contentLeft,
-                  top: contentTop,
-                  width: contentWidth,
-                  height: contentHeight,
-                  child: OverflowBox(
-                    maxWidth: contentWidth,
-                    maxHeight: contentHeight,
-                    child: _FoldAway(child: Stage(builder: buildScreen)),
-                  ),
-                ),
-                Positioned(left: 0, right: 0, top: 0, child: _Mask()),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  top: 0,
-                  height: 48,
-                  child: DragArea(),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: barHeight,
-                  child: _BottomBar(),
-                ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  height: barHeight,
-                  child: ToastBar(),
-                ),
-                CoverLayer(),
-                Positioned(right: 0, top: 0, child: _TitleKeys()),
-              ],
+        children: [
+          Positioned(
+            left: contentLeft,
+            top: contentTop,
+            width: contentWidth,
+            height: contentHeight,
+            child: OverflowBox(
+              maxWidth: contentWidth,
+              maxHeight: contentHeight,
+              child: _FoldAway(child: Stage(builder: buildScreen)),
+            ),
+          ),
+          Positioned(left: 0, right: 0, top: 0, child: _Mask()),
+          Positioned(left: 0, right: 0, top: 0, height: 48, child: DragArea()),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: barHeight,
+            child: _BottomBar(),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: barHeight,
+            child: ToastBar(),
+          ),
+          CoverLayer(),
+          Positioned(right: 0, top: 0, child: _TitleKeys()),
+        ],
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _FoldAway extends StatelessWidget {
@@ -284,12 +290,14 @@ class TitleKey extends StatelessWidget {
     super.key,
     required this.onTap,
     this.ink,
+    this.label,
     this.leave = false,
   });
 
   final IconData icon;
   final VoidCallback onTap;
   final Color? ink;
+  final String? label;
   final bool leave;
 
   @override
@@ -298,6 +306,7 @@ class TitleKey extends StatelessWidget {
     return Pressable(
       onTap: onTap,
       focusable: false,
+      label: label,
       builder: (context, hover, down) => AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         curve: Curves.easeOut,

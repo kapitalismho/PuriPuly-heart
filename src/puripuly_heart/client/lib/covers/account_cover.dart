@@ -14,14 +14,13 @@ import '../ui/slab.dart';
 import '../ui/tokens.dart';
 import 'sign_in_cover.dart';
 
-String accountState(AppModel app, ChatGptAccount? account) =>
-    switch (account) {
-      ChatGptAccount(signedIn: true, :final email?) => email,
-      ChatGptAccount(signedIn: true) => app.text(
-        'settings.chatgpt_account.connected',
-      ),
-      _ => app.text('settings.chatgpt_account.connect'),
-    };
+String accountState(AppModel app, ChatGptAccount? account) => switch (account) {
+  ChatGptAccount(signedIn: true, :final email?) => email,
+  ChatGptAccount(signedIn: true) => app.text(
+    'settings.chatgpt_account.connected',
+  ),
+  _ => app.text('settings.chatgpt_account.connect'),
+};
 
 class AccountKeys extends StatelessWidget {
   const AccountKeys({super.key});

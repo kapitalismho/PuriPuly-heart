@@ -179,8 +179,7 @@ class _SignInSheetState extends State<_SignInSheet> {
     },
   );
 
-  String get _again =>
-      (_problem?.id.contains('pending') ?? false)
+  String get _again => (_problem?.id.contains('pending') ?? false)
       ? 'discord_auth.resume'
       : 'discord_auth.retry';
 

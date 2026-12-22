@@ -7,9 +7,7 @@ const strokeHeight = 1.15;
 const strokeShare = .44;
 const underline = 8.0;
 
-final _break = RegExp(
-  '(?<!→) (?!\\d)|(?<=[ぁ-ん])(?=[ァ-ヶ一-龯\\d])',
-);
+final _break = RegExp('(?<!→) (?!\\d)|(?<=[ぁ-ん])(?=[ァ-ヶ一-龯\\d])');
 
 typedef FittedRows = ({List<String> rows, double size});
 
@@ -38,7 +36,11 @@ FittedRows fitRows(
   double ems(String row) =>
       widths[row] ??= textWidth(row, style, probe) / probe;
 
-  final cuts = [0, for (final cut in _break.allMatches(text)) cut.start, text.length];
+  final cuts = [
+    0,
+    for (final cut in _break.allMatches(text)) cut.start,
+    text.length,
+  ];
   final pieces = [
     for (var index = 0; index + 1 < cuts.length; index++)
       text.substring(cuts[index], cuts[index + 1]),
@@ -195,14 +197,12 @@ class _StrokeTextState extends State<StrokeText>
     final label = Text(
       widget.text,
       softWrap: false,
-      style: languageStyle(
-        DefaultTextStyle.of(context).style,
-        widget.language,
-      ).copyWith(
-        fontSize: widget.size,
-        height: strokeHeight,
-        color: widget.color,
-      ),
+      style: languageStyle(DefaultTextStyle.of(context).style, widget.language)
+          .copyWith(
+            fontSize: widget.size,
+            height: strokeHeight,
+            color: widget.color,
+          ),
     );
     if (stroke == null) {
       return label;

@@ -77,8 +77,11 @@ final class Spot {
       _inside(covers, other.covers);
 
   @override
-  int get hashCode =>
-      Object.hash(place, aside, Object.hashAll(covers.map((item) => item.name)));
+  int get hashCode => Object.hash(
+    place,
+    aside,
+    Object.hashAll(covers.map((item) => item.name)),
+  );
 }
 
 bool _inside(List<CoverPage> part, List<CoverPage> whole) {

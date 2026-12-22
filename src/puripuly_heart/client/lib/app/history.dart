@@ -11,7 +11,8 @@ bool sameFact(Object? a, Object? b) => switch ((a, b)) {
   (final Map<Object?, Object?> x, final Map<Object?, Object?> y) =>
     x.length == y.length &&
         x.entries.every(
-          (item) => y.containsKey(item.key) && sameFact(item.value, y[item.key]),
+          (item) =>
+              y.containsKey(item.key) && sameFact(item.value, y[item.key]),
         ),
   _ => a == b,
 };
@@ -84,7 +85,8 @@ final class EditHistory {
       }
       final edit = from.removeAt(index);
       final current = expected(edit).entries.every(
-        (item) => now.containsKey(item.key) && sameFact(now[item.key], item.value),
+        (item) =>
+            now.containsKey(item.key) && sameFact(now[item.key], item.value),
       );
       if (current) {
         to.add(edit);

@@ -174,14 +174,13 @@ class _CoverViewState extends State<_CoverView> with TickerProviderStateMixin {
               ),
             ),
             FadeTransition(
-              opacity: _opening.drive(
-                CurveTween(curve: const Interval(.4, 1)),
-              ),
+              opacity: _opening.drive(CurveTween(curve: const Interval(.4, 1))),
               child: FadeTransition(
                 opacity: _closing.drive(
-                  Tween(begin: 1.0, end: 0.0).chain(
-                    CurveTween(curve: const Interval(0, 120 / 440)),
-                  ),
+                  Tween(
+                    begin: 1.0,
+                    end: 0.0,
+                  ).chain(CurveTween(curve: const Interval(0, 120 / 440))),
                 ),
                 child: FocusScope(
                   node: _focus,

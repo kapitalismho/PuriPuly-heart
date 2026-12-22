@@ -61,9 +61,7 @@ class _OscSheetState extends State<_OscSheet> {
   }
 
   void _save() {
-    final ports = [
-      for (final text in _texts) int.tryParse(text.text) ?? 0,
-    ];
+    final ports = [for (final text in _texts) int.tryParse(text.text) ?? 0];
     final wrong = ports.any((port) => port < 1 || port > 65535);
     if (mounted && wrong != _wrong) {
       setState(() => _wrong = wrong);
@@ -84,7 +82,11 @@ class _OscSheetState extends State<_OscSheet> {
     final saved = _app.core.settings.map(_field);
     setState(() => _wrong = false);
     _changed();
-    unawaited(_app.change({_field: {...saved, 'mode': mode}}));
+    unawaited(
+      _app.change({
+        _field: {...saved, 'mode': mode},
+      }),
+    );
   }
 
   @override
@@ -202,8 +204,11 @@ class _OscSheetState extends State<_OscSheet> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    for (final (index, option)
-                        in const ['automatic', 'manual', 'off'].indexed) ...[
+                    for (final (index, option) in const [
+                      'automatic',
+                      'manual',
+                      'off',
+                    ].indexed) ...[
                       if (index > 0) const SizedBox(height: 26),
                       KeyCap(
                         text('settings.osc.mode.$option'),

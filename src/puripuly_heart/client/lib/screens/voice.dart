@@ -269,21 +269,11 @@ class _VoiceScreenState extends State<VoiceScreen>
       PanelSpec(
         id: 'voice',
         box: const Rect.fromLTWH(0, 0, _tileWidth, _height),
-        child: FlatTile(
-          'VOICE',
-          Icons$.hubVoice,
-          on: _on,
-          onTap: _press,
-        ),
+        child: FlatTile('VOICE', Icons$.hubVoice, on: _on, onTap: _press),
       ),
       PanelSpec(
         id: 'cuts',
-        box: const Rect.fromLTWH(
-          _tileWidth + _gap,
-          0,
-          _cutsWidth,
-          _height,
-        ),
+        box: const Rect.fromLTWH(_tileWidth + _gap, 0, _cutsWidth, _height),
         child: _cuts(context),
       ),
     ],
@@ -625,13 +615,7 @@ class _Result extends StatelessWidget {
     final size = (_resultWidth / (share + .24)).floorToDouble();
     return size >= 34
         ? (rows: [text], size: size)
-        : fitRows(
-            text,
-            style,
-            width: _resultWidth * .97,
-            size: _cap,
-            lines: 2,
-          );
+        : fitRows(text, style, width: _resultWidth * .97, size: _cap, lines: 2);
   }
 
   @override
@@ -639,9 +623,7 @@ class _Result extends StatelessWidget {
     final text = context.app.text;
     final tones = Tones.of(context);
     final style = DefaultTextStyle.of(context).style;
-    final quiet = live
-        ? tones.onPrimary.withValues(alpha: .85)
-        : tones.label;
+    final quiet = live ? tones.onPrimary.withValues(alpha: .85) : tones.label;
 
     Widget small(String shown, {double left = 0, double top = 0}) => Padding(
       padding: EdgeInsets.only(left: left, top: top),
@@ -688,9 +670,7 @@ class _Result extends StatelessWidget {
     final count =
         lines.fold(0, (sum, item) => sum + item.fitted.rows.length) +
         notes * .6;
-    final cap = math
-        .min(_cap, (440 - taken) / count / 1.34)
-        .floorToDouble();
+    final cap = math.min(_cap, (440 - taken) / count / 1.34).floorToDouble();
     final smallest = lines.fold(
       cap,
       (size, item) => math.min(size, item.fitted.size),

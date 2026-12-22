@@ -305,8 +305,11 @@ class _ChatboxSheetState extends State<_ChatboxSheet> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    for (final (index, mode)
-                        in const ['off', 'on', 'custom'].indexed) ...[
+                    for (final (index, mode) in const [
+                      'off',
+                      'on',
+                      'custom',
+                    ].indexed) ...[
                       if (index > 0) const SizedBox(height: 26),
                       KeyCap(
                         text('settings.chatbox_source.$mode'),

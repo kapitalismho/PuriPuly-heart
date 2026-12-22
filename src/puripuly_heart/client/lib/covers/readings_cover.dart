@@ -152,11 +152,7 @@ class _ReadingKey extends StatelessWidget {
             ),
           ),
           if (note.isNotEmpty)
-            FitText(
-              note,
-              size: 26,
-              color: on ? null : Tones.of(context).label,
-            ),
+            FitText(note, size: 26, color: on ? null : Tones.of(context).label),
         ],
       ),
     ),

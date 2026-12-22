@@ -37,7 +37,13 @@ const captionLines = {
 
 const _spelled = {
   'ja': [('今日', 'きょう'), ('どこ', ''), ('行', 'い'), ('く？', '')],
-  'ko': [('오늘', 'oneul'), (' ', ''), ('어디', 'eodi'), (' ', ''), ('갈래?', 'gallae?')],
+  'ko': [
+    ('오늘', 'oneul'),
+    (' ', ''),
+    ('어디', 'eodi'),
+    (' ', ''),
+    ('갈래?', 'gallae?'),
+  ],
   'zh-CN': [('今天', 'jīntiān'), ('去', 'qù'), ('哪儿？', 'nǎr')],
 };
 
@@ -88,8 +94,9 @@ class _OverlayScreenState extends State<OverlayScreen> {
     ..._app.core.settings.map(_calibration),
   };
 
-  void _setPlace(Map<String, Object?> changes) =>
-      _app.change({_calibration: {..._place, ...changes}});
+  void _setPlace(Map<String, Object?> changes) => _app.change({
+    _calibration: {..._place, ...changes},
+  });
 
   Offset _offset() => Offset(
     (_place['offset_x']! as num).toDouble(),
@@ -160,11 +167,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
     if (placed != _from) {
       app.nav.setFold(null);
       final change = app.change({
-        _calibration: {
-          ..._place,
-          'offset_x': placed.dx,
-          'offset_y': placed.dy,
-        },
+        _calibration: {..._place, 'offset_x': placed.dx, 'offset_y': placed.dy},
       });
       _placed.value = null;
       setState(() {});
@@ -220,7 +223,12 @@ class _OverlayScreenState extends State<OverlayScreen> {
           folds.add(
             PanelSpec(
               id: id,
-              box: Rect.fromLTWH(496, top, 608, unfolded ? height : height - 12),
+              box: Rect.fromLTWH(
+                496,
+                top,
+                608,
+                unfolded ? height : height - 12,
+              ),
               color: unfolded ? Tones.of(context).surface : null,
               child: unfolded
                   ? _open(context, app, id, name, desktop)
@@ -305,7 +313,8 @@ class _OverlayScreenState extends State<OverlayScreen> {
       '${((1 - app.core.settings.number(_alpha)) * 100).round()}%';
 
   List<Map<String, Object?>> _scales(AppModel app) => [
-    for (final item in app.core.choices.value?.calibration.textScales ?? const [])
+    for (final item
+        in app.core.choices.value?.calibration.textScales ?? const [])
       {'value': item.value, 'label': item.label},
   ]..sort((a, b) => (a['value']! as num).compareTo(b['value']! as num));
 
@@ -372,10 +381,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
                   'mode' => _modes(app),
                   'text' => _texts(app, desktop),
                   _ => _places(app, desktop),
-                }.indexed) ...[
-                  if (index > 0) const SizedBox(height: 20),
-                  row,
-                ],
+                }.indexed) ...[if (index > 0) const SizedBox(height: 20), row],
               ],
             ),
           ),
@@ -407,8 +413,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
           label: app.text('settings.overlay.calibration.text_scale'),
           value: _scaleName(app),
           onTap: () => _setPlace({
-            'text_scale':
-                scales[(_scaleAt(app) + 1) % scales.length]['value'],
+            'text_scale': scales[(_scaleAt(app) + 1) % scales.length]['value'],
           }),
         ),
       const ToggleKey(
@@ -443,9 +448,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
   List<Widget> _places(AppModel app, bool desktop) {
     final text = app.text;
     if (desktop) {
-      final sizes = [
-        ...?app.core.rule(_size)?.options,
-      ].reversed.toList();
+      final sizes = [...?app.core.rule(_size)?.options].reversed.toList();
       final at = sizes.indexWhere(
         (item) => item.value == app.core.settings[_size],
       );
@@ -493,16 +496,12 @@ class _OverlayScreenState extends State<OverlayScreen> {
         NumberRow(
           label: text(label),
           value: _fixed(_place[key]! as num),
-          live: _placed.value == null
-              ? null
-              : _placed,
-          read: (placed) =>
-              _fixed(key == 'offset_x' ? placed.dx : placed.dy),
+          live: _placed.value == null ? null : _placed,
+          read: (placed) => _fixed(key == 'offset_x' ? placed.dx : placed.dy),
           onStep: (by) {
             final step = limits?.offsetStep ?? .05;
             final now = (_place[key]! as num).toDouble();
-            final next =
-                ((now + by * step) * 100).roundToDouble() / 100;
+            final next = ((now + by * step) * 100).roundToDouble() / 100;
             if ((low != null && next < low - 1e-9) ||
                 (high != null && next > high + 1e-9)) {
               return false;
@@ -545,7 +544,9 @@ class _OverlayScreenState extends State<OverlayScreen> {
     final at = sizes.indexWhere((item) => item.value == settings[_size]);
     final distance = (_place['distance']! as num).toDouble();
     final scale = desktop
-        ? .44 * const [20, 29, 35, 41, 50, 56][at < 0 ? 3 : math.min(at, 5)] / 41
+        ? .44 *
+              const [20, 29, 35, 41, 50, 56][at < 0 ? 3 : math.min(at, 5)] /
+              41
         : .62 / distance * (_place['text_scale']! as num);
     final caption = AnimatedScale(
       duration: _leaping ? Time.move : _settle,
@@ -750,11 +751,7 @@ class _NumberRowState extends State<NumberRow>
 
   @override
   Widget build(BuildContext context) {
-    final wordy = const {
-      'ru',
-      'en',
-      'ja',
-    }.contains(context.app.text.locale);
+    final wordy = const {'ru', 'en', 'ja'}.contains(context.app.text.locale);
     final size = wordy ? 38.0 : 50.0;
     Widget value(String text) => FitText(
       text,

@@ -239,7 +239,9 @@ class _PanelViewState extends State<_PanelView>
           child: Visibility(
             visible: spec.page == null || _visible(rect),
             maintainState: true,
-            child: spec.still ? view : Enter(kind: EnterKind.panel, child: view),
+            child: spec.still
+                ? view
+                : Enter(kind: EnterKind.panel, child: view),
           ),
         );
       },
@@ -286,7 +288,8 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
   }
 
   bool scrolled(ScrollNotification notification) {
-    if (notification is ScrollUpdateNotification && notification.metrics.axis == Axis.vertical) {
+    if (notification is ScrollUpdateNotification &&
+        notification.metrics.axis == Axis.vertical) {
       _scrolled = DateTime.now();
     }
     return false;
@@ -436,8 +439,7 @@ class ShakeOn extends StatefulWidget {
   State<ShakeOn> createState() => _ShakeOnState();
 }
 
-class _ShakeOnState extends State<ShakeOn>
-    with SingleTickerProviderStateMixin {
+class _ShakeOnState extends State<ShakeOn> with SingleTickerProviderStateMixin {
   static const _steps = [0.0, 1.0, -.75, .5, -.25, 0.0];
 
   late final _motion = AnimationController(

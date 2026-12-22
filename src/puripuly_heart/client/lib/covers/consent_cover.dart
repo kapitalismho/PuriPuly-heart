@@ -76,11 +76,10 @@ final class ConsentCover extends CoverPage {
             ),
           ),
         ),
-        for (final (index, (top, height, icon, size, right, bottom))
-            in [
-              (16.0, 262.0, second, 120.0, 34.0, 30.0),
-              (294.0, 342.0, third, 130.0, 28.0, 26.0),
-            ].indexed)
+        for (final (index, (top, height, icon, size, right, bottom)) in [
+          (16.0, 262.0, second, 120.0, 34.0, 30.0),
+          (294.0, 342.0, third, 130.0, 28.0, 26.0),
+        ].indexed)
           Positioned(
             left: 512,
             top: top,

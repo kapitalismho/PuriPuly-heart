@@ -47,14 +47,13 @@ bool isQwen(String id) => id.startsWith('alibaba_api_key');
 String qwenRegion(String id) => id.substring('alibaba_api_key_'.length);
 
 int savedKeys(AppModel app) =>
-    keyNames.keys.where((id) => app.core.credential(id)?.present ?? false).length +
+    keyNames.keys
+        .where((id) => app.core.credential(id)?.present ?? false)
+        .length +
     (hasQwen(app) ? 1 : 0);
 
 bool hasQwen(AppModel app) =>
-    app.core
-        .credential('alibaba_api_key_${_region(app)}')
-        ?.present ??
-    false;
+    app.core.credential('alibaba_api_key_${_region(app)}')?.present ?? false;
 
 String _region(AppModel app) {
   final region = app.core.settings.text('translation.qwen.region');
@@ -93,10 +92,13 @@ final class KeysCover extends CoverPage {
       builder: (context, _) {
         final text = app.text;
         final (free, note) = splitNote(text('provider.rolling_free'));
-        final missing = {
-          app.core.dashboard.value?.talk.needs,
-          app.core.dashboard.value?.listen.needs,
-        }.nonNulls.where((need) => need.kind == NeedKind.credential).map((need) => need.id);
+        final missing =
+            {
+                  app.core.dashboard.value?.talk.needs,
+                  app.core.dashboard.value?.listen.needs,
+                }.nonNulls
+                .where((need) => need.kind == NeedKind.credential)
+                .map((need) => need.id);
         Widget key(String id, {bool big = false}) => _KeyKey(
           name: isQwen(id) ? 'Qwen' : keyName(app, id),
           note: isQwen(id) && hasQwen(app)
@@ -158,7 +160,10 @@ final class KeysCover extends CoverPage {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            SheetHeading(text('settings.section.stt'), size: 26),
+                            SheetHeading(
+                              text('settings.section.stt'),
+                              size: 26,
+                            ),
                             Row(
                               children: [
                                 Expanded(child: key('soniox_api_key')),
@@ -437,8 +442,8 @@ class _KeySheetState extends State<_KeySheet> {
       KeyWork.verifying => text('api_key.status.verifying'),
       KeyWork.verified => text('api_key.status.success'),
       KeyWork.idle when _typed.text.isNotEmpty => '•' * _typed.text.length,
-      KeyWork.idle => problem ??
-          (present ? '••••••••••••' : text('api_key.status.needed')),
+      KeyWork.idle =>
+        problem ?? (present ? '••••••••••••' : text('api_key.status.needed')),
     };
     return Stack(
       fit: StackFit.expand,
@@ -540,10 +545,7 @@ class _KeySheetState extends State<_KeySheet> {
                           onTap: () {
                             app.nav.close(page: page, wash: page.warn);
                             app.nav.open(
-                              SignInCover(
-                                Provider.openrouter,
-                                then: page.then,
-                              ),
+                              SignInCover(Provider.openrouter, then: page.then),
                             );
                           },
                         ),
@@ -554,7 +556,9 @@ class _KeySheetState extends State<_KeySheet> {
                           Flexible(
                             child: FlatWord(
                               text('settings.api_keys_guide'),
-                              ink: page.warn ? ink.withValues(alpha: .85) : null,
+                              ink: page.warn
+                                  ? ink.withValues(alpha: .85)
+                                  : null,
                               onTap: () => app.open(apiGuideUrl(text.locale)),
                             ),
                           ),

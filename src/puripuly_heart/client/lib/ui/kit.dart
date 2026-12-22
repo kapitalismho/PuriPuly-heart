@@ -128,8 +128,8 @@ class KeyCap extends StatelessWidget {
     final strong =
         this.strong ??
         size == KeySize.value ||
-        size == KeySize.middle ||
-        size == KeySize.narrow;
+            size == KeySize.middle ||
+            size == KeySize.narrow;
     final text = FitText(
       label,
       size: textSize ?? size.text,
@@ -161,18 +161,16 @@ class KeyCap extends StatelessWidget {
                   ? text
                   : Row(
                       mainAxisAlignment: MainAxisAlignment.center,
-                      children: [Flexible(child: text), trailing!],
+                      children: [
+                        Flexible(child: text),
+                        trailing!,
+                      ],
                     ),
             ),
             if (note.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: FitText(
-                  note,
-                  size: size.note,
-                  opacity: .8,
-                  height: 1.2,
-                ),
+                child: FitText(note, size: size.note, opacity: .8, height: 1.2),
               ),
           ],
         ),
@@ -277,7 +275,10 @@ class TileFace extends StatelessWidget {
           SizedBox(height: gap),
           labelHeight == null
               ? text
-              : SizedBox(height: labelHeight, child: Center(child: text)),
+              : SizedBox(
+                  height: labelHeight,
+                  child: Center(child: text),
+                ),
         ],
       ),
     );
@@ -690,10 +691,8 @@ class _EntryFieldState extends State<_EntryField>
                 children: [
                   ValueListenableBuilder(
                     valueListenable: entry.controller,
-                    builder: (context, value, child) => Visibility(
-                      visible: value.text.isEmpty,
-                      child: child!,
-                    ),
+                    builder: (context, value, child) =>
+                        Visibility(visible: value.text.isEmpty, child: child!),
                     child: IgnorePointer(
                       child: FitText(
                         entry.hint!,
@@ -1057,6 +1056,6 @@ class FlatWord extends StatelessWidget {
   );
 }
 
-TextStyle capitalStyle(BuildContext context) => DefaultTextStyle.of(
-  context,
-).style.copyWith(fontFamily: nanum, fontFamilyFallback: const []);
+TextStyle capitalStyle(BuildContext context) =>
+    DefaultTextStyle.of(context).style
+        .copyWith(fontFamily: nanum, fontFamilyFallback: const []);

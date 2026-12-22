@@ -103,10 +103,7 @@ class TranslationScreen extends StatelessWidget {
                 open: connecting,
                 keys: connecting
                     ? optionKeys(context, _connection)
-                    : [
-                        _engine(app, 'translation.selection'),
-                        _route(app),
-                      ],
+                    : [_engine(app, 'translation.selection'), _route(app)],
               ),
             ),
             narrow(

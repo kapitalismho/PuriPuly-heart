@@ -12,9 +12,9 @@ abstract class Choosing extends ChangeNotifier {
 
   Option? chosen(String key) {
     final value = this[key];
-    return rule(
-      key,
-    )?.options?.where((option) => option.value == value).firstOrNull;
+    return rule(key)?.options
+        ?.where((option) => option.value == value)
+        .firstOrNull;
   }
 }
 

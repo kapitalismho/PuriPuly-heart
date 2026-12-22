@@ -32,6 +32,7 @@ abstract final class Icons$ {
   static const close = IconData(0xe16a, fontFamily: _family);
   static const darkMode = IconData(0xef9f, fontFamily: _family);
   static const lightMode = IconData(0xf162, fontFamily: _family);
+  static const replay = IconData(0xe523, fontFamily: _family);
 }
 
 class Glyph extends StatelessWidget {
@@ -97,19 +98,16 @@ enum Drawn {
   fresh(
     'M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z',
   ),
-  shield(
-    'M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z',
-  ),
+  shield('M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z'),
   hand(
     'M23 5.5V20c0 2.2-1.8 4-4 4h-7.3c-1.08 0-2.1-.43-2.85-1.19L1 14.83s1.26-1.23 1.3-1.25c.22-.19.49-.29.79-.29.22 0 .42.06.6.16.04.01 4.31 2.46 4.31 2.46V4c0-.83.67-1.5 1.5-1.5S11 3.17 11 4v7h1V1.5c0-.83.67-1.5 1.5-1.5S15 .67 15 1.5V11h1V2.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5V11h1V5.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5z',
   ),
   arrow('M16.01 11H4v2h12.01v3L20 12l-3.99-4v3z'),
+  swap('M6.99 11L3 15l3.99 4v-3H14v-2H6.99zM21 9l-3.99-4v3H10v2h7.01v3z'),
   go(
     'M5 13h11.17l-4.88 4.88 1.42 1.42L20 12l-7.29-7.29-1.41 1.41L16.17 11H5v2z',
   ),
-  bubble(
-    'M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z',
-  );
+  bubble('M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z');
 
   const Drawn(this.data);
 

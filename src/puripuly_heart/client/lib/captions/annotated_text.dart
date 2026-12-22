@@ -20,7 +20,8 @@ class AnnotatedText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final readings = text.readings;
-    final runs = readings != null && readings.any((span) => span.reading != null)
+    final runs =
+        readings != null && readings.any((span) => span.reading != null)
         ? [for (final span in readings) (span.text, span.reading)]
         : const <ReadingRun>[];
     return runs.isEmpty && !text.readingsPending

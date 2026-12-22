@@ -56,8 +56,7 @@ class _AudioScreenState extends State<AudioScreen> {
     final now = _app.core.settings.text(_loopback);
     _last[process] = now;
     final wanted = process ? 'device:' : 'process:';
-    final options =
-        _app.core.rule(_loopback)?.options ?? const <Option>[];
+    final options = _app.core.rule(_loopback)?.options ?? const <Option>[];
     final next =
         _last[!process] ??
         options
@@ -88,39 +87,43 @@ class _AudioScreenState extends State<AudioScreen> {
         final process = app.core.settings
             .text(_loopback)
             .startsWith('process:');
-        PanelSpec card(int index, String title, bool open, Widget meter,
-                List<Widget> keys) =>
-            PanelSpec(
-              id: title,
-              box: Rect.fromLTWH(index * 560, 0, 544, 689),
-              color: surface,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  CardTitle(text(title)),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: 0,
-                    bottom: 0,
-                    child: IgnorePointer(
-                      ignoring: open,
-                      child: AnimatedOpacity(
-                        duration: const Duration(milliseconds: 200),
-                        opacity: open ? 0 : 1,
-                        child: meter,
-                      ),
-                    ),
+        PanelSpec card(
+          int index,
+          String title,
+          bool open,
+          Widget meter,
+          List<Widget> keys,
+        ) => PanelSpec(
+          id: title,
+          box: Rect.fromLTWH(index * 560, 0, 544, 689),
+          color: surface,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              CardTitle(text(title)),
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                bottom: 0,
+                child: IgnorePointer(
+                  ignoring: open,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    opacity: open ? 0 : 1,
+                    child: meter,
                   ),
-                  Positioned(
-                    left: 20,
-                    right: 20,
-                    bottom: 32,
-                    child: FoldKeys(open: open, keys: keys),
-                  ),
-                ],
+                ),
               ),
-            );
+              Positioned(
+                left: 20,
+                right: 20,
+                bottom: 32,
+                child: FoldKeys(open: open, keys: keys),
+              ),
+            ],
+          ),
+        );
         return Board(
           panels: [
             card(
@@ -148,30 +151,22 @@ class _AudioScreenState extends State<AudioScreen> {
                       ),
                     ],
             ),
-            card(
-              1,
-              _title,
-              false,
-              const Meter(peer: true),
-              [
-                KeyCap(
-                  _name(_loopback),
-                  size: KeySize.value,
-                  onTap: () => app.nav.open(
-                    OptionsCover(_loopback, _title),
-                  ),
+            card(1, _title, false, const Meter(peer: true), [
+              KeyCap(
+                _name(_loopback),
+                size: KeySize.value,
+                onTap: () => app.nav.open(OptionsCover(_loopback, _title)),
+              ),
+              KeyCap(
+                text(
+                  process
+                      ? 'settings.desktop_audio.section.process'
+                      : 'settings.desktop_audio.section.device',
                 ),
-                KeyCap(
-                  text(
-                    process
-                        ? 'settings.desktop_audio.section.process'
-                        : 'settings.desktop_audio.section.device',
-                  ),
-                  size: KeySize.sub,
-                  onTap: () => _turnLoopback(process),
-                ),
-              ],
-            ),
+                size: KeySize.sub,
+                onTap: () => _turnLoopback(process),
+              ),
+            ]),
           ],
         );
       },
@@ -200,9 +195,8 @@ class _MeterState extends State<Meter> {
 
   late final AppModel _app = context.app;
 
-  String get _field => widget.peer
-      ? 'peer_vad.speech_threshold'
-      : 'self_vad.speech_threshold';
+  String get _field =>
+      widget.peer ? 'peer_vad.speech_threshold' : 'self_vad.speech_threshold';
 
   @override
   void initState() {

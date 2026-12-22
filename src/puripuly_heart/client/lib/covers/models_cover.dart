@@ -97,10 +97,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
         .firstOrNull;
     final failure =
         open?.failure ??
-        models?.entries
-            .map((model) => model.failure)
-            .nonNulls
-            .firstOrNull;
+        models?.entries.map((model) => model.failure).nonNulls.firstOrNull;
     if (failure != null) {
       return app.text.message(failure);
     }
@@ -206,10 +203,7 @@ class _ModelsSheetState extends State<_ModelsSheet> {
                 ),
               )
             else
-              FlatWord(
-                size,
-                onTap: () => setState(() => _open = model.id),
-              ),
+              FlatWord(size, onTap: () => setState(() => _open = model.id)),
           ],
         ),
       ),

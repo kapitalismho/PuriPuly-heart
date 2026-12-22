@@ -82,7 +82,10 @@ class _MarkedTextState extends State<MarkedText>
           maxHeight: box.maxHeight,
         );
         widget.onSized?.call(size);
-        final span = TextSpan(text: text, style: style.copyWith(fontSize: size));
+        final span = TextSpan(
+          text: text,
+          style: style.copyWith(fontSize: size),
+        );
         return CustomPaint(
           painter: widget.marked
               ? _LinesPainter(_fill, span, Tones.of(context).stroke)
@@ -114,7 +117,9 @@ class _LinesPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final lines = _width == size.width ? _lines! : _lines = _measure(size.width);
+    final lines = _width == size.width
+        ? _lines!
+        : _lines = _measure(size.width);
     final total = lines.fold(0.0, (sum, line) => sum + line.width + 24);
     final shown = Curve$.cubic.transform(
       ((fill.value * 570 - 150) / 420).clamp(0, 1),

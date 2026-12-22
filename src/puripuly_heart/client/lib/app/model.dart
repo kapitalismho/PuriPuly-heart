@@ -37,16 +37,19 @@ class AppScope extends InheritedWidget {
 }
 
 extension AppContext on BuildContext {
-  AppModel get app =>
-      getInheritedWidgetOfExactType<AppScope>()!.model;
+  AppModel get app => getInheritedWidgetOfExactType<AppScope>()!.model;
 }
 
 final class AppModel {
-  AppModel({required List<String> arguments})
-    : _themeFile = File('${settingsFile(arguments).path}.theme') {
+  AppModel({required List<String> arguments}) : this._(settingsFile(arguments));
+
+  AppModel._(File settings)
+    : _themeFile = File('${settings.path}.theme'),
+      firstRun = ValueNotifier(!settings.existsSync()) {
+    newcomer = firstRun.value;
     core = CoreState(
       command: coreCommand(),
-      settingsFile: settingsFile(arguments),
+      settingsFile: settings,
       onStopped: () => unawaited(leave()),
     );
     dark = ValueNotifier(_readTheme());
@@ -56,6 +59,7 @@ final class AppModel {
     core.phase.addListener(_phase);
     core.live.addListener(_spoken);
     nav.addListener(_moved);
+    firstRun.addListener(_moved);
     window.onClose = () => unawaited(leave());
   }
 
@@ -70,11 +74,12 @@ final class AppModel {
   late final _slots = [
     for (var slot = 1; slot <= 3; slot++) PresetChoosing(this, slot),
   ];
-  final firstRun = ValueNotifier(false);
   final dashText = TextEditingController();
   final chatText = TextEditingController();
   final entryFocus = FocusNode(debugLabel: 'entry');
   late final CoreState core;
+  final ValueNotifier<bool> firstRun;
+  late final bool newcomer;
   late final ValueNotifier<bool> dark;
   int _navigated = 0;
   bool _letterShown = false;
@@ -84,7 +89,10 @@ final class AppModel {
 
   Choosing choosing(int? slot) => slot == null ? live : _slots[slot - 1];
 
-  void start() => unawaited(core.link.start());
+  void start() {
+    unawaited(core.link.start());
+    _moved();
+  }
 
   Future<void> leave() async {
     if (_leaving) {
@@ -194,15 +202,11 @@ final class AppModel {
   Future<bool> change(Map<String, Object?> changes, {Object? gesture}) =>
       recorded(() => core.settings.apply(changes), gesture: gesture);
 
-  Future<void> undo() => _revert(
-    edits.takeUndo(nav.place, facts()),
-    (edit) => edit.before,
-  );
+  Future<void> undo() =>
+      _revert(edits.takeUndo(nav.place, facts()), (edit) => edit.before);
 
-  Future<void> redo() => _revert(
-    edits.takeRedo(nav.place, facts()),
-    (edit) => edit.after,
-  );
+  Future<void> redo() =>
+      _revert(edits.takeRedo(nav.place, facts()), (edit) => edit.after);
 
   final reverted = ValueNotifier<Reversal?>(null);
 
@@ -316,9 +320,8 @@ final class AppModel {
       reply,
       translate: power == Power.translation,
       useLocal: local ? () => unawaited(useLocal(channel!)) : null,
-      then: () => unawaited(
-        this.power(power, on: on, accept: consent ? true : accept),
-      ),
+      then: () =>
+          unawaited(this.power(power, on: on, accept: consent ? true : accept)),
     );
   }
 
@@ -504,10 +507,6 @@ final class AppModel {
     if (launch == null) {
       return;
     }
-    if (launch.firstRun && !_met) {
-      _met = true;
-      firstRun.value = true;
-    }
     if (launch.founderLetter && !_letterShown) {
       _letterShown = true;
       nav.open(LetterCover());
@@ -545,8 +544,6 @@ final class AppModel {
       );
     }
   }
-
-  bool _met = false;
 
   void _dismiss(LaunchDismissCommandItem item, {bool? opened}) =>
       unawaited(core.run(LaunchDismissCommand(item: item, opened: opened)));

@@ -124,10 +124,7 @@ class _TextSheetState extends State<_TextSheet> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        SheetTop.words(
-          text(widget.writing.title),
-          right: _hints ? 160 : 400,
-        ),
+        SheetTop.words(text(widget.writing.title), right: _hints ? 160 : 400),
         if (!_hints)
           Positioned(
             right: 170,

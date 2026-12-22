@@ -29,12 +29,7 @@ class HubScreen extends StatelessWidget {
         for (final (index, (place, label, icon)) in hubPlaces.indexed)
           PanelSpec(
             id: place.name,
-            box: Rect.fromLTWH(
-              index % 3 * 373.3,
-              index ~/ 3 * 235,
-              357.3,
-              203,
-            ),
+            box: Rect.fromLTWH(index % 3 * 373.3, index ~/ 3 * 235, 357.3, 203),
             child: Slab(
               kind: tileKind(context),
               label: app.text(label),

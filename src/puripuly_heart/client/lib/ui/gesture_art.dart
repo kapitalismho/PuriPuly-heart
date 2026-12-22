@@ -115,8 +115,7 @@ double shakeAt(double now) {
   }
   final step = at.floor();
   return steps[step] +
-      (steps[step + 1] - steps[step]) *
-          Curves.easeInOut.transform(at - step);
+      (steps[step + 1] - steps[step]) * Curves.easeInOut.transform(at - step);
 }
 
 void paintPad(

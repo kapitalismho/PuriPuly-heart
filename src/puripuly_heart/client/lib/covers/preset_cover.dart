@@ -17,9 +17,8 @@ import '../ui/tokens.dart';
 import 'engine_cover.dart';
 import 'language_cover.dart';
 
-String presetName(Catalog text, PresetSlot slot) => slot.alias.isEmpty
-    ? text('presets.slot', {'slot': slot.slot})
-    : slot.alias;
+String presetName(Catalog text, PresetSlot slot) =>
+    slot.alias.isEmpty ? text('presets.slot', {'slot': slot.slot}) : slot.alias;
 
 String engineOf(Catalog text, Choosing choosing, String field) {
   final option = choosing.chosen(field);
@@ -75,9 +74,7 @@ class _PresetSheetState extends State<_PresetSheet> {
     final source = fields[0][0];
     final target = fields[1][0];
     final auto = _choosing[source] == 'auto';
-    setState(
-      () => _roll = Roll(_roll.serial + 1, Offset.zero, swapped: row),
-    );
+    setState(() => _roll = Roll(_roll.serial + 1, Offset.zero, swapped: row));
     unawaited(
       _choosing.write({
         if (!auto) source: _choosing[target],

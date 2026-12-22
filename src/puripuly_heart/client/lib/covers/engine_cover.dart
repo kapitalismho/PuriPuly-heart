@@ -118,8 +118,7 @@ class _EngineSheet extends StatelessWidget {
     builder: (context, _) {
       final app = context.app;
       final text = app.text;
-      final options =
-          choosing.rule(page.field)?.options ?? const <Option>[];
+      final options = choosing.rule(page.field)?.options ?? const <Option>[];
       final best = [
         for (final option in options)
           if (option.section?.id.contains('.recommended') ?? false) option,
@@ -182,8 +181,7 @@ class _EngineSheet extends StatelessWidget {
                                                 false,
                                           )
                                           .toList()
-                                      case final list
-                                      when list.isNotEmpty) ...[
+                                      case final list when list.isNotEmpty) ...[
                                     SizedBox(height: place > 0 ? 8 : 0),
                                     SheetHeading(
                                       text.message(list.first.section!),

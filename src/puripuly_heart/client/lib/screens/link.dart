@@ -37,9 +37,7 @@ class LinkScreen extends StatefulWidget {
 class _LinkScreenState extends State<LinkScreen> {
   late final AppModel _app = context.app;
   late DirectLinkState? _state = _app.core.directLink.value;
-  late final Set<LinkSpeech> _past = {
-    ...?_app.core.live.value?.directLink,
-  };
+  late final Set<LinkSpeech> _past = {...?_app.core.live.value?.directLink};
   Timer? _wait;
   bool _waited = true;
   bool _busy = false;
@@ -100,9 +98,8 @@ class _LinkScreenState extends State<LinkScreen> {
     } else {
       _app.nav.open(
         LinkNotice(
-          () => unawaited(
-            _run(const DirectLinkStartCommand(acceptNotice: true)),
-          ),
+          () =>
+              unawaited(_run(const DirectLinkStartCommand(acceptNotice: true))),
         ),
       );
     }
@@ -310,16 +307,9 @@ class _PersonState extends State<_Person> with TickerProviderStateMixin {
   static const _keep = Duration(seconds: 5);
 
   late final AppModel _app = context.app;
-  late final _base = AnimationController(
-    vsync: this,
-    duration: _draw,
-  );
+  late final _base = AnimationController(vsync: this, duration: _draw);
   late final _pen = AnimationController(vsync: this, duration: _draw);
-  late final _ink = AnimationController(
-    vsync: this,
-    duration: _fade,
-    value: 1,
-  );
+  late final _ink = AnimationController(vsync: this, duration: _fade, value: 1);
   Timer? _quieting;
   Timer? _clearing;
   LinkSpeech? _speech;
@@ -388,10 +378,7 @@ class _PersonState extends State<_Person> with TickerProviderStateMixin {
       }
       _speech = speech;
     });
-    _hold(
-      translated ? _settle : _quiet,
-      translated ? _keep : _quiet + _keep,
-    );
+    _hold(translated ? _settle : _quiet, translated ? _keep : _quiet + _keep);
   }
 
   void _speak() {
@@ -586,10 +573,8 @@ class _Caption extends StatelessWidget {
         reverseDuration: const Duration(milliseconds: 150),
         switchInCurve: Curves.easeOutCubic,
         switchOutCurve: Curves.easeOut.flipped,
-        layoutBuilder: (current, previous) => Stack(
-          fit: StackFit.expand,
-          children: [...previous, ?current],
-        ),
+        layoutBuilder: (current, previous) =>
+            Stack(fit: StackFit.expand, children: [...previous, ?current]),
         transitionBuilder: (child, animation) => AnimatedBuilder(
           animation: animation,
           child: child,

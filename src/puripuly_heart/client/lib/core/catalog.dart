@@ -35,11 +35,10 @@ final class Catalog {
     );
   }
 
-  static Map<String, Object?> _bundle(String locale) => _bundles[locale] ??=
-      jsonDecode(
-            File('${sharedData.path}/i18n/$locale.json').readAsStringSync(),
-          )
-          as Map<String, Object?>;
+  static Map<String, Object?> _bundle(String locale) =>
+      _bundles[locale] ??= jsonDecode(
+        File('${sharedData.path}/i18n/$locale.json').readAsStringSync(),
+      ) as Map<String, Object?>;
 
   bool has(String key) => _texts.containsKey(key) || _fallback.containsKey(key);
 
@@ -69,6 +68,10 @@ final class Catalog {
     final label? => message(label),
     null => option.name ?? '${option.value}',
   };
+
+  Iterable<String> get languages => _fallback.keys
+      .where((key) => key.startsWith('language.'))
+      .map((key) => key.substring(9));
 
   String language(String code) {
     final key = 'language.$code';

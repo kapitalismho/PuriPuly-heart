@@ -463,9 +463,8 @@ class _VoiceIntroState extends State<VoiceIntro> with TickerProviderStateMixin {
     _script?.dispose();
     _script = _Script(
       text: context.app.text,
-      style: DefaultTextStyle.of(
-        context,
-      ).style.copyWith(color: Tones.of(context).onPrimary),
+      style: DefaultTextStyle.of(context).style
+          .copyWith(color: Tones.of(context).onPrimary),
       right: widget.right,
       phrase: widget.phrase,
     );
@@ -512,12 +511,7 @@ final class _Script {
       required double show,
       required double hide,
     }) {
-      final fitted = fitRows(
-        text(key),
-        style,
-        width: _wordWidth,
-        size: size,
-      );
+      final fitted = fitRows(text(key), style, width: _wordWidth, size: size);
       final painter = _painter(
         fitted.rows.join('\n'),
         style.copyWith(fontSize: fitted.size, height: 1.15),
@@ -578,8 +572,7 @@ final class _Script {
   Offset get center => Offset(right ? designWidth - 850 : 850, _centerY);
 
   Offset get hand =>
-      center +
-      Offset(right ? -handAt.dx : handAt.dx, handAt.dy) * _scale;
+      center + Offset(right ? -handAt.dx : handAt.dx, handAt.dy) * _scale;
 
   static TextPainter _painter(String text, TextStyle style) => TextPainter(
     text: TextSpan(text: text, style: style),
@@ -735,13 +728,7 @@ class _IntroPainter extends CustomPainter {
     final below =
         700 * (1 - during(now, .4, .65, Curves.easeOutBack)) * (1 - settling);
     final raised = _raised(now);
-    var pad = PadPose.at(
-      now,
-      pull: 2.9,
-      squeeze: 3.13,
-      letGo: 6.3,
-      relax: 6.5,
-    );
+    var pad = PadPose.at(now, pull: 2.9, squeeze: 3.13, letGo: 6.3, relax: 6.5);
     pad = PadPose.lerp(pad, landAt(0, .21, Curves.easeOut));
     final pose = PersonPose(
       raised: raised + (1 - raised) * settling,
@@ -756,10 +743,7 @@ class _IntroPainter extends CustomPainter {
         return;
       }
       if (shown < 1) {
-        canvas.saveLayer(
-          area,
-          Paint()..color = Color.fromRGBO(0, 0, 0, shown),
-        );
+        canvas.saveLayer(area, Paint()..color = Color.fromRGBO(0, 0, 0, shown));
       }
       paintPerson(canvas, at, _scale, ink, pose, right: right);
       if (shown < 1) {
@@ -841,7 +825,5 @@ class _IntroPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_IntroPainter old) =>
-      old.landing != landing ||
-      old.script != script ||
-      old.tones != tones;
+      old.landing != landing || old.script != script || old.tones != tones;
 }

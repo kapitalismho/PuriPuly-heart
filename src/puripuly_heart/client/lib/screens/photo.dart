@@ -319,9 +319,7 @@ class _SampleState extends State<_Sample> {
                         color: tones.on,
                         child: _original
                             ? FitText(
-                                app.text.locale == 'ja'
-                                    ? '어서 오세요'
-                                    : 'いらっしゃいませ',
+                                app.text.locale == 'ja' ? '어서 오세요' : 'いらっしゃいませ',
                                 size: 27,
                                 height: 1.15,
                               )

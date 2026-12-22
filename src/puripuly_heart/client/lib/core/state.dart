@@ -117,10 +117,7 @@ final class SettingsModel extends ChangeNotifier {
   }
 }
 
-typedef Saved = ({
-  Map<String, Object?> settings,
-  List<PresetSlot> presets,
-});
+typedef Saved = ({Map<String, Object?> settings, List<PresetSlot> presets});
 
 final class CoreState {
   CoreState({
@@ -188,14 +185,13 @@ final class CoreState {
 
   Option? chosen(String field) {
     final value = settings[field];
-    return rule(
-      field,
-    )?.options?.where((option) => option.value == value).firstOrNull;
+    return rule(field)?.options
+        ?.where((option) => option.value == value)
+        .firstOrNull;
   }
 
-  Credential? credential(String id) => credentials.value?.entries
-      .where((entry) => entry.id == id)
-      .firstOrNull;
+  Credential? credential(String id) =>
+      credentials.value?.entries.where((entry) => entry.id == id).firstOrNull;
 
   ModelEntry? model(String id) =>
       models.value?.entries.where((entry) => entry.id == id).firstOrNull;
@@ -205,10 +201,8 @@ final class CoreState {
     void Function(String id)? started,
   }) => link.run(command.name, command.arguments, started: started);
 
-  Saved snapshot() => (
-    settings: settings.saved,
-    presets: presets.value?.slots ?? const [],
-  );
+  Saved snapshot() =>
+      (settings: settings.saved, presets: presets.value?.slots ?? const []);
 
   void _receive(Map<String, Object?> json) {
     final update = StateUpdate.fromJson(json);

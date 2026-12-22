@@ -30,9 +30,7 @@ class GeneralScreen extends StatelessWidget {
         final text = app.text;
         final tones = Tones.of(context);
         final settings = app.core.settings;
-        final locale = localeNames.firstWhere(
-          (item) => item.$1 == text.locale,
-        );
+        final locale = localeNames.firstWhere((item) => item.$1 == text.locale);
         final naming = app.nav.fold == 'locale';
         final osc = app.core.osc.value;
         final connection = settings.map('osc.connection');
@@ -132,29 +130,24 @@ class GeneralScreen extends StatelessWidget {
                 ],
               ),
             ),
-            for (final (index, (field, label, icon))
-                in const [
-                  (
-                    'clipboard.enabled',
-                    'settings.clipboard_auto_translate',
-                    Drawn.clipboard,
-                  ),
-                  (
-                    'vrc_mic_intercept.enabled',
-                    'settings.vrc_mic_intercept',
-                    Drawn.mute,
-                  ),
-                  (
-                    'telemetry.enabled',
-                    'settings.telemetry.title',
-                    Drawn.bars,
-                  ),
-                  (
-                    'chatbox.activation_notice.enabled',
-                    'settings.activation_notice.title',
-                    Drawn.bell,
-                  ),
-                ].indexed)
+            for (final (index, (field, label, icon)) in const [
+              (
+                'clipboard.enabled',
+                'settings.clipboard_auto_translate',
+                Drawn.clipboard,
+              ),
+              (
+                'vrc_mic_intercept.enabled',
+                'settings.vrc_mic_intercept',
+                Drawn.mute,
+              ),
+              ('telemetry.enabled', 'settings.telemetry.title', Drawn.bars),
+              (
+                'chatbox.activation_notice.enabled',
+                'settings.activation_notice.title',
+                Drawn.bell,
+              ),
+            ].indexed)
               PanelSpec(
                 id: field,
                 page: 1,

@@ -73,9 +73,7 @@ class _ColumnState extends State<_Column> {
     if (entry.state == PresetSlotState.unavailable) {
       _shake.value++;
       final reason = entry.reasons.firstOrNull;
-      reason == null
-          ? _app.say('presets.error.default')
-          : _app.tell(reason);
+      reason == null ? _app.say('presets.error.default') : _app.tell(reason);
       return;
     }
     if (entry.active && entry.state == PresetSlotState.running) {
@@ -146,11 +144,7 @@ class _ColumnState extends State<_Column> {
             left: 26,
             right: 84,
             top: 24,
-            child: FitText(
-              presetName(text, entry),
-              size: 28,
-              height: 1.3,
-            ),
+            child: FitText(presetName(text, entry), size: 28, height: 1.3),
           ),
           if (state != null)
             Positioned(

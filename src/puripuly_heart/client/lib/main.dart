@@ -7,7 +7,7 @@ import 'ui/fonts.dart';
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   final model = AppModel(arguments: arguments);
-  await loadUiFont(model.text.locale);
+  await (model.firstRun.value ? loadUiFonts() : loadUiFont(model.text.locale));
   runApp(AppWindow(model: model));
   model.start();
   await loadUiFonts();

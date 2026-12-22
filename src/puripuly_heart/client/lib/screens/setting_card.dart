@@ -194,8 +194,7 @@ class ToggleKey extends StatelessWidget {
       textSize: textSize,
       on: on && (rule?.applies ?? true),
       enabled: rule?.applies ?? true,
-      onBlocked: () =>
-          rule?.reason == null ? null : app.tell(rule!.reason!),
+      onBlocked: () => rule?.reason == null ? null : app.tell(rule!.reason!),
       onTap: () => app.change({field: !on}),
     );
   }

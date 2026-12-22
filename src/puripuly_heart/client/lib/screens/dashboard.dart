@@ -33,12 +33,13 @@ class DashboardScreen extends StatelessWidget {
         for (final (index, power) in Power.values.indexed)
           PanelSpec(
             id: power.name,
-            box: quarters[switch (power) {
-              Power.talk => 0,
-              Power.listen => 1,
-              Power.translation => 2,
-              Power.captions => 3,
-            }],
+            box:
+                quarters[switch (power) {
+                  Power.talk => 0,
+                  Power.listen => 1,
+                  Power.translation => 2,
+                  Power.captions => 3,
+                }],
             child: PowerTile(Power.values[index]),
           ),
         PanelSpec(
@@ -306,10 +307,7 @@ class _DisplayState extends State<Display> {
                 child: action?.label == null
                     ? Align(
                         alignment: Alignment.topLeft,
-                        child: PickableText(
-                          onPicked: app.pick,
-                          child: body,
-                        ),
+                        child: PickableText(onPicked: app.pick, child: body),
                       )
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -339,11 +337,7 @@ class _DisplayState extends State<Display> {
             child: Entry(
               controller: app.dashText,
               focusNode: app.entryFocus,
-              hint: app.text(
-                app.core.launch.value?.firstRun ?? false
-                    ? _hints.first
-                    : _random,
-              ),
+              hint: app.text(app.newcomer ? _hints.first : _random),
               hintSize: 24,
               onChanged: app.typing,
               onSubmitted: app.submit,

@@ -118,17 +118,12 @@ class _ChatScreenState extends State<ChatScreen> {
               const DrawnIcon(Drawn.history, size: 80),
               () => app.nav.setAside(Aside.history),
             ),
-            tile(
-              1,
-              'FOLDER',
-              const DrawnIcon(Drawn.folder, size: 80),
-              () {
-                final folder = app.core.app.value?.logDirectory;
-                if (folder != null) {
-                  app.open(folder);
-                }
-              },
-            ),
+            tile(1, 'FOLDER', const DrawnIcon(Drawn.folder, size: 80), () {
+              final folder = app.core.app.value?.logDirectory;
+              if (folder != null) {
+                app.open(folder);
+              }
+            }),
             tile(
               2,
               'NEW',
@@ -581,12 +576,7 @@ class _Said extends StatelessWidget {
         child: Row(
           children: [
             if (line.busy) ...[
-              Ring(
-                size: 20,
-                stroke: 4,
-                margin: 0,
-                color: tones.primary,
-              ),
+              Ring(size: 20, stroke: 4, margin: 0, color: tones.primary),
               const SizedBox(width: 10),
             ],
             Expanded(
@@ -783,35 +773,36 @@ class _ChatCardViewState extends State<ChatCardView> {
         onTap: _busy ? null : () => _run(ChatConfirmCommand(card: id)),
         child: _changes(changes),
       ),
-      ChatReportCard(:final id, :final status, :final ticket) => switch (status) {
-        ChatReportCardStatus.offered => _tap(
-          onTap: () => _run(ChatSendReportCommand(card: id)),
-          child: _Pair(
-            label: text('agent_chat.report.option'),
-            value: text('agent_chat.report.send'),
+      ChatReportCard(:final id, :final status, :final ticket) =>
+        switch (status) {
+          ChatReportCardStatus.offered => _tap(
+            onTap: () => _run(ChatSendReportCommand(card: id)),
+            child: _Pair(
+              label: text('agent_chat.report.option'),
+              value: text('agent_chat.report.send'),
+            ),
           ),
-        ),
-        ChatReportCardStatus.sending => _panel(
-          child: _Pair(
-            label: text('agent_chat.report.option'),
-            value: text('agent_chat.report.sending'),
+          ChatReportCardStatus.sending => _panel(
+            child: _Pair(
+              label: text('agent_chat.report.option'),
+              value: text('agent_chat.report.sending'),
+            ),
           ),
-        ),
-        ChatReportCardStatus.failed => _tap(
-          onTap: () => _run(ChatSendReportCommand(card: id)),
-          child: _Pair(
-            label: text('agent_chat.report.failed'),
-            value: text('agent_chat.report.retry'),
+          ChatReportCardStatus.failed => _tap(
+            onTap: () => _run(ChatSendReportCommand(card: id)),
+            child: _Pair(
+              label: text('agent_chat.report.failed'),
+              value: text('agent_chat.report.retry'),
+            ),
           ),
-        ),
-        ChatReportCardStatus.sent => _tap(
-          onTap: () => _app.open(contactUrl),
-          child: _Pair(
-            label: ticket ?? '',
-            value: text('agent_chat.report.contact'),
+          ChatReportCardStatus.sent => _tap(
+            onTap: () => _app.open(contactUrl),
+            child: _Pair(
+              label: ticket ?? '',
+              value: text('agent_chat.report.contact'),
+            ),
           ),
-        ),
-      },
+        },
       ChatAccountCard(:final id, :final provider, :final action) => _tap(
         onTap: () => _openSetup(id),
         child: _Pair(
@@ -1096,11 +1087,7 @@ class _Record extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
           child: Text(
             entry.time,
-            style: base.copyWith(
-              fontSize: 16,
-              height: 1.2,
-              color: tones.label,
-            ),
+            style: base.copyWith(fontSize: 16, height: 1.2, color: tones.label),
           ),
         ),
       ],

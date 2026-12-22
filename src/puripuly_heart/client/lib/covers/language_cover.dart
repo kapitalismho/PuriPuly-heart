@@ -75,7 +75,8 @@ class _LanguageSheetState extends State<_LanguageSheet> {
     final choices = widget.choosing.rule(_field)?.options ?? const <Option>[];
     final all = [
       for (final option in choices)
-        if (option.value case final String code when code.isNotEmpty && code != 'auto')
+        if (option.value case final String code
+            when code.isNotEmpty && code != 'auto')
           code,
     ];
     _used = {
@@ -83,7 +84,9 @@ class _LanguageSheetState extends State<_LanguageSheet> {
       for (final slot in app.core.presets.value?.slots ?? const <PresetSlot>[])
         for (final MapEntry(:key, :value)
             in slot.values?.entries ?? const <MapEntry<String, String>>[])
-          if (key.startsWith('languages.') && value.isNotEmpty && value != 'auto')
+          if (key.startsWith('languages.') &&
+              value.isNotEmpty &&
+              value != 'auto')
             value,
       for (final fields in languageFields)
         for (final field in fields)
@@ -154,7 +157,9 @@ class _LanguageSheetState extends State<_LanguageSheet> {
         for (final (word, code) in words.indexed) ...[
           if (word > 0) const SizedBox(width: 12),
           if (at == cell && word == index)
-            Mark(child: FitText(shortLanguage(text, code), size: 44, height: 1.15))
+            Mark(
+              child: FitText(shortLanguage(text, code), size: 44, height: 1.15),
+            )
           else
             FitText(shortLanguage(text, code), size: 44, height: 1.15),
         ],
@@ -165,10 +170,7 @@ class _LanguageSheetState extends State<_LanguageSheet> {
       ];
     }
 
-    final entries = [
-      if (_second) '',
-      ..._order,
-    ];
+    final entries = [if (_second) '', ..._order];
     final start = entries.indexWhere(
       (code) => hints.isEmpty ? code == chosen : hints.contains(code),
     );

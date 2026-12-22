@@ -31,8 +31,9 @@ Future<void> _load(String family) async {
 }
 
 Future<void> loadFontFromList(Uint8List bytes, {required String fontFamily}) =>
-    (FontLoader(fontFamily)..addFont(Future.value(ByteData.sublistView(bytes))))
-        .load();
+    (FontLoader(
+      fontFamily,
+    )..addFont(Future.value(ByteData.sublistView(bytes)))).load();
 
 Future<void> loadUiFont(String locale) {
   final first = uiFamilies(locale).firstWhere(_files.containsKey);

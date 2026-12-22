@@ -332,11 +332,9 @@ class _ServerSheetState extends State<_ServerSheet> {
                         child: KeyCap(
                           text.option(option),
                           size: KeySize.middle,
-                          on: option.value ==
-                              app.core.settings[server.choice!],
-                          onTap: () => app.change({
-                            server.choice!: option.value,
-                          }),
+                          on: option.value == app.core.settings[server.choice!],
+                          onTap: () =>
+                              app.change({server.choice!: option.value}),
                         ),
                       ),
                     ],

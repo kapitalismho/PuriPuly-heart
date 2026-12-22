@@ -139,7 +139,9 @@ class _QwenSheetState extends State<_QwenSheet>
   Future<void> _paste({required bool host}) async {
     final field = host ? _host : _key;
     final draft = field.text.trim();
-    final typed = host ? draft != _shownHost && draft.isNotEmpty : draft.isNotEmpty;
+    final typed = host
+        ? draft != _shownHost && draft.isNotEmpty
+        : draft.isNotEmpty;
     final value = typed
         ? draft
         : (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim() ?? '';
@@ -432,7 +434,10 @@ class _QwenSheetState extends State<_QwenSheet>
       );
       return Opacity(
         opacity: t.clamp(0, 1),
-        child: Transform.translate(offset: Offset(0, 14 * (1 - t)), child: child),
+        child: Transform.translate(
+          offset: Offset(0, 14 * (1 - t)),
+          child: child,
+        ),
       );
     },
     child: Padding(
