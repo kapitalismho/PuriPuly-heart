@@ -16,6 +16,8 @@ from puripuly_heart.ui.theme import (
 
 # CJK (Chinese, Japanese, Korean) characters start at this Unicode point
 _CJK_START = 0x3000
+_CYRILLIC = range(0x0400, 0x0530)
+_CYRILLIC_UNITS = 1.26
 
 LANGUAGE_CARD_HORIZONTAL_PADDING = FOUNDATION_DESIGN_TOKENS.spacing.card
 LANGUAGE_CARD_VERTICAL_PADDING = FOUNDATION_DESIGN_TOKENS.spacing.inline
@@ -51,9 +53,11 @@ SELF_ROW_ICON = ft.Icons.MIC
 PEER_ROW_ICON = ft.Icons.RECORD_VOICE_OVER
 
 
-def _weighted_len(text: str) -> int:
-    """Calculate weighted length for CJK-aware font sizing."""
-    return sum(2 if ord(c) >= _CJK_START else 1 for c in text)
+def weighted_len(text: str) -> float:
+    """Calculate weighted length for script-aware font sizing."""
+    return sum(
+        2 if ord(c) >= _CJK_START else _CYRILLIC_UNITS if ord(c) in _CYRILLIC else 1 for c in text
+    )
 
 
 def _slot_line_height(size: int) -> int:
@@ -83,7 +87,7 @@ def _slot_text_width(size: int) -> float:
 
 
 def _text_fits(text: str, size: int, available_width: float) -> bool:
-    return _weighted_len(text) * size * LANGUAGE_WEIGHTED_UNIT_WIDTH_RATIO <= available_width
+    return weighted_len(text) * size * LANGUAGE_WEIGHTED_UNIT_WIDTH_RATIO <= available_width
 
 
 def _card_height(size: int, *, target_lines: int) -> int:

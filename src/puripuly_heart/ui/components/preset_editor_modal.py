@@ -14,6 +14,7 @@ from puripuly_heart.config.runtime_resolution import effective_secondary_source_
 from puripuly_heart.config.settings_vnext.preset_projection import PrivatePresetConfiguration
 from puripuly_heart.core.language import get_all_language_options
 from puripuly_heart.ui import motion
+from puripuly_heart.ui.components.language_card import weighted_len
 from puripuly_heart.ui.components.language_modal import DISABLED_LANGUAGE_TEXT, LanguageModal
 from puripuly_heart.ui.components.modal_kit import (
     CARD_RADIUS,
@@ -62,7 +63,6 @@ logger = logging.getLogger(__name__)
 
 _LANGUAGES = get_all_language_options()
 _SECONDARY_NONE = "none"
-_CJK_START = 0x3000
 
 _HEADER_HEIGHT = 52
 _PAD_HORIZONTAL_PADDING = 20
@@ -92,10 +92,6 @@ _PAD_SLOT_PRESS_DEPTH = 0.96
 _PAD_SELECT_DELAY_S = 0.06
 
 
-def _weighted_len(text: str) -> int:
-    return sum(2 if ord(c) >= _CJK_START else 1 for c in text)
-
-
 def _slot_line_height(size: int) -> int:
     return int(2 * _PAD_SLOT_VERTICAL_PADDING + round(size * _PAD_LINE_HEIGHT_RATIO))
 
@@ -109,7 +105,7 @@ def _plus_width(size: int) -> int:
 
 
 def _slot_width(text: str, size: int) -> float:
-    return _weighted_len(text) * size * 0.52 + 2 * _PAD_SLOT_HORIZONTAL_PADDING
+    return weighted_len(text) * size * 0.52 + 2 * _PAD_SLOT_HORIZONTAL_PADDING
 
 
 def _line_fits(flow: float, size: int, primary: str, secondary: str | None) -> bool:

@@ -10,6 +10,7 @@ from puripuly_heart.app.services.preset_presentation import (
 )
 from puripuly_heart.config.settings_vnext.preset_schema import PRESET_SLOTS
 from puripuly_heart.ui import motion
+from puripuly_heart.ui.components.language_card import weighted_len
 from puripuly_heart.ui.components.settings.card_kit import SettingsCardKit
 from puripuly_heart.ui.components.settings.settings_unit_card import SettingsUnitCard
 from puripuly_heart.ui.flet_runtime import is_hover_active, update_control_if_mounted
@@ -36,7 +37,6 @@ from puripuly_heart.ui.theme import (
     text_style,
 )
 
-_CJK_START = 0x3000
 _CARD_SPACING = 16
 _CARD_PADDING = 24
 _CARD_RADIUS = 16
@@ -56,12 +56,8 @@ _TRANS_ROW_GAP = 10
 _COLOR_MORPH = ft.Animation(200, ft.AnimationCurve.EASE_OUT_CUBIC)
 
 
-def _weighted_len(text: str) -> int:
-    return sum(2 if ord(ch) >= _CJK_START else 1 for ch in text)
-
-
 def _widest(*texts: str) -> str:
-    return max(texts, key=_weighted_len)
+    return max(texts, key=weighted_len)
 
 
 def _fit_language_size(pairs: Sequence[tuple[str, str]]) -> int:
@@ -71,8 +67,7 @@ def _fit_language_size(pairs: Sequence[tuple[str, str]]) -> int:
         overhead = icon_w + arrow_w + 3 * _LANG_ROW_GAP
         available = _CARD_INNER_WIDTH - overhead
         if all(
-            (_weighted_len(src) + _weighted_len(dst)) * size * 0.54 <= available
-            for src, dst in pairs
+            (weighted_len(src) + weighted_len(dst)) * size * 0.54 <= available for src, dst in pairs
         ):
             return size
     return _LANG_SIZE_CANDIDATES[-1]
@@ -81,7 +76,7 @@ def _fit_language_size(pairs: Sequence[tuple[str, str]]) -> int:
 def _fit_translation_size(label: str) -> int:
     for size in _TRANS_SIZE_CANDIDATES:
         available = _CARD_INNER_WIDTH - size - _TRANS_ROW_GAP
-        if _weighted_len(label) * size * 0.54 <= available:
+        if weighted_len(label) * size * 0.54 <= available:
             return size
     return _TRANS_SIZE_CANDIDATES[-1]
 
