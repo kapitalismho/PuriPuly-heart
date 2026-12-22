@@ -6,11 +6,12 @@ import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from uuid import UUID
 
 import numpy as np
 
 from puripuly_heart.core.audio.format import AudioCaptureSpan, pcm16le_bytes_to_float32
-from puripuly_heart.core.audio.ownership import SegmentTerminalOutcome
+from puripuly_heart.core.audio.ownership import SegmentContinuation, SegmentTerminalOutcome
 from puripuly_heart.core.local_asr.local_stt_assets import LOCAL_QWEN_GPU_MODEL_ID
 from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_PROVIDER_BY_MODEL
 from puripuly_heart.core.runtime.gpu_asr import (
@@ -40,6 +41,10 @@ from puripuly_heart.core.stt.local_qwen_hallucination import (
 )
 from puripuly_heart.core.stt.session_projection import STTSessionEventProjection
 from puripuly_heart.domain.models import FinalLanguageRun
+from puripuly_heart.providers.stt.local_continuation import (
+    LocalContinuationAudio,
+    LocalJoinedAudio,
+)
 
 logger = logging.getLogger(__name__)
 _SELF_PAUSE_PAD_MS = 224
@@ -110,6 +115,14 @@ class LocalGpuSTTBackend(STTBackend):
             )
             self._active = True
 
+    @property
+    def joins_continuations(self) -> bool:
+        return (
+            self.channel == "self"
+            and self.source_mode == "manual"
+            and self.language_hint not in (None, "ja")
+        )
+
     def _should_suppress(self, text: str) -> bool:
         return self._suppress_qwen_hallucinations and is_known_local_qwen_hallucination(text)
 
@@ -163,6 +176,8 @@ class _LocalGpuSTTSession(STTBackendSession):
     _buffer: list[np.ndarray] = field(init=False, default_factory=list, repr=False)
     _pcm_buffer: list[bytes] = field(init=False, default_factory=list, repr=False)
     _preview_turn: GpuASRPendingTurn | None = field(init=False, default=None, repr=False)
+    _continuation: SegmentContinuation | None = field(init=False, default=None, repr=False)
+    _continuation_audio: LocalContinuationAudio = field(init=False, repr=False)
     _event_projection: STTSessionEventProjection = field(init=False, repr=False)
     _tasks: set[asyncio.Task[None]] = field(init=False, default_factory=set, repr=False)
     _pending_turns: dict[STTProviderTurnIdentity, GpuASRPendingTurn] = field(
@@ -172,6 +187,7 @@ class _LocalGpuSTTSession(STTBackendSession):
     _stopping: bool = field(init=False, default=False, repr=False)
 
     def __post_init__(self) -> None:
+        self._continuation_audio = LocalContinuationAudio(self.backend.sample_rate_hz)
         self._event_projection = STTSessionEventProjection(
             self.projection,
             allows_sealed_turn_overlap=True,
@@ -195,6 +211,7 @@ class _LocalGpuSTTSession(STTBackendSession):
         if self._closed or self._stopping:
             raise RuntimeError("local GPU STT session is unavailable")
         self._pcm_buffer.clear()
+        self._continuation = None
         self._event_projection.begin(request)
         self._buffer.clear()
 
@@ -280,6 +297,12 @@ class _LocalGpuSTTSession(STTBackendSession):
             self._preview_turn.withdrawn = True
             self._preview_turn = None
 
+    def continue_from(
+        self, identity: STTProviderTurnIdentity, continuation: SegmentContinuation
+    ) -> None:
+        if self.backend.joins_continuations and self._event_projection.active_identity == identity:
+            self._continuation = continuation
+
     async def seal_turn(
         self,
         identity: STTProviderTurnIdentity,
@@ -296,9 +319,16 @@ class _LocalGpuSTTSession(STTBackendSession):
         if not pcm:
             self._terminalize_scoped(identity, outcome="empty")
             return
+        joined = self._continuation_audio.seal(identity.segment.segment_id, pcm, self._continuation)
+        self._continuation = None
         self._pending_turns[identity] = GpuASRPendingTurn()
         task = asyncio.create_task(
-            self._transcribe(pcm, self.backend.speech_end_clock(), identity),
+            self._transcribe(
+                pcm if joined is None else joined.audio,
+                self.backend.speech_end_clock(),
+                identity,
+                joined,
+            ),
             name=f"gpu-asr-{self.backend.channel}-scoped",
         )
         self._tasks.add(task)
@@ -340,6 +370,7 @@ class _LocalGpuSTTSession(STTBackendSession):
         failure_reason: str | None = None,
         retire: bool = False,
         exception: BaseException | None = None,
+        continued_segment_ids: tuple[UUID, ...] = (),
     ) -> None:
         self._pending_turns.pop(identity, None)
         if not self._event_projection.can_terminal(identity):
@@ -368,6 +399,7 @@ class _LocalGpuSTTSession(STTBackendSession):
                     )
                 ),
                 failure_resource_id=getattr(exception, "failure_resource_id", None),
+                continued_segment_ids=continued_segment_ids,
                 failure_diagnostics=(
                     recognition_failure_diagnostics(
                         exception,
@@ -411,6 +443,7 @@ class _LocalGpuSTTSession(STTBackendSession):
         samples: np.ndarray | bytes,
         speech_end_at: float,
         scoped_identity: STTProviderTurnIdentity | None = None,
+        joined: LocalJoinedAudio | None = None,
     ) -> None:
         try:
             if scoped_identity is None:
@@ -509,6 +542,9 @@ class _LocalGpuSTTSession(STTBackendSession):
                     final_language_runs=final_language_runs,
                 )
             )
+        if joined is not None and (self.backend._should_suppress(text) or not joined.accepts(text)):
+            await self._transcribe(joined.own_audio, speech_end_at, scoped_identity)
+            return
         if scoped_identity is not None:
             if self.backend._should_suppress(text):
                 self._terminalize_scoped(scoped_identity, outcome="suppressed")
@@ -527,6 +563,7 @@ class _LocalGpuSTTSession(STTBackendSession):
                         .split("-")[0]
                         else ""
                     ),
+                    continued_segment_ids=joined.segment_ids if joined is not None else (),
                 )
 
     async def stop(self) -> None:
@@ -558,6 +595,7 @@ class _LocalGpuSTTSession(STTBackendSession):
         self._closed = True
         self._retire_preview()
         self._pcm_buffer.clear()
+        self._continuation_audio.clear()
         self._buffer.clear()
         identities = self._event_projection.identities
         for index, identity in enumerate(identities):

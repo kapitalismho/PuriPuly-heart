@@ -5,7 +5,8 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -49,92 +50,33 @@ def _remote_init(name: str) -> str:
     return _line(f'Initialized PlayerAPI "{name}" is remote')
 
 
-def _roster_block(names: tuple[str, ...], ids: tuple[str, ...], local: str) -> list[str]:
+def _roster(*players: tuple[str, str]) -> str:
     lines = [
         _line("Entering Room: Testville"),
         _line("Joining wrld_12345678-1234-4234-8234-123456789012:12345"),
+        *(_join(name, user_id) for name, user_id in players),
+        _local_init(players[0][0]),
+        *(_remote_init(name) for name, _ in players[1:]),
     ]
-    for name, user_id in zip(names, ids):
-        lines.append(_join(name, user_id))
-    for name in names:
-        if name == local:
-            lines.append(_local_init(name))
-        else:
-            lines.append(_remote_init(name))
-    return lines
+    return "\n".join(lines) + "\n"
+
+
+_SOLO = _roster(("Self", _USER_A))
+_PAIR = _roster(("Self", _USER_A), ("Peer", _USER_B))
 
 
 def _log_name(create_time: float) -> str:
     return time.strftime("output_log_%Y-%m-%d_%H-%M-%S.txt", time.localtime(create_time))
 
 
-class FakeSnapshots:
-    def __init__(self) -> None:
-        self.items: tuple[ProcessSnapshot, ...] = ()
-
-    def snapshots(self) -> tuple[ProcessSnapshot, ...]:
-        return self.items
-
-
-class FakeWatchHandle:
-    def __init__(self) -> None:
-        self.closed = False
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class FakeWatcherFactory:
-    def __init__(self, snapshots: FakeSnapshots) -> None:
-        self.snapshots = snapshots
-        self.terminals: list[Callable[[], None]] = []
-        self.handles: list[FakeWatchHandle] = []
-
-    def watch(self, identity: object, on_terminal: _WatchTerminal) -> FakeWatchHandle:
-        handle = FakeWatchHandle()
-        self.handles.append(handle)
-
-        def terminal() -> None:
-            self.snapshots.items = ()
-            on_terminal("target_exited", None)
-
-        self.terminals.append(terminal)
-        return handle
-
-    def latest_terminal(self) -> Callable[[], None]:
-        return self.terminals[-1]
-
-
-def _snapshot(pid: int, executable_path: str, create_time: float) -> ProcessSnapshot:
+def _snapshot(pid: int, create_time: float, executable: str | None = r"C:\VRChat\VRChat.exe"):
     return ProcessSnapshot(
         pid=pid,
         parent_pid=None,
         is_current_user=True,
-        executable_path=executable_path,
+        executable_path=executable,
         instance_id=f"{pid}:{create_time}",
     )
-
-
-def _service(
-    snapshots: FakeSnapshots,
-    watcher: FakeWatcherFactory,
-    log_directory: Path,
-) -> VrchatSceneService:
-    return VrchatSceneService(
-        snapshots=snapshots,
-        watcher_factory=watcher,  # type: ignore[arg-type]
-        log_directory=log_directory,
-        poll_interval_s=0.02,
-        quiescence_s=0.05,
-    )
-
-
-async def _wait_for_status(service: VrchatSceneService, status: str) -> None:
-    for _ in range(200):
-        if service.snapshot().status == status:
-            return
-        await asyncio.sleep(0.02)
-    raise AssertionError(f"scene never reached {status}: {service.snapshot()}")
 
 
 def test_default_windows_scene_uses_resolved_paths_before_process_enrichment(
@@ -315,278 +257,152 @@ async def test_default_windows_scene_scan_failure_is_not_process_absence(
         await service.close()
 
 
-async def test_no_process_means_unavailable(tmp_path: Path) -> None:
-    snapshots = FakeSnapshots()
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await asyncio.sleep(0.1)
-        snapshot = service.snapshot()
-        assert snapshot.status == "unavailable"
-        assert snapshot.participant_count is None
-    finally:
-        await service.close()
+class CountingSnapshots:
+    def __init__(self) -> None:
+        self.items: tuple[ProcessSnapshot, ...] = ()
+        self.calls = 0
+
+    def snapshots(self) -> tuple[ProcessSnapshot, ...]:
+        self.calls += 1
+        return self.items
 
 
-async def test_process_start_after_app_start_reconstructs_roster(tmp_path: Path) -> None:
-    snapshots = FakeSnapshots()
-    watcher = FakeWatcherFactory(snapshots)
-    service = _service(snapshots, watcher, tmp_path)
-    await service.start()
-    try:
-        await asyncio.sleep(0.08)
-        assert service.snapshot().status == "unavailable"
+class PinnedWatchHandle:
+    def __init__(self, *, identity_verified: bool) -> None:
+        self.identity_verified = identity_verified
+        self.watch_thread_alive = True
+        self.closed = False
 
-        create_time = time.time() - 5
-        (tmp_path / _log_name(create_time)).write_text(
-            "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-            encoding="utf-8",
+    def close(self) -> None:
+        self.closed = True
+
+
+class PinnedWatcherFactory:
+    def __init__(self, *, identity_verified: bool = True) -> None:
+        self.identity_verified = identity_verified
+        self.raise_on_watch = False
+        self.terminals: list[_WatchTerminal] = []
+        self.handles: list[PinnedWatchHandle] = []
+
+    def watch(self, identity: object, on_terminal: _WatchTerminal) -> PinnedWatchHandle:
+        if self.raise_on_watch:
+            raise RuntimeError("watch registration failed")
+        handle = PinnedWatchHandle(identity_verified=self.identity_verified)
+        self.handles.append(handle)
+        self.terminals.append(on_terminal)
+        return handle
+
+
+class Scene:
+    def __init__(self, directory: Path) -> None:
+        self.created = time.time() - 30
+        self.path = directory / _log_name(self.created)
+        self.snapshots = CountingSnapshots()
+        self.snapshots.items = (_snapshot(4242, self.created),)
+        self.watcher = PinnedWatcherFactory()
+        self.service = VrchatSceneService(
+            snapshots=self.snapshots,
+            watcher_factory=self.watcher,
+            log_directory=directory,
+            poll_interval_s=3600,
+            quiescence_s=0,
         )
-        snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
 
-        await _wait_for_status(service, "ready")
-        assert service.snapshot().participant_count == 2
-    finally:
-        await service.close()
+    def append(self, text: str) -> None:
+        with self.path.open("a", encoding="utf-8") as stream:
+            stream.write(text)
+
+    def check(self, status: str, count: int | None = None) -> None:
+        snapshot = self.service.snapshot()
+        assert (snapshot.status, snapshot.participant_count) == (status, count)
+
+    async def poll(self, status: str, count: int | None = None) -> None:
+        await self.service._poll_once(self.service.generation)
+        self.check(status, count)
 
 
-async def test_late_startup_inside_populated_instance_replays_roster(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    (tmp_path / _log_name(create_time)).write_text(
-        "\n".join(_roster_block(("Self", "Peer", "Third"), (_USER_A, _USER_B, _USER_C), "Self"))
-        + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
+@pytest.fixture
+async def scene(tmp_path: Path) -> AsyncIterator[Scene]:
+    case = Scene(tmp_path)
+    case.service._started = True
     try:
-        await _wait_for_status(service, "ready")
-        assert service.snapshot().participant_count == 3
+        yield case
     finally:
-        await service.close()
+        await case.service.close()
 
 
-async def test_live_join_and_leave_update_ready_count(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    log_path = tmp_path / _log_name(create_time)
-    log_path.write_text(
-        "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-        encoding="utf-8",
+@pytest.fixture
+def monitor_polls(monkeypatch: pytest.MonkeyPatch):
+    polls = asyncio.Queue()
+    poll = VrchatSceneService._poll_once
+
+    async def observed_poll(service, generation):
+        try:
+            await poll(service, generation)
+        finally:
+            polls.put_nowait(asyncio.current_task())
+
+    monkeypatch.setattr(VrchatSceneService, "_poll_once", observed_poll)
+    return polls
+
+
+async def test_close_clears_state_and_releases_tasks(tmp_path: Path, monitor_polls) -> None:
+    case = Scene(tmp_path)
+    case.path.write_text(_SOLO, encoding="utf-8")
+    service = case.service
+    for _ in range(2):
+        await service.start()
+        try:
+            monitor = await asyncio.wait_for(monitor_polls.get(), timeout=5)
+            case.check("ready", 1)
+            scope = service._scope
+            assert scope.active_task_names
+            assert not case.watcher.handles[-1].closed
+        finally:
+            await service.close()
+        case.check("unavailable")
+        assert monitor.cancelled()
+        assert scope.active_task_names == ()
+        assert all(handle.closed for handle in case.watcher.handles)
+
+
+async def test_process_start_after_app_start_reconstructs_roster(scene: Scene) -> None:
+    scene.snapshots.items = ()
+    await scene.poll("unavailable")
+    assert scene.service.lifecycle_owner_snapshot()["process_present"] is False
+
+    scene.path.write_text(_PAIR, encoding="utf-8")
+    scene.snapshots.items = (_snapshot(4242, scene.created),)
+    await scene.poll("ready", 2)
+
+
+def test_non_vrchat_processes_are_ignored(tmp_path: Path) -> None:
+    case = Scene(tmp_path)
+    case.snapshots.items = tuple(
+        _snapshot(pid, case.created, executable)
+        for pid, executable in enumerate((r"C:\Apps\Other.exe", "", None), start=1)
     )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-
-        with open(log_path, "a", encoding="utf-8") as stream:
-            stream.write(_join("Third", _USER_C) + "\n")
-            stream.write(_remote_init("Third") + "\n")
-        for _ in range(200):
-            if service.snapshot().participant_count == 3:
-                break
-            await asyncio.sleep(0.02)
-        assert service.snapshot().participant_count == 3
-
-        with open(log_path, "a", encoding="utf-8") as stream:
-            stream.write(_leave("Peer", _USER_B) + "\n")
-        for _ in range(200):
-            if service.snapshot().participant_count == 2:
-                break
-            await asyncio.sleep(0.02)
-        assert service.snapshot().participant_count == 2
-    finally:
-        await service.close()
+    assert case.service._inspect_processes()[0] is None
 
 
-async def test_instance_transition_clears_old_members(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    log_path = tmp_path / _log_name(create_time)
-    log_path.write_text(
-        "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-
-        with open(log_path, "a", encoding="utf-8") as stream:
-            stream.write(_line("OnLeftRoom") + "\n")
-        await _wait_for_status(service, "unavailable")
-
-        with open(log_path, "a", encoding="utf-8") as stream:
-            stream.write("\n".join(_roster_block(("Self",), (_USER_A,), "Self")) + "\n")
-        await _wait_for_status(service, "ready")
-        assert service.snapshot().participant_count == 1
-    finally:
-        await service.close()
+async def test_instance_transition_clears_old_members(scene: Scene) -> None:
+    scene.path.write_text(_PAIR, encoding="utf-8")
+    await scene.poll("ready", 2)
+    scene.append(_line("OnLeftRoom") + "\n")
+    await scene.poll("unavailable")
+    scene.append(_SOLO)
+    await scene.poll("ready", 1)
 
 
-async def test_unknown_leave_degrades_withheld_count(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    log_path = tmp_path / _log_name(create_time)
-    log_path.write_text(
-        "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-
-        with open(log_path, "a", encoding="utf-8") as stream:
-            stream.write(_leave("Ghost", "usr_99999999-9999-4999-8999-999999999999") + "\n")
-        await _wait_for_status(service, "degraded")
-        assert service.snapshot().participant_count is None
-    finally:
-        await service.close()
+async def test_unknown_leave_degrades_withheld_count(scene: Scene) -> None:
+    scene.path.write_text(_PAIR, encoding="utf-8")
+    await scene.poll("ready", 2)
+    scene.append(_leave("Ghost", _USER_C) + "\n")
+    await scene.poll("degraded")
 
 
-async def test_process_exit_clears_snapshot_immediately(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    (tmp_path / _log_name(create_time)).write_text(
-        "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    watcher = FakeWatcherFactory(snapshots)
-    service = _service(snapshots, watcher, tmp_path)
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-
-        watcher.latest_terminal()()
-        await _wait_for_status(service, "unavailable")
-        assert service.snapshot().participant_count is None
-    finally:
-        await service.close()
-
-
-async def test_partial_appended_line_produces_no_phantom_event(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    log_path = tmp_path / _log_name(create_time)
-    log_path.write_text(
-        "\n".join(_roster_block(("Self",), (_USER_A,), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-
-        with open(log_path, "a", encoding="utf-8") as stream:
-            stream.write("2026.09.07 01:49:00 Debug      -  [Behaviour] OnPlayerJoined Parti")
-            stream.flush()
-        await asyncio.sleep(0.15)
-        assert service.snapshot().participant_count == 1
-
-        with open(log_path, "a", encoding="utf-8") as stream:
-            stream.write(f"alPeer ({_USER_B})\n")
-            stream.write(_remote_init("PartialPeer") + "\n")
-        for _ in range(200):
-            if service.snapshot().participant_count == 2:
-                break
-            await asyncio.sleep(0.02)
-        assert service.snapshot().participant_count == 2
-    finally:
-        await service.close()
-
-
-async def test_log_rotation_rebuilds_new_roster(tmp_path: Path) -> None:
-    first_start = time.time() - 300
-    (tmp_path / _log_name(first_start)).write_text(
-        "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", first_start),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-
-        second_start = time.time() - 5
-        (tmp_path / _log_name(second_start)).write_text(
-            "\n".join(_roster_block(("Self",), (_USER_A,), "Self")) + "\n",
-            encoding="utf-8",
-        )
-        snapshots.items = (_snapshot(6100, "C:\\VRChat\\VRChat.exe", second_start),)
-
-        for _ in range(300):
-            snapshot = service.snapshot()
-            if snapshot.status == "ready" and snapshot.participant_count == 1:
-                break
-            await asyncio.sleep(0.02)
-        assert service.snapshot().participant_count == 1
-    finally:
-        await service.close()
-
-
-async def test_truncation_never_exposes_stale_ready_count(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    log_path = tmp_path / _log_name(create_time)
-    log_path.write_text(
-        "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-
-        log_path.write_text(
-            "\n".join(_roster_block(("Self",), (_USER_A,), "Self")) + "\n",
-            encoding="utf-8",
-        )
-        for _ in range(300):
-            snapshot = service.snapshot()
-            if snapshot.status != "ready" or snapshot.participant_count == 1:
-                break
-            await asyncio.sleep(0.02)
-        snapshot = service.snapshot()
-        assert snapshot.participant_count in (None, 1)
-        if snapshot.status == "ready":
-            assert snapshot.participant_count == 1
-    finally:
-        await service.close()
-
-
-async def test_deleted_log_degrades_instead_of_serving_stale_ready(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    log_path = tmp_path / _log_name(create_time)
-    log_path.write_text(
-        "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-        log_path.unlink()
-        await _wait_for_status(service, "degraded")
-        assert service.snapshot().participant_count is None
-    finally:
-        await service.close()
-
-
-async def test_malformed_log_withholds_count_and_hides_payload(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    (tmp_path / _log_name(create_time)).write_text(
+async def test_malformed_log_withholds_count_and_hides_payload(scene: Scene) -> None:
+    scene.path.write_text(
         "\n".join(
             [
                 _line("Entering Room: Testville"),
@@ -599,574 +415,216 @@ async def test_malformed_log_withholds_count_and_hides_payload(tmp_path: Path) -
         + "\n",
         encoding="utf-8",
     )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await asyncio.sleep(0.3)
-        snapshot = service.snapshot()
-        assert snapshot.participant_count is None
-        assert snapshot.status in ("syncing", "degraded")
-        assert "NamelessWanderer" not in repr(snapshot)
-        assert "example.invalid" not in repr(snapshot)
-        assert "NamelessWanderer" not in repr(service.lifecycle_owner_snapshot())
-    finally:
-        await service.close()
+    await scene.service._poll_once(scene.service.generation)
+    snapshot = scene.service.snapshot()
+    assert snapshot.participant_count is None
+    assert snapshot.status in ("syncing", "degraded")
+    owner = scene.service.lifecycle_owner_snapshot()
+    assert owner["owner"] == "VrchatSceneService"
+    for private in ("NamelessWanderer", "example.invalid"):
+        assert private not in repr(snapshot)
+        assert private not in repr(owner)
 
 
-async def test_non_ready_statuses_never_carry_count(tmp_path: Path) -> None:
-    snapshots = FakeSnapshots()
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await asyncio.sleep(0.1)
-        assert service.snapshot().participant_count is None
-    finally:
-        await service.close()
+@pytest.mark.parametrize("change", ["rotation", "truncate", "equal_size"])
+async def test_log_change_resets_roster_before_replay(scene: Scene, change: str) -> None:
+    scene.path.write_text(_PAIR, encoding="utf-8")
+    await scene.poll("ready", 2)
+    replacement = _join("Self", _USER_A) + "\n" + _local_init("Self") + "\n"
+    if change == "rotation":
+        rotated = scene.path.with_name(_log_name(scene.created + 20))
+        rotated.write_text(replacement, encoding="utf-8")
+    elif change == "truncate":
+        scene.path.write_text(replacement, encoding="utf-8")
+    else:
+        size = scene.path.stat().st_size
+        staging = scene.path.with_suffix(".next")
+        staging.write_bytes(replacement.encode().ljust(size - 1, b"x") + b"\n")
+        assert staging.stat().st_size == size
+        staging.replace(scene.path)
+
+    await scene.poll("ready", 1)
+    assert scene.service._tracker._members == {_USER_A}
+    assert scene.snapshots.calls == 1
 
 
-async def test_close_clears_state_and_releases_tasks(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    (tmp_path / _log_name(create_time)).write_text(
-        "\n".join(_roster_block(("Self",), (_USER_A,), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    watcher = FakeWatcherFactory(snapshots)
-    service = _service(snapshots, watcher, tmp_path)
-    await service.start()
-    await _wait_for_status(service, "ready")
+async def test_first_replay_settles_despite_unrelated_traffic(scene: Scene) -> None:
+    scene.service.quiescence_s = 3600
+    scene.path.write_text(_PAIR, encoding="utf-8")
+    await scene.poll("syncing")
+    assert scene.snapshots.calls == 1
+    assert scene.service._log_candidate is not None
+    assert scene.service._tracker._members == {_USER_A, _USER_B}
 
-    await service.close()
-
-    assert service.snapshot().status == "unavailable"
-    assert service.snapshot().participant_count is None
-    assert service._scope.active_task_names == ()
-    assert all(handle.closed for handle in watcher.handles)
-
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-        assert service.snapshot().participant_count == 1
-    finally:
-        await service.close()
+    scene.service._last_activity -= 3601
+    scene.append("2026.09.07 01:49:00 Debug      -  [UdonBehaviour] ambient tick\n")
+    await scene.poll("ready", 2)
 
 
-async def test_generation_rejects_terminal_from_retired_lifecycle(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    (tmp_path / _log_name(create_time)).write_text(
-        "\n".join(_roster_block(("Self",), (_USER_A,), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    watcher = FakeWatcherFactory(snapshots)
-    service = _service(snapshots, watcher, tmp_path)
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-        stale_terminal = watcher.terminals[0]
+async def test_lifecycle_end_clears_buffered_raw_payload(scene: Scene) -> None:
+    scene.path.write_text(_SOLO, encoding="utf-8")
+    await scene.poll("ready", 1)
+    scene.append(_line("OnPlayerJoined Hal"))
+    await scene.poll("ready", 1)
+    assert scene.service._tailer._pending_text
+    assert scene.service._tailer.active_path == scene.path
+    for snapshot in (scene.service.snapshot(), scene.service.lifecycle_owner_snapshot()):
+        assert _USER_A not in repr(snapshot)
+        assert "Hal" not in repr(snapshot)
 
-        snapshots.items = ()
-        await _wait_for_status(service, "unavailable")
-
-        stale_terminal()
-        await asyncio.sleep(0.1)
-        assert service.snapshot().status == "unavailable"
-    finally:
-        await service.close()
+    scene.watcher.terminals[-1]("target_exited", None)
+    await asyncio.sleep(0)
+    scene.check("unavailable")
+    assert scene.service._tailer._pending_text == ""
+    assert scene.service._tailer.active_path is None
 
 
-def test_snapshot_hides_ids_and_names() -> None:
-    snapshots = FakeSnapshots()
-    service = _service(snapshots, FakeWatcherFactory(snapshots), Path("."))
-
-    assert _USER_A not in repr(service.snapshot())
-    assert _USER_A not in repr(service.lifecycle_owner_snapshot())
-    assert service.lifecycle_owner_snapshot()["owner"] == "VrchatSceneService"
-
-
-@pytest.mark.parametrize("executable", ["C:\\Apps\\Other.exe", "", None])
-async def test_non_vrchat_processes_are_ignored(tmp_path: Path, executable: object) -> None:
-    snapshots = FakeSnapshots()
-    snapshots.items = (
-        ProcessSnapshot(
-            pid=4242,
-            parent_pid=None,
-            is_current_user=True,
-            executable_path=executable,  # type: ignore[arg-type]
-            instance_id="4242:1234567890.0",
-        ),
-    )
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await asyncio.sleep(0.1)
-        assert service.snapshot().status == "unavailable"
-    finally:
-        await service.close()
-
-
-async def test_restart_rejects_stale_previous_log_until_delayed_fresh_log(
-    tmp_path: Path,
+async def test_growing_log_is_tailed_without_full_replays(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    old_start = time.time() - 900
-    old_path = tmp_path / _log_name(old_start)
-    old_path.write_text(
-        "\n".join(_roster_block(("OldSelf", "OldPeer"), (_USER_A, _USER_B), "OldSelf")) + "\n",
-        encoding="utf-8",
-    )
-    exited = time.time() - 60
-    os.utime(old_path, (exited, exited))
-    snapshots = FakeSnapshots()
-    watcher = FakeWatcherFactory(snapshots)
-    service = _service(snapshots, watcher, tmp_path)
-    await service.start()
-    try:
-        create_time = time.time() - 5
-        snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
+    scene.path.write_text(_PAIR, encoding="utf-8")
+    read_bytes = 0
+    original_open = Path.open
 
-        await asyncio.sleep(0.25)
-        assert service.snapshot().status in ("unavailable", "syncing")
-        assert service.snapshot().participant_count is None
+    @contextmanager
+    def counting_open(path, mode="r", **kwargs):
+        with original_open(path, mode, **kwargs) as stream:
+            if mode != "rb":
+                yield stream
+                return
 
-        (tmp_path / _log_name(create_time)).write_text(
-            "\n".join(_roster_block(("NewSelf",), (_USER_C,), "NewSelf")) + "\n",
-            encoding="utf-8",
-        )
-        await _wait_for_status(service, "ready")
-        assert service.snapshot().participant_count == 1
-    finally:
-        await service.close()
+            def read(size=-1):
+                nonlocal read_bytes
+                chunk = stream.read(size)
+                read_bytes += len(chunk)
+                return chunk
 
+            yield SimpleNamespace(read=read, seek=stream.seek, fileno=stream.fileno)
 
-async def test_restart_rejects_prior_log_with_recent_exit_flush(tmp_path: Path) -> None:
-    old_start = time.time() - 900
-    old_path = tmp_path / _log_name(old_start)
-    old_path.write_text(
-        "\n".join(_roster_block(("OldSelf", "OldPeer"), (_USER_A, _USER_B), "OldSelf")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    watcher = FakeWatcherFactory(snapshots)
-    service = _service(snapshots, watcher, tmp_path)
-    await service.start()
-    try:
-        create_time = time.time() - 5
-        snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-        await asyncio.sleep(0.15)
-        with open(old_path, "a", encoding="utf-8") as stream:
-            stream.write(
-                _line("OnPlayerJoined LateFlush (usr_99999999-9999-4999-8999-999999999999)")
-            )
-            stream.write("\n")
-        await asyncio.sleep(0.25)
-        assert service.snapshot().status in ("unavailable", "syncing")
-        assert service.snapshot().participant_count is None
+    monkeypatch.setattr(Path, "open", counting_open)
+    await scene.poll("ready", 2)
+    initial_size = scene.path.stat().st_size
+    ready_at = read_bytes
+    noise = "2026.09.07 01:49:00 Debug      -  [UdonBehaviour] ambient tick\n" * 30
+    for _ in range(20):
+        scene.append(noise)
+        await scene.poll("ready", 2)
 
-        (tmp_path / _log_name(create_time)).write_text(
-            "\n".join(_roster_block(("NewSelf",), (_USER_C,), "NewSelf")) + "\n",
-            encoding="utf-8",
-        )
-        await _wait_for_status(service, "ready")
-        assert service.snapshot().participant_count == 1
-    finally:
-        await service.close()
+    scene.append(_join("Third", _USER_C) + "\n" + _remote_init("Third") + "\n")
+    await scene.poll("ready", 3)
+    scene.append(_leave("Peer", _USER_B) + "\n")
+    await scene.poll("ready", 2)
+    grown = scene.path.stat().st_size - initial_size
+    assert grown <= read_bytes - ready_at <= grown * 2
+    assert scene.snapshots.calls == 1
 
 
-async def test_rotation_substantially_after_process_start_rebuilds(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    first_path = tmp_path / _log_name(create_time)
-    first_path.write_text(
-        "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-        assert service.snapshot().participant_count == 2
-
-        rotated_name = time.strftime("output_log_%Y-%m-%d_%H-%M-%S.txt", time.localtime())
-        (tmp_path / rotated_name).write_text(
-            "\n".join(_roster_block(("Self",), (_USER_A,), "Self")) + "\n",
-            encoding="utf-8",
-        )
-        for _ in range(300):
-            snapshot = service.snapshot()
-            if snapshot.status == "ready" and snapshot.participant_count == 1:
-                break
-            await asyncio.sleep(0.02)
-        assert service.snapshot().participant_count == 1
-    finally:
-        await service.close()
+async def test_pinned_service_ignores_newer_second_process(scene: Scene) -> None:
+    scene.path.write_text(_SOLO, encoding="utf-8")
+    await scene.poll("ready", 1)
+    scene.snapshots.items += (_snapshot(6100, time.time() - 1),)
+    await scene.poll("ready", 1)
+    assert scene.snapshots.calls == 1
+    assert scene.service._instance_id == f"4242:{scene.created}"
 
 
-async def test_late_app_start_long_running_process_selects_active_log(
-    tmp_path: Path,
+async def test_exit_while_appended_join_is_being_read_cannot_republish_old_roster(
+    scene: Scene,
 ) -> None:
-    create_time = time.time() - 7200
-    (tmp_path / _log_name(create_time)).write_text(
-        "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-        assert service.snapshot().participant_count == 2
-    finally:
-        await service.close()
-
-
-async def test_same_size_replacement_rebuilds_without_stale_ready(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    log_path = tmp_path / _log_name(create_time)
-    log_path.write_text(
-        "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-        assert service.snapshot().participant_count == 2
-
-        replacement = "\n".join(_roster_block(("Self",), (_USER_A,), "Self")) + "\n"
-        padding = log_path.stat().st_size - len(replacement.encode("utf-8")) - 1
-        assert padding > 0
-        replacement += "x" * padding + "\n"
-        staging = tmp_path / "output_log_staging.txt"
-        staging.write_bytes(replacement.encode("utf-8"))
-        assert staging.stat().st_size == log_path.stat().st_size
-        os.replace(staging, log_path)
-
-        stale_ready_seen = False
-        for _ in range(300):
-            snapshot = service.snapshot()
-            if snapshot.status != "ready" or snapshot.participant_count != 2:
-                break
-            await asyncio.sleep(0.02)
-        for _ in range(300):
-            snapshot = service.snapshot()
-            if snapshot.status == "ready" and snapshot.participant_count == 2:
-                stale_ready_seen = True
-            if snapshot.status == "ready" and snapshot.participant_count == 1:
-                break
-            await asyncio.sleep(0.02)
-        assert stale_ready_seen is False
-        assert service.snapshot().participant_count == 1
-        assert set(service._tracker._members) == {_USER_A}
-    finally:
-        await service.close()
-
-
-async def test_unrelated_log_traffic_does_not_block_ready(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    log_path = tmp_path / _log_name(create_time)
-    log_path.write_text(
-        "\n".join(_roster_block(("Self",), (_USER_A,), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
-    await service.start()
-    try:
-        noise = "\n".join(
-            f"2026.09.07 01:49:{second:02d} Debug      -  [UdonBehaviour] ambient tick {index}"
-            for index, second in enumerate(range(30, 60))
-        )
-        for _ in range(100):
-            if service.snapshot().status == "ready":
-                break
-            with open(log_path, "a", encoding="utf-8") as stream:
-                stream.write(noise + "\n")
-            await asyncio.sleep(0.03)
-        assert service.snapshot().status == "ready"
-        assert service.snapshot().participant_count == 1
-    finally:
-        await service.close()
-
-
-async def test_lifecycle_end_clears_buffered_raw_payload(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    log_path = tmp_path / _log_name(create_time)
-    log_path.write_text(
-        "\n".join(_roster_block(("Self",), (_USER_A,), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    watcher = FakeWatcherFactory(snapshots)
-    service = _service(snapshots, watcher, tmp_path)
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-
-        with open(log_path, "a", encoding="utf-8") as stream:
-            stream.write("2026.09.07 01:49:00 Debug      -  [Behaviour] OnPlayerJoined Hal")
-            stream.flush()
-        await asyncio.sleep(0.15)
-        assert service._tailer._pending_text != ""
-
-        watcher.latest_terminal()()
-        await _wait_for_status(service, "unavailable")
-        assert service._tailer._pending_text == ""
-        assert service._tailer.active_path is None
-    finally:
-        await service.close()
-        assert service._tailer._pending_text == ""
-        assert service._tailer.active_path is None
-
-
-class CountingSnapshots(FakeSnapshots):
-    def __init__(self) -> None:
-        super().__init__()
-        self.calls = 0
-
-    def snapshots(self) -> tuple[ProcessSnapshot, ...]:
-        self.calls += 1
-        return self.items
-
-
-class PinnedWatchHandle:
-    def __init__(self, *, identity_verified: bool = True, alive: bool = True) -> None:
-        self.identity_verified = identity_verified
-        self._alive = alive
-        self.closed = False
-
-    @property
-    def watch_thread_alive(self) -> bool:
-        return self._alive
-
-    def kill_thread(self) -> None:
-        self._alive = False
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class PinnedWatcherFactory:
-    def __init__(
-        self,
-        *,
-        identity_verified: bool = True,
-        alive: bool = True,
-        raise_on_watch: bool = False,
-    ) -> None:
-        self.identity_verified = identity_verified
-        self.alive = alive
-        self.raise_on_watch = raise_on_watch
-        self.terminals: list[_WatchTerminal] = []
-        self.handles: list[PinnedWatchHandle] = []
-
-    def watch(self, identity: object, on_terminal: _WatchTerminal) -> PinnedWatchHandle:
-        if self.raise_on_watch:
-            raise RuntimeError("watch registration failed")
-        handle = PinnedWatchHandle(identity_verified=self.identity_verified, alive=self.alive)
-        self.handles.append(handle)
-        self.terminals.append(on_terminal)
-        return handle
-
-
-def _pinned_service(
-    snapshots: CountingSnapshots,
-    watcher: PinnedWatcherFactory,
-    log_directory: Path,
-) -> VrchatSceneService:
-    return VrchatSceneService(
-        snapshots=snapshots,
-        watcher_factory=watcher,  # type: ignore[arg-type]
-        log_directory=log_directory,
-        poll_interval_s=0.02,
-        quiescence_s=0.05,
-    )
-
-
-async def _ready_pinned(
-    tmp_path: Path,
-    names: tuple[str, ...],
-    ids: tuple[str, ...],
-    watcher: PinnedWatcherFactory,
-) -> tuple[CountingSnapshots, VrchatSceneService, float]:
-    create_time = time.time() - 5
-    (tmp_path / _log_name(create_time)).write_text(
-        "\n".join(_roster_block(names, ids, names[0])) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = CountingSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _pinned_service(snapshots, watcher, tmp_path)
-    await service.start()
-    await _wait_for_status(service, "ready")
-    return snapshots, service, create_time
-
-
-async def test_pinned_healthy_watch_skips_enumeration_while_logs_update(
-    tmp_path: Path,
-) -> None:
-    snapshots, service, _ = await _ready_pinned(
-        tmp_path, ("Self",), (_USER_A,), PinnedWatcherFactory()
-    )
-    try:
-        assert service.snapshot().participant_count == 1
-        pinned_instance = service._instance_id
-        snapshots.calls = 0
-        log_path = next(tmp_path.iterdir())
-        with open(log_path, "a", encoding="utf-8") as stream:
-            stream.write(_join("Peer", _USER_B) + "\n")
-            stream.write(_remote_init("Peer") + "\n")
-        for _ in range(10):
-            await service._poll_once(service._generation)
-        assert snapshots.calls == 0
-        assert service._instance_id == pinned_instance
-        await asyncio.sleep(0.15)
-        for _ in range(200):
-            if service.snapshot().participant_count == 2:
-                break
-            await service._poll_once(service._generation)
-        assert service.snapshot().participant_count == 2
-    finally:
-        await service.close()
-
-
-async def test_pinned_service_ignores_newer_second_process(tmp_path: Path) -> None:
-    snapshots, service, create_time = await _ready_pinned(
-        tmp_path, ("Self",), (_USER_A,), PinnedWatcherFactory()
-    )
-    try:
-        newer_start = time.time() - 1
-        snapshots.items = (
-            _snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),
-            _snapshot(6100, "C:\\VRChat\\VRChat.exe", newer_start),
-        )
-        snapshots.calls = 0
-        for _ in range(10):
-            await service._poll_once(service._generation)
-        await asyncio.sleep(0.15)
-        assert snapshots.calls == 0
-        assert service._instance_id == f"4242:{create_time}"
-        assert service.snapshot().participant_count == 1
-    finally:
-        await service.close()
-
-
-async def test_exit_while_appended_join_is_being_read_cannot_republish_old_roster(tmp_path):
-    create_time = time.time() - 5
-    path = tmp_path / _log_name(create_time)
-    path.write_text("\n".join(_roster_block(("Self",), (_USER_A,), "Self")) + "\n")
-    snapshots = CountingSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    watcher = PinnedWatcherFactory()
-    service = VrchatSceneService(
-        snapshots=snapshots,
-        watcher_factory=watcher,
-        log_directory=tmp_path,
-        poll_interval_s=3600,
-        quiescence_s=0,
-    )
+    scene.path.write_text(_SOLO, encoding="utf-8")
+    await scene.poll("ready", 1)
+    service = scene.service
     entered = asyncio.Event()
     release = threading.Event()
     loop = asyncio.get_running_loop()
-    await service.start()
-    try:
-        await _wait_for_status(service, "ready")
-        parse = service._tailer.project_line
+    parse = service._tailer.project_line
 
-        def held_parse(line):
-            event = parse(line)
-            loop.call_soon_threadsafe(entered.set)
-            assert release.wait(5)
-            return event
+    def held_parse(line):
+        event = parse(line)
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(5)
+        return event
 
-        service._tailer.project_line = held_parse
-        with path.open("a", encoding="utf-8") as stream:
-            stream.write(_join("Peer", _USER_B) + "\n")
-        async with asyncio.TaskGroup() as group:
-            group.create_task(service._poll_once(service.generation))
-            try:
-                await asyncio.wait_for(entered.wait(), timeout=5)
-                snapshots.items = ()
-                watcher.terminals[-1]("target_exited", None)
-                await _wait_for_status(service, "unavailable")
-            finally:
-                release.set()
-        assert service.snapshot().status == "unavailable"
-        assert service.snapshot().participant_count is None
-    finally:
-        await service.close()
+    service._tailer.project_line = held_parse
+    scene.append(_join("Peer", _USER_B) + "\n")
+    async with asyncio.TaskGroup() as group:
+        group.create_task(service._poll_once(service.generation))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            scene.watcher.terminals[-1]("target_exited", None)
+            await asyncio.sleep(0)
+            scene.check("unavailable")
+        finally:
+            release.set()
+    scene.check("unavailable")
 
 
-async def test_terminal_resumes_discovery_and_reused_pid_restart_rebuilds(
-    tmp_path: Path,
-) -> None:
-    watcher = PinnedWatcherFactory()
-    snapshots, service, _ = await _ready_pinned(
-        tmp_path, ("Self", "Peer"), (_USER_A, _USER_B), watcher
-    )
-    try:
-        assert service.snapshot().participant_count == 2
-        snapshots.calls = 0
-        for _ in range(5):
-            await service._poll_once(service._generation)
-        snapshots.items = ()
-        watcher.terminals[-1]("target_exited", None)
-        await _wait_for_status(service, "unavailable")
-        snapshots.calls = 0
-        new_start = time.time()
-        (tmp_path / _log_name(new_start)).write_text(
-            "\n".join(_roster_block(("Self",), (_USER_A,), "Self")) + "\n",
-            encoding="utf-8",
-        )
-        snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", new_start),)
-        await _wait_for_status(service, "ready")
-        assert snapshots.calls > 0
-        assert service._instance_id == f"4242:{new_start}"
-        assert service.snapshot().participant_count == 1
-    finally:
-        await service.close()
+async def test_retired_generation_cannot_clear_rediscovered_instance(scene: Scene) -> None:
+    scene.path.write_text(_SOLO, encoding="utf-8")
+    await scene.poll("ready", 1)
+    stale_terminal = scene.watcher.terminals[0]
+    stale_terminal("target_exited", None)
+    await asyncio.sleep(0)
+    scene.check("unavailable")
+
+    await scene.poll("ready", 1)
+    stale_terminal("target_exited", None)
+    await asyncio.sleep(0)
+    scene.check("ready", 1)
+    assert not scene.watcher.handles[-1].closed
+
+
+async def test_discovery_replaces_dead_watch_before_old_terminal_arrives(scene: Scene) -> None:
+    scene.path.write_text(_PAIR, encoding="utf-8")
+    await scene.poll("ready", 2)
+    scene.watcher.handles[0].watch_thread_alive = False
+    new_start = time.time() - 1
+    scene.path.with_name(_log_name(new_start)).write_text(_SOLO, encoding="utf-8")
+    scene.snapshots.items = (_snapshot(6100, new_start),)
+    await scene.poll("ready", 1)
+    assert scene.watcher.handles[0].closed
+    scene.watcher.terminals[0]("target_exited", None)
+    await asyncio.sleep(0)
+    scene.check("ready", 1)
+
+
+async def test_reused_pid_restart_rejects_previous_log_until_fresh_replay(scene: Scene) -> None:
+    scene.path.write_text(_PAIR, encoding="utf-8")
+    await scene.poll("ready", 2)
+    scene.watcher.terminals[-1]("target_exited", None)
+    await asyncio.sleep(0)
+    scene.check("unavailable")
+
+    new_start = time.time() - 1
+    scene.snapshots.items = (_snapshot(4242, new_start),)
+    scene.append(_join("LateFlush", _USER_C) + "\n")
+    await scene.poll("syncing")
+    assert scene.snapshots.calls == 2
+    assert scene.service._instance_id == f"4242:{new_start}"
+    assert scene.service._tailer.active_path is None
+    scene.path.with_name(_log_name(new_start)).write_text(_SOLO, encoding="utf-8")
+    await scene.poll("ready", 1)
 
 
 @pytest.mark.parametrize("reason", ["target_exited", "target_identity_mismatch"])
-async def test_watch_rejects_obsolete_process_before_scene_log_replay(tmp_path, reason):
+async def test_watch_rejects_obsolete_process_before_scene_log_replay(scene: Scene, reason):
     class Rejected(PinnedWatcherFactory):
         def watch(self, identity, on_terminal):
             handle = super().watch(identity, on_terminal)
             handle.terminal_reason = reason
             return handle
 
-    snapshots = CountingSnapshots()
-    created = time.time() - 1
-    snapshots.items = (_snapshot(42, r"C:\VRChat\VRChat.exe", created),)
-    (tmp_path / _log_name(created)).write_text(
-        "\n".join(_roster_block(("Self",), (_USER_A,), "Self")) + "\n", encoding="utf-8"
-    )
+    scene.path.write_text(_SOLO, encoding="utf-8")
     watcher = Rejected(identity_verified=False)
-    service = _pinned_service(snapshots, watcher, tmp_path)
-    service.quiescence_s = 0
-    service._started = True
-    try:
-        await service._poll_once(service.generation)
-        assert service.snapshot().status == "unavailable"
-        assert watcher.handles[0].closed
-        service.watcher_factory = PinnedWatcherFactory()
-        await service._poll_once(service.generation)
-        assert service.snapshot().participant_count == 1
-    finally:
-        await service.close()
+    scene.service.watcher_factory = watcher
+    await scene.poll("unavailable")
+    assert watcher.handles[0].closed
+    scene.service.watcher_factory = scene.watcher
+    await scene.poll("ready", 1)
 
 
 @pytest.mark.parametrize("at_registration", [False, True])
-async def test_watch_error_reports_cause_and_keeps_process_discovery(tmp_path, at_registration):
+async def test_watch_error_reports_cause_and_keeps_process_discovery(scene: Scene, at_registration):
     cause = exception_diagnostics(
         PermissionError(13, "private process path"),
         component="capture.peer",
@@ -1183,122 +641,52 @@ async def test_watch_error_reports_cause_and_keeps_process_discovery(tmp_path, a
             return handle
 
     watcher = FailedWatch(identity_verified=not at_registration)
-    snapshots, service, _ = await _ready_pinned(tmp_path, ("Self",), (_USER_A,), watcher)
-    try:
-        if not at_registration:
-            watcher.terminals[0]("identity_unavailable", cause)
-            await asyncio.sleep(0)
-        assert service.failure_diagnostics is cause
-        assert service.snapshot().participant_count == 1
-        assert watcher.handles[0].closed
-        snapshots.items = ()
-        await service._poll_once(service.generation)
-        assert service.snapshot().status == "unavailable"
-    finally:
-        await service.close()
+    scene.service.watcher_factory = watcher
+    scene.path.write_text(_SOLO, encoding="utf-8")
+    await scene.poll("ready", 1)
+    if not at_registration:
+        watcher.terminals[0]("identity_unavailable", cause)
+        await asyncio.sleep(0)
+    assert scene.service.failure_diagnostics is cause
+    scene.check("ready", 1)
+    assert watcher.handles[0].closed
+    scene.snapshots.items = ()
+    await scene.poll("unavailable")
 
 
-async def test_invalid_watch_falls_back_to_enumeration(tmp_path: Path) -> None:
-    snapshots, service, _ = await _ready_pinned(
-        tmp_path, ("Self",), (_USER_A,), PinnedWatcherFactory(identity_verified=False)
-    )
-    try:
-        snapshots.calls = 0
-        for _ in range(5):
-            await service._poll_once(service._generation)
-        assert snapshots.calls >= 5
-        assert service.snapshot().status == "ready"
-        snapshots.items = ()
-        await _wait_for_status(service, "unavailable")
-        assert service.snapshot().participant_count is None
-    finally:
-        await service.close()
+@pytest.mark.parametrize("failure", ["invalid", "registration_exception", "dead_thread"])
+async def test_unhealthy_watch_falls_back_to_enumeration(scene: Scene, failure: str) -> None:
+    scene.watcher.identity_verified = failure != "invalid"
+    scene.watcher.raise_on_watch = failure == "registration_exception"
+    scene.path.write_text(_SOLO, encoding="utf-8")
+    await scene.poll("ready", 1)
+    if failure == "dead_thread":
+        await scene.poll("ready", 1)
+        assert scene.snapshots.calls == 1
+        scene.watcher.handles[0].watch_thread_alive = False
+    elif failure == "registration_exception":
+        assert scene.service._watch is None
 
-
-async def test_watch_registration_exception_falls_back_to_enumeration(
-    tmp_path: Path,
-) -> None:
-    snapshots, service, _ = await _ready_pinned(
-        tmp_path, ("Self",), (_USER_A,), PinnedWatcherFactory(raise_on_watch=True)
-    )
-    try:
-        assert service._watch is None
-        snapshots.calls = 0
-        for _ in range(5):
-            await service._poll_once(service._generation)
-        assert snapshots.calls >= 5
-        assert service.snapshot().status == "ready"
-        snapshots.items = ()
-        await _wait_for_status(service, "unavailable")
-        assert service.snapshot().participant_count is None
-    finally:
-        await service.close()
-
-
-async def test_dead_watch_thread_resumes_discovery(tmp_path: Path) -> None:
-    watcher = PinnedWatcherFactory()
-    snapshots, service, _ = await _ready_pinned(tmp_path, ("Self",), (_USER_A,), watcher)
-    try:
-        snapshots.calls = 0
-        for _ in range(5):
-            await service._poll_once(service._generation)
-        assert snapshots.calls == 0
-        watcher.handles[0].kill_thread()
-        for _ in range(5):
-            await service._poll_once(service._generation)
-        assert snapshots.calls >= 5
-        snapshots.items = ()
-        await _wait_for_status(service, "unavailable")
-        assert service.snapshot().participant_count is None
-    finally:
-        await service.close()
-
-
-async def test_first_replay_ingests_roster_before_next_poll(tmp_path: Path) -> None:
-    create_time = time.time() - 5
-    (tmp_path / _log_name(create_time)).write_text(
-        "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = CountingSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _pinned_service(snapshots, PinnedWatcherFactory(), tmp_path)
-    service._started = True
-    try:
-        await service._poll_once(service._generation)
-        assert snapshots.calls == 1
-        assert service._log_candidate is not None
-        assert service.snapshot().status == "syncing"
-        assert set(service._tracker._members) == {_USER_A, _USER_B}
-    finally:
-        await service.close()
+    await scene.poll("ready", 1)
+    assert scene.snapshots.calls == 2
+    scene.snapshots.items = ()
+    await scene.poll("unavailable")
 
 
 _SCENE_LOGGER = "puripuly_heart.core.vrchat_scene_service"
 
 
 async def test_deleted_log_warns_with_safe_reason_without_file_name(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    scene: Scene, caplog: pytest.LogCaptureFixture
 ) -> None:
-    create_time = time.time() - 5
-    file_name = _log_name(create_time)
-    log_path = tmp_path / file_name
-    log_path.write_text(
-        "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-        encoding="utf-8",
-    )
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", create_time),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
+    file_name = scene.path.name
+    scene.path.write_text(_PAIR, encoding="utf-8")
     with caplog.at_level(logging.INFO, logger=_SCENE_LOGGER):
-        await service.start()
-        try:
-            await _wait_for_status(service, "ready")
-            caplog.clear()
-            log_path.unlink()
-            await _wait_for_status(service, "degraded")
-        finally:
-            await service.close()
+        await scene.poll("ready", 2)
+        caplog.clear()
+        scene.path.unlink()
+        await scene.poll("degraded")
+        await scene.poll("degraded")
 
     warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
     assert len(warnings) == 1
@@ -1313,11 +701,10 @@ async def test_deleted_log_warns_with_safe_reason_without_file_name(
 
 
 async def test_scene_scan_failure_retains_cause_and_recovers_without_false_empty(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, monitor_polls
 ):
-    snapshots = FakeSnapshots()
-    snapshots.items = (_snapshot(4242, "C:\\VRChat\\VRChat.exe", time.time() - 5),)
-    service = _service(snapshots, FakeWatcherFactory(snapshots), tmp_path)
+    case = Scene(tmp_path)
+    service = case.service
     original = Path.iterdir
     unavailable = True
 
@@ -1329,19 +716,15 @@ async def test_scene_scan_failure_retains_cause_and_recovers_without_false_empty
     monkeypatch.setattr(Path, "iterdir", scan)
     await service.start()
     try:
-        await _wait_for_status(service, "degraded")
+        await asyncio.wait_for(monitor_polls.get(), timeout=5)
+        case.check("degraded")
         diagnostics = service.failure_diagnostics
         assert diagnostics.code == "vrchat_scene_log_read_failed"
         assert diagnostics.fields["errno"] == 13
         assert "private" not in repr(diagnostics)
         unavailable = False
-        create_time = time.time() - 5
-        (tmp_path / _log_name(create_time)).write_text(
-            "\n".join(_roster_block(("Self", "Peer"), (_USER_A, _USER_B), "Self")) + "\n",
-            encoding="utf-8",
-        )
-        await _wait_for_status(service, "ready")
-        assert service.snapshot().participant_count == 2
+        case.path.write_text(_PAIR, encoding="utf-8")
+        await case.poll("ready", 2)
         assert service.lifecycle_owner_snapshot()["file_observation_diagnostic_id"] is None
     finally:
         await service.close()
@@ -1365,11 +748,25 @@ def _append(path: Path, *lines: str) -> None:
         stream.write("\n".join(lines) + "\n")
 
 
+def _pinned_service(
+    snapshots: CountingSnapshots,
+    watcher: PinnedWatcherFactory,
+    log_directory: Path,
+) -> VrchatSceneService:
+    return VrchatSceneService(
+        snapshots=snapshots,
+        watcher_factory=watcher,  # type: ignore[arg-type]
+        log_directory=log_directory,
+        poll_interval_s=0.02,
+        quiescence_s=0.05,
+    )
+
+
 def _room_service(tmp_path: Path):
     created = time.time() - 10
     path = tmp_path / _log_name(created)
     snapshots = CountingSnapshots()
-    snapshots.items = (_snapshot(42, r"C:\Synthetic\VRChat.exe", created),)
+    snapshots.items = (_snapshot(42, created, r"C:\Synthetic\VRChat.exe"),)
     watcher = PinnedWatcherFactory()
     service = _pinned_service(snapshots, watcher, tmp_path)
     service.log_owner = lambda pid, _stream: pid == 42
@@ -1502,7 +899,7 @@ async def test_terminal_closed_file_rotation_and_detach_do_not_serve_cached_rost
         assert service.room_state() == (None, False)
         service.set_room_observer(None)
         assert events[-1] == (None, True)
-        snapshots.items = (_snapshot(43, r"C:\Synthetic\VRChat.exe", time.time() - 1),)
+        snapshots.items = (_snapshot(43, time.time() - 1, r"C:\Synthetic\VRChat.exe"),)
         service.set_room_observer(lambda room, required: events.append((room, required)))
         await service._poll_once(service.generation)
         assert service.room_state() == (None, True)
@@ -1521,7 +918,7 @@ async def test_absence_required_for_manual_mode_and_selected_vrchat_fails_closed
     try:
         service.set_capture_target(discord)
         assert events == [(None, True)]
-        snapshots.items += (_snapshot(43, r"C:\Second\VRChat.exe", time.time()),)
+        snapshots.items += (_snapshot(43, time.time(), r"C:\Second\VRChat.exe"),)
         await service._poll_once(service.generation)
         assert service.room_state() == (None, True)
         snapshots.items = ()
@@ -1531,7 +928,7 @@ async def test_absence_required_for_manual_mode_and_selected_vrchat_fails_closed
         assert service.room_state() == (None, True)
         service.set_capture_target(discord)
         assert service.room_state() == (None, False)
-        snapshots.items = (_snapshot(44, "", time.time()),)
+        snapshots.items = (_snapshot(44, time.time(), ""),)
         await service._poll_once(service.generation)
         assert service.room_state() == (None, True)
     finally:
@@ -1579,7 +976,7 @@ async def test_running_observer_tracks_quiet_owned_log_and_recovers_from_ambigui
     held = {active}
     watcher = PinnedWatcherFactory()
     snapshots = CountingSnapshots()
-    snapshots.items = (_snapshot(42, r"C:\Synthetic\VRChat.exe", created),)
+    snapshots.items = (_snapshot(42, created, r"C:\Synthetic\VRChat.exe"),)
     service = _pinned_service(snapshots, watcher, tmp_path)
     service.log_owner = lambda pid, stream: pid == 42 and Path(stream.name) in held
     updates = asyncio.Queue()

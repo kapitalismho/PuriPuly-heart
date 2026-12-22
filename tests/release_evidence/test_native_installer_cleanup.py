@@ -406,7 +406,53 @@ def test_generator_cli_accepts_optional_pruning_evidence_and_never_overwrites_it
     assert not output.exists()
 
 
-def _invoke(tmp_path: Path, root: Path, plan: dict) -> tuple[subprocess.CompletedProcess, str]:
+def test_retired_releases_accept_every_shipped_identity_of_a_path() -> None:
+    dropped = "site-packages/bin/tool.exe"
+    current = "site-packages/shared.py"
+    first, second = _row(dropped, b"first release"), _row(dropped, b"second release")
+    retired = _manifest(RETIRED_PYTHON_SCHEMA, _row("already-retired.dll"))
+    retired["releases"] = [
+        {"version": "2.0.0", "inventory": [second, _row(current, b"older shared")]},
+        {"version": "1.0.0", "inventory": [first]},
+    ]
+    legacy = json.dumps(_manifest(LEGACY_SCHEMA, _row("legacy.dll"))).encode()
+    native = json.dumps(_manifest(NATIVE_SCHEMA, _row(current, b"new shared"))).encode()
+
+    plan = cleanup_plan(legacy, native, retired_python_bytes=json.dumps(retired).encode())
+
+    owned = {row["path"]: row for row in plan["inventory"]}
+    assert set(owned) == {"already-retired.dll", "legacy.dll", dropped}
+    assert owned[dropped] == {
+        **second,
+        "alternative_identities": [{"bytes": first["bytes"], "sha256": first["sha256"]}],
+    }
+    retired["releases"][1]["inventory"].append(second)
+    with pytest.raises(ValueError, match="duplicate"):
+        cleanup_plan(legacy, native, retired_python_bytes=json.dumps(retired).encode())
+
+
+def test_maintained_ownership_data_retires_known_upgrade_leftovers() -> None:
+    data = ROOT / "native/windows_host"
+    native = json.dumps(_manifest(NATIVE_SCHEMA, _row("PuriPulyHeart.exe"))).encode()
+
+    plan = cleanup_plan(
+        (data / "legacy-pyinstaller-v2.7.0.json").read_bytes(),
+        native,
+        retired_python_bytes=(data / "retired-native-python.json").read_bytes(),
+    )
+
+    roots = {"/".join(row["path"].split("/")[:2]) for row in plan["inventory"]}
+    assert {
+        "_runtime/llama.cpp-b10423",
+        "_runtime/llama.cpp-b11537",
+        "site-packages/elevenlabs",
+        "site-packages/dashscope",
+    } <= roots
+
+
+def _invoke(
+    tmp_path: Path, root: Path, plan: dict, previous_manifest: Path | None = None
+) -> tuple[subprocess.CompletedProcess, str]:
     plan_path = tmp_path / "plan.json"
     result_path = tmp_path / "result.txt"
     plan_path.write_text(json.dumps(plan), encoding="utf-8")
@@ -427,6 +473,7 @@ def _invoke(tmp_path: Path, root: Path, plan: dict) -> tuple[subprocess.Complete
             str(plan_path),
             "-ResultFile",
             str(result_path),
+            *(["-PreviousManifest", str(previous_manifest)] if previous_manifest else []),
         ],
         capture_output=True,
         text=True,
@@ -955,19 +1002,107 @@ def test_native_upgrade_retires_only_old_owned_worker_inventory_and_obsolete_dll
     assert all((root / name).read_bytes() == payload for name, payload in current.items())
 
 
+def _previous_version_upgrade(root: Path) -> tuple[dict, dict, dict[str, bytes], dict[str, bytes]]:
+    dropped = {
+        "_runtime/engine-1/cpu/server.exe": b"previous engine",
+        "site-packages/removed/__init__.py": b"previous package",
+    }
+    updated = "site-packages/kept/__init__.py"
+    unchanged = "site-packages/kept/unchanged.py"
+    current = {
+        updated: b"new kept package",
+        unchanged: b"same in both versions",
+        "_runtime/engine-2/cpu/server.exe": b"new engine",
+    }
+    preserved = {
+        "_runtime/engine-1/edited.json": b"changed by someone",
+        "site-packages/removed/notes.txt": b"not listed by any version",
+        "models/previous.gguf": b"user model",
+        "assets/photo/downloaded.onnx": b"downloaded by Setup",
+    }
+    native = json.dumps(
+        _manifest(NATIVE_SCHEMA, *(_row(path, data) for path, data in current.items()))
+    ).encode()
+    files = dropped | current | preserved | {"native-artifact-manifest.json": native}
+    for path, content in files.items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    previous = _manifest(
+        NATIVE_SCHEMA,
+        *(_row(path, content) for path, content in dropped.items()),
+        _row(updated, b"previous kept package"),
+        _row(unchanged, current[unchanged]),
+        _row("_runtime/engine-1/edited.json", b"original"),
+        _row("models/previous.gguf", b"user model"),
+    )
+    legacy = json.dumps(_manifest(LEGACY_SCHEMA, _row("legacy-only.dll"))).encode()
+    (root / "legacy-only.dll").write_bytes(b"official legacy file")
+    return cleanup_plan(legacy, native), previous, dropped, current | preserved
+
+
+@WINDOWS
+def test_upgrade_removes_files_only_the_previous_version_shipped(tmp_path: Path) -> None:
+    root = tmp_path / "installed"
+    plan, previous, dropped, kept = _previous_version_upgrade(root)
+    manifest = tmp_path / "previous.json"
+    manifest.write_text(json.dumps(previous), encoding="utf-8")
+
+    process, detail = _invoke(tmp_path, root, plan, manifest)
+
+    assert process.returncode == 0, detail
+    assert "Removed legacy files: 3;" in detail
+    assert not any((root / path).exists() for path in (*dropped, "legacy-only.dll"))
+    assert not (root / "_runtime/engine-1/cpu").exists()
+    assert all((root / path).read_bytes() == content for path, content in kept.items())
+
+
+@WINDOWS
+@pytest.mark.parametrize("defect", ["not-json", "schema", "traversal", "hash"])
+def test_unusable_previous_file_list_still_applies_the_shipped_plan(
+    tmp_path: Path, defect: str
+) -> None:
+    root = tmp_path / "installed"
+    plan, previous, dropped, kept = _previous_version_upgrade(root)
+    outside = tmp_path / "outside.dll"
+    outside.write_bytes(b"outside")
+    if defect == "schema":
+        previous["schema"] = LEGACY_SCHEMA
+    elif defect == "traversal":
+        previous["inventory"].append(_row("../outside.dll", b"outside"))
+    elif defect == "hash":
+        previous["inventory"].append({"path": "x.dll", "bytes": 1, "sha256": "not-a-hash"})
+    manifest = tmp_path / "previous.json"
+    manifest.write_text("{" if defect == "not-json" else json.dumps(previous), encoding="utf-8")
+
+    process, detail = _invoke(tmp_path, root, plan, manifest)
+
+    assert process.returncode == 0, detail
+    assert "Previous version file list was not used" in detail
+    assert outside.read_bytes() == b"outside"
+    assert not (root / "legacy-only.dll").exists()
+    assert all((root / path).read_bytes() == content for path, content in (dropped | kept).items())
+
+
 @WINDOWS
 @pytest.mark.parametrize("cause", ["modified", "open-handle"])
 def test_native_upgrade_partial_failure_keeps_old_inventory_for_safe_retry(tmp_path, cause):
     root = tmp_path / "installed"
     plan, prior, current = _native_worker_upgrade(root)
     worker = root / "PuriPulyHeartGpuWorker.exe"
+    previous = tmp_path / "previous.json"
+    inventory = "gpu-worker-runtime.json"
+    listed = {**prior, inventory: (root / inventory).read_bytes()}
+    previous.write_text(
+        json.dumps(_manifest(NATIVE_SCHEMA, *(_row(name, data) for name, data in listed.items())))
+    )
     handle = None
     try:
         if cause == "modified":
             worker.write_bytes(b"changed-unowned-worker")
         else:
             handle = worker.open("rb")
-        process, detail = _invoke(tmp_path, root, plan)
+        process, detail = _invoke(tmp_path, root, plan, previous)
         assert process.returncode == 0, detail
         assert worker.exists()
         assert (root / "gpu-worker-runtime.json").exists()

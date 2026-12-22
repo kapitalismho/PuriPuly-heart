@@ -15,6 +15,7 @@ from puripuly_heart.core.error_messages import stt_failure_report
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.owned_thread import run_owned_thread_call as _run_owned_thread_call
+from puripuly_heart.providers.stt.local_continuation import LocalJoinedAudio
 
 DEFAULT_LOCAL_DECODE_BACKLOG_WARN_SIZE = 8
 logger = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ class LocalDecodeJob:
     samples_f32: np.ndarray
     audio_ms: float
     speech_end_at: float
+    joined: LocalJoinedAudio | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +140,7 @@ class LocalDecodeCoordinator:
         *,
         speech_end_at: float | None = None,
         copy_samples: bool = True,
+        joined: LocalJoinedAudio | None = None,
     ) -> LocalDecodeJob | None:
         if not self.accepting:
             return None
@@ -149,6 +152,7 @@ class LocalDecodeCoordinator:
             samples_f32=samples,
             audio_ms=audio_ms,
             speech_end_at=self.queue_clock() if speech_end_at is None else speech_end_at,
+            joined=joined,
         )
         self._next_sequence += 1
         self._queue.append(job)

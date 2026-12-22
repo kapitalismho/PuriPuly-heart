@@ -553,6 +553,9 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then begin
+    KeepPreviousNativeManifest();
+  end;
   if CurStep = ssPostInstall then begin
     PersistTelemetryPreference();
     CompleteNativeLegacyCleanup();

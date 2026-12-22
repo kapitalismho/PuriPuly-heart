@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
+import sys
 import threading
 from types import SimpleNamespace
 
@@ -19,6 +21,15 @@ from tests.core.test_external_network import (
     isolated_network_environment as isolated_network_environment,
 )
 from tests.core.test_external_network import loopback_websocket_server
+
+
+def test_startup_voice_wiring_does_not_load_the_google_sdk() -> None:
+    code = (
+        "import sys\n"
+        "import puripuly_heart.app.wiring.wiring_direct_voice\n"
+        "raise SystemExit('google.genai' in sys.modules)\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=30)
 
 
 @pytest.mark.parametrize(

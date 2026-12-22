@@ -373,6 +373,9 @@ class ChatGptAccountOwner:
                 client_id=client_id,
                 login_hint=login_hint,
             )
+            expect_state = getattr(listener, "expect_state", None)
+            if expect_state is not None:
+                expect_state(request.state)
             self._authorization_url = request.url
             if authorization_url_sink is not None:
                 self._phase = "authorization_notification"

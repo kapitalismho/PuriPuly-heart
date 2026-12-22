@@ -11,6 +11,7 @@ from puripuly_heart.core.audio.format import AudioCaptureSpan
 from puripuly_heart.core.audio.ownership import (
     AudioSegmentIdentity,
     AudioSegmentSettingsSnapshot,
+    SegmentContinuation,
     SegmentTerminalOutcome,
 )
 from puripuly_heart.core.messages import ErrorDiagnostics
@@ -170,6 +171,7 @@ class STTProviderTurnTerminal:
     native_segment: STTNativeSegmentRef | None = None
     observed_at: float | None = None
     reading_detected_language: str = ""
+    continued_segment_ids: tuple[UUID, ...] = ()
 
     def __post_init__(self) -> None:
         if self.outcome in {"final", "empty", "suppressed", "cancelled"}:
@@ -425,6 +427,13 @@ class STTScopedTurnSession(Protocol):
 class STTLocalPreviewSession(Protocol):
     def request_preview(
         self, identity: STTProviderTurnIdentity, *, budget_ms: int, attempt: int = 1
+    ) -> None: ...
+
+
+@runtime_checkable
+class STTContinuationSession(Protocol):
+    def continue_from(
+        self, identity: STTProviderTurnIdentity, continuation: SegmentContinuation
     ) -> None: ...
 
 

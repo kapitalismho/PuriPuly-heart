@@ -35,11 +35,11 @@ from puripuly_heart.core.storage.secrets import InMemorySecretStore
 from puripuly_heart.core.vad.gating import VadGating, create_peer_vad_gating
 from puripuly_heart.providers.stt.gemini_transcribe import GeminiTranscribeSTTBackend
 from tests.core.test_vrchat_scene_service import (
-    FakeSnapshots,
+    CountingSnapshots,
     PinnedWatcherFactory,
     _line,
     _log_name,
-    _service,
+    _pinned_service,
     _snapshot,
 )
 from tests.providers.test_gemini_transcribe_reuse import _Live, _LiveContext, _message
@@ -298,10 +298,10 @@ async def participant(name, root, sdk, monkeypatch, *, vrchat=True):
     mt, chat = LocalMT("Say" if name == "A" else "Read"), Chatbox()
     scene_start = time.time()
     scene_log = root / _log_name(scene_start)
-    snapshots = FakeSnapshots()
+    snapshots = CountingSnapshots()
     if vrchat:
-        snapshots.items = (_snapshot(99, r"C:\Synthetic\VRChat.exe", scene_start),)
-    scene = _service(snapshots, PinnedWatcherFactory(), root)
+        snapshots.items = (_snapshot(99, scene_start, r"C:\Synthetic\VRChat.exe"),)
+    scene = _pinned_service(snapshots, PinnedWatcherFactory(), root)
     scene.log_owner = lambda pid, stream: pid == 99 and Path(stream.name) == scene_log
     async with AsyncExitStack() as owned:
         osc, _ = await asyncio.get_running_loop().create_datagram_endpoint(

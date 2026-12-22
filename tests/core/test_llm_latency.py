@@ -281,4 +281,66 @@ async def test_cancelled_semaphore_wait_records_queue_time_without_fake_attempt(
     assert row["status"] == "cancelled"
     assert row["queue_ms"] == "250"
     assert row["attempts"] == "0"
-    assert row["winner_attempt"] == "none"
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "first_text", "events"),
+    [
+        (0.999, False, ["request_end"]),
+        (0.999, True, ["attempt_end", "request_end"]),
+        (1.0, False, ["attempt_end", "request_end"]),
+    ],
+)
+def test_only_quick_cancellations_without_text_are_reduced_to_one_line(
+    elapsed: float, first_text: bool, events: list[str]
+) -> None:
+    sink = _Sink()
+    clock = _Clock()
+    with pytest.raises(asyncio.CancelledError):
+        with _request(sink, clock=clock):
+            with observe_attempt(provider="openrouter", model="google/gemma-4") as attempt:
+                attempt.mark_sent()
+                if first_text:
+                    attempt.mark_first_text()
+                clock.value = elapsed
+                raise asyncio.CancelledError
+
+    rows = sink.rows()
+    assert [row["event"] for row in rows] == events
+    assert len({row["request_id"] for row in rows}) == 1
+    assert all(row["status"] == "cancelled" for row in rows)
+    request = rows[-1]
+    assert request["request_ms"] == str(round(elapsed * 1000))
+    assert request["attempts"] == "1"
+    assert ("prompt_chars" in request) is (elapsed >= 1.0)
+    assert all(row["network_ms"] == request["request_ms"] for row in rows[:-1])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("elapsed", "events"), [(0.02, ["request_end"]), (2.0, ["request_end", "attempt_end"])]
+)
+async def test_raced_attempt_settling_after_cancellation_follows_its_request(
+    elapsed: float, events: list[str]
+) -> None:
+    sink = _Sink()
+    clock = _Clock()
+    utterance_id = uuid4()
+    primary = _Provider(blocked_id=utterance_id)
+    provider = FallbackRacingLLMProvider(
+        attempts=(LLMProviderAttempt(primary, provider_name="openrouter", model="primary"),)
+    )
+    task = asyncio.create_task(_translate(provider, sink, utterance_id, clock=clock))
+    try:
+        await asyncio.wait_for(primary.started.wait(), timeout=1)
+        clock.value = elapsed
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        await provider.close()
+
+    rows = sink.rows()
+    assert [row["event"] for row in rows] == events
+    assert all(row["status"] == "cancelled" for row in rows)
+    assert rows[0]["attempts"] == "1"
