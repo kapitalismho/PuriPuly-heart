@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from puripuly_heart.app.overlay_peer_contract import build_overlay_peer_consumer_contract
 from puripuly_heart.app.services.peer_application import (
     PeerApplicationOwner,
     PeerApplicationState,
@@ -20,7 +21,6 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureSessionState,
     PeerCaptureTargetStatus,
 )
-from puripuly_heart.ui.overlay_peer_contract import build_overlay_peer_consumer_contract
 
 
 def test_peer_capture_signature_excludes_next_segment_endpoint_policy() -> None:

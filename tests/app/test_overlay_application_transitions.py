@@ -9,6 +9,9 @@ from uuid import uuid4
 
 import pytest
 
+from puripuly_heart.app.overlay_peer_contract import (
+    build_overlay_peer_consumer_contract_from_state,
+)
 from puripuly_heart.app.ports.ui_models import OverlayPeerPresentationState
 from puripuly_heart.app.services.overlay import overlay_application as overlay_app_module
 from puripuly_heart.app.services.overlay.overlay_application import (
@@ -41,9 +44,6 @@ from puripuly_heart.core.peer_capture import (
 )
 from puripuly_heart.core.runtime.overlay import OverlayRuntimeHandle
 from puripuly_heart.domain.models import Transcript
-from puripuly_heart.ui.overlay_peer_contract import (
-    build_overlay_peer_consumer_contract_from_state,
-)
 from tests.app.test_overlay_process_manager import FakeOverlayManagedProcess
 
 

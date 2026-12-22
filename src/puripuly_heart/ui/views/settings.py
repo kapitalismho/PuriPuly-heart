@@ -18,6 +18,7 @@ from typing import Awaitable, Callable, Mapping
 import flet as ft
 
 from puripuly_heart.app.control_presentation import setting_value_text
+from puripuly_heart.app.overlay_peer_contract import OverlayPeerConsumerContract
 from puripuly_heart.app.ports.peer_sharing import PeerSharingActions
 from puripuly_heart.app.ports.provider_verifier import ProviderCredentialVerificationOutcome
 from puripuly_heart.app.ports.settings_secrets import (
@@ -101,6 +102,30 @@ from puripuly_heart.app.services.http_extension_registry import (
 from puripuly_heart.app.services.local_asr.local_asr_selection import (
     local_asr_uses_kanaria_hotwords,
     resolve_local_asr_selection,
+)
+from puripuly_heart.app.settings_catalog import (
+    DESKTOP_OVERLAY_BACKGROUND_ALPHA_STEP,
+    DESKTOP_OVERLAY_REOPEN_FAILURE_REASONS,
+    LOCAL_RECOGNITION_PROVIDERS,
+    OVERLAY_DISTANCE_MAX,
+    OVERLAY_DISTANCE_MIN,
+    OVERLAY_MODE_STEAMVR_COMPATIBILITY,
+    OVERLAY_OFFSET_STEP,
+    OVERLAY_TEXT_SCALE_PRESETS,
+    PEER_LANGUAGE_HINT_PROVIDERS,
+    PHOTO_MODEL_ROUTES,
+    RECOGNITION_PROVIDERS,
+    RECOGNITION_SECTION_BY_PROVIDER,
+    RECOGNITION_SECTIONS,
+    ROLLING_MEMBER_PROVIDERS,
+    TRANSLATION_CONNECTION_DESCRIPTION_KEYS,
+    TRANSLATION_MODEL_LABEL_KEYS,
+    TRANSLATION_MODELS,
+    TRANSLATION_SECTION_BY_MODEL,
+    TRANSLATION_SECTIONS,
+    VOCABULARY_PROVIDERS,
+    photo_model_for_route,
+    translation_connection_label_key,
 )
 from puripuly_heart.config.alibaba_connection import workspace_api_host_region
 from puripuly_heart.config.desktop_overlay_values import (
@@ -213,7 +238,6 @@ from puripuly_heart.ui.i18n import (
     provider_label,
     t,
 )
-from puripuly_heart.ui.overlay_peer_contract import OverlayPeerConsumerContract
 from puripuly_heart.ui.presets import PresetController
 from puripuly_heart.ui.settings.contract import (
     SettingsApiSurfaceSlots,
@@ -292,11 +316,6 @@ _SETTINGS_CATEGORIES = (
     ("voice", ft.Icons.GRAPHIC_EQ_ROUNDED),
     ("sharing", ft.Icons.CONNECT_WITHOUT_CONTACT_ROUNDED),
 )
-_PHOTO_MODEL_ROUTES = {
-    "luna": ("managed", "chatgpt", "openai"),
-    "gemini": ("gemini",),
-    "custom": ("custom",),
-}
 
 
 def _chatbox_source_label(include_source: bool, settings: GeneralSettingsSnapshot | None) -> str:
@@ -306,172 +325,8 @@ def _chatbox_source_label(include_source: bool, settings: GeneralSettingsSnapsho
     return t(f"settings.chatbox_source.{chatbox_output_mode(include_source, source_format)}")
 
 
-def _photo_model_for_route(route: str) -> str:
-    return route if route in {"gemini", "custom"} else "luna"
-
-
-_OVERLAY_MODE_STEAMVR_COMPATIBILITY = "steamvr_compatibility"
-_OVERLAY_DISTANCE_MIN = 0.5
-_OVERLAY_DISTANCE_MAX = 2.0
-_OVERLAY_OFFSET_STEP = 0.05
-_DESKTOP_OVERLAY_BACKGROUND_ALPHA_STEP = 0.1
 _OVERLAY_RESET_STAGGER_S = 0.067
 _OVERLAY_RESET_CASCADE = "overlay_reset"
-_OVERLAY_TEXT_SCALE_PRESETS = (
-    ("large", 1.05),
-    ("normal", 1.0),
-    ("small", 0.95),
-)
-_DESKTOP_OVERLAY_REOPEN_FAILURE_REASONS = frozenset(
-    {
-        "window_configuration_failed",
-        "window_reveal_lost",
-        "window_visibility_unstable",
-    }
-)
-_STT_UI_PROVIDERS = (
-    STTProviderName.DEEPGRAM,
-    STTProviderName.LOCAL_CPU_AUTO,
-    STTProviderName.LOCAL_COHERE_NANO,
-    STTProviderName.LOCAL_GIGAAM,
-    STTProviderName.LOCAL_FUN_ASR_NANO,
-    STTProviderName.LOCAL_KANARIA_JAPANESE,
-    STTProviderName.LOCAL_COHERE_GPU,
-    STTProviderName.LOCAL_QWEN_GPU,
-    STTProviderName.ROLLING_FREE,
-    STTProviderName.ELEVENLABS_SCRIBE,
-    STTProviderName.GEMINI_TRANSCRIBE,
-    STTProviderName.SONIOX,
-    STTProviderName.QWEN_AUDIO,
-    STTProviderName.CUSTOM_OFFLINE,
-    STTProviderName.CUSTOM_REALTIME,
-)
-_STT_SECTION_ORDER = (
-    "settings.stt.section.recommended_cloud",
-    "settings.stt.section.recommended_local",
-    "settings.stt.section.cloud",
-    "settings.stt.section.gpu_inference",
-    "settings.stt.section.all_in_one",
-    "settings.stt.section.cpu_inference",
-    "settings.stt.section.custom",
-)
-_ROLLING_MEMBER_STT_PROVIDERS = frozenset(
-    {
-        STTProviderName.DEEPGRAM,
-        STTProviderName.GEMINI_TRANSCRIBE,
-        STTProviderName.ELEVENLABS_SCRIBE,
-    }
-)
-_CUSTOM_VOCABULARY_STT_PROVIDERS = frozenset(
-    {
-        STTProviderName.ROLLING_FREE,
-        STTProviderName.DEEPGRAM,
-        STTProviderName.SONIOX,
-        STTProviderName.GEMINI_TRANSCRIBE,
-        STTProviderName.QWEN_AUDIO,
-        STTProviderName.ELEVENLABS_SCRIBE,
-    }
-)
-_PEER_LANGUAGE_HINT_STT_PROVIDERS = frozenset(
-    {
-        STTProviderName.ROLLING_FREE,
-        STTProviderName.SONIOX,
-        STTProviderName.GEMINI_TRANSCRIBE,
-        STTProviderName.QWEN_AUDIO,
-    }
-)
-_STT_SECTION_BY_PROVIDER: dict[STTProviderName, str] = {
-    STTProviderName.ROLLING_FREE: "settings.stt.section.recommended_cloud",
-    STTProviderName.QWEN_AUDIO: "settings.stt.section.recommended_cloud",
-    STTProviderName.DEEPGRAM: "settings.stt.section.cloud",
-    STTProviderName.GEMINI_TRANSCRIBE: "settings.stt.section.cloud",
-    STTProviderName.ELEVENLABS_SCRIBE: "settings.stt.section.cloud",
-    STTProviderName.SONIOX: "settings.stt.section.recommended_cloud",
-    STTProviderName.LOCAL_CPU_AUTO: "settings.stt.section.recommended_local",
-    STTProviderName.CUSTOM: "settings.stt.section.custom",
-    STTProviderName.CUSTOM_OFFLINE: "settings.stt.section.custom",
-    STTProviderName.CUSTOM_REALTIME: "settings.stt.section.custom",
-    STTProviderName.LOCAL_QWEN_GPU: "settings.stt.section.gpu_inference",
-    STTProviderName.LOCAL_COHERE_GPU: "settings.stt.section.gpu_inference",
-    STTProviderName.LOCAL_COHERE_NANO: "settings.stt.section.cpu_inference",
-    STTProviderName.LOCAL_GIGAAM: "settings.stt.section.cpu_inference",
-    STTProviderName.LOCAL_FUN_ASR_NANO: "settings.stt.section.cpu_inference",
-    STTProviderName.LOCAL_KANARIA_JAPANESE: "settings.stt.section.cpu_inference",
-}
-_TRANSLATION_MODEL_LABEL_KEYS = {
-    TranslationModel.INDEX_TRANSLATE_35B: "provider.index_translate_35b",
-    TranslationModel.MANAGED_GEMMA: "provider.managed_gemma",
-    TranslationModel.MANAGED_GEMMA_26B: "provider.managed_gemma_26b",
-    TranslationModel.GEMMA4_26B_31B: "provider.gemma4_26b_31b",
-    TranslationModel.DEEPSEEK_V4_FLASH_41: "provider.deepseek_v4_flash_41",
-    TranslationModel.GPT_6_LUNA: "provider.gpt_6_luna",
-    TranslationModel.QWEN_38_FLASH: "provider.qwen38_flash",
-    TranslationModel.LOCAL_LLM: "provider.local_llms",
-    TranslationModel.CUSTOM_HTTP: "provider.custom_http",
-}
-_LOCAL_STT_PROVIDERS = frozenset(
-    {
-        STTProviderName.LOCAL_CPU_AUTO,
-        STTProviderName.LOCAL_COHERE_NANO,
-        STTProviderName.LOCAL_GIGAAM,
-        STTProviderName.LOCAL_FUN_ASR_NANO,
-        STTProviderName.LOCAL_KANARIA_JAPANESE,
-        STTProviderName.LOCAL_QWEN_GPU,
-        STTProviderName.LOCAL_COHERE_GPU,
-    }
-)
-_TRANSLATION_CONNECTION_LABEL_KEYS = {
-    TranslationConnection.PUBLIC_API: "settings.translation_connection.public_api",
-    TranslationConnection.CPU: "settings.translation_connection.cpu",
-    TranslationConnection.GPU: "settings.translation_connection.gpu",
-    TranslationConnection.MANAGED: "settings.translation_connection.managed",
-    TranslationConnection.MANAGED_CHINA: "settings.translation_connection.managed_china",
-    TranslationConnection.CHATGPT: "settings.translation_connection.chatgpt",
-    TranslationConnection.OPENROUTER: "settings.translation_connection.openrouter",
-    TranslationConnection.OPENROUTER_KOREA: "settings.translation_connection.openrouter_korea",
-    TranslationConnection.OLLAMA: "settings.translation_connection.ollama",
-    TranslationConnection.CUSTOM_HTTP: "settings.translation_connection.custom_http",
-}
-_OFFICIAL_CONNECTION_LABEL_KEYS = {
-    TranslationModel.DEEPSEEK_V4_FLASH_41: "settings.translation_connection.deepseek_api",
-    TranslationModel.QWEN_38_FLASH: "settings.translation_connection.alibaba_model_studio",
-    TranslationModel.GPT_6_LUNA: "settings.translation_connection.openai_api",
-}
-_TRANSLATION_CONNECTION_DESCRIPTION_KEYS = {
-    TranslationConnection.CHATGPT: "settings.translation_connection.chatgpt.description",
-    TranslationConnection.OPENROUTER_KOREA: (
-        "settings.translation_connection.openrouter_korea.description"
-    ),
-}
-_TRANSLATION_MODELS = (
-    TranslationModel.INDEX_TRANSLATE_35B,
-    TranslationModel.MANAGED_GEMMA,
-    TranslationModel.MANAGED_GEMMA_26B,
-    TranslationModel.GEMMA4_26B_31B,
-    TranslationModel.DEEPSEEK_V4_FLASH_41,
-    TranslationModel.GPT_6_LUNA,
-    TranslationModel.LOCAL_LLM,
-    TranslationModel.CUSTOM_HTTP,
-    TranslationModel.QWEN_38_FLASH,
-)
-_TRANSLATION_MODEL_SECTION_ORDER = (
-    "settings.translation_model.section.recommended_cloud",
-    "settings.translation_model.section.local",
-    "settings.translation_model.section.all_in_one",
-    "settings.translation_model.section.user_settings",
-    "settings.translation_model.section.others",
-)
-_TRANSLATION_MODEL_SECTION_BY_MODEL: dict[TranslationModel, str] = {
-    TranslationModel.INDEX_TRANSLATE_35B: "settings.translation_model.section.recommended_cloud",
-    TranslationModel.MANAGED_GEMMA: "settings.translation_model.section.local",
-    TranslationModel.MANAGED_GEMMA_26B: "settings.translation_model.section.local",
-    TranslationModel.GEMMA4_26B_31B: "settings.translation_model.section.recommended_cloud",
-    TranslationModel.DEEPSEEK_V4_FLASH_41: "settings.translation_model.section.recommended_cloud",
-    TranslationModel.GPT_6_LUNA: "settings.translation_model.section.recommended_cloud",
-    TranslationModel.LOCAL_LLM: "settings.translation_model.section.user_settings",
-    TranslationModel.CUSTOM_HTTP: "settings.translation_model.section.user_settings",
-    TranslationModel.QWEN_38_FLASH: "settings.translation_model.section.others",
-}
 
 
 def _make_text_button(label: str, **kwargs) -> ft.TextButton:
@@ -1393,16 +1248,16 @@ class SettingsView(ft.Column):
     def preset_editor_options(self) -> tuple[tuple[OptionItem, ...], tuple[OptionItem, ...]]:
         stt_options = tuple(
             self._stt_option_item(provider)
-            for section in _STT_SECTION_ORDER
+            for section in RECOGNITION_SECTIONS
             if section != "settings.stt.section.all_in_one"
-            for provider in _STT_UI_PROVIDERS
-            if _STT_SECTION_BY_PROVIDER[provider] == section
+            for provider in RECOGNITION_PROVIDERS
+            if RECOGNITION_SECTION_BY_PROVIDER[provider] == section
         )
         translation_options: list[OptionItem] = []
-        for section_key in _TRANSLATION_MODEL_SECTION_ORDER:
+        for section_key in TRANSLATION_SECTIONS:
             if section_key == "settings.translation_model.section.all_in_one":
                 continue
-            for model in _TRANSLATION_MODELS:
+            for model in TRANSLATION_MODELS:
                 if model == TranslationModel.MANAGED_GEMMA:
                     if section_key == "settings.translation_model.section.local":
                         translation_options.extend(
@@ -1417,7 +1272,7 @@ class SettingsView(ft.Column):
                             for value in ("managed_gemma_cpu", "managed_gemma_gpu")
                         )
                     continue
-                if _TRANSLATION_MODEL_SECTION_BY_MODEL.get(model) != section_key:
+                if TRANSLATION_SECTION_BY_MODEL.get(model) != section_key:
                     continue
                 translation_options.append(
                     OptionItem(
@@ -1475,12 +1330,12 @@ class SettingsView(ft.Column):
 
     def _overlay_text_scale_preset_key_for(self, value: float) -> str:
         return min(
-            _OVERLAY_TEXT_SCALE_PRESETS,
+            OVERLAY_TEXT_SCALE_PRESETS,
             key=lambda preset: abs(preset[1] - value),
         )[0]
 
     def _overlay_text_scale_value_for(self, preset_key: str) -> float:
-        for key, scale in _OVERLAY_TEXT_SCALE_PRESETS:
+        for key, scale in OVERLAY_TEXT_SCALE_PRESETS:
             if key == preset_key:
                 return scale
         try:
@@ -2189,7 +2044,7 @@ class SettingsView(ft.Column):
             decrease_text="－",
             increase_text="＋",
             field="distance",
-            step=_OVERLAY_OFFSET_STEP,
+            step=OVERLAY_OFFSET_STEP,
         )
 
         self._overlay_offset_x_title = ft.Text(
@@ -2216,7 +2071,7 @@ class SettingsView(ft.Column):
             decrease_text="◀",
             increase_text="▶",
             field="offset_x",
-            step=_OVERLAY_OFFSET_STEP,
+            step=OVERLAY_OFFSET_STEP,
         )
 
         self._overlay_offset_y_title = ft.Text(
@@ -2243,7 +2098,7 @@ class SettingsView(ft.Column):
             decrease_text="▲",
             increase_text="▼",
             field="offset_y",
-            step=_OVERLAY_OFFSET_STEP,
+            step=OVERLAY_OFFSET_STEP,
         )
 
         self._overlay_text_scale_title = ft.Text(
@@ -2337,7 +2192,7 @@ class SettingsView(ft.Column):
             decrease_text="－",
             increase_text="＋",
             field="background_alpha",
-            step=_DESKTOP_OVERLAY_BACKGROUND_ALPHA_STEP,
+            step=DESKTOP_OVERLAY_BACKGROUND_ALPHA_STEP,
         )
 
         self._desktop_overlay_lock_title = ft.Text(
@@ -3210,7 +3065,7 @@ class SettingsView(ft.Column):
         return general.photo_gemini_fallback
 
     def _photo_model(self) -> str:
-        return _photo_model_for_route(self._photo_route())
+        return photo_model_for_route(self._photo_route())
 
     def _sync_photo_status_cards(self) -> None:
         status = self._photo_status
@@ -3299,14 +3154,14 @@ class SettingsView(ft.Column):
             t("settings.photo.model.title"),
             [
                 OptionItem(value=model, label=t(f"settings.photo.model.{model}"))
-                for model in _PHOTO_MODEL_ROUTES
+                for model in PHOTO_MODEL_ROUTES
             ],
             self._on_photo_model_selected,
         )
         modal.open(self._photo_model())
 
     def _on_photo_model_selected(self, value: str) -> None:
-        routes = _PHOTO_MODEL_ROUTES.get(value)
+        routes = PHOTO_MODEL_ROUTES.get(value)
         if routes is None or value == self._photo_model():
             return
         self._on_photo_route_selected(routes[0])
@@ -3328,7 +3183,7 @@ class SettingsView(ft.Column):
                         else None
                     ),
                 )
-                for route in _PHOTO_MODEL_ROUTES[self._photo_model()]
+                for route in PHOTO_MODEL_ROUTES[self._photo_model()]
             ],
             self._on_photo_route_selected,
             show_description=True,
@@ -3406,8 +3261,8 @@ class SettingsView(ft.Column):
         return bool(
             current is not None
             and (
-                self._active_stt_provider(current) in _LOCAL_STT_PROVIDERS
-                or self._active_stt_provider(current, peer=True) in _LOCAL_STT_PROVIDERS
+                self._active_stt_provider(current) in LOCAL_RECOGNITION_PROVIDERS
+                or self._active_stt_provider(current, peer=True) in LOCAL_RECOGNITION_PROVIDERS
                 or current.translation.model in MANAGED_GEMMA_MODELS
             )
         )
@@ -3816,17 +3671,15 @@ class SettingsView(ft.Column):
         return model.value
 
     def _translation_model_display_label(self, model: TranslationModel) -> str:
-        return t(_TRANSLATION_MODEL_LABEL_KEYS[model])
+        return t(TRANSLATION_MODEL_LABEL_KEYS[model])
 
     def _translation_connection_display_label(
         self, connection: TranslationConnection, model: TranslationModel
     ) -> str:
-        if connection == TranslationConnection.OFFICIAL_BYOK:
-            return t(_OFFICIAL_CONNECTION_LABEL_KEYS[model])
-        return t(_TRANSLATION_CONNECTION_LABEL_KEYS[connection])
+        return t(translation_connection_label_key(connection, model))
 
     def _translation_connection_display_description(self, connection: TranslationConnection) -> str:
-        key = _TRANSLATION_CONNECTION_DESCRIPTION_KEYS.get(connection)
+        key = TRANSLATION_CONNECTION_DESCRIPTION_KEYS.get(connection)
         return t(key) if key else ""
 
     def _set_translation_connection_text(self, text: str) -> None:
@@ -4194,7 +4047,7 @@ class SettingsView(ft.Column):
             value=provider.value,
             label=provider_label(provider.value).replace("\n", " "),
             description=t(f"provider.{provider.value}.description", default=""),
-            section=t(_STT_SECTION_BY_PROVIDER[provider]),
+            section=t(RECOGNITION_SECTION_BY_PROVIDER[provider]),
         )
 
     def _local_llm_extra_body_error_message(
@@ -5066,11 +4919,11 @@ class SettingsView(ft.Column):
         stt: STTProviderName | None,
         peer_stt: STTProviderName | None,
     ) -> None:
-        self._custom_vocab_card.visible = stt in _CUSTOM_VOCABULARY_STT_PROVIDERS or (
+        self._custom_vocab_card.visible = stt in VOCABULARY_PROVIDERS or (
             stt is not None
             and local_asr_uses_kanaria_hotwords(stt.value, self._current_source_language())
         )
-        self._peer_auto_languages_card.visible = peer_stt in _PEER_LANGUAGE_HINT_STT_PROVIDERS
+        self._peer_auto_languages_card.visible = peer_stt in PEER_LANGUAGE_HINT_PROVIDERS
         _update_control_if_mounted(self._custom_vocab_card)
         _update_control_if_mounted(self._peer_auto_languages_card)
 
@@ -5094,7 +4947,7 @@ class SettingsView(ft.Column):
                 normalize_cloud_free_tier_providers(settings.cloud_free_tier_providers)
             )
         for provider in (stt, peer_stt):
-            if provider in _ROLLING_MEMBER_STT_PROVIDERS:
+            if provider in ROLLING_MEMBER_PROVIDERS:
                 visible_cloud_free_tier.add(provider)
         show_key(self._deepgram_key, STTProviderName.DEEPGRAM in visible_cloud_free_tier)
         gemini_key = getattr(self, "_gemini_key", None)
@@ -5203,14 +5056,14 @@ class SettingsView(ft.Column):
         if settings is None or not is_control_mounted(self):
             return
         options = []
-        for section in _STT_SECTION_ORDER:
+        for section in RECOGNITION_SECTIONS:
             if section == "settings.stt.section.all_in_one":
                 options.append(self._live_translate_option(section))
                 continue
             options.extend(
                 self._stt_option_item(provider)
-                for provider in _STT_UI_PROVIDERS
-                if _STT_SECTION_BY_PROVIDER[provider] == section
+                for provider in RECOGNITION_PROVIDERS
+                if RECOGNITION_SECTION_BY_PROVIDER[provider] == section
             )
         provider = self._active_stt_provider(settings, peer=peer)
         SettingsModal(
@@ -5569,11 +5422,11 @@ class SettingsView(ft.Column):
         if not is_control_mounted(self):
             return
         options: list[OptionItem] = []
-        for section_key in _TRANSLATION_MODEL_SECTION_ORDER:
+        for section_key in TRANSLATION_SECTIONS:
             if section_key == "settings.translation_model.section.all_in_one":
                 options.append(self._live_translate_option(section_key))
                 continue
-            for model in _TRANSLATION_MODELS:
+            for model in TRANSLATION_MODELS:
                 if model == TranslationModel.MANAGED_GEMMA:
                     if section_key == "settings.translation_model.section.local":
                         options.extend(
@@ -5599,7 +5452,7 @@ class SettingsView(ft.Column):
                             ]
                         )
                     continue
-                if _TRANSLATION_MODEL_SECTION_BY_MODEL.get(model) != section_key:
+                if TRANSLATION_SECTION_BY_MODEL.get(model) != section_key:
                     continue
                 options.append(
                     OptionItem(
@@ -6645,11 +6498,11 @@ class SettingsView(ft.Column):
         if self._current_overlay_target() == OVERLAY_TARGET_DESKTOP:
             return OVERLAY_TARGET_DESKTOP
         if self._overlay_snapshot is not None and self._overlay_snapshot.vr_compatibility_mode:
-            return _OVERLAY_MODE_STEAMVR_COMPATIBILITY
+            return OVERLAY_MODE_STEAMVR_COMPATIBILITY
         return OVERLAY_TARGET_STEAMVR
 
     def _overlay_target_label_for(self, target: object) -> str:
-        if target == _OVERLAY_MODE_STEAMVR_COMPATIBILITY:
+        if target == OVERLAY_MODE_STEAMVR_COMPATIBILITY:
             return t("settings.overlay.target.steamvr_compatibility")
         normalized_target = self._normalized_overlay_target(target)
         return t(f"settings.overlay.target.{normalized_target}")
@@ -6778,7 +6631,7 @@ class SettingsView(ft.Column):
         )
 
     def _desktop_overlay_failure_action_kind(self) -> str:
-        if self._overlay_failure_reason in _DESKTOP_OVERLAY_REOPEN_FAILURE_REASONS:
+        if self._overlay_failure_reason in DESKTOP_OVERLAY_REOPEN_FAILURE_REASONS:
             return "reopen"
         return "retry"
 
@@ -6848,8 +6701,8 @@ class SettingsView(ft.Column):
                 label=self._overlay_target_label_for(OVERLAY_TARGET_STEAMVR),
             ),
             OptionItem(
-                value=_OVERLAY_MODE_STEAMVR_COMPATIBILITY,
-                label=self._overlay_target_label_for(_OVERLAY_MODE_STEAMVR_COMPATIBILITY),
+                value=OVERLAY_MODE_STEAMVR_COMPATIBILITY,
+                label=self._overlay_target_label_for(OVERLAY_MODE_STEAMVR_COMPATIBILITY),
             ),
             OptionItem(
                 value=OVERLAY_TARGET_DESKTOP,
@@ -6871,7 +6724,7 @@ class SettingsView(ft.Column):
         if value == OVERLAY_TARGET_DESKTOP:
             target = OVERLAY_TARGET_DESKTOP
             vr_compatibility_mode = False
-        elif value == _OVERLAY_MODE_STEAMVR_COMPATIBILITY:
+        elif value == OVERLAY_MODE_STEAMVR_COMPATIBILITY:
             target = OVERLAY_TARGET_STEAMVR
             vr_compatibility_mode = True
         else:
@@ -7007,7 +6860,7 @@ class SettingsView(ft.Column):
         current = getattr(self._overlay_calibration, field)
         target = current + delta
         if field == "distance":
-            target = round(max(_OVERLAY_DISTANCE_MIN, min(_OVERLAY_DISTANCE_MAX, target)), 2)
+            target = round(max(OVERLAY_DISTANCE_MIN, min(OVERLAY_DISTANCE_MAX, target)), 2)
         return current, target
 
     @staticmethod
@@ -7259,7 +7112,7 @@ class SettingsView(ft.Column):
                 value=key,
                 label=t(f"settings.overlay.calibration.text_scale.{key}"),
             )
-            for key, _scale in _OVERLAY_TEXT_SCALE_PRESETS
+            for key, _scale in OVERLAY_TEXT_SCALE_PRESETS
         ]
         modal = SettingsModal(
             self.page,

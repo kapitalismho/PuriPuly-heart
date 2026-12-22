@@ -3,8 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from puripuly_heart.app.ports.client_messages import Message, message
 from puripuly_heart.app.ports.ui_models import OverlayPeerPresentationState
-from puripuly_heart.ui.i18n import t
 
 OverlayPeerSurfaceState = Literal["off", "starting", "on", "warning"]
 
@@ -15,7 +15,7 @@ class OverlayPeerToggleContract:
     effective_enabled: bool
     action_enabled: bool
     state: OverlayPeerSurfaceState
-    helper_text: str = ""
+    helper: Message | None = None
     warning_reason: str | None = None
     failure_reason: str | None = None
 
@@ -72,7 +72,7 @@ def build_overlay_peer_consumer_contract(
         effective_enabled=peer_effective_enabled,
         action_enabled=overlay_state == "connected" or peer_intent_enabled,
         state=peer_state,
-        helper_text=_peer_helper_text(
+        helper=_peer_helper(
             peer_state=peer_state,
             peer_warning_reason=resolved_peer_warning_reason,
         ),
@@ -165,25 +165,73 @@ def _resolve_peer_warning_reason(
     return "runtime_unavailable"
 
 
-def _peer_helper_text(
+_PROCESS_WARNINGS = {
+    f"process_unavailable_{cause}": message(
+        f"settings.peer_translation.warning.process_unavailable_{cause}"
+    )
+    for cause in ("no_process", "ambiguous", "ineligible", "unsupported_platform")
+}
+
+
+def _peer_helper(
     *,
     peer_state: OverlayPeerSurfaceState,
     peer_warning_reason: str | None,
-) -> str:
+) -> Message | None:
     if peer_state != "warning":
-        return ""
-    if peer_warning_reason == "process_unavailable_no_process":
-        return t("settings.peer_translation.warning.process_unavailable_no_process")
-    if peer_warning_reason == "process_unavailable_ambiguous":
-        return t("settings.peer_translation.warning.process_unavailable_ambiguous")
-    if peer_warning_reason == "process_unavailable_ineligible":
-        return t("settings.peer_translation.warning.process_unavailable_ineligible")
-    if peer_warning_reason == "process_unavailable_unsupported_platform":
-        return t("settings.peer_translation.warning.process_unavailable_unsupported_platform")
-    return ""
+        return None
+    return _PROCESS_WARNINGS.get(peer_warning_reason or "")
 
 
-def is_process_capture_warning_reason(reason: str | None) -> bool:
-    if reason is None:
-        return False
-    return reason.startswith("process_")
+@dataclass(frozen=True, slots=True)
+class CaptureChannelPresentation:
+    enabled: bool
+    starting: bool = False
+    warning: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DashboardCapturePresentation:
+    peer: CaptureChannelPresentation
+    overlay: CaptureChannelPresentation
+    process_capture_warning_active: bool = False
+    process_capture_warning_reason: str | None = None
+    process_capture_warning: Message | None = None
+
+
+CAPTURE_PRESENTATION_IDLE = DashboardCapturePresentation(
+    peer=CaptureChannelPresentation(enabled=False),
+    overlay=CaptureChannelPresentation(enabled=False),
+)
+
+
+def capture_presentation_from_contract(
+    contract: OverlayPeerConsumerContract | None,
+) -> DashboardCapturePresentation:
+    if contract is None:
+        return CAPTURE_PRESENTATION_IDLE
+    peer = contract.peer
+    overlay = contract.overlay
+    process_warning = peer.helper is not None
+    return DashboardCapturePresentation(
+        peer=CaptureChannelPresentation(
+            enabled=peer.state == "on",
+            starting=peer.state == "starting",
+            warning=peer.state == "warning",
+        ),
+        overlay=CaptureChannelPresentation(
+            enabled=overlay.state in {"on", "starting"},
+            starting=(
+                overlay.state == "starting"
+                or (
+                    overlay.state == "on"
+                    and not overlay.effective_enabled
+                    and not contract.desktop_first_visible
+                )
+            ),
+            warning=overlay.state == "warning",
+        ),
+        process_capture_warning_active=process_warning,
+        process_capture_warning_reason=peer.warning_reason if process_warning else None,
+        process_capture_warning=peer.helper,
+    )
