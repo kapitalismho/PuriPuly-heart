@@ -262,6 +262,44 @@ async def test_realtime_custom_credentials_reject_save_without_exposing_private_
     assert h.settings.require_committed().intent.stt.custom_terms == {"en": [private_word]}
 
 
+async def test_presets_differing_only_by_voice_route_or_realtime_profile_restore_each_other(
+    tmp_path,
+) -> None:
+    h = PresetHarness(tmp_path / "settings.json")
+
+    def selection():
+        intent = h.settings.require_committed().intent
+        return (
+            intent.translation.self_voice_route,
+            intent.translation.peer_voice_route,
+            intent.stt.custom.realtime_profile,
+        )
+
+    direct = "gemini-4-live-translate"
+    choices = (
+        ("asr_llm", "asr_llm", "legacy"),
+        (direct, "asr_llm", "legacy"),
+        ("asr_llm", direct, "official"),
+    )
+    for slot, (self_route, peer_route, profile) in enumerate(choices, start=1):
+        intent = h.settings.require_committed().intent
+        h.change_intent(
+            translation=replace(
+                intent.translation, self_voice_route=self_route, peer_voice_route=peer_route
+            ),
+            stt=replace(intent.stt, custom=replace(intent.stt.custom, realtime_profile=profile)),
+        )
+        assert (await h.operation("save", {"slot": slot}))["status"] == "applied"
+
+    for slot in (1, 2, 3, 1):
+        states = [item["state"] for item in (await h.presets())["slots"]]
+        assert states[slot - 1] == "modified" and states.count("matching") == 1
+        assert (await h.operation("apply", {"selector": slot}))["status"] == "applied"
+        assert selection() == choices[slot - 1]
+        assert (await h.presets())["slots"][slot - 1]["state"] == "matching"
+        assert (await h.operation("apply", {"selector": slot}))["status"] == "noop"
+
+
 def _http_preset_fixture(h, tmp_path):
     directory = tmp_path / "extensions"
     h.extensions = HttpExtensionRegistryService(HttpExtensionRegistry(directory))
