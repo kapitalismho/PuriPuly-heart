@@ -1693,6 +1693,9 @@
     "VoiceOutcome": {
       "type": "object",
       "properties": {
+        "id": {
+          "type": "string"
+        },
         "lines": {
           "type": "array",
           "items": {
@@ -1711,6 +1714,7 @@
         }
       },
       "required": [
+        "id",
         "lines",
         "note"
       ],
@@ -1742,7 +1746,8 @@
           "type": "string",
           "enum": [
             "idle",
-            "listening"
+            "listening",
+            "heard"
           ]
         },
         "result": {
@@ -2112,12 +2117,24 @@
         "number": {
           "type": "integer"
         },
+        "turn": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "original",
+            "translation"
+          ]
+        },
         "text": {
           "type": "string"
         }
       },
       "required": [
         "number",
+        "turn",
+        "kind",
         "text"
       ],
       "additionalProperties": false

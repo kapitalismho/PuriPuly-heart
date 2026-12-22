@@ -515,7 +515,7 @@ def voice_control_section(
     status: Mapping[str, object],
     *,
     phase: str,
-    outcome: tuple[Mapping[str, object], Mapping[str, object] | None] | None,
+    outcome: tuple[str, Mapping[str, object], Mapping[str, object] | None] | None,
     localize: Callable[..., object],
     part: Callable[[object], object],
 ) -> VoiceControlState:
@@ -524,7 +524,7 @@ def voice_control_section(
         or not status.get("available")
         or bool(status.get("capture_available"))
     )
-    result = voice_result(*outcome, localize) if outcome is not None else None
+    result = voice_result(*outcome[1:], localize) if outcome is not None else None
     return {
         "enabled": bool(status.get("enabled")),
         "available": bool(status.get("available")),
@@ -533,6 +533,7 @@ def voice_control_section(
         "phase": phase,
         "result": (
             {
+                "id": outcome[0],
                 "lines": [
                     {
                         "text": part(line.text),

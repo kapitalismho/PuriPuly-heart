@@ -197,9 +197,9 @@ class LiveSpeech:
             },
         )
 
-    def show_link_speech(self, number: int, text: str) -> None:
+    def show_link_speech(self, number: int, *, turn: str, kind: str, text: str) -> None:
         self._link.pop(str(number), None)
-        self._link[str(number)] = {"number": number, "text": text}
+        self._link[str(number)] = {"number": number, "turn": turn, "kind": kind, "text": text}
         self._publish()
 
     def retain_link_people(self, numbers: frozenset[int]) -> None:

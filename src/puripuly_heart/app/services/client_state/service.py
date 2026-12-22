@@ -173,7 +173,9 @@ class ClientService:
         self._shown_choices: object = None
         self._voice_turn: tuple[str, int, int] | None = None
         self._voice_phase = "idle"
-        self._voice_outcome: tuple[Mapping[str, object], Mapping[str, object] | None] | None = None
+        self._voice_outcome: (
+            tuple[str, Mapping[str, object], Mapping[str, object] | None] | None
+        ) = None
         self._voice_timer: asyncio.TimerHandle | None = None
         self._transferring = False
         self._navigation = 0
@@ -595,8 +597,9 @@ class ClientService:
         self.changed()
 
     def _link_speech(self, speech: PeerSharingSpeech) -> None:
-        if speech.kind == "translation":
-            self._presentation.live.show_link_speech(speech.number, speech.text)
+        self._presentation.live.show_link_speech(
+            speech.number, turn=speech.turn, kind=speech.kind, text=speech.text
+        )
 
     def _voice_event(self, event: dict) -> None:
         session = event.get("session")
@@ -614,6 +617,11 @@ class ClientService:
                 LISTENING_TIMEOUT, self._voice_idle
             )
             return
+        if kind == "capture_ended":
+            if self._voice_phase == "listening":
+                self._voice_phase = "heard"
+                self.changed()
+            return
         terminal = kind == "execution" and event.get("terminal")
         if not (
             terminal
@@ -625,10 +633,11 @@ class ClientService:
         self._voice_idle()
         if voice_result(event, receipt, as_message) is None:
             return
-        self._voice_outcome = (dict(event), receipt)
+        identity = f"{turn[0]}:{turn[1]}:{turn[2]}"
+        self._voice_outcome = (identity, dict(event), receipt)
         heard = self.application.voice_transcript(*turn)
         self._presentation.live.show_voice_command(
-            {"id": f"{turn[0]}:{turn[1]}:{turn[2]}", "text": heard} if heard else None
+            {"id": identity, "text": heard} if heard else None
         )
 
     def _set_voice_phase(self, phase: str) -> None:

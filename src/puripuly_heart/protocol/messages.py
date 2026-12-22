@@ -451,6 +451,7 @@ class VoiceLine(TypedDict):
 
 
 class VoiceOutcome(TypedDict):
+    id: str
     lines: list[VoiceLine]
     note: Phrase | None
 
@@ -460,7 +461,7 @@ class VoiceControlState(TypedDict):
     available: bool
     ready: bool
     problem: Message | None
-    phase: Literal["idle", "listening"]
+    phase: Literal["idle", "listening", "heard"]
     result: VoiceOutcome | None
 
 
@@ -536,6 +537,8 @@ class LiveTurn(TypedDict):
 
 class LinkSpeech(TypedDict):
     number: int
+    turn: str
+    kind: Literal["original", "translation"]
     text: str
 
 
