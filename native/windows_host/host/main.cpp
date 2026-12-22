@@ -4,6 +4,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -70,6 +73,47 @@ int Fail(const wchar_t *message) {
   return EXIT_FAILURE;
 }
 
+#ifndef PURIPULY_CLI
+using PythonInterrupt = void (*)();
+PythonInterrupt interrupt_core = nullptr;
+
+LRESULT CALLBACK CloseRequest(HWND window, UINT message, WPARAM wparam,
+                              LPARAM lparam) {
+  switch (message) {
+  case WM_QUERYENDSESSION:
+    return TRUE;
+  case WM_ENDSESSION:
+    if (!wparam) {
+      return 0;
+    }
+    [[fallthrough]];
+  case WM_CLOSE:
+    if (interrupt_core != nullptr) {
+      std::exchange(interrupt_core, nullptr)();
+    }
+    return 0;
+  }
+  return ::DefWindowProcW(window, message, wparam, lparam);
+}
+
+void AcceptCloseRequests() {
+  WNDCLASSW window_class{};
+  window_class.lpfnWndProc = CloseRequest;
+  window_class.hInstance = ::GetModuleHandleW(nullptr);
+  window_class.lpszClassName = L"PuriPulyHeartCore";
+  if (::RegisterClassW(&window_class) == 0 ||
+      ::CreateWindowExW(WS_EX_TOOLWINDOW, window_class.lpszClassName,
+                        L"PuriPuly <3 Core", WS_POPUP, 0, 0, 0, 0, nullptr,
+                        nullptr, window_class.hInstance, nullptr) == nullptr) {
+    return;
+  }
+  MSG message;
+  while (::GetMessageW(&message, nullptr, 0, 0) > 0) {
+    ::DispatchMessageW(&message);
+  }
+}
+#endif
+
 int RunPython(int count, wchar_t **values) {
   const auto executable = ExecutablePath();
   if (executable.empty() || !ConfigureEnvironment(executable.parent_path())) {
@@ -90,6 +134,16 @@ int RunPython(int count, wchar_t **values) {
                                       L"product_bootstrap"};
 #ifdef PURIPULY_CLI
   arguments.emplace_back(L"cli");
+#else
+  bool attended = false;
+  for (int index = 1; index < count; ++index) {
+    attended = attended || std::wstring_view(values[index]) == L"--attended";
+  }
+  if (!attended) {
+    interrupt_core = reinterpret_cast<PythonInterrupt>(
+        ::GetProcAddress(python, "PyErr_SetInterrupt"));
+  }
+  std::thread(AcceptCloseRequests).detach();
 #endif
   arguments.insert(arguments.end(), values + 1, values + count);
   std::vector<wchar_t *> pointers;

@@ -581,3 +581,26 @@ begin
   if Result = '' then Result := RunSetupPhotoModelProvisioning();
   if Result = '' then RunSetupPhotoFonts();
 end;
+
+procedure StopInstalledApplication();
+var
+  Attempt: Integer;
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{app}\{#MyCliExeName}'), 'app stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  for Attempt := 1 to 100 do begin
+    try
+      TFileStream.Create(ExpandConstant('{app}\{#MyAppExeName}'), fmOpenReadWrite or fmShareExclusive).Free;
+      exit;
+    except
+      Sleep(100);
+    end;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then begin
+    StopInstalledApplication();
+  end;
+end;
