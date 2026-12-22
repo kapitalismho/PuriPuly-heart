@@ -1338,7 +1338,7 @@ class ApplicationControlOwner:
         )
 
     def capture_channels(self, *, details: bool = True) -> dict:
-        canonical = self.application.compatibility_settings()
+        canonical = self.settings.canonical
         runtime = getattr(self.pipeline, "local_asr_runtime", None)
         snapshot = runtime.snapshot if runtime is not None else None
         runtime_channels = (

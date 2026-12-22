@@ -44,6 +44,7 @@ from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core.photo.coordinates import inferred_coordinates
 
 if TYPE_CHECKING:
+    from puripuly_heart.app.ports.chatgpt_account import ChatGptAccountSnapshot
     from puripuly_heart.app.services.ui_application import UiApplicationBoundary
     from puripuly_heart.core.http_extensions import HttpExtensionRegistry
     from puripuly_heart.protocol.messages import (
@@ -438,10 +439,11 @@ def accounts_section(
     application: UiApplicationBoundary,
     projections: Mapping[str, object],
     sign_in: Mapping[str, object] | None,
+    *,
+    chatgpt: ChatGptAccountSnapshot,
+    managed: Mapping[str, object],
+    managed_china: bool,
 ) -> AccountsState:
-    chatgpt = application.chatgpt_account_snapshot()
-    managed = application.managed_account_snapshot()
-    prompt = application.dashboard_managed_auth_prompt_kind()
     card = projections.get("managed_key") or {}
     signing = sign_in["provider"] if sign_in is not None else None
     return {
@@ -449,7 +451,7 @@ def accounts_section(
             "signed_in": chatgpt.signed_in,
             "email": chatgpt.email,
             "in_progress": chatgpt.in_progress,
-            "sign_in_required": application.chatgpt_sign_in_required(),
+            "sign_in_required": application.chatgpt_sign_in_required(snapshot=chatgpt),
         },
         "managed": {
             "provider": managed["provider"],
@@ -460,7 +462,7 @@ def accounts_section(
             "trial": managed["trial"],
             "remaining_visible": bool(card.get("visible")),
             "remaining_percent": card.get("remaining_percent"),
-            "sign_in_with": prompt if prompt in ("qq", "discord") else None,
+            "sign_in_with": "qq" if managed_china else "discord",
         },
         "openrouter": {"in_progress": signing == "openrouter"},
         "sign_in": dict(sign_in) if sign_in is not None else None,

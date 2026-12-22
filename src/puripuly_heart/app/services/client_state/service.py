@@ -86,6 +86,7 @@ from puripuly_heart.core.updater import UpdateCheckError
 from puripuly_heart.protocol.schema import SchemaError, command_arguments, validate
 
 if TYPE_CHECKING:
+    from puripuly_heart.app.ports.chatgpt_account import ChatGptAccountSnapshot
     from puripuly_heart.app.services.application_control import ApplicationControlOwner
     from puripuly_heart.app.services.ui_application import UiApplicationBoundary
 
@@ -136,6 +137,13 @@ class ClientPresentation(Protocol):
     def observe_mic_finals(self, observer: Callable[[Any], None]) -> None: ...
 
     def available_locales(self) -> tuple[str, ...]: ...
+
+
+def signed_in_accounts(
+    chatgpt: ChatGptAccountSnapshot, managed: Mapping[str, object]
+) -> frozenset[str]:
+    signed_in = {"chatgpt": chatgpt.signed_in, "managed": managed["credential_present"]}
+    return frozenset(account for account, present in signed_in.items() if present)
 
 
 class ClientService:
@@ -744,7 +752,20 @@ class ClientService:
         registry = application.http_extension_registry()
         if registry is not None:
             store.set("extensions", extensions_section(registry))
-        store.set("accounts", accounts_section(application, projections, self.sign_in))
+        chatgpt = application.chatgpt_account_snapshot()
+        managed = application.managed_account_snapshot()
+        store.set(
+            "accounts",
+            accounts_section(
+                application,
+                projections,
+                self.sign_in,
+                chatgpt=chatgpt,
+                managed=managed,
+                managed_china=settings.intent.translation.connection
+                == TranslationConnection.MANAGED_CHINA.value,
+            ),
+        )
         store.set(
             "credentials",
             credentials_section(
@@ -826,8 +847,9 @@ class ClientService:
         meters = application.audio_levels()
         if meters is not None and any(set(LEVEL_FEEDS) & client.feeds for client in self._clients):
             meters.refresh()
-        self._publish_choices()
-        self._watch_evidence()
+        accounts = signed_in_accounts(chatgpt, managed)
+        self._publish_choices(accounts)
+        self._watch_evidence(accounts)
 
     def transfers(self) -> dict[str, int | None]:
         found: dict[str, int | None] = {}
@@ -883,13 +905,13 @@ class ClientService:
             for secret in loaded.definition.secrets
         }
 
-    def _watch_evidence(self) -> None:
+    def _watch_evidence(self, accounts: frozenset[str]) -> None:
         registry = self.application.http_extension_registry()
         key = (
             tuple(
                 (entry.model_id, entry.status) for entry in self.application.model_asset_entries()
             ),
-            self._accounts(),
+            accounts,
             registry.snapshot if registry is not None else None,
         )
         if key != self._evidence_key:
@@ -897,12 +919,10 @@ class ClientService:
             self._evidence_due.set()
 
     def _accounts(self) -> frozenset[str]:
-        accounts = set()
-        if self.application.chatgpt_account_snapshot().signed_in:
-            accounts.add("chatgpt")
-        if self.application.managed_account_snapshot()["credential_present"]:
-            accounts.add("managed")
-        return frozenset(accounts)
+        return signed_in_accounts(
+            self.application.chatgpt_account_snapshot(),
+            self.application.managed_account_snapshot(),
+        )
 
     def _usable_credentials(self) -> dict[str, bool]:
         return {
@@ -923,7 +943,9 @@ class ClientService:
 
         return check
 
-    def _evidence(self, settings: AppSettingsVNext) -> ChoiceEvidence:
+    def _evidence(
+        self, settings: AppSettingsVNext, accounts: frozenset[str] | None = None
+    ) -> ChoiceEvidence:
         projections = self._presentation.projections
         gpu = self.control.gpu()
         registry = self.application.http_extension_registry()
@@ -945,7 +967,7 @@ class ClientService:
                 ),
             ),
             credentials=self._usable_credentials(),
-            accounts=self._accounts(),
+            accounts=self._accounts() if accounts is None else accounts,
             extensions=(
                 tuple(
                     (
@@ -982,8 +1004,8 @@ class ClientService:
             await self.control.preset_readiness.inspect_scopes(scopes, doubted=self._unproven)
         )
 
-    def _publish_choices(self) -> None:
-        evidence = self._evidence(self.control.settings.require_committed())
+    def _publish_choices(self, accounts: frozenset[str] | None = None) -> None:
+        evidence = self._evidence(self.control.settings.require_committed(), accounts)
         source = (evidence, self._availability, self._checked)
         if source == self._shown_choices:
             return

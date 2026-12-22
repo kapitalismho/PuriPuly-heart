@@ -928,9 +928,9 @@ class UiApplicationBoundary:
         self._provider.cancel_chatgpt_sign_in()
 
     def chatgpt_sign_in_required(self, *, snapshot: ChatGptAccountSnapshot | None = None) -> bool:
-        return not uses_direct_voice(self.compatibility_settings(), "self") and bool(
+        return bool(
             self._provider.chatgpt_sign_in_required(snapshot=snapshot)
-        )
+        ) and not uses_direct_voice(self.compatibility_settings(), "self")
 
     async def select_chatgpt_translation(self) -> object:
         settings = self.compatibility_settings()

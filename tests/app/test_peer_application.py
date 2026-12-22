@@ -357,6 +357,24 @@ async def test_scoped_peer_enable_starts_capture_without_caption_intent_or_rende
 
 
 @pytest.mark.asyncio
+async def test_loading_notice_ends_once_local_listening_starts() -> None:
+    harness = Harness()
+    harness.settings.ui.peer_translation_eula_accepted = True
+    harness.settings.provider.peer_stt = STTProviderName.LOCAL_CPU_AUTO
+    owner = harness.owner()
+    loading: list[bool] = []
+    owner.sync_local_notice = lambda: loading.append(
+        owner.activation_starting or owner.model_loading
+    )
+    owner.bind_runtime(Runtime(effective_active=False))
+
+    await owner.set_enabled(True)
+
+    assert owner.effective_enabled()
+    assert True in loading and loading[-1] is False
+
+
+@pytest.mark.asyncio
 async def test_peer_owner_notifies_translation_demand_before_local_ready() -> None:
     harness = Harness(
         readiness_entered=asyncio.Event(),

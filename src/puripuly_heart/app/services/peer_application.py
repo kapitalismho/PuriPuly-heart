@@ -315,7 +315,9 @@ class PeerApplicationOwner:
         current = state or self.state_provider()
         enabled = self.effective_enabled(current)
         if enabled:
-            self._activation_starting = False
+            if self._activation_starting:
+                self._activation_starting = False
+                self.sync_local_notice()
             if self._effective_trace_generation != self._activation_generation:
                 self._effective_trace_generation = self._activation_generation
                 sink = self.lifecycle_trace_sink
@@ -550,6 +552,7 @@ class PeerApplicationOwner:
         if generation != self._activation_generation:
             return
         self.sync_effective_flags()
+        self.sync_local_notice()
         if enabled:
             self.disclosure_sink()
         self.presentation_changed()
@@ -830,6 +833,7 @@ class PeerApplicationOwner:
             self._process_warning_reason = self.warning_reason_for_diagnostic(diagnostic)
         self._activation_starting = False
         self.sync_effective_flags()
+        self.sync_local_notice()
         self.presentation_changed()
 
     @staticmethod
