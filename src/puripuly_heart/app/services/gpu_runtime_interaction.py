@@ -118,6 +118,21 @@ class GpuRuntimeInteractionOwner:
             pending_channels=frozenset(self._pending_models),
         )
 
+    @property
+    def device_options(self) -> tuple[GpuDeviceOption, ...]:
+        return tuple(
+            GpuDeviceOption(
+                device_id=device.device_id,
+                display_name=device.description.strip() or device.name,
+                backend_name=device.name,
+            )
+            for device in self._devices
+        )
+
+    @property
+    def discovered(self) -> bool:
+        return bool(self._devices) or self._discovery_failure_state == "unsupported"
+
     async def preload_saved_device_discovery(self) -> tuple[ASRWorkerDevice, ...]:
         if not self.state_provider().selected_model_ids:
             return ()
@@ -305,14 +320,6 @@ class GpuRuntimeInteractionOwner:
         if progress_percent is not None:
             fields.append(f"progress_percent={progress_percent}")
         self.diagnostic_log_sink(f"[GPU ASR] {' '.join(fields)}")
-        devices = tuple(
-            GpuDeviceOption(
-                device_id=device.device_id,
-                display_name=device.description.strip() or device.name,
-                backend_name=device.name,
-            )
-            for device in self._devices
-        )
         action_by_state: dict[str, GpuNoticeAction] = {
             "discovery_failed": "rediscover",
             "activation_failed": "restart",
@@ -328,7 +335,7 @@ class GpuRuntimeInteractionOwner:
         )
         self.presentation_sink(
             GpuRuntimePresentation(
-                devices=devices,
+                devices=self.device_options,
                 state=state,
                 progress_percent=progress_percent,
                 notice=notice,

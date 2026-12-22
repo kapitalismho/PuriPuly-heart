@@ -41,6 +41,7 @@ from puripuly_heart.app.services.agent_chat.provider_setup import (
     ACCOUNT_SETUP_ACTIONS,
     official_link_destination,
 )
+from puripuly_heart.app.services.agent_chat.secure_entry import AgentSecureEntryController
 from puripuly_heart.app.services.application_shutdown import (
     ApplicationShutdownCallback,
     ApplicationShutdownCoordinator,
@@ -69,7 +70,6 @@ from puripuly_heart.core.qq_auth_diagnostics import exception_fields, log_qq_aut
 from puripuly_heart.core.stt.recognition_units import gemini_publication_text
 from puripuly_heart.domain.models import Transcript
 from puripuly_heart.ui.agent_chat_preview import AgentChatPreview, PreviewFamily
-from puripuly_heart.ui.components.agent_secure_entry import AgentSecureEntryController
 from puripuly_heart.ui.components.audio_test_dialog import AudioTestDialog
 from puripuly_heart.ui.components.bottom_nav import BottomNavBar
 from puripuly_heart.ui.components.chatgpt_auth_dialog import ChatGptAuthDialog

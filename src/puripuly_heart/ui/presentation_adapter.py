@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from puripuly_heart.app.overlay_peer_contract import (
+    build_overlay_peer_consumer_contract_from_state,
+)
 from puripuly_heart.app.ports.settings_view import (
     GeneralSettingsSnapshot,
     OverlaySettingsSnapshot,
@@ -31,9 +34,6 @@ from puripuly_heart.ui.event_bridge import (
 from puripuly_heart.ui.i18n import available_locales, t
 from puripuly_heart.ui.i18n import get_locale as get_ui_locale
 from puripuly_heart.ui.i18n import set_locale as set_ui_locale
-from puripuly_heart.ui.overlay_peer_contract import (
-    build_overlay_peer_consumer_contract_from_state,
-)
 from puripuly_heart.ui.theme import COLOR_WARNING
 
 

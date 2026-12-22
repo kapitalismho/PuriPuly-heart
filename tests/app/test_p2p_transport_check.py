@@ -349,8 +349,9 @@ def test_missing_helper_does_not_change_ordinary_headless_startup(tmp_path, monk
         def close(self, *, force):
             assert force
 
-    async def run_headless(path, *, ready_file):
+    async def run_headless(path, *, ready_file, attended):
         assert path == config
+        assert attended is False
         ready_file.write_text("ordinary host invoked", encoding="utf-8")
         return 21
 

@@ -10,6 +10,10 @@ from puripuly_heart.config.process_capture_resolution import (
     ProcessCaptureResolver,
 )
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.core.audio.native_audio import (
+    close_loopback_manager,
+    open_loopback_manager,
+)
 from puripuly_heart.core.audio.process_identity import default_current_user_process_snapshots
 
 
@@ -26,7 +30,7 @@ class WindowsLoopbackDeviceInventoryAdapter:
         manager = None
         try:
             pyaudio = importlib.import_module("pyaudiowpatch")
-            manager = pyaudio.PyAudio()
+            manager = open_loopback_manager(pyaudio)
             seen: set[str] = set()
             for info in manager.get_loopback_device_info_generator():
                 name = str(info.get("name", "") or "").strip()
@@ -39,7 +43,7 @@ class WindowsLoopbackDeviceInventoryAdapter:
         finally:
             if manager is not None:
                 with contextlib.suppress(Exception):
-                    manager.terminate()
+                    close_loopback_manager(manager)
         return tuple(names)
 
 

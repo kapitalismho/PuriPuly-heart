@@ -353,7 +353,7 @@ async def participant(name, root, sdk, monkeypatch, *, vrchat=True):
             injection.setattr(
                 capture,
                 "create_self_capture_vad_adapter",
-                lambda: lambda c: VadGating(
+                lambda _tap: lambda c: VadGating(
                     engine=Energy(),
                     sample_rate_hz=16000,
                     speech_threshold=c.vad_speech_threshold,
@@ -364,7 +364,7 @@ async def participant(name, root, sdk, monkeypatch, *, vrchat=True):
             injection.setattr(
                 capture,
                 "create_peer_capture_vad_adapter",
-                lambda: lambda c: create_peer_vad_gating(
+                lambda _tap: lambda c: create_peer_vad_gating(
                     engine=Energy(),
                     sample_rate_hz=16000,
                     speech_threshold=c.vad_speech_threshold,

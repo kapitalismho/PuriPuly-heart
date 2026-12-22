@@ -6,6 +6,9 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
+from puripuly_heart.app.ports.client_messages import Message, Need
+from puripuly_heart.config.translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+
 logger = logging.getLogger(__name__)
 
 PresetSlotState = Literal["empty", "unavailable", "running", "not_running", "modified", "saved"]
@@ -28,6 +31,8 @@ class PresetEditorValues:
     self_stt: str
     peer_stt: str
     translation: str
+    self_direct: bool = False
+    peer_direct: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +42,8 @@ class PresetSlotPresentation:
     slot_revision: int
     state: PresetSlotState
     active: bool
-    reasons: tuple[str, ...] = ()
+    reasons: tuple[Message, ...] = ()
+    needs: Need | None = None
     languages: PresetLanguages | None = None
     self_stt: str | None = None
     peer_stt: str | None = None
@@ -78,7 +84,12 @@ def preset_presentation_from_inspection(inspection: Mapping[str, object]) -> Pre
             )
             self_stt = configuration["stt"]["provider"]
             peer_stt = configuration["peer_stt"]["provider"]
-            translation = configuration["translation"]["model"]
+            routed = configuration["translation"]
+            translation = routed["model"]
+            if routed["self_voice_route"] == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+                self_stt = translation = GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+            if routed["peer_voice_route"] == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+                peer_stt = GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
         slots.append(
             PresetSlotPresentation(
                 slot=raw["slot"],
@@ -86,7 +97,17 @@ def preset_presentation_from_inspection(inspection: Mapping[str, object]) -> Pre
                 slot_revision=raw["slot_revision"],
                 state=state,
                 active=active,
-                reasons=tuple(str(reason) for reason in raw.get("reasons", ())),
+                reasons=tuple(
+                    Message.from_json(problem["message"]) for problem in raw.get("problems", ())
+                ),
+                needs=next(
+                    (
+                        Need(problem["needs"]["kind"], problem["needs"]["id"])
+                        for problem in raw.get("problems", ())
+                        if problem["needs"] is not None
+                    ),
+                    None,
+                ),
                 languages=languages,
                 self_stt=self_stt,
                 peer_stt=peer_stt,

@@ -17,6 +17,9 @@ from puripuly_heart.app.adapters.settings_vnext_canonical_persistence import (
 )
 from puripuly_heart.app.ports.provider_verifier import ProviderVerificationRequest
 from puripuly_heart.app.ports.settings_view import OpenRouterPkceTarget, ProviderApplyIntent
+from puripuly_heart.app.services.api_key_verification import (
+    ApiKeyVerificationController,
+)
 from puripuly_heart.app.services.canonical_settings_persistence import SettingsOwner
 from puripuly_heart.app.services.openrouter_pkce_flow import (
     OpenRouterPkceApplicationOwner,
@@ -43,9 +46,6 @@ from puripuly_heart.core.openrouter.openrouter_pkce import (
     OpenRouterPKCEExchangeResult,
 )
 from puripuly_heart.providers.llm.openrouter import OpenRouterLLMProvider
-from puripuly_heart.ui.components.settings.api_key_verification_controller import (
-    ApiKeyVerificationController,
-)
 from puripuly_heart.ui.i18n import get_locale, set_locale, t
 
 SECRET = "arbitrary-user-input-without-a-token-pattern"

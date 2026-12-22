@@ -17,6 +17,7 @@ from puripuly_heart.core.audio.format import (
     AudioCaptureSpan,
     AudioFrameF32,
 )
+from puripuly_heart.core.audio.native_audio import import_sounddevice, native_audio_lock
 from puripuly_heart.core.diagnostics import exception_diagnostics
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.owned_thread import run_owned_thread_call
@@ -130,7 +131,7 @@ def _metadata_failure(exception: BaseException) -> ErrorDiagnostics:
 
 
 def query_sounddevice_input_metadata(device_idx: int | None) -> SoundDeviceInputMetadata:
-    import sounddevice as sd  # type: ignore
+    sd = import_sounddevice()
 
     if device_idx is None:
         try:
@@ -350,7 +351,7 @@ def observe_microphone_test_route(
             wasapi_exclusive=profile.wasapi_exclusive,
         )
 
-    import sounddevice as sd  # type: ignore
+    sd = import_sounddevice()
 
     hostapi_index: int | None = None
     hostapis: list[object] = []
@@ -619,7 +620,7 @@ class SoundDeviceAudioSource(AudioSource):
         if self.max_queue_frames <= 0:
             raise ValueError("max_queue_frames must be > 0")
 
-        import sounddevice as sd  # type: ignore
+        sd = import_sounddevice()
 
         needs_wasapi_settings = self.wasapi_auto_convert or self.wasapi_exclusive
         wasapi_settings = getattr(sd, "WasapiSettings", None)
@@ -677,13 +678,15 @@ class SoundDeviceAudioSource(AudioSource):
                 auto_convert=self.wasapi_auto_convert,
             )
 
-        stream = sd.InputStream(**stream_kwargs)
+        with native_audio_lock:
+            stream = sd.InputStream(**stream_kwargs)
         self._stream = stream
         try:
             actual_sample_rate_hz = int(stream.samplerate)
             self._actual_sample_rate_hz = actual_sample_rate_hz
             self._progression = PhysicalCaptureProgression(sample_rate_hz=actual_sample_rate_hz)
-            stream.start()
+            with native_audio_lock:
+                stream.start()
         except Exception as exc:
             self._closed = True
             try:
@@ -698,7 +701,7 @@ class SoundDeviceAudioSource(AudioSource):
         self._opened_channels = self.channels
 
     def opened_input_metadata(self) -> dict:
-        import sounddevice as sd
+        sd = import_sounddevice()
 
         actual_device = self._stream.device
         if isinstance(actual_device, tuple):
@@ -808,11 +811,13 @@ class SoundDeviceAudioSource(AudioSource):
             return
         failures: list[Exception] = []
         try:
-            self._stream.stop()
+            with native_audio_lock:
+                self._stream.stop()
         except Exception as exc:
             failures.append(exc)
         try:
-            self._stream.close()
+            with native_audio_lock:
+                self._stream.close()
         except Exception as exc:
             failures.append(exc)
         else:
@@ -833,7 +838,7 @@ def resolve_sounddevice_input_device(*, host_api: str = "", device: str = "") ->
     if not host_api and not device:
         return None
 
-    import sounddevice as sd  # type: ignore
+    sd = import_sounddevice()
 
     hostapis = sd.query_hostapis()
     devices = sd.query_devices()

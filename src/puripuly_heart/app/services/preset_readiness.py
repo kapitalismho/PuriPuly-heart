@@ -3,10 +3,17 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Protocol, cast
 from urllib.parse import urlsplit
 
+from puripuly_heart.app.ports.client_messages import (
+    Message,
+    Need,
+    UnavailableReason,
+    message,
+)
 from puripuly_heart.app.ports.preset_readiness import (
     ModelAssetReadinessSnapshot,
     PresetReadinessRuntime,
@@ -17,6 +24,7 @@ from puripuly_heart.app.services.local_asr.local_asr_selection import (
     required_local_asr_model_ids,
     resolve_local_asr_selection,
 )
+from puripuly_heart.app.services.model_assets_catalog import model_asset_choices
 from puripuly_heart.config.alibaba_connection import alibaba_credential_sources
 from puripuly_heart.config.resolved import CREDENTIAL_SOURCE_MANAGED, ResolvedSTTConfig
 from puripuly_heart.config.runtime_resolution import (
@@ -49,6 +57,8 @@ from puripuly_heart.config.runtime_resolution import (
     stt_supports_auto_language_detection,
 )
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, SecretsIntent
+from puripuly_heart.config.translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+from puripuly_heart.config.voice_routing import uses_direct_voice
 from puripuly_heart.core.chatgpt.session import (
     CHATGPT_CLIENT_ID_SECRET,
     CHATGPT_REFRESH_TOKEN_SECRET,
@@ -105,8 +115,56 @@ _CREDENTIALS = {
     CREDENTIAL_REF_SONIOX_STT: (SettingsSecretKey.SONIOX_API_KEY, "SONIOX_API_KEY"),
 }
 _GEMMA_ASSETS = {MANAGED_GEMMA_MODEL: GEMMA_MODEL_ID, MANAGED_GEMMA_26B_MODEL: GEMMA_26B_MODEL_ID}
+_CREDENTIAL_NEEDS = {
+    **{
+        reference: Need("credential", getattr(key, "value", key))
+        for reference, (key, _env) in _CREDENTIALS.items()
+    },
+    CREDENTIAL_REF_CHATGPT_OAUTH: Need("account", "chatgpt"),
+    CREDENTIAL_REF_QWEN_BEIJING: Need("credential", "alibaba_api_key_beijing"),
+    CREDENTIAL_REF_QWEN_SINGAPORE: Need("credential", "alibaba_api_key_singapore"),
+}
+_SCOPES = {
+    "Self": "self",
+    "Peer": "peer",
+    "Translation": "translation",
+    "Self source": "self_source",
+    "Peer source": "peer_source",
+    "Self primary target": "self_target",
+    "Self secondary target": "self_secondary_target",
+    "Peer target": "peer_target",
+    "Custom recognition": "custom_recognition",
+    "Soniox recognition": "soniox_recognition",
+    "Local translation": "local_translation",
+}
 
-_AssetProbe = Callable[[str, str], str | None]
+_AssetProbe = Callable[[str, str], UnavailableReason | None]
+
+
+@lru_cache(maxsize=1)
+def _model_names() -> dict[str, str]:
+    return {choice.model_id: choice.name for choice in model_asset_choices()}
+
+
+def _reason(
+    code: str,
+    text: str,
+    *,
+    scope: str | None = None,
+    provider: str | Message | None = None,
+    model: str | None = None,
+    needs: Need | None = None,
+) -> UnavailableReason:
+    values: dict[str, str | Message] = {}
+    if scope is not None:
+        values["scope"] = message(f"availability.scope.{_SCOPES[scope]}")
+    if provider is not None:
+        values["provider"] = (
+            provider if isinstance(provider, Message) else message(f"provider.{provider}")
+        )
+    if model is not None:
+        values["model"] = _model_names().get(model, model)
+    return UnavailableReason(Message(f"availability.{code}", values), text, needs)
 
 
 class _ReadinessApplication(Protocol):
@@ -123,12 +181,12 @@ class PresetReadiness:
 
     async def inspect(
         self, candidates: Sequence[AppSettingsVNext], *, resources: frozenset[str] | None = None
-    ) -> list[tuple[str, ...]]:
+    ) -> list[tuple[UnavailableReason, ...]]:
         return await self.inspect_scopes(tuple((candidate, resources) for candidate in candidates))
 
     async def inspect_scopes(
         self, scopes: Sequence[tuple[AppSettingsVNext, frozenset[str] | None]]
-    ) -> list[tuple[str, ...]]:
+    ) -> list[tuple[UnavailableReason, ...]]:
         if not scopes:
             return []
         registry = self.application.http_extension_registry()
@@ -251,7 +309,7 @@ class _Evidence:
             )
         return self._secret_stores[settings]
 
-    def asset_problem(self, owner: str, model_id: str) -> str | None:
+    def asset_problem(self, owner: str, model_id: str) -> UnavailableReason | None:
         if problem := _recorded_asset_problem(self.asset_snapshot, owner, model_id):
             return problem
         if model_id not in self._asset_status:
@@ -272,19 +330,51 @@ class _Evidence:
         if status == "ready":
             return None
         if status == "missing":
-            return f"{owner}: install model asset {model_id}."
+            return _missing_asset(owner, model_id)
         if status == "invalid":
-            return f"{owner}: model asset {model_id} is invalid or unreadable."
-        return f"{owner}: could not check model asset {model_id}."
+            return _reason(
+                "asset_invalid",
+                f"{owner}: model asset {model_id} is invalid or unreadable.",
+                scope=owner,
+                model=model_id,
+                needs=Need("model", model_id),
+            )
+        return _reason(
+            "asset_unchecked",
+            f"{owner}: could not check model asset {model_id}.",
+            scope=owner,
+            model=model_id,
+        )
+
+
+def _missing_asset(owner: str, model_id: str) -> UnavailableReason:
+    return _reason(
+        "asset_missing",
+        f"{owner}: install model asset {model_id}.",
+        scope=owner,
+        model=model_id,
+        needs=Need("model", model_id),
+    )
 
 
 def _recorded_asset_problem(
     snapshot: ModelAssetReadinessSnapshot, label: str, model_id: str
-) -> str | None:
+) -> UnavailableReason | None:
     if model_id in snapshot.in_progress_model_ids:
-        return f"{label}: wait for the operation on model asset {model_id} to finish."
+        return _reason(
+            "asset_busy",
+            f"{label}: wait for the operation on model asset {model_id} to finish.",
+            scope=label,
+            model=model_id,
+        )
     if model_id in snapshot.invalid_model_ids:
-        return f"{label}: model asset {model_id} failed validation; repair or revalidate it."
+        return _reason(
+            "asset_invalid",
+            f"{label}: model asset {model_id} failed validation; repair or revalidate it.",
+            scope=label,
+            model=model_id,
+            needs=Need("model", model_id),
+        )
     return None
 
 
@@ -293,7 +383,7 @@ def _asset_change_problem(
     latest: ModelAssetReadinessSnapshot,
     label: str,
     model_id: str,
-) -> str | None:
+) -> UnavailableReason | None:
     if problem := _recorded_asset_problem(latest, label, model_id):
         return problem
     old_model = initial.provisioning_models.get(model_id)
@@ -306,21 +396,26 @@ def _asset_change_problem(
     if missing or (
         observation_changed and new_model is not None and new_model.integrity == "missing"
     ):
-        return f"{label}: install model asset {model_id}."
+        return _missing_asset(label, model_id)
     if operation_changed or observation_changed:
-        return f"{label}: model asset {model_id} changed during the check; try again."
+        return _reason(
+            "asset_changed",
+            f"{label}: model asset {model_id} changed during the check; try again.",
+            scope=label,
+            model=model_id,
+        )
     return None
 
 
 def _inspect_candidate(
     settings: AppSettingsVNext, evidence: _Evidence, resources: frozenset[str] | None = None
-) -> tuple[tuple[str, ...], list[tuple[str, str]]]:
+) -> tuple[tuple[UnavailableReason, ...], list[tuple[str, str]]]:
     languages = settings.intent.languages
     secrets = evidence.secrets(settings.intent.secrets)
-    reasons: list[str] = []
+    reasons: list[UnavailableReason] = []
     checked_assets: list[tuple[str, str]] = []
 
-    def check_asset(label: str, model_id: str) -> str | None:
+    def check_asset(label: str, model_id: str) -> UnavailableReason | None:
         checked_assets.append((label, model_id))
         return evidence.asset_problem(label, model_id)
 
@@ -331,12 +426,19 @@ def _inspect_candidate(
             ("Peer target", languages.effective_peer_target, True),
         ):
             if (required or code) and get_language_info(code) is None:
-                reasons.append(f"{label}: choose a recognized language.")
+                reasons.append(
+                    _reason(
+                        "language_unrecognized",
+                        f"{label}: choose a recognized language.",
+                        scope=label,
+                    )
+                )
 
-    for label, code, resolve, auto in (
-        ("Self", languages.source_language, evidence.runtime.resolve_self_stt, False),
+    for label, channel, code, resolve, auto in (
+        ("Self", "self", languages.source_language, evidence.runtime.resolve_self_stt, False),
         (
             "Peer",
+            "peer",
             languages.effective_peer_source,
             evidence.runtime.resolve_peer_stt,
             languages.peer_source_mode == "auto",
@@ -345,21 +447,45 @@ def _inspect_candidate(
         if resources is not None and label not in resources:
             continue
         if get_language_info(code) is None:
-            reasons.append(f"{label} source: choose a recognized language.")
+            reasons.append(
+                _reason(
+                    "language_unrecognized",
+                    f"{label} source: choose a recognized language.",
+                    scope=f"{label} source",
+                )
+            )
+            continue
+        if uses_direct_voice(settings, channel):
+            if (problem := _direct_voice_reason(label, secrets)) is not None:
+                reasons.append(problem)
             continue
         try:
             config = resolve(settings)
         except TypeError, ValueError:
-            reasons.append(f"{label} recognition settings are incompatible.")
+            reasons.append(
+                _reason(
+                    "recognition_incompatible",
+                    f"{label} recognition settings are incompatible.",
+                    scope=label,
+                )
+            )
             continue
         if auto and config.source_mode != "auto":
             reasons.append(
-                "Peer auto detection is not supported by the selected recognition provider(s)."
+                _reason(
+                    "peer_auto_unsupported",
+                    "Peer auto detection is not supported by the selected recognition provider(s).",
+                )
             )
             continue
         hints = languages.peer_expected_languages if auto else (code,)
         if any(get_language_info(hint) is None for hint in hints):
-            reasons.append("Peer auto detection: choose recognized expected languages.")
+            reasons.append(
+                _reason(
+                    "peer_expected_languages",
+                    "Peer auto detection: choose recognized expected languages.",
+                )
+            )
             continue
         reasons.extend(_inspect_recognition(label, config, hints, check_asset, evidence, secrets))
 
@@ -396,7 +522,7 @@ def _soniox_endpoint(endpoint: str) -> str:
 
 def _inspect_credential_destinations(
     candidate: AppSettingsVNext, evidence: _Evidence
-) -> Iterator[str]:
+) -> Iterator[UnavailableReason]:
     current = evidence.current.intent
     selected = candidate.intent
     secrets = evidence.secrets(current.secrets)
@@ -435,10 +561,18 @@ def _inspect_credential_destinations(
                 else bool((secrets.get(key) or "").strip())
             )
         except _SecretReadUnknown:
-            yield f"{name}: could not check the shared credential before changing endpoint origin."
+            yield _reason(
+                "credential_destination_unchecked",
+                f"{name}: could not check the shared credential before changing endpoint origin.",
+                scope=name,
+            )
         else:
             if present:
-                yield f"{name}: reconnect or reconfigure the credential before changing endpoint origin."
+                yield _reason(
+                    "credential_destination_changed",
+                    f"{name}: reconnect or reconfigure the credential before changing endpoint origin.",
+                    scope=name,
+                )
 
 
 def _source_supported(provider: str, code: str) -> bool:
@@ -454,8 +588,8 @@ def _source_supported(provider: str, code: str) -> bool:
 
 
 def _rolling_reason(
-    config: ResolvedSTTConfig, hints: Sequence[str], secrets: _SecretEvidence
-) -> str | None:
+    label: str, config: ResolvedSTTConfig, hints: Sequence[str], secrets: _SecretEvidence
+) -> UnavailableReason | None:
     members = config.provider_options["members"]
     assert isinstance(members, tuple)
     eligible = [
@@ -466,7 +600,11 @@ def _rolling_reason(
         and all(_source_supported(member, hint) for hint in hints)
     ]
     if not eligible:
-        return "no enabled rolling recognition provider supports the configured language(s)."
+        return _reason(
+            "rolling_language_unsupported",
+            f"{label}: no enabled rolling recognition provider supports the configured language(s).",
+            scope=label,
+        )
     unknown = False
     for reference in eligible:
         try:
@@ -475,8 +613,38 @@ def _rolling_reason(
         except _SecretReadUnknown:
             unknown = True
     if unknown:
-        return "could not check credentials for the compatible rolling recognition providers."
-    return "add a credential for an enabled, compatible rolling recognition provider."
+        return _reason(
+            "rolling_credential_unchecked",
+            f"{label}: could not check credentials for the compatible rolling recognition providers.",
+            scope=label,
+        )
+    return _reason(
+        "rolling_credential_missing",
+        f"{label}: add a credential for an enabled, compatible rolling recognition provider.",
+        scope=label,
+        needs=_CREDENTIAL_NEEDS[eligible[0]],
+    )
+
+
+def _direct_voice_reason(label: str, secrets: _SecretEvidence) -> UnavailableReason | None:
+    provider = message(f"settings.voice_translation.{GEMINI_LIVE_TRANSLATE_VOICE_ROUTE}")
+    try:
+        if secrets.has_credential(CREDENTIAL_REF_GEMINI_API_KEY):
+            return None
+    except _SecretReadUnknown:
+        return _reason(
+            "credential_unchecked",
+            f"{label}: could not check credentials for {GEMINI_LIVE_TRANSLATE_VOICE_ROUTE}.",
+            scope=label,
+            provider=provider,
+        )
+    return _reason(
+        "credential_missing",
+        f"{label}: add a credential for {GEMINI_LIVE_TRANSLATE_VOICE_ROUTE}.",
+        scope=label,
+        provider=provider,
+        needs=_CREDENTIAL_NEEDS[CREDENTIAL_REF_GEMINI_API_KEY],
+    )
 
 
 def _inspect_recognition(
@@ -486,15 +654,20 @@ def _inspect_recognition(
     check_asset: _AssetProbe,
     evidence: _Evidence,
     secrets: _SecretEvidence,
-) -> tuple[str, ...]:
+) -> tuple[UnavailableReason, ...]:
     provider = config.provider
     if provider == STT_PROVIDER_ROLLING_FREE:
-        problem = _rolling_reason(config, hints, secrets)
-        return (f"{label}: {problem}",) if problem else ()
+        problem = _rolling_reason(label, config, hints, secrets)
+        return (problem,) if problem else ()
     for hint in hints:
         if not _source_supported(provider, hint):
             return (
-                f"{label}: {provider} does not support the configured recognition language(s).",
+                _reason(
+                    "language_unsupported",
+                    f"{label}: {provider} does not support the configured recognition language(s).",
+                    scope=label,
+                    provider=provider,
+                ),
             )
 
     gpu_model = LOCAL_GPU_MODEL_BY_PROVIDER.get(provider)
@@ -512,32 +685,67 @@ def _inspect_recognition(
                     mode=mode, extra=config.provider_options["extra"]
                 )
         except ValueError:
-            return ("Peer Custom realtime recognition requires turn_detection=null.",)
+            return (
+                _reason(
+                    "custom_peer_turn_detection",
+                    "Peer Custom realtime recognition requires turn_detection=null.",
+                    needs=Need("server", "custom_stt"),
+                ),
+            )
         try:
             normalize_custom_stt_extra(config.provider_options["extra"])
         except ValueError:
-            return (f"{label}: configure valid Custom recognition options.",)
+            return (
+                _reason(
+                    "custom_options_invalid",
+                    f"{label}: configure valid Custom recognition options.",
+                    scope=label,
+                    needs=Need("server", "custom_stt"),
+                ),
+            )
         try:
             if mode == CUSTOM_STT_MODE_REALTIME:
                 resolve_openai_realtime_url(config.endpoint or "")
             else:
                 resolve_openai_transcription_url(config.endpoint or "")
         except ValueError:
-            return (f"{label}: configure a valid Custom recognition endpoint.",)
+            return (
+                _reason(
+                    "custom_endpoint_invalid",
+                    f"{label}: configure a valid Custom recognition endpoint.",
+                    scope=label,
+                    needs=Need("server", "custom_stt"),
+                ),
+            )
     elif provider == STT_PROVIDER_SONIOX:
         try:
             evidence.runtime.validate_soniox(config)
         except PermanentSTTScopedSessionError as error:
-            return (f"{label}: Soniox {error}.",)
+            return (_reason("soniox_invalid", f"{label}: Soniox {error}.", scope=label),)
 
     try:
         reference = config.credential.reference
         if provider in STT_CUSTOM_PROVIDERS:
             secrets.get(SettingsSecretKey.CUSTOM_STT_API_KEY)
         elif config.credential.required and reference and not secrets.has_credential(reference):
-            return (f"{label}: add a credential for {provider} recognition.",)
+            return (
+                _reason(
+                    "credential_missing",
+                    f"{label}: add a credential for {provider} recognition.",
+                    scope=label,
+                    provider=provider,
+                    needs=_CREDENTIAL_NEEDS.get(reference),
+                ),
+            )
     except _SecretReadUnknown:
-        return (f"{label}: could not check credentials for {provider} recognition.",)
+        return (
+            _reason(
+                "credential_unchecked",
+                f"{label}: could not check credentials for {provider} recognition.",
+                scope=label,
+                provider=provider,
+            ),
+        )
     return ()
 
 
@@ -546,17 +754,26 @@ def _inspect_translation(
     check_asset: _AssetProbe,
     evidence: _Evidence,
     secrets: _SecretEvidence,
-) -> str | None:
+) -> UnavailableReason | None:
     translation = settings.intent.translation
     allowed_connections = TRANSLATION_CONNECTIONS_BY_MODEL.get(
         cast(TranslationModelName, translation.model), ()
     )
     if translation.connection not in allowed_connections:
-        return "Translation: choose a connection supported by the selected model."
+        return _reason(
+            "connection_unsupported",
+            "Translation: choose a connection supported by the selected model.",
+            scope="Translation",
+            needs=Need("setting", "translation.connection"),
+        )
     try:
         target = evidence.runtime.resolve_translation(settings)
     except TypeError, ValueError:
-        return "Translation settings are incompatible."
+        return _reason(
+            "translation_incompatible",
+            "Translation settings are incompatible.",
+            scope="Translation",
+        )
     if target.provider == PROVIDER_MANAGED_GEMMA:
         return check_asset("Translation", _GEMMA_ASSETS[target.model])
     if target.provider == PROVIDER_CUSTOM_HTTP:
@@ -565,31 +782,64 @@ def _inspect_translation(
         try:
             evidence.runtime.validate_local_translation(settings, target)
         except ValueError:
-            return "Translation: check the local endpoint, model, and options."
+            return _reason(
+                "local_translation_invalid",
+                "Translation: check the local endpoint, model, and options.",
+                scope="Translation",
+                needs=Need("server", "local_llm"),
+            )
         try:
             secrets.get(SettingsSecretKey.LOCAL_LLM_API_KEY)
         except _SecretReadUnknown:
-            return "Translation: could not check the local translation credential."
+            return _reason(
+                "local_translation_credential_unchecked",
+                "Translation: could not check the local translation credential.",
+                scope="Translation",
+            )
     credential = target.credential
     try:
         if credential.source == CREDENTIAL_SOURCE_MANAGED:
             if not evidence.runtime.managed_credential_available(
                 settings, credential, secrets=secrets
             ):
-                return "Translation: connect the selected managed OpenRouter account first."
+                return _reason(
+                    "managed_account_missing",
+                    "Translation: connect the selected managed OpenRouter account first.",
+                    scope="Translation",
+                    needs=Need("account", "managed"),
+                )
         elif (
             credential.required
             and credential.reference
             and not secrets.has_credential(credential.reference)
         ):
             if credential.reference == CREDENTIAL_REF_CHATGPT_OAUTH:
-                return "Translation: sign in to ChatGPT first."
-            return f"Translation: add a credential for {target.provider}."
+                return _reason(
+                    "chatgpt_sign_in",
+                    "Translation: sign in to ChatGPT first.",
+                    scope="Translation",
+                    needs=Need("account", "chatgpt"),
+                )
+            return _reason(
+                "credential_missing",
+                f"Translation: add a credential for {target.provider}.",
+                scope="Translation",
+                provider=target.provider,
+                needs=_CREDENTIAL_NEEDS.get(credential.reference),
+            )
     except _SecretReadUnknown:
-        return f"Translation: could not check credentials for {target.provider}."
+        return _reason(
+            "credential_unchecked",
+            f"Translation: could not check credentials for {target.provider}.",
+            scope="Translation",
+            provider=target.provider,
+        )
     except ValueError:
-        return (
-            "Translation: the selected managed route conflicts with the local OpenRouter account."
+        return _reason(
+            "managed_route_conflict",
+            "Translation: the selected managed route conflicts with the local OpenRouter account.",
+            scope="Translation",
+            needs=Need("account", "managed"),
         )
     return None
 
@@ -598,21 +848,44 @@ def _extension_reason(
     extension_id: str | None,
     extensions: HttpExtensionRegistrySnapshot | None,
     secrets: _SecretEvidence,
-) -> str | None:
+) -> UnavailableReason | None:
     if not extension_id:
-        return "Translation: choose an HTTP translation extension."
+        return _reason(
+            "extension_unselected",
+            "Translation: choose an HTTP translation extension.",
+            scope="Translation",
+            needs=Need("setting", "translation.http_extension_id"),
+        )
     if extensions is None:
-        return "Translation: could not check the HTTP translation extension registry."
+        return _reason(
+            "extension_unchecked",
+            "Translation: could not check the HTTP translation extension registry.",
+            scope="Translation",
+        )
     loaded = extensions.get(extension_id)
     if loaded is None:
-        return "Translation: install or repair the selected HTTP translation extension."
+        return _reason(
+            "extension_missing",
+            "Translation: install or repair the selected HTTP translation extension.",
+            scope="Translation",
+            needs=Need("extension", extension_id),
+        )
     definition = loaded.definition
     try:
         if any(
             not (secrets.get(http_extension_secret_key(definition.id, secret.id)) or "").strip()
             for secret in definition.secrets
         ):
-            return "Translation: add the required credentials for the selected HTTP extension."
+            return _reason(
+                "extension_credential_missing",
+                "Translation: add the required credentials for the selected HTTP extension.",
+                scope="Translation",
+                needs=Need("extension", extension_id),
+            )
     except _SecretReadUnknown:
-        return "Translation: could not check credentials for the selected HTTP extension."
+        return _reason(
+            "extension_credential_unchecked",
+            "Translation: could not check credentials for the selected HTTP extension.",
+            scope="Translation",
+        )
     return None

@@ -4,9 +4,10 @@ from collections.abc import Awaitable, Callable
 
 import flet as ft
 
+from puripuly_heart.app.direct_link_presentation import PASSING_MESSAGES, direct_link_group
+from puripuly_heart.app.ports.client_messages import Message
 from puripuly_heart.app.ports.peer_sharing import (
     PeerSharingActions,
-    PeerSharingParticipant,
     PeerSharingPresentation,
     PeerSharingSpeech,
     unavailable_presentation,
@@ -29,68 +30,32 @@ from puripuly_heart.ui.theme import COLOR_ERROR, COLOR_SUCCESS, secondary_text_b
 
 _TILE_WIDTH = 240
 _GAP = 16
-_MAX_OTHERS = 3
 _WAITING_DELAY_S = 1.5
-
-_ROOM_MESSAGES = {
-    "fifth_participant": "direct_link.room.crowded",
-    "room_ineligible": "direct_link.room.ineligible",
-    "roster_unknown": "direct_link.room.unknown",
-}
-_REASON_MESSAGES = {
-    "listen_off": "direct_link.say.listen_off",
-    "listen_unavailable": "direct_link.say.listen_unavailable",
-    "receiver_saturated": "direct_link.say.game_audio",
-    "receiver_unavailable": "direct_link.say.game_audio",
-    "network_unavailable": "direct_link.say.network",
-}
-_DELAYED_MESSAGES = ("direct_link.waiting", "direct_link.say.not_together")
 
 
 def people_view(presentation: PeerSharingPresentation) -> PeopleView:
-    if not presentation.active:
-        return PeopleView(asleep=True)
-    manual = presentation.mode == "manual"
-    reason = presentation.fallback_reason
-    if reason in _ROOM_MESSAGES:
-        return PeopleView(big=t(_ROOM_MESSAGES[reason]), can_leave=manual)
-    participants = presentation.participants
-    absent = [person for person in participants if person.state == "absent"]
-    alone = len(absent) == len(participants)
-    if reason in _REASON_MESSAGES:
-        say = t(_REASON_MESSAGES[reason])
-    elif manual and reason == "roster_mismatch":
-        say = t("direct_link.say.uninvited")
-    elif reason == "not_together":
-        say = t("direct_link.say.not_together")
-    elif alone and (manual or participants):
-        say = t("direct_link.waiting")
-    else:
-        say = ""
+    group = direct_link_group(presentation)
     return PeopleView(
         people=tuple(
-            _person_view(
-                person, direct=presentation.receive_route == "direct", quiet=alone or bool(say)
+            PersonView(
+                person.number,
+                person.name or t("direct_link.person", number=person.number),
+                person.link,
+                person.palette_index,
+                _text(person.note),
             )
-            for person in participants
+            for person in group.people
         ),
-        can_invite=not participants or (manual and len(participants) < _MAX_OTHERS),
-        can_leave=manual,
-        say=say,
+        can_invite=group.can_invite,
+        can_leave=group.can_leave,
+        say=_text(group.say),
+        big=_text(group.blocked),
+        asleep=group.asleep,
     )
 
 
-def _person_view(person: PeerSharingParticipant, *, direct: bool, quiet: bool) -> PersonView:
-    note = ""
-    if not quiet and person.state != "connected":
-        note = t("direct_link.waiting" if person.state == "absent" else "direct_link.preparing")
-    return PersonView(
-        person.number,
-        person.name or t("direct_link.person", number=person.number),
-        "none" if person.state == "absent" else "direct" if direct else "linked",
-        person.palette_index,
-        note,
-    )
+def _text(value: Message | None) -> str:
+    return t(value.id, **value.values) if value is not None else ""
 
 
 class DirectLinkPanel:
@@ -170,7 +135,7 @@ class DirectLinkPanel:
         self._tile.disabled = not presentation.available
         self._tile.set_state(presentation.active, is_starting=self._busy)
         view = people_view(presentation)
-        waiting = view.say in {t(key) for key in _DELAYED_MESSAGES}
+        waiting = view.say in {t(key) for key in PASSING_MESSAGES}
         if waiting and not self._waited:
             if self._scope.later(self._card, _WAITING_DELAY_S, self._show_waiting, key="waiting"):
                 view = PeopleView(view.people, view.can_invite, view.can_leave)

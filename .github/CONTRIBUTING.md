@@ -25,6 +25,16 @@ Native upgrade cleanup removes old `app/prompts/` defaults only when their size 
 
 The [HTTP extension guide](../docs/http-extensions/index.md), [schema](../docs/http-extensions/http-extension.schema.json), and [example](../docs/http-extensions/examples/mymemory.json) are grouped under `docs/http-extensions/`. The native build copies that example to the unchanged installed `examples/http_extensions/` location. User extension discovery stays in the user's `http_extensions` directory.
 
+## Client protocol
+
+[`client.schema.json`](../src/puripuly_heart/data/protocol/client.schema.json) defines everything a client can see and do. The Python and Dart types are generated from it; do not edit them. After changing the schema, regenerate both and commit them together:
+
+```powershell
+uv run --locked --extra dev python scripts/protocol/generate.py
+```
+
+A test fails when either file is out of date. Raise `x-protocol` when an existing client could no longer work with the change. Run the [reference recordings](../docs/verification.md#clients) after changing core behavior, and record again only when the new behavior is intended.
+
 ## Native ASR worker builds
 
 Use CMake 3.19 or newer, the Windows Vulkan SDK, and the supported build entry point:

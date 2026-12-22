@@ -2434,6 +2434,33 @@ async def test_preset_control_rejection_publishes_active_correction() -> None:
         await integration.close()
 
 
+def test_osc_publisher_reports_the_shared_language_when_the_other_person_uses_mine() -> None:
+    base = AppSettingsVNext()
+    settings = replace(
+        base,
+        intent=replace(
+            base.intent,
+            languages=replace(
+                base.intent.languages,
+                source_language="ko",
+                target_language="ja",
+                peer_source_language="",
+                peer_target_language="",
+            ),
+        ),
+    )
+
+    state = state_from_settings(settings)
+    values = OscStatePublisher.values_for_state(state)
+    shown = osc_control_presentation_state(
+        settings, canonical_state=state, changed_control="PuriPuly_SelfSrcLang"
+    )
+
+    assert values["PuriPuly_PeerSrcLang"] == values["PuriPuly_SelfSrcLang"]
+    assert values["PuriPuly_PeerDstLang"] == values["PuriPuly_SelfDstLang"]
+    assert (shown.peer_source_language, shown.peer_target_language) == ("", "")
+
+
 def test_osc_publisher_reports_active_preset_only_while_matching() -> None:
     base = AppSettingsVNext()
     matching = _with_presets(base, active_slot=2)

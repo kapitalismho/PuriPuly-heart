@@ -6,11 +6,25 @@ from uuid import UUID
 
 import flet as ft
 
+from puripuly_heart.app.dashboard_notices import (
+    GPU_ACTION_KEYS,
+    OVERLAY_YIELDING_NOTICE_SOURCES,
+    NoticeInputs,
+    NoticeOrder,
+    capture_notices,
+)
 from puripuly_heart.app.language_selection import (
     LanguageSelectionChange,
     unify_recent_language_codes,
 )
+from puripuly_heart.app.overlay_peer_contract import (
+    CaptureChannelPresentation,
+    OverlayPeerConsumerContract,
+    capture_presentation_from_contract,
+)
 from puripuly_heart.app.ports.ui_models import (
+    GpuDashboardNotice,
+    GpuNoticeAction,
     ManagedGemmaDashboardNotice,
     ManagedGemmaNoticeAction,
     OscControlPresentationState,
@@ -28,18 +42,7 @@ from puripuly_heart.ui.components.language_card import LanguageCard
 from puripuly_heart.ui.components.language_modal import LanguageModal
 from puripuly_heart.ui.components.power_button import PowerButton
 from puripuly_heart.ui.components.preset_deck import DeckSlot, PresetDeck
-from puripuly_heart.ui.dashboard.capture import (
-    CaptureChannelPresentation,
-    DashboardCaptureControls,
-    capture_presentation_from_contract,
-)
-from puripuly_heart.ui.dashboard.capture_notices import (
-    CaptureNotice,
-    gpu_capture_action_label,
-    gpu_capture_notice,
-    local_asr_capture_notice,
-    managed_gemma_capture_notice,
-)
+from puripuly_heart.ui.dashboard.capture import DashboardCaptureControls
 from puripuly_heart.ui.dashboard.contract import (
     DashboardCaptureIntents,
     DashboardSurfaceSlots,
@@ -58,9 +61,7 @@ from puripuly_heart.ui.dashboard.renderer import (
 )
 from puripuly_heart.ui.flet_runtime import control_page
 from puripuly_heart.ui.fonts import TypeFace, font_for_language, locale_body_letter_spacing
-from puripuly_heart.ui.gpu_notice import GpuDashboardNotice, GpuNoticeAction
-from puripuly_heart.ui.i18n import get_locale, language_name, t
-from puripuly_heart.ui.overlay_peer_contract import OverlayPeerConsumerContract
+from puripuly_heart.ui.i18n import get_locale, language_name, localize_message, t
 from puripuly_heart.ui.presets import (
     effective_peer_source,
     effective_peer_target,
@@ -70,8 +71,6 @@ from puripuly_heart.ui.presets import (
     slot_title,
     state_label,
 )
-
-OVERLAY_FAILURE_REASON_ONLY_NOTICE_REASONS = {"steamvr_not_running"}
 
 __all__ = [
     "DASHBOARD_CONTROL_REGION_EXPAND",
@@ -83,7 +82,6 @@ __all__ = [
     "DASHBOARD_SHELL_SPACING",
     "DashboardView",
 ]
-OVERLAY_YIELDING_NOTICE_SOURCES = {"overlay_fallback", "overlay_failure"}
 SOURCE_MODE_AUTO = "auto"
 SECONDARY_LANGUAGE_NONE = "none"
 
@@ -126,9 +124,7 @@ class DashboardView(ft.Column):
         self._local_stt_notice_model_id: str | None = None
         self._gpu_notice: GpuDashboardNotice | None = None
         self._managed_gemma_notice: ManagedGemmaDashboardNotice | None = None
-        self._notice_sequence = 0
-        self._notice_started: dict[str, int] = {}
-        self._visible_notice_source: str | None = None
+        self._notice_order = NoticeOrder()
         self._vrchat_osc_notice_active = False
         self._overlay_session_fallback_notice_active = False
         self._overlay_peer_contract: OverlayPeerConsumerContract | None = None
@@ -913,22 +909,23 @@ class DashboardView(ft.Column):
         self._overlay_peer_contract = contract
         self._sync_overlay_peer_buttons()
         presentation = capture_presentation_from_contract(contract)
-        if presentation.process_capture_warning_active:
+        if presentation.process_capture_warning is not None:
+            warning_text = localize_message(presentation.process_capture_warning)
             warning_changed = (
                 not self._process_capture_warning_active
                 or self._process_capture_warning_reason
                 != presentation.process_capture_warning_reason
                 or (
-                    self._process_capture_warning_text != presentation.process_capture_warning_text
+                    self._process_capture_warning_text != warning_text
                     and self._process_capture_warning_locale == get_locale()
                 )
             )
             self._process_capture_warning_active = True
             self._process_capture_warning_reason = presentation.process_capture_warning_reason
             if warning_changed:
-                self._process_capture_warning_text = presentation.process_capture_warning_text
+                self._process_capture_warning_text = warning_text
                 self._process_capture_warning_locale = get_locale()
-                self.set_display_text(presentation.process_capture_warning_text)
+                self.set_display_text(warning_text)
                 self._process_capture_warning_display_revision = self._primary_display_revision
             return
         if self._process_capture_warning_active:
@@ -1117,102 +1114,34 @@ class DashboardView(ft.Column):
         self._overlay_session_fallback_notice_active = bool(active)
         self._sync_notice()
 
-    def _current_overlay_failure_notice(self) -> CaptureNotice | None:
-        contract = self._overlay_peer_contract
-        if contract is None:
-            return None
-
-        overlay = contract.overlay
-        if overlay.state != "warning" or not overlay.failure_reason:
-            return None
-
-        status_text = t("settings.overlay.status.failed", default="failed")
-        reason_key = f"settings.overlay.failure.{overlay.failure_reason}"
-        reason_text = t(reason_key, default=overlay.failure_reason)
-        if overlay.failure_reason in OVERLAY_FAILURE_REASON_ONLY_NOTICE_REASONS:
-            return CaptureNotice(reason_text, "error", (reason_key,))
-        return CaptureNotice(
-            t(
-                "settings.overlay.status.failed_with_reason",
-                status=status_text,
-                reason=reason_text,
-                default=f"{status_text}: {reason_text}",
-            ),
-            "error",
-            (reason_key,),
-        )
-
-    def _notice_candidates(self) -> dict[str, CaptureNotice]:
-        candidates: dict[str, CaptureNotice] = {}
-        if self._managed_auth_pending:
-            key = "dashboard.managed_auth_pending"
-            candidates["managed_auth"] = CaptureNotice(t(key), "info", (key,))
-        local_stt_notice = local_asr_capture_notice(
-            status=self._local_stt_notice_status,
-            percent=self._local_stt_notice_percent,
-            model_id=self._local_stt_notice_model_id,
-        )
-        if local_stt_notice is not None:
-            candidates["local_stt"] = local_stt_notice
-        gpu_notice = gpu_capture_notice(self._gpu_notice)
-        if gpu_notice is not None:
-            candidates["gpu"] = gpu_notice
-        managed_gemma_notice = managed_gemma_capture_notice(self._managed_gemma_notice)
-        if managed_gemma_notice is not None:
-            candidates["managed_gemma"] = managed_gemma_notice
-        if self._overlay_session_fallback_notice_active:
-            key = "dashboard.overlay_session_fallback_desktop"
-            candidates["overlay_fallback"] = CaptureNotice(t(key), "info", (key,))
-        if self._vrchat_osc_notice_active:
-            key = "dashboard.vrchat_osc_disabled"
-            candidates["vrchat_osc"] = CaptureNotice(t(key), "warning", (key,))
-        overlay_notice = self._current_overlay_failure_notice()
-        if overlay_notice is not None:
-            candidates["overlay_failure"] = overlay_notice
-        return candidates
-
     def _sync_notice(self, *, animate: bool = True) -> None:
         if not hasattr(self, "display_card"):
             return
-        candidates = self._notice_candidates()
-        for source in tuple(self._notice_started):
-            if source not in candidates:
-                self._notice_started.pop(source, None)
-        for source in candidates:
-            if source not in self._notice_started:
-                self._notice_sequence += 1
-                self._notice_started[source] = self._notice_sequence
-
-        download_source = None
-        if self._managed_gemma_notice is not None and self._managed_gemma_notice.status in {
-            "checking",
-            "downloading",
-            "preparing",
-        }:
-            download_source = "managed_gemma"
-        elif self._gpu_notice is not None and self._gpu_notice.status == "installing":
-            download_source = "gpu"
-        elif self._local_stt_notice_status == "downloading":
-            download_source = "local_stt"
-        if download_source is not None:
-            selected = download_source
-        elif self._visible_notice_source in candidates:
-            selected = self._visible_notice_source
-        else:
-            selected = min(candidates, key=self._notice_started.__getitem__) if candidates else None
-        self._visible_notice_source = selected
-        if selected is None:
+        notices = capture_notices(
+            NoticeInputs(
+                managed_auth_pending=self._managed_auth_pending,
+                local_asr_status=self._local_stt_notice_status,
+                local_asr_percent=self._local_stt_notice_percent,
+                local_asr_model_id=self._local_stt_notice_model_id,
+                gpu=self._gpu_notice,
+                managed_gemma=self._managed_gemma_notice,
+                overlay_fallback=self._overlay_session_fallback_notice_active,
+                vrchat_osc=self._vrchat_osc_notice_active,
+                overlay_peer=self._overlay_peer_contract,
+            )
+        )
+        order = self._notice_order.arrange(notices)
+        if not order:
             self.display_card.set_notice(None, animate=animate)
             return
-        notice = candidates[selected]
+        selected = order[0]
+        notice = notices[selected]
         action = notice.action
-        yields_to_content = (
-            selected in OVERLAY_YIELDING_NOTICE_SOURCES or selected == download_source
-        )
+        yields_to_content = notice.working or selected in OVERLAY_YIELDING_NOTICE_SOURCES
         self.display_card.set_notice(
-            notice.text,
+            localize_message(notice.message),
             notice.tone,
-            action_label=gpu_capture_action_label(action),
+            action_label=t(GPU_ACTION_KEYS[action]) if action in GPU_ACTION_KEYS else None,
             on_action=(None if action is None else lambda: self._run_gpu_notice_action(action)),
             yields_to_content=yields_to_content,
             animate=animate,

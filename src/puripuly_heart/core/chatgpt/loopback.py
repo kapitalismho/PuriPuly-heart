@@ -53,6 +53,7 @@ class ChatGptOAuthLoopbackListener:
         self.port = int(self._server.server_address[1])
         self._thread = threading.Thread(
             target=self._server.serve_forever,
+            kwargs={"poll_interval": 0.1},
             name=f"chatgpt-oauth-loopback-{self.port}",
             daemon=True,
         )

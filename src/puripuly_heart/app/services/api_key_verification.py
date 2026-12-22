@@ -198,10 +198,11 @@ class ApiKeyVerificationController:
             emit_failure(logger, report.diagnostics, stage="key_verification")
             self._emit_message(
                 "snackbar.verification_error",
-                message=self._failure_message(
+                message=verification_failure_message(
                     ProviderCredentialVerificationOutcome(
                         status="error", provider=self._provider, diagnostics=report.diagnostics
-                    )
+                    ),
+                    self._provider,
                 ),
             )
             self._emit_completion(
@@ -227,7 +228,7 @@ class ApiKeyVerificationController:
             self._last_verified_hash = ""
             self._emit_message(
                 "snackbar.verification_failed",
-                message=self._failure_message(result),
+                message=verification_failure_message(result, self._provider),
             )
         self._emit_completion(success, diagnostics=result.diagnostics)
 
@@ -284,29 +285,30 @@ class ApiKeyVerificationController:
         if self._on_message:
             self._on_message(message_key, message)
 
-    def _failure_message(self, result: ProviderCredentialVerificationOutcome) -> str:
-        diagnostics = result.diagnostics
-        if diagnostics is None:
-            return (
-                "error.openrouter_auth.credential_rejected"
-                if self._provider == "openrouter"
-                else "error.api_key_invalid"
-            )
-        if diagnostics.component == "provider.openrouter.auth":
-            reason = (diagnostics.code or "").removeprefix("openrouter.auth.")
-            try:
-                return OpenRouterAuthenticationError(
-                    stage="key_verification", reason=reason
-                ).message_key
-            except KeyError, ValueError:
-                return "error.openrouter_auth.unknown"
-        report = provider_failure_report(
-            diagnostics, provider=self._provider, operation="key_verification"
+
+def verification_failure_message(
+    result: ProviderCredentialVerificationOutcome, provider: str
+) -> str:
+    diagnostics = result.diagnostics
+    if diagnostics is None:
+        return (
+            "error.openrouter_auth.credential_rejected"
+            if provider == "openrouter"
+            else "error.api_key_invalid"
         )
-        if report.message.key.startswith("error."):
-            return report.message.key
-        return {
-            "auth": "error.api_key_invalid",
-            "timeout": "error.network_timeout",
-            "network": "error.network_error",
-        }.get(diagnostics.category, "error.unknown")
+    if diagnostics.component == "provider.openrouter.auth":
+        reason = (diagnostics.code or "").removeprefix("openrouter.auth.")
+        try:
+            return OpenRouterAuthenticationError(
+                stage="key_verification", reason=reason
+            ).message_key
+        except KeyError, ValueError:
+            return "error.openrouter_auth.unknown"
+    report = provider_failure_report(diagnostics, provider=provider, operation="key_verification")
+    if report.message.key.startswith("error."):
+        return report.message.key
+    return {
+        "auth": "error.api_key_invalid",
+        "timeout": "error.network_timeout",
+        "network": "error.network_error",
+    }.get(diagnostics.category, "error.unknown")

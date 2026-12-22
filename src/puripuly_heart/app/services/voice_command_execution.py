@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, replace
 from itertools import combinations
 from typing import TYPE_CHECKING
 
+from puripuly_heart.app.ports.client_messages import UnavailableReason, reason_fields
 from puripuly_heart.app.services.gpu_provider_recovery import GpuCaptureSelection
 from puripuly_heart.config.settings_vnext.preset_projection import (
     materialize_preset,
@@ -94,7 +95,13 @@ def captions_state(output: dict) -> ControlState:
 
 
 class _Denied(Exception):
-    def __init__(self, code: str, reasons: tuple[str, ...] = (), *, status: str = "rejected"):
+    def __init__(
+        self,
+        code: str,
+        reasons: tuple[UnavailableReason, ...] = (),
+        *,
+        status: str = "rejected",
+    ):
         self.code = code
         self.reasons = reasons
         self.status = status
@@ -189,7 +196,7 @@ def _summary(rows: list[dict], omissions: bool = False) -> tuple[str, str | None
 
 
 def _reject(row: dict, exc: _Denied) -> None:
-    row.update(status=exc.status, reason=exc.code, reasons=list(exc.reasons))
+    row.update(status=exc.status, reason=exc.code, **reason_fields(exc.reasons))
 
 
 class VoiceCommandExecution:
@@ -364,7 +371,9 @@ class VoiceCommandExecution:
     def _states(self, keys: tuple[str, ...] = CONTROLS) -> dict[str, ControlState]:
         control = self.control
         states = {}
-        channels = control._channels(details=False) if "talk" in keys or "listen" in keys else {}
+        channels = (
+            control.capture_channels(details=False) if "talk" in keys or "listen" in keys else {}
+        )
         for name, ch in channels.items():
             peer = name == "peer"
             key = "listen" if peer else "talk"

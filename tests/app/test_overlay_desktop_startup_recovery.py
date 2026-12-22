@@ -5,6 +5,9 @@ from typing import Any, cast
 
 import pytest
 
+from puripuly_heart.app.overlay_peer_contract import (
+    build_overlay_peer_consumer_contract_from_state,
+)
 from puripuly_heart.app.ports.ui_models import OverlayPeerPresentationState
 from puripuly_heart.app.services.overlay import overlay_application as overlay_app_module
 from puripuly_heart.app.services.overlay.overlay_application import (
@@ -19,9 +22,6 @@ from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.config.resolved import ResolvedOverlayConfig
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.runtime.overlay import OverlayRuntimeHandle
-from puripuly_heart.ui.overlay_peer_contract import (
-    build_overlay_peer_consumer_contract_from_state,
-)
 
 
 async def _noop_async() -> None:
@@ -759,7 +759,7 @@ async def test_first_visible_stops_spinner_before_connected() -> None:
     assert contract.overlay.effective_enabled is False
     assert contract.desktop_first_visible is True
 
-    from puripuly_heart.ui.dashboard.capture import capture_presentation_from_contract
+    from puripuly_heart.app.overlay_peer_contract import capture_presentation_from_contract
 
     presentation = capture_presentation_from_contract(contract)
     assert presentation.overlay.enabled is True
@@ -787,7 +787,7 @@ async def test_starting_without_first_visible_keeps_spinner() -> None:
 
     contract = build_overlay_peer_consumer_contract_from_state(state)
 
-    from puripuly_heart.ui.dashboard.capture import capture_presentation_from_contract
+    from puripuly_heart.app.overlay_peer_contract import capture_presentation_from_contract
 
     presentation = capture_presentation_from_contract(contract)
     assert presentation.overlay.starting is True
@@ -817,7 +817,7 @@ async def test_recovery_resets_first_visible_for_replacement_spinner() -> None:
     assert state is not None
     assert state.desktop_first_visible is False
 
-    from puripuly_heart.ui.dashboard.capture import capture_presentation_from_contract
+    from puripuly_heart.app.overlay_peer_contract import capture_presentation_from_contract
 
     contract = build_overlay_peer_consumer_contract_from_state(state)
     presentation = capture_presentation_from_contract(contract)

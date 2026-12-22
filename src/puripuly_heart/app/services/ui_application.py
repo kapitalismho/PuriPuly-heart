@@ -42,10 +42,12 @@ from puripuly_heart.app.ports.settings_view import (
     OpenRouterPkceTarget,
     OverlaySettingsSnapshot,
     PeerSttProviderEdit,
+    PeerVoiceRouteEdit,
     PhotoStatusSnapshot,
     PromptApplyIntent,
     ProviderApplyIntent,
     SelfSttProviderEdit,
+    SelfVoiceRouteEdit,
     SettingsApplyOutcome,
     TelemetrySettingsIntent,
     TranslationSelectionEdit,
@@ -79,6 +81,7 @@ from puripuly_heart.app.services.application_shutdown import (
     application_shutdown_callback,
 )
 from puripuly_heart.app.services.application_startup import ApplicationStartupOwner
+from puripuly_heart.app.services.audio_levels import AudioLevelMeters
 from puripuly_heart.app.services.preset_presentation import (
     PresetEditorValues,
     PresetLanguages,
@@ -99,6 +102,8 @@ from puripuly_heart.config.settings_vnext.preset_projection import (
 )
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import (
+    ASR_LLM_VOICE_ROUTE,
+    GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
     TranslationConnection,
     TranslationModel,
     default_translation_connection,
@@ -108,6 +113,7 @@ from puripuly_heart.config.translation_values import (
 from puripuly_heart.config.voice_routing import (
     self_secondary_source_language_codes,
     uses_direct_voice,
+    with_self_voice_route,
 )
 from puripuly_heart.core.diagnostics import emit_failure, safe_exception_fields
 from puripuly_heart.core.http_extensions import LoadedHttpExtension
@@ -396,6 +402,7 @@ class UiApplicationBoundary:
         self._application_lifecycle: ApplicationShutdownCoordinator | None = None
         self._control: ApplicationControlOwner | None = None
         self._agent_chat: AgentChatPort | None = None
+        self._audio_levels: AudioLevelMeters | None = None
         self._presentation_close: Callable[[], Awaitable[None]] | None = None
 
     def _boundary_application_shutdown_callbacks(
@@ -454,6 +461,12 @@ class UiApplicationBoundary:
 
     def attach_agent_chat(self, owner: AgentChatPort) -> None:
         self._agent_chat = owner
+
+    def audio_levels(self) -> AudioLevelMeters | None:
+        return self._audio_levels
+
+    def attach_audio_levels(self, meters: AudioLevelMeters) -> None:
+        self._audio_levels = meters
 
     def osc_pending_controls(self) -> tuple[tuple[str, bool], ...]:
         pending = []
@@ -1091,7 +1104,7 @@ class UiApplicationBoundary:
     def preset_editor_values(self, base_slot: int | None) -> PresetEditorValues:
         intent = self._preset_editor_base(base_slot).intent
         languages = intent.languages
-        translation = intent.translation
+        translation = with_self_voice_route(intent.translation, ASR_LLM_VOICE_ROUTE)
         value = translation.model
         if value == TranslationModel.MANAGED_GEMMA.value:
             value = (
@@ -1112,6 +1125,8 @@ class UiApplicationBoundary:
             self_stt=str(intent.stt.provider),
             peer_stt=str(intent.peer_stt.provider),
             translation=str(value),
+            self_direct=intent.translation.self_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+            peer_direct=intent.translation.peer_voice_route == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
         )
 
     def preset_editor_configuration(
@@ -1147,6 +1162,18 @@ class UiApplicationBoundary:
             ),
         )
         edits: list[object] = []
+        for edit, direct, route in (
+            (SelfVoiceRouteEdit, values.self_direct, candidate.intent.translation.self_voice_route),
+            (PeerVoiceRouteEdit, values.peer_direct, candidate.intent.translation.peer_voice_route),
+        ):
+            wanted = GEMINI_LIVE_TRANSLATE_VOICE_ROUTE if direct else ASR_LLM_VOICE_ROUTE
+            if route != wanted:
+                edits.append(edit(wanted))
+        if edits:
+            candidate = self._settings.materialize_provider_intent(
+                ProviderApplyIntent(tuple(edits)), base=candidate
+            )
+            edits = []
         if values.self_stt != str(candidate.intent.stt.provider):
             edits.append(SelfSttProviderEdit(STTProviderName(values.self_stt)))
         if values.peer_stt != str(candidate.intent.peer_stt.provider):
@@ -1162,8 +1189,9 @@ class UiApplicationBoundary:
             model = TranslationModel(values.translation)
             connection = None
         selection = translation_selection_snapshot(candidate)
-        if model != selection.model or (
-            connection is not None and connection != selection.connection
+        if not values.self_direct and (
+            model != selection.model
+            or (connection is not None and connection != selection.connection)
         ):
             history = dict(selection.connection_history)
             if connection is None:
@@ -1519,7 +1547,11 @@ class UiApplicationBoundary:
         self._engagement.schedule_github_star_prompt_translation_success_observed()
 
     async def record_app_active_day(self, active_date_utc: str) -> object:
-        return await self._engagement.record_app_active_day(active_date_utc)
+        control = self._control
+        return await self._engagement.record_app_active_day(
+            active_date_utc,
+            ordered=control.run_ordered_ui_mutation if control is not None else None,
+        )
 
     def should_show_github_star_prompt(self) -> bool:
         return bool(self._engagement.should_show_github_star_prompt())

@@ -82,6 +82,7 @@ from puripuly_heart.app.services.provider.provider_credential_verification impor
     ProviderCredentialVerificationOwner,
 )
 from puripuly_heart.config.alibaba_connection import AlibabaConnection
+from puripuly_heart.core.audio.levels import AudioLevelTap
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeRecoveryQuiesce
 from puripuly_heart.core.peer_capture import (
     PeerCaptureAdmission,
@@ -348,7 +349,15 @@ def create_self_capture_admission_adapter(
     )
 
 
-def create_self_capture_vad_adapter() -> SelfCaptureVadFactory:
+def _metered_vad_engine(factory: Callable[..., object], tap: AudioLevelTap | None):
+    if tap is None:
+        return factory
+    return lambda *, model_path: tap.meter(factory(model_path=model_path))
+
+
+def create_self_capture_vad_adapter(
+    level_tap: AudioLevelTap | None = None,
+) -> SelfCaptureVadFactory:
     from puripuly_heart.app.adapters.self_capture.self_capture_vad import SelfCaptureVadAdapter
     from puripuly_heart.core.vad.bundled import bundled_silero_vad_onnx_path
     from puripuly_heart.core.vad.gating import VadGating
@@ -356,7 +365,7 @@ def create_self_capture_vad_adapter() -> SelfCaptureVadFactory:
 
     return SelfCaptureVadAdapter(
         model_path_resolver=bundled_silero_vad_onnx_path,
-        engine_factory=SileroVadOnnx,
+        engine_factory=_metered_vad_engine(SileroVadOnnx, level_tap),
         gating_factory=VadGating,
     )
 
@@ -415,7 +424,9 @@ def create_peer_capture_target_resolver_adapter(
     return PeerCaptureTargetResolverAdapter(create_process_resolver, own_inventory_read)
 
 
-def create_peer_capture_vad_adapter() -> PeerCaptureVadFactory:
+def create_peer_capture_vad_adapter(
+    level_tap: AudioLevelTap | None = None,
+) -> PeerCaptureVadFactory:
     from puripuly_heart.app.adapters.peer_capture.peer_capture_vad import PeerCaptureVadAdapter
     from puripuly_heart.core.vad.bundled import bundled_silero_vad_onnx_path
     from puripuly_heart.core.vad.gating import create_peer_vad_gating
@@ -423,7 +434,7 @@ def create_peer_capture_vad_adapter() -> PeerCaptureVadFactory:
 
     return PeerCaptureVadAdapter(
         model_path_resolver=bundled_silero_vad_onnx_path,
-        engine_factory=SileroVadOnnx,
+        engine_factory=_metered_vad_engine(SileroVadOnnx, level_tap),
         gating_factory=create_peer_vad_gating,
     )
 

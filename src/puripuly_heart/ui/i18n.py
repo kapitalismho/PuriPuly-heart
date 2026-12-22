@@ -4,6 +4,7 @@ import json
 import logging
 from typing import Any
 
+from puripuly_heart.app.ports.client_messages import Message
 from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
 from puripuly_heart.core.language import get_language_info
 from puripuly_heart.core.messages import ErrorDiagnostics, UserMessageRef
@@ -164,6 +165,16 @@ def localize_user_message_ref(message: UserMessageRef) -> str:
     if isinstance(category, str) and category:
         params["category"] = t(f"error.category.{category}", default=category)
     return t(message.key, **params)
+
+
+def localize_message(message: Message) -> str:
+    return t(
+        message.id,
+        **{
+            name: localize_message(value) if isinstance(value, Message) else value
+            for name, value in message.values.items()
+        },
+    )
 
 
 def language_name(code: str) -> str:

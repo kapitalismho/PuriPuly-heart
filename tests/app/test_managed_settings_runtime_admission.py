@@ -264,7 +264,9 @@ async def composed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         lambda **kwargs: source_factory,
     )
     monkeypatch.setattr(
-        wiring_capture_runtime, "create_peer_capture_vad_adapter", lambda: lambda config: object()
+        wiring_capture_runtime,
+        "create_peer_capture_vad_adapter",
+        lambda _tap: lambda config: object(),
     )
     monkeypatch.setattr(
         wiring_capture_runtime,

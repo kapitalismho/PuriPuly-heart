@@ -2107,13 +2107,13 @@ async def test_composed_gemma_notices_carry_presentation_policy_without_backend_
 ):
     import socket
 
+    from puripuly_heart.app.dashboard_notices import managed_gemma_capture_notice
+    from puripuly_heart.app.ports.client_messages import message
     from puripuly_heart.app.ports.ui_models import ManagedGemmaDashboardNotice
     from puripuly_heart.composition import headless_application
     from puripuly_heart.core.local_asr.local_stt_download_port import LocalSTTDownloadPortError
     from puripuly_heart.core.local_translation.provisioning import GemmaProvisioningUpdate
     from puripuly_heart.core.local_translation.runtime import ManagedGemmaRuntimeError
-    from puripuly_heart.ui.dashboard.capture_notices import managed_gemma_capture_notice
-    from puripuly_heart.ui.i18n import t
 
     monkeypatch.setenv("LOCALAPPDATA", str(offline.parent / "isolated-notice-data"))
     monkeypatch.setenv("APPDATA", str(offline.parent / "isolated-notice-roaming"))
@@ -2172,7 +2172,7 @@ async def test_composed_gemma_notices_carry_presentation_policy_without_backend_
         assert progress.gpu_only is gpu_only
         assert progress.progress_percent == 25
         assert progress.action is None
-        assert managed_gemma_capture_notice(progress).text == t(
+        assert managed_gemma_capture_notice(progress).message == message(
             "dashboard.managed_gemma_notice.downloading", percent=25
         )
         failure = presentation.projections["managed_gemma"]
@@ -2182,7 +2182,7 @@ async def test_composed_gemma_notices_carry_presentation_policy_without_backend_
         assert failure.action is None
         rendered = managed_gemma_capture_notice(failure)
         assert rendered.tone == "error"
-        assert rendered.text == t(failure_key)
+        assert rendered.message == message(failure_key)
     finally:
         await app.stop()
         sink.close()

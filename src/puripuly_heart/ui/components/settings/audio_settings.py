@@ -11,6 +11,11 @@ from puripuly_heart.config.audio_host_api import (
     WINDOWS_WASAPI_HOST_API,
     normalize_input_host_api,
 )
+from puripuly_heart.core.audio.native_audio import (
+    close_loopback_manager,
+    import_sounddevice,
+    open_loopback_manager,
+)
 from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.ui.components.settings.settings_modal import OptionItem
@@ -106,7 +111,7 @@ class AudioSettings:
         self._failures.pop("host_api_enumeration", None)
 
         try:
-            import sounddevice as sd
+            sd = import_sounddevice()
 
             available_host_apis = {
                 str(api.get("name", "") or "").strip().casefold() for api in sd.query_hostapis()
@@ -153,7 +158,7 @@ class AudioSettings:
         self._failures.pop("microphone_enumeration", None)
 
         try:
-            import sounddevice as sd
+            sd = import_sounddevice()
 
             hostapi_index: int | None = None
             profile = normalize_input_host_api(self._current_host_api)
@@ -190,7 +195,7 @@ class AudioSettings:
         try:
             import pyaudiowpatch as pyaudio  # type: ignore
 
-            manager = pyaudio.PyAudio()
+            manager = open_loopback_manager(pyaudio)
             seen: set[str] = set()
             for info in manager.get_loopback_device_info_generator():
                 name = str(info.get("name", "") or "").strip()
@@ -203,7 +208,7 @@ class AudioSettings:
         finally:
             if manager is not None:
                 try:
-                    manager.terminate()
+                    close_loopback_manager(manager)
                 except Exception as exc:
                     self._record_failure("desktop_output_cleanup", exc)
         return options

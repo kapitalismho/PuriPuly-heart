@@ -551,6 +551,33 @@ async def test_failed_and_cancelled_results_preserve_pending_intent(
 
 
 @pytest.mark.asyncio
+async def test_self_waiting_for_its_models_resumes_once_they_are_installed() -> None:
+    provisioning = RecordingProvisioning(_snapshot())
+    state_box = [_state()]
+    calls: list[str] = []
+
+    class InvalidatingEffects(list[LocalASRCpuRepairEffect]):
+        def append(self, effect: LocalASRCpuRepairEffect) -> None:
+            super().append(effect)
+            if effect.type is LocalASRCpuRepairEffectType.DISABLE_SELF_INTENT:
+                state = state_box[0]
+                state_box[0] = replace(
+                    state,
+                    self_activation_generation=state.self_activation_generation + 1,
+                    self_desired=False,
+                )
+
+    owner = _owner(provisioning, state_box, effects=InvalidatingEffects(), calls=calls)
+    owner.request_repair(
+        LocalASRCpuRepairRequest(status="missing", channel="self", activation_generation=7)
+    )
+
+    await provisioning.deliver(_result(provisioning))
+
+    assert calls == ["rebuild", "self"]
+
+
+@pytest.mark.asyncio
 async def test_successful_manual_result_resumes_self_then_peer() -> None:
     provisioning = RecordingProvisioning(_snapshot())
     state_box = [_state(peer_requested=True)]

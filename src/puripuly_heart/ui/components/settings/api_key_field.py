@@ -12,12 +12,12 @@ import flet as ft
 from flet import Colors as colors
 from flet import Icons as icons
 
-from puripuly_heart.ui import motion
-from puripuly_heart.ui.components.settings.api_key_verification_controller import (
+from puripuly_heart.app.services.api_key_verification import (
     ApiKeyVerificationController,
     CompletionHandler,
     VerifyHandler,
 )
+from puripuly_heart.ui import motion
 from puripuly_heart.ui.flet_runtime import control_page, update_control_if_mounted
 from puripuly_heart.ui.i18n import provider_label, t
 from puripuly_heart.ui.theme import (

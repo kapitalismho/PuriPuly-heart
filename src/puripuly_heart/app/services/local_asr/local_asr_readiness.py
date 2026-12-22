@@ -123,15 +123,11 @@ class LocalASRReadinessOwner:
             return False
         current_status = self.current_self_status()
         if current_status == "downloading":
+            self._emit(LocalASRReadinessEffectType.SELF_DOWNLOAD_IN_PROGRESS)
             self.cpu_repair_owner.retain_pending(
                 "self",
-                activation_generation=(
-                    activation_generation
-                    if activation_generation is not None
-                    else state.self_activation_generation
-                ),
+                activation_generation=self.state_provider().self_activation_generation,
             )
-            self._emit(LocalASRReadinessEffectType.SELF_DOWNLOAD_IN_PROGRESS)
             return False
         if current_status in {"missing", "invalid", "download_failed"}:
             return self._request_repair(

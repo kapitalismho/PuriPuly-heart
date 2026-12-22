@@ -15,11 +15,12 @@ from puripuly_heart.ui.components.settings.card_kit import SettingsCardKit
 from puripuly_heart.ui.components.settings.settings_unit_card import SettingsUnitCard
 from puripuly_heart.ui.flet_runtime import is_hover_active, update_control_if_mounted
 from puripuly_heart.ui.fonts import font_for_language
-from puripuly_heart.ui.i18n import get_locale, language_name, provider_label, t
+from puripuly_heart.ui.i18n import get_locale, language_name, t
 from puripuly_heart.ui.presets import (
     PresetController,
     effective_peer_source,
     effective_peer_target,
+    engine_label,
     first_reason,
     peer_source_label,
     result_message,
@@ -412,8 +413,8 @@ class _PresetSlotCard(ft.Container):
             )
         )
 
-        self_asr = provider_label(entry.self_stt).replace("\n", " ") if entry.self_stt else ""
-        peer_asr = provider_label(entry.peer_stt).replace("\n", " ") if entry.peer_stt else ""
+        self_asr = engine_label(entry.self_stt) if entry.self_stt else ""
+        peer_asr = engine_label(entry.peer_stt) if entry.peer_stt else ""
         trans_name = translation_label(entry.translation_model) if entry.translation_model else ""
         trans_size = _fit_translation_size(trans_name)
 

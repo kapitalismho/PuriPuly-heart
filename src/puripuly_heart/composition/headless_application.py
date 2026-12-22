@@ -355,11 +355,14 @@ class HeadlessApplicationPresentation:
 
 
 def compose_headless_application(
-    config_path: Path, *, runtime_logging_sinks: RuntimeLoggingSinks | None = None
+    config_path: Path,
+    *,
+    presentation: HeadlessApplicationPresentation | None = None,
+    runtime_logging_sinks: RuntimeLoggingSinks | None = None,
 ) -> UiApplicationPort:
     detach_privacy_filter = install_headless_console_privacy_filter(runtime_logging_sinks)
     try:
-        presentation = HeadlessApplicationPresentation()
+        presentation = presentation or HeadlessApplicationPresentation()
         application = compose_application_runtime(
             presentation=presentation,
             config_path=config_path,

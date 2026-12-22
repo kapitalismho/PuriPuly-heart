@@ -40,6 +40,8 @@ Update/download requests contain no statistics identifier, conversations, or aud
 
 Settings, models, and logs live mainly in `%LOCALAPPDATA%\puripuly-heart`. The runtime log holds recognized text and translations, rotates at 20 MiB with one backup, and is not automatically uploaded; it may be incomplete. Bounded metadata-only diagnostics stay in memory and reset on restart; authenticated local diagnostic queries expose no conversation text or raw logs.
 
+The app's interface can run separately from its engine and talk to it over an authenticated connection that stays on your device. Live conversation text and Puri chat go only to a connected program that asks for them. Saved keys are never sent back over that connection.
+
 Credentials live in Windows Credential Manager or encrypted files. Known secret patterns are redacted from logs, but ordinary sensitive prose may remain; review logs before sharing. Removing the app data folder does not remove all credentials or external-service records.
 
 ## 6. Puri assistant and voluntary support reports

@@ -26,6 +26,21 @@ client = [*entry, "cli", "--config", str(config)]
 
 Within a startup deadline, check `gui.poll()` for early exit and run `[*client, "app", "status"]` with `env=env` and a timeout. Read `gui.log` on failure. For visual checks, observe the window itself. If the display is off, ask the owner to wake it. Stop with `[*client, "app", "stop"]` in the same environment with a timeout, then `gui.wait(timeout=15)` before cleanup.
 
+### Clients
+
+[client.py](../scripts/protocol/client.py) knows only the protocol. Use it to see exactly what a client receives, without a window. In an isolated environment, start a core, print its complete state and send one JSON command per line:
+
+```powershell
+uv run --locked python scripts/protocol/client.py launch -- python -m puripuly_heart.main run-headless --config $config --attended
+{"name": "text.submit", "arguments": {"text": "hello"}}
+```
+
+`settings.apply` also needs the `revision` shown in the `settings` section. For scripts, import `CoreClient` and `LaunchedCore` from the same file.
+
+[replay.py](../scripts/protocol/replay.py) plays the [reference recordings](../protocol/recordings/) against a core and compares command results, conversation, OSC messages and caption scenes. `--core "<command>"` tests another core, and `--record` replaces the reference, so use it only when the new behavior is intended. Its [stand-in core](../scripts/protocol/stand_in_core.py) replaces the microphone, loopback and caption window, and recognition and translation answer with the recorded text. A match does not establish real devices, providers or anything drawn on screen.
+
+To check recovery, drop the connection without `bye`, reconnect and compare the state with a client that stayed. To check two clients, let both change the same thing and one leave midway.
+
 ## Settings and application management
 
 Change a preference in Settings or via [CLI](cli.md#settings-and-runtime-state). An accepted request may still be pending. Compare the [terminal result](cli.md#operation-results-and-retries), saved preference and [active resource](architecture.md). Restart on the same state to check persistence. A saved provider need not be connected.

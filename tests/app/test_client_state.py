@@ -1,0 +1,514 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+import pytest
+
+from puripuly_heart.app.message_catalog import known_message
+from puripuly_heart.app.ports.chatgpt_account import ChatGptConnectResult
+from puripuly_heart.app.ports.client_messages import Message
+from puripuly_heart.app.services.application_control import ApplicationControlOwner
+from puripuly_heart.app.services.audio_levels import AudioLevelMeters
+from puripuly_heart.app.services.chatgpt_account import ChatGptAccountOwner
+from puripuly_heart.app.services.client_state import service as client_service
+from puripuly_heart.cli import session as client_session
+from puripuly_heart.cli.host import HostedApplication
+from puripuly_heart.composition.client_presentation import ClientPresentation
+from puripuly_heart.composition.headless_application import compose_headless_application
+from puripuly_heart.core.asr_worker import ASRWorkerDevice
+from puripuly_heart.core.control_instance import acquire
+from puripuly_heart.core.telemetry import HttpAppActiveDayTelemetryClient
+from puripuly_heart.protocol.schema import validate
+from scripts.protocol.client import CoreClient, ProtocolFailure
+from tests.app.test_application_control_contract import isolated_settings
+
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows control instance lease")
+
+PRIVATE_LINE = "a line only the talker should see"
+SECRET = "sk-synthetic-private-0123456789"
+
+
+@asynccontextmanager
+async def running_core(tmp_path, monkeypatch, *, attended=False):
+    monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
+    monkeypatch.setattr(
+        client_service,
+        "enumerate_audio_devices",
+        lambda _settings: {
+            "host_apis": ["Host"],
+            "microphones": [{"name": "Desk microphone", "host_api": "Host"}],
+            "loopback_outputs": [],
+            "errors": {},
+        },
+    )
+
+    async def nothing(_service):
+        return None
+
+    monkeypatch.setattr(client_service.ClientService, "_after_launch", nothing)
+    config = tmp_path / "settings.json"
+    isolated_settings(config)
+    presentation = ClientPresentation()
+    with acquire(config) as lease:
+        host = HostedApplication(
+            compose_headless_application(config, presentation=presentation),
+            lease,
+            presentation=presentation,
+            attended=attended,
+        )
+        try:
+            await host.start()
+            yield host
+        finally:
+            await host.close()
+
+
+def endpoint(host):
+    return {"port": host.port, "token": host.token, "instance_id": host.instance_id}
+
+
+def message_identifiers(value):
+    if isinstance(value, dict):
+        if value.keys() == {"id", "values"}:
+            yield value["id"]
+        for item in value.values():
+            yield from message_identifiers(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from message_identifiers(item)
+
+
+@pytest.mark.asyncio
+async def test_first_state_fits_the_schema_and_names_only_known_messages(tmp_path, monkeypatch):
+    received = []
+
+    def check(message):
+        validate("ServerMessage", message)
+        received.append(message)
+
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(
+            endpoint(host), feeds=("conversation", "chat"), check=check
+        ) as client:
+            assert client.sections.keys() >= {"dashboard", "choices", "presets", "live", "chat"}
+            assert client.sections["choices"]["checked"]
+
+    identifiers = set(message_identifiers(received))
+    assert identifiers
+    assert {identifier for identifier in identifiers if not known_message(identifier)} == set()
+
+
+def unexplained(sections):
+    fields = sections["choices"]["fields"]
+    yield from (
+        name for name, rule in fields.items() if not rule["applies"] and "reason" not in rule
+    )
+    yield from (
+        f"{name}={option['value']}"
+        for name, rule in fields.items()
+        for option in rule.get("options", ())
+        if not (option["selectable"] and option["available"]) and "reason" not in option
+    )
+
+
+@pytest.mark.asyncio
+async def test_everything_unavailable_says_why_whatever_is_selected(tmp_path, monkeypatch):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            assert list(unexplained(client.sections)) == []
+            for changes in (
+                {"overlay.mode": "steamvr", "photo.selection": "custom"},
+                {"translation.selection": "custom_http", "photo.selection": "gemini"},
+                {"languages.source": "ko", "languages.secondary_target": "fr"},
+            ):
+                previewed = await client.command("settings.preview", changes=changes)
+                assert previewed["operation"]["status"] == "applied", previewed
+                assert list(unexplained(previewed["result"])) == []
+
+
+@pytest.mark.asyncio
+async def test_direct_voice_asks_for_its_own_key_wherever_it_is_offered(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+
+            def needed():
+                fields = client.sections["choices"]["fields"]
+                return [
+                    option.get("needs")
+                    for field in ("recognition.self", "recognition.peer", "translation.selection")
+                    for option in fields[field]["options"]
+                    if option["value"] == "gemini-4-live-translate"
+                ]
+
+            await client.wait(lambda state: state["choices"]["checked"])
+            assert needed() == [{"kind": "credential", "id": "gemini_api_key"}] * 3
+            await client.command("credentials.set", credential="gemini_api_key", value=SECRET)
+            assert needed() == [None] * 3
+
+
+@pytest.mark.asyncio
+async def test_saved_gpu_is_missing_only_once_the_search_for_gpus_ended(tmp_path, monkeypatch):
+    def seen(phase, *devices):
+        return SimpleNamespace(gpu=SimpleNamespace(phase=phase, devices=devices))
+
+    async with running_core(tmp_path, monkeypatch) as host:
+        gpu = host.control.gpu()
+
+        def saved():
+            host.clients.flush()
+            rule = host.clients.store.section("choices")["fields"]["stt.gpu_device_id"]
+            return next(option for option in rule["options"] if option["value"] == "gpu:saved")
+
+        async with CoreClient(endpoint(host)) as client:
+            changed = await client.change(**{"stt.gpu_device_id": "gpu:saved"})
+            assert changed["operation"]["status"] == "applied"
+            for unfinished in ("idle", "discovering", "discovery_pending", "failed"):
+                gpu.observe_runtime(seen(unfinished))
+                assert saved()["available"], unfinished
+            other = ASRWorkerDevice("gpu:other", 0, "Vulkan0", "Other GPU", "gpu", 1, 1)
+            for finished in (seen("unsupported"), seen("idle", other)):
+                gpu.observe_runtime(finished)
+                assert not saved()["available"] and saved()["reason"]
+
+
+@pytest.mark.asyncio
+async def test_osc_connection_can_be_changed(tmp_path, monkeypatch):
+    connection = {"mode": "manual", "send_port": 9123, "receive_port": 9124}
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            changed = await client.change(**{"osc.connection": connection})
+            assert changed["operation"]["status"] in ("applied", "degraded")
+            assert client.sections["settings"]["values"]["osc.connection"] == connection
+            unlisted = await client.change(**{"osc.connection": {**connection, "mode": "radio"}})
+            assert unlisted["error"]["code"] == "invalid_arguments"
+
+
+@pytest.mark.asyncio
+async def test_conversation_and_secrets_reach_no_client_that_did_not_ask(
+    tmp_path, monkeypatch, caplog
+):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with (
+            CoreClient(endpoint(host), feeds=("conversation",)) as talker,
+            CoreClient(endpoint(host)) as other,
+        ):
+            stored = await talker.command(
+                "credentials.set", credential="photo_api_key", value=SECRET
+            )
+            assert stored["operation"]["status"] == "applied"
+            sent = await talker.command("text.submit", text=PRIVATE_LINE)
+            assert sent["operation"]["status"] == "applied"
+            await talker.wait(lambda _state: talker.items("conversation"))
+            await other.wait(
+                lambda _state: any(
+                    item["command"] == "text.submit" and item["status"] == "applied"
+                    for item in other.items("operations")
+                )
+            )
+
+            assert PRIVATE_LINE in json.dumps(talker.messages)
+            assert PRIVATE_LINE not in json.dumps(other.messages)
+            assert "conversation" not in other.state["collections"]
+            assert SECRET not in json.dumps(talker.messages + other.messages)
+    assert SECRET not in caplog.text
+    assert PRIVATE_LINE not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_saved_and_removed_keys_are_shown_by_the_time_their_result_arrives(
+    tmp_path, monkeypatch
+):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+
+            def present() -> bool:
+                entries = client.sections["credentials"]["entries"]
+                return next(item["present"] for item in entries if item["id"] == "photo_api_key")
+
+            await client.command("credentials.set", credential="photo_api_key", value=SECRET)
+            assert present()
+            await client.command("credentials.clear", credential="photo_api_key")
+            assert not present()
+
+
+@pytest.mark.asyncio
+async def test_signing_in_to_chatgpt_can_also_choose_it_for_translation(tmp_path, monkeypatch):
+    async def connected(_account, **_arguments):
+        return ChatGptConnectResult(succeeded=True)
+
+    monkeypatch.setattr(ChatGptAccountOwner, "connect", connected)
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            await asyncio.wait_for(
+                client.command("accounts.sign_in", provider="chatgpt", select_translation=True), 10
+            )
+            values = client.sections["settings"]["values"]
+    assert values["translation.connection"] == "chatgpt"
+
+
+@pytest.mark.asyncio
+async def test_slow_usage_report_does_not_hold_back_commands(tmp_path, monkeypatch):
+    after_launch = client_service.ClientService._after_launch
+    sending, answered = asyncio.Event(), asyncio.Event()
+
+    async def slow(_client, _identifier, _day, *, base_url):
+        sending.set()
+        await answered.wait()
+        return True
+
+    async def nothing(_service):
+        return None
+
+    monkeypatch.setattr(HttpAppActiveDayTelemetryClient, "record_app_active_day", slow)
+    monkeypatch.setattr(client_service.ClientService, "_announce", nothing)
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            await client.change(**{"telemetry.enabled": True})
+            await after_launch(host.clients)
+            await asyncio.wait_for(sending.wait(), 5)
+            await asyncio.wait_for(client.command("translation.set", enabled=False), 5)
+            answered.set()
+            async with asyncio.timeout(5):
+                settings = host.clients.control.settings
+                while settings.require_committed().state.telemetry.last_sent_date_utc is None:
+                    await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+async def test_unsaved_caption_placement_lasts_until_the_last_client_placing_leaves(
+    tmp_path, monkeypatch
+):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as watching:
+            placing, leaving = CoreClient(endpoint(host)), CoreClient(endpoint(host))
+            await placing.connect()
+            await leaving.connect()
+            await placing.command("overlay.calibrate", action="begin")
+            await placing.command("overlay.calibrate", action="change", field="offset_x", value=0.2)
+            await leaving.command("overlay.calibrate", action="begin")
+            await leaving.close()
+            await placing.command("overlay.calibrate", action="change", field="distance", value=1.5)
+            placed = watching.sections["captions"]["calibration"]
+            assert (placed["offset_x"], placed["distance"]) == (0.2, 1.5)
+
+            await placing.close()
+            await watching.wait(lambda state: state["captions"]["calibration"] is None)
+
+
+@pytest.mark.asyncio
+async def test_placement_command_outliving_its_client_leaves_no_placement_behind(
+    tmp_path, monkeypatch
+):
+    submit = ApplicationControlOwner.submit
+    leaving: list[CoreClient] = []
+
+    async def submit_after_leaving(owner, name, *args, **options):
+        if name == "overlay.calibrate" and leaving:
+            await leaving.pop().close()
+            async with asyncio.timeout(5):
+                while len(host.clients._clients) > 1:
+                    await asyncio.sleep(0.01)
+        return await submit(owner, name, *args, **options)
+
+    monkeypatch.setattr(ApplicationControlOwner, "submit", submit_after_leaving)
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as watching:
+            client = CoreClient(endpoint(host))
+            await client.connect()
+            leaving.append(client)
+            with pytest.raises(ProtocolFailure):
+                await client.command("overlay.calibrate", action="begin")
+
+            placing = CoreClient(endpoint(host))
+            await placing.connect()
+            await placing.command("overlay.calibrate", action="begin")
+            assert watching.sections["captions"]["calibration"] is not None
+            await placing.close()
+            await watching.wait(lambda state: state["captions"]["calibration"] is None)
+
+
+@pytest.mark.asyncio
+async def test_change_based_on_an_outdated_revision_is_refused(tmp_path, monkeypatch):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as first, CoreClient(endpoint(host)) as second:
+            seen = second.revision
+            changed = await first.change(**{"languages.target": "ja"})
+            assert changed["operation"]["status"] == "applied"
+
+            stale = await second.command(
+                "settings.apply", revision=seen, changes={"languages.target": "de"}
+            )
+            assert stale["operation"]["code"] == "revision_conflict"
+            await second.wait(lambda state: state["settings"]["revision"] > seen)
+            assert second.sections["settings"] == first.sections["settings"]
+            assert second.sections["settings"]["values"]["languages.target"] == "ja"
+
+            again = await second.change(**{"languages.target": "de"})
+            assert again["operation"]["status"] == "applied"
+
+
+@pytest.mark.asyncio
+async def test_client_that_missed_an_update_or_its_connection_returns_to_current_state(
+    tmp_path, monkeypatch
+):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as steady:
+            client = CoreClient(endpoint(host))
+            await client.connect()
+            client.version -= 1
+            complete = client.full_states
+            await steady.change(**{"languages.target": "ja"})
+            await client.wait(lambda _state: client.full_states > complete)
+            async with asyncio.timeout(10):
+                while client.version != steady.version:
+                    await asyncio.sleep(0.02)
+            assert client.sections == steady.sections
+
+            command, waiting = await client.start("text.submit", text="once")
+            await client.drop()
+            waiting.exception()
+            await steady.change(**{"languages.target": "fr"})
+            await client.connect()
+            _, repeated = await client.start("text.submit", identifier=command, text="once")
+            result = await asyncio.wait_for(repeated, 10)
+            assert result["operation"]["status"] == "applied"
+            assert [
+                item["id"]
+                for item in client.items("operations")
+                if item["command"] == "text.submit"
+            ] == [command]
+            assert client.sections["settings"] == steady.sections["settings"]
+            await client.close()
+
+
+@pytest.mark.asyncio
+async def test_client_that_stops_reading_does_not_hold_back_the_others(tmp_path, monkeypatch):
+    monkeypatch.setattr(client_session, "WRITE_TIMEOUT", 0.2)
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as steady:
+            stuck = CoreClient(endpoint(host))
+            await stuck.connect()
+            stuck._reading.cancel()
+            await asyncio.gather(stuck._reading, return_exceptions=True)
+            stuck._writer.transport.pause_reading()
+            sessions = host.clients._clients
+            for index in range(200):
+                host.clients.store.set("alerts", [{"id": str(index), "padding": "x" * 200_000}])
+                await asyncio.sleep(0.03)
+                if len(sessions) == 1:
+                    break
+            assert len(sessions) == 1
+            host.clients.store.set("alerts", [])
+            changed = await steady.change(**{"languages.target": "ja"})
+            assert changed["operation"]["status"] == "applied"
+            stuck._writer.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"protocol": 1_000}, "incompatible_protocol"),
+        ({"token": "x" * 64}, "unauthorized"),
+        ({"instance_id": "another"}, "stale_instance"),
+    ],
+)
+async def test_client_that_cannot_be_served_is_told_why(tmp_path, monkeypatch, change, code):
+    async with running_core(tmp_path, monkeypatch) as host:
+        protocol = change.get("protocol")
+        client = CoreClient({**endpoint(host), **change}, protocol=protocol)
+        with pytest.raises(ProtocolFailure) as refused:
+            await client.connect()
+        assert refused.value.message["code"] == code
+        assert "sections" not in refused.value.message
+        client._writer.close()
+
+
+@pytest.mark.asyncio
+async def test_lost_window_stops_listening_then_the_core(tmp_path, monkeypatch):
+    monkeypatch.setattr(client_service, "UNATTENDED_GRACE", 0.3)
+    monkeypatch.setattr(client_service, "UNATTENDED_SHUTDOWN", 0.3)
+    async with running_core(tmp_path, monkeypatch, attended=True) as host:
+        control = host.control
+        listening = {"desired_active": True, "effective_active": True}
+        stopped = []
+        submit = ApplicationControlOwner.submit
+        channels = ApplicationControlOwner.capture_channels
+
+        async def observe(owner, name, arguments, **options):
+            if name == "capture.set":
+                stopped.append((arguments["channel"], arguments["enabled"]))
+                listening.clear()
+            return await submit(owner, name, arguments, **options)
+
+        def always_listening(owner, **options):
+            return {
+                channel: {**state, **listening}
+                for channel, state in channels(owner, **options).items()
+            }
+
+        watched = []
+        monkeypatch.setattr(ApplicationControlOwner, "submit", observe)
+        monkeypatch.setattr(ApplicationControlOwner, "capture_channels", always_listening)
+        monkeypatch.setattr(AudioLevelMeters, "watch", lambda _meters, sinks: watched.append(sinks))
+
+        window = CoreClient(endpoint(host), attend=True, feeds=("levels.self",))
+        await window.connect()
+        assert watched[-1].keys() == {"self"}
+        window._writer.transport.abort()
+        await window.drop()
+        await window.connect()
+        await asyncio.sleep(0.5)
+        assert stopped == []
+
+        window._writer.transport.abort()
+        await asyncio.wait_for(control.wait_for_stop_request(), 10)
+        assert stopped == [("self", False), ("peer", False)]
+        assert watched[-1] == {}
+        await window.drop()
+
+
+@pytest.mark.asyncio
+async def test_result_of_an_earlier_voice_command_does_not_replace_a_newer_one(
+    tmp_path, monkeypatch
+):
+    async with running_core(tmp_path, monkeypatch) as host:
+        service = host.clients
+        monkeypatch.setattr(
+            host.control.voice_input,
+            "status",
+            lambda: {"enabled": True, "available": True, "capture_available": True, "ready": True},
+        )
+        service._observed(
+            {
+                "topic": "voice_input",
+                "kind": "decision",
+                "status": "rejected",
+                "reason": "no_command",
+                "session": "s",
+                "epoch": 1,
+                "turn": 2,
+            }
+        )
+        service.flush()
+        newest = service.store.section("voice_control")["result"]
+        assert newest["lines"][0]["text"] == Message("voice.feedback.not_understood", {}).to_json()
+
+        service._observed(
+            {
+                "topic": "voice_input",
+                "kind": "failed",
+                "reason": "capture_failed",
+                "session": "s",
+                "epoch": 1,
+                "turn": 1,
+            }
+        )
+        service.flush()
+        assert service.store.section("voice_control")["result"] == newest

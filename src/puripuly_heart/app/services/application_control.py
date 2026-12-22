@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 
 from puripuly_heart.app.control_presentation import SETTINGS_PRESENTATION
 from puripuly_heart.app.language_selection import LanguageSelectionChange
+from puripuly_heart.app.ports.client_messages import Message, UnavailableReason, reason_fields
 from puripuly_heart.app.ports.managed_gemma_translation import ManagedGemmaTranslationSelection
 from puripuly_heart.app.ports.settings_secrets import SettingsSecretValuesSnapshot
 from puripuly_heart.app.ports.settings_view import (
@@ -185,6 +186,9 @@ if TYPE_CHECKING:
     from puripuly_heart.core.peer_capture import PeerCaptureSessionConfig
 
 
+_PRESET_UNREADABLE = UnavailableReason(
+    Message("presets.error.invalid_snapshot_resave"), "invalid_snapshot_resave"
+)
 TERMINAL = frozenset(
     {
         "applied",
@@ -307,7 +311,11 @@ COMMAND_ARGUMENTS = {
         "configuration": "optional complete preset configuration; default is the current one",
         "slot_revision": "optional nonnegative revision from presets.inspect",
     },
-    "presets.rename": {"slot": "integer slot 1..3", "alias": "short unique alias"},
+    "presets.rename": {
+        "slot": "integer slot 1..3",
+        "alias": "short unique alias",
+        "slot_revision": "optional nonnegative revision from presets.inspect",
+    },
     "presets.apply": {
         "selector": "integer slot 1..3 or exact normalized alias",
         "slot_revision": "optional nonnegative revision from presets.inspect",
@@ -514,7 +522,7 @@ _VERIFIABLE_SECRET_PROVIDERS = {
 }
 
 
-def _secret_keys(application: UiApplicationBoundary) -> tuple[str, ...]:
+def secret_keys(application: UiApplicationBoundary) -> tuple[str, ...]:
     from puripuly_heart.app.ports.settings_secrets import SettingsSecretKey
     from puripuly_heart.core.http_extensions import http_extension_secret_key
 
@@ -529,7 +537,7 @@ def _secret_keys(application: UiApplicationBoundary) -> tuple[str, ...]:
     return tuple(keys)
 
 
-def _effective_secret_presence(
+def effective_secret_presence(
     keys: tuple[str, ...], snapshot: SettingsSecretValuesSnapshot
 ) -> dict[str, bool]:
     from puripuly_heart.config.alibaba_connection import alibaba_credential_sources
@@ -559,7 +567,7 @@ def _effective_secret_presence(
     return presence
 
 
-def _photo_availability(photo: PhotoIntent | None, status: PhotoStatusSnapshot) -> dict:
+def photo_availability(photo: PhotoIntent | None, status: PhotoStatusSnapshot) -> dict:
     if photo is None:
         return {"availability": "unknown"}
     connected = status.route
@@ -695,7 +703,7 @@ def _accounts_status(application: object, retain: Callable[..., dict]) -> dict:
 
 
 def _known_secret(application: UiApplicationBoundary, name: str) -> str:
-    if name not in _secret_keys(application):
+    if name not in secret_keys(application):
         raise InvalidArgumentsError("unknown or undeclared secret")
     return name
 
@@ -836,6 +844,9 @@ class _Operation:
     interrupt_requested: bool = False
     audio_test_revision: int | None = None
     runtime_toggle: _RuntimeToggleIntent | None = None
+    work: Callable[[], Awaitable[object]] | None = None
+    is_current: Callable[[], bool] | None = None
+    message: Message | None = None
 
 
 class InvalidArgumentsError(ValueError):
@@ -1045,6 +1056,20 @@ class ApplicationControlOwner:
         if intent is not None and intent.resource == resource and intent.enabled == enabled:
             return intent
         return self.admit_runtime_toggle(resource, enabled)
+
+    def starting_toggles(self) -> frozenset[str]:
+        starting = {
+            operation.runtime_toggle.resource
+            for operation in self._operations.values()
+            if operation.runtime_toggle is not None
+            and operation.runtime_toggle.enabled
+            and not operation.receipt["terminal"]
+            and self.runtime_toggle_is_current(operation.runtime_toggle)
+        }
+        current = self._starting_runtime_toggle
+        if current is not None and not current.cancel_requested:
+            starting.add(current.resource)
+        return frozenset(starting)
 
     def runtime_toggle_is_current(self, intent: _RuntimeToggleIntent) -> bool:
         return not intent.enabled or intent.sequence > self._runtime_toggle_stops.get(
@@ -1298,7 +1323,7 @@ class ApplicationControlOwner:
                 },
             },
             "settings_fields": sorted(SETTINGS_FIELDS),
-            "secret_keys": list(_secret_keys(self.application)),
+            "secret_keys": list(secret_keys(self.application)),
             "topics": list(_EVENT_TOPICS),
         }
 
@@ -1310,7 +1335,7 @@ class ApplicationControlOwner:
             ),
         )
 
-    def _channels(self, *, details: bool = True) -> dict:
+    def capture_channels(self, *, details: bool = True) -> dict:
         canonical = self.application.compatibility_settings()
         runtime = getattr(self.pipeline, "local_asr_runtime", None)
         snapshot = runtime.snapshot if runtime is not None else None
@@ -1466,7 +1491,7 @@ class ApplicationControlOwner:
                     "available": False,
                 }
             )
-        target_options = self.application.list_loopback_capture_options()
+        target_options = await asyncio.to_thread(self.application.list_loopback_capture_options)
         capture_targets = [
             {
                 "value": str(getattr(option, "value", "")),
@@ -1757,7 +1782,7 @@ class ApplicationControlOwner:
                         "background_alpha",
                     ],
                 },
-                "secrets.names": _secret_keys(self.application),
+                "secrets.names": secret_keys(self.application),
                 "audio.target.options": _json(capture_targets),
                 "models.install.ids": local_models,
             },
@@ -1972,13 +1997,13 @@ class ApplicationControlOwner:
                 "last_execution": self.voice_execution.last,
             }
         if name in {"capture.channels", "providers.status"}:
-            return {**base, "channels": self._channels()}
+            return {**base, "channels": self.capture_channels()}
         if name == "app.status":
             text_runtime = getattr(self.pipeline, "llm_runtime", None)
             return {
                 **base,
                 "host_pid": os.getpid(),
-                "channels": self._channels(),
+                "channels": self.capture_channels(),
                 "audio_test": self.application.audio_test_snapshot(),
                 "translation_enabled": self.application.state().translation_enabled,
                 "translation_runtime_ready": self.application.state().translation_runtime_ready,
@@ -1990,10 +2015,10 @@ class ApplicationControlOwner:
                 "scene_observation": self.application.scene_observation(),
             }
         if name in {"audio.target", "audio.processes"}:
-            options = (
-                self.application.list_loopback_process_options()
+            options = await asyncio.to_thread(
+                self.application.list_loopback_process_options
                 if name == "audio.processes"
-                else self.application.list_loopback_capture_options()
+                else self.application.list_loopback_capture_options
             )
             return {
                 **base,
@@ -2048,7 +2073,7 @@ class ApplicationControlOwner:
             status = await self.application.photo_status(refresh=arguments.get("refresh", False))
             return {
                 **base,
-                **_photo_availability(
+                **photo_availability(
                     canonical.intent.photo if canonical is not None else None, status
                 ),
             }
@@ -2073,7 +2098,7 @@ class ApplicationControlOwner:
                 "terms": self.localize("peer_translation_eula.body"),
             }
         if name == "secrets.presence":
-            keys = _secret_keys(self.application)
+            keys = secret_keys(self.application)
             result = self.application.settings_secrets().load_values((*keys, "alibaba_api_key"))
             if result.snapshot is None or result.diagnostics is not None:
                 diagnostic = (
@@ -2093,7 +2118,7 @@ class ApplicationControlOwner:
                 **base,
                 "status": "applied",
                 "presence": {key: bool(result.snapshot.get(key)) for key in keys},
-                "effective_presence": _effective_secret_presence(keys, result.snapshot),
+                "effective_presence": effective_secret_presence(keys, result.snapshot),
             }
         raise AssertionError(name)
 
@@ -2104,6 +2129,8 @@ class ApplicationControlOwner:
         *,
         request_id: str,
         expected_revision: int | None = None,
+        work: Callable[[], Awaitable[object]] | None = None,
+        is_current: Callable[[], bool] | None = None,
     ) -> dict:
         if self.instance_id is None:
             raise RuntimeError("host must bind instance before accepting control")
@@ -2183,6 +2210,8 @@ class ApplicationControlOwner:
             backend=arguments.get("backend", "gpu") if command == "models.install" else None,
             request_signature=signature,
             runtime_toggle=runtime_toggle,
+            work=work,
+            is_current=is_current,
             audio_test_revision=(
                 self.application.audio_test_start_revision()
                 if command == "audio.diagnose"
@@ -2493,7 +2522,11 @@ class ApplicationControlOwner:
             if operation.interrupt_requested:
                 raise asyncio.CancelledError
             operation.receipt["status"] = "running"
-            changes = arguments.get("changes", arguments) if command == "settings.apply" else None
+            changes = (
+                arguments.get("changes", arguments)
+                if command == "settings.apply" and operation.work is None
+                else None
+            )
             safe_capture_off = command == "capture.set" and arguments.get("enabled") is False
             safe_locale = (
                 command == "settings.apply"
@@ -2540,7 +2573,9 @@ class ApplicationControlOwner:
                     if not independent_stop and operation.runtime_toggle is None:
                         self._lock_owner = asyncio.current_task()
                     revision = self._current_revision()
-                    if expected_revision is not None and expected_revision != revision:
+                    if (expected_revision is not None and expected_revision != revision) or (
+                        operation.is_current is not None and not operation.is_current()
+                    ):
                         operation.receipt.update(
                             status="rejected",
                             error={"code": "revision_conflict", "current_revision": revision},
@@ -2638,6 +2673,8 @@ class ApplicationControlOwner:
                             operation.runtime_toggle,
                             lambda: self._dispatch(command, arguments, operation_id=operation_id),
                         )
+                    elif operation.work is not None:
+                        result = await operation.work()
                     else:
                         result = await self._dispatch(command, arguments, operation_id=operation_id)
                     if self._lock_owner is asyncio.current_task():
@@ -2717,7 +2754,7 @@ class ApplicationControlOwner:
                     if status == "applied" and command in {"provider.apply", "settings.apply"}:
                         mismatch = {
                             channel: state
-                            for channel, state in self._channels().items()
+                            for channel, state in self.capture_channels().items()
                             if state["selected_provider"] != state["runtime_provider"]
                             and state["failure_reason"] is not None
                             and not state["pending_handoff"]
@@ -3108,7 +3145,7 @@ class ApplicationControlOwner:
                 include_translations=False,
                 after=cursor,
             ):
-                state = self._channels()[channel]
+                state = self.capture_channels()[channel]
                 capture = state["capture"]
                 transaction_data = (
                     {"transaction": consent_transaction} if consent_transaction is not None else {}
@@ -3225,7 +3262,7 @@ class ApplicationControlOwner:
             }
         if command == "audio.target.set":
             value = args["value"]
-            options = app.list_loopback_capture_options()
+            options = await asyncio.to_thread(app.list_loopback_capture_options)
             selected = next(
                 (item for item in options if item.value == value),
                 None,
@@ -3600,6 +3637,9 @@ class ApplicationControlOwner:
                 return {"status": status, "provider": provider, **transaction_data}
         if isinstance(result, tuple) and result:
             reason = result[0]
+            operation = self._operations.get(operation_id)
+            if operation is not None and isinstance(reason, str):
+                operation.message = Message(reason, dict(result[1]) if len(result) > 1 else {})
             action = (
                 provider == "qq"
                 and bool(transaction_data)
@@ -3756,14 +3796,23 @@ class ApplicationControlOwner:
             raise InvalidArgumentsError("provider.apply requires self or peer")
         return await self.application.apply_provider_intent(ProviderApplyIntent(tuple(edits)))
 
-    async def validate_preset_candidate(self, candidate: AppSettingsVNext) -> tuple[str, ...]:
+    async def validate_preset_candidate(
+        self, candidate: AppSettingsVNext
+    ) -> tuple[UnavailableReason, ...]:
         return (await self._validate_preset_candidates((candidate,)))[0]
 
     async def _validate_preset_candidates(
         self, candidates: tuple[AppSettingsVNext, ...]
-    ) -> list[tuple[str, ...]]:
+    ) -> list[tuple[UnavailableReason, ...]]:
         if self.preset_readiness is None:
-            return [("Preset readiness is unavailable in this application.",)] * len(candidates)
+            return [
+                (
+                    UnavailableReason(
+                        Message("availability.unchecked"),
+                        "Preset readiness is unavailable in this application.",
+                    ),
+                )
+            ] * len(candidates)
         return await self.preset_readiness.inspect(candidates)
 
     def _selected_http_extension(self, settings: AppSettingsVNext) -> LoadedHttpExtension | None:
@@ -3782,13 +3831,19 @@ class ApplicationControlOwner:
         slot: PresetSlot,
         candidate: AppSettingsVNext,
         extension: LoadedHttpExtension | None,
-    ) -> str | None:
+    ) -> UnavailableReason | None:
         if candidate.intent.translation.model != TranslationModel.CUSTOM_HTTP.value:
             return None
         if slot.http_extension_fingerprint is None:
-            return "Translation: save this preset again with the selected HTTP extension installed."
+            return UnavailableReason(
+                Message("availability.preset_extension_unbound"),
+                "Translation: save this preset again with the selected HTTP extension installed.",
+            )
         if extension is None:
-            return "Translation: restore the HTTP extension saved in this preset."
+            return UnavailableReason(
+                Message("availability.preset_extension_missing"),
+                "Translation: restore the HTTP extension saved in this preset.",
+            )
         if extension.fingerprint != slot.http_extension_fingerprint:
             return PresetHttpExtensionChanged.reason
         return None
@@ -3811,7 +3866,7 @@ class ApplicationControlOwner:
             if include_configuration:
                 slot["configuration"] = _redact(entry.configuration)
             if entry.invalid_configuration:
-                slot.update(state="unavailable", reasons=["invalid_snapshot_resave"])
+                slot.update(state="unavailable", **reason_fields((_PRESET_UNREADABLE,)))
             elif entry.configuration is None:
                 slot["state"] = "empty"
             else:
@@ -3829,7 +3884,7 @@ class ApplicationControlOwner:
                     entry, candidate, self._selected_http_extension(candidate)
                 )
                 if problem:
-                    slot.update(state="unavailable", reasons=[problem])
+                    slot.update(state="unavailable", **reason_fields((problem,)))
                 else:
                     candidates.append(
                         (slot, entry, candidate, preset_matches(current, entry.configuration))
@@ -3847,7 +3902,8 @@ class ApplicationControlOwner:
                 )
                 if problem or reasons:
                     slot.update(
-                        state="unavailable", reasons=[problem] if problem else list(reasons)
+                        state="unavailable",
+                        **reason_fields((problem,) if problem else reasons),
                     )
                 elif matching:
                     slot["state"] = "matching"
@@ -3970,7 +4026,7 @@ class ApplicationControlOwner:
             if edited and not reasons:
                 reasons = list(await self.validate_preset_candidate(source))
             if reasons:
-                availability = {"configuration_state": "unavailable", "reasons": reasons}
+                availability = {"configuration_state": "unavailable", **reason_fields(reasons)}
         receipt = (
             {"status": "noop", "saved": True}
             if updated == slot and (not activate or current.intent.presets.active_slot == slot.slot)
@@ -4009,7 +4065,7 @@ class ApplicationControlOwner:
 
     async def _inspect_candidate(
         self, candidate: AppSettingsVNext, slot: PresetSlot | None
-    ) -> tuple[LoadedHttpExtension | None, tuple[str, ...]]:
+    ) -> tuple[LoadedHttpExtension | None, tuple[UnavailableReason, ...]]:
         extension = self._selected_http_extension(candidate)
         problem = (
             self._preset_extension_problem(slot, candidate, extension) if slot is not None else None
@@ -4023,7 +4079,7 @@ class ApplicationControlOwner:
         candidate: AppSettingsVNext,
         revision: int,
         extension: LoadedHttpExtension | None,
-        reasons: tuple[str, ...],
+        reasons: tuple[UnavailableReason, ...],
         *,
         slot: PresetSlot | None = None,
     ) -> dict:
@@ -4050,7 +4106,7 @@ class ApplicationControlOwner:
         candidate: AppSettingsVNext,
         revision: int,
         extension: LoadedHttpExtension | None,
-        reasons: tuple[str, ...],
+        reasons: tuple[UnavailableReason, ...],
     ) -> dict:
         actual_revision = self._current_revision()
         if revision != actual_revision:
@@ -4065,7 +4121,7 @@ class ApplicationControlOwner:
         if reasons:
             return {
                 "status": "rejected",
-                "error": {"code": "configuration_unavailable", "reasons": list(reasons)},
+                "error": {"code": "configuration_unavailable", **reason_fields(reasons)},
             }
         if preset_configuration_equal(
             current, candidate
@@ -4086,7 +4142,7 @@ class ApplicationControlOwner:
         ):
             receipt["error"] = {
                 "code": "configuration_unavailable",
-                "reasons": [PresetHttpExtensionChanged.reason],
+                **reason_fields((PresetHttpExtensionChanged.reason,)),
             }
         return receipt
 
@@ -4416,6 +4472,16 @@ class ApplicationControlOwner:
                 pass
         return dict(operation.receipt)
 
+    def operation_message(self, operation_id: str) -> Message | None:
+        return self._get(operation_id).message
+
+    async def abandon(self, operation_id: str) -> None:
+        operation = self._get(operation_id)
+        if operation.task is not None and not operation.task.done():
+            operation.interrupt_requested = True
+            operation.task.cancel()
+            await asyncio.wait({operation.task})
+
     async def cancel(self, operation_id: str) -> dict:
         operation = self._get(operation_id)
         if operation.task is None or operation.task.done():
@@ -4494,11 +4560,14 @@ def _validate_command_args(command: str, args: dict, *, locale_choices: tuple[st
             raise InvalidArgumentsError("preset save requires a slot number")
         return
     if command == "presets.rename":
+        revision = args.get("slot_revision", 0)
         if (
-            args.keys() != {"slot", "alias"}
+            args.keys() - {"slot_revision"} != {"slot", "alias"}
             or type(args["slot"]) is not int
             or args["slot"] not in PRESET_SLOTS
             or type(args["alias"]) is not str
+            or type(revision) is not int
+            or revision < 0
         ):
             raise InvalidArgumentsError("preset rename requires a slot number and alias")
         return

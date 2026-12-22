@@ -833,6 +833,8 @@ class UiEngagementRuntimeAdapter:
     async def record_app_active_day(
         self,
         active_date_utc: str,
+        *,
+        ordered: Callable[[Callable[[], Awaitable[object]]], Awaitable[object]] | None = None,
     ) -> AppActiveDayTelemetryResult:
         canonical = self.settings.canonical
         if canonical is None:
@@ -867,10 +869,15 @@ class UiEngagementRuntimeAdapter:
                 result.secondary_omitted_count if result is not None else 0,
             )
 
+        async def persist_in_order(
+            updated: AppActiveDayTelemetryState,
+        ) -> TelemetryPersistenceResult:
+            return await ordered(lambda: persist(updated))
+
         return await self.telemetry.record_app_active_day(
             state,
             active_date_utc=active_date_utc,
-            persist_sent_date=persist,
+            persist_sent_date=persist if ordered is None else persist_in_order,
         )
 
     def should_show_github_star_prompt(self) -> bool:
