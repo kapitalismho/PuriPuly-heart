@@ -45,6 +45,8 @@ _CAPTION_SIZE = 34
 _CAPTION_TOP = 137
 _CAPTION_HEIGHT = 46
 _CAPTION_EMS = 20.5
+_CUT = "…"
+_WORD_REACH = 12
 _SAY_SIZE = 44
 _SAY_BOTTOM = 58
 _BIG_SIZE = 72
@@ -66,13 +68,14 @@ _SETTLE_S = 0.25
 _CAPTION_HOLD_S = 5.0
 
 
-def _latest_part(text: str) -> tuple[str, bool]:
-    width = 0.0
-    for index in range(len(text) - 1, -1, -1):
-        width += ems(text[index])
-        if width > _CAPTION_EMS:
-            return text[index + 1 :], True
-    return text, False
+def _latest_part(text: str) -> str:
+    if ems(text) <= _CAPTION_EMS:
+        return text
+    start, room = len(text), _CAPTION_EMS - ems(_CUT)
+    while (room := room - ems(text[start - 1])) >= 0:
+        start -= 1
+    space = text.find(" ", start - 1, start + _WORD_REACH)
+    return _CUT + text[start if space < 0 else space + 1 :]
 
 
 class _CaptionLine(ft.Container):
@@ -93,27 +96,14 @@ class _CaptionLine(ft.Container):
 
     @staticmethod
     def _content(text: str, color: str) -> ft.Control:
-        shown, trimmed = _latest_part(text)
-        label = ft.Text(
-            shown,
+        return ft.Text(
+            _latest_part(text),
             size=_CAPTION_SIZE,
             weight=ft.FontWeight.BOLD,
             font_family=font_for_text(text),
             color=color,
             no_wrap=True,
             max_lines=1,
-        )
-        if not trimmed:
-            return label
-        return ft.ShaderMask(
-            content=label,
-            shader=ft.LinearGradient(
-                begin=ft.Alignment.CENTER_LEFT,
-                end=ft.Alignment.CENTER_RIGHT,
-                colors=[ft.Colors.TRANSPARENT, ft.Colors.BLACK, ft.Colors.BLACK],
-                stops=[0.0, 0.14, 1.0],
-            ),
-            blend_mode=ft.BlendMode.DST_IN,
         )
 
     def swap(self, text: str, color: str) -> None:
