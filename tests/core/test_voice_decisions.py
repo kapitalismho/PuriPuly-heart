@@ -578,30 +578,23 @@ async def test_on_time_terminal_result_settles_while_owned_client_close_is_held(
 async def test_wrapped_tls_verification_is_not_a_transient_network_timeout(
     monkeypatch, certificate
 ):
-    dispatched = []
-
     async def handle(req):
-        dispatched.append(req.url.host)
-        if len(dispatched) == 1:
-            if certificate:
-                raise httpx.ConnectError("connection refused") from ssl.SSLCertVerificationError(
-                    "untrusted certificate"
-                )
-            raise httpx.ReadTimeout("timeout")
-        return native(choices(status="yes"))
+        if certificate:
+            raise httpx.ConnectError("connection refused") from ssl.SSLCertVerificationError(
+                "untrusted certificate"
+            )
+        raise httpx.ReadTimeout("timeout")
 
     wire(monkeypatch, handle)
     owner = DecisionOwner(
-        lambda: CATALOG,
-        lambda: [
-            route("primary", decision.DeciderDecisions("one")),
-            route("or", decision.DeciderDecisions("two")),
-        ],
+        lambda: CATALOG, lambda: [route("primary", decision.DeciderDecisions("one"))]
     )
     try:
         result = await owner.interpret("What settings am I using right now?")
-        assert result.status == ("unavailable" if certificate else "accepted")
-        assert dispatched == ["openrouter.ai"] * (1 if certificate else 2)
+        assert result.status == "unavailable"
+        assert result.reason == (
+            "check_network_configuration" if certificate else "temporary_provider_failure"
+        )
     finally:
         await owner.close()
 
@@ -642,13 +635,7 @@ async def test_decider_requires_free_route_evidence(monkeypatch, echo, usage, fr
         return httpx.Response(200, json=data)
 
     wire(monkeypatch, handle)
-    owner = DecisionOwner(
-        lambda: CATALOG,
-        lambda: [
-            route("or", decision.DeciderDecisions("test")),
-            route("other", decision.DeciderDecisions("never")),
-        ],
-    )
+    owner = DecisionOwner(lambda: CATALOG, lambda: [route("or", decision.DeciderDecisions("test"))])
     try:
         result = await owner.interpret("What settings am I using right now?")
         assert result.status == ("accepted" if free else "unavailable")

@@ -136,10 +136,17 @@ def _questions() -> dict:
     return questions
 
 
-_QUESTIONS = _questions()
+DECIDER_QUESTIONS = _questions()
+GEMINI_QUESTIONS = {
+    **DECIDER_QUESTIONS,
+    "secondary_value": _choice(
+        "My speech has one primary translation and can have an EXTRA second translation in another language. What does the speaker explicitly ask for that extra second translation only? A language for the conversation, my primary output or the partner does not count, and neither does turning off everything or anything else. Ignore withdrawn values. Never assume a Chinese variant or use the language of the transcript as a default.",
+        DECIDER_QUESTIONS["secondary_value"]["criteria"],
+    ),
+}
 
 
-def build_request(transcript: str, context: DecisionContext) -> tuple[str, dict]:
+def build_request(transcript: str, context: DecisionContext, questions: dict) -> tuple[str, dict]:
     aliases = context.aliases()
     state = (
         _INSTRUCTIONS
@@ -152,7 +159,7 @@ def build_request(transcript: str, context: DecisionContext) -> tuple[str, dict]
         "Is a listed saved setup explicitly selected? Use the final corrected exact number or whole name, never a substring, condition or unknown slot.",
         {"none": "no valid preset selected", **{k: f"slot {k}: {v}" for k, v in aliases.items()}},
     )
-    return state, {**_QUESTIONS, "preset": preset}
+    return state, {**questions, "preset": preset}
 
 
 _VARIANTS = {

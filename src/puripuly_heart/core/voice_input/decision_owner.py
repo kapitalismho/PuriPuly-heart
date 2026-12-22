@@ -208,16 +208,17 @@ class DecisionOwner:
             return DecisionResult(DecisionStatus.ACCEPTED, "local", settings=settings)
 
         clock = asyncio.get_running_loop().time
-        last = DecisionResult(DecisionStatus.UNAVAILABLE, reason="connect_verified_openrouter")
+        last = DecisionResult(DecisionStatus.UNAVAILABLE, reason="connect_voice_classifier")
         for route in self._routes():
             now = clock()
             if now >= attempt.end:
                 break
             retained = self._transports.setdefault(route.name, set())
             if len(retained) >= 2:
-                return DecisionResult(
+                last = DecisionResult(
                     DecisionStatus.UNAVAILABLE, route.name, "transport_cleanup_busy"
                 )
+                continue
             step = attempt.step = object()
             end = (
                 attempt.end
@@ -253,7 +254,7 @@ class DecisionOwner:
                 result = ready.result()
                 if result is None:
                     continue
-                if result.reason != "temporary_provider_failure":
+                if result.status is not DecisionStatus.UNAVAILABLE:
                     return result
                 last = result
             finally:
@@ -278,7 +279,7 @@ class DecisionOwner:
                 self._finish(attempt, result)
                 raise
             ready.set_result(result)
-            if result is not None and result.reason != "temporary_provider_failure":
+            if result is not None and result.status is not DecisionStatus.UNAVAILABLE:
                 self._finish(attempt, result)
 
     @staticmethod

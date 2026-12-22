@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable
+import os
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -36,8 +37,14 @@ from puripuly_heart.core.voice_input.decision import (
     DecisionUnavailable,
     VoiceDecisionOutcome,
 )
-from puripuly_heart.core.voice_input.decision_owner import DecisionOwner, DecisionRoute
-from puripuly_heart.providers.decision import DeciderDecisions
+from puripuly_heart.core.voice_input.decision_owner import (
+    Classifier,
+    DecisionOwner,
+    DecisionRoute,
+)
+from puripuly_heart.providers.decision import DeciderDecisions, GeminiDecisions
+
+_DECIDER_LIMIT_BEFORE_GEMINI = 2.2
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -51,6 +58,10 @@ class _Connection:
     api_key: str
     user: str | None = None
     receipt: str | None = None
+
+
+def _fingerprint(key: str) -> str:
+    return "sha256:" + hashlib.sha256(key.encode()).hexdigest()
 
 
 def _managed(
@@ -111,7 +122,7 @@ def _openrouter(settings: AppSettingsVNext, reader: _Reader) -> _Connection | No
         key = resolve_openrouter_credentials(
             OpenRouterCredentialRuntimeConfig(Source.BYOK, None), secrets=reader
         ).api_key
-        if key and entry.secret_fingerprint == "sha256:" + hashlib.sha256(key.encode()).hexdigest():
+        if key and entry.secret_fingerprint == _fingerprint(key):
             byok = _Connection("byok", key)
     if explicit and reference == CREDENTIAL_REF_OPENROUTER_BYOK:
         return byok
@@ -124,6 +135,20 @@ def _openrouter(settings: AppSettingsVNext, reader: _Reader) -> _Connection | No
     if managed and byok:
         raise DecisionUnavailable("ambiguous_openrouter_account")
     return managed or byok
+
+
+def _gemini_verified(settings: AppSettingsVNext) -> bool:
+    entry = settings.state.provider_verification.gemini
+    return entry.status == "verified" and entry.secret_key == "gemini_api_key"
+
+
+def _gemini(settings: AppSettingsVNext, reader: _Reader) -> _Connection | None:
+    if not _gemini_verified(settings):
+        return None
+    key = reader.get("gemini_api_key") or os.getenv("GEMINI_API_KEY")
+    if key and settings.state.provider_verification.gemini.secret_fingerprint == _fingerprint(key):
+        return _Connection("gemini", key)
+    return None
 
 
 def compose_decisions(
@@ -147,13 +172,17 @@ def compose_decisions(
             )
         )
 
-    def routes():
-        current = current_settings()
-
+    def route(
+        name: str,
+        current: AppSettingsVNext,
+        find: Callable[[AppSettingsVNext, _Reader], _Connection | None],
+        adapter: Callable[[_Connection, Callable[[], Awaitable[None]]], Classifier],
+        step_limit: float | None = None,
+    ) -> DecisionRoute:
         def read():
             try:
                 reader = read_secret_snapshot(current.intent.secrets, config_path=config_path)
-                return _openrouter(current, _Reader(reader))
+                return find(current, _Reader(reader))
             except DecisionUnavailable:
                 raise
             except Exception:
@@ -176,8 +205,30 @@ def compose_decisions(
                 if await connection() != pinned:
                     raise DecisionUnavailable("credential_changed")
 
-            return DeciderDecisions(pinned.api_key, pinned.user, ensure_current)
+            return adapter(pinned, ensure_current)
 
-        return (DecisionRoute("openrouter_decider", prepare),)
+        return DecisionRoute(name, prepare, step_limit)
+
+    def routes():
+        current = current_settings()
+        gemini = _gemini_verified(current)
+        decider = route(
+            "openrouter_decider",
+            current,
+            _openrouter,
+            lambda pinned, ensure: DeciderDecisions(pinned.api_key, pinned.user, ensure),
+            _DECIDER_LIMIT_BEFORE_GEMINI if gemini else None,
+        )
+        if not gemini:
+            return (decider,)
+        return (
+            decider,
+            route(
+                "gemini_decision",
+                current,
+                _gemini,
+                lambda pinned, ensure: GeminiDecisions(pinned.api_key, ensure),
+            ),
+        )
 
     return DecisionOwner(context, routes, observe=observe, native_authority=native_authority)

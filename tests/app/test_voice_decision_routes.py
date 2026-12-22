@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from dataclasses import replace
@@ -193,7 +194,7 @@ async def test_discovery_with_no_connections_does_not_initialize_disposable_stor
     )
     result = await owner.interpret(REQUEST)
     await owner.close()
-    assert result.status == "unavailable" and result.reason == "connect_verified_openrouter"
+    assert result.status == "unavailable" and result.reason == "connect_voice_classifier"
     assert list(tmp_path.iterdir()) == []
 
 
@@ -316,20 +317,7 @@ async def test_route_failure_or_refusal_never_retries_and_next_turn_can_recover(
     monkeypatch, tmp_path, failure, reason
 ):
     s = profile(connection="openrouter_korea", verified_key="verified")
-    gemini = ProviderVerificationEntry(
-        status="verified",
-        provider="gemini",
-        secret_key="gemini_api_key",
-        secret_fingerprint="sha256:" + hashlib.sha256(b"other").hexdigest(),
-        verifier_context={"flow": "key_probe"},
-    )
-    s = replace(
-        s,
-        state=replace(
-            s.state, provider_verification=replace(s.state.provider_verification, gemini=gemini)
-        ),
-    )
-    values = {"openrouter_api_key": "verified", "gemini_api_key": "other"}
+    values = {"openrouter_api_key": "verified"}
     calls = []
 
     def handle(request):
@@ -475,3 +463,147 @@ async def test_changed_identity_blocks_stale_dispatch_and_acceptance(
     assert result.reason == ("settings_changed" if change == "settings" else "credential_changed")
     original = "test-discord" if change in {"attribution", "receipt"} else "test-original"
     assert calls == ([] if stage == "pre_dispatch" else ["Bearer " + original])
+
+
+GEMINI_KEY = "test-gemini"
+
+
+def with_gemini(settings, key=GEMINI_KEY):
+    entry = ProviderVerificationEntry(
+        status="verified",
+        provider="gemini",
+        secret_key="gemini_api_key",
+        secret_fingerprint="sha256:" + hashlib.sha256(key.encode()).hexdigest(),
+        verifier_context={"flow": "key_probe"},
+    )
+    verification = replace(settings.state.provider_verification, gemini=entry)
+    return replace(settings, state=replace(settings.state, provider_verification=verification))
+
+
+def gemini_reply(request, *, scope="apply", confidence=0.99):
+    answers = reply(request)["answers"]
+    answers["scope"] = {"type": "choice", "choice": scope, "confidence": confidence}
+    return {"answers": answers, "usage": {"total_input_tokens": 2900, "total_output_tokens": 0}}
+
+
+async def test_gemini_alone_interprets_without_an_openrouter_account(tmp_path, monkeypatch):
+    s = with_gemini(profile())
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(200, json=gemini_reply(request))
+
+    owner = compose(monkeypatch, tmp_path, lambda: s, {"gemini_api_key": GEMINI_KEY}, handle)
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert result.status == "accepted" and result.route == "gemini_decision"
+    assert [goal.intent for goal in result.settings.goals] == ["status"]
+    (request,) = calls
+    assert str(request.url) == "https://generativelanguage.googleapis.com/v1beta/decisions"
+    assert request.headers["x-goog-api-key"] == GEMINI_KEY
+    assert "Authorization" not in request.headers
+    body = json.loads(request.content)
+    assert body.keys() == {"model", "input", "questions"}
+    assert body["model"] == "gemini-decision-2" and REQUEST in body["input"]
+
+
+@pytest.mark.parametrize("failure", [401, 402, 404, 429, 503, "timeout", "paid"])
+async def test_unavailable_decider_falls_back_to_gemini(monkeypatch, tmp_path, failure):
+    s = with_gemini(profile(verified_key="verified"))
+    values = {"openrouter_api_key": "verified", "gemini_api_key": GEMINI_KEY}
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.host)
+        if request.url.host != "openrouter.ai":
+            return httpx.Response(200, json=gemini_reply(request))
+        if failure == "timeout":
+            raise httpx.ReadTimeout("private transport details")
+        if failure == "paid":
+            return httpx.Response(200, json=reply(request) | {"usage": {"cost": 0.01}})
+        return httpx.Response(failure, text="private error details")
+
+    owner = compose(monkeypatch, tmp_path, lambda: s, values, handle)
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert result.status == "accepted" and result.route == "gemini_decision"
+    assert calls == ["openrouter.ai", "generativelanguage.googleapis.com"]
+
+
+async def test_stalled_decider_leaves_time_for_gemini(monkeypatch, tmp_path):
+    s = with_gemini(profile(verified_key="verified"))
+    values = {"openrouter_api_key": "verified", "gemini_api_key": GEMINI_KEY}
+    monkeypatch.setattr(wiring, "_DECIDER_LIMIT_BEFORE_GEMINI", 0.2)
+
+    async def handle(request):
+        if request.url.host == "openrouter.ai":
+            await asyncio.Event().wait()
+        return httpx.Response(200, json=gemini_reply(request))
+
+    owner = compose(monkeypatch, tmp_path, lambda: s, values, handle)
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert result.status == "accepted" and result.route == "gemini_decision"
+
+
+@pytest.mark.parametrize("answer", ["refusal", "malformed"])
+async def test_decider_rejection_is_not_retried_with_gemini(monkeypatch, tmp_path, answer):
+    s = with_gemini(profile(verified_key="verified"))
+    values = {"openrouter_api_key": "verified", "gemini_api_key": GEMINI_KEY}
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.host)
+        data = reply(request, apply=False)
+        if answer == "malformed":
+            del data["answers"]["status"]
+        return httpx.Response(200, json=data)
+
+    owner = compose(monkeypatch, tmp_path, lambda: s, values, handle)
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert result.status == "rejected" and result.settings is None
+    assert calls == ["openrouter.ai"]
+
+
+@pytest.mark.parametrize("stored", ["replaced", None])
+async def test_gemini_requires_the_verified_key(monkeypatch, tmp_path, stored):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    s = with_gemini(profile())
+    calls = []
+    owner = compose(
+        monkeypatch, tmp_path, lambda: s, {"gemini_api_key": stored}, lambda r: calls.append(r)
+    )
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert result.status == "unavailable" and result.reason == "connect_voice_classifier"
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("response", "status", "reason"),
+    [
+        ({"scope": "apply", "confidence": 0.51}, "rejected", "uncertain_scope"),
+        ({"scope": "apply", "confidence": None}, "rejected", "no_confidence"),
+        ({"scope": "conditional"}, "rejected", "conditional"),
+        ((400, "safety"), "rejected", "provider_refusal"),
+        ((400, "invalid_argument"), "unavailable", "check_classifier_access"),
+        ((403, "permission_denied"), "unavailable", "check_classifier_access"),
+        ((429, "too_many_requests"), "unavailable", "temporary_provider_failure"),
+    ],
+)
+async def test_gemini_failure_never_produces_settings(
+    monkeypatch, tmp_path, response, status, reason
+):
+    s = with_gemini(profile())
+
+    def handle(request):
+        if isinstance(response, dict):
+            return httpx.Response(200, json=gemini_reply(request, **response))
+        return httpx.Response(response[0], json={"error": {"code": response[1], "message": "x"}})
+
+    owner = compose(monkeypatch, tmp_path, lambda: s, {"gemini_api_key": GEMINI_KEY}, handle)
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert (result.status, result.reason, result.settings) == (status, reason, None)
