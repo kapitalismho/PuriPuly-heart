@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from puripuly_heart.app.ports.audio_test import AudioDiagnosticCandidate
 from puripuly_heart.config.audio_host_api import normalize_input_host_api
+from puripuly_heart.core.audio.loopback_manager import (
+    close_loopback_manager,
+    open_loopback_manager,
+)
 from puripuly_heart.core.diagnostic_validation import (
     DIAGNOSTIC_SINK_PERSISTED_LOGS,
     redact_text_for_sink,
@@ -150,7 +154,7 @@ def enumerate_audio_devices(settings: object | None) -> dict:
     try:
         import pyaudiowpatch as pyaudio
 
-        manager = pyaudio.PyAudio()
+        manager = open_loopback_manager(pyaudio)
         result["loopback_outputs"] = sorted(
             {
                 str(info.get("name", "")).strip()
@@ -162,5 +166,5 @@ def enumerate_audio_devices(settings: object | None) -> dict:
         result["errors"]["loopback_outputs"] = type(exc).__name__
     finally:
         if manager is not None:
-            manager.terminate()
+            close_loopback_manager(manager)
     return result

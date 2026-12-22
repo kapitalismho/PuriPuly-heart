@@ -12,6 +12,10 @@ import janus
 import numpy as np
 
 from puripuly_heart.core.audio.format import AudioFrameF32
+from puripuly_heart.core.audio.loopback_manager import (
+    close_loopback_manager,
+    open_loopback_manager,
+)
 from puripuly_heart.core.audio.source import (
     AudioSourceOpenFailure,
     CaptureProgressionSnapshot,
@@ -98,7 +102,7 @@ class DesktopLoopbackAudioSource:
         pyaudio = _import_pyaudiowpatch()
         self._queue = janus.Queue(maxsize=self.max_queue_frames)
 
-        manager = pyaudio.PyAudio()
+        manager = open_loopback_manager(pyaudio)
         self._manager = manager
         try:
             devices = _enumerate_loopback_devices(manager)
@@ -301,7 +305,7 @@ class DesktopLoopbackAudioSource:
         manager = self._manager
         if manager is not None:
             try:
-                manager.terminate()
+                close_loopback_manager(manager)
             except Exception as exc:
                 failures.append(exc)
             else:
