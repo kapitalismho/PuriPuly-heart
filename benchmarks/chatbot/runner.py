@@ -12,7 +12,6 @@ from pathlib import Path
 from time import monotonic
 
 import httpx
-from puripuly_heart.ui.components.agent_secure_entry import AgentSecureEntryController
 
 from puripuly_heart.app.adapters.agent_relay_transport import AgentRelayTransport
 from puripuly_heart.app.ports.agent_chat import (
@@ -23,6 +22,7 @@ from puripuly_heart.app.ports.agent_chat import (
 from puripuly_heart.app.ports.provider_verifier import ProviderCredentialVerificationOutcome
 from puripuly_heart.app.services.agent_chat.modules import MODULE_DESCRIPTIONS
 from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
+from puripuly_heart.app.services.agent_chat.secure_entry import AgentSecureEntryController
 from puripuly_heart.core.diagnostics import serialize_diagnostics
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.ui.i18n import t_for_locale
