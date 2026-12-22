@@ -15,7 +15,7 @@ enum class WindowKind { kApp, kCaptions };
 class AppWindow {
  public:
   AppWindow(const flutter::DartProject &project, WindowKind kind,
-            UINT activate_message);
+            HANDLE claim, UINT activate_message);
   ~AppWindow();
 
   AppWindow(const AppWindow &) = delete;
@@ -41,6 +41,7 @@ class AppWindow {
   void Tell(const char *event);
   RECT Placement() const;
   void Activate();
+  void Retire();
   void SetClickThrough(bool enabled);
   bool Raise();
   void WatchOrder(bool enabled);
@@ -51,7 +52,8 @@ class AppWindow {
 
   flutter::DartProject project_;
   const WindowKind kind_;
-  const UINT activate_message_;
+  HANDLE claim_;
+  UINT activate_message_;
   HWND window_ = nullptr;
   HWND view_ = nullptr;
   std::unique_ptr<flutter::FlutterViewController> controller_;

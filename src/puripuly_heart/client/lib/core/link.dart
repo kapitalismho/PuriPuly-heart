@@ -128,13 +128,17 @@ final class CoreLink {
   Future<LaunchReport> _launch() async {
     final Process core;
     try {
-      core = await Process.start(command.first, [
-        ...command.skip(1),
-        '--config',
-        settings.path,
-        'run-headless',
-        '--attended',
-      ]);
+      core = await Process.start(
+        command.first,
+        [
+          ...command.skip(1),
+          '--config',
+          settings.path,
+          'run-headless',
+          '--attended',
+        ],
+        environment: {'PURIPULY_HEART_WINDOW': Platform.resolvedExecutable},
+      );
     } on ProcessException {
       return const LaunchReport(
         state: LaunchReportState.failed,

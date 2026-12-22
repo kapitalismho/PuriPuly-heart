@@ -94,15 +94,14 @@ def stand_in() -> None:
     loopback = os.environ.get("PURIPULY_STAND_IN_LOOPBACK", "")
     recorder = Path(__file__).with_name("stand_in_captions.py")
 
-    def captions(
-        _self: object, manifest_path: Path, *, executable_path: Path | None = None
-    ) -> tuple[str, ...]:
+    def captions(_executable_path: Path, manifest_path: Path) -> tuple[str, ...]:
         return (sys.executable, str(recorder), "--config", str(manifest_path))
 
     source.SoundDeviceAudioSource = lambda **_kwargs: RecordedSound(microphone)
     source.resolve_sounddevice_input_device = lambda **_kwargs: None
     desktop_source.DesktopLoopbackAudioSource = lambda **_kwargs: RecordedSound(loopback)
-    process_runners.DesktopFletOverlayRunner.build_command = captions
+    process_runners.DesktopOverlayRunner.prepare = lambda _self, _manifest: Path(sys.executable)
+    process_runners.DesktopOverlayRunner.build_command = staticmethod(captions)
 
 
 if __name__ == "__main__":

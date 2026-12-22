@@ -198,4 +198,51 @@ class _FocusRing extends CustomPainter {
       old.color != color || old.radius != radius;
 }
 
+void aim(FocusScopeNode scope, double dx, double dy) {
+  final keys = [
+    for (final node in scope.traversalDescendants)
+      if (node.context?.findAncestorStateOfType<_PressableState>()
+          case final key?)
+        (node, key.widget.selected ?? false),
+  ];
+  if (keys.isEmpty) {
+    return;
+  }
+  final current = keys
+      .where((key) => identical(key.$1, FocusManager.instance.primaryFocus))
+      .firstOrNull;
+  final FocusNode next;
+  if (current == null) {
+    next = keys.firstWhere((key) => key.$2, orElse: () => keys.first).$1;
+  } else {
+    final from = current.$1.rect.center;
+    double far(FocusNode node) {
+      final way = node.rect.center - from;
+      final along = way.dx * dx + way.dy * dy;
+      return along > 4
+          ? along + 3 * (way.dx * dy + way.dy * dx).abs()
+          : double.infinity;
+    }
+
+    next = keys
+        .map((key) => key.$1)
+        .reduce((best, node) => far(node) < far(best) ? node : best);
+    if (far(next) == double.infinity) {
+      return;
+    }
+  }
+  next.requestFocus();
+  for (final policy in const [
+    ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+    ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+  ]) {
+    Scrollable.ensureVisible(
+      next.context!,
+      duration: const Duration(milliseconds: 160),
+      curve: Curve$.out,
+      alignmentPolicy: policy,
+    );
+  }
+}
+
 bool shiftDown() => HardwareKeyboard.instance.isShiftPressed;

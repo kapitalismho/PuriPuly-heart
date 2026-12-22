@@ -714,7 +714,7 @@ async def test_overlay_selects_target_from_one_snapshot_per_enable(
             assert first["fallback_active"] is True
             desktop_launch = (
                 "desktop",
-                overlay_app_module.DesktopFletOverlayRunner,
+                overlay_app_module.DesktopOverlayRunner,
                 "steamvr_not_running",
             )
             expected = (

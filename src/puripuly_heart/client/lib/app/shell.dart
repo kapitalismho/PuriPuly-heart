@@ -87,35 +87,37 @@ class _AppWindowState extends State<AppWindow>
     return WidgetsApp(
       color: const Color(0xFFFF6B6B),
       debugShowCheckedModeBanner: false,
-      builder: (context, _) => Overlay.wrap(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            RepaintBoundary(
-              key: _picture,
-              child: FittedBox(
-                child: SizedBox(
-                  width: designWidth,
-                  height: designHeight,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(windowRadius),
-                    child: TonesScope(
-                      tones: tones,
-                      child: AppScope(
-                        model: model,
-                        child: AppRoot(
-                          root: _root,
-                          child: DefaultTextStyle(
-                            style: uiTextStyle(model.text.locale, tones.on),
-                            child: Ink(
-                              color: tones.on,
-                              child: ColoredBox(
-                                color: tones.bg,
-                                child: FocusScope(
-                                  autofocus: true,
-                                  child: KeyedSubtree(
-                                    key: _root,
-                                    child: const _Window(),
+      builder: (context, _) => MediaQuery.withNoTextScaling(
+        child: Overlay.wrap(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              RepaintBoundary(
+                key: _picture,
+                child: FittedBox(
+                  child: SizedBox(
+                    width: designWidth,
+                    height: designHeight,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(windowRadius),
+                      child: TonesScope(
+                        tones: tones,
+                        child: AppScope(
+                          model: model,
+                          child: AppRoot(
+                            root: _root,
+                            child: DefaultTextStyle(
+                              style: uiTextStyle(model.text.locale, tones.on),
+                              child: Ink(
+                                color: tones.on,
+                                child: ColoredBox(
+                                  color: tones.bg,
+                                  child: FocusScope(
+                                    autofocus: true,
+                                    child: KeyedSubtree(
+                                      key: _root,
+                                      child: const _Window(),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -127,15 +129,15 @@ class _AppWindowState extends State<AppWindow>
                   ),
                 ),
               ),
-            ),
-            if (_before case final before?)
-              IgnorePointer(
-                child: FadeTransition(
-                  opacity: ReverseAnimation(_fade),
-                  child: RawImage(image: before, fit: BoxFit.fill),
+              if (_before case final before?)
+                IgnorePointer(
+                  child: FadeTransition(
+                    opacity: ReverseAnimation(_fade),
+                    child: RawImage(image: before, fit: BoxFit.fill),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

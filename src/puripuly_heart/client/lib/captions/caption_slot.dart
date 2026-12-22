@@ -1,15 +1,9 @@
 part of 'reading_text.dart';
 
 class FixedCaptionSlot extends StatefulWidget {
-  const FixedCaptionSlot({
-    super.key,
-    required this.primary,
-    this.secondary,
-    this.wrapPrimary,
-  });
+  const FixedCaptionSlot({super.key, required this.primary, this.secondary});
   final ReadingParagraph primary;
   final ReadingParagraph? secondary;
-  final Widget Function(Widget, Size)? wrapPrimary;
 
   @override
   State<FixedCaptionSlot> createState() => _FixedCaptionSlotState();
@@ -150,7 +144,6 @@ class _FixedCaptionSlotState extends State<FixedCaptionSlot> {
           size: size,
           painter: _SlotPainter(_layout!, _frame, role),
         );
-        final main = paint(0);
         return Semantics(
           label: [
             widget.primary.text,
@@ -160,10 +153,7 @@ class _FixedCaptionSlotState extends State<FixedCaptionSlot> {
             child: Stack(
               fit: StackFit.expand,
               clipBehavior: Clip.none,
-              children: [
-                widget.wrapPrimary?.call(main, size) ?? main,
-                if (widget.secondary != null) paint(1),
-              ],
+              children: [paint(0), if (widget.secondary != null) paint(1)],
             ),
           ),
         );

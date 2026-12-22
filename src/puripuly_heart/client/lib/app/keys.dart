@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../ui/press.dart';
 import 'model.dart';
 import 'nav.dart';
 
@@ -48,11 +49,22 @@ final class AppKeys {
     if (action == null) {
       return KeyEventResult.ignored;
     }
-    if (event is KeyDownEvent) {
+    if (event is KeyDownEvent ||
+        app.nav.covers.isNotEmpty &&
+            !HardwareKeyboard.instance.isAltPressed &&
+            _way(event.logicalKey) != null) {
       action();
     }
     return KeyEventResult.handled;
   }
+
+  static Offset? _way(LogicalKeyboardKey key) => switch (key) {
+    LogicalKeyboardKey.arrowLeft => const Offset(-1, 0),
+    LogicalKeyboardKey.arrowRight => const Offset(1, 0),
+    LogicalKeyboardKey.arrowUp => const Offset(0, -1),
+    LogicalKeyboardKey.arrowDown => const Offset(0, 1),
+    _ => null,
+  };
 
   VoidCallback? _action(KeyEvent event, EditableTextState? field) {
     final keyboard = HardwareKeyboard.instance;
@@ -105,7 +117,11 @@ final class AppKeys {
           : nav.up();
     }
     if (nav.covers.isNotEmpty) {
-      return null;
+      final step = _way(key);
+      final scope = FocusManager.instance.primaryFocus?.nearestScope;
+      return step == null || field != null || scope == null
+          ? null
+          : () => aim(scope, step.dx, step.dy);
     }
     if (key == LogicalKeyboardKey.tab && !shift && nav.place == Place.dash) {
       return app.swapOwnLanguages;

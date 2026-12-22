@@ -182,6 +182,8 @@ class SettingsRuntimeEffectsAdapter:
         self,
         current_settings: AppSettingsVNext | None,
         next_settings: AppSettingsVNext,
+        *,
+        desktop_base: AppSettingsVNext | None = None,
     ) -> SettingsRuntimeTransition[AppSettingsVNext]:
         previous_audio_test_signature = (
             self._state.audio_test_signature or self._audio_test.audio_signature(current_settings)
@@ -229,7 +231,7 @@ class SettingsRuntimeEffectsAdapter:
             self._overlay.clear_fallback()
         desktop_runtime_controls = tuple(
             self._desktop_overlay.prepare_settings_update(
-                previous_settings,
+                desktop_base or previous_settings,
                 next_settings,
             )
         )

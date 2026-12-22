@@ -67,7 +67,7 @@ from .process_runners import (
     DefaultOverlayProcessRunner as DefaultOverlayProcessRunner,
 )
 from .process_runners import (
-    DesktopFletOverlayRunner as DesktopFletOverlayRunner,
+    DesktopOverlayRunner as DesktopOverlayRunner,
 )
 from .process_runners import (
     OverlayPreparationError as OverlayPreparationError,

@@ -91,6 +91,16 @@ TextStyle captionTextStyle(double size, {double height = 1.136}) => TextStyle(
   decoration: TextDecoration.none,
 );
 
+TextStyle desktopCaptionStyle(double size) => TextStyle(
+  inherit: false,
+  fontSize: size,
+  fontFamily: captionCjk,
+  letterSpacing: .25,
+  leadingDistribution: TextLeadingDistribution.even,
+  textBaseline: TextBaseline.alphabetic,
+  decoration: TextDecoration.none,
+);
+
 TextStyle languageStyle(TextStyle base, String? language) {
   if (language == null || language.isEmpty) {
     return base;

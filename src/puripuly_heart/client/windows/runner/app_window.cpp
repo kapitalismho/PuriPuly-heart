@@ -98,10 +98,14 @@ std::optional<POINT> MonitorHolding(double x, double y, double width,
 }  // namespace
 
 AppWindow::AppWindow(const flutter::DartProject &project, WindowKind kind,
-                     UINT activate_message)
-    : project_(project), kind_(kind), activate_message_(activate_message) {}
+                     HANDLE claim, UINT activate_message)
+    : project_(project),
+      kind_(kind),
+      claim_(claim),
+      activate_message_(activate_message) {}
 
 AppWindow::~AppWindow() {
+  Retire();
   WatchOrder(false);
   if (window_ != nullptr) {
     ::DestroyWindow(window_);
@@ -165,8 +169,8 @@ bool AppWindow::Create() {
   view_ = controller_->view()->GetNativeWindow();
   ::SetParent(view_, window_);
   ::MoveWindow(view_, 0, 0, area.right, area.bottom, TRUE);
-  ::SetFocus(view_);
   if (!captions) {
+    ::SetFocus(view_);
     controller_->engine()->SetNextFrameCallback([this]() {
       ::ShowWindow(window_, SW_SHOWNORMAL);
       Activate();
@@ -268,6 +272,17 @@ void AppWindow::Activate() {
     ::ShowWindow(window_, SW_SHOW);
   }
   ::SetForegroundWindow(window_);
+}
+
+void AppWindow::Retire() {
+  activate_message_ = 0;
+  if (window_ != nullptr) {
+    ::ShowWindow(window_, SW_HIDE);
+  }
+  if (claim_ != nullptr) {
+    ::CloseHandle(claim_);
+    claim_ = nullptr;
+  }
 }
 
 void AppWindow::SetClickThrough(bool enabled) {
@@ -401,8 +416,8 @@ void AppWindow::HandleCall(
   }
   if (name == "minimize") {
     ::ShowWindow(window_, SW_MINIMIZE);
-  } else if (name == "hide") {
-    ::ShowWindow(window_, SW_HIDE);
+  } else if (name == "retire") {
+    Retire();
   } else if (name == "show") {
     ::ShowWindow(window_, SW_SHOWNOACTIVATE);
   } else if (name == "activate") {

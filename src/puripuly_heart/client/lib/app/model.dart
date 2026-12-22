@@ -99,7 +99,7 @@ final class AppModel {
       return;
     }
     _leaving = true;
-    await window.hide();
+    await window.retire();
     await core.link.close();
     await window.destroy();
   }

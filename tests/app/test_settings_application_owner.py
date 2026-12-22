@@ -17,6 +17,7 @@ from puripuly_heart.app.ports.settings_runtime_effects import (
 )
 from puripuly_heart.app.ports.settings_view import (
     ActivationNoticeSettingsIntent,
+    DesktopOverlaySizeIntent,
     OscConnectionSettingsIntent,
 )
 from puripuly_heart.app.ports.ui_presentation import SettingsRenderResult
@@ -147,8 +148,11 @@ class FakeRuntimeEffects:
         self,
         current_settings: AppSettingsVNext | None,
         next_settings: AppSettingsVNext,
+        *,
+        desktop_base: AppSettingsVNext | None = None,
     ) -> SettingsRuntimeTransition[AppSettingsVNext]:
         self.events.append("prepare")
+        self.desktop_change = (desktop_base, next_settings)
         return SettingsRuntimeTransition(
             settings=next_settings,
             previous_settings=current_settings,
@@ -611,6 +615,47 @@ async def test_routed_mutation_cancellation_finalizes_committed_settings(
     assert settings.mutation_depth == 0
     assert settings.rollback_pending is False
     assert settings.canonical.intent.languages.source_language == "ja"
+
+
+@pytest.mark.asyncio
+async def test_desktop_caption_change_reaches_the_runtime_with_the_replaced_settings(
+    tmp_path: Path,
+) -> None:
+    current = AppSettingsVNext()
+    settings = SettingsOwner(
+        path=tmp_path / "settings.json",
+        persistence=SettingsVNextCanonicalPersistenceAdapter(),
+        canonical=current,
+        authoritative=True,
+        projection_snapshot=copy.deepcopy(current),
+    )
+    projection = SettingsProjectionOwner(
+        presentation=SimpleNamespace(
+            render_settings=lambda *_args, **_kwargs: SettingsRenderResult(True)
+        ),
+        config_path=settings.path,
+        current_settings=lambda: settings.canonical,
+    )
+    projection.remember_all(current)
+    effects = FakeRuntimeEffects([])
+    owner = SettingsApplicationOwner(
+        settings=settings,
+        projection=projection,
+        runtime_effects=effects,
+        sync_ui=lambda: None,
+        mutation_service_provider=lambda: None,
+        consume_superseded_settings=lambda _settings: False,
+        active_local_asr_change=lambda _base, _next: False,
+    )
+    pending = settings_application_module.materialize_immediate_settings_intent(
+        current, DesktopOverlaySizeIntent("small")
+    )
+
+    assert await owner.apply(pending)
+
+    before, after = effects.desktop_change
+    assert before.intent.overlay.desktop_flet.size_preset == "medium"
+    assert after.intent.overlay.desktop_flet.size_preset == "small"
 
 
 @pytest.mark.asyncio

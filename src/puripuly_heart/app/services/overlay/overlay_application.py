@@ -37,7 +37,7 @@ from puripuly_heart.core.overlay.diagnostics import OverlayDiagnosticsRecorder
 from puripuly_heart.core.overlay.presenter import OverlayPresenter
 from puripuly_heart.core.overlay.process import (
     DefaultOverlayProcessRunner,
-    DesktopFletOverlayRunner,
+    DesktopOverlayRunner,
     OverlayProcessManager,
     OverlayProcessRunner,
 )
@@ -1249,7 +1249,7 @@ class OverlayApplicationOwner:
         task_factory: object | None,
     ) -> OverlayProcessRunner:
         runner_cls = (
-            DesktopFletOverlayRunner
+            DesktopOverlayRunner
             if target == OVERLAY_TARGET_DESKTOP
             else DefaultOverlayProcessRunner
         )

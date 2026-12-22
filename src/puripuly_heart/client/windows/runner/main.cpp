@@ -69,7 +69,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE previous,
   project.set_dart_entrypoint_arguments(std::move(arguments));
   {
     AppWindow window(project,
-                     captions ? WindowKind::kCaptions : WindowKind::kApp,
+                     captions ? WindowKind::kCaptions : WindowKind::kApp, only,
                      activate);
     if (!window.Create()) {
       return EXIT_FAILURE;
@@ -79,9 +79,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE previous,
       ::TranslateMessage(&message);
       ::DispatchMessageW(&message);
     }
-  }
-  if (only != nullptr) {
-    ::CloseHandle(only);
   }
   ::CoUninitialize();
   return EXIT_SUCCESS;

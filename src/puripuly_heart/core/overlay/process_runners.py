@@ -281,8 +281,7 @@ class DefaultOverlayProcessRunner:
 
 
 @dataclass(slots=True)
-class DesktopFletOverlayRunner:
-    module_name: str = "puripuly_heart.ui.desktop_overlay"
+class DesktopOverlayRunner:
     task_factory: Any | None = None
 
     def configure_runtime(
@@ -297,19 +296,14 @@ class DesktopFletOverlayRunner:
 
     def prepare(self, manifest: OverlayLaunchManifest) -> Path:
         _ = manifest
-        return self._launcher_executable()
+        path = current_runtime_layout().window_executable
+        if not path.exists():
+            raise FileNotFoundError(path)
+        return path
 
-    def build_command(
-        self,
-        manifest_path: Path,
-        *,
-        executable_path: Path | None = None,
-    ) -> tuple[str, ...]:
-        launcher = executable_path or self._launcher_executable()
-        layout = current_runtime_layout()
-        if layout.host_kind == "native":
-            return (str(launcher), "run-desktop-overlay", "--config", str(manifest_path))
-        return (str(launcher), "-m", self.module_name, "--config", str(manifest_path))
+    @staticmethod
+    def build_command(executable_path: Path, manifest_path: Path) -> tuple[str, ...]:
+        return (str(executable_path), "run-desktop-overlay", "--config", str(manifest_path))
 
     async def spawn(
         self,
@@ -322,15 +316,9 @@ class DesktopFletOverlayRunner:
                 subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
             )
         process = await asyncio.create_subprocess_exec(
-            *self.build_command(manifest_path, executable_path=executable_path),
+            *self.build_command(executable_path, manifest_path),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             **kwargs,
         )
         return _AsyncioOverlayProcess(process=process, task_factory=self.task_factory)
-
-    def _launcher_executable(self) -> Path:
-        layout = current_runtime_layout()
-        if layout.host_kind == "native":
-            return layout.host_executable
-        return layout.python_executable
