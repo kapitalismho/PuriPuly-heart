@@ -7,13 +7,13 @@ import threading
 import httpx
 import pytest
 
+from puripuly_heart.core.i18n import get_locale, set_locale
 from puripuly_heart.core.openrouter.authentication import OpenRouterAuthenticationError
 from puripuly_heart.core.openrouter.openrouter_pkce import (
     OpenRouterPKCEClient,
     OpenRouterPKCEExchangeResult,
     OpenRouterPKCESession,
 )
-from puripuly_heart.ui.i18n import get_locale, set_locale
 
 
 def _get_unused_loopback_port() -> int:
@@ -97,24 +97,6 @@ def test_extract_callback_code_accepts_missing_state_but_rejects_mismatch() -> N
 
     with pytest.raises(ValueError, match="state"):
         client._extract_callback_code("/callback?code=code_123&state=wrong-state", session)
-
-
-def test_reopen_authorization_url_reopens_current_pkce_session(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    opened: list[str] = []
-    client = OpenRouterPKCEClient(callback_origin="http://localhost:3000")
-
-    assert client.reopen_authorization_url() is False
-
-    client.current_authorization_url = "https://openrouter.ai/auth?callback_url=callback"
-    monkeypatch.setattr(
-        "puripuly_heart.core.openrouter.openrouter_pkce.webbrowser.open",
-        lambda url: opened.append(url) or True,
-    )
-
-    assert client.reopen_authorization_url() is True
-    assert opened == ["https://openrouter.ai/auth?callback_url=callback"]
 
 
 @pytest.mark.asyncio

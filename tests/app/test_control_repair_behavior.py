@@ -10,7 +10,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from puripuly_heart.app.ports.settings_view import LocaleSettingsIntent
 from puripuly_heart.app.services.application_control import InvalidArgumentsError
 from puripuly_heart.app.services.canonical_settings_persistence import (
     CanonicalSettingsPatchRepository,
@@ -23,6 +22,7 @@ from puripuly_heart.config.settings_vnext.serialization import to_dict
 from puripuly_heart.core.diagnostics import serialize_diagnostics
 from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRInstallResult
 from puripuly_heart.core.runtime_logging import RuntimeLoggingSinks
+from tests.helpers.ui_application import with_locale
 
 
 def _diagnostic_nodes(value):
@@ -230,12 +230,12 @@ async def test_committed_gui_event_is_unsolicited_and_staged_failure_is_invisibl
         stream = control.subscribe(topics=["settings"])
         event_task = asyncio.create_task(anext(stream))
         await asyncio.sleep(0)
-        await app.apply_settings_intent(LocaleSettingsIntent("ja"))
+        await app.apply_settings(with_locale(app, "ja"))
         event = await asyncio.wait_for(event_task, 5)
         updated = await control.query("settings.current", {})
         assert event["revision"] == updated["revision"] == initial["revision"] + 1
         assert updated["settings"]["intent"]["ui"]["locale"] == "ja"
-        await app.apply_settings_intent(LocaleSettingsIntent("ja"))
+        await app.apply_settings(with_locale(app, "ja"))
         assert (await control.query("settings.current", {}))["revision"] == updated["revision"]
         await stream.aclose()
 
@@ -291,7 +291,7 @@ async def test_gui_commit_reaches_idle_subscriber_without_any_prior_query(offlin
         stream = control.subscribe(topics=["settings"])
         event_task = asyncio.create_task(anext(stream))
         await asyncio.sleep(0)
-        await app.apply_settings_intent(LocaleSettingsIntent("ja"))
+        await app.apply_settings(with_locale(app, "ja"))
         event = await asyncio.wait_for(event_task, 5)
         current = await control.query("settings.current", {})
         assert event["revision"] == current["revision"]
@@ -878,7 +878,7 @@ async def test_queued_ui_intent_rechecks_authority_after_cli_locale_apply(offlin
         )
         await asyncio.wait_for(entered.wait(), 5)
         queued = asyncio.create_task(
-            app.apply_settings_intent(LocaleSettingsIntent("ko"), admission_current=is_current)
+            app.apply_settings(with_locale(app, "ko"), admission_current=is_current)
         )
         await asyncio.wait_for(checked.wait(), 5)
         assert not queued.done()
@@ -889,7 +889,7 @@ async def test_queued_ui_intent_rechecks_authority_after_cli_locale_apply(offlin
         settings = (await control.query("settings.current", {}))["settings"]["intent"]
         assert settings["ui"]["locale"] == "ja"
 
-        await asyncio.wait_for(app.apply_settings_intent(LocaleSettingsIntent("ko")), 5)
+        await asyncio.wait_for(app.apply_settings(with_locale(app, "ko")), 5)
         settings = (await control.query("settings.current", {}))["settings"]["intent"]
         assert settings["ui"]["locale"] == "ko"
     finally:
@@ -980,20 +980,24 @@ async def test_long_output_wait_orders_cli_overlay_audio_and_gui_settings_captur
         )
         await asyncio.wait_for(entered.wait(), 3)
         gui_capture = asyncio.create_task(app.apply_loopback_capture_option("device:Simulated B"))
-        gui_telemetry = asyncio.create_task(app.apply_telemetry_enabled(False))
+        locale = await control.submit(
+            "settings.apply", {"changes": {"locale": "ja"}}, request_id="order-locale"
+        )
         await asyncio.sleep(0)
-        assert not gui_capture.done() and not gui_telemetry.done()
+        assert not gui_capture.done()
+        assert not (await control.operation(locale["operation_id"]))["terminal"]
         assert app.current_loopback_capture_option_value() == "device:Simulated A"
-        assert (await control.query("settings.current", {}))["settings"]["intent"]["telemetry"][
-            "enabled"
-        ] is True
+        assert (await control.query("settings.current", {}))["settings"]["intent"]["ui"][
+            "locale"
+        ] != "ja"
         release.set()
         assert (await control.wait(second["operation_id"], timeout=5))["status"] == "applied"
-        await asyncio.wait_for(asyncio.gather(gui_capture, gui_telemetry), 5)
+        await asyncio.wait_for(gui_capture, 5)
+        assert (await control.wait(locale["operation_id"], timeout=5))["status"] == "applied"
         assert app.current_loopback_capture_option_value() == "device:Simulated B"
-        assert (await control.query("settings.current", {}))["settings"]["intent"]["telemetry"][
-            "enabled"
-        ] is False
+        assert (await control.query("settings.current", {}))["settings"]["intent"]["ui"][
+            "locale"
+        ] == "ja"
     finally:
         release.set()
         await app.stop()
@@ -2171,7 +2175,6 @@ async def test_composed_gemma_notices_carry_presentation_policy_without_backend_
         assert isinstance(progress, ManagedGemmaDashboardNotice)
         assert progress.gpu_only is gpu_only
         assert progress.progress_percent == 25
-        assert progress.action is None
         assert managed_gemma_capture_notice(progress).message == message(
             "dashboard.managed_gemma_notice.downloading", percent=25
         )
@@ -2179,7 +2182,6 @@ async def test_composed_gemma_notices_carry_presentation_policy_without_backend_
         assert isinstance(failure, ManagedGemmaDashboardNotice)
         assert failure.gpu_only is gpu_only
         assert failure.failure_phase == failure_phase
-        assert failure.action is None
         rendered = managed_gemma_capture_notice(failure)
         assert rendered.tone == "error"
         assert rendered.message == message(failure_key)
@@ -2341,7 +2343,7 @@ async def test_failed_26b_enable_stays_off_without_implicit_retry_and_recovers_e
             control.pipeline.translation_runtime_configuration.snapshot().value.translation_enabled
             is False
         )
-        assert presentation.dashboard_translation_enabled() is False
+        assert presentation.projections["translation_enabled"] is False
         assert presentation.projections["translation_starting"] is False
         snapshot = (await control.query("models.status", {}))["gemma"]
         assert snapshot["state"] == "failed"

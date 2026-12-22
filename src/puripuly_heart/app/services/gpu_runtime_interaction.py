@@ -242,9 +242,6 @@ class GpuRuntimeInteractionOwner:
         self.set_ui_state(failure, publish_notice=True, origin="activation")
         return failure
 
-    async def install_selected_model_if_needed(self) -> bool:
-        return await self._provisioning_owner.install_selected_model_if_needed()
-
     async def install_or_repair(self, *, origin: str = "manual") -> None:
         await self._provisioning_owner.install_or_repair(
             origin=origin, model_id=self._presentation_model_id()

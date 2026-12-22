@@ -101,7 +101,6 @@ class OpenRouterPKCEClient:
     ):
         self.callback_origin = callback_origin.rstrip("/")
         self.relay_callback_url = relay_callback_url
-        self.current_authorization_url: str | None = None
         self.open_browser = open_browser
         self.authorization_url_sink = authorization_url_sink
 
@@ -234,7 +233,6 @@ class OpenRouterPKCEClient:
     async def run_desktop_flow(self) -> OpenRouterPKCEExchangeResult:
         try:
             session = self.build_session()
-            self.current_authorization_url = session.authorization_url
             listener = self._create_callback_listener(session)
         except Exception as exc:
             raise OpenRouterAuthenticationError.from_exception(
@@ -258,8 +256,3 @@ class OpenRouterPKCEClient:
             code_verifier=session.code_verifier,
             code_challenge_method=PKCE_CHALLENGE_METHOD,
         )
-
-    def reopen_authorization_url(self) -> bool:
-        if not self.current_authorization_url:
-            return False
-        return bool(webbrowser.open(self.current_authorization_url))

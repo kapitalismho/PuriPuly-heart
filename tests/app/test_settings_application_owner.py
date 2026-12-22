@@ -222,7 +222,6 @@ async def test_settings_application_owner_routes_mixed_surfaces_in_transaction_o
         presentation=SimpleNamespace(
             render_settings=lambda *_args, **_kwargs: SettingsRenderResult(True)
         ),
-        config_path=Path("settings.json"),
         current_settings=lambda: settings.canonical,
     )
     projection.remember_all(settings.canonical)
@@ -280,7 +279,6 @@ async def test_settings_application_owner_logs_coded_failed_apply_result() -> No
         presentation=SimpleNamespace(
             render_settings=lambda *_args, **_kwargs: SettingsRenderResult(True)
         ),
-        config_path=Path("settings.json"),
         current_settings=lambda: settings.canonical,
     )
     projection.remember_all(settings.canonical)
@@ -338,7 +336,6 @@ async def test_settings_application_owner_can_suppress_language_view_reload(
             render_settings=lambda *args, **_kwargs: renders.append(args[0])
             or SettingsRenderResult(True)
         ),
-        config_path=Path("settings.json"),
         current_settings=lambda: settings.canonical,
     )
     projection.remember_all(settings.canonical)
@@ -393,7 +390,6 @@ async def test_settings_application_owner_names_degrading_runtime_apply_exceptio
         presentation=SimpleNamespace(
             render_settings=lambda *_args, **_kwargs: SettingsRenderResult(True)
         ),
-        config_path=Path("settings.json"),
         current_settings=lambda: settings.canonical,
     )
     projection.remember_all(settings.canonical)
@@ -456,7 +452,6 @@ async def test_settings_application_owner_owns_direct_persistence_sequence() -> 
         presentation=SimpleNamespace(
             render_settings=lambda *_args, **_kwargs: SettingsRenderResult(True)
         ),
-        config_path=Path("settings.json"),
         current_settings=lambda: settings.canonical,
     )
     projection.remember_all(settings.canonical)
@@ -503,7 +498,6 @@ async def test_direct_runtime_failure_finalizes_commit_and_preserves_it_on_next_
             presentation=SimpleNamespace(
                 render_settings=lambda *_args, **_kwargs: SettingsRenderResult(True)
             ),
-            config_path=settings.path,
             current_settings=lambda: settings.canonical,
         )
         projection.remember_all(current)
@@ -588,7 +582,6 @@ async def test_routed_mutation_cancellation_finalizes_committed_settings(
         presentation=SimpleNamespace(
             render_settings=lambda *_args, **_kwargs: SettingsRenderResult(True)
         ),
-        config_path=settings.path,
         current_settings=lambda: settings.canonical,
     )
     projection.remember_all(current)
@@ -633,7 +626,6 @@ async def test_desktop_caption_change_reaches_the_runtime_with_the_replaced_sett
         presentation=SimpleNamespace(
             render_settings=lambda *_args, **_kwargs: SettingsRenderResult(True)
         ),
-        config_path=settings.path,
         current_settings=lambda: settings.canonical,
     )
     projection.remember_all(current)
@@ -699,7 +691,6 @@ async def test_activation_notice_edit_commits_or_restores_without_generic_runtim
 
     projection = SettingsProjectionOwner(
         presentation=SimpleNamespace(render_settings=render_settings),
-        config_path=settings.path,
         current_settings=lambda: settings.canonical,
     )
     projection.remember_all(current)

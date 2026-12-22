@@ -1879,12 +1879,7 @@ def test_stt_startup_failure_identity_survives_persisted_redaction_without_exter
             log_file=log_file,
         ),
     )
-    capture = CaptureDiagnosticsAdapter(
-        debug_allowed=lambda: False,
-        capture_fault_profile=lambda: "none",
-        log_diagnostic=runtime_logging.emit_diagnostic,
-        log_basic=runtime_logging.emit_basic,
-    )
+    capture = CaptureDiagnosticsAdapter(log_basic=runtime_logging.emit_basic)
     local_asr = LocalASRDiagnosticsOwner(
         basic_log_sink=lambda message, level: runtime_logging.emit_basic(message, level=level),
         diagnostic_log_sink=runtime_logging.emit_diagnostic,

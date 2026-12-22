@@ -52,9 +52,12 @@ def test_photo_status_snapshot_exposes_helium_remaining() -> None:
 async def test_photo_gemini_fallback_persists_through_settings_application(tmp_path) -> None:
     app, settings = persistent_application(tmp_path, FakeRuntimeEffects([]))
 
-    result = await app.apply_settings_change(PhotoGeminiFallbackSettingsIntent("flash-lite"))
+    await app.apply_settings(
+        materialize_immediate_settings_intent(
+            settings.require_committed(), PhotoGeminiFallbackSettingsIntent("flash-lite")
+        )
+    )
 
-    assert result.saved
     assert settings.require_committed().intent.photo.gemini_fallback == "flash-lite"
     assert load_vnext_settings(settings.path).settings.intent.photo.gemini_fallback == "flash-lite"
     assert (

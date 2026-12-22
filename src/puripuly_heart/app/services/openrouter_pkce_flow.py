@@ -60,11 +60,6 @@ class OpenRouterPkceFlowOwner:
         default=None,
         repr=False,
     )
-    _active_client: object | None = field(
-        init=False,
-        default=None,
-        repr=False,
-    )
 
     @property
     def runtime(self) -> OAuthRuntime | None:
@@ -73,14 +68,6 @@ class OpenRouterPkceFlowOwner:
     @runtime.setter
     def runtime(self, runtime: OAuthRuntime | None) -> None:
         self._runtime = runtime
-
-    @property
-    def active_client(self) -> object | None:
-        return self._active_client
-
-    @active_client.setter
-    def active_client(self, client: object | None) -> None:
-        self._active_client = client
 
     def get_runtime(self) -> OAuthRuntime:
         if self._runtime is None:
@@ -96,30 +83,11 @@ class OpenRouterPkceFlowOwner:
         client = self.client_factory()
         client.open_browser = open_browser
         client.authorization_url_sink = authorization_url_sink
-        self._active_client = client
-        try:
-            return await self.get_runtime().run_openrouter_pkce_flow(client)
-        finally:
-            if self._active_client is client:
-                self._active_client = None
-
-    def reopen_authorization_url(self) -> bool:
-        runtime = self._runtime
-        if runtime is not None and runtime.reopen_openrouter_pkce_authorization_url():
-            return True
-        client = self._active_client
-        if client is None:
-            return False
-        reopen = getattr(client, "reopen_authorization_url", None)
-        return bool(reopen()) if callable(reopen) else False
+        return await self.get_runtime().run_openrouter_pkce_flow(client)
 
     async def close(self) -> None:
-        runtime = self._runtime
-        try:
-            if runtime is not None:
-                await runtime.close()
-        finally:
-            self._active_client = None
+        if self._runtime is not None:
+            await self._runtime.close()
 
 
 @dataclass(slots=True)

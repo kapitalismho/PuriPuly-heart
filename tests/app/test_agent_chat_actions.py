@@ -10,7 +10,6 @@ from puripuly_heart.app.ports.provider_verifier import ProviderCredentialVerific
 from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
 from puripuly_heart.app.services.agent_chat.provider_setup import official_link_destination
 from puripuly_heart.app.services.agent_chat.secure_entry import AgentSecureEntryController
-from puripuly_heart.ui.app import TranslatorApp
 from tests.app.test_agent_chat import Records, Responses, answer, tool
 from tests.app.test_agent_chat_report import ReportResponses, contents, proposal
 from tests.helpers.agent_chat import failure
@@ -45,16 +44,11 @@ async def settle_notices(owner):
 
 
 @pytest.mark.asyncio
-async def test_fixed_official_action_activation_never_trusts_mutable_model_metadata(monkeypatch):
+async def test_fixed_official_action_activation_never_trusts_mutable_model_metadata():
     transport = Responses(setup_call(), answer("Use the official provider setup."), answer())
     owner = AgentChatOwner(Records(), transport, localize=str)
-    app = TranslatorApp.__new__(TranslatorApp)
-    app._shutting_down = False
     opened = []
-    monkeypatch.setattr(
-        "puripuly_heart.ui.app.webbrowser.open", lambda url: opened.append(url) or True
-    )
-    owner.bind_setup_actions(app._activate_agent_setup_action)
+    owner.bind_setup_actions(lambda action: opened.append(action) or {"status": "opened"})
     await owner.start()
     try:
         await owner.send("Help configure an API key")
@@ -69,7 +63,8 @@ async def test_fixed_official_action_activation_never_trusts_mutable_model_metad
         owner.snapshot.tool_results[0].result["links"][0]["url"] = "https://untrusted.invalid"
         assert owner.mark_setup_action_displayed(action.id)["status"] == "displayed"
         assert owner.activate_setup_action(action.id)["status"] == "opened"
-        assert opened == [official_link_destination(action.action_id)]
+        assert opened == [action.action_id]
+        assert official_link_destination(action.action_id) is not None
         clicked = next(item for item in owner.snapshot.setup_actions if item.id == action.id)
         assert clicked.clicked and clicked.displayed
         assert owner.activate_setup_action("https://untrusted.invalid")["status"] == "rejected"
@@ -298,7 +293,7 @@ async def test_user_cancelled_secure_entry_reaches_next_message_without_resuming
 
 
 @pytest.mark.asyncio
-async def test_account_actions_only_open_existing_user_auth_or_fixed_public_usage(monkeypatch):
+async def test_account_actions_only_open_existing_user_auth_or_fixed_public_usage():
     control = Records()
     control.values["accounts.status"] = {
         "chatgpt": {"signed_in": False, "in_progress": False, "email": "private@example.invalid"},
@@ -314,16 +309,8 @@ async def test_account_actions_only_open_existing_user_auth_or_fixed_public_usag
         answer("Account setup actions are available."),
     )
     owner = AgentChatOwner(control, transport, localize=str)
-    app = TranslatorApp.__new__(TranslatorApp)
-    app._shutting_down = False
     opened = []
-    app.show_chatgpt_auth_dialog = lambda **options: opened.append(("chatgpt", options))
-    app.show_qq_managed_auth_dialog = lambda: opened.append(("qq", {}))
-    app.show_discord_managed_auth_dialog = lambda **options: opened.append(("discord", options))
-    monkeypatch.setattr(
-        "puripuly_heart.ui.app.webbrowser.open", lambda url: opened.append(url) or True
-    )
-    owner.bind_setup_actions(app._activate_agent_setup_action)
+    owner.bind_setup_actions(lambda action: opened.append(action) or {"status": "opened"})
     await owner.start()
     try:
         await owner.send("Show account setup options")
@@ -336,10 +323,9 @@ async def test_account_actions_only_open_existing_user_auth_or_fixed_public_usag
             assert owner.activate_setup_action(action.id)["status"] == "rejected"
             owner.mark_setup_action_displayed(action.id)
             assert owner.activate_setup_action(action.id)["status"] == "opened"
-        assert ("chatgpt", {"enable_translation": False}) in opened
-        assert ("qq", {}) in opened and ("discord", {"preview": False}) in opened
+        assert opened == [action.action_id for action in actions]
         usage = next(item for item in actions if item.kind == "public_usage")
-        assert official_link_destination(usage.action_id) in opened
+        assert official_link_destination(usage.action_id) is not None
         assert "private@example.invalid" not in repr(
             (owner.snapshot, transport.requests, owner.report_archive)
         )

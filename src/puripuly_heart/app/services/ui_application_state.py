@@ -30,6 +30,3 @@ class UiApplicationStateOwner:
     def compatibility_settings(self) -> AppSettingsVNext | None:
         settings = self._runtime.compatibility_settings
         return copy.deepcopy(settings) if settings is not None else None
-
-    def overlay_calibration(self) -> object:
-        return copy.deepcopy(self._runtime.overlay_calibration)

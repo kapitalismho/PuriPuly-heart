@@ -428,7 +428,6 @@ async def test_runtime_failure_compensation_preserves_overlapping_managed_commit
         presentation=SimpleNamespace(
             render_settings=lambda *args, **kwargs: SettingsRenderResult(True)
         ),
-        config_path=owner.path,
         current_settings=lambda: owner.canonical,
     )
     projection.remember_all(committed)

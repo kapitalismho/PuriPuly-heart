@@ -704,7 +704,7 @@ async def test_stop_drains_both_slots_but_abort_rejects_late_tails(channel):
 
 
 @pytest.mark.asyncio
-async def test_legacy_real_input_uses_same_handover_and_explicit_verifier_is_separate():
+async def test_legacy_real_input_uses_same_handover():
     factory = SocketFactory()
     backend = qwen.QwenAudioStreamingSTTBackend(api_key="offline", websocket_factory=factory)
     session = await backend.open_session()
@@ -723,13 +723,6 @@ async def test_legacy_real_input_uses_same_handover_and_explicit_verifier_is_sep
     assert (await reader.__anext__()).text == "A"
     assert (await reader.__anext__()).text == "B"
     await session.close()
-    probe_factory = SocketFactory([ScriptedSocket(finish=True)])
-    assert await qwen.QwenAudioStreamingSTTBackend.verify_api_key(
-        "offline", websocket_factory=probe_factory
-    )
-    assert len(probe_factory.sockets) == 1 and probe_factory.sockets[0].closed
-    assert not any(isinstance(value, bytes) for value in probe_factory.sockets[0].sent)
-    assert await qwen.QwenAudioStreamingSTTBackend.verify_api_key("") is False
 
 
 @pytest.mark.asyncio

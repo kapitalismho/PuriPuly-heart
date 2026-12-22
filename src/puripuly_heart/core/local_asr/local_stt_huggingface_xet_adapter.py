@@ -46,22 +46,14 @@ def _default_worker_command(
     request_path: Path,
     event_path: Path,
 ) -> Sequence[str]:
-    layout = current_runtime_layout()
-    command = [str(layout.host_executable)]
-    if layout.host_kind == "source":
-        command.extend(["-m", "puripuly_heart.main"])
-    else:
-        command.append("--headless")
-    command.extend(
-        [
-            "hf-xet-download-worker",
-            "--request-file",
-            str(request_path),
-            "--event-file",
-            str(event_path),
-        ]
+    return (
+        *current_runtime_layout().host_command,
+        "hf-xet-download-worker",
+        "--request-file",
+        str(request_path),
+        "--event-file",
+        str(event_path),
     )
-    return command
 
 
 def _worker_payload(request: HuggingFaceDownloadRequest) -> dict[str, object]:

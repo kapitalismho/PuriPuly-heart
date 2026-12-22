@@ -786,7 +786,6 @@ class SettingsRuntimeEffectsAdapter:
         ):
             self._projection.render(
                 settings,
-                preserve_custom_vocab_draft=True,
             )
 
         if transition.previous_locale != settings.intent.ui.locale:

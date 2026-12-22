@@ -12,7 +12,6 @@ from importlib.metadata import Distribution
 from pathlib import Path
 
 import pytest
-from packaging.requirements import Requirement
 
 from puripuly_heart.release_evidence.native_distribution import (
     NativeArtifactLayout,
@@ -77,90 +76,29 @@ def test_native_layout_rejects_ambiguous_archive_ownership(
         NativeArtifactLayout.load(altered)
 
 
-@pytest.fixture
-def locked_scroll_wheel(tmp_path: Path) -> tuple[Path, Path, str]:
-    repo = tmp_path / "checkout with spaces"
-    wheel = repo / "extensions/puri_scroll/wheels/puri_scroll-0.2.0-py3-none-any.whl"
-    wheel.parent.mkdir(parents=True)
-    wheel.write_bytes(b"selected wheel bytes")
-    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
-    (repo / "uv.lock").write_text(
-        '[[package]]\nname = "puri-scroll"\nversion = "0.2.0"\n'
-        f'source = {{ path = "{wheel.relative_to(repo).as_posix()}" }}\n'
-        f'wheels = [{{ filename = "{wheel.name}", hash = "sha256:{digest}" }}]\n',
-        encoding="utf-8",
-    )
-    return repo, wheel, digest
-
-
-def _wheel_requirement(repo: Path, wheel: Path, digest: str) -> str:
-    return f"./{wheel.relative_to(repo).as_posix()} \\\n    --hash=sha256:{digest}\n"
-
-
-def test_requirement_filter_removes_viewer_and_replaces_soxr_as_whole_stanzas(
-    tmp_path: Path, locked_scroll_wheel: tuple[Path, Path, str]
+def test_requirement_filter_replaces_soxr_and_applies_markers_as_whole_stanzas(
+    tmp_path: Path,
 ) -> None:
-    repo, wheel, digest = locked_scroll_wheel
     source = tmp_path / "requirements.txt"
     destination = tmp_path / "native.txt"
     source.write_text(
         "# generated\n"
-        "flet==1.0.0 \\\n    --hash=sha256:flet\n"
-        "flet-desktop==1.0.0 \\\n    --hash=sha256:viewer\n"
-        + _wheel_requirement(repo, wheel, digest)
-        + "six==1.17.0 \\\n    --hash=sha256:six\n"
+        "numpy==2.5.1 \\\n    --hash=sha256:numpy\n"
         "proc-tap==1.1.1 ; platform_machine == 'AMD64' \\\n    --hash=sha256:proc\n"
-        "psutil==7.2.2 ; sys_platform == 'win32' \\\n    --hash=sha256:psutil\n"
-        "scipy==1.18.0 ; platform_machine == 'AMD64' \\\n    --hash=sha256:scipy\n"
         "jeepney==0.9.0 ; sys_platform == 'linux' \\\n    --hash=sha256:jeepney\n"
         "soxr==1.2.0 \\\n    --hash=sha256:soxr\n"
         "    # via product\n",
         encoding="utf-8",
     )
 
-    filter_requirements(source, destination, repo)
-    requirements = {
-        requirement.name: requirement
-        for line in destination.read_text(encoding="utf-8").splitlines()
-        if line and not line[0].isspace() and not line.startswith("#")
-        for requirement in [Requirement(line.rstrip().removesuffix("\\").strip())]
+    assert filter_requirements(source, destination) == {
+        "requirements": ["numpy", "proc-tap", "soxr"]
     }
-    assert set(requirements) == {"flet", "puri-scroll", "six", "proc-tap", "psutil", "scipy"}
-    assert requirements["puri-scroll"].url == wheel.as_uri()
-    assert (
-        f"puri-scroll @ {wheel.as_uri()} \\\n    --hash=sha256:{digest}"
-        in destination.read_text(encoding="utf-8")
-    )
-    for requirement in requirements.values():
-        assert requirement.marker is None or requirement.marker.evaluate(
-            {"platform_machine": "x86_64", "sys_platform": "win32"}
-        )
-
-
-def test_fixture_installs_hash_pinned_wheel_and_dependency_closure(
-    tmp_path: Path, locked_scroll_wheel: tuple[Path, Path, str]
-) -> None:
-    repo, wheel, digest = locked_scroll_wheel
-    source = tmp_path / "export.txt"
-    destination = tmp_path / "fixture" / "requirements.txt"
-    source.write_text(
-        _wheel_requirement(repo, wheel, digest)
-        + "flet==1.1.4 \\\n    --hash=sha256:flet\n"
-        + "httpx==0.28.1 ; sys_platform != 'emscripten' \\\n    --hash=sha256:httpx\n",
-        encoding="utf-8",
-    )
-    filter_requirements(source, destination, repo, for_flet_fixture=True)
-
     assert destination.read_text(encoding="utf-8") == (
-        "--only-binary :all:\n"
-        f"puri-scroll @ {wheel.as_uri()} \\\n    --hash=sha256:{digest}\n"
-        "flet==1.1.4 \\\n    --hash=sha256:flet\n"
-        "httpx==0.28.1 \\\n    --hash=sha256:httpx\n"
+        "# generated\n"
+        "numpy==2.5.1 \\\n    --hash=sha256:numpy\n"
+        "proc-tap==1.1.1 \\\n    --hash=sha256:proc\n"
     )
-
-    wheel.write_bytes(b"different same-version wheel bytes")
-    with pytest.raises(ValueError, match="differs from uv.lock"):
-        filter_requirements(source, destination, repo, for_flet_fixture=True)
 
 
 def test_finalized_soxr_wheel_owns_both_native_runtime_files(tmp_path: Path) -> None:
@@ -349,15 +287,10 @@ def test_runtime_build_rejects_uncompilable_dependency(tmp_path: Path) -> None:
         compile_runtime(tmp_path, layout)
 
 
-@pytest.mark.parametrize(
-    "runtime_fixture",
-    ["staged_archive_runtime", "staged_compact_archive_runtime"],
-    ids=["full-flet", "compact-flet"],
-)
 def test_bundle_cli_and_manifest_preserve_required_payload(
-    tmp_path: Path, request: pytest.FixtureRequest, runtime_fixture: str
+    tmp_path: Path, staged_archive_runtime: tuple[Path, Path, dict[str, object]]
 ) -> None:
-    layout, bytecode, compiled = request.getfixturevalue(runtime_fixture)
+    layout, bytecode, compiled = staged_archive_runtime
     assert (
         main(
             [
@@ -391,7 +324,6 @@ def test_bundle_cli_and_manifest_preserve_required_payload(
         entry for entry in compiled["bytecode"] if entry["source"] == "app/product_bootstrap.py"
     ]
     assert "sdk_probe.pyc" in {entry["path"] for entry in bundled["stdlib_archive"]["members"]}
-    assert not any("/__pycache__/" in path and "/flet/" in path for path in inventory)
     assert "app/puripuly_heart/data/payload.txt" in inventory
     assert "app/puripuly_heart/data/prompts/system.txt" in inventory
 
@@ -437,12 +369,12 @@ def test_release_target_requires_worker_local_crt_even_with_app_root_copies(
 def test_bundled_voice_input_actions_resolve_for_either_selected_hand(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    staged_compact_archive_runtime: tuple[Path, Path, dict[str, object]],
+    staged_archive_runtime: tuple[Path, Path, dict[str, object]],
 ) -> None:
     from puripuly_heart.core.voice_input.process import launch_paths
     from puripuly_heart.runtime_layout import current_runtime_layout
 
-    layout, bytecode, _ = staged_compact_archive_runtime
+    layout, bytecode, _ = staged_archive_runtime
     relative = Path("puripuly_heart/data/voice_input")
     source = Path(__file__).resolve().parents[2] / "src" / relative
     shutil.copytree(source, tmp_path / "app" / relative)
@@ -504,11 +436,8 @@ def test_bundling_identical_inputs_produces_identical_archives(
         "missing-bytecode",
         "malformed-bytecode",
         "missing-evidence",
-        "missing-icons",
-        "missing-package-init",
         "invalid-archive-path",
         "existing-archive",
-        "native-flet",
         "native-app",
         "native-app-data",
         "sourceless-module",
@@ -520,13 +449,13 @@ def test_bundling_identical_inputs_produces_identical_archives(
 )
 def test_bundle_failure_preserves_every_remaining_staged_input(
     tmp_path: Path,
-    staged_compact_archive_runtime: tuple[Path, Path, dict[str, object]],
+    staged_archive_runtime: tuple[Path, Path, dict[str, object]],
     damage: str,
 ) -> None:
-    layout, bytecode, evidence = staged_compact_archive_runtime
+    layout, bytecode, evidence = staged_archive_runtime
     if damage == "invalid-archive-path":
         payload = json.loads(layout.read_text(encoding="utf-8"))
-        payload["python_archive"] = "site-packages/flet/python.zip"
+        payload["python_archive"] = "site-packages/mixed/python.zip"
         layout = tmp_path / "invalid-layout.json"
         layout.write_text(json.dumps(payload), encoding="utf-8")
     elif damage == "existing-archive":
@@ -534,7 +463,7 @@ def test_bundle_failure_preserves_every_remaining_staged_input(
     entry = next(
         item
         for item in evidence["bytecode"]
-        if item["source"] == "app/puripuly_heart/ui/consumer.py"
+        if item["source"] == "app/puripuly_heart/core/consumer.py"
     )
     compiled_path = tmp_path / entry["path"]
     if damage == "missing-bytecode":
@@ -544,12 +473,6 @@ def test_bundle_failure_preserves_every_remaining_staged_input(
         compiled_path.write_bytes(data)
     elif damage == "missing-evidence":
         evidence["bytecode"].remove(entry)
-    elif damage == "missing-icons":
-        (tmp_path / "site-packages/flet/controls/material/icons.json").unlink()
-    elif damage == "missing-package-init":
-        (tmp_path / "site-packages/flet/__init__.py").unlink()
-    elif damage == "native-flet":
-        (tmp_path / "site-packages/flet/unsupported.pyd").write_bytes(b"native")
     elif damage == "native-app":
         (tmp_path / "app/puripuly_heart/unsupported.pyd").write_bytes(b"native")
     elif damage == "native-app-data":
@@ -586,7 +509,8 @@ def test_validate_target_requires_the_deployed_python_archive(
     layout_path, _, _ = staged_archive_runtime
     layout = NativeArtifactLayout.load(layout_path)
     for key in (
-        "host_executable",
+        "window_executable",
+        "core_executable",
         "console_executable",
         "python_executable",
         "overlay_executable",
@@ -606,7 +530,7 @@ def test_validate_target_requires_the_deployed_python_archive(
 
 
 def test_dependency_index_verification_observes_new_shadowing_package(
-    tmp_path: Path, staged_compact_bundled_runtime: tuple[Path, Path, dict[str, object]]
+    tmp_path: Path, staged_bundled_runtime: tuple[Path, Path, dict[str, object]]
 ) -> None:
     dependencies = tmp_path / "site-packages"
     archive = tmp_path / "app/python.zip"
@@ -639,10 +563,10 @@ def test_dependency_index_verification_observes_new_shadowing_package(
 )
 def test_archive_composition_rejects_corrupt_or_ambiguous_members(
     tmp_path: Path,
-    staged_compact_bundled_runtime: tuple[Path, Path, dict[str, object]],
+    staged_bundled_runtime: tuple[Path, Path, dict[str, object]],
     damage: str,
 ) -> None:
-    layout, bytecode, bundled = staged_compact_bundled_runtime
+    layout, bytecode, bundled = staged_bundled_runtime
     stdlib = damage.startswith("stdlib-")
     archive_path = tmp_path / bundled["stdlib_archive" if stdlib else "archive"]["path"]
     with zipfile.ZipFile(archive_path) as original:

@@ -8,9 +8,13 @@ from uuid import UUID
 
 from puripuly_heart.app.ports.ui_application import UiApplicationPort
 from puripuly_heart.app.ports.ui_presentation import SettingsRenderResult
+from puripuly_heart.app.ports.vrchat_osc_presence import VrchatOscPresencePort
 from puripuly_heart.app.services.application_shutdown import application_shutdown_callback
+from puripuly_heart.app.services.ui_event_bridge import UIEventBridge
+from puripuly_heart.app.services.ui_event_projection import HistoryProjection
 from puripuly_heart.composition.application_runtime import compose_application_runtime
 from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
+from puripuly_heart.core.i18n import available_locales, get_locale, set_locale, t
 from puripuly_heart.core.lifecycle import SHUTDOWN_PHASE_CLOSE_LOGGING_DIAGNOSTICS
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.readings import ReadingService
@@ -19,9 +23,6 @@ from puripuly_heart.core.runtime_logging import (
     install_headless_console_privacy_filter,
 )
 from puripuly_heart.domain.events import SelfTurnPresentation
-from puripuly_heart.ui.event_dispatch import UIEventBridge
-from puripuly_heart.ui.event_projection import HistoryProjection
-from puripuly_heart.ui.i18n import available_locales, get_locale, set_locale, t
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +38,6 @@ class _HeadlessDashboard:
         text: str,
         *,
         language_code: str | None = None,
-        debug_prefix: str | None = None,
         utterance_id: UUID | None = None,
     ) -> bool:
         self.transcript = text
@@ -48,7 +48,6 @@ class _HeadlessDashboard:
         text: str,
         *,
         language_code: str | None = None,
-        debug_prefix: str | None = None,
         utterance_id: UUID | None = None,
     ) -> bool:
         self.translation = text
@@ -74,11 +73,6 @@ class _HeadlessDashboard:
 
 
 class _HeadlessHistory:
-    def append_entry(
-        self, source: str, text: str, *, translated: bool = False, language_code: str | None = None
-    ) -> None:
-        pass
-
     def publish_self_turn(self, snapshot: SelfTurnPresentation, *, source: str) -> None:
         pass
 
@@ -89,7 +83,6 @@ class _HeadlessHistory:
 class HeadlessApplicationPresentation:
     """Nonvisual scheduling, localization, event consumption and interaction state."""
 
-    debug_ui_preview = False
     mic_final_sink = None
 
     def __init__(self) -> None:
@@ -173,7 +166,6 @@ class HeadlessApplicationPresentation:
             dashboard_destination=self.dashboard,
             history_destination=_HeadlessHistory(),
             get_language_codes=app.get_event_language_codes,
-            is_translation_enabled=lambda: app.state().translation_enabled,
             get_stt_state=lambda: app.state().stt_state,
             clear_managed_auth_pending=app.clear_managed_auth_pending_state,
             on_github_star_translation_success=app.schedule_github_star_prompt_translation_success_observed,
@@ -200,9 +192,6 @@ class HeadlessApplicationPresentation:
 
     def set_dashboard_launch_input_hint(self, *, first_launch: bool) -> None:
         self._remember("launch_input_hint_first_launch", first_launch)
-
-    def dashboard_translation_enabled(self) -> bool:
-        return bool(self.projections.get("translation_enabled", False))
 
     def set_dashboard_managed_auth_pending(self, pending: bool) -> None:
         self._remember("managed_auth_pending", pending)
@@ -262,14 +251,12 @@ class HeadlessApplicationPresentation:
         general: object,
         prompt: object,
         overlay: object,
-        config_path: Path,
-        preserve_custom_vocab_draft: bool = False,
     ) -> SettingsRenderResult:
         self._remember("settings", (provider, general, prompt, overlay))
         return SettingsRenderResult(True)
 
     def refresh_settings_after_openrouter_pkce_success(
-        self, *, provider: object, prompt: object, config_path: Path
+        self, *, provider: object, prompt: object
     ) -> SettingsRenderResult:
         self._remember("provider", provider)
         self._remember("prompt", prompt)
@@ -295,35 +282,6 @@ class HeadlessApplicationPresentation:
             },
         )
 
-    def add_history_entry(self, *args: Any, **kwargs: Any) -> None:
-        pass
-
-    def get_event_language_codes(self) -> tuple[str | None, str | None]:
-        app = self.application
-        return app.get_event_language_codes() if app is not None else (None, None)
-
-    def is_event_translation_enabled(self) -> bool:
-        app = self.application
-        return app.state().translation_enabled if app is not None else False
-
-    def get_event_stt_state(self) -> object | None:
-        app = self.application
-        return app.state().stt_state if app is not None else None
-
-    def clear_managed_auth_pending_state(self) -> None:
-        self._remember("managed_auth_pending", False)
-
-    def show_snackbar(self, *args: Any, **kwargs: Any) -> None:
-        logger.warning("Application notification received")
-
-    def on_github_star_translation_success(self) -> None:
-        app = self.application
-        if app is not None:
-            app.schedule_github_star_prompt_translation_success_observed()
-
-    def on_overlay_state_changed(self, **kwargs: Any) -> None:
-        self._remember("overlay_state", kwargs)
-
     def on_desktop_overlay_state_changed(self, *args: Any, **kwargs: Any) -> None:
         self._remember("desktop_overlay_state", (args, kwargs))
 
@@ -334,31 +292,13 @@ class HeadlessApplicationPresentation:
     def show_founder_letter_dialog(self) -> bool:
         return False
 
-    async def close_after_launch_tasks(self) -> None:
-        tasks = tuple(self.tasks)
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-            for task in tasks:
-                self._on_task_done(task)
-
-    async def close_github_star_prompt_runtime(self) -> None:
-        app = self.application
-        if app is not None:
-            await app.close_github_star_prompt_runtime()
-
-    async def close_oauth_runtime(self) -> None:
-        app = self.application
-        if app is not None:
-            await app.close_managed_auth_tasks()
-
 
 def compose_headless_application(
     config_path: Path,
     *,
     presentation: HeadlessApplicationPresentation | None = None,
     runtime_logging_sinks: RuntimeLoggingSinks | None = None,
+    vrchat_osc_presence: VrchatOscPresencePort | None = None,
 ) -> UiApplicationPort:
     detach_privacy_filter = install_headless_console_privacy_filter(runtime_logging_sinks)
     try:
@@ -367,6 +307,7 @@ def compose_headless_application(
             presentation=presentation,
             config_path=config_path,
             runtime_logging_sinks=runtime_logging_sinks,
+            vrchat_osc_presence=vrchat_osc_presence,
         )
         presentation.application = application
         application.register_application_shutdown_callbacks(

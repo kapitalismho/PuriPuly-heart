@@ -8,9 +8,6 @@ from puripuly_heart.app.services.canonical_settings_persistence import SettingsO
 from puripuly_heart.app.services.desktop_overlay_application import (
     DesktopOverlayApplicationOwner,
 )
-from puripuly_heart.app.services.overlay.overlay_calibration_application import (
-    OverlayCalibrationApplicationOwner,
-)
 from puripuly_heart.app.wiring.wiring_audio_test import AudioTestRuntime
 from puripuly_heart.app.wiring.wiring_managed_account import ManagedAccountComponents
 from puripuly_heart.app.wiring.wiring_runtime_pipeline import RuntimePipelineHandle
@@ -25,7 +22,6 @@ class ApplicationUiStateAdapter:
     pipeline: RuntimePipelineHandle
     desktop_overlay: DesktopOverlayApplicationOwner
     managed: ManagedAccountComponents
-    calibration: OverlayCalibrationApplicationOwner
     audio_test: Callable[[], AudioTestRuntime | None]
     translation_provider_bound: Callable[[AppSettingsVNext], bool]
 
@@ -87,7 +83,3 @@ class ApplicationUiStateAdapter:
     @property
     def desktop_overlay_captions_locked(self) -> bool:
         return self.desktop_overlay.captions_locked
-
-    @property
-    def overlay_calibration(self) -> object:
-        return self.calibration.current

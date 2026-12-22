@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import io
 import json
 import re
@@ -16,8 +15,6 @@ from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
 from puripuly_heart.app.services.agent_chat.report import build_support_bundle
 from puripuly_heart.core.diagnostic_codes import DOMAIN_CODES
 from puripuly_heart.core.messages import ErrorDiagnostics
-from puripuly_heart.ui.views.agent_chat import AgentChatHooks, AgentChatView
-from puripuly_heart.ui.views.agent_chat import _texts as agent_chat_texts
 from tests.app.test_agent_chat import Records, Responses, Tokens, answer, context_of, tool
 
 
@@ -69,7 +66,7 @@ async def make_offer(owner):
 
 
 @pytest.mark.asyncio
-async def test_inline_consent_sends_complete_archive_and_static_receipt(tmp_path, monkeypatch):
+async def test_inline_consent_sends_complete_archive_and_static_receipt(tmp_path):
     current = tmp_path / "current.log"
     current.write_bytes(b"recognized synthetic sentence\ntranslated synthetic sentence\n")
     (tmp_path / "backup.log").write_bytes(b"BACKUP-MUST-NOT-BE-SENT")
@@ -96,18 +93,6 @@ async def test_inline_consent_sends_complete_archive_and_static_receipt(tmp_path
         localize=lambda key: "Sent: {ticket}" if key == "agent_chat.report.sent" else key,
     )
     await owner.start()
-    tasks = []
-
-    def run_task(factory):
-        assert inspect.iscoroutinefunction(factory)
-        task = asyncio.get_running_loop().create_task(factory())
-        tasks.append(task)
-        return task
-
-    view = AgentChatView(owner, AgentChatHooks(run_task=run_task))
-    view.did_mount()
-    opened = []
-    monkeypatch.setattr("puripuly_heart.ui.views.agent_chat.webbrowser.open", opened.append)
     try:
         long_message = "Earlier app conversation. " * 4000
         await owner.send(long_message)
@@ -119,11 +104,8 @@ async def test_inline_consent_sends_complete_archive_and_static_receipt(tmp_path
         assert owner.snapshot.messages[offer.message_index].role == "assistant"
         assert not log_reads and not transport.uploads
         assert len(transport.classifications) == 2 and len(transport.requests) == 3
-        card = view._switcher.content.content.content.controls[1]
-        assert card.on_click is not None
         before = (len(transport.classifications), len(transport.requests))
-        card.on_click(None)
-        await asyncio.gather(*tasks)
+        await owner.send_report(offer.id)
         (sent,) = owner.snapshot.report_offers
         assert sent.status == "sent" and re.fullmatch(r"PP-[0-9A-F]{16}", sent.ticket)
         assert len(log_reads) == 1 and log_reads[0] != threading.get_ident()
@@ -162,14 +144,9 @@ async def test_inline_consent_sends_complete_archive_and_static_receipt(tmp_path
         assert before == (len(transport.classifications), len(transport.requests))
         assert owner.snapshot.messages[-1].role == "assistant"
         assert owner.snapshot.messages[-1].text == f"Sent: {sent.ticket}"
-        receipt = view._switcher.content.content.content.controls[1]
-        assert sent.ticket in [text.value for text in agent_chat_texts(receipt)]
-        receipt.on_click(None)
-        assert opened == ["https://x.com/kapitalismho"]
         assert await owner.send_report(sent.id) == {"status": "sent", "ticket": sent.ticket}
         assert len(transport.uploads) == 1
     finally:
-        view.will_unmount()
         await owner.close()
 
 

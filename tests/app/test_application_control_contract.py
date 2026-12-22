@@ -1041,7 +1041,7 @@ async def test_cli_vr_compatibility_setting_replaces_running_steamvr_child(
 
 
 def test_headless_runtime_error_is_localized_in_dashboard_state(caplog) -> None:
-    from puripuly_heart.ui.i18n import t
+    from puripuly_heart.core.i18n import t
 
     presentation = HeadlessApplicationPresentation()
     presentation.set_locale("en")
@@ -1246,7 +1246,7 @@ async def test_settings_routes_converge_provider_and_general_effects(
     tmp_path, monkeypatch, route, synthetic_provider
 ):
     from puripuly_heart.app.wiring import wiring_provider_runtime
-    from puripuly_heart.ui.i18n import get_locale
+    from puripuly_heart.core.i18n import get_locale
 
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
@@ -1434,7 +1434,7 @@ async def test_failed_mixed_settings_explicit_retry_converges_without_general_on
     tmp_path, monkeypatch, retry_route, failure_mode
 ):
     from puripuly_heart.app.wiring import wiring_provider_runtime
-    from puripuly_heart.ui.i18n import get_locale
+    from puripuly_heart.core.i18n import get_locale
 
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
     path = tmp_path / "settings.json"
@@ -1575,7 +1575,7 @@ async def test_mixed_llm_options_and_managed_switch_replace_once(
     tmp_path, monkeypatch, setup, changes, provider_fails
 ):
     from puripuly_heart.app.wiring import wiring_provider_runtime
-    from puripuly_heart.ui.i18n import get_locale
+    from puripuly_heart.core.i18n import get_locale
 
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
     path = tmp_path / "settings.json"
@@ -1643,7 +1643,7 @@ async def test_mixed_general_failure_still_applies_provider_and_retains_causes(
     tmp_path, monkeypatch, provider_fails
 ):
     from puripuly_heart.app.wiring import wiring_provider_runtime
-    from puripuly_heart.ui.i18n import get_locale
+    from puripuly_heart.core.i18n import get_locale
 
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
     path = tmp_path / "settings.json"
@@ -1886,7 +1886,7 @@ async def test_declared_extension_secret_roundtrip_is_private_and_revision_safe(
         control = app.control()
         control.bind_instance("isolated-control")
         key = http_extension_secret_key("sample", "key")
-        from puripuly_heart.ui.i18n import t
+        from puripuly_heart.core.i18n import t
 
         catalog = await control.query("settings.choices", {})
         assert "sample" in catalog["choices"]["translation.http_extension_id"]
@@ -2506,11 +2506,11 @@ async def test_gui_cli_and_osc_mutations_share_revision_and_preserve_focused_edi
     tmp_path, monkeypatch, memory_osc_transports
 ):
     from puripuly_heart.app.ports.osc_control import SECONDARY_LANGUAGE_ID_BY_CODE
-    from puripuly_heart.app.ports.settings_view import LocaleSettingsIntent
     from puripuly_heart.app.wiring import wiring_managed_account
     from puripuly_heart.core.openrouter.managed_openrouter_release import (
         UnavailableManagedOpenRouterReleaseClient,
     )
+    from tests.helpers.ui_application import with_locale
 
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
     monkeypatch.setattr(
@@ -2533,7 +2533,7 @@ async def test_gui_cli_and_osc_mutations_share_revision_and_preserve_focused_edi
 
         await control._lock.acquire()
         try:
-            gui = asyncio.create_task(app.apply_settings_intent(LocaleSettingsIntent("ja")))
+            gui = asyncio.create_task(app.apply_settings(with_locale(app, "ja")))
             await asyncio.sleep(0)
             cli = await control.submit(
                 "settings.apply",
@@ -2651,7 +2651,7 @@ async def test_peer_terms_are_explicit_and_shared_acceptance_is_isolated(tmp_pat
         await app.start()
         control = app.control()
         control.bind_instance("isolated-consent")
-        from puripuly_heart.ui.i18n import t
+        from puripuly_heart.core.i18n import t
 
         terms = await control.query("consent.peer_translation", {})
         assert terms["accepted"] is False

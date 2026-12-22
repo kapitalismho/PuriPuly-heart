@@ -84,7 +84,6 @@ MANAGED_GEMMA_NOTICE_TONES = {
 
 
 OVERLAY_FAILURE_REASON_ONLY_NOTICE_REASONS = {"steamvr_not_running"}
-OVERLAY_YIELDING_NOTICE_SOURCES = {"overlay_fallback", "overlay_failure"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,7 +299,6 @@ class NoticeOrder:
 __all__ = [
     "GPU_ACTION_KEYS",
     "LOCAL_ASR_MODEL_LABEL_KEYS",
-    "OVERLAY_YIELDING_NOTICE_SOURCES",
     "CaptureNotice",
     "NoticeInputs",
     "NoticeOrder",

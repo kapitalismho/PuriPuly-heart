@@ -9,7 +9,7 @@ from puripuly_heart.app.services.voice_feedback import (
     outcome_summary,
     voice_result,
 )
-from puripuly_heart.ui.i18n import t_for_locale
+from puripuly_heart.core.i18n import t_for_locale
 
 localize = partial(t_for_locale, "en")
 

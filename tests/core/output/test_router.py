@@ -16,7 +16,6 @@ from puripuly_heart.core.output.models import (
 )
 
 FORBIDDEN_IMPORT_PREFIXES = (
-    "flet",
     "puripuly_heart.app.adapters",
     "puripuly_heart.config.settings",
     "puripuly_heart.core.openrouter.managed_openrouter_broker_client",

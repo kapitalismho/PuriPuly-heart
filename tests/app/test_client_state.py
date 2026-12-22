@@ -463,8 +463,12 @@ async def test_unsaved_caption_placement_lasts_until_the_last_client_placing_lea
             await leaving.command("overlay.calibrate", action="begin")
             await leaving.close()
             await placing.command("overlay.calibrate", action="change", field="distance", value=1.5)
-            placed = watching.sections["captions"]["calibration"]
-            assert (placed["offset_x"], placed["distance"]) == (0.2, 1.5)
+            await watching.wait(
+                lambda state: (
+                    (placed := state["captions"]["calibration"]) is not None
+                    and (placed["offset_x"], placed["distance"]) == (0.2, 1.5)
+                )
+            )
 
             await placing.close()
             await watching.wait(lambda state: state["captions"]["calibration"] is None)

@@ -43,6 +43,7 @@ _NATIVE_MARKER_ENVIRONMENT = {
     "sys_platform": "win32",
     "extra": "",
 }
+_SEPARATELY_STAGED_DEPENDENCY = "soxr"
 _SOUNDDEVICE_RUNTIME_ROOT = PurePosixPath("_sounddevice_data/portaudio-binaries")
 _SOUNDDEVICE_STANDARD_DLL = _SOUNDDEVICE_RUNTIME_ROOT / "libportaudio64bit.dll"
 _SOUNDDEVICE_ASIO_DLL = _SOUNDDEVICE_RUNTIME_ROOT / "libportaudio64bit-asio.dll"
@@ -86,7 +87,8 @@ class NativeArtifactLayout:
         if payload.pop("schema", None) != _LAYOUT_SCHEMA:
             raise ValueError(f"unexpected native artifact layout schema in {source}")
         expected = {
-            "host_executable",
+            "window_executable",
+            "core_executable",
             "console_executable",
             "python_executable",
             "application_root",
@@ -120,8 +122,10 @@ class NativeArtifactLayout:
             if value != ".":
                 _safe_relative(value)
             values[key] = value
-        if values["host_executable"] != "PuriPulyHeart.exe":
-            raise ValueError("native host executable must be PuriPulyHeart.exe")
+        if values["window_executable"] != "PuriPulyHeart.exe":
+            raise ValueError("native window executable must be PuriPulyHeart.exe")
+        if values["core_executable"] != "PuriPulyHeartCore.exe":
+            raise ValueError("native core executable must be PuriPulyHeartCore.exe")
         if values["console_executable"] != "puripuly.exe":
             raise ValueError("native console executable must be puripuly.exe")
         if values["python_executable"] != "python.exe":
@@ -157,23 +161,6 @@ class NativeArtifactLayout:
         return (
             root.resolve() if value == "." else root.resolve().joinpath(*PurePosixPath(value).parts)
         )
-
-    def render_cpp_header(self) -> str:
-        names = {
-            "host_executable": "kHostExecutable",
-            "python_executable": "kPythonExecutable",
-            "application_root": "kApplicationRoot",
-            "python_archive": "kPythonArchive",
-            "dependency_root": "kDependencyRoot",
-            "stdlib_archive": "kStdlibArchive",
-            "extension_dll_root": "kExtensionDllRoot",
-        }
-        lines = ["#pragma once", "", "namespace puripuly_layout {"]
-        for key, cpp_name in names.items():
-            value = self.values[key].replace("/", "\\\\")
-            lines.append(f'inline constexpr wchar_t {cpp_name}[] = L"{value}";')
-        lines.extend(["}", ""])
-        return "\n".join(lines)
 
 
 def _python_runtime_members(package_path: Path) -> dict[str, bytes]:
@@ -214,113 +201,46 @@ def _python_runtime_members(package_path: Path) -> dict[str, bytes]:
     return members
 
 
-def prepare_python_inputs(spec_path: Path, input_root: Path, cache_root: Path) -> dict[str, Any]:
-    versions = json.loads(spec_path.read_text(encoding="utf-8"))["versions"]
-    version = versions["python"]
-    build_release = versions["python_build_release"]
-    manifest_path = input_root / f"manifest-{build_release}.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    short_version = version.rpartition(".")[0]
-    runtime = manifest["pythons"][short_version]
-    if (
-        runtime["full_version"] != version
-        or runtime["standalone_release_date"] != versions["python_dist_release"]
-        or manifest["dart_bridge_version"] != versions["dart_bridge"]
-    ):
-        raise ValueError(f"{manifest_path.name} does not match the pinned CPython and Dart bridge")
-    package_path = input_root / f"python.{version}.nupkg"
+def stage_python_runtime(package_path: Path, target_root: Path) -> dict[str, Any]:
     members = _python_runtime_members(package_path)
-    runtime_dir = cache_root / "python-build" / f"v{version}-{build_release}"
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    runtime_path = runtime_dir / f"python-windows-for-dart-{version}.zip"
-    with zipfile.ZipFile(runtime_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, data in sorted(members.items()):
-            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_DEFLATED
-            archive.writestr(info, data)
-    return {
-        "runtime_archive": str(runtime_path),
-        "manifest": str(manifest_path),
-    }
+    for name, data in members.items():
+        destination = target_root.joinpath(*PurePosixPath(name).parts)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("xb") as stream:
+            stream.write(data)
+    return {"package": package_path.name, "files": sorted(members)}
 
 
-def _locked_scroll_wheel(repo_root: Path) -> dict[str, str]:
-    lock = tomllib.loads((repo_root / "uv.lock").read_text(encoding="utf-8"))
-    (package,) = (entry for entry in lock["package"] if entry["name"] == "puri-scroll")
-    relative = _safe_relative(package["source"]["path"])
-    wheel_path = repo_root.resolve().joinpath(*relative.parts)
-    (wheel,) = package["wheels"]
-    digest = _sha256(wheel_path)
-    if wheel["filename"] != relative.name or wheel["hash"] != f"sha256:{digest}":
-        raise ValueError(f"puri-scroll wheel differs from uv.lock: {relative}")
-    return {
-        "puri_scroll": package["version"],
-        "wheel_path": relative.as_posix(),
-        "wheel_sha256": digest,
-    }
-
-
-def filter_requirements(
-    source: Path, destination: Path, repo_root: Path, *, for_flet_fixture: bool = False
-) -> dict[str, str]:
-    wheel = _locked_scroll_wheel(repo_root)
-    excluded = set() if for_flet_fixture else {"flet-desktop", "soxr"}
+def filter_requirements(source: Path, destination: Path) -> dict[str, Any]:
     lines = source.read_text(encoding="utf-8").splitlines()
-    preamble: list[str] = []
+    kept: list[str] = []
     requirements: list[list[str]] = []
-    current: list[str] | None = None
     for line in lines:
-        starts_requirement = bool(
-            line and not line[0].isspace() and not line.startswith(("#", "--"))
-        )
-        if starts_requirement:
-            current = [line]
-            requirements.append(current)
-        elif current is None:
-            preamble.append(line)
+        if line and not line[0].isspace() and not line.startswith(("#", "--")):
+            requirements.append([line])
+        elif requirements:
+            requirements[-1].append(line)
         else:
-            current.append(line)
-    kept = list(preamble)
-    if for_flet_fixture:
-        kept.append("--only-binary :all:")
-    removed: list[str] = []
-    wheel_count = 0
+            kept.append(line)
+    names: list[str] = []
     for block in requirements:
         row = block[0].rstrip()
-        reference = row.removesuffix("\\").strip()
-        continuation = " \\" if row.endswith("\\") else ""
-        if reference.endswith(".whl"):
-            wheel_path = _safe_relative(reference.removeprefix("./"))
-            digest = f"--hash=sha256:{wheel['wheel_sha256']}"
-            hashes = [
-                line.strip().removesuffix("\\").rstrip()
-                for line in block[1:]
-                if line.lstrip().startswith("--hash=")
-            ]
-            if wheel_path.as_posix() != wheel["wheel_path"] or hashes != [digest]:
-                raise ValueError("requirements did not preserve the locked puri-scroll wheel hash")
-            uri = repo_root.resolve().joinpath(*wheel_path.parts).as_uri()
-            block[0] = f"puri-scroll @ {uri}{continuation}"
-            kept.extend(block)
-            wheel_count += 1
-            continue
-        requirement = Requirement(reference)
-        name = _canonical_name(requirement.name)
-        if name in excluded:
-            removed.append(name)
-            continue
+        requirement = Requirement(row.removesuffix("\\").strip())
         if requirement.marker is not None:
             if not requirement.marker.evaluate(_NATIVE_MARKER_ENVIRONMENT):
                 continue
-            block[0] = str(requirement).split(";", 1)[0].rstrip() + continuation
-        kept.extend(block)
-    if sorted(removed) != sorted(excluded):
-        raise ValueError(f"requirements did not contain exactly the native exclusions: {removed}")
-    if wheel_count != 1:
-        raise ValueError("requirements did not contain exactly one locked puri-scroll wheel")
+            block[0] = str(requirement).split(";", 1)[0].rstrip() + (
+                " \\" if row.endswith("\\") else ""
+            )
+        name = _canonical_name(requirement.name)
+        names.append(name)
+        if name != _SEPARATELY_STAGED_DEPENDENCY:
+            kept.extend(block)
+    if names.count(_SEPARATELY_STAGED_DEPENDENCY) != 1:
+        raise ValueError("requirements must contain soxr exactly once")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text("\n".join(kept).rstrip() + "\n", encoding="utf-8", newline="\n")
-    return wheel
+    return {"requirements": sorted(names)}
 
 
 def stage_product_metadata(site_packages: Path, pyproject_path: Path) -> dict[str, str]:
@@ -455,7 +375,8 @@ def validate_target(
     required_paths = {
         key: layout.resolve(target_root, key)
         for key in (
-            "host_executable",
+            "window_executable",
+            "core_executable",
             "console_executable",
             "python_executable",
             "python_archive",
@@ -476,6 +397,10 @@ def validate_target(
         voice_actions,
         *required_paths.values(),
         target_root / "app/product_bootstrap.pyc",
+        target_root / "flutter_windows.dll",
+        target_root / "data/app.so",
+        target_root / "data/icudtl.dat",
+        target_root / "data/flutter_assets/AssetManifest.bin",
         *(
             target_root / "app/puripuly_heart/data/fonts" / name
             for name in (
@@ -523,6 +448,13 @@ def validate_target(
     _, staged_crt = read_vc_runtime_stage(target_root, vc_runtime_path)
     if unstaged := [path for path in worker_crt if path not in staged_crt]:
         raise ValueError(f"Kanaria CRT is absent from the official staging evidence: {unstaged}")
+    dependencies = layout.resolve(target_root, "dependency_root")
+    if unwanted := sorted(
+        path.name
+        for prefix in ("flet", "scipy", "puri_scroll")
+        for path in dependencies.glob(f"{prefix}*")
+    ):
+        raise ValueError(f"native artifact contains retired dependencies: {unwanted}")
     extensions = list((target_root / "site-packages/soxr").glob("soxr_ext*.pyd"))
     if len(extensions) != 1:
         raise ValueError("native artifact must contain one soxr extension")
@@ -657,7 +589,7 @@ def _dependency_modules(root: Path) -> dict[str, str]:
             continue
         relative = path.relative_to(root)
         parents = relative.parts[:-1]
-        if relative.parts[0] == "flet" or any("." in part for part in parents):
+        if any("." in part for part in parents):
             continue
         key = (*parents, stem)
         if suffix == "py" and "__pycache__" not in path.parts:
@@ -788,8 +720,6 @@ def _archive_members(
             if stdlib
             else {
                 "puripuly_heart/__init__.pyc",
-                "flet/__init__.pyc",
-                "flet/controls/material/icons.json",
                 "_native_dependencies.index",
             }
         )
@@ -850,7 +780,6 @@ def bundle_runtime(target_root: Path, layout_path: Path, bytecode_path: Path) ->
     application_root = layout.resolve(target_root, "application_root")
     dependency_root = layout.resolve(target_root, "dependency_root")
     stdlib_root = layout.resolve(target_root, "stdlib_root")
-    flet_root = dependency_root / "flet"
     destination = layout.resolve(target_root, "python_archive")
     stdlib_destination = layout.resolve(target_root, "stdlib_archive")
     evidence = json.loads(bytecode_path.read_text(encoding="utf-8"))
@@ -863,8 +792,6 @@ def bundle_runtime(target_root: Path, layout_path: Path, bytecode_path: Path) ->
     for required in (
         application_root / "puripuly_heart" / "__init__.py",
         application_root / "product_bootstrap.py",
-        flet_root / "__init__.py",
-        flet_root / "controls" / "material" / "icons.json",
     ):
         if not required.is_file():
             raise FileNotFoundError(f"missing Python archive input: {required}")
@@ -941,14 +868,12 @@ def bundle_runtime(target_root: Path, layout_path: Path, bytecode_path: Path) ->
             source = path.relative_to(target_root).as_posix()
             suffix = path.suffix.lower()
             stdlib = root == stdlib_root
-            flet = root == dependency_root and relative.parts[0] == "flet"
             filesystem_resource = root == application_root and relative.parts[:2] == (
                 "puripuly_heart",
                 "data",
             )
             if suffix in {".pyd", ".dll", ".so", ".dylib", ".exe"} and (
                 stdlib
-                or flet
                 or (root == application_root and not (suffix == ".dll" and filesystem_resource))
             ):
                 raise ValueError(f"packed package contains unsupported native module: {path}")
@@ -991,21 +916,16 @@ def bundle_runtime(target_root: Path, layout_path: Path, bytecode_path: Path) ->
                     cleanup.append(path)
                     continue
                 member = str(PurePosixPath(name).with_suffix(".pyc"))
-                if root == dependency_root and not flet:
+                if root == dependency_root:
                     add("_native_dependencies/" + member, expected, entry)
                     archived_sources.add(source)
                     continue
                 add(member, expected, {**entry, "source_member": name}, stdlib=stdlib)
                 archived_sources.add(source)
                 cleanup.append(path)
-            elif root == application_root or (root == dependency_root and not flet):
+            elif not stdlib:
                 continue
-            add(
-                name,
-                path,
-                {"source": source},
-                stdlib=stdlib,
-            )
+            add(name, path, {"source": source}, stdlib=stdlib)
             if stdlib:
                 cleanup.append(path)
     index = marshal.dumps({"version": 1, "modules": _dependency_modules(dependency_root)})
@@ -1036,7 +956,6 @@ def bundle_runtime(target_root: Path, layout_path: Path, bytecode_path: Path) ->
     for path in set(cleanup):
         if path != bootstrap:
             path.unlink()
-    shutil.rmtree(flet_root)
     for root in input_roots:
         for directory in sorted(root.rglob("__pycache__"), reverse=True):
             shutil.rmtree(directory)
@@ -1048,254 +967,6 @@ def bundle_runtime(target_root: Path, layout_path: Path, bytecode_path: Path) ->
         "stdlib_bytecode": [],
         "archive": archive_record,
         "stdlib_archive": stdlib_record,
-    }
-
-
-def render_template(
-    template_root: Path,
-    overlay_root: Path,
-    layout_path: Path,
-    python_bootstrap_path: Path,
-) -> dict[str, str]:
-    layout = NativeArtifactLayout.load(layout_path)
-    runner_root = template_root / "{{cookiecutter.out_dir}}" / "windows" / "runner"
-    shutil.copy2(overlay_root / "windows" / "runner" / "main.cpp", runner_root / "main.cpp")
-    (runner_root / "native_layout.generated.h").write_text(
-        layout.render_cpp_header(), encoding="utf-8", newline="\n"
-    )
-    cmake_path = runner_root.parent / "CMakeLists.txt"
-    cmake = cmake_path.read_text(encoding="utf-8").replace(
-        "include(flutter/generated_plugins.cmake)",
-        "set(CMAKE_DISABLE_FIND_PACKAGE_JNI TRUE)\ninclude(flutter/generated_plugins.cmake)",
-        1,
-    )
-    cmake_path.write_text(cmake, encoding="utf-8", newline="\n")
-    lib_root = template_root / "{{cookiecutter.out_dir}}" / "lib"
-    bootstrap = python_bootstrap_path.read_text(encoding="utf-8")
-    dart_bootstrap = "const pythonScript = r'''\n" + bootstrap + "\n''';\n"
-    (lib_root / "python.dart").write_text(dart_bootstrap, encoding="utf-8", newline="\n")
-
-    runtime_path = lib_root / "native_runtime.dart"
-    runtime = runtime_path.read_text(encoding="utf-8").replace(
-        "import 'dart:io';",
-        "import 'dart:ffi';\nimport 'dart:io';",
-        1,
-    )
-    start = runtime.index("Future<String?> runPython({")
-    end = runtime.index("\n}\n", start) + 3
-    replacement = """typedef _SetEnvironmentVariableWNative = Int32 Function(
-  Pointer<Uint16>,
-  Pointer<Uint16>,
-);
-typedef _SetEnvironmentVariableWDart = int Function(
-  Pointer<Uint16>,
-  Pointer<Uint16>,
-);
-typedef _MallocNative = Pointer<Void> Function(IntPtr);
-typedef _MallocDart = Pointer<Void> Function(int);
-typedef _FreeNative = Void Function(Pointer<Void>);
-typedef _FreeDart = void Function(Pointer<Void>);
-
-void _clearNativeProductArgumentsTransport() {
-  const name = "PURIPULY_HEART_NATIVE_ARGV_JSON";
-  var runtime = DynamicLibrary.open("ucrtbase.dll");
-  var malloc = runtime.lookupFunction<_MallocNative, _MallocDart>("malloc");
-  var free = runtime.lookupFunction<_FreeNative, _FreeDart>("free");
-  var allocation = malloc((name.length + 2) * 2);
-  if (allocation.address == 0) {
-    throw StateError("Could not allocate native argv transport cleanup buffer");
-  }
-  try {
-    var nameBuffer = allocation.cast<Uint16>();
-    var units = nameBuffer.asTypedList(name.length + 2);
-    units.setRange(0, name.length, name.codeUnits);
-    units[name.length] = 0;
-    units[name.length + 1] = 0;
-    var setEnvironmentVariable = DynamicLibrary.open("kernel32.dll")
-        .lookupFunction<
-          _SetEnvironmentVariableWNative,
-          _SetEnvironmentVariableWDart
-        >("SetEnvironmentVariableW");
-    if (setEnvironmentVariable(nameBuffer, nullptr) == 0) {
-      throw StateError("Could not clear native product argv transport");
-    }
-    var emptyBuffer = nameBuffer.elementAt(name.length + 1);
-    var clearRuntimeEnvironment =
-        runtime.lookupFunction<
-          _SetEnvironmentVariableWNative,
-          _SetEnvironmentVariableWDart
-        >("_wputenv_s");
-    if (clearRuntimeEnvironment(nameBuffer, emptyBuffer) != 0) {
-      throw StateError("Could not clear native product argv runtime cache");
-    }
-  } finally {
-    free(allocation);
-  }
-}
-
-const int errorExitCode = 255;
-
-Future<String?> runPython({
-  required String moduleName,
-  required String appDir,
-  required String outLogFilename,
-  required Map<String, String> environmentVariables,
-  required List<String> args,
-}) async {
-  var encodedProductArgs =
-      environmentVariables.remove("PURIPULY_HEART_NATIVE_ARGV_JSON");
-  if (encodedProductArgs == null) {
-    throw StateError("Native product argv transport is missing");
-  }
-  var decodedProductArgs = jsonDecode(encodedProductArgs);
-  if (decodedProductArgs is! List ||
-      decodedProductArgs.any((value) => value is! String)) {
-    throw const FormatException("Invalid native product argv payload");
-  }
-  var productArgs = decodedProductArgs.cast<String>();
-  _clearNativeProductArgumentsTransport();
-  var script = pythonScript
-      .replaceAll('{module_name}', jsonEncode(moduleName))
-      .replaceAll('{argv}', jsonEncode(productArgs))
-      .replaceAll('{host_executable}', jsonEncode(Platform.resolvedExecutable))
-      .replaceAll('{error_exit_code}', errorExitCode.toString());
-  var completer = Completer<String?>();
-  var exitBytes = <int>[];
-  const maximumExitPayloadBytes = 131072;
-  StreamSubscription<Uint8List>? exitSub;
-  var finishing = false;
-
-  Future<void> finish() async {
-    if (completer.isCompleted || finishing) {
-      return;
-    }
-    finishing = true;
-    await exitSub?.cancel();
-    try {
-      var payload = jsonDecode(utf8.decode(exitBytes)) as Map<String, dynamic>;
-      var exitCode = payload["code"] as int;
-      var error = payload["error"] as String? ?? "";
-      if (exitCode == errorExitCode) {
-        completer.complete(error);
-      } else {
-        DartBridge.instance.hardExit(exitCode);
-        exit(exitCode);
-      }
-    } catch (error) {
-      completer.complete("Embedded Python returned an invalid exit payload: $error");
-    }
-  }
-
-  exitSub = _exitBridge!.messages.listen(
-    (data) {
-      exitBytes.addAll(data);
-      if (exitBytes.length > maximumExitPayloadBytes) {
-        exitBytes.removeRange(0, exitBytes.length - maximumExitPayloadBytes);
-      }
-      finish();
-    },
-    onError: (error) async {
-      await exitSub?.cancel();
-      if (!completer.isCompleted) {
-        completer.complete("Embedded Python exit bridge failed: $error");
-      }
-    },
-    onDone: finish,
-    cancelOnError: false,
-  );
-
-  SeriousPython.runProgram(
-    path.join(appDir, "$moduleName.pyc"),
-    script: script,
-    modulePaths: [
-      path.joinAll([File(Platform.resolvedExecutable).parent.path, __PYTHON_ARCHIVE__]),
-      path.joinAll([File(Platform.resolvedExecutable).parent.path, __STDLIB_ARCHIVE__]),
-    ],
-    environmentVariables: environmentVariables,
-  );
-  return completer.future;
-}
-""".replace(
-        "__PYTHON_ARCHIVE__",
-        ", ".join(
-            json.dumps(part) for part in PurePosixPath(layout.values["python_archive"]).parts
-        ),
-    ).replace("__STDLIB_ARCHIVE__", json.dumps(layout.values["stdlib_archive"]))
-    runtime_path.write_text(
-        runtime[:start] + replacement + runtime[end:], encoding="utf-8", newline="\n"
-    )
-
-    main_path = lib_root / "main.dart"
-    main = main_path.read_text(encoding="utf-8")
-    old_assets = '    assetsDir = path.join(appDir, "assets");'
-    new_assets = '    assetsDir = path.join(appDir, "puripuly_heart", "data");'
-    if main.count(old_assets) != 1:
-        raise ValueError("pinned Flet main.dart asset root changed")
-    main = main.replace(old_assets, new_assets)
-
-    old_storage = """    var appDataPath = path.join(
-        (await path_provider.getApplicationSupportDirectory()).path, "data");
-    if (!await Directory(appDataPath).exists()) {
-      await Directory(appDataPath).create(recursive: true);
-    }
-    Directory.current = appDataPath;
-
-    // FLET_APP_STORAGE_CACHE — regenerable; the OS may purge it.
-    var appCachePath = (await path_provider.getApplicationCacheDirectory()).path;
-    // FLET_APP_STORAGE_TEMP — volatile OS temp; may vanish between launches.
-    var appTempPath = (await path_provider.getTemporaryDirectory()).path;
-
-    environmentVariables.putIfAbsent("FLET_APP_STORAGE_DATA", () => appDataPath);
-    environmentVariables.putIfAbsent(
-        "FLET_APP_STORAGE_CACHE", () => appCachePath);
-    environmentVariables.putIfAbsent("FLET_APP_STORAGE_TEMP", () => appTempPath);
-"""
-    new_storage = """    var appDataPath = environmentVariables["FLET_APP_STORAGE_DATA"] ??
-        path.join(
-            (await path_provider.getApplicationSupportDirectory()).path, "data");
-    // FLET_APP_STORAGE_CACHE — regenerable; the OS may purge it.
-    var appCachePath = environmentVariables["FLET_APP_STORAGE_CACHE"] ??
-        (await path_provider.getApplicationCacheDirectory()).path;
-    // FLET_APP_STORAGE_TEMP — volatile OS temp; may vanish between launches.
-    var appTempPath = environmentVariables["FLET_APP_STORAGE_TEMP"] ??
-        (await path_provider.getTemporaryDirectory()).path;
-
-    appDataPath = appDataPath.isEmpty
-        ? appDataPath
-        : Directory(appDataPath).absolute.path;
-    appCachePath = appCachePath.isEmpty
-        ? appCachePath
-        : Directory(appCachePath).absolute.path;
-    appTempPath = appTempPath.isEmpty
-        ? appTempPath
-        : Directory(appTempPath).absolute.path;
-
-    for (var directory in [appDataPath, appCachePath, appTempPath]) {
-      var selectedDirectory = Directory(directory);
-      if (!await selectedDirectory.exists()) {
-        await selectedDirectory.create(recursive: true);
-      }
-    }
-    Directory.current = appDataPath;
-
-    environmentVariables["FLET_APP_STORAGE_DATA"] = appDataPath;
-    environmentVariables["FLET_APP_STORAGE_CACHE"] = appCachePath;
-    environmentVariables["FLET_APP_STORAGE_TEMP"] = appTempPath;
-"""
-    if main.count(old_storage) != 1:
-        raise ValueError("pinned Flet main.dart storage block changed")
-    main = main.replace(old_storage, new_storage)
-
-    old_console = """    outLogFilename = path.join(appCachePath, "console.log");
-    environmentVariables.putIfAbsent("FLET_APP_CONSOLE", () => outLogFilename);
-
-"""
-    if main.count(old_console) != 1:
-        raise ValueError("pinned Flet main.dart console block changed")
-    main_path.write_text(main.replace(old_console, ""), encoding="utf-8", newline="\n")
-    return {
-        "template_root": str(template_root),
-        "runner": str(runner_root / "main.cpp"),
     }
 
 
@@ -1338,16 +1009,13 @@ def _write_json(path: Path | None, value: Any) -> None:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
-    python_inputs = commands.add_parser("prepare-python-inputs")
-    python_inputs.add_argument("--spec", type=Path, required=True)
-    python_inputs.add_argument("--input-root", type=Path, required=True)
-    python_inputs.add_argument("--cache-root", type=Path, required=True)
-    python_inputs.add_argument("--output", type=Path, required=True)
+    python_runtime = commands.add_parser("stage-python-runtime")
+    python_runtime.add_argument("--package", type=Path, required=True)
+    python_runtime.add_argument("--target-root", type=Path, required=True)
+    python_runtime.add_argument("--output", type=Path, required=True)
     filter_parser = commands.add_parser("filter-requirements")
     filter_parser.add_argument("source", type=Path)
     filter_parser.add_argument("destination", type=Path)
-    filter_parser.add_argument("--repo-root", type=Path, required=True)
-    filter_parser.add_argument("--for-flet-fixture", action="store_true")
     filter_parser.add_argument("--output", type=Path)
     metadata = commands.add_parser("stage-product-metadata")
     metadata.add_argument("--site-packages", type=Path, required=True)
@@ -1371,12 +1039,6 @@ def _parser() -> argparse.ArgumentParser:
     wheel.add_argument("--wheel", type=Path, required=True)
     wheel.add_argument("--dll", type=Path, required=True)
     wheel.add_argument("--output", type=Path, required=True)
-    render = commands.add_parser("render-template")
-    render.add_argument("--template-root", type=Path, required=True)
-    render.add_argument("--overlay-root", type=Path, required=True)
-    render.add_argument("--layout", type=Path, required=True)
-    render.add_argument("--python-bootstrap", type=Path, required=True)
-    render.add_argument("--output", type=Path)
     compile_parser = commands.add_parser("compile-runtime")
     compile_parser.add_argument("--target-root", type=Path, required=True)
     compile_parser.add_argument("--layout", type=Path, required=True)
@@ -1401,18 +1063,10 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    if args.command == "prepare-python-inputs":
-        _write_json(args.output, prepare_python_inputs(args.spec, args.input_root, args.cache_root))
+    if args.command == "stage-python-runtime":
+        _write_json(args.output, stage_python_runtime(args.package, args.target_root))
     elif args.command == "filter-requirements":
-        _write_json(
-            args.output,
-            filter_requirements(
-                args.source,
-                args.destination,
-                args.repo_root,
-                for_flet_fixture=args.for_flet_fixture,
-            ),
-        )
+        _write_json(args.output, filter_requirements(args.source, args.destination))
     elif args.command == "stage-product-metadata":
         _write_json(
             args.output,
@@ -1436,13 +1090,6 @@ def main(argv: list[str] | None = None) -> int:
         )
     elif args.command == "finalize-soxr-wheel":
         _write_json(None, finalize_soxr_wheel(args.wheel, args.dll, args.output))
-    elif args.command == "render-template":
-        _write_json(
-            args.output,
-            render_template(
-                args.template_root, args.overlay_root, args.layout, args.python_bootstrap
-            ),
-        )
     elif args.command == "compile-runtime":
         _write_json(args.output, compile_runtime(args.target_root, args.layout))
     elif args.command == "bundle-runtime":

@@ -24,8 +24,8 @@ from puripuly_heart.app.services.agent_chat.modules import MODULE_DESCRIPTIONS
 from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
 from puripuly_heart.app.services.agent_chat.secure_entry import AgentSecureEntryController
 from puripuly_heart.core.diagnostics import serialize_diagnostics
+from puripuly_heart.core.i18n import t_for_locale
 from puripuly_heart.core.messages import ErrorDiagnostics
-from puripuly_heart.ui.i18n import t_for_locale
 
 from .app import BROWSER_TARGETS, KEY_FIELDS, START_TARGETS, BrowserStepResult, ScenarioApp
 from .judging import ADVISORY, CRITERIA, JUDGE_REVISION, code_judgment, judge, run_status

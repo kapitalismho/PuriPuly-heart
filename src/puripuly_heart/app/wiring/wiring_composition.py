@@ -310,7 +310,6 @@ def prepare_capture_runtime_dependencies() -> None:
 def create_self_capture_source_adapter(
     *,
     log_diagnostic: Callable[..., object],
-    wrap_source: Callable[[object], object],
 ) -> SelfCaptureSourceFactory:
     from puripuly_heart.app.adapters.self_capture.self_capture_source import (
         SelfCaptureSourceAdapter,
@@ -328,7 +327,6 @@ def create_self_capture_source_adapter(
         channel_decision=determine_self_mic_capture_channels,
         source_factory=SoundDeviceAudioSource,
         log_diagnostic=log_diagnostic,
-        wrap_source=wrap_source,
     )
 
 
@@ -390,7 +388,6 @@ def create_self_capture_audio_loop_adapter(
 def create_peer_capture_source_adapter(
     *,
     log_diagnostic: Callable[[str], object],
-    wrap_source: Callable[[object], object],
 ) -> PeerCaptureSourceFactory:
     from puripuly_heart.app.adapters.peer_capture.peer_capture_source import (
         PeerCaptureSourceAdapter,
@@ -406,7 +403,6 @@ def create_peer_capture_source_adapter(
         process_watcher_factory=SystemProcessIdentityWatcher,
         pipeline_factory=DesktopPeerPipeline,
         log_diagnostic=log_diagnostic,
-        wrap_source=wrap_source,
     )
 
 

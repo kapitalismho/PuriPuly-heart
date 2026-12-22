@@ -41,11 +41,7 @@ NATIVE_FAILURE_REASONS = frozenset(
         "native_acceptance_timeout",
         "runtime_replaced",
         "window_reveal_lost",
-        "window_visibility_unstable",
-        "window_observation_failed",
         "window_bounds_failed",
-        "window_native_ready_failed",
-        "window_identity_failed",
         "window_configuration_failed",
         "missing_executable",
         "invalid_manifest",
@@ -86,7 +82,6 @@ _COUNTERS = ("diagnostic_dropped", "reliable_delivery_failures", "rejected_recor
 CHILD_PHASES = frozenset(
     {
         "launched",
-        "page_configured",
         "native_ready",
         "bounds_confirmed",
         "visible_confirmed",
@@ -96,23 +91,6 @@ CHILD_PHASES = frozenset(
         "shutdown",
         "failed",
         "off",
-    }
-)
-_PORT_REASONS = frozenset(
-    {
-        "binding_changed",
-        "window_changed",
-        "window_not_found",
-        "ambiguous_window",
-        "enum_windows_failed",
-        "visible_bounds_not_retained",
-        "bounds_not_retained",
-        "native_ready_timeout",
-        "pid_file_mismatch",
-        "port_error",
-        "closed",
-        "process_unbound",
-        "canonical_bounds_missing",
     }
 )
 _CLEANUP_STAGES = frozenset(
@@ -285,43 +263,23 @@ def project_child_failure(message: Mapping[str, object]) -> dict[str, object]:
         for key, value in evidence.items():
             if key == "overlay_instance_id":
                 safe_evidence[key] = value
-            elif key == "failure_reason":
-                safe_evidence[key] = safe_failure_reason(value)
-            elif key in {"startup_phase", "port_reason", "target"}:
-                allowed = (
-                    CHILD_PHASES
-                    if key == "startup_phase"
-                    else _PORT_REASONS if key == "port_reason" else {"desktop"}
-                )
+            elif key in {"startup_phase", "target"}:
+                allowed = CHILD_PHASES if key == "startup_phase" else {"desktop"}
                 if isinstance(value, str) and value in allowed:
                     safe_evidence[key] = value
                 elif value is not None:
                     rejected += 1
-            elif key in {
-                "desktop_target",
-                "title_confirmed",
-                "visible_confirmed",
-                "bounds_confirmed",
-                "bounds_drift",
-                "endpoint_matches",
-            }:
+            elif key == "desktop_target":
                 if value is None or type(value) is bool:
                     safe_evidence[key] = value
                 else:
                     rejected += 1
-            elif key in {
-                "generation",
-                "win32_error",
-                "hwnd",
-                "hwnd_owner_pid",
-                "owner_pid",
-                "pid_file_pid",
-            }:
+            elif key == "generation":
                 if value is None or type(value) is int and 0 <= value < (1 << 63):
                     safe_evidence[key] = value
                 else:
                     rejected += 1
-            elif key in {"canonical_bounds", "observed_bounds"}:
+            elif key == "canonical_bounds":
                 if value is None or (
                     isinstance(value, (list, tuple))
                     and len(value) == 4

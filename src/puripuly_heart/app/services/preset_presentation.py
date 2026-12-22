@@ -26,16 +26,6 @@ class PresetLanguages:
 
 
 @dataclass(frozen=True, slots=True)
-class PresetEditorValues:
-    languages: PresetLanguages
-    self_stt: str
-    peer_stt: str
-    translation: str
-    self_direct: bool = False
-    peer_direct: bool = False
-
-
-@dataclass(frozen=True, slots=True)
 class PresetSlotPresentation:
     slot: int
     alias: str

@@ -14,7 +14,6 @@ from puripuly_heart.core import messages
 SERVICE_MODULE = "puripuly_heart.app.services.settings.settings_mutation"
 
 FORBIDDEN_SERVICE_IMPORT_PREFIXES = (
-    "flet",
     "keyring",
     "puripuly_heart.app.adapters",
     "puripuly_heart.app.wiring",

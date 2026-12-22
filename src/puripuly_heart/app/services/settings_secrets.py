@@ -5,7 +5,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from puripuly_heart.app.ports.settings_secrets import (
-    OpenRouterPkceSecretSnapshot,
     SettingsSecretLoadResult,
     SettingsSecretMutation,
     SettingsSecretMutationResult,
@@ -157,34 +156,6 @@ class SettingsSecretsOwner:
             for key in keys:
                 values.append((key, store.get(key) or ""))
                 snapshot = SettingsSecretValuesSnapshot(tuple(values))
-        except Exception as exc:
-            return SettingsSecretLoadResult(
-                snapshot=snapshot, diagnostics=_secret_diagnostics("secret_read", exc)
-            )
-        return SettingsSecretLoadResult(snapshot=snapshot)
-
-    def load_openrouter_pkce(
-        self,
-    ) -> SettingsSecretLoadResult[OpenRouterPkceSecretSnapshot]:
-        try:
-            store = self.secret_store_factory()
-        except Exception as exc:
-            return SettingsSecretLoadResult(
-                snapshot=None,
-                error_message="Secret storage is unavailable.",
-                diagnostics=_secret_diagnostics("store_creation", exc),
-            )
-
-        snapshot = OpenRouterPkceSecretSnapshot()
-        try:
-            snapshot = replace(
-                snapshot,
-                openrouter_api_key=store.get("openrouter_api_key") or "",
-            )
-            snapshot = replace(
-                snapshot,
-                deepseek_api_key=store.get("deepseek_api_key") or "",
-            )
         except Exception as exc:
             return SettingsSecretLoadResult(
                 snapshot=snapshot, diagnostics=_secret_diagnostics("secret_read", exc)

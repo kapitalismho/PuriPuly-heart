@@ -40,13 +40,13 @@ from puripuly_heart.core.error_messages import (
     format_error_report_for_log,
     openrouter_auth_failure_report,
 )
+from puripuly_heart.core.i18n import get_locale, set_locale, t
 from puripuly_heart.core.openrouter.authentication import OpenRouterAuthenticationError
 from puripuly_heart.core.openrouter.openrouter_pkce import (
     OpenRouterPKCEClient,
     OpenRouterPKCEExchangeResult,
 )
 from puripuly_heart.providers.llm.openrouter import OpenRouterLLMProvider
-from puripuly_heart.ui.i18n import get_locale, set_locale, t
 
 SECRET = "arbitrary-user-input-without-a-token-pattern"
 UNSAFE = f"https://user:proxy-password@host/path?code={SECRET} body={SECRET}"
@@ -113,7 +113,8 @@ async def test_manual_noncredential_http_failures_reach_ui_and_safe_metadata(
         on_message=lambda key, message: messages.append((key, message)),
     )
     controller.set_value_getter(lambda: SECRET)
-    await controller.verify_direct(SECRET)
+    controller.handle_blur(SECRET)
+    await controller.run_pending()
     assert controller.status == "error"
     assert controller.last_verified_hash == ""
     assert messages == [("snackbar.verification_failed", f"error.openrouter_auth.{reason}")]
@@ -360,7 +361,8 @@ async def test_ui_unexpected_exception_does_not_expose_secret_or_reject_key() ->
         on_message=lambda key, message: messages.append((key, message)),
     )
     controller.set_value_getter(lambda: SECRET)
-    await controller.verify_direct(SECRET)
+    controller.handle_blur(SECRET)
+    await controller.run_pending()
     assert messages == [("snackbar.verification_error", "error.openrouter_auth.tls")]
     assert controller.status == "error"
     assert SECRET not in str(messages)
@@ -471,7 +473,6 @@ async def test_unsuccessful_browser_launch_is_reported_without_callback_wait_or_
     assert messages == ["error.openrouter_auth.setup"]
     assert calls == ["browser", "closed"]
     assert routes == ["settings"]
-    assert flow.active_client is None
     assert flow.get_runtime().active_task_names == ()
     assert not (tmp_path / "settings.json").exists()
 

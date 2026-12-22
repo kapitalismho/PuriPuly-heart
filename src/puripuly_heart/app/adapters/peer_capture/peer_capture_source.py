@@ -13,7 +13,6 @@ PeerCaptureProcessSourceFactory = Callable[..., object]
 PeerCaptureProcessWatcherFactory = Callable[[], object]
 PeerCapturePipelineFactory = Callable[..., object]
 PeerCaptureDiagnosticLog = Callable[[str], object]
-PeerCaptureSourceWrapper = Callable[[object], object]
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,7 +22,6 @@ class PeerCaptureSourceAdapter:
     process_watcher_factory: PeerCaptureProcessWatcherFactory
     pipeline_factory: PeerCapturePipelineFactory
     log_diagnostic: PeerCaptureDiagnosticLog
-    wrap_source: PeerCaptureSourceWrapper
 
     def __call__(
         self,
@@ -32,7 +30,7 @@ class PeerCaptureSourceAdapter:
     ) -> object:
         raw_source = self.open_raw_source(resolved_target, output_device=config.output_device)
         return self.pipeline_factory(
-            source=self.wrap_source(raw_source),
+            source=raw_source,
             target_sample_rate_hz=config.target_sample_rate_hz,
         )
 
@@ -82,5 +80,4 @@ __all__ = [
     "PeerCaptureProcessSourceFactory",
     "PeerCaptureProcessWatcherFactory",
     "PeerCaptureSourceAdapter",
-    "PeerCaptureSourceWrapper",
 ]

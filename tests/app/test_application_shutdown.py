@@ -499,25 +499,26 @@ async def test_shutdown_registration_closes_when_shutdown_starts() -> None:
 async def test_composed_application_exposes_live_owner_snapshots_and_repeated_close(
     tmp_path,
 ) -> None:
-    from types import SimpleNamespace
 
     from puripuly_heart.composition.application_runtime import compose_application_runtime
+    from puripuly_heart.composition.client_presentation import ClientPresentation
     from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
-    from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
 
     production_access = []
+    presentation = ClientPresentation()
     app = compose_application_runtime(
-        presentation=FletUiPresentationAdapter(SimpleNamespace(debug_ui_preview=False)),
+        presentation=presentation,
         config_path=tmp_path / "settings.json",
         local_asr_evidence_sink=production_access.append,
     )
+    presentation.application = app
     await production_access[0].initialize(AppSettingsVNext())
     access = production_access[0]
     await access.start_callbacks.start_output(False)
     await access.start_application_events()
     await access.start_callbacks.open_self_ingress()
 
-    diagnostic = app.capture_application_shutdown_stall_diagnostic()
+    diagnostic = app.application_lifecycle().capture_stall_diagnostic()
     states = {state.owner_name: state for state in diagnostic.runtime_states}
 
     assert states["SelfCaptureSessionOwner"].generation == 1

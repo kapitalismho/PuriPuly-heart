@@ -20,9 +20,6 @@ from puripuly_heart.app.services.api_key_verification import (
     ApiKeyVerificationController,
 )
 from puripuly_heart.app.services.provider.provider_runtime_apply import ProviderRuntimeApplyPlan
-from puripuly_heart.app.services.settings.settings_application import (
-    settings_view_surface_snapshots,
-)
 from puripuly_heart.app.wiring import (
     wiring_capture_runtime,
     wiring_direct_voice,
@@ -59,7 +56,6 @@ from puripuly_heart.core.vad.gating import VadGating
 from puripuly_heart.providers.llm.deepseek import DeepSeekLLMProvider
 from puripuly_heart.providers.llm.openai import OpenAILLMProvider
 from puripuly_heart.providers.llm.openrouter import OpenRouterLLMProvider
-from puripuly_heart.ui.views.settings import SettingsView
 
 
 @dataclass(frozen=True)
@@ -465,15 +461,12 @@ async def test_active_byok_save_reaches_live_concrete_request_without_restart(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("route", "source_connection", "entry", "initial"),
+    ("route", "source_connection", "initial"),
     [
-        pytest.param(KOREA_ROUTE, "openrouter_korea", "cli", None, id="korea-cli-first"),
-        pytest.param(
-            KOREA_ROUTE, "openrouter_korea", "cli", OLD_CREDENTIAL, id="korea-cli-replace"
-        ),
-        pytest.param(KOREA_ROUTE, "openrouter", "settings", None, id="korea-settings-draft"),
-        pytest.param(ROUTES[-1], "openrouter", "cli", None, id="global-cli"),
-        pytest.param(ROUTES[-1], "managed", "cli", None, id="managed-to-global-cli"),
+        pytest.param(KOREA_ROUTE, "openrouter_korea", None, id="korea-cli-first"),
+        pytest.param(KOREA_ROUTE, "openrouter_korea", OLD_CREDENTIAL, id="korea-cli-replace"),
+        pytest.param(ROUTES[-1], "openrouter", None, id="global-cli"),
+        pytest.param(ROUTES[-1], "managed", None, id="managed-to-global-cli"),
     ],
 )
 async def test_browser_login_commits_route_and_applies_verified_key(
@@ -483,7 +476,6 @@ async def test_browser_login_commits_route_and_applies_verified_key(
     capsys,
     route,
     source_connection,
-    entry,
     initial,
 ):
     pkce_exchange(NEW_CREDENTIAL)
@@ -504,32 +496,12 @@ async def test_browser_login_commits_route_and_applies_verified_key(
             await _verify_explicitly(app, route, initial)
             await _assert_live_request(app, route, initial, requests)
         start = len(requests)
-        if entry == "settings":
-            provider, general, prompt, overlay = settings_view_surface_snapshots(
-                app.compatibility_settings()
-            )
-            view = SettingsView()
-            view.load_from_settings(
-                provider=provider, general=general, prompt=prompt, overlay=overlay, config_path=path
-            )
-            targets = []
-            view.on_request_openrouter_pkce = targets.append
-            view._on_llm_selected("gpt_6_luna")
-            view._on_translation_connection_selected("official_byok")
-            view._on_llm_selected(route.model)
-            view._on_translation_connection_selected(route.connection)
-            view._openrouter_pkce_button.on_click(None)
-            (target,) = targets
-            assert app.compatibility_settings().intent.translation.connection == source_connection
-            assert await app.connect_openrouter_via_pkce(target=target, launch_source="settings")
-            expected_history["gpt_6_luna"] = "official_byok"
-        else:
-            code, result = await _cli_openrouter_login(
-                path, app, control_addresses, monkeypatch, capsys
-            )
-            assert result["status"] == "applied"
-            assert result["authorization"] == "complete"
-            assert code == 0
+        code, result = await _cli_openrouter_login(
+            path, app, control_addresses, monkeypatch, capsys
+        )
+        assert result["status"] == "applied"
+        assert result["authorization"] == "complete"
+        assert code == 0
 
         selected = app.compatibility_settings().intent.translation
         assert (selected.model, selected.connection) == (route.model, route.connection)

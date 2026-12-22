@@ -14,6 +14,7 @@ import pytest
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosedError
 
+from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.overlay.bridge import OverlayBridge
 from puripuly_heart.core.overlay.diagnostics import OverlayDiagnosticsRecorder
@@ -35,7 +36,6 @@ from puripuly_heart.core.overlay.protocol import (
 )
 from puripuly_heart.core.overlay.sink import OverlayEventAdapter
 from puripuly_heart.core.readings import ReadingAnnotation, ReadingSpan
-from puripuly_heart.ui.overlay_calibration import OverlayCalibration
 
 
 def _native_auth() -> str:

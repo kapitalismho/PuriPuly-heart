@@ -37,6 +37,12 @@ class RuntimeLayout:
         return self.native_runtime_root.joinpath(*parts)
 
     @property
+    def host_command(self) -> tuple[str, ...]:
+        if self.host_kind == "native":
+            return (str(self.host_executable),)
+        return (str(self.host_executable), "-m", "puripuly_heart.main")
+
+    @property
     def window_executable(self) -> Path:
         if self.host_kind == "native":
             return self.native(WINDOW_EXECUTABLE_NAME)
@@ -82,8 +88,6 @@ class RuntimeLayout:
                 _NATIVE_PYTHON_EXECUTABLE_ENV: str(self.python_executable),
             }
         )
-        environment.pop("FLET_DART_BRIDGE_PORT", None)
-        environment.pop("FLET_DART_BRIDGE_EXIT_PORT", None)
         return environment
 
 

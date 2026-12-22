@@ -39,6 +39,7 @@ from puripuly_heart.release_evidence.managed_gemma_distribution import (
 from puripuly_heart.release_evidence.native_pe import read_pe_image, vc_runtime_imports
 
 PYTHON_ARCHIVE = "python-3.14.10-embed-amd64.zip"
+PYTHON_URL = f"https://www.python.org/ftp/python/3.14.10/{PYTHON_ARCHIVE}"
 PYTHON_SHA256 = "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159"
 DISTRIBUTIONS = (
     "anyio certifi charset-normalizer h11 httpcore httpx idna numpy psutil pysocks "
@@ -115,11 +116,12 @@ def _python_archive() -> Path:
         with cache.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() == PYTHON_SHA256:
                 return cache
-    spec = json.loads((ROOT / "native/windows_host/upstream-inputs.json").read_bytes())
-    url = spec["inputs"][PYTHON_ARCHIVE]["url"]
     with tempfile.TemporaryDirectory(dir=cache.parent) as directory:
         download = Path(directory) / PYTHON_ARCHIVE
-        with urllib.request.urlopen(url, timeout=60) as response, download.open("xb") as target:
+        with (
+            urllib.request.urlopen(PYTHON_URL, timeout=60) as response,
+            download.open("xb") as target,
+        ):
             shutil.copyfileobj(response, target, length=1024 * 1024)
         with download.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != PYTHON_SHA256:

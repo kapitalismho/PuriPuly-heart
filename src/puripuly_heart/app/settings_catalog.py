@@ -28,7 +28,6 @@ DESKTOP_OVERLAY_REOPEN_FAILURE_REASONS = frozenset(
     {
         "window_configuration_failed",
         "window_reveal_lost",
-        "window_visibility_unstable",
     }
 )
 RECOGNITION_PROVIDERS = (
@@ -56,13 +55,6 @@ RECOGNITION_SECTIONS = (
     "settings.stt.section.all_in_one",
     "settings.stt.section.cpu_inference",
     "settings.stt.section.custom",
-)
-ROLLING_MEMBER_PROVIDERS = frozenset(
-    {
-        STTProviderName.DEEPGRAM,
-        STTProviderName.GEMINI_TRANSCRIBE,
-        STTProviderName.ELEVENLABS_SCRIBE,
-    }
 )
 VOCABULARY_PROVIDERS = frozenset(
     {
@@ -111,17 +103,6 @@ TRANSLATION_MODEL_LABEL_KEYS = {
     TranslationModel.LOCAL_LLM: "provider.local_llms",
     TranslationModel.CUSTOM_HTTP: "provider.custom_http",
 }
-LOCAL_RECOGNITION_PROVIDERS = frozenset(
-    {
-        STTProviderName.LOCAL_CPU_AUTO,
-        STTProviderName.LOCAL_COHERE_NANO,
-        STTProviderName.LOCAL_GIGAAM,
-        STTProviderName.LOCAL_FUN_ASR_NANO,
-        STTProviderName.LOCAL_KANARIA_JAPANESE,
-        STTProviderName.LOCAL_QWEN_GPU,
-        STTProviderName.LOCAL_COHERE_GPU,
-    }
-)
 TRANSLATION_CONNECTION_LABEL_KEYS = {
     TranslationConnection.PUBLIC_API: "settings.translation_connection.public_api",
     TranslationConnection.CPU: "settings.translation_connection.cpu",

@@ -17,10 +17,8 @@ from puripuly_heart.app.adapters.application_runtime_shutdown import (
 from puripuly_heart.app.adapters.local_asr_application import LocalASRApplicationSettings
 from puripuly_heart.app.adapters.peer_application_state import PeerApplicationSettings
 from puripuly_heart.app.adapters.photo_provider import PhotoProviderAdapter, photo_route_kind
-from puripuly_heart.app.adapters.system_directory_opener import SystemDirectoryOpener
 from puripuly_heart.app.adapters.ui_runtime import (
     UiAudioTestRuntimeAdapter,
-    UiDiagnosticsRuntimeAdapter,
     UiEngagementRuntimeAdapter,
     UiInputRuntimeAdapter,
     UiManagedRuntimeAdapter,
@@ -187,7 +185,10 @@ from puripuly_heart.app.wiring.wiring_audio_test import (
     AudioTestRuntime,
     compose_audio_test_runtime,
 )
-from puripuly_heart.app.wiring.wiring_capture_runtime import CaptureOwnerFactory
+from puripuly_heart.app.wiring.wiring_capture_runtime import (
+    CaptureDiagnosticsAdapter,
+    CaptureOwnerFactory,
+)
 from puripuly_heart.app.wiring.wiring_composition import (
     create_desktop_overlay_policy,
     create_gpu_provider_recovery_application_owner,
@@ -1554,7 +1555,6 @@ def compose_application_runtime(
         if settings_projection is None:
             settings_projection = SettingsProjectionOwner(
                 presentation=presentation,
-                config_path=config_path,
                 current_settings=current_settings,
             )
         return settings_projection
@@ -1843,10 +1843,7 @@ def compose_application_runtime(
     def require_audio_diagnostics() -> AudioDiagnosticsApplicationOwner:
         nonlocal audio_diagnostics
         if audio_diagnostics is None:
-            audio_diagnostics = AudioDiagnosticsApplicationOwner(
-                presentation=presentation,
-                runtime_logging=runtime_logging,
-            )
+            audio_diagnostics = AudioDiagnosticsApplicationOwner(runtime_logging=runtime_logging)
         return audio_diagnostics
 
     stt_credentials = STTCredentials()
@@ -1865,11 +1862,6 @@ def compose_application_runtime(
                     require_audio_diagnostics().on_final_transcript_suppressed
                 ),
                 runtime_logging=runtime_logging.service,
-                fault_profile_provider=lambda: (
-                    require_audio_diagnostics().stt_fault_profile
-                    if require_audio_diagnostics().debug_allowed()
-                    else "none"
-                ),
             ),
             provisioning=require_provisioning(),
             clock=clock,
@@ -1989,11 +1981,10 @@ def compose_application_runtime(
         clock=clock,
         log_basic=log_basic,
         log_diagnostic=log_diagnostic,
-        source_wrapper=lambda source: (
-            require_audio_diagnostics().capture_adapter().wrap_source(source)
-        ),
         self_state_sink=on_self_capture_state,
-        self_diagnostic_sink=(require_audio_diagnostics().capture_adapter().self_capture),
+        self_diagnostic_sink=CaptureDiagnosticsAdapter(
+            log_basic=runtime_logging.emit_basic
+        ).self_capture,
         peer_state_sink=on_peer_capture_state,
         peer_diagnostic_sink=require_peer().owner.on_runtime_diagnostic,
         local_asr_diagnostic_sink=(require_local_asr_diagnostics().transition_diagnostic),
@@ -2672,7 +2663,6 @@ def compose_application_runtime(
     settings_owner = require_settings_application()
     gpu_owner = require_gpu()
     github_owner = require_github_prompt()
-    audio_owner = require_audio_diagnostics()
 
     def runtime_control_authority(parameter: str, task: asyncio.Task | None) -> bool | None:
         if parameter == "PuriPuly_Trans":
@@ -2714,8 +2704,6 @@ def compose_application_runtime(
             settings=settings,
             projection=require_projection(),
             application=settings_owner,
-            merge_provider_settings=merge_provider_settings,
-            telemetry_enabled_settings=settings.with_telemetry_enabled,
         ),
         provider=UiProviderRuntimeAdapter(
             settings=settings,
@@ -2725,7 +2713,6 @@ def compose_application_runtime(
             credential_verification=require_credential_verification(),
             provider_settings=require_provider_settings(),
             build_byok_target_settings=settings.build_managed_openrouter_byok_target,
-            managed_gemma=managed_gemma,
             chatgpt=chatgpt_account,
             connection_readiness=llm_connection_readiness,
             model_assets=model_assets,
@@ -2751,12 +2738,6 @@ def compose_application_runtime(
                 gpu=gpu_owner,
             ),
         ),
-        diagnostics=UiDiagnosticsRuntimeAdapter(
-            cycle_capture_fault=audio_owner.cycle_capture_fault_profile,
-            cycle_stt_fault=audio_owner.cycle_stt_fault_profile,
-            clear_audio_faults=audio_owner.clear_fault_profiles,
-            toggle_photo_limited=photo_owner.toggle_debug_limited,
-        ),
         state=UiApplicationStateOwner(
             ApplicationUiStateAdapter(
                 config_path=config_path,
@@ -2764,7 +2745,6 @@ def compose_application_runtime(
                 pipeline=pipeline,
                 desktop_overlay=desktop_owner,
                 managed=managed_account,
-                calibration=calibration_owner,
                 audio_test=lambda: audio_test,
                 translation_provider_bound=provider_runtime.translation_provider_bound,
             ),
@@ -2794,10 +2774,7 @@ def compose_application_runtime(
             if pipeline_launcher.vrchat_scene is not None
             else None
         ),
-        http_extension_registry=HttpExtensionRegistryService(
-            http_extensions,
-            SystemDirectoryOpener(),
-        ),
+        http_extension_registry=HttpExtensionRegistryService(http_extensions),
     )
 
     previous_photo = None

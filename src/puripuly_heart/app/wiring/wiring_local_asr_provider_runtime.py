@@ -79,7 +79,6 @@ from .wiring_stt_factory import (
 )
 
 FinalTranscriptSuppressedSink = Callable[[FinalTranscriptSuppressedNotification], object]
-FaultProfileProvider = Callable[[], object]
 _ACTUAL_DEGRADATION_REASONS = frozenset(
     {
         "language_run_conservation_fallback",
@@ -141,7 +140,6 @@ class SharedSTTProviderFactory(ProviderRuntimeProviderFactoryPort):
     gpu_model_path: Path | None
     on_final_transcript_suppressed: FinalTranscriptSuppressedSink | None = None
     runtime_logging: SessionRuntimeLoggingService | None = None
-    fault_profile_provider: FaultProfileProvider | None = None
     event_ingress_observer: Callable[..., object] | None = None
     asr_process_factory: ASRWorkerProcessFactoryPort | None = None
     cpu_model_root: Path | None = None

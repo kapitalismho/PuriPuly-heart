@@ -1161,9 +1161,8 @@ async def test_transport_rejects_insecure_routes_authenticates_and_sends_only_fi
 
 
 @pytest.mark.asyncio
-async def test_composed_owner_read_only_turn_and_agent_chat_view(tmp_path, monkeypatch):
+async def test_composed_owner_completes_a_read_only_turn(tmp_path, monkeypatch):
     from puripuly_heart.composition.headless_application import compose_headless_application
-    from puripuly_heart.ui.views.agent_chat import AgentChatView
 
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "synthetic-agent-test-passphrase")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
@@ -1222,13 +1221,9 @@ async def test_composed_owner_read_only_turn_and_agent_chat_view(tmp_path, monke
         owner = app.agent_chat()
         assert owner is not None
         before = await app.control().query("settings.current", {})
-        view = AgentChatView(owner)
-        assert not view._input.disabled and not view._voice_tile.disabled
-        view._input.value = "번역이 안 떠"
-        await view._submit(None)
+        await owner.send("번역이 안 떠")
         assert owner.snapshot.messages[-1].role == "assistant"
         assert not owner.snapshot.busy
-        assert not view._input.disabled and view._input.value == ""
         context = context_of(transport.requests[0])
         current = await app.control().query("settings.current", {})
         assert context["core"]["revision"] == current["revision"]

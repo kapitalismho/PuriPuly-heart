@@ -22,7 +22,6 @@ from puripuly_heart.core.overlay.child_diagnostics import project_child_failure
 from puripuly_heart.core.overlay.process import OverlayProcessManager
 from puripuly_heart.core.overlay.protocol import OverlayPresentationSnapshot
 from puripuly_heart.core.runtime.oscquery import OscQueryRuntime
-from puripuly_heart.ui.desktop_overlay import DesktopOverlayRenderer
 
 
 async def _noop() -> None:
@@ -370,33 +369,6 @@ async def test_process_termination_cleanup_retains_primary_and_cleanup_cause(tmp
     assert cleanup["code"] == "termination_unconfirmed"
     assert cleanup["fields"]["errno"] == 13
     assert cleanup["causes"][0]["code"] == "render_failed"
-
-
-@pytest.mark.asyncio
-async def test_desktop_cleanup_retains_multiple_safe_causes_when_delivery_fails():
-    class FailedClose:
-        async def close(self):
-            raise OSError(5, "private resource")
-
-    class FailedSink:
-        async def emit(self, _event):
-            raise RuntimeError("private sink")
-
-    renderer = DesktopOverlayRenderer(
-        SimpleNamespace(overlay_instance_id=f"overlay-{uuid4()}", parent_pid=123),
-        window=FailedClose(),
-        parent_monitor=FailedClose(),
-        diagnostic_port=FailedClose(),
-        lifecycle_sink=FailedSink(),
-    )
-    await renderer.shutdown()
-    receipt = renderer.diagnostic_delivery_receipt()
-    cleanup = receipt["cleanup_fields"]["cleanup_diagnostics"]
-    stages = {item["fields"].get("cleanup_stage") for item in _walk(cleanup)}
-    assert {"window_close", "diagnostic_close", "parent_monitor_close"} <= stages
-    assert not receipt["close_complete"]
-    assert receipt["reliable_delivery_failures"] > 0
-    assert "private" not in json.dumps(receipt)
 
 
 def test_overlay_replacement_retains_manager_primary_when_log_sink_fails(tmp_path, monkeypatch):

@@ -499,10 +499,7 @@ def compose_audio_test_runtime(
     diagnostic_sink: Callable[[str, int, BaseException | None], None],
     error_sink: Callable[[str], None],
 ) -> AudioTestRuntime:
-    source_adapter = create_peer_capture_source_adapter(
-        log_diagnostic=log_diagnostic,
-        wrap_source=lambda source: source,
-    )
+    source_adapter = create_peer_capture_source_adapter(log_diagnostic=log_diagnostic)
 
     def open_loopback_source(target: PeerCaptureResolvedTarget, output_device: str) -> object:
         return source_adapter.open_raw_source(target, output_device=output_device)

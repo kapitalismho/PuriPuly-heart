@@ -94,53 +94,38 @@ def test_materialize_language_selection_stores_one_recent_queue() -> None:
     assert languages.recent_target_languages == ["ja", "ko", "en"]
 
 
-def test_apply_language_selection_writes_the_secondary_languages() -> None:
-    import asyncio
-
+def test_language_selection_writes_the_secondary_languages() -> None:
     from puripuly_heart.app.language_selection import LanguageSelectionChange
     from puripuly_heart.app.services.settings.settings_application import (
-        SettingsApplicationOwner,
+        materialize_language_selection,
     )
 
-    applied: list[AppSettingsVNext] = []
-
-    class Stub:
-        def __init__(self) -> None:
-            self.settings = type("S", (), {"canonical": AppSettingsVNext()})()
-            self.projection = type("P", (), {"render": lambda self, *a, **k: None})()
-
-        async def apply(self, updated: AppSettingsVNext) -> None:
-            applied.append(updated)
-
-    stub = Stub()
-    change = LanguageSelectionChange(
-        source_code="ko",
-        target_code="en",
-        peer_source_code="",
-        peer_target_code="",
-        peer_source_mode="manual",
-        recent_source_codes=(),
-        recent_target_codes=(),
-        secondary_target_code="ja",
-        secondary_source_code="en",
+    updated = materialize_language_selection(
+        AppSettingsVNext(),
+        LanguageSelectionChange(
+            source_code="ko",
+            target_code="en",
+            peer_source_code="",
+            peer_target_code="",
+            peer_source_mode="manual",
+            recent_source_codes=(),
+            recent_target_codes=(),
+            secondary_target_code="ja",
+            secondary_source_code="en",
+        ),
     )
 
-    asyncio.run(SettingsApplicationOwner.apply_language_selection(stub, change))
-
-    assert applied[-1].intent.languages.secondary_target_language == "ja"
-    assert applied[-1].intent.languages.target_language == "en"
-    assert applied[-1].intent.languages.secondary_source_language == "en"
+    assert updated.intent.languages.secondary_target_language == "ja"
+    assert updated.intent.languages.target_language == "en"
+    assert updated.intent.languages.secondary_source_language == "en"
 
 
-def test_apply_language_selection_clears_the_secondary_target() -> None:
-    import asyncio
-
+def test_language_selection_clears_the_secondary_target() -> None:
     from puripuly_heart.app.language_selection import LanguageSelectionChange
     from puripuly_heart.app.services.settings.settings_application import (
-        SettingsApplicationOwner,
+        materialize_language_selection,
     )
 
-    applied: list[AppSettingsVNext] = []
     baseline = AppSettingsVNext()
     current = replace(
         baseline,
@@ -150,27 +135,20 @@ def test_apply_language_selection_clears_the_secondary_target() -> None:
         ),
     )
 
-    class Stub:
-        def __init__(self) -> None:
-            self.settings = type("S", (), {"canonical": current})()
-            self.projection = type("P", (), {"render": lambda self, *a, **k: None})()
-
-        async def apply(self, updated: AppSettingsVNext) -> None:
-            applied.append(updated)
-
-    change = LanguageSelectionChange(
-        source_code="ko",
-        target_code="en",
-        peer_source_code="",
-        peer_target_code="",
-        peer_source_mode="manual",
-        recent_source_codes=(),
-        recent_target_codes=(),
+    updated = materialize_language_selection(
+        current,
+        LanguageSelectionChange(
+            source_code="ko",
+            target_code="en",
+            peer_source_code="",
+            peer_target_code="",
+            peer_source_mode="manual",
+            recent_source_codes=(),
+            recent_target_codes=(),
+        ),
     )
 
-    asyncio.run(SettingsApplicationOwner.apply_language_selection(Stub(), change))
-
-    assert applied[-1].intent.languages.secondary_target_language == ""
+    assert updated.intent.languages.secondary_target_language == ""
 
 
 def test_peer_expected_languages_intent_stores_the_shared_recent_queue() -> None:
@@ -193,102 +171,3 @@ def test_peer_expected_languages_intent_stores_the_shared_recent_queue() -> None
     assert with_recent.intent.languages.recent_target_languages == ["en", "ar", "ja"]
     assert without_recent.intent.languages.peer_expected_languages == ["ja"]
     assert without_recent.intent.languages.recent_source_languages == ["en", "zh-CN", "ja"]
-
-
-def test_recent_only_language_selection_does_not_reload_the_settings_view() -> None:
-    import asyncio
-
-    from puripuly_heart.app.language_selection import LanguageSelectionChange
-    from puripuly_heart.app.services.settings.settings_application import (
-        SettingsApplicationOwner,
-    )
-
-    current = AppSettingsVNext()
-    renders: list[object] = []
-
-    class Stub:
-        def __init__(self) -> None:
-            self.settings = type("S", (), {"canonical": current})()
-            self.projection = type(
-                "P",
-                (),
-                {"render": lambda self, *args, **kwargs: renders.append((args, kwargs))},
-            )()
-
-        async def apply(self, updated: AppSettingsVNext) -> None:
-            self.settings.canonical = updated
-
-    languages = current.intent.languages
-    change = LanguageSelectionChange(
-        source_code=languages.source_language,
-        target_code=languages.target_language,
-        secondary_target_code=languages.secondary_target_language,
-        peer_source_code=languages.peer_source_language,
-        peer_target_code=languages.peer_target_language,
-        peer_source_mode=languages.peer_source_mode,
-        secondary_source_code=languages.secondary_source_language,
-        recent_source_codes=("ja", "en", "zh-CN"),
-        recent_target_codes=("ar", "ja"),
-    )
-
-    stub = Stub()
-    asyncio.run(SettingsApplicationOwner.apply_language_selection(stub, change))
-
-    assert renders == []
-    assert stub.settings.canonical.intent.languages.recent_source_languages == [
-        "ja",
-        "en",
-        "zh-CN",
-    ]
-    assert stub.settings.canonical.intent.languages.peer_expected_languages == []
-
-
-@pytest.mark.parametrize(("source_code", "secondary_source_code"), [("ja", ""), ("ko", "en")])
-def test_visible_language_selection_still_reloads_the_settings_view(
-    source_code: str, secondary_source_code: str
-) -> None:
-    import asyncio
-
-    from puripuly_heart.app.language_selection import LanguageSelectionChange
-    from puripuly_heart.app.services.settings.settings_application import (
-        SettingsApplicationOwner,
-    )
-
-    current = AppSettingsVNext()
-    current = replace(
-        current, intent=replace(current.intent, stt=replace(current.intent.stt, provider="soniox"))
-    )
-    renders: list[object] = []
-
-    class Stub:
-        def __init__(self) -> None:
-            self.settings = type("S", (), {"canonical": current})()
-            self.projection = type(
-                "P",
-                (),
-                {"render": lambda self, *args, **kwargs: renders.append(True)},
-            )()
-
-        async def apply(self, updated: AppSettingsVNext) -> None:
-            self.settings.canonical = updated
-
-    languages = current.intent.languages
-    change = LanguageSelectionChange(
-        source_code=source_code,
-        target_code=languages.target_language,
-        secondary_target_code=languages.secondary_target_language,
-        peer_source_code=languages.peer_source_language,
-        peer_target_code=languages.peer_target_language,
-        peer_source_mode=languages.peer_source_mode,
-        secondary_source_code=secondary_source_code,
-        recent_source_codes=("ja",),
-        recent_target_codes=("ja",),
-    )
-
-    stub = Stub()
-    asyncio.run(SettingsApplicationOwner.apply_language_selection(stub, change))
-
-    assert len(renders) == 1
-    assert (
-        stub.settings.canonical.intent.languages.secondary_source_language == secondary_source_code
-    )
