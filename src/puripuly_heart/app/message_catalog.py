@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import json
 from functools import lru_cache
-from pathlib import Path
 
-_CATALOG = Path(__file__).resolve().parents[1] / "data" / "i18n" / "en.json"
+from puripuly_heart.runtime_layout import current_runtime_layout
 
 
 @lru_cache(maxsize=1)
 def message_ids() -> frozenset[str]:
-    return frozenset(json.loads(_CATALOG.read_text(encoding="utf-8")))
+    catalog = current_runtime_layout().package_resource("data", "i18n", "en.json")
+    return frozenset(json.loads(catalog.read_text(encoding="utf-8")))
 
 
 def known_message(identifier: str) -> bool:

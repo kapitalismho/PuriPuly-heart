@@ -283,23 +283,29 @@ class ClientService:
     async def _stop_unattended(self, *, farewell: bool) -> None:
         if not farewell:
             await asyncio.sleep(UNATTENDED_GRACE)
-            stopped = False
-            for channel, state in self.control.capture_channels(details=False).items():
-                if state["desired_active"] or state["effective_active"]:
-                    accepted = await self.control.submit(
-                        "capture.set",
-                        {"channel": channel, "enabled": False},
-                        request_id=uuid4().hex,
-                    )
-                    await self.control.wait(accepted["operation_id"])
-                    stopped = True
-            if stopped:
-                logger.warning("[Lifecycle] client_lost")
-                self.alerts.add(message("operation.window_closed"), tone="info")
+            await self._attempt("client_state", self._stop_listening)
             if not self._attended:
                 return
             await asyncio.sleep(UNATTENDED_SHUTDOWN)
         await self._stop_application()
+
+    async def _stop_listening(self) -> None:
+        starting = self.control.starting_toggles()
+        running = [
+            channel
+            for channel, state in self.control.capture_channels(details=False).items()
+            if state["desired_active"] or state["effective_active"] or channel in starting
+        ]
+        if not running:
+            return
+        logger.warning("[Lifecycle] client_lost")
+        for channel in running:
+            await self.control.submit(
+                "capture.set",
+                {"channel": channel, "enabled": False},
+                request_id=uuid4().hex,
+            )
+        self.alerts.add(message("operation.window_closed"), tone="info")
 
     async def _stop_application(self) -> None:
         await self.control.submit("app.stop", {}, request_id=uuid4().hex)

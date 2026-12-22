@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from functools import lru_cache
-from pathlib import Path
 
-SCHEMA_PATH = Path(__file__).resolve().parents[1] / "data" / "protocol" / "client.schema.json"
+from puripuly_heart.runtime_layout import current_runtime_layout
+
 _TYPES: dict[str, type | tuple[type, ...]] = {
     "object": dict,
     "array": list,
@@ -27,7 +27,8 @@ class SchemaError(ValueError):
 
 @lru_cache(maxsize=1)
 def load_schema() -> dict:
-    return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    source = current_runtime_layout().package_resource("data", "protocol", "client.schema.json")
+    return json.loads(source.read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=1)
@@ -138,7 +139,6 @@ def _check_array(schema: Mapping[str, object], value: list, path: str) -> None:
 
 
 __all__ = [
-    "SCHEMA_PATH",
     "SchemaError",
     "command_arguments",
     "definition",
