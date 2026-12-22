@@ -3,8 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-import time
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -38,20 +38,15 @@ def send(kind, epoch=0, turn=0, **extra):
     seq += 1
     now = time.perf_counter_ns() // 1_000_000
     frame = dict(v=1, session=session, seq=seq, ms=now-origin, kind=kind, epoch=epoch, turn=turn)
-    if kind == 'started' and mode != 'no-clock':
-        frame['clock_ms'] = True if mode == 'bool-clock' else now
-        if mode == 'future-clock':
-            frame['clock_ms'] += 60_000
+    if kind == 'started':
+        frame['clock_ms'] = now
     print(json.dumps(frame | extra), flush=True)
 if mode != 'silent':
-    send('started', session='other' if mode == 'wrong-session' else session)
+    send('started')
 if mode == 'initial-backlog':
     send('rearmed', epoch=1)
-    time.sleep(0.025)
     send('candidate', epoch=1, turn=1)
-    time.sleep(0.16)
     send('admitted', epoch=1, turn=1)
-    time.sleep(0.05)
     send('released', epoch=1, turn=1)
     args.actions.with_suffix('.complete').touch()
 for command in sys.stdin:
@@ -102,10 +97,31 @@ class Rig:
                     return status
                 await asyncio.sleep(0.001)
 
-    async def candidate(self) -> None:
-        await self.send("rearmed", turn=0)
-        await self.send("candidate")
+    async def candidate(self, **extra) -> None:
+        await self.send("rearmed", turn=0, **extra)
+        await self.send("candidate", **extra)
         await self.until(state="candidate")
+
+    def now_ms(self) -> int:
+        session = self.runtime._session
+        assert session is not None
+        return authority._clock_ms() - session._clock_origin_ms
+
+    async def sealed_gesture(self) -> None:
+        await self.candidate(ms=self.now_ms())
+        await self.send("admitted", ms=self.now_ms())
+        await self.send("released", ms=self.now_ms())
+        await self.until(state="released")
+        assert self.events[-1].can_seal
+
+
+def _accept(session, /, kind, ms, epoch, turn, **extra) -> None:
+    frame = dict(
+        v=1, session=session.session, seq=session.seq + 1, ms=ms, kind=kind, epoch=epoch, turn=turn
+    )
+    if kind == "started":
+        frame["clock_ms"] = authority._clock_ms()
+    session.accept(json.dumps(frame | extra).encode() + b"\n")
 
 
 @pytest.fixture
@@ -256,20 +272,34 @@ async def test_hand_swap_stops_old_child_and_rejects_ack_even_with_same_turn_num
         ({"kind": "admitted", "ms": 0}, "time_regressed"),
         ({"kind": "admitted", "epoch": True}, "invalid_frame"),
         ({"kind": "admitted", "clock_ms": 0}, "invalid_clock"),
-        ({"raw": "{malformed}\n"}, "invalid_frame"),
     ],
 )
-async def test_invalid_frame_cannot_seal_partial_turn(rig, frame, reason):
+async def test_invalid_frame_is_rejected_without_changing_partial_turn(frame, reason):
+    events = []
+    session = authority.InputSession("worker", "left", events.append)
+    _accept(session, "started", 10, 0, 0)
+    _accept(session, "rearmed", 10, 1, 0)
+    _accept(session, "candidate", 10, 1, 1)
+    with pytest.raises(authority.FrameError) as rejected:
+        _accept(session, **(dict(ms=10, epoch=1, turn=1) | frame))
+    assert str(rejected.value) == reason
+    assert (session.state, session.seq, session.ready) == ("candidate", 3, False)
+    assert [event.kind for event in events] == ["rearmed", "candidate"]
+
+
+async def test_malformed_pipe_frame_revokes_partial_turn_and_reaps_worker(rig):
+    reason = "invalid_frame"
     await rig.runtime.configure(enabled=True)
     await rig.candidate()
     old = rig.events[-1].identity
-    await rig.send(**frame)
+    await rig.send(raw="{malformed}\n")
     await rig.until(state="failed", reason=reason, ready=False, seq=3)
     assert not rig.runtime.acknowledge_capture(
         old, microphone_available=True, buffer_available=True
     )
     assert [event.kind for event in rig.events] == ["rearmed", "candidate", "lost"]
     assert rig.events[-1].reason == reason
+    assert await asyncio.wait_for(rig.children[0].wait(), timeout=2) == 0
 
 
 async def test_stdout_loss_after_admission_is_not_a_release_and_can_retry(rig):
@@ -295,24 +325,42 @@ async def test_stdout_loss_after_admission_is_not_a_release_and_can_retry(rig):
 
 
 @pytest.mark.parametrize(
-    ("mode", "reason"),
+    ("alter", "reason"),
     [
-        ("silent", "startup_timeout"),
-        ("wrong-session", "session_mismatch"),
-        ("no-clock", "invalid_clock"),
-        ("bool-clock", "invalid_clock"),
-        ("future-clock", "invalid_clock"),
+        (lambda frame: frame.update(session="other"), "session_mismatch"),
+        (lambda frame: frame.pop("clock_ms"), "invalid_clock"),
+        (lambda frame: frame.update(clock_ms=True), "invalid_clock"),
+        (lambda frame: frame.update(clock_ms=frame["clock_ms"] + 60_000), "invalid_clock"),
     ],
+    ids=["wrong-session", "no-clock", "bool-clock", "future-clock"],
 )
-async def test_startup_requires_authenticated_first_frame_and_settles_failed_process(
-    rig, monkeypatch, mode, reason
-):
-    rig.mode = mode
-    if mode == "silent":
-        monkeypatch.setattr(owner, "_STARTUP_SECONDS", 0.25)
+async def test_startup_requires_authenticated_first_frame(alter, reason):
+    events = []
+    session = authority.InputSession("worker", "left", events.append)
+    frame = dict(
+        v=1,
+        session="worker",
+        seq=1,
+        ms=1,
+        kind="started",
+        epoch=0,
+        turn=0,
+        clock_ms=authority._clock_ms(),
+    )
+    alter(frame)
+    with pytest.raises(authority.FrameError) as rejected:
+        session.accept(json.dumps(frame).encode() + b"\n")
+    assert str(rejected.value) == reason
+    assert not session.startup.is_set() and not session.worker_running
+    assert (session.state, session.seq) == ("starting", 0) and not events
+
+
+async def test_silent_startup_times_out_and_settles_failed_process(rig, monkeypatch):
+    rig.mode = "silent"
+    monkeypatch.setattr(owner, "_STARTUP_SECONDS", 0.25)
     await rig.runtime.configure(enabled=True)
     assert rig.runtime.status()["worker_running"] is False
-    assert rig.runtime.status()["reason"] == reason
+    assert rig.runtime.status()["reason"] == "startup_timeout"
     assert rig.children[0].returncode == 0 and not rig.events
 
 
@@ -429,21 +477,19 @@ async def advance_clock(monkeypatch):
     return advance
 
 
-@pytest.mark.parametrize("admitted", [False, True])
 async def test_silent_live_turn_expires_without_poll_or_ack_and_worker_is_reaped(
-    rig, admitted, monkeypatch
+    rig, advance_clock
 ):
-    monkeypatch.setattr(authority, "_NATIVE_HOLD_MS", 100)
     runtime = rig.runtime
     await runtime.configure(enabled=True)
     await rig.candidate()
     identity = rig.events[-1].identity
-    if admitted:
-        await rig.send("admitted")
-        await rig.until(state="admitted")
+    await rig.send("admitted")
+    await rig.until(state="admitted")
     assert runtime.acknowledge_capture(identity, microphone_available=True, buffer_available=True)
-    assert runtime.status()["ready"] is admitted
+    assert runtime.status()["ready"] is True
     assert rig.children[0].returncode is None
+    advance_clock((authority._NATIVE_HOLD_MS + authority._TRANSPORT_GRACE_MS) / 1000)
     assert await asyncio.wait_for(rig.children[0].wait(), timeout=2) == 0
     assert runtime.status()["reason"] == "turn_timeout"
     assert runtime.status()["last_terminal"] is None
@@ -454,11 +500,26 @@ async def test_silent_live_turn_expires_without_poll_or_ack_and_worker_is_reaped
         identity, microphone_available=True, buffer_available=True
     )
     await runtime.configure(enabled=True)
-    await rig.candidate()
+    await rig.candidate(ms=rig.now_ms())
     assert rig.events[-1].identity.session != identity.session
 
 
-async def test_stale_complete_gesture_never_reaches_capture_then_fresh_worker_can_seal(rig):
+async def test_candidate_without_admission_expires_without_poll_or_ack(advance_clock):
+    events = []
+    session = authority.InputSession("worker", "left", events.append)
+    _accept(session, "started", 0, 0, 0)
+    _accept(session, "rearmed", 0, 1, 0)
+    _accept(session, "candidate", 0, 1, 1)
+    advance_clock((authority._NATIVE_HOLD_MS + authority._TRANSPORT_GRACE_MS) / 1000)
+    await asyncio.wait_for(session.stopped, timeout=2)
+    assert session.last_terminal is None
+    assert [event.kind for event in events] == ["rearmed", "candidate", "lost"]
+    assert events[-1].reason == "turn_timeout"
+
+
+async def test_stale_complete_gesture_never_reaches_capture_then_fresh_worker_can_seal(
+    rig, advance_clock
+):
     def on_event(event):
         rig.events.append(event)
         if event.kind == "candidate":
@@ -471,22 +532,26 @@ async def test_stale_complete_gesture_never_reaches_capture_then_fresh_worker_ca
     await rig.send("rearmed", turn=0)
     original = await rig.until(state="rearmed")
     rows = [
-        dict(v=1, session=original["session"], epoch=1, turn=1, seq=seq, ms=ms, kind=kind)
-        for seq, ms, kind in [(3, 89, "candidate"), (4, 249, "admitted"), (5, 290, "released")]
+        dict(
+            v=1,
+            session=original["session"],
+            epoch=1,
+            turn=1,
+            seq=seq,
+            ms=original["ms"] + ms,
+            kind=kind,
+        )
+        for seq, ms, kind in [(3, 0, "candidate"), (4, 160, "admitted"), (5, 200, "released")]
     ]
+    advance_clock(0.6)
     await rig.send(raw="".join(json.dumps(row) + "\n" for row in rows))
-    time.sleep(0.6)
     await rig.until(state="failed", reason="stale_input")
     assert [event.kind for event in rig.events] == ["rearmed", "lost"]
     assert runtime.status()["last_terminal"] is None
     await runtime.configure(enabled=True)
-    await rig.candidate()
-    await rig.send("admitted")
-    await rig.send("released")
-    await rig.until(state="released")
+    await rig.sealed_gesture()
     assert rig.children[0].returncode == 0
     assert rig.events[-1].identity.session != original["session"]
-    assert rig.events[-1].can_seal
 
 
 @pytest.mark.parametrize("late_step", ["ack", "release"])
@@ -496,13 +561,7 @@ async def test_candidate_deadline_cannot_be_extended_by_admission_or_delayed_tim
     events = []
     session = authority.InputSession("worker", "left", events.append)
 
-    def send(kind, ms, epoch, turn):
-        frame = dict(
-            v=1, session="worker", seq=session.seq + 1, ms=ms, kind=kind, epoch=epoch, turn=turn
-        )
-        if kind == "started":
-            frame["clock_ms"] = authority._clock_ms()
-        session.accept(json.dumps(frame).encode() + b"\n")
+    send = partial(_accept, session)
 
     send("started", 0, 0, 0)
     send("rearmed", 0, 1, 0)
@@ -552,7 +611,7 @@ async def test_already_accepted_startup_survives_late_monitor_wakeup(rig, advanc
 
 
 async def test_reader_first_drains_started_and_completed_gesture_a_second_late(
-    rig, tmp_path, monkeypatch
+    rig, tmp_path, monkeypatch, advance_clock
 ):
     def on_event(event):
         rig.events.append(event)
@@ -571,7 +630,7 @@ async def test_reader_first_drains_started_and_completed_gesture_a_second_late(
             async with asyncio.timeout(2):
                 while not marker.exists():
                     await asyncio.sleep(0.005)
-            await asyncio.sleep(0.775)
+            advance_clock(1.01)
             assert runtime.status()["seq"] == 0 and child.returncode is None
         await monitor(child, session, deadline)
 
@@ -582,11 +641,8 @@ async def test_reader_first_drains_started_and_completed_gesture_a_second_late(
     assert [event.kind for event in rig.events] == ["rearmed", "lost"]
     rig.mode = "frames"
     await runtime.configure(enabled=True)
-    await rig.candidate()
-    await rig.send("admitted")
-    await rig.send("released")
-    await rig.until(state="released")
-    assert rig.events[-1].can_seal and rig.events[-1].identity.session != status["session"]
+    await rig.sealed_gesture()
+    assert rig.events[-1].identity.session != status["session"]
     assert rig.children[0].returncode == 0
 
 
@@ -605,11 +661,7 @@ async def test_late_first_read_within_grace_cannot_seal_before_ack_but_fresh_tur
     session = authority.InputSession("worker", "left", capture)
     origin = authority._clock_ms()
 
-    def send(kind, ms, epoch, turn, **extra):
-        data = dict(
-            v=1, session="worker", seq=session.seq + 1, kind=kind, ms=ms, epoch=epoch, turn=turn
-        )
-        session.accept(json.dumps(data | extra).encode() + b"\n")
+    send = partial(_accept, session)
 
     advance_clock(0.235)
     send("started", 10, 0, 0, clock_ms=origin + 10)
