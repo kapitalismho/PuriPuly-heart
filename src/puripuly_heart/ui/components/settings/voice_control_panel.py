@@ -292,6 +292,10 @@ class VoiceControlPanel:
             self._forget_result()
         self._render(animate=self._shown)
 
+    def preview_intro(self) -> None:
+        self.preview(True)
+        self._replay()
+
     def observe(self, event: dict, *, receipt: dict | None, heard: str | None) -> None:
         turn = self._turn_of(event)
         if turn is None or not self._on:
@@ -547,6 +551,9 @@ class VoiceControlPanel:
     def _on_tile(self) -> None:
         if not self._has_general:
             return
+        if self._previewing and not self._enabled:
+            self.preview(False)
+            return
         self._previewing = False
         if self._enabled:
             self._enabled = False
@@ -604,7 +611,7 @@ class VoiceControlPanel:
 
     def _replay(self) -> None:
         page = self._kit.page()
-        if page is None or self._cover is not None or not self._microphone_ready:
+        if page is None or self._cover is not None:
             return
         self._cover = WindowCover(page, on_closed=self._covered_no_more)
         self._cover.open()

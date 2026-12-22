@@ -374,6 +374,7 @@
   "debug_preview.direct_link_notice": "Прямая связь: уведомление",
   "debug_preview.voice_control_states": "Голосовое управление: смена состояний",
   "debug_preview.voice_control_notice": "Голосовое управление: уведомление",
+  "debug_preview.voice_control_intro": "Голосовое управление: анимация с пояснениями",
   "debug_preview.discord_auth": "Discord авторизация",
   "debug_preview.qq_auth": "QQ авторизация",
   "debug_preview.discord_callback_page": "Страница callback Discord",

@@ -1374,6 +1374,9 @@ class SettingsView(ft.Column):
     def preview_voice_input(self, on: bool) -> None:
         self._voice_panel.preview(on)
 
+    def preview_voice_intro(self) -> None:
+        self._voice_panel.preview_intro()
+
     def show_voice_input_event(
         self, event: dict, *, receipt: dict | None = None, heard: str | None = None
     ) -> None:

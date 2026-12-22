@@ -909,6 +909,7 @@ class TranslatorApp:
             on_direct_link_notice=self._preview_direct_link_notice,
             on_voice_control_states=self._preview_voice_control_states,
             on_voice_control_notice=self._preview_voice_control_notice,
+            on_voice_control_intro=self._preview_voice_control_intro,
             on_discord_auth=self._preview_discord_auth,
             on_qq_auth=self._preview_qq_auth,
             on_qq_auth_recoverable_error=self._preview_qq_auth_recoverable_error,
@@ -1300,6 +1301,10 @@ class TranslatorApp:
     def _preview_voice_control_notice(self) -> None:
         notice = VoiceControlNotice(self.page, on_accept=lambda: notice.close())
         notice.open()
+
+    def _preview_voice_control_intro(self) -> None:
+        self._open_voice_control()
+        self.view_settings.preview_voice_intro()
 
     def _preview_capture_fault_cycle(self) -> None:
         profile = self.application.cycle_debug_capture_fault_profile()

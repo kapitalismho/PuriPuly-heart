@@ -374,6 +374,7 @@
   "debug_preview.direct_link_notice": "直连提示",
   "debug_preview.voice_control_states": "语音控制状态循环",
   "debug_preview.voice_control_notice": "语音控制提示",
+  "debug_preview.voice_control_intro": "语音控制说明动画",
   "debug_preview.discord_auth": "Discord 认证",
   "debug_preview.qq_auth": "QQ 认证",
   "debug_preview.discord_callback_page": "Discord 回调页面",

@@ -374,6 +374,7 @@
   "debug_preview.direct_link_notice": "Direct Link notice",
   "debug_preview.voice_control_states": "Voice Control state cycle",
   "debug_preview.voice_control_notice": "Voice Control notice",
+  "debug_preview.voice_control_intro": "Voice Control intro animation",
   "debug_preview.discord_auth": "Discord auth",
   "debug_preview.qq_auth": "QQ auth",
   "debug_preview.discord_callback_page": "Discord callback page",

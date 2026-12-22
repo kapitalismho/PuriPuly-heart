@@ -374,6 +374,7 @@
   "debug_preview.direct_link_notice": "다이렉트 링크 고지문",
   "debug_preview.voice_control_states": "음성 명령 상태 순환",
   "debug_preview.voice_control_notice": "음성 명령 고지문",
+  "debug_preview.voice_control_intro": "음성 명령 설명 애니메이션",
   "debug_preview.discord_auth": "Discord 인증",
   "debug_preview.qq_auth": "QQ 인증",
   "debug_preview.discord_callback_page": "Discord 콜백 페이지",

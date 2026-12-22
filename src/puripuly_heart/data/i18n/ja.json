@@ -374,6 +374,7 @@
   "debug_preview.direct_link_notice": "ダイレクトリンクお知らせ",
   "debug_preview.voice_control_states": "音声コマンド状態切替",
   "debug_preview.voice_control_notice": "音声コマンドお知らせ",
+  "debug_preview.voice_control_intro": "音声コマンド説明アニメーション",
   "debug_preview.discord_auth": "Discord認証",
   "debug_preview.qq_auth": "QQ認証",
   "debug_preview.discord_callback_page": "Discordコールバックページ",
