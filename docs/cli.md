@@ -21,6 +21,16 @@ Use the **same `--config`** for the host and every client. Omitting it selects y
 | Start or replace | `app start` runs in the foreground; `--background` survives terminal exit. `app restart --background` replaces the selected host. Other commands do not launch a missing host on `instance_not_found`. |
 | Stop | `app stop` waits for process exit, not proof of every cleanup action. `--no-wait` only requests shutdown. Ctrl+C in a client does not stop an independent host. |
 
+### Running the core for a window
+
+A window that draws its own interface starts the core directly, without `cli`:
+
+```powershell
+puripuly.exe run-headless --config $config --attended
+```
+
+It prints one JSON line. `ready` or `running` carries the `port`, `token` and `instance_id` to connect to; `running` means a host already owns these settings and this process exits. `failed` carries a reason. The window then speaks the [client protocol](../src/puripuly_heart/data/protocol/client.schema.json) on that port, the same one CLI clients use. The core stops when its window leaves, or after 30 seconds if none connects. The GUI host answers protocol clients with `clients_unavailable`. See [client checks](verification.md#clients) for a ready-made client.
+
 Launching the application without a CLI command opens the GUI. Restart source hosts after code changes; installed builds need a rebuilt payload.
 
 ## Discover Before Acting
@@ -60,7 +70,7 @@ puripuly.exe settings apply --file .\changes.json --expected-revision <revision>
 | Second Self language | Apply `{"changes":{"languages":{"secondary_source":"en"}}}`. An empty string or the primary language clears it. Read `settings.intent.languages.secondary_source_language` in `settings current`. A provider that cannot use both languages ignores the saved hint. |
 | SteamVR compatibility | Apply `{"changes":{"overlay.vr_compatibility_mode":true}}` to resubmit the settled image once. This does not turn captions on. `overlay status` reports `effective_vr_compatibility_mode`, null unless SteamVR captions are ready. |
 | Photo translation | Set `photo.enabled`, `photo.route`, and route fields (`photo.base_url`, `photo.model`, `photo.extra_body_json`, `photo.coordinates`, `photo.delete_translated`); store a custom server key with `secrets set photo_api_key`. |
-| Presets | `presets inspect` lists slots, `active_slot` and each slot's `active` flag. `presets apply` accepts a slot or alias; `--slot-revision` guards the selected preset separately from the settings revision. A saved apply makes that slot active. `presets save` stores current settings and makes the slot active. The desktop preset editor sends `presets.save` a complete `configuration` instead; that stores the edited preset without changing current settings or the active slot, and the result can report `configuration_state: unavailable` with reasons while still saving. The first launch with no saved presets stores current settings in slot 1. |
+| Presets | `presets inspect` lists slots, `active_slot` and each slot's `active` flag. `presets apply` accepts a slot or alias; `--slot-revision` guards the selected preset separately from the settings revision. `command presets.rename` accepts an optional `slot_revision` for the same purpose. A saved apply makes that slot active. `presets save` stores current settings and makes the slot active. The desktop preset editor sends `presets.save` a complete `configuration` instead; that stores the edited preset without changing current settings or the active slot, and the result can report `configuration_state: unavailable` with reasons while still saving. Wherever `reasons` lists English text, `problems` lists the same reasons as message identifiers, with what is needed to resolve each. The first launch with no saved presets stores current settings in slot 1. |
 
 ### Readiness
 
@@ -179,4 +189,4 @@ Conversation content requires explicit `--include-transcripts` or `--include-tra
 
 ## Source Map
 
-[Parser](../src/puripuly_heart/cli/main.py) · [command dispatch and exit codes](../src/puripuly_heart/cli/commands.py) · [host](../src/puripuly_heart/cli/host.py) · [transport](../src/puripuly_heart/cli/transport.py) · [instance ownership](../src/puripuly_heart/core/control_instance.py) · [control schemas](../src/puripuly_heart/app/services/application_control.py) · [event projection](../src/puripuly_heart/app/services/application_control_events.py) · [control contracts](../tests/app/test_application_control_contract.py) · [architecture](architecture.md)
+[Parser](../src/puripuly_heart/cli/main.py) · [command dispatch and exit codes](../src/puripuly_heart/cli/commands.py) · [host](../src/puripuly_heart/cli/host.py) · [transport](../src/puripuly_heart/cli/transport.py) · [client sessions](../src/puripuly_heart/cli/session.py) · [client protocol](../src/puripuly_heart/data/protocol/client.schema.json) · [instance ownership](../src/puripuly_heart/core/control_instance.py) · [control schemas](../src/puripuly_heart/app/services/application_control.py) · [event projection](../src/puripuly_heart/app/services/application_control_events.py) · [control contracts](../tests/app/test_application_control_contract.py) · [architecture](architecture.md)
