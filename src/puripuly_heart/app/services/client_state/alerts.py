@@ -19,7 +19,6 @@ MAX_ALERTS = 20
 
 
 def error_alert(payload: object) -> tuple[Message, str | None]:
-    """Turn a reported failure into a message, keeping only values safe to show."""
     if isinstance(payload, ManagedOpenRouterUserFacingError) and known_message(payload.message_key):
         return Message(payload.message_key, dict(payload.message_kwargs)), None
     diagnostic_id = (
@@ -42,8 +41,6 @@ def error_alert(payload: object) -> tuple[Message, str | None]:
 
 
 class AlertLog:
-    """What the app has to tell the person, kept until someone dismisses it."""
-
     def __init__(self, store: StateStore) -> None:
         self._store = store
         self._numbers = count(1)

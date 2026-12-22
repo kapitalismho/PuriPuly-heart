@@ -267,8 +267,6 @@ def capture_notices(inputs: NoticeInputs) -> dict[str, CaptureNotice]:
 
 
 class NoticeOrder:
-    """Running work comes first; otherwise the shown notice stays until it ends."""
-
     def __init__(self) -> None:
         self._sequence = 0
         self._started: dict[str, int] = {}

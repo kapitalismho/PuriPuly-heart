@@ -91,7 +91,6 @@ def _values(value: object) -> list[object]:
 
 
 def _cards(snapshot: AgentChatSnapshot, failed_keys: set[str]) -> list[dict[str, object]]:
-    """Every card waiting for the person, most pressing first."""
     settled = snapshot.presentation is None or snapshot.presentation.completed
     cards = []
     actions = [
@@ -171,8 +170,6 @@ def _cards(snapshot: AgentChatSnapshot, failed_keys: set[str]) -> list[dict[str,
 
 @dataclass(slots=True)
 class Dictation:
-    """The person's own recognized speech, gathered as text for a chat message."""
-
     changed: Callable[[], None]
     active: bool = False
     base: str = ""

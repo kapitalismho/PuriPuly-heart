@@ -19,8 +19,6 @@ _PREFIX = "#/$defs/"
 
 
 class SchemaError(ValueError):
-    """A message does not match the protocol. Never carries the offending value."""
-
     def __init__(self, path: str, rule: str) -> None:
         self.path = path or "$"
         self.rule = rule

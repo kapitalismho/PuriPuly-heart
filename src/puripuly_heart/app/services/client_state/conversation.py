@@ -71,8 +71,6 @@ def _entry(group: Sequence[ConversationRecord]) -> dict[str, object]:
 
 
 class ConversationProjection:
-    """The conversation as entries, one per thing someone said, reprojecting only what changed."""
-
     def __init__(self, store: StateStore, history: ConversationHistory) -> None:
         self._store = store
         self._history = history
@@ -103,8 +101,6 @@ class ConversationProjection:
 
 @dataclass(slots=True)
 class LiveSpeech:
-    """What each side is saying right now, shown the moment recognition or translation moves."""
-
     store: StateStore
     _turns: dict[str, dict[str, object] | None] = field(
         default_factory=lambda: {"self": None, "peer": None}

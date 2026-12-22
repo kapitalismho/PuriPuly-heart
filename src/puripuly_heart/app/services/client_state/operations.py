@@ -35,8 +35,6 @@ def _signature(command: str, arguments: Mapping[str, object], revision: int | No
 
 
 class Operations:
-    """Every command clients issued: one run per identifier, its progress and its final result."""
-
     def __init__(self, store: StateStore) -> None:
         self._store = store
         self._entries: dict[str, Operation] = {}

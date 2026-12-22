@@ -74,8 +74,6 @@ def _report(exception: Exception, operation: str) -> None:
 
 
 class ClientSession:
-    """One authenticated client: an ordered outbox, the state it holds, and its live levels."""
-
     def __init__(
         self,
         service: ClientServicePort,
@@ -244,8 +242,6 @@ class ClientSession:
 
 
 class ClientSessions:
-    """Serves protocol clients on the authenticated local endpoint."""
-
     def __init__(self, service: ClientServicePort) -> None:
         self._service = service
         self._sessions: set[ClientSession] = set()

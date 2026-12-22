@@ -28,8 +28,6 @@ class _Collection:
 
 
 class StateStore:
-    """The complete client-visible state, versioned so each client can be sent what changed."""
-
     def __init__(self) -> None:
         self.version = 0
         self._sections: dict[str, _Section] = {}
@@ -102,8 +100,6 @@ class StateStore:
 
 
 class StateView:
-    """What one client already holds."""
-
     def __init__(self, store: StateStore, feeds: frozenset[str]) -> None:
         self._store = store
         self.feeds = feeds

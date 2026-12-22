@@ -35,6 +35,7 @@ from puripuly_heart.app.services.settings.settings_application import (
 )
 from puripuly_heart.app.services.voice_feedback import voice_result
 from puripuly_heart.app.settings_catalog import DESKTOP_OVERLAY_REOPEN_FAILURE_REASONS
+from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.config.provider_values import LOCAL_GPU_PROVIDERS
 from puripuly_heart.config.resolved import OVERLAY_TARGET_DESKTOP
 from puripuly_heart.config.settings_vnext.preset_projection import materialize_preset
@@ -429,7 +430,10 @@ def photo_section(
 
 
 def captions_section(
-    application: UiApplicationBoundary, *, output: Mapping[str, object]
+    application: UiApplicationBoundary,
+    *,
+    output: Mapping[str, object],
+    draft: OverlayCalibration | None,
 ) -> dict[str, object]:
     state = application.state()
     contract_state = application.overlay_peer_presentation_state()
@@ -444,8 +448,6 @@ def captions_section(
             "message": message(f"settings.overlay.desktop.recovery.message.{kind}").to_json(),
             "label": message(f"settings.overlay.desktop.recovery.action.{kind}").to_json(),
         }
-    draft = application.overlay_calibration
-    editing = bool(output.get("calibration_draft_active"))
     return {
         "target": output["configured_target"],
         "effective_target": output["effective_target"],
@@ -464,7 +466,7 @@ def captions_section(
                 "offset_y": draft.offset_y,
                 "text_scale": draft.text_scale,
             }
-            if editing and draft is not None
+            if draft is not None
             else None
         ),
     }

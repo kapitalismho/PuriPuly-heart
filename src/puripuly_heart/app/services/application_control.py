@@ -4472,7 +4472,6 @@ class ApplicationControlOwner:
         return self._get(operation_id).message
 
     async def abandon(self, operation_id: str) -> None:
-        """Stop waiting for a browser sign-in the person gave up on."""
         operation = self._get(operation_id)
         if operation.task is not None and not operation.task.done():
             operation.interrupt_requested = True

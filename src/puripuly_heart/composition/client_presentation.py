@@ -78,8 +78,6 @@ class _ClientEventBridge(UIEventBridge):
 
 
 class ClientPresentation(HeadlessApplicationPresentation):
-    """Presents the running application as state that protocol clients can read."""
-
     def __init__(self) -> None:
         super().__init__()
         self.store = StateStore()

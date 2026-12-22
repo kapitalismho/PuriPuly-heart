@@ -47,8 +47,6 @@ class Need:
 
 @dataclass(frozen=True, slots=True)
 class UnavailableReason:
-    """Why a choice cannot be used now, with the English sentence the CLI reports."""
-
     message: Message
     text: str
     needs: Need | None = None

@@ -9,7 +9,6 @@ _UNSET = object()
 
 
 def as_message(identifier: str, *, default: object = _UNSET, **values: object) -> object:
-    """Stand in for a localizer: name the text and its values instead of rendering it."""
     if known_message(identifier):
         return Message(
             identifier,

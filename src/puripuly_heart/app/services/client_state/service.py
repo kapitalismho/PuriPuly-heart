@@ -117,8 +117,6 @@ class Client(Protocol):
 
 
 class ClientPresentation(Protocol):
-    """What the running application last showed, and the state it streams directly."""
-
     store: StateStore
     alerts: AlertLog
     live: LiveSpeech
@@ -132,8 +130,6 @@ class ClientPresentation(Protocol):
 
 
 class ClientService:
-    """Keeps the client-visible state current and runs what clients ask for."""
-
     def __init__(
         self,
         application: UiApplicationBoundary,
@@ -173,7 +169,6 @@ class ClientService:
         self._photo_status: PhotoStatusSnapshot | None = None
         self._evidence_key: object = None
         self._shown_choices: object = None
-        self._voice: Mapping[str, object] = {}
         self._voice_turn: tuple[str, int, int] | None = None
         self._voice_phase = "idle"
         self._voice_outcome: tuple[Mapping[str, object], Mapping[str, object] | None] | None = None
@@ -193,8 +188,6 @@ class ClientService:
         self._closing = False
         self._commands = ClientCommands(self)
         self.store.set("navigation", {"sequence": 0, "section": None, "provider": None})
-
-    # Lifetime
 
     def start(self) -> None:
         presentation = self._presentation
@@ -246,10 +239,7 @@ class ClientService:
         emit_failure(logger, diagnostics)
         return diagnostics.diagnostic_id
 
-    # Clients
-
     async def prepare(self) -> None:
-        """Wait until the first state a client receives can be complete."""
         try:
             await asyncio.wait_for(self._evidence_ready.wait(), FIRST_STATE_TIMEOUT)
         except TimeoutError:
@@ -272,6 +262,7 @@ class ClientService:
         dictation = self.chat.dictation
         if dictation.active and dictation.owner == client.id:
             self.spawn(self._commands.end_dictation(), "client-state-dictation")
+        self._commands.end_placement(client.id)
         if (
             self._closing
             or not client.attends
@@ -346,8 +337,6 @@ class ClientService:
                     client.post_levels(channel, sample)
 
         return publish
-
-    # Commands
 
     def submit(self, client: Client, command: dict[str, Any]) -> None:
         identifier = command["id"]
@@ -431,8 +420,6 @@ class ClientService:
             Call(f"{operation.call.id[:110]}:cancel", operation.call.session, {}, None)
         )
 
-    # What commands change directly
-
     def changed_elsewhere(self, base: int | None, session: str) -> bool:
         return self._ledger.changed_elsewhere(base, session)
 
@@ -511,7 +498,6 @@ class ClientService:
             await self.application.ensure_gpu_device_discovery()
 
     def reject_unlisted(self, plan: SettingsPlan, changed: Iterable[str]) -> None:
-        """Refuse a value that is not among the options clients are shown for that setting."""
         current = str(self.application.current_loopback_capture_option_value())
         held = project_settings(
             self.control.settings.require_committed(), loopback_target=current
@@ -540,7 +526,6 @@ class ClientService:
                     )
 
     async def preview(self, candidate: AppSettingsVNext) -> dict[str, object]:
-        """What the app would show with these settings, without applying them."""
         evidence = self._evidence(candidate)
         projection = project_settings(
             candidate,
@@ -553,8 +538,6 @@ class ClientService:
                 "checked": True,
             },
         }
-
-    # Keeping state current
 
     def changed(self) -> None:
         self._dirty.set()
@@ -598,7 +581,6 @@ class ClientService:
             self._presentation.live.show_link_speech(speech.number, speech.text)
 
     def _voice_event(self, event: dict) -> None:
-        self.spawn(self._refresh_voice(), "client-state-voice")
         session = event.get("session")
         if not isinstance(session, str):
             return
@@ -641,13 +623,6 @@ class ClientService:
     def _voice_idle(self) -> None:
         self._set_voice_phase("idle")
 
-    async def _refresh_voice(self) -> None:
-        self._voice = await self.control.query("voice_input.status", {})
-        if not self._voice.get("enabled") and self._voice_outcome is not None:
-            self._voice_outcome = None
-            self._presentation.live.show_voice_command(None)
-        self.changed()
-
     async def _keep_current(self) -> None:
         loop = asyncio.get_running_loop()
         while True:
@@ -664,7 +639,6 @@ class ClientService:
             await asyncio.sleep(min(1.0, (loop.time() - started) * 2))
 
     def flush(self) -> None:
-        """Bring every section up to date now."""
         self._dirty.clear()
         self._ledger.refresh()
         application, projections = self.application, self._presentation.projections
@@ -726,12 +700,24 @@ class ClientService:
                 testing=self._operations.running("photo.test_coordinates"),
             ),
         )
-        store.set("captions", captions_section(application, output=output["overlay"]))
+        calibration = self.control.calibration()
+        store.set(
+            "captions",
+            captions_section(
+                application,
+                output=output["overlay"],
+                draft=calibration.draft if calibration is not None else None,
+            ),
+        )
         store.set("osc", osc_section(output["osc"]))
+        voice = self.control.voice_input.status()
+        if not voice["enabled"] and self._voice_outcome is not None:
+            self._voice_outcome = None
+            self._presentation.live.show_voice_command(None)
         store.set(
             "voice_control",
             voice_control_section(
-                self._voice,
+                voice,
                 phase=self._voice_phase,
                 outcome=self._voice_outcome,
                 localize=as_message,
@@ -817,8 +803,6 @@ class ClientService:
                 self._operations.progress(
                     operation, percents.get(operation.call.arguments["model"])
                 )
-
-    # What each choice depends on
 
     def _extension_labels(self) -> dict[str, str]:
         registry = self.application.http_extension_registry()
@@ -912,7 +896,6 @@ class ClientService:
 
     async def _keep_evidence(self) -> None:
         await self._attempt("client_evidence", self.refresh_devices)
-        await self._attempt("client_evidence", self._refresh_voice)
         while True:
             await self._evidence_due.wait()
             await asyncio.sleep(SETTLE_INTERVAL)
@@ -920,7 +903,6 @@ class ClientService:
             await self._attempt("client_evidence", self._refresh_credentials)
             await self._attempt("client_evidence", self._refresh_photo_locally)
             await self._attempt("client_evidence", self._refresh_availability)
-            await self._attempt("client_evidence", self._refresh_voice)
             self._evidence_ready.set()
             self.changed()
 
@@ -953,8 +935,6 @@ class ClientService:
             self._checked = True
         else:
             self._evidence_due.set()
-
-    # After launch
 
     async def _after_launch(self) -> None:
         application = self.application

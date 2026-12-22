@@ -27,8 +27,6 @@ class LevelReading:
 
 @dataclass(slots=True)
 class AudioLevelMeters:
-    """Measures a channel only while it is watched, borrowing its running capture when it has one."""
-
     taps: Mapping[str, AudioLevelTap]
     plan: Callable[[AudioTestChannel], AudioTestChannelPlan]
     vad_settings: Callable[[AudioTestChannel], AudioTestVadSettings]

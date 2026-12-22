@@ -165,8 +165,6 @@ _PROVIDER_FIELDS = frozenset(
 
 
 class FieldRejected(ValueError):
-    """One submitted value breaks a rule. Carries the rule, never the value."""
-
     def __init__(self, field: str, reason: Message) -> None:
         self.field = field
         self.reason = reason

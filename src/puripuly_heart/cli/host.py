@@ -316,7 +316,6 @@ async def run_headless(
 
 
 def _announce(state: str, **values: object) -> None:
-    """Tell the program that launched this core how to reach it, or why it cannot."""
     sys.stdout.write(json.dumps({"state": state, "protocol": protocol_version(), **values}) + "\n")
     sys.stdout.flush()
 

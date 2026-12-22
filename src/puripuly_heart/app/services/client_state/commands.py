@@ -123,6 +123,7 @@ class ClientCommands:
         self._control = service.control
         self._opened: dict[str, object] = {}
         self._sign_in_call: Call | None = None
+        self._placing: str | None = None
         self._dictation_lock = asyncio.Lock()
         self.handlers: dict[str, Handler] = {
             "app.stop": self._control_command("app.stop"),
@@ -131,7 +132,7 @@ class ClientCommands:
             "overlay.set": self._control_command("overlay.set"),
             "overlay.lock": self._control_command("overlay.lock"),
             "overlay.position.reset": self._control_command("overlay.position.reset"),
-            "overlay.calibrate": self._control_command("overlay.calibrate"),
+            "overlay.calibrate": self._calibrate,
             "text.submit": self._control_command("text.submit"),
             "typing.set": self._typing,
             "settings.apply": self._settings_apply,
@@ -212,8 +213,6 @@ class ClientCommands:
 
         return run
 
-    # Talk, Listen, Translation
-
     async def _capture(self, call: Call) -> Outcome:
         arguments = call.arguments
         receipt = await self._run(call, "capture.set", arguments)
@@ -234,6 +233,16 @@ class ClientCommands:
             needs=next((item.needs for item in reasons if item.needs is not None), None),
             diagnostic_id=outcome.diagnostic_id,
         )
+
+    async def _calibrate(self, call: Call) -> Outcome:
+        outcome = outcome_from_receipt(await self._run(call, "overlay.calibrate", call.arguments))
+        self._placing = call.session if call.arguments["action"] in ("begin", "change") else None
+        return outcome
+
+    def end_placement(self, session: str) -> None:
+        if self._placing == session:
+            self._placing = None
+            self._application.cancel_overlay_calibration()
 
     async def _translation(self, call: Call) -> Outcome:
         application = self._application
@@ -272,8 +281,6 @@ class ClientCommands:
     async def _typing(self, call: Call) -> Outcome:
         self._application.set_manual_input_activity(call.arguments["active"])
         return Outcome()
-
-    # Settings
 
     def _plan(
         self, changes: Mapping[str, object], *, base: AppSettingsVNext | None = None, **options: Any
@@ -382,8 +389,6 @@ class ClientCommands:
             return Outcome("rejected", code="invalid_value", message=exc.reason, field=exc.field)
         return Outcome(result=await self._service.preview(plan.candidate))
 
-    # Presets
-
     async def _preset_apply(self, call: Call) -> Outcome:
         arguments = {
             "selector": call.arguments["slot"],
@@ -416,8 +421,6 @@ class ClientCommands:
         return outcome_from_receipt(
             await self._run(call, "presets.rename", call.arguments), prefix="presets.error"
         )
-
-    # Models and GPU
 
     def _model(self, command: str) -> Handler:
         async def run(call: Call) -> Outcome:
@@ -460,8 +463,6 @@ class ClientCommands:
         if inspect.isawaitable(result):
             await result
         return Outcome()
-
-    # Credentials
 
     async def _save_secret(self, call: Call, key: str, value: str) -> Outcome:
         command = "secrets.set" if value else "secrets.delete"
@@ -552,8 +553,6 @@ class ClientCommands:
             if provider is not None:
                 self._application.clear_provider_verification(provider)
         return outcome
-
-    # Accounts
 
     async def _sign_in(self, call: Call) -> Outcome:
         arguments = call.arguments
@@ -684,8 +683,6 @@ class ClientCommands:
         await self._application.refresh_managed_account_usage()
         return Outcome()
 
-    # Photo, devices
-
     async def _photo_test(self, call: Call) -> Outcome:
         outcome = outcome_from_receipt(await self._run(call, "photo.test_coordinates", {}))
         if outcome.status != "failed":
@@ -700,8 +697,6 @@ class ClientCommands:
     async def _refresh_devices(self, call: Call) -> Outcome:
         await self._service.refresh_devices()
         return Outcome()
-
-    # Direct Link
 
     async def _link_start(self, call: Call) -> Outcome:
         sharing = self._application.peer_sharing()
@@ -758,8 +753,6 @@ class ClientCommands:
                 message=message("direct_link.invite.invalid"),
             )
         return Outcome(outcome.status, code=outcome.code, message=outcome.message)
-
-    # Puri chat
 
     def _bind_chat(self) -> None:
         owner = self._service.chat.owner
@@ -886,11 +879,11 @@ class ClientCommands:
                 ),
                 None,
             )
-            code = request.code if request is not None else None
+            code = request.code if request is not None and request.code else ""
             return Outcome(
                 "failed",
                 code="verification_failed",
-                message=message(code) if known_message(code or "") else message("error.unknown"),
+                message=message(code if known_message(code) else "error.api_key_invalid"),
             )
         return _chat_outcome(result)
 
@@ -965,8 +958,6 @@ class ClientCommands:
                 result={"text": text},
             )
         return Outcome(result={"text": text})
-
-    # Launch and alerts
 
     async def _launch_dismiss(self, call: Call) -> Outcome:
         item = call.arguments["item"]

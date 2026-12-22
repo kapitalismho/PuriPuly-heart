@@ -20,8 +20,6 @@ class AudioLevel:
 
 
 class AudioLevelTap:
-    """Lets a running capture's speech detector report its level while someone watches."""
-
     __slots__ = ("observer",)
 
     def __init__(self) -> None:

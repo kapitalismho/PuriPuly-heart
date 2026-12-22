@@ -15,8 +15,6 @@ origin: ContextVar[str] = ContextVar("client_state_origin", default=CORE)
 
 
 class SettingsLedger:
-    """Numbers every visible settings change and remembers who made it."""
-
     def __init__(
         self,
         store: StateStore,
