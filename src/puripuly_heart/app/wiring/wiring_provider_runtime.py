@@ -855,6 +855,8 @@ def compose_provider_runtime(
         return current is not None and translation_provider_matches(current)
 
     async def retire_preset_translation(current: AppSettingsVNext) -> None:
+        if sync_voice_authority is not None:
+            sync_voice_authority()
         if translation_provider_matches(current):
             return
         runtime = llm_runtime_provider()
@@ -863,7 +865,7 @@ def compose_provider_runtime(
             await runtime.replace_provider(None, start=False)
             if not preset_selection_current(current):
                 raise asyncio.CancelledError
-            translation_needs_key_sink(False)
+        translation_needs_key_sink(False)
         if (
             managed_gemma is not None
             and managed_gemma.active_model_id is not None

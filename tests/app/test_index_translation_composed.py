@@ -19,6 +19,7 @@ from puripuly_heart.app.wiring.wiring_managed_auth_factory import (
     CanonicalManagedIdentityStateAdapter,
     ManagedTranslationRuntimeAdapter,
 )
+from puripuly_heart.app.wiring.wiring_secrets_factory import create_secret_store
 from puripuly_heart.composition import application_runtime
 from puripuly_heart.composition.application_runtime import compose_application_runtime
 from puripuly_heart.composition.headless_application import HeadlessApplicationPresentation
@@ -30,7 +31,13 @@ from puripuly_heart.core.runtime_logging import RuntimeLoggingSinks
 from puripuly_heart.core.translation_backend import TranslationBackend, TranslationBackendRequest
 from puripuly_heart.core.vrchat_scene_service import VrchatSceneService
 from puripuly_heart.domain.models import Translation
-from tests.app.test_stt_provider_apply_vertical import _Admission, _ScopedProviderFactory, _Source
+from tests.app.test_stt_provider_apply_vertical import (
+    _Admission,
+    _PeerAdmission,
+    _PeerTargetResolver,
+    _ScopedProviderFactory,
+    _Source,
+)
 
 
 def index_settings(settings):
@@ -241,8 +248,6 @@ async def test_unreachable_index_keeps_selection_and_enables_without_account(com
 async def test_real_request_failure_preserves_index_and_reports_error(
     composed, credential_available, status_code, category
 ):
-    from puripuly_heart.app.wiring.wiring_secrets_factory import create_secret_store
-
     path, http, create = composed
     if credential_available:
         seed = load_vnext_settings(path).settings
@@ -512,6 +517,114 @@ async def test_preset_custom_asr_options_reach_self_without_activating_peer(
         )
         assert opened["status"] == "applied"
     assert received_options[-1] == {"temperature": 0.4}
+
+
+@pytest.mark.asyncio
+async def test_preset_switches_active_captures_between_recognition_and_direct_voice(
+    composed, monkeypatch
+):
+    path, _http, create = composed
+    seed = load_vnext_settings(path).settings
+    store = create_secret_store(seed.intent.secrets, config_path=path)
+    store.set("gemini_api_key", "synthetic-gemini-key")
+    store.set("soniox_api_key", "synthetic-soniox-key")
+    monkeypatch.setattr(
+        application_runtime, "SharedSTTProviderFactory", lambda **_: _ScopedProviderFactory()
+    )
+
+    async def source_factory(*_args):
+        return _Source()
+
+    async def run_audio_loop(**_kwargs):
+        await asyncio.Event().wait()
+
+    def synthetic(compose, admission):
+        def build(factory, *args, **kwargs):
+            owner = compose(factory, *args, **kwargs)
+            owner._admission = admission
+            owner._source_factory = source_factory
+            owner._vad_factory = lambda _config: object()
+            owner._run_audio_loop = run_audio_loop
+            if hasattr(owner, "_target_resolver"):
+                owner._target_resolver = _PeerTargetResolver()
+            return owner
+
+        return build
+
+    factory = application_runtime.CaptureOwnerFactory
+    monkeypatch.setattr(factory, "compose_self", synthetic(factory.compose_self, _Admission()))
+    monkeypatch.setattr(factory, "compose_peer", synthetic(factory.compose_peer, _PeerAdmission()))
+    app, _presentation = create()
+    await app.start()
+    for index, (command, arguments) in enumerate(
+        (
+            ("presets.save", {"slot": 1}),
+            ("translation.set", {"enabled": True}),
+            ("capture.set", {"channel": "self", "enabled": True}),
+            ("capture.set", {"channel": "peer", "enabled": True, "accept_terms": True}),
+        )
+    ):
+        result = await operation(app, command, arguments, f"prepare-{index}")
+        assert result["status"] == "applied", result
+    recognition = app.compatibility_settings()
+    direct_route = "gemini-4-live-translate"
+    direct = replace(
+        recognition,
+        intent=replace(
+            recognition.intent,
+            translation=replace(
+                recognition.intent.translation,
+                self_voice_route=direct_route,
+                peer_voice_route=direct_route,
+            ),
+        ),
+    )
+    voice = app.control().pipeline.direct_voice
+
+    async def assert_active(provider, *, voice_active):
+        status = await app.control().query("app.status", {})
+        assert status["translation_enabled"] is True
+        for name in ("self", "peer"):
+            channel = status["channels"][name]
+            assert channel["desired_active"] and channel["effective_active"]
+            assert channel["capture_attached_provider"] == provider
+            assert voice.active(name) is voice_active
+
+    await assert_active("soniox", voice_active=False)
+    outcome = await app.apply_preset_candidate(direct)
+    assert outcome.saved and outcome.applied
+    assert app.preset_runtime_converged(direct)
+    await assert_active(direct_route, voice_active=True)
+
+    restored = await operation(app, "presets.apply", {"selector": 1}, "restore-recognition")
+    assert restored["status"] == "applied"
+    await assert_active("soniox", voice_active=False)
+    saved = load_vnext_settings(path).settings.intent.translation
+    assert saved.self_voice_route == saved.peer_voice_route == "asr_llm"
+
+
+@pytest.mark.asyncio
+async def test_leaving_direct_voice_by_preset_clears_its_missing_key_notice(composed, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    path, _http, create = composed
+    seed = load_vnext_settings(path).settings
+    create_secret_store(seed.intent.secrets, config_path=path).set("soniox_api_key", "synthetic")
+    app, presentation = create()
+    await app.start()
+    saved = await operation(app, "presets.save", {"slot": 1}, "save-recognition")
+    assert saved["status"] == "applied"
+    routed = await operation(
+        app,
+        "settings.apply",
+        {"changes": {"translation.self_voice_route": "gemini-4-live-translate"}},
+        "direct-without-key",
+    )
+    assert routed["status"] == "applied"
+    assert presentation.projections["translation_needs_key"] is True
+
+    restored = await operation(app, "presets.apply", {"selector": 1}, "restore-recognition")
+    assert restored["status"] == "applied"
+    assert presentation.projections["translation_needs_key"] is False
 
 
 @pytest.mark.asyncio

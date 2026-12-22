@@ -49,6 +49,8 @@ from puripuly_heart.config.runtime_resolution import (
     stt_supports_auto_language_detection,
 )
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, SecretsIntent
+from puripuly_heart.config.translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+from puripuly_heart.config.voice_routing import uses_direct_voice
 from puripuly_heart.core.chatgpt.session import (
     CHATGPT_CLIENT_ID_SECRET,
     CHATGPT_REFRESH_TOKEN_SECRET,
@@ -322,10 +324,11 @@ def _inspect_candidate(
         if (required or code) and get_language_info(code) is None:
             reasons.append(f"{label}: choose a recognized language.")
 
-    for label, code, resolve, auto in (
-        ("Self", languages.source_language, evidence.runtime.resolve_self_stt, False),
+    for label, channel, code, resolve, auto in (
+        ("Self", "self", languages.source_language, evidence.runtime.resolve_self_stt, False),
         (
             "Peer",
+            "peer",
             languages.effective_peer_source,
             evidence.runtime.resolve_peer_stt,
             languages.peer_source_mode == "auto",
@@ -333,6 +336,10 @@ def _inspect_candidate(
     ):
         if get_language_info(code) is None:
             reasons.append(f"{label} source: choose a recognized language.")
+            continue
+        if uses_direct_voice(settings, channel):
+            if (problem := _direct_voice_reason(label, secrets)) is not None:
+                reasons.append(problem)
             continue
         try:
             config = resolve(settings)
@@ -462,6 +469,15 @@ def _rolling_reason(
     if unknown:
         return "could not check credentials for the compatible rolling recognition providers."
     return "add a credential for an enabled, compatible rolling recognition provider."
+
+
+def _direct_voice_reason(label: str, secrets: _SecretEvidence) -> str | None:
+    try:
+        if secrets.has_credential(CREDENTIAL_REF_GEMINI_API_KEY):
+            return None
+    except _SecretReadUnknown:
+        return f"{label}: could not check credentials for {GEMINI_LIVE_TRANSLATE_VOICE_ROUTE}."
+    return f"{label}: add a credential for {GEMINI_LIVE_TRANSLATE_VOICE_ROUTE}."
 
 
 def _inspect_recognition(
