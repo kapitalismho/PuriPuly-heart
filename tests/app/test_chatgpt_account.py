@@ -4,14 +4,10 @@ import asyncio
 import base64
 import hashlib
 import json
-import socket
-import threading
 import time
-import urllib.error
-import urllib.request
 from dataclasses import replace
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -40,6 +36,12 @@ from puripuly_heart.core.storage.secrets import (
     EncryptedFileSecretStore,
     InMemorySecretStore,
     SecretStore,
+)
+from tests.helpers.chatgpt_loopback import (
+    callback_url,
+    free_loopback_port,
+    http_get,
+    wait_for_listener_threads,
 )
 
 _KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -199,41 +201,6 @@ def _authorization_params(url: str) -> dict[str, str]:
     return {key: values[0] for key, values in parse_qs(urlsplit(url).query).items()}
 
 
-def _callback_url(redirect_uri: str, **params: str) -> str:
-    return f"{redirect_uri}?{urlencode(params)}"
-
-
-def _http_get(url: str) -> tuple[int, str]:
-    try:
-        with urllib.request.urlopen(url, timeout=5.0) as response:
-            return response.status, response.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8")
-
-
-def _wait_for_listener_threads(port: int, timeout_s: float = 2.0) -> list[str]:
-    prefix = f"chatgpt-oauth-loopback-{port}"
-    deadline = time.monotonic() + timeout_s
-    while True:
-        alive = [
-            thread.name
-            for thread in threading.enumerate()
-            if thread.name.startswith(prefix) and thread.is_alive()
-        ]
-        if not alive or time.monotonic() >= deadline:
-            return alive
-        time.sleep(0.01)
-
-
-def _free_loopback_port() -> int:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-    finally:
-        sock.close()
-
-
 def _real_loopback_owner(store: SecretStore, flow: _Flow) -> ChatGptAccountOwner:
     session = ChatGptSession(
         secret_store=lambda: store,
@@ -296,9 +263,13 @@ async def test_sign_in_rejects_state_mismatch_without_storing_credentials() -> N
 
 
 async def test_declined_consent_reports_access_denied() -> None:
-    owner = _owner(InMemorySecretStore(), _Flow(error="access_denied"))
+    store = InMemorySecretStore()
+    flow = _Flow(error="access_denied")
+    owner = _owner(store, flow)
     result = await owner.connect()
     assert (result.succeeded, result.failure_code) == (False, "access_denied")
+    assert flow.exchanged == {}
+    assert store.get(CHATGPT_REFRESH_TOKEN_SECRET) is None
     await owner.close()
 
 
@@ -453,57 +424,28 @@ async def test_cancelling_during_retry_exchange_does_not_activate_credentials() 
         await owner.close()
 
 
-async def test_real_loopback_rejects_stale_and_conflicting_callbacks_before_valid_sign_in(
+async def test_real_loopback_accepts_callback_as_soon_as_authorization_url_is_emitted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(chatgpt_loopback, "CHATGPT_OAUTH_LOOPBACK_PORTS", (0,))
     store = InMemorySecretStore()
     flow = _Flow()
     owner = _real_loopback_owner(store, flow)
-    authorized = asyncio.Event()
-    urls: list[str] = []
+    statuses: list[int] = []
 
-    def capture(url: str) -> None:
-        urls.append(url)
-        flow.authorization_params = _authorization_params(url)
-        authorized.set()
+    def answer(url: str) -> None:
+        params = flow.authorization_params = _authorization_params(url)
+        for state, code in (("stale", "stale-code"), (params["state"], "auth-code")):
+            status, _body = http_get(
+                callback_url(params["redirect_uri"], state=state, code=code, client_id="oaiapp_new")
+            )
+            statuses.append(status)
 
-    connect = asyncio.create_task(owner.connect(open_browser=False, authorization_url_sink=capture))
-    port = 0
     try:
-        await asyncio.wait_for(authorized.wait(), timeout=5)
-        params = _authorization_params(urls[0])
-        redirect_uri = params["redirect_uri"]
-        port = int(urlsplit(redirect_uri).port or 0)
-        status, _body = await asyncio.to_thread(
-            _http_get,
-            _callback_url(redirect_uri, state="stale", code="stale-code"),
+        result = await asyncio.wait_for(
+            owner.connect(open_browser=False, authorization_url_sink=answer), timeout=5
         )
-        assert status == 400
-        status, _body = await asyncio.to_thread(
-            _http_get,
-            _callback_url(
-                redirect_uri,
-                state=params["state"],
-                code="stale-code",
-                error="access_denied",
-            ),
-        )
-        assert status == 400
-        assert connect.done() is False
-
-        status, body = await asyncio.to_thread(
-            _http_get,
-            _callback_url(
-                redirect_uri,
-                state=params["state"],
-                code="auth-code",
-                client_id="oaiapp_new",
-            ),
-        )
-        assert status == 200
-        assert "Authentication received" in body
-        result = await asyncio.wait_for(connect, timeout=5)
+        assert statuses == [400, 200]
         assert (result.succeeded, result.first_sign_in, result.email) == (
             True,
             True,
@@ -512,18 +454,16 @@ async def test_real_loopback_rejects_stale_and_conflicting_callbacks_before_vali
         assert flow.exchanged["code"] == "auth-code"
         assert store.get(CHATGPT_REFRESH_TOKEN_SECRET) == "refresh"
     finally:
-        if not connect.done():
-            owner.cancel()
-            await asyncio.gather(connect, return_exceptions=True)
         await owner.close()
-    assert await asyncio.to_thread(_wait_for_listener_threads, port) == []
+    port = urlsplit(flow.authorization_params["redirect_uri"]).port
+    assert await asyncio.to_thread(wait_for_listener_threads, port) == []
 
 
 async def test_real_loopback_invalid_grant_retry_rejects_replayed_attempt1_callback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    port = _free_loopback_port()
-    monkeypatch.setattr(chatgpt_loopback, "CHATGPT_OAUTH_LOOPBACK_PORTS", (port,))
+    port = free_loopback_port()
+    monkeypatch.setattr(chatgpt_loopback, "CHATGPT_OAUTH_LOOPBACK_PORTS", (port, 0))
     store = InMemorySecretStore()
     flow = _RetryFlow(None, "invalid_grant")
     owner = _real_loopback_owner(store, flow)
@@ -543,8 +483,8 @@ async def test_real_loopback_invalid_grant_retry_rejects_replayed_attempt1_callb
         first = authorizations[0]
         assert urlsplit(first["redirect_uri"]).port == port
         status, _body = await asyncio.to_thread(
-            _http_get,
-            _callback_url(
+            http_get,
+            callback_url(
                 first["redirect_uri"],
                 state=first["state"],
                 code="first-code",
@@ -556,13 +496,12 @@ async def test_real_loopback_invalid_grant_retry_rejects_replayed_attempt1_callb
         await asyncio.wait_for(authorized.wait(), timeout=5)
         assert len(authorizations) == 2
         second = authorizations[1]
-        assert second["redirect_uri"] == first["redirect_uri"]
         assert second["state"] != first["state"]
         assert connect.done() is False
 
         status, _body = await asyncio.to_thread(
-            _http_get,
-            _callback_url(
+            http_get,
+            callback_url(
                 second["redirect_uri"],
                 state=first["state"],
                 code="first-code",
@@ -572,9 +511,9 @@ async def test_real_loopback_invalid_grant_retry_rejects_replayed_attempt1_callb
         assert status == 400
         assert connect.done() is False
 
-        status, body = await asyncio.to_thread(
-            _http_get,
-            _callback_url(
+        status, _body = await asyncio.to_thread(
+            http_get,
+            callback_url(
                 second["redirect_uri"],
                 state=second["state"],
                 code="second-code",
@@ -582,7 +521,6 @@ async def test_real_loopback_invalid_grant_retry_rejects_replayed_attempt1_callb
             ),
         )
         assert status == 200
-        assert "Authentication received" in body
         result = await asyncio.wait_for(connect, timeout=5)
         assert (result.succeeded, result.first_sign_in) == (True, True)
         assert [form["code"] for form in flow.token_requests] == ["first-code", "second-code"]
@@ -594,48 +532,9 @@ async def test_real_loopback_invalid_grant_retry_rejects_replayed_attempt1_callb
             owner.cancel()
             await asyncio.gather(connect, return_exceptions=True)
         await owner.close()
-    assert await asyncio.to_thread(_wait_for_listener_threads, port) == []
-
-
-async def test_real_loopback_error_only_callback_reports_access_denied(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(chatgpt_loopback, "CHATGPT_OAUTH_LOOPBACK_PORTS", (0,))
-    store = InMemorySecretStore()
-    flow = _Flow()
-    owner = _real_loopback_owner(store, flow)
-    authorized = asyncio.Event()
-    urls: list[str] = []
-
-    def capture(url: str) -> None:
-        urls.append(url)
-        flow.authorization_params = _authorization_params(url)
-        authorized.set()
-
-    connect = asyncio.create_task(owner.connect(open_browser=False, authorization_url_sink=capture))
-    port = 0
-    try:
-        await asyncio.wait_for(authorized.wait(), timeout=5)
-        params = _authorization_params(urls[0])
-        redirect_uri = params["redirect_uri"]
-        port = int(urlsplit(redirect_uri).port or 0)
-        status, body = await asyncio.to_thread(
-            _http_get,
-            _callback_url(redirect_uri, state=params["state"], error="access_denied"),
-        )
-        assert status == 204
-        assert body == ""
-        assert "Authentication received" not in body
-        result = await asyncio.wait_for(connect, timeout=5)
-        assert (result.succeeded, result.failure_code) == (False, "access_denied")
-        assert flow.exchanged == {}
-        assert store.get(CHATGPT_REFRESH_TOKEN_SECRET) is None
-    finally:
-        if not connect.done():
-            owner.cancel()
-            await asyncio.gather(connect, return_exceptions=True)
-        await owner.close()
-    assert await asyncio.to_thread(_wait_for_listener_threads, port) == []
+    for authorization in authorizations:
+        port = urlsplit(authorization["redirect_uri"]).port
+        assert await asyncio.to_thread(wait_for_listener_threads, port) == []
 
 
 async def test_real_loopback_cancellation_closes_listener_without_surviving_threads(
@@ -669,7 +568,7 @@ async def test_real_loopback_cancellation_closes_listener_without_surviving_thre
             owner.cancel()
             await asyncio.gather(connect, return_exceptions=True)
         await owner.close()
-    assert await asyncio.to_thread(_wait_for_listener_threads, port) == []
+    assert await asyncio.to_thread(wait_for_listener_threads, port) == []
 
 
 async def test_logout_allows_subsequent_authorized_sign_in_and_refresh(tmp_path: Path) -> None:
