@@ -489,10 +489,8 @@ class ClientService:
 
     async def refresh_devices(self) -> None:
         canonical = self.control.settings.require_committed()
-        found, loopback = await asyncio.gather(
-            asyncio.to_thread(enumerate_audio_devices, canonical),
-            asyncio.to_thread(self.application.list_loopback_capture_options),
-        )
+        found = await asyncio.to_thread(enumerate_audio_devices, canonical)
+        loopback = await asyncio.to_thread(self.application.list_loopback_capture_options)
         self._devices = Devices(
             host_apis=tuple(found["host_apis"]),
             microphones=tuple(
