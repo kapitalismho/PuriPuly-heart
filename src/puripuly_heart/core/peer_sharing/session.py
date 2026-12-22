@@ -257,9 +257,7 @@ class SharingSession:
         if self._company():
             self._company_at = now
         elif self._expired(now):
-            self._enabled = False
-            self._retire_manual()
-            self._reset(events, now)
+            self._begin_auto(events, now)
 
     def _forget_absent(self, events: list[SessionEvent], now: float) -> None:
         gone = [peer for peer, since in self._lost_at.items() if now - since >= _ABSENT_S]
@@ -336,15 +334,18 @@ class SharingSession:
             self._begin_proof(events, peer, link)
         self._refresh(events, now)
 
-    def enable_auto(self) -> list[SessionEvent]:
-        if self._enabled and self._manual is None:
-            return []
-        events: list[SessionEvent] = []
+    def _begin_auto(self, events: list[SessionEvent], now: float) -> None:
         if self._manual is not None and not self._vrchat:
             self._move_room()
         self._retire_manual()
         self._enabled = True
-        self._reset(events, self._clock())
+        self._reset(events, now)
+
+    def enable_auto(self) -> list[SessionEvent]:
+        if self._enabled and self._manual is None:
+            return []
+        events: list[SessionEvent] = []
+        self._begin_auto(events, self._clock())
         return events
 
     def stop(self) -> list[SessionEvent]:
@@ -637,8 +638,11 @@ class SharingSession:
     def set_ready(self, ready: bool) -> list[SessionEvent]:
         events: list[SessionEvent] = []
         now = self._clock()
+        scope = self.scope
         self._expire(events, now)
-        self._ready = self.scope is not None and ready and not self._publication_failed
+        self._ready = (
+            ready and scope is not None and scope == self.scope and not self._publication_failed
+        )
         self._refresh(events, now)
         return events
 

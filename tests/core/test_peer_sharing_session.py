@@ -457,10 +457,40 @@ def test_manual_group_outlives_its_invitation_until_left_alone_for_ten_minutes()
     pass_time(lab, 600)
     assert not a.can_publish
     expires = a.publish(old_scope, unit())
-    assert a.topic is None and not a.enabled
+    assert a.topic is None and a.enabled and not a.manual
     assert any(isinstance(e, Topic) and e.topic is None for e in expires)
     lab.apply("a", a.join_manual(group))
     assert a.topic is None
+
+
+def test_group_that_ends_alone_returns_to_automatic_connection():
+    lab = Network("ab")
+    register_manual(lab)
+    settle(lab, "ab")
+    a, b = lab.clients.values()
+    lab.disconnect("a", "b")
+    for n, client in lab.clients.items():
+        lab.apply(n, client.observe_room(observation(n, "ab")))
+    pass_time(lab, 30 * 60 + 600)
+    lab.step()
+    assert not a.manual and not b.manual
+    assert a.topic is not None and a.topic == b.topic
+    lab.connect("a", "b")
+    settle(lab, "ab")
+    assert a.direct and b.direct
+
+
+def test_ready_reported_for_an_ended_group_does_not_authorize_the_automatic_room():
+    lab = Network("ab")
+    register_manual(lab)
+    settle(lab, "ab")
+    a, b = lab.clients.values()
+    lab.disconnect("a", "b")
+    lab.apply("a", a.observe_room(observation("a", "ab")))
+    pass_time(lab, 30 * 60 + 600)
+    lab.apply("a", a.set_ready(True))
+    assert not a.manual and a.scope is not None
+    assert not a.ready
 
 
 def test_reinvitation_keeps_the_group_and_admits_a_late_member():
