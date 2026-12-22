@@ -34,6 +34,15 @@ class Calibration(TypedDict):
     text_scale: float
 
 
+type PhotoSelection = Literal["luna", "gemini", "custom"]
+
+type ChatboxSource = Literal["on", "off", "custom"]
+
+type OverlayMode = Literal["steamvr", "steamvr_compatibility", "desktop"]
+
+type VoiceHand = Literal["left", "right"]
+
+
 SettingsChanges = TypedDict(
     "SettingsChanges",
     {
@@ -42,7 +51,7 @@ SettingsChanges = TypedDict(
         "audio.loopback_target": "NotRequired[str]",
         "chatbox.activation_notice.enabled": "NotRequired[bool]",
         "chatbox.custom_format": "NotRequired[str]",
-        "chatbox.source": 'NotRequired[Literal["on", "off", "custom"]]',
+        "chatbox.source": "NotRequired[ChatboxSource]",
         "clipboard.enabled": "NotRequired[bool]",
         "languages.peer_source": "NotRequired[str]",
         "languages.peer_target": "NotRequired[str]",
@@ -58,7 +67,7 @@ SettingsChanges = TypedDict(
         "overlay.background_alpha": "NotRequired[float]",
         "overlay.calibration": "NotRequired[Calibration]",
         "overlay.desktop_size": "NotRequired[str]",
-        "overlay.mode": 'NotRequired[Literal["steamvr", "steamvr_compatibility", "desktop"]]',
+        "overlay.mode": "NotRequired[OverlayMode]",
         "overlay.peer_original.enabled": "NotRequired[bool]",
         "overlay.swap_caption_languages": "NotRequired[bool]",
         "overlay.translation.enabled": "NotRequired[bool]",
@@ -74,7 +83,7 @@ SettingsChanges = TypedDict(
         "photo.gemini_fallback": "NotRequired[str]",
         "photo.model": "NotRequired[str]",
         "photo.route": "NotRequired[str]",
-        "photo.selection": 'NotRequired[Literal["luna", "gemini", "custom"]]',
+        "photo.selection": "NotRequired[PhotoSelection]",
         "prompt.text": "NotRequired[str]",
         "readings.japanese_furigana": "NotRequired[bool]",
         "readings.korean_romanization": "NotRequired[bool]",
@@ -99,7 +108,7 @@ SettingsChanges = TypedDict(
         "vocabulary.terms": "NotRequired[list[str]]",
         "voice_input.enabled": "NotRequired[bool]",
         "voice_input.guide_seen": "NotRequired[bool]",
-        "voice_input.hand": 'NotRequired[Literal["left", "right"]]',
+        "voice_input.hand": "NotRequired[VoiceHand]",
         "voice_input.haptics": "NotRequired[bool]",
         "voice_input.sound_muted": "NotRequired[bool]",
         "voice_input.sound_volume": "NotRequired[int]",
@@ -116,7 +125,7 @@ SettingsValues = TypedDict(
         "audio.loopback_target": "str",
         "chatbox.activation_notice.enabled": "bool",
         "chatbox.custom_format": "str",
-        "chatbox.source": 'Literal["on", "off", "custom"]',
+        "chatbox.source": "ChatboxSource",
         "clipboard.enabled": "bool",
         "languages.peer_source": "str",
         "languages.peer_target": "str",
@@ -132,7 +141,7 @@ SettingsValues = TypedDict(
         "overlay.background_alpha": "float",
         "overlay.calibration": "Calibration",
         "overlay.desktop_size": "str",
-        "overlay.mode": 'Literal["steamvr", "steamvr_compatibility", "desktop"]',
+        "overlay.mode": "OverlayMode",
         "overlay.peer_original.enabled": "bool",
         "overlay.swap_caption_languages": "bool",
         "overlay.translation.enabled": "bool",
@@ -148,7 +157,7 @@ SettingsValues = TypedDict(
         "photo.gemini_fallback": "str",
         "photo.model": "str",
         "photo.route": "str",
-        "photo.selection": 'Literal["luna", "gemini", "custom"]',
+        "photo.selection": "PhotoSelection",
         "prompt.text": "str",
         "readings.japanese_furigana": "bool",
         "readings.korean_romanization": "bool",
@@ -173,7 +182,7 @@ SettingsValues = TypedDict(
         "vocabulary.terms": "list[str]",
         "voice_input.enabled": "bool",
         "voice_input.guide_seen": "bool",
-        "voice_input.hand": 'Literal["left", "right"]',
+        "voice_input.hand": "VoiceHand",
         "voice_input.haptics": "bool",
         "voice_input.sound_muted": "bool",
         "voice_input.sound_volume": "int",

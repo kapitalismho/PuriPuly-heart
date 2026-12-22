@@ -174,7 +174,7 @@ final class SettingsChanges {
   final String? audioLoopbackTarget;
   final bool? chatboxActivationNoticeEnabled;
   final String? chatboxCustomFormat;
-  final SettingsChangesChatboxSource? chatboxSource;
+  final ChatboxSource? chatboxSource;
   final bool? clipboardEnabled;
   final String? languagesPeerSource;
   final String? languagesPeerTarget;
@@ -190,7 +190,7 @@ final class SettingsChanges {
   final double? overlayBackgroundAlpha;
   final Calibration? overlayCalibration;
   final String? overlayDesktopSize;
-  final SettingsChangesOverlayMode? overlayMode;
+  final OverlayMode? overlayMode;
   final bool? overlayPeerOriginalEnabled;
   final bool? overlaySwapCaptionLanguages;
   final bool? overlayTranslationEnabled;
@@ -206,7 +206,7 @@ final class SettingsChanges {
   final String? photoGeminiFallback;
   final String? photoModel;
   final String? photoRoute;
-  final SettingsChangesPhotoSelection? photoSelection;
+  final PhotoSelection? photoSelection;
   final String? promptText;
   final bool? readingsJapaneseFurigana;
   final bool? readingsKoreanRomanization;
@@ -231,7 +231,7 @@ final class SettingsChanges {
   final List<String>? vocabularyTerms;
   final bool? voiceInputEnabled;
   final bool? voiceInputGuideSeen;
-  final SettingsChangesVoiceInputHand? voiceInputHand;
+  final VoiceHand? voiceInputHand;
   final bool? voiceInputHaptics;
   final bool? voiceInputSoundMuted;
   final int? voiceInputSoundVolume;
@@ -386,7 +386,7 @@ final class SettingsValues {
     audioLoopbackTarget: json["audio.loopback_target"] as String,
     chatboxActivationNoticeEnabled: json["chatbox.activation_notice.enabled"] as bool,
     chatboxCustomFormat: json["chatbox.custom_format"] as String,
-    chatboxSource: SettingsValuesChatboxSource.fromJson(json["chatbox.source"]),
+    chatboxSource: ChatboxSource.fromJson(json["chatbox.source"]),
     clipboardEnabled: json["clipboard.enabled"] as bool,
     languagesPeerSource: json["languages.peer_source"] as String,
     languagesPeerTarget: json["languages.peer_target"] as String,
@@ -402,7 +402,7 @@ final class SettingsValues {
     overlayBackgroundAlpha: (json["overlay.background_alpha"] as num).toDouble(),
     overlayCalibration: Calibration.fromJson(_map(json["overlay.calibration"])),
     overlayDesktopSize: json["overlay.desktop_size"] as String,
-    overlayMode: SettingsValuesOverlayMode.fromJson(json["overlay.mode"]),
+    overlayMode: OverlayMode.fromJson(json["overlay.mode"]),
     overlayPeerOriginalEnabled: json["overlay.peer_original.enabled"] as bool,
     overlaySwapCaptionLanguages: json["overlay.swap_caption_languages"] as bool,
     overlayTranslationEnabled: json["overlay.translation.enabled"] as bool,
@@ -418,7 +418,7 @@ final class SettingsValues {
     photoGeminiFallback: json["photo.gemini_fallback"] as String,
     photoModel: json["photo.model"] as String,
     photoRoute: json["photo.route"] as String,
-    photoSelection: SettingsValuesPhotoSelection.fromJson(json["photo.selection"]),
+    photoSelection: PhotoSelection.fromJson(json["photo.selection"]),
     promptText: json["prompt.text"] as String,
     readingsJapaneseFurigana: json["readings.japanese_furigana"] as bool,
     readingsKoreanRomanization: json["readings.korean_romanization"] as bool,
@@ -443,7 +443,7 @@ final class SettingsValues {
     vocabularyTerms: [for (final item in json["vocabulary.terms"] as List) item as String],
     voiceInputEnabled: json["voice_input.enabled"] as bool,
     voiceInputGuideSeen: json["voice_input.guide_seen"] as bool,
-    voiceInputHand: SettingsValuesVoiceInputHand.fromJson(json["voice_input.hand"]),
+    voiceInputHand: VoiceHand.fromJson(json["voice_input.hand"]),
     voiceInputHaptics: json["voice_input.haptics"] as bool,
     voiceInputSoundMuted: json["voice_input.sound_muted"] as bool,
     voiceInputSoundVolume: json["voice_input.sound_volume"] as int,
@@ -455,7 +455,7 @@ final class SettingsValues {
   final String audioLoopbackTarget;
   final bool chatboxActivationNoticeEnabled;
   final String chatboxCustomFormat;
-  final SettingsValuesChatboxSource chatboxSource;
+  final ChatboxSource chatboxSource;
   final bool clipboardEnabled;
   final String languagesPeerSource;
   final String languagesPeerTarget;
@@ -471,7 +471,7 @@ final class SettingsValues {
   final double overlayBackgroundAlpha;
   final Calibration overlayCalibration;
   final String overlayDesktopSize;
-  final SettingsValuesOverlayMode overlayMode;
+  final OverlayMode overlayMode;
   final bool overlayPeerOriginalEnabled;
   final bool overlaySwapCaptionLanguages;
   final bool overlayTranslationEnabled;
@@ -487,7 +487,7 @@ final class SettingsValues {
   final String photoGeminiFallback;
   final String photoModel;
   final String photoRoute;
-  final SettingsValuesPhotoSelection photoSelection;
+  final PhotoSelection photoSelection;
   final String promptText;
   final bool readingsJapaneseFurigana;
   final bool readingsKoreanRomanization;
@@ -512,7 +512,7 @@ final class SettingsValues {
   final List<String> vocabularyTerms;
   final bool voiceInputEnabled;
   final bool voiceInputGuideSeen;
-  final SettingsValuesVoiceInputHand voiceInputHand;
+  final VoiceHand voiceInputHand;
   final bool voiceInputHaptics;
   final bool voiceInputSoundMuted;
   final int voiceInputSoundVolume;
@@ -3430,105 +3430,54 @@ enum OscConnectionMode {
       values.firstWhere((item) => item.value == value);
 }
 
-enum SettingsChangesChatboxSource {
+enum ChatboxSource {
   on("on"),
   off("off"),
   custom("custom");
 
-  const SettingsChangesChatboxSource(this.value);
+  const ChatboxSource(this.value);
 
   final String value;
 
-  static SettingsChangesChatboxSource fromJson(Object? value) =>
+  static ChatboxSource fromJson(Object? value) =>
       values.firstWhere((item) => item.value == value);
 }
 
-enum SettingsChangesOverlayMode {
+enum OverlayMode {
   steamvr("steamvr"),
   steamvrCompatibility("steamvr_compatibility"),
   desktop("desktop");
 
-  const SettingsChangesOverlayMode(this.value);
+  const OverlayMode(this.value);
 
   final String value;
 
-  static SettingsChangesOverlayMode fromJson(Object? value) =>
+  static OverlayMode fromJson(Object? value) =>
       values.firstWhere((item) => item.value == value);
 }
 
-enum SettingsChangesPhotoSelection {
+enum PhotoSelection {
   luna("luna"),
   gemini("gemini"),
   custom("custom");
 
-  const SettingsChangesPhotoSelection(this.value);
+  const PhotoSelection(this.value);
 
   final String value;
 
-  static SettingsChangesPhotoSelection fromJson(Object? value) =>
+  static PhotoSelection fromJson(Object? value) =>
       values.firstWhere((item) => item.value == value);
 }
 
-enum SettingsChangesVoiceInputHand {
+enum VoiceHand {
   left("left"),
   right("right");
 
-  const SettingsChangesVoiceInputHand(this.value);
+  const VoiceHand(this.value);
 
   final String value;
 
-  static SettingsChangesVoiceInputHand fromJson(Object? value) =>
-      values.firstWhere((item) => item.value == value);
-}
-
-enum SettingsValuesChatboxSource {
-  on("on"),
-  off("off"),
-  custom("custom");
-
-  const SettingsValuesChatboxSource(this.value);
-
-  final String value;
-
-  static SettingsValuesChatboxSource fromJson(Object? value) =>
-      values.firstWhere((item) => item.value == value);
-}
-
-enum SettingsValuesOverlayMode {
-  steamvr("steamvr"),
-  steamvrCompatibility("steamvr_compatibility"),
-  desktop("desktop");
-
-  const SettingsValuesOverlayMode(this.value);
-
-  final String value;
-
-  static SettingsValuesOverlayMode fromJson(Object? value) =>
-      values.firstWhere((item) => item.value == value);
-}
-
-enum SettingsValuesPhotoSelection {
-  luna("luna"),
-  gemini("gemini"),
-  custom("custom");
-
-  const SettingsValuesPhotoSelection(this.value);
-
-  final String value;
-
-  static SettingsValuesPhotoSelection fromJson(Object? value) =>
-      values.firstWhere((item) => item.value == value);
-}
-
-enum SettingsValuesVoiceInputHand {
-  left("left"),
-  right("right");
-
-  const SettingsValuesVoiceInputHand(this.value);
-
-  final String value;
-
-  static SettingsValuesVoiceInputHand fromJson(Object? value) =>
+  static VoiceHand fromJson(Object? value) =>
       values.firstWhere((item) => item.value == value);
 }
 

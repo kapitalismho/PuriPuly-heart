@@ -318,7 +318,11 @@ def pretty(value: object) -> str:
 async def replay(path: Path, core: list[str], *, record: bool) -> bool:
     recording = json.loads(path.read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix="replay-", ignore_cleanup_errors=True) as directory:
-        actual = await perform(recording, core, Path(directory))
+        try:
+            actual = await perform(recording, core, Path(directory))
+        except TimeoutError as exc:
+            print(f"differs  {path.stem}: {exc}")
+            return False
     if record:
         recording["expected"] = actual
         path.write_text(pretty(recording), encoding="utf-8", newline="\n")

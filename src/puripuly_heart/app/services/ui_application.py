@@ -894,8 +894,6 @@ class UiApplicationBoundary:
         self._audio_test.release_audio_test_capture_restore(channel)
         if enabled:
             self._audio_test_start_revision += 1
-            if self._audio_levels is not None:
-                await self._audio_levels.release(channel)
         if enabled and self.state().audio_test_active:
             await self._audio_test.stop_audio_test()
             if self.state().audio_test_active:

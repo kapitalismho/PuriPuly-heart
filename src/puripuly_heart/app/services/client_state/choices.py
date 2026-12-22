@@ -123,9 +123,8 @@ class Devices:
     host_apis: tuple[str, ...] = ()
     microphones: tuple[tuple[str, str], ...] = ()
     loopback: tuple[OptionItem, ...] = ()
-    recognition_gpus: tuple[GpuDeviceOption, ...] = ()
-    translation_gpus: tuple[GpuDeviceOption, ...] = ()
-    gpu_discovered: bool = False
+    recognition_gpus: tuple[GpuDeviceOption, ...] | None = None
+    translation_gpus: tuple[GpuDeviceOption, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,7 +360,10 @@ def _translation_options(availability: Availability) -> list[dict[str, object]]:
     ]
 
 
-def _gpu_options(selected: str, devices: tuple[GpuDeviceOption, ...]) -> list[dict[str, object]]:
+def _gpu_options(
+    selected: str, found: tuple[GpuDeviceOption, ...] | None
+) -> list[dict[str, object]]:
+    devices = found or ()
     names = [device.display_name for device in devices]
     options = [
         option(AUTOMATIC, label="settings.gpu_device.auto"),
@@ -376,6 +378,8 @@ def _gpu_options(selected: str, devices: tuple[GpuDeviceOption, ...]) -> list[di
     ]
     if selected in {entry["value"] for entry in options}:
         return options
+    if found is None:
+        return [*options, option(selected, name=selected)]
     physical = physical_gpu_id(selected, devices)
     device = next((item for item in devices if item.device_id == physical), None)
     options.append(
@@ -790,7 +794,7 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
                 for name, scale in OVERLAY_TEXT_SCALE_PRESETS
             ],
         },
-        "gpu_discovered": devices.gpu_discovered,
+        "gpu_discovered": None not in (devices.recognition_gpus, devices.translation_gpus),
         "recent_languages": list(
             dict.fromkeys(
                 [

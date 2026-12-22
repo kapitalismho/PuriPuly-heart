@@ -2953,7 +2953,7 @@ def compose_application_runtime(
     application.attach_agent_chat(agent_chat)
 
     def capture_running(channel: str) -> bool:
-        if channel in control.starting_toggles():
+        if channel == "self" and capture_factory.microphone.source is not None:
             return True
         components = pipeline.current
         capture = (
@@ -2961,7 +2961,9 @@ def compose_application_runtime(
             if channel == "self"
             else components.peer_capture if components is not None else None
         )
-        return capture is not None and capture.snapshot.effective_active
+        return capture is not None and (
+            capture.snapshot.effective_active or capture.snapshot.has_source
+        )
 
     audio_levels = AudioLevelMeters(
         taps=capture_factory.level_taps,

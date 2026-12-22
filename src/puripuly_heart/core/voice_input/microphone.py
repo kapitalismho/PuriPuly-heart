@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
 
@@ -48,8 +49,14 @@ class _ConversationSource:
 
 
 class SharedMicrophone:
-    def __init__(self, open_device: Callable[[SelfCaptureSessionConfig], AudioSource]) -> None:
+    def __init__(
+        self,
+        open_device: Callable[[SelfCaptureSessionConfig], AudioSource],
+        *,
+        opening: Callable[[], AbstractAsyncContextManager[None]] = nullcontext,
+    ) -> None:
         self.open_device = open_device
+        self.opening = opening
         self.conversation: _ConversationSource | None = None
         self.command: CommandMicrophone | None = None
         self.source: AudioSource | None = None
@@ -193,7 +200,8 @@ class SharedMicrophone:
                 await self._close_source(self.source)
             if self._stopping:
                 return
-            self.source = await run_owned_thread_call(partial(self.open_device, config))
+            async with self.opening():
+                self.source = await run_owned_thread_call(partial(self.open_device, config))
             if self._stopping:
                 return
             self._route = self._device_route(config)

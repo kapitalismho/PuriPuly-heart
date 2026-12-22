@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -20,10 +21,14 @@ class AudioLevel:
 
 
 class AudioLevelTap:
-    __slots__ = ("observer",)
+    __slots__ = ("guard", "observer")
 
     def __init__(self) -> None:
         self.observer: Callable[[AudioLevel], None] | None = None
+        self.guard: Callable[[], AbstractAsyncContextManager[None]] | None = None
+
+    def opening_device(self) -> AbstractAsyncContextManager[None]:
+        return self.guard() if self.guard is not None else nullcontext()
 
     def meter(self, engine: SpeechEngine) -> SpeechEngine:
         return _MeteredEngine(engine, self)

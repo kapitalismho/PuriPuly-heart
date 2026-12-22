@@ -861,6 +861,7 @@ class ClientService:
     def _evidence(self, settings: AppSettingsVNext) -> ChoiceEvidence:
         projections = self._presentation.projections
         gpu = projections.get("gpu") or {}
+        owner = self.control.gpu()
         registry = self.application.http_extension_registry()
         devices = self._devices
         return ChoiceEvidence(
@@ -870,9 +871,16 @@ class ClientService:
                 host_apis=devices.host_apis,
                 microphones=devices.microphones,
                 loopback=devices.loopback,
-                recognition_gpus=tuple(gpu.get("devices") or ()),
-                translation_gpus=tuple(projections.get("llm_gpu_devices") or ()),
-                gpu_discovered=bool(gpu) or "llm_gpu_devices" in projections,
+                recognition_gpus=(
+                    tuple(gpu.get("devices") or ())
+                    if owner is not None and owner.snapshot.discovery_attempted
+                    else None
+                ),
+                translation_gpus=(
+                    tuple(projections["llm_gpu_devices"])
+                    if "llm_gpu_devices" in projections
+                    else None
+                ),
             ),
             credentials=self._credentials,
             accounts=self._accounts(),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -159,7 +160,8 @@ class CaptureOwnerFactory:
                 create_self_capture_source_adapter(
                     log_diagnostic=self.log_diagnostic,
                     wrap_source=self.source_wrapper,
-                )
+                ),
+                opening=self.level_taps["self"].opening_device,
             ),
         )
 
@@ -199,6 +201,16 @@ class CaptureOwnerFactory:
         *,
         get_direct_voice: DirectVoiceCaptureFactory[PeerCaptureSessionConfig] | None = None,
     ) -> PeerCaptureSessionOwner:
+        open_source = create_peer_capture_source_adapter(
+            log_diagnostic=self.log_diagnostic,
+            wrap_source=self.source_wrapper,
+        )
+
+        async def open_peer_source(config: PeerCaptureSessionConfig, target: object) -> object:
+            async with self.level_taps["peer"].opening_device():
+                opening = open_source(config, target)
+                return await opening if inspect.isawaitable(opening) else opening
+
         return compose_peer_capture_session_owner(
             provider_runtime=provider_runtime,
             channel_reset=channel_reset,
@@ -212,10 +224,7 @@ class CaptureOwnerFactory:
             or create_peer_capture_target_resolver_adapter(),
             clock=self.clock,
             provider_request_factory=self.peer_provider_request,
-            source_factory=create_peer_capture_source_adapter(
-                log_diagnostic=self.log_diagnostic,
-                wrap_source=self.source_wrapper,
-            ),
+            source_factory=open_peer_source,
             vad_factory=create_peer_capture_vad_adapter(self.level_taps["peer"]),
             run_audio_loop=create_peer_capture_audio_loop_adapter(
                 log_basic=self.log_basic,

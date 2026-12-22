@@ -131,6 +131,37 @@
       ],
       "additionalProperties": false
     },
+    "PhotoSelection": {
+      "type": "string",
+      "enum": [
+        "luna",
+        "gemini",
+        "custom"
+      ]
+    },
+    "ChatboxSource": {
+      "type": "string",
+      "enum": [
+        "on",
+        "off",
+        "custom"
+      ]
+    },
+    "OverlayMode": {
+      "type": "string",
+      "enum": [
+        "steamvr",
+        "steamvr_compatibility",
+        "desktop"
+      ]
+    },
+    "VoiceHand": {
+      "type": "string",
+      "enum": [
+        "left",
+        "right"
+      ]
+    },
     "SettingsChanges": {
       "description": "Only the settings to change. Every setting not named keeps its value.",
       "type": "object",
@@ -155,12 +186,7 @@
           "maxLength": 4096
         },
         "chatbox.source": {
-          "type": "string",
-          "enum": [
-            "on",
-            "off",
-            "custom"
-          ]
+          "$ref": "#/$defs/ChatboxSource"
         },
         "clipboard.enabled": {
           "type": "boolean"
@@ -221,12 +247,7 @@
           "maxLength": 4096
         },
         "overlay.mode": {
-          "type": "string",
-          "enum": [
-            "steamvr",
-            "steamvr_compatibility",
-            "desktop"
-          ]
+          "$ref": "#/$defs/OverlayMode"
         },
         "overlay.peer_original.enabled": {
           "type": "boolean"
@@ -291,12 +312,7 @@
           "maxLength": 4096
         },
         "photo.selection": {
-          "type": "string",
-          "enum": [
-            "luna",
-            "gemini",
-            "custom"
-          ]
+          "$ref": "#/$defs/PhotoSelection"
         },
         "prompt.text": {
           "type": "string",
@@ -397,11 +413,7 @@
           "type": "boolean"
         },
         "voice_input.hand": {
-          "type": "string",
-          "enum": [
-            "left",
-            "right"
-          ]
+          "$ref": "#/$defs/VoiceHand"
         },
         "voice_input.haptics": {
           "type": "boolean"
