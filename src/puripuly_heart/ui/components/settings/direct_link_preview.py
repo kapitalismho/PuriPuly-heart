@@ -11,10 +11,10 @@ from puripuly_heart.app.ports.peer_sharing import (
 )
 
 _OFF = PeerSharingPresentation(True, None, False, "off", "off", False, (), None)
-_HARU = PeerSharingParticipant(1, "Haru", "connected", 1)
-_MIO = PeerSharingParticipant(2, "Mio", "connected", 2)
-_REI = PeerSharingParticipant(3, "Rei", "connected", 3)
-_REI_ABSENT = replace(_REI, state="absent", palette_index=None)
+_MILO = PeerSharingParticipant(1, "Milo", "connected", 1)
+_COCO = PeerSharingParticipant(2, "Coco", "connected", 2)
+_LUMI = PeerSharingParticipant(3, "Lumi", "connected", 3)
+_LUMI_ABSENT = replace(_LUMI, state="absent", palette_index=None)
 
 
 def _on(
@@ -27,20 +27,22 @@ def _on(
 
 
 _ALONE = _on(route="waiting")
-_WAITING = _on(_HARU, _MIO, _REI_ABSENT, route="connecting")
-_TOGETHER = _on(_HARU, _MIO, _REI)
-_GROUP = _on(replace(_HARU, name=None), mode="manual")
+_WAITING = _on(_MILO, _COCO, _LUMI_ABSENT, route="connecting")
+_TOGETHER = _on(_MILO, _COCO, _LUMI)
+_GROUP = _on(replace(_MILO, name=None), mode="manual")
 _INVITED = _on(route="waiting", mode="manual")
-_LISTEN_OFF = _on(_HARU, _MIO, _REI, route="off", reason="listen_off")
+_LISTEN_OFF = _on(_MILO, _COCO, _LUMI, route="off", reason="listen_off")
 
 _STATES = (
     _ALONE,
     _WAITING,
-    _on(_HARU, _MIO, replace(_REI, state="preparing"), route="game_audio", reason="peer_not_ready"),
+    _on(
+        _MILO, _COCO, replace(_LUMI, state="preparing"), route="game_audio", reason="peer_not_ready"
+    ),
     _TOGETHER,
     _LISTEN_OFF,
-    _on(_HARU, _MIO, route="game_audio", reason="receiver_saturated"),
-    _on(_HARU, _MIO, route="off", reason="network_unavailable"),
+    _on(_MILO, _COCO, route="game_audio", reason="receiver_saturated"),
+    _on(_MILO, _COCO, route="off", reason="network_unavailable"),
     _on(route="game_audio", reason="fifth_participant"),
     _on(route="game_audio", reason="room_ineligible"),
     _on(route="game_audio", reason="roster_unknown"),
@@ -48,9 +50,9 @@ _STATES = (
     _on(route="waiting", mode="manual", reason="not_together"),
     _GROUP,
     _on(
-        replace(_HARU, name="SakuraMochi0423"),
-        replace(_MIO, name="벚꽃모찌떡볶이라면김밥순대튀"),
-        replace(_REI, name="WWWWWWWWWWWWWWW"),
+        replace(_MILO, name="SakuraMochi0423"),
+        replace(_COCO, name="벚꽃모찌떡볶이라면김밥순대튀"),
+        replace(_LUMI, name="WWWWWWWWWWWWWWW"),
     ),
     _OFF,
 )
