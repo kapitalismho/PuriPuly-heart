@@ -369,7 +369,7 @@ class ClientCommands:
             )
         outcome = outcome_from_receipt(receipt)
         if outcome.status in ("applied", "degraded", "noop"):
-            await self._after_settings(changes)
+            self._after_settings(changes)
         if outcome.status in ("applied", "degraded") and unsuited is not None:
             return replace(outcome, status="degraded", message=unsuited)
         return outcome
@@ -384,7 +384,7 @@ class ClientCommands:
             return None
         return message(warning.key, language=message(f"language.{warning.language_code}"))
 
-    async def _after_settings(self, changes: Mapping[str, object]) -> None:
+    def _after_settings(self, changes: Mapping[str, object]) -> None:
         if changes.keys() & {
             "recognition.self",
             "recognition.peer",
@@ -392,11 +392,16 @@ class ClientCommands:
             "stt.gpu_device_id",
             "translation.gpu_device_id",
         }:
-            await self._service.discover_gpus_if_needed()
+            self._service.spawn(
+                self._service.discover_gpus_if_needed(), "client-state-gpu-discovery"
+            )
         host = changes.get("translation.qwen.api_host")
         if host is not None:
             region = self._control.settings.require_committed().intent.translation.qwen.region
-            await self._verify_saved(f"alibaba_api_key_{region}")
+            key = f"alibaba_api_key_{region}"
+            if self._service.saved_secret(key):
+                self._service.set_verification(key, Verification("verifying"))
+                self._service.spawn(self._verify_saved(key), "client-state-qwen-verification")
 
     async def _settings_apply(self, call: Call) -> Outcome:
         return await self._apply_changes(call, call.arguments["changes"])

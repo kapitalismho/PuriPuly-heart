@@ -621,7 +621,7 @@ final class ExtensionCover extends CoverPage {
                     for (final option in options) ...[
                       KeyCap(
                         text.option(option),
-                        note: describe(text, option),
+                        note: describe(text, option).replaceAll('\n', ' '),
                         size: KeySize.value,
                         on: option.value == chosen,
                         onTap: () => choosing.write({_field: option.value}),

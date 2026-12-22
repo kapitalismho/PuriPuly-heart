@@ -123,15 +123,14 @@ class _ModelsSheetState extends State<_ModelsSheet> {
     final open = models?.entries
         .where((model) => model.id == _open)
         .firstOrNull;
-    final failure =
-        open?.failure ??
-        models?.entries.map((model) => model.failure).nonNulls.firstOrNull;
+    final failure = open == null
+        ? models?.entries.map((model) => model.failure).nonNulls.firstOrNull
+        : open.failure;
     if (failure != null) {
       return app.text.message(failure);
     }
-    return open?.description == null
-        ? ''
-        : app.text.message(open!.description!);
+    final about = open?.description;
+    return about == null ? '' : app.text.message(about);
   }
 
   Widget _row(AppModel app, ModelEntry model) {

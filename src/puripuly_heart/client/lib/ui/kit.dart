@@ -6,7 +6,6 @@ import 'package:flutter/widgets.dart';
 import 'enter.dart';
 import 'entry_menu.dart';
 import 'fit_text.dart';
-import 'fonts.dart';
 import 'icons.dart';
 import 'press.dart';
 import 'rise.dart';
@@ -262,9 +261,9 @@ SlabKind tileKind(
         : warn
         ? tones.onWarn
         : tones.primary,
-    onFace: tones.active,
-    onEdge: tones.activeEdge,
-    onInk: tones.onActive,
+    onFace: warn ? tones.warn : tones.active,
+    onEdge: warn ? tones.warnEdge : tones.activeEdge,
+    onInk: warn ? tones.onWarn : tones.onActive,
     sink: .62,
     hoverSink: .54,
     hoverLift: hovers ? 2 : 0,
@@ -1177,7 +1176,3 @@ class FlatWord extends StatelessWidget {
     builder: (context, hover, down) => FitText(label, size: size, align: align),
   );
 }
-
-TextStyle capitalStyle(BuildContext context) =>
-    DefaultTextStyle.of(context).style
-        .copyWith(fontFamily: nanum, fontFamilyFallback: const []);

@@ -472,7 +472,8 @@ class _VoiceScreenState extends State<VoiceScreen>
     final phrases = problem == null
         ? [for (final phrase in voicePhrases(_app.text)) phrase.said]
         : [_app.text.message(problem)];
-    final phrase = phrases[_example % phrases.length];
+    final turn = problem == null ? _example : 0;
+    final phrase = phrases[turn % phrases.length];
     final result = voice?.result;
 
     Widget link(String shown, double size, Color color, double height) =>
@@ -510,8 +511,8 @@ class _VoiceScreenState extends State<VoiceScreen>
         room: _exampleRoom,
       );
       body = Rise(
-        key: ValueKey('phrase-$_example'),
-        animate: _example > 0,
+        key: ValueKey('phrase-$turn'),
+        animate: turn > 0,
         by: 14,
         child: link(
           wrapRows(phrase, _exampleWidth / size).join('\n'),
@@ -552,8 +553,8 @@ class _VoiceScreenState extends State<VoiceScreen>
         child: Visibility(
           visible: _phase == _Phase.kept,
           child: Rise(
-            key: ValueKey(_example),
-            animate: _example > 0,
+            key: ValueKey(turn),
+            animate: turn > 0,
             by: 10,
             child: link(phrase, foot, tones.label, 1.25),
           ),

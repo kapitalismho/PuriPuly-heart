@@ -48,12 +48,6 @@ bool isQwen(String id) => id.startsWith('alibaba_api_key');
 
 String qwenRegion(String id) => id.substring('alibaba_api_key_'.length);
 
-int savedKeys(AppModel app) =>
-    keyNames.keys
-        .where((id) => app.core.credential(id)?.present ?? false)
-        .length +
-    (hasQwen(app) ? 1 : 0);
-
 bool hasQwen(AppModel app) =>
     app.core.credential('alibaba_api_key_${_region(app)}')?.present ?? false;
 

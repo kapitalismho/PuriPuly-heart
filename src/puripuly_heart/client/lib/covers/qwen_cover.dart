@@ -8,6 +8,7 @@ import '../app/links.dart';
 import '../app/model.dart';
 import '../app/nav.dart';
 import '../app/stage.dart';
+import '../app/toasts.dart';
 import '../core/link.dart';
 import '../core/protocol.dart';
 import '../ui/enter.dart';
@@ -124,6 +125,10 @@ class _QwenSheetState extends State<_QwenSheet>
 
   @override
   void dispose() {
+    final draft = _host.text.trim();
+    if (draft != _shownHost) {
+      scheduleMicrotask(() => _keepHost(draft));
+    }
     _app.core.settings.removeListener(_settings);
     _key.dispose();
     _host.dispose();
@@ -139,6 +144,20 @@ class _QwenSheetState extends State<_QwenSheet>
       _shownHost = saved;
       _host.text = saved;
     }
+  }
+
+  void _keepHost(String draft) {
+    final address = draft.isEmpty ? (_region, '') : qwenHost(draft);
+    if (address == null) {
+      _app.say('settings.qwen_api_host.invalid', tone: ToastTone.warn);
+      return;
+    }
+    unawaited(
+      _app.change({
+        'translation.qwen.region': address.$1,
+        'translation.qwen.api_host': address.$2,
+      }),
+    );
   }
 
   Future<void> _choose(String region) async {
@@ -157,13 +176,11 @@ class _QwenSheetState extends State<_QwenSheet>
   Future<void> _paste({required bool host}) async {
     final field = host ? _host : _key;
     final draft = field.text.trim();
-    final typed = host
-        ? draft != _shownHost && draft.isNotEmpty
-        : draft.isNotEmpty;
+    final typed = host ? draft != _shownHost : draft.isNotEmpty;
     final value = typed
         ? draft
         : (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim() ?? '';
-    if (value.isEmpty) {
+    if (value.isEmpty && !typed) {
       (host ? _shakeHost : _shakeKey).value++;
       return;
     }
@@ -211,20 +228,35 @@ class _QwenSheetState extends State<_QwenSheet>
     );
   }
 
+  Future<CredentialVerification?> _checked(String credential) {
+    final checked = Completer<CredentialVerification?>();
+    final credentials = _app.core.credentials;
+    void look() {
+      final state = _app.core.credential(credential)?.verification;
+      if (state != CredentialVerification.verifying) {
+        credentials.removeListener(look);
+        checked.complete(state);
+      }
+    }
+
+    credentials.addListener(look);
+    look();
+    return checked.future;
+  }
+
   Future<void> _saveHost(String region, String host) async {
-    final before = _app.facts();
-    final present =
-        _app.core.credential('alibaba_api_key_$region')?.present ?? false;
+    final credential = 'alibaba_api_key_$region';
+    final present = _app.core.credential(credential)?.present ?? false;
     setState(() {
       _problem = null;
       _work = present ? KeyWork.verifying : KeyWork.idle;
     });
-    final reply = await _app.core.settings.apply({
+    final reply = await _app.save({
       'translation.qwen.region': region,
       'translation.qwen.api_host': host,
     });
-    _app.edits.record(_app.nav.view, before, _app.facts());
     if (!mounted) {
+      _app.report(reply);
       return;
     }
     if (!reply.done) {
@@ -238,9 +270,13 @@ class _QwenSheetState extends State<_QwenSheet>
     if (!present) {
       return;
     }
-    final failed = _credential?.verification == CredentialVerification.failed;
-    setState(() => _work = failed ? KeyWork.idle : KeyWork.verified);
-    if (!failed) {
+    final verified =
+        await _checked(credential) == CredentialVerification.verified;
+    if (!mounted) {
+      return;
+    }
+    setState(() => _work = verified ? KeyWork.verified : KeyWork.idle);
+    if (verified) {
       _done();
     }
   }
@@ -303,7 +339,7 @@ class _QwenSheetState extends State<_QwenSheet>
         _problem ??
         (_work == KeyWork.idle ? rejection(app, _credential) : null);
     final present = _credential?.present ?? false;
-    final hostDraft = _host.text.trim() != _shownHost && _host.text.isNotEmpty;
+    final hostDraft = _host.text.trim() != _shownHost;
     return SheetBody(
       top: 28,
       child: Column(

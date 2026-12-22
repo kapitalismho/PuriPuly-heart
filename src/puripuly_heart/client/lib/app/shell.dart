@@ -661,7 +661,7 @@ class _ToastBarState extends State<ToastBar>
           child: ColoredBox(
             color: face,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(28, 0, 28, 20),
+              padding: const EdgeInsets.fromLTRB(28, 0, 16, 20),
               child: Ink(
                 color: ink,
                 child: Row(
@@ -686,37 +686,38 @@ class _ToastBarState extends State<ToastBar>
                             tone: toast.tone == ToastTone.hot
                                 ? KeyTone.go
                                 : KeyTone.normal,
-                            onTap: () {
-                              toast.onAction?.call();
-                              app.toasts.dismiss();
-                            },
+                            onTap: () => app.toasts.act(toast),
                           ),
                         ),
                       ),
                     ],
-                    if (toast.id == 'core.failed') ...[
-                      const SizedBox(width: 24),
+                    const SizedBox(width: 12),
+                    if (toast.id == 'core.failed')
                       Pressable(
                         onTap: () => app.openFolder(app.logFolder),
                         label: app.text('core.logs'),
                         radius: 8,
                         builder: (context, hover, down) => Opacity(
                           opacity: hover ? .7 : 1,
-                          child: const DrawnIcon(Drawn.folder, size: 34),
+                          child: const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: DrawnIcon(Drawn.folder, size: 34),
+                          ),
                         ),
-                      ),
-                    ] else ...[
-                      const SizedBox(width: 24),
+                      )
+                    else
                       Pressable(
                         onTap: app.toasts.dismiss,
                         focusable: false,
                         label: app.text('window.close'),
                         builder: (context, hover, down) => Opacity(
                           opacity: hover ? .7 : 1,
-                          child: const DrawnIcon(Drawn.cross, size: 28),
+                          child: const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: DrawnIcon(Drawn.cross, size: 28),
+                          ),
                         ),
                       ),
-                    ],
                   ],
                 ),
               ),

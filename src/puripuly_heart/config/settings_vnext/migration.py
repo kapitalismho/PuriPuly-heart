@@ -201,6 +201,7 @@ def _prepare_vnext_migration_dict(data: Mapping[str, Any]) -> dict[str, Any]:
     if migrate_deepgram_rolling:
         _migrate_deepgram_stt_to_rolling(prepared)
     _migrate_cloud_free_tier_providers(prepared)
+    prepared["state"].setdefault("main_input_hint", {"first_launch_completed": True})
     return prepared
 
 

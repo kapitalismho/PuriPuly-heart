@@ -9,6 +9,7 @@ import '../ui/kit.dart';
 import '../ui/reverted.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
+import 'deck.dart';
 
 class SettingCard extends StatelessWidget {
   const SettingCard({
@@ -82,12 +83,29 @@ class CardTitle extends StatelessWidget {
   final double right;
 
   @override
-  Widget build(BuildContext context) => Positioned(
-    left: narrow ? 22 : 24,
-    right: right,
-    top: 24,
-    child: FitText(text, size: narrow ? 36 : 44, height: 1.1),
-  );
+  Widget build(BuildContext context) {
+    final size = narrow ? 36.0 : 44.0;
+    final least = narrow ? 22.0 : 30.0;
+    return Positioned(
+      left: narrow ? 22 : 24,
+      right: right,
+      top: 24,
+      child: LayoutBuilder(
+        builder: (context, box) =>
+            sharedSize(
+                  context,
+                  [
+                    [text],
+                  ],
+                  size,
+                  box.maxWidth,
+                ) <
+                least
+            ? FitText(text, size: narrow ? 26 : 32, lines: 2, height: 1.1)
+            : FitText(text, size: size, height: 1.1),
+      ),
+    );
+  }
 }
 
 class FoldKeys extends StatefulWidget {

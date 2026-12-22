@@ -1019,7 +1019,7 @@ class _ChatCardViewState extends State<ChatCardView> {
   Widget _changes(List<ChatChange> changes) {
     final text = _app.text;
     final tones = Tones.of(context);
-    String join(List<Object> values) => values.map(text.any).join(' · ');
+    String join(List<Object> values) => values.map(text.any).join('\u00A0· ');
     final alone = changes.length < 2;
     final size = alone ? 48.0 : 38.0;
     Widget block(ChatChange change) => Column(

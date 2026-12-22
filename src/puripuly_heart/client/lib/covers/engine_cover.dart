@@ -22,7 +22,7 @@ import 'server_cover.dart';
 
 String describe(Catalog text, Option option) => switch (option.description) {
   null => '',
-  final about => text.any(about).replaceAll('\n', ' '),
+  final about => text.any(about),
 };
 
 final class EngineCover extends CoverPage {
@@ -296,17 +296,17 @@ class _BigKey extends StatelessWidget {
                         opacity: .75,
                       ),
                     ),
-                  const Spacer(),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: note.isEmpty ? 73 : 49,
-                    ),
-                    child: FitText(
-                      describe(text, option),
-                      size: 18,
-                      lines: null,
-                      height: 1.28,
-                      opacity: .8,
+                  const SizedBox(height: 6),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      child: FitText(
+                        describe(text, option),
+                        size: 18,
+                        lines: null,
+                        height: 1.28,
+                        opacity: .8,
+                      ),
                     ),
                   ),
                 ],
@@ -357,47 +357,48 @@ class _SmallKey extends StatelessWidget {
         }.contains(option.value);
     final key = Slab(
       kind: keyKind(context, depth: 9, strong: true, calm: true),
-      height: about.isEmpty ? 70 : 96,
       on: on,
       onTap: onTap,
       label: '$name $second',
       child: Stack(
-        fit: StackFit.expand,
+        alignment: Alignment.centerLeft,
         children: [
-          Padding(
-            padding: EdgeInsets.only(
-              left: 18,
-              right: missing || edit ? 42 : 18,
-              top: 6,
-              bottom: 6,
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              minWidth: double.infinity,
+              minHeight: about.isEmpty ? 70 : 96,
             ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Flexible(
-                  child: FitText(
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: 18,
+                right: missing || edit ? 42 : 18,
+                top: 10,
+                bottom: 10,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FitText(
                     name,
                     size: 21,
                     lines: second.isEmpty ? 2 : 1,
                     height: 1.16,
                   ),
-                ),
-                if (second.isNotEmpty)
-                  Padding(
-                    padding: EdgeInsets.only(top: about.isEmpty ? 0 : 3),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 45),
+                  if (second.isNotEmpty)
+                    Padding(
+                      padding: EdgeInsets.only(top: about.isEmpty ? 0 : 3),
                       child: FitText(
                         second,
                         size: 17,
-                        lines: about.isEmpty ? 1 : 2,
+                        lines: about.isEmpty ? 1 : null,
                         height: 1.25,
                         opacity: .72,
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
           if (missing || edit)

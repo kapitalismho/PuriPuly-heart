@@ -145,20 +145,19 @@ final class PresetChoosing extends Choosing {
     String? swap,
     Where view,
   ) async {
-    final now = entry;
-    if (now == null) {
-      return Reply.lost;
-    }
-    final reply = await app.record(
-      () => app.core.send('presets.save', {
+    final reply = await app.record(() async {
+      final now = entry;
+      if (now == null) {
+        return Reply.lost;
+      }
+      return app.core.send('presets.save', {
         'slot': slot,
         'slot_revision': now.revision,
         'changes': changes,
         'swap': ?swap,
         if (now.values != null) 'base': slot,
-      }),
-      view: view,
-    );
+      });
+    }, view: view);
     if (reply.done) {
       _values = {..._values, ...changes};
     }

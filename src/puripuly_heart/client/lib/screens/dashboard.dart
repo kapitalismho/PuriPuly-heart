@@ -277,6 +277,7 @@ class _DisplayState extends State<Display> {
   Key? _key;
   String? _spoken;
   String? _warned;
+  Message? _trouble;
   bool _urgent = false;
 
   @override
@@ -304,35 +305,36 @@ class _DisplayState extends State<Display> {
     super.dispose();
   }
 
-  void _weigh(String? warning, String? spoken) {
-    if (warning != _warned) {
+  void _weigh(String? warning, String? spoken, Message? trouble) {
+    if (trouble != null && trouble != _trouble) {
+      _urgent = false;
+    } else if (warning != _warned) {
       _urgent = warning != null;
     } else if (spoken != _spoken) {
       _urgent = false;
     }
     _warned = warning;
     _spoken = spoken;
+    _trouble = trouble;
   }
 
   _Shown _content(AppModel app, {Notice? notice}) {
     final text = app.text;
     final echo = app.echo.value;
+    final trouble = app.trouble.value;
     final live = app.core.live.value;
-    final turn = switch (live?.latest) {
-      LiveStateLatest.self => live!.self,
-      LiveStateLatest.peer => live!.peer,
-      null => null,
-    };
+    final turn = live?.turn;
     final failed = app.core.phase.value == LinkPhase.failed;
     final state = failed ? null : app.core.dashboard.value;
-    final warning = state == null ? null : _warning(state);
+    final pressing = state == null ? null : _pressing(state);
     _weigh(
-      warning == null ? null : text.message(warning),
+      pressing == null ? null : text.message(pressing),
       echo ?? (turn == null ? null : '${live!.latest!.value}:${turn.id}'),
+      trouble,
     );
     if (notice != null &&
         !((notice.working || _yielding.contains(notice.id)) &&
-            (echo != null || turn != null))) {
+            (echo != null || turn != null || trouble != null || _urgent))) {
       return (
         id: 'notice:${notice.id}:${notice.message.id}',
         text: text.message(notice.message),
@@ -342,7 +344,10 @@ class _DisplayState extends State<Display> {
       );
     }
     if (_urgent) {
-      return _status(text.message(warning!));
+      return _status(text.message(pressing!));
+    }
+    if (trouble != null) {
+      return _status(text.message(trouble));
     }
     if (echo != null) {
       return (
@@ -367,14 +372,17 @@ class _DisplayState extends State<Display> {
       }
     }
     return _status(switch (state) {
-      _ when warning != null => text.message(warning),
       null => text(failed ? 'display.disconnected' : 'core.starting'),
-      _ when state.talk.code == 'stopping' => text('display.stopping'),
+      _ when pressing != null => text.message(pressing),
       _
-          when state.talk.state == CaptureTileState.starting ||
-              state.listen.state == CaptureTileState.starting =>
-        text('display.connecting'),
-      _ when state.talk.on || state.listen.on => text('display.connected'),
+          when state.talk.state == CaptureTileState.warning &&
+              state.talk.message != null =>
+        text.message(state.talk.message!),
+      _ when state.talk.code == 'stopping' => text('display.stopping'),
+      _ when state.talk.state == CaptureTileState.starting => text(
+        'display.connecting',
+      ),
+      _ when state.talk.on => text('display.connected'),
       _ => text('display.disconnected'),
     });
   }
@@ -387,12 +395,11 @@ class _DisplayState extends State<Display> {
     source: false,
   );
 
-  static Message? _warning(DashboardState state) => [
+  static Message? _pressing(DashboardState state) => [
     if (state.talk.state == CaptureTileState.warning) state.talk.message,
     if (state.listen.state == CaptureTileState.warning) state.listen.message,
     if (state.translation.state == TileState.warning) state.translation.message,
-    if (state.captions.state == TileState.warning) state.captions.message,
-  ].nonNulls.firstOrNull;
+  ].nonNulls.where((message) => message.id != 'display.failed').firstOrNull;
 
   @override
   Widget build(BuildContext context) {
@@ -413,6 +420,7 @@ class _DisplayState extends State<Display> {
               app.core.live,
               app.core.catalog,
               app.echo,
+              app.trouble,
             ]),
             builder: (context, _) {
               final notice = app.core.notices.value.firstOrNull;

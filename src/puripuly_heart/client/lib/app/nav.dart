@@ -108,7 +108,7 @@ final class Nav extends ChangeNotifier {
   int visit = 0;
   String? fold;
   final _pages = <Place, int>{};
-  Aside? aside;
+  Aside? _aside;
   final covers = <OpenCover>[];
   final leaving = <OpenCover>[];
   final _past = <Spot>[];
@@ -119,6 +119,7 @@ final class Nav extends ChangeNotifier {
   int _layer = 0;
 
   int get page => _pages[place] ?? 0;
+  Aside? get aside => place == Place.chat ? _aside : null;
   Where get view => (place, page);
   OpenCover? get top => covers.lastOrNull;
 
@@ -156,7 +157,7 @@ final class Nav extends ChangeNotifier {
     notifyListeners();
   }
 
-  void go(Place to, {Arrival arrival = Arrival.enter}) {
+  void go(Place to, {Arrival arrival = Arrival.enter, bool bare = false}) {
     for (final cover in covers) {
       leaving.remove(cover);
     }
@@ -165,7 +166,9 @@ final class Nav extends ChangeNotifier {
     visit++;
     place = to;
     fold = null;
-    aside = null;
+    if (bare) {
+      _aside = null;
+    }
     _changed();
   }
 
@@ -176,11 +179,9 @@ final class Nav extends ChangeNotifier {
     }
   }
 
-  void toggleFold(String value) => setFold(fold == value ? null : value);
-
   void setAside(Aside? value) {
-    if (aside != value) {
-      aside = value;
+    if (_aside != value) {
+      _aside = value;
       _changed(closing: value == null);
     }
   }
@@ -240,7 +241,9 @@ final class Nav extends ChangeNotifier {
       }
       target.covers.skip(_kept.length).toList().forEach(open);
     }
-    aside = target.aside;
+    if (place == Place.chat) {
+      _aside = target.aside;
+    }
     _travelling = false;
     _now = _here;
     notifyListeners();

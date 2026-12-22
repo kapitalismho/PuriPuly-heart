@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../core/protocol.dart';
-
 enum ToastTone { plain, hot, warn }
 
 final class Toast {
@@ -111,14 +109,15 @@ final class Toasts extends ChangeNotifier {
     gone.onGone?.call();
   }
 
-  void remove(String id) {
-    _waiting.removeWhere((item) => item.id == id);
-    if (current?.id == id) {
-      dismiss();
+  void act(Toast toast) {
+    if (toast == current) {
+      _put(_next());
     }
+    toast.onAction?.call();
+    toast.onGone?.call();
   }
 
-  bool repeated(Alert alert, String text) {
+  bool repeated(String text) {
     final now = DateTime.now();
     _recent.removeWhere((_, at) => now.difference(at) > _quietFor);
     if (_recent.containsKey(text)) {

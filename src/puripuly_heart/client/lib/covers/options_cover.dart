@@ -140,6 +140,7 @@ final class OptionsCover extends CoverPage {
             child: KeyCap(
               app.text.option(option),
               size: size,
+              note: describe(app.text, option),
               on: option.value == chosen,
               enabled: option.selectable,
               onBlocked: () => pickOption(app, field, option),

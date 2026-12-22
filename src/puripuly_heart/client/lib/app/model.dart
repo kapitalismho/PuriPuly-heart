@@ -39,6 +39,14 @@ class AppScope extends InheritedWidget {
   bool updateShouldNotify(AppScope oldWidget) => model != oldWidget.model;
 }
 
+extension LiveTurns on LiveState {
+  LiveTurn? get turn => switch (latest) {
+    LiveStateLatest.self => self,
+    LiveStateLatest.peer => peer,
+    null => null,
+  };
+}
+
 extension PresetState on PresetSlot {
   bool get running => active && state == PresetSlotState.running;
 }
@@ -102,6 +110,7 @@ final class AppModel {
   final edits = EditHistory();
   final wanted = ValueNotifier<Map<Power, bool>>(const {});
   final echo = ValueNotifier<String?>(null);
+  final trouble = ValueNotifier<Message?>(null);
   late final live = LiveChoosing(this);
   late final _slots = [
     for (var slot = 1; slot <= 3; slot++) PresetChoosing(this, slot),
@@ -325,6 +334,7 @@ final class AppModel {
   Future<void> _acting = Future.value();
   int _running = 0;
   int _turn = 0;
+  Set<String>? _beside;
 
   Future<T> _alone<T>(Future<T> Function() action) {
     final done = _acting.then((_) => action());
@@ -340,11 +350,14 @@ final class AppModel {
     final where = view ?? nav.view;
     return _alone(() async {
       final before = facts();
+      final beside = _beside = {};
       _turn++;
       _running++;
       final reply = await action();
       _running--;
-      edits.record(where, before, facts(), gesture: gesture);
+      _beside = null;
+      final after = facts()..removeWhere((key, _) => beside.contains(key));
+      edits.record(where, before, after, gesture: gesture);
       return reply;
     });
   }
@@ -368,6 +381,7 @@ final class AppModel {
   }) async {
     final where = view ?? nav.view;
     final before = facts();
+    _beside?.addAll(changes.keys);
     final applying = core.settings.apply(changes);
     final asked = {for (final key in changes.keys) key: core.settings[key]};
     final edit = edits.record(where, before, asked, gesture: gesture);
@@ -601,6 +615,7 @@ final class AppModel {
     dashText.clear();
     typing('');
     echo.value = said;
+    trouble.value = null;
     final reply = await core.run(TextSubmitCommand(text: said));
     if (!report(reply)) {
       echo.value = null;
@@ -610,27 +625,48 @@ final class AppModel {
     }
   }
 
-  Future<void> ask(String typed, {String? diagnosticId}) async {
+  Future<void> ask(String typed) async {
     final said = typed.trim();
     if (said.isEmpty) {
       return;
     }
     chatText.clear();
-    final reply = await core.run(
-      ChatSendCommand(text: said, diagnosticId: diagnosticId),
-    );
-    if (reply.operation?.status == OperationStatus.rejected ||
-        reply.operation == null) {
-      if (chatText.text.isEmpty) {
-        chatText.text = said;
-      }
-      if (reply.operation?.message != null || reply.operation == null) {
-        report(reply);
-      }
+    if (!await _send(said) && chatText.text.isEmpty) {
+      chatText.text = said;
     }
   }
 
-  void _spoken() => echo.value = null;
+  Future<bool> _send(String said, {String? diagnosticId}) async {
+    final reply = await core.run(
+      ChatSendCommand(text: said, diagnosticId: diagnosticId),
+    );
+    final operation = reply.operation;
+    if (operation != null && operation.status != OperationStatus.rejected) {
+      return true;
+    }
+    if (operation == null || operation.message != null) {
+      report(reply);
+    }
+    return false;
+  }
+
+  Object? _heard;
+
+  void _spoken() {
+    final live = core.live.value;
+    final turn = live?.turn;
+    final heard = (
+      live?.latest,
+      turn?.id,
+      turn?.source?.text,
+      turn?.translations.firstOrNull?.text,
+    );
+    if (heard != _heard) {
+      _heard = heard;
+      echo.value = null;
+      trouble.value = null;
+    }
+  }
 
   String? _picked;
   VoidCallback? _unpick;
@@ -743,9 +779,9 @@ final class AppModel {
   }
 
   void askAbout(String error, String? diagnosticId) {
-    nav.go(Place.chat);
+    nav.go(Place.chat, bare: true);
     unawaited(
-      ask(
+      _send(
         text('agent_chat.error_entry', {'error': error}),
         diagnosticId: diagnosticId,
       ),
@@ -762,14 +798,17 @@ final class AppModel {
 
   void _alerts() {
     for (final alert in core.alerts.value) {
-      final error = alert.tone == AlertTone.error;
-      final said = text.message(alert.message);
-      if (error && toasts.repeated(alert, said)) {
-        unawaited(core.run(AlertsDismissCommand(alert: alert.id)));
-        continue;
-      }
       if (!_told.add(alert.id)) {
         continue;
+      }
+      final error = alert.tone == AlertTone.error;
+      final said = text.message(alert.message);
+      if (error) {
+        trouble.value = alert.message;
+        if (toasts.repeated(said)) {
+          unawaited(core.run(AlertsDismissCommand(alert: alert.id)));
+          continue;
+        }
       }
       toasts.show(
         Toast(

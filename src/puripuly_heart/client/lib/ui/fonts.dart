@@ -123,23 +123,56 @@ TextStyle languageStyle(TextStyle base, String? language) {
 }
 
 String keepWords(String text) {
-  if (!_hangul.hasMatch(text)) {
-    return text;
+  final whole = text.replaceFirst(_loneEnd, '\u00A0');
+  if (_hangul.hasMatch(whole)) {
+    return _join(whole, (before, rune, _) => _joins(before) && _joins(rune));
   }
+  if (_kana.hasMatch(whole)) {
+    return _join(whole, _joinsJapanese);
+  }
+  return whole;
+}
+
+final _loneEnd = RegExp(r' (?=\S$)');
+
+String _join(String text, bool Function(int before, int rune, int run) joins) {
   final joined = StringBuffer();
-  var open = false;
+  int? before;
+  var run = 0;
   for (final cluster in text.characters) {
-    final joins = _joins(cluster.runes.first);
-    if (open && joins) {
+    final rune = cluster.runes.first;
+    if (before != null && joins(before, rune, run)) {
       joined.writeCharCode(0x2060);
+      run++;
+    } else {
+      run = 1;
     }
     joined.write(cluster);
-    open = joins;
+    before = rune;
   }
   return joined.toString();
 }
 
 final _hangul = RegExp('[\uAC00-\uD7A3]');
+final _kana = RegExp('[\u3041-\u30FF]');
+const _longestJapanese = 12;
+
+enum _Script { hiragana, katakana, kanji }
+
+_Script? _script(int rune) => switch (rune) {
+  >= 0x3041 && <= 0x309F => _Script.hiragana,
+  >= 0x30A1 && <= 0x30FA || >= 0x30FC && <= 0x30FF => _Script.katakana,
+  0x3005 || >= 0x4E00 && <= 0x9FFF => _Script.kanji,
+  _ => null,
+};
+
+bool _joinsJapanese(int before, int rune, int run) {
+  final left = _script(before);
+  final right = _script(rune);
+  return run < _longestJapanese &&
+      left != null &&
+      (left == right || right == _Script.hiragana);
+}
 
 bool _joins(int rune) =>
     rune > 0x20 && rune != 0xA0 && rune != 0x3000 && rune != 0x2060;

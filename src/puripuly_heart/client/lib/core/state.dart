@@ -47,6 +47,12 @@ final class Items<T> extends ChangeNotifier {
   }
 }
 
+typedef _Waiting = ({
+  Map<String, Object?> changes,
+  int asked,
+  Completer<Reply> reply,
+});
+
 final class SettingsModel extends ChangeNotifier {
   SettingsModel(this._send, this._preview);
 
@@ -73,8 +79,7 @@ final class SettingsModel extends ChangeNotifier {
   final _wanted = <String, Object?>{};
   final _asked = <String, int>{};
   int _clock = 0;
-  Map<String, Object?>? _next;
-  Completer<Reply>? _nextReply;
+  List<_Waiting> _queue = [];
   int _sending = 0;
   int? revision;
   Set<String> withheld = const {};
@@ -142,27 +147,36 @@ final class SettingsModel extends ChangeNotifier {
     _held.addAll(changes);
     _want(changes);
     final reply = await _look();
-    for (final MapEntry(:key, :value) in changes.entries) {
-      if (_wanted[key] == value) {
-        _wanted.remove(key);
+    if (!reply.done) {
+      for (final MapEntry(:key, :value) in changes.entries) {
+        if (_wanted[key] == value) {
+          _wanted.remove(key);
+        }
+        if (_held[key] == value) {
+          before.containsKey(key)
+              ? _held[key] = before[key]
+              : _held.remove(key);
+        }
       }
-      if (!reply.done && _held[key] == value) {
-        before.containsKey(key) ? _held[key] = before[key] : _held.remove(key);
+      notifyListeners();
+      if (holding) {
+        unawaited(_look());
       }
     }
-    notifyListeners();
     return reply;
   }
 
   Future<Reply> _look() async {
     final look = ++_looks;
-    final reply = await _preview({..._held});
+    final held = {..._held};
+    final reply = await _preview(held);
     final result = reply.result;
     if (look == _looks && result != null && holding) {
       _shown = (result['values']! as Map).cast<String, Object?>();
       _rules = ChoicesState.fromJson(
         (result['choices']! as Map).cast<String, Object?>(),
       ).fields;
+      _wanted.removeWhere((key, value) => held[key] == value);
       notifyListeners();
     }
     return reply;
@@ -192,15 +206,22 @@ final class SettingsModel extends ChangeNotifier {
 
   Future<Reply> _apply(Map<String, Object?> changes) {
     _want(changes);
-    if (_sending > 0) {
-      (_next ??= {}).addAll(changes);
-      return (_nextReply ??= Completer()).future;
+    if (_sending == 0) {
+      return _run(changes, _clock);
     }
-    return _run(changes);
+    final last = _queue.lastOrNull;
+    final again =
+        last != null && setEquals({...last.changes.keys}, {...changes.keys});
+    final waiting = (
+      changes: changes,
+      asked: _clock,
+      reply: again ? last.reply : Completer<Reply>(),
+    );
+    again ? _queue.last = waiting : _queue.add(waiting);
+    return waiting.reply.future;
   }
 
-  Future<Reply> _run(Map<String, Object?> changes) async {
-    final asked = _clock;
+  Future<Reply> _run(Map<String, Object?> changes, int asked) async {
     _sending++;
     final reply = await _send(changes);
     _sending--;
@@ -217,12 +238,10 @@ final class SettingsModel extends ChangeNotifier {
   }
 
   void flush() {
-    final next = _next;
-    if (next != null) {
-      final waiting = _nextReply!;
-      _next = null;
-      _nextReply = null;
-      unawaited(_run(next).then(waiting.complete));
+    final queue = _queue;
+    _queue = [];
+    for (final (:changes, :asked, :reply) in queue) {
+      unawaited(_run(changes, asked).then(reply.complete));
     }
   }
 }
@@ -349,6 +368,7 @@ final class CoreState {
     }
     _put(dashboard, sections.dashboard);
     _put(notices, sections.notices);
+    _put(live, sections.live);
     _put(alerts, sections.alerts);
     _put(presets, sections.presets);
     _put(models, sections.models);
@@ -363,7 +383,6 @@ final class CoreState {
     _put(consent, sections.consent);
     _put(launch, sections.launch);
     _put(navigation, sections.navigation);
-    _put(live, sections.live);
     _put(chat, sections.chat);
     if (update.collections.conversation case final value?) {
       conversation.update(

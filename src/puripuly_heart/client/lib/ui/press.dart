@@ -1,5 +1,4 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'tokens.dart';
@@ -276,5 +275,3 @@ void aim(FocusScopeNode scope, double dx, double dy) {
     );
   }
 }
-
-bool shiftDown() => HardwareKeyboard.instance.isShiftPressed;
