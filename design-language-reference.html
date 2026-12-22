@@ -1939,66 +1939,48 @@
         background: color-mix(in srgb, currentColor 14%, transparent);
         top: 14px;
       }
-      .pb .nm {
-        font-size: 34px;
-        left: 32px;
-        right: auto;
-        width: 200px;
-        top: 58px;
+      .pa .hf {
+        left: 26px;
+        right: 24px;
+        height: 238px;
       }
-      .pb .eg.llm {
+      .pa [data-s='b1'] .hf {
+        top: 84px;
+      }
+      .pa [data-s='b2'] .hf {
+        top: 340px;
+      }
+      .pa .hf .eg {
+        height: 40px;
+      }
+      .pa .eg.llm {
         position: absolute;
-        left: 32px;
-        width: 206px;
-        top: 116px;
-        font-size: 21px;
+        left: 26px;
+        right: 24px;
+        top: 606px;
       }
-      .pb .pen {
-        right: 10px;
-        top: 10px;
-        width: 48px;
-        height: 48px;
-      }
-      .pb .pen .ic {
-        width: 24px;
-      }
-      .pb .hf {
-        top: 0;
-        bottom: 0;
-        width: 380px;
-      }
-      .pb [data-s='b1'] .hf {
-        left: 254px;
-      }
-      .pb [data-s='b2'] .hf {
-        left: 660px;
-      }
-      .pb .hf .eg {
+      .pa [data-s='b2'] .hf::before,
+      .pa .eg.llm::before {
+        content: '';
         position: absolute;
-        left: 60px;
+        left: 0;
         right: 0;
-        bottom: 24px;
-        font-size: 21px;
+        top: -12px;
+        height: 3px;
+        border-radius: 2px;
+        background: currentColor;
+        opacity: 0.16;
       }
-      .pb .hf .eg .mat {
-        position: absolute;
-        left: -60px;
-        bottom: 48px;
-        font-size: 42px;
-      }
-      .pb .lc {
-        inset: 22px 0 58px 60px;
+      .pa .lc {
+        inset: 44px 0 0;
         grid-template-rows: 1fr;
-        font-size: 46px;
+        font-size: 48px;
       }
-      .pb .row {
-        grid-template-columns: minmax(0, max-content) 32px minmax(0, max-content);
-        column-gap: 16px;
+      .pa .row {
+        grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr);
+        column-gap: 7px;
       }
-      .pb .row .cell.cell.cell {
-        align-items: flex-start;
-      }
-      .pb .sw.ic {
+      .pa .sw.ic {
         width: 32px;
       }
       .acc {
@@ -3362,13 +3344,14 @@ const SHOT = {"voice-0": "UklGRlhJAABXRUJQVlA4IExJAADQ5AGdASpwBFIDPkkkkUYioiIhIb
           slots().map((p, n) =>
             panel(
               'pre' + n,
-              [0, n * 235, 1104, 203],
-              `tile ps pb ${p && S.use === n ? 'on' : ''}`,
+              [n * 373.3, 0, 357.3, 673],
+              `tile ps pa ${p && S.use === n ? 'on' : ''}`,
               p
                 ? {
-                    a: `<div class="nm ft">${nameOf(n)}</div>${pen(n)}<div class="eg llm">${g('e67b')}<span class="ft">${eng(p, 'llm')[0]}</span></div>`,
+                    a: `<div class="nm ft">${nameOf(n)}</div>${pen(n)}`,
                     b1: half(n, 'self'),
                     b2: half(n, 'peer'),
+                    c: `<div class="eg llm">${g('e67b')}<span class="ft">${eng(p, 'llm')[0]}</span></div>`,
                   }
                 : { p: '<div class="c add">+</div>' },
               p ? 'use:' + n : 'make:' + n,
@@ -3707,7 +3690,7 @@ const SHOT = {"voice-0": "UklGRlhJAABXRUJQVlA4IExJAADQ5AGdASpwBFIDPkkkkUYioiIhIb
             f > 13 &&
             (G.scrollHeight > G.clientHeight + 2 ||
               w.some((e) => e.offsetWidth > e.closest('.cell').clientWidth) ||
-              (G.closest('.pb') && $$('.cell, .row', G).some((e) => e.scrollWidth > e.clientWidth + 1)));
+              (G.closest('.pa') && $$('.cell, .row', G).some((e) => e.scrollWidth > e.clientWidth + 1)));
             f -= f > 60 ? 2 : 1
           )
             G.style.fontSize = f - 1 + 'px';
