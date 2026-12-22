@@ -8,13 +8,20 @@ import flet as ft
 
 from puripuly_heart.core.overlay.protocol import SPEAKER_IDENTITY_STYLES
 from puripuly_heart.ui import motion
+from puripuly_heart.ui.components.settings.highlighter import (
+    DRAW,
+    LINE_HEIGHT,
+    MARK_SHARE,
+    UNDERLINE,
+    Stroke,
+    ems,
+    font_for_text,
+)
 from puripuly_heart.ui.flet_runtime import (
     is_control_mounted,
     is_hover_active,
     update_control_if_mounted,
 )
-from puripuly_heart.ui.fonts import font_for_language
-from puripuly_heart.ui.i18n import get_locale
 from puripuly_heart.ui.theme import (
     COLOR_ON_BACKGROUND,
     COLOR_PRIMARY,
@@ -30,7 +37,6 @@ _CARD_RADIUS = 16
 _EDGE = 56
 _NAME_SIZE = 112
 _NAME_WIDTH = 720
-_LINE_HEIGHT = 1.15
 _NAME_BOX = 129
 _PITCH = 196
 _TIGHT_PITCH = 158
@@ -45,16 +51,11 @@ _BIG_SIZE = 72
 _PLUS_SIZE = 96
 _PLUS_HOVER_SCALE = 1.08
 
-_MARK_OUTSET = 14
-_MARK_RADIUS = 10
-_MARK_SHARE = 0.44
-_UNDERLINE = 8
 _PALE = 0.2
 _FULL = 0.38
 _LIVE_SCALE = 1.03
 
 _REFLOW = ft.Animation(420, ft.AnimationCurve.EASE_OUT_BACK)
-_DRAW = ft.Animation(420, ft.AnimationCurve.EASE_OUT_CUBIC)
 _SWELL = ft.Animation(320, ft.AnimationCurve.EASE_OUT_BACK)
 _INK_FADE = ft.Animation(600, ft.AnimationCurve.EASE_OUT)
 _ENTER_OFFSET = 0.14
@@ -65,24 +66,10 @@ _SETTLE_S = 0.25
 _CAPTION_HOLD_S = 5.0
 
 
-def _ems(text: str) -> float:
-    return sum(1.0 if char >= "\u1100" else 0.95 if char.isupper() else 0.62 for char in text)
-
-
-def _font_for_text(text: str) -> str | None:
-    if any("\u3040" <= char <= "\u30ff" for char in text):
-        return font_for_language("ja")
-    if any("\uac00" <= char <= "\ud7a3" for char in text):
-        return font_for_language("ko")
-    if any("\u4e00" <= char <= "\u9fff" for char in text):
-        return font_for_language("zh-CN")
-    return font_for_language(get_locale())
-
-
 def _latest_part(text: str) -> tuple[str, bool]:
     width = 0.0
     for index in range(len(text) - 1, -1, -1):
-        width += _ems(text[index])
+        width += ems(text[index])
         if width > _CAPTION_EMS:
             return text[index + 1 :], True
     return text, False
@@ -111,7 +98,7 @@ class _CaptionLine(ft.Container):
             shown,
             size=_CAPTION_SIZE,
             weight=ft.FontWeight.BOLD,
-            font_family=_font_for_text(text),
+            font_family=font_for_text(text),
             color=color,
             no_wrap=True,
             max_lines=1,
@@ -152,33 +139,6 @@ class _CaptionLine(ft.Container):
             slot.visible = False
 
 
-class _Stroke(ft.Container):
-    def __init__(self, height: int) -> None:
-        self._ink = ft.Container(
-            border_radius=_MARK_RADIUS, offset=ft.Offset(-1, 0), animate_offset=_DRAW
-        )
-        self._drawn = False
-        super().__init__(
-            self._ink,
-            left=-_MARK_OUTSET,
-            right=-_MARK_OUTSET,
-            bottom=5,
-            height=height,
-            border_radius=_MARK_RADIUS,
-            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        )
-
-    def paint(self, color: str, *, fade: ft.Animation | None = None) -> None:
-        self._ink.animate = fade
-        self._ink.bgcolor = color
-
-    def draw(self, drawn: bool, animation: ft.Animation = _DRAW) -> None:
-        if drawn != self._drawn:
-            self._drawn = drawn
-            self._ink.animate_offset = animation
-            self._ink.offset = ft.Offset(0 if drawn else -1, 0)
-
-
 class _PersonRow(ft.Container):
     def __init__(self, name: str, scope: motion.MotionScope) -> None:
         self._scope = scope
@@ -188,20 +148,20 @@ class _PersonRow(ft.Container):
         self.live = False
         self.turn: str | None = None
         self.note = ""
-        size = min(_NAME_SIZE, int(_NAME_WIDTH / max(_ems(name), 1.0)))
-        self._mark_height = round(size * _LINE_HEIGHT * _MARK_SHARE)
+        size = min(_NAME_SIZE, int(_NAME_WIDTH / max(ems(name), 1.0)))
+        self._mark_height = round(size * LINE_HEIGHT * MARK_SHARE)
         self._label = ft.Text(
             name,
             size=size,
             weight=ft.FontWeight.BOLD,
-            font_family=_font_for_text(name),
+            font_family=font_for_text(name),
             no_wrap=True,
             max_lines=1,
-            style=ft.TextStyle(height=_LINE_HEIGHT),
+            style=ft.TextStyle(height=LINE_HEIGHT),
         )
-        self._base = _Stroke(_UNDERLINE)
+        self._base = Stroke(UNDERLINE)
         self._base.animate = _SWELL
-        self._ink = _Stroke(self._mark_height)
+        self._ink = Stroke(self._mark_height)
         self._ink.animate_opacity = motion.INSTANT
         self._ink.opacity = 0.0
         self._word = ft.Container(
@@ -249,11 +209,11 @@ class _PersonRow(ft.Container):
             ft.Colors.with_opacity(0.75, COLOR_SECONDARY) if none else COLOR_ON_BACKGROUND
         )
         direct = self.link == "direct"
-        self._base.height = self._mark_height if direct else _UNDERLINE
+        self._base.height = self._mark_height if direct else UNDERLINE
         self._base.draw(not none)
         if not none:
             self._base.paint(
-                ft.Colors.with_opacity(_PALE if direct else 1.0, self.color), fade=_DRAW
+                ft.Colors.with_opacity(_PALE if direct else 1.0, self.color), fade=DRAW
             )
             self._ink.paint(ft.Colors.with_opacity(_FULL, self.color))
 

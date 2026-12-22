@@ -43,6 +43,8 @@ class DebugPreviewPanel(ft.Container):
         on_direct_link_talk: Callable[[], None],
         on_direct_link_states: Callable[[], None],
         on_direct_link_notice: Callable[[], None],
+        on_voice_control_states: Callable[[], None],
+        on_voice_control_notice: Callable[[], None],
         on_discord_auth: Callable[[], None],
         on_qq_auth: Callable[[], None],
         on_qq_auth_recoverable_error: Callable[[], None],
@@ -86,6 +88,16 @@ class DebugPreviewPanel(ft.Container):
             ),
             _PreviewAction(
                 "direct_link_notice", "debug_preview.direct_link_notice", on_direct_link_notice
+            ),
+            _PreviewAction(
+                "voice_control_states",
+                "debug_preview.voice_control_states",
+                on_voice_control_states,
+            ),
+            _PreviewAction(
+                "voice_control_notice",
+                "debug_preview.voice_control_notice",
+                on_voice_control_notice,
             ),
             _PreviewAction("discord_auth", "debug_preview.discord_auth", on_discord_auth),
             _PreviewAction("qq_auth", "debug_preview.qq_auth", on_qq_auth),

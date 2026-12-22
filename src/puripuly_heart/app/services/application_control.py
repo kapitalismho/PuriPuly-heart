@@ -896,6 +896,7 @@ class ApplicationControlOwner:
     _voice_preferences_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _voice_preferences_task: asyncio.Task | None = None
     _voice_preferences_pending: bool = False
+    _voice_transcript: tuple[VoiceInputIdentity, str] | None = None
 
     def __post_init__(self) -> None:
         self.voice_execution = VoiceCommandExecution(self)
@@ -906,6 +907,15 @@ class ApplicationControlOwner:
     def operation_receipt(self, operation_id: str | None) -> dict | None:
         operation = self._operations.get(operation_id) if operation_id else None
         return deepcopy(operation.receipt) if operation is not None else None
+
+    def hear_voice_command(self, identity: VoiceInputIdentity, text: str) -> None:
+        self._voice_transcript = (identity, text)
+
+    def voice_transcript(self, session: str, epoch: int, turn: int) -> str | None:
+        heard = self._voice_transcript
+        if heard is None or heard[0] != VoiceInputIdentity(session, epoch, turn):
+            return None
+        return heard[1]
 
     def latest_voice_receipt(self) -> dict | None:
         last = self.voice_execution.last

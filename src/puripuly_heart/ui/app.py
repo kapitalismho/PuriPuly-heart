@@ -83,6 +83,8 @@ from puripuly_heart.ui.components.preset_editor_modal import PresetEditorModal
 from puripuly_heart.ui.components.qq_managed_auth_dialog import QqManagedAuthDialog
 from puripuly_heart.ui.components.settings.direct_link_modals import DirectLinkNotice
 from puripuly_heart.ui.components.settings.direct_link_preview import DirectLinkPreview
+from puripuly_heart.ui.components.settings.voice_control_notice import VoiceControlNotice
+from puripuly_heart.ui.components.settings.voice_control_preview import VoiceControlPreview
 from puripuly_heart.ui.components.title_bar import TitleBar
 from puripuly_heart.ui.dashboard.contract import (
     DashboardCaptureIntents,
@@ -454,7 +456,7 @@ class TranslatorApp:
         )
         self.view_settings.on_open_preset_editor = self._open_preset_editor
         self.view_settings.on_detail_change = self._on_settings_detail_change
-        self.view_settings.voice_latest_receipt = self.application.latest_voice_receipt
+        self._voice_control_preview: VoiceControlPreview | None = None
         self.view_dashboard.on_open_direct_link = self._open_direct_link
         self._direct_link_preview: DirectLinkPreview | None = None
         self._unobserve_direct_link: Callable[[], None] | None = None
@@ -477,8 +479,15 @@ class TranslatorApp:
         self.view_dashboard.set_direct_link(presentation.receive_route == "direct")
 
     def _on_voice_input_event(self, event: dict) -> None:
+        receipt = heard = None
         if event.get("kind") == "execution" and event.get("terminal"):
-            self.view_settings.refresh_voice_latest_result()
+            receipt = self.application.latest_voice_receipt()
+        session = event.get("session")
+        if isinstance(session, str):
+            heard = self.application.voice_transcript(
+                session, int(event.get("epoch") or 0), int(event.get("turn") or 0)
+            )
+        self.view_settings.show_voice_input_event(event, receipt=receipt, heard=heard)
         if self.view_settings.detail_category == "voice":
             self._run_page_task(self._refresh_voice_input_status)
 
@@ -898,6 +907,8 @@ class TranslatorApp:
             on_direct_link_talk=lambda: self._preview_direct_link().play(),
             on_direct_link_states=lambda: self._preview_direct_link().cycle(),
             on_direct_link_notice=self._preview_direct_link_notice,
+            on_voice_control_states=self._preview_voice_control_states,
+            on_voice_control_notice=self._preview_voice_control_notice,
             on_discord_auth=self._preview_discord_auth,
             on_qq_auth=self._preview_qq_auth,
             on_qq_auth_recoverable_error=self._preview_qq_auth_recoverable_error,
@@ -1275,6 +1286,21 @@ class TranslatorApp:
     def _preview_direct_link_notice(self) -> None:
         DirectLinkNotice(self.page, on_accept=self._debug_preview_noop).open()
 
+    def _preview_voice_control_states(self) -> None:
+        self._open_voice_control()
+        if self._voice_control_preview is None:
+            self._voice_control_preview = VoiceControlPreview(
+                self.view_settings, on_finish=self._finish_voice_control_preview
+            )
+        self._voice_control_preview.advance()
+
+    def _finish_voice_control_preview(self) -> None:
+        self._voice_control_preview = None
+
+    def _preview_voice_control_notice(self) -> None:
+        notice = VoiceControlNotice(self.page, on_accept=lambda: notice.close())
+        notice.open()
+
     def _preview_capture_fault_cycle(self) -> None:
         profile = self.application.cycle_debug_capture_fault_profile()
         self._show_snackbar(
@@ -1553,6 +1579,10 @@ class TranslatorApp:
     def _open_direct_link(self) -> None:
         self._open_settings_tab()
         self.view_settings.open_direct_link()
+
+    def _open_voice_control(self) -> None:
+        self._open_settings_tab()
+        self.view_settings.open_voice_control()
 
     def _open_agent_settings(self, section: str, provider: str | None) -> dict:
         if self._shutting_down:

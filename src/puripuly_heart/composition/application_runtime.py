@@ -2836,6 +2836,8 @@ def compose_application_runtime(
     if voice_input is None:
 
         def on_command(event: VoiceCommandOutcome) -> None:
+            if event.kind == "transcript_ready" and event.text:
+                control.hear_voice_command(event.identity, event.text)
             decisions.capture_outcome(event)
             control_events.publish({"topic": "voice_input", **event.metadata()})
             if voice_command_sink is not None:

@@ -22,6 +22,7 @@ CANCEL_NOTICE_TTL_S = 1.5
 OUTCOME_NOTICE_TTL_S = 4.0
 STATUS_NOTICE_TTL_S = 3.0
 _SUCCESS = frozenset({"applied", "noop"})
+_EXPLAINED_DECISIONS = frozenset({"classification_refused", "connect_voice_classifier"})
 _LANGUAGE_INTENTS = frozenset(
     {"set_lang_both", "set_self_target", "set_peer_source", "set_peer_auto", "set_self_dst2"}
 )
@@ -88,6 +89,7 @@ class GoalLine:
     text: str
     status: str
     reason: str | None
+    subject: str
 
 
 def receipt_lines(receipt: Mapping[str, object], localize: Localize) -> tuple[GoalLine, ...]:
@@ -106,18 +108,27 @@ def receipt_lines(receipt: Mapping[str, object], localize: Localize) -> tuple[Go
                         _control_phrase(key, bool(fact.get("requested")), localize),
                         status,
                         fact.get("reason") if status not in _SUCCESS else None,
+                        localize(f"voice.feedback.item.{key}"),
                     )
                 )
             continue
         status = str(row.get("status"))
         if status == "unattempted":
             continue
+        subject = _goal_subject(row, localize)
+        effect = _goal_effect(row, localize) or subject
         if status in _SUCCESS:
-            text = _goal_effect(row, localize) or _goal_subject(row, localize)
-            lines.append(GoalLine(text, status, None))
+            lines.append(GoalLine(effect, status, None, effect))
         else:
-            lines.append(GoalLine(_goal_subject(row, localize), status, row.get("reason")))
+            lines.append(GoalLine(subject, status, row.get("reason"), effect))
     return tuple(lines)
+
+
+def _used_current_settings(receipt: Mapping[str, object], lines: Sequence[GoalLine]) -> bool:
+    return any(line.status in _SUCCESS for line in lines) and any(
+        row["intent"] == "apply_preset" and row.get("status") not in _SUCCESS
+        for row in receipt.get("goals", ())
+    )
 
 
 def outcome_summary(receipt: Mapping[str, object], localize: Localize) -> str:
@@ -134,11 +145,7 @@ def outcome_summary(receipt: Mapping[str, object], localize: Localize) -> str:
                 reason=reason_text(problem.reason, localize),
             )
         )
-    preset_failed = any(
-        row["intent"] == "apply_preset" and row.get("status") not in _SUCCESS
-        for row in receipt.get("goals", ())
-    )
-    if preset_failed and any(line.status in _SUCCESS for line in lines):
+    if _used_current_settings(receipt, lines):
         parts.append(localize("voice.feedback.using_current"))
     if not parts:
         status = receipt.get("status")
@@ -148,7 +155,7 @@ def outcome_summary(receipt: Mapping[str, object], localize: Localize) -> str:
     return " · ".join(parts)
 
 
-def status_summary(observation: Mapping[str, object], localize: Localize) -> str:
+def status_parts(observation: Mapping[str, object], localize: Localize) -> tuple[str, ...]:
     parts = []
     active = next(
         (
@@ -171,7 +178,7 @@ def status_summary(observation: Mapping[str, object], localize: Localize) -> str
         )
     for key, state in (observation.get("controls") or {}).items():
         parts.append(_control_phrase(key, bool(state.get("effective")), localize))
-    return " · ".join(parts)
+    return tuple(parts)
 
 
 def _status_only(receipt: Mapping[str, object]) -> Mapping[str, object] | None:
@@ -180,6 +187,78 @@ def _status_only(receipt: Mapping[str, object]) -> Mapping[str, object] | None:
         observation = goals[0].get("observation")
         return observation if isinstance(observation, Mapping) else {}
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class ResultLine:
+    text: str
+    kind: Literal["applied", "noop", "failed", "fact"]
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceResult:
+    lines: tuple[ResultLine, ...]
+    note: str | None = None
+
+
+def _known_reason(reason: object, localize: Localize) -> str | None:
+    return localize(f"voice.feedback.reason.{reason}", default="") or None
+
+
+def _receipt_result(receipt: Mapping[str, object], localize: Localize) -> VoiceResult | None:
+    status, reason = receipt.get("status"), receipt.get("reason")
+    if status == "cancelled" and reason in SILENT_TERMINATION_REASONS:
+        return None
+    observation = _status_only(receipt)
+    if observation and status == "applied":
+        return VoiceResult(
+            tuple(ResultLine(text, "fact") for text in status_parts(observation, localize))
+        )
+    goals = receipt_lines(receipt, localize)
+    if not goals:
+        if status in _SUCCESS:
+            key = "voice.feedback.done" if status == "applied" else "voice.feedback.noop"
+            return VoiceResult((ResultLine(localize(key), status),))
+        return VoiceResult((_failure(reason, localize),))
+    note = None
+    if _used_current_settings(receipt, goals):
+        note = localize("voice.feedback.using_current")
+    elif reason == "interpretation_omissions":
+        note = _known_reason(reason, localize)
+    return VoiceResult(
+        tuple(
+            (
+                ResultLine(goal.text, goal.status)
+                if goal.status in _SUCCESS
+                else ResultLine(goal.subject, "failed", _known_reason(goal.reason, localize))
+            )
+            for goal in goals
+        ),
+        note,
+    )
+
+
+def _failure(reason: object, localize: Localize) -> ResultLine:
+    return ResultLine(
+        _known_reason(reason, localize) or localize("voice.feedback.not_applied"), "failed"
+    )
+
+
+def voice_result(
+    event: Mapping[str, object], receipt: Mapping[str, object] | None, localize: Localize
+) -> VoiceResult | None:
+    kind, reason = event.get("kind"), event.get("reason")
+    if kind == "execution":
+        return _receipt_result(receipt or event, localize)
+    if kind == "decision":
+        if event.get("status") not in {"rejected", "unavailable"}:
+            return None
+        why = _known_reason(reason, localize) if reason in _EXPLAINED_DECISIONS else None
+        return VoiceResult((ResultLine(localize("voice.feedback.not_understood"), "failed", why),))
+    if reason in SILENT_TERMINATION_REASONS:
+        return None
+    return VoiceResult((_failure(reason, localize),))
 
 
 def execution_feedback(
@@ -192,7 +271,8 @@ def execution_feedback(
     observation = _status_only(receipt)
     if observation is not None and status == "applied":
         if line_visible:
-            return Feedback(None, status_summary(observation, localize), STATUS_NOTICE_TTL_S)
+            notice = " · ".join(status_parts(observation, localize))
+            return Feedback(None, notice, STATUS_NOTICE_TTL_S)
         return Feedback("check", None)
     text = outcome_summary(receipt, localize) if line_visible else None
     if status == "applied":

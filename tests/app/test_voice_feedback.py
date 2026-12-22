@@ -3,9 +3,11 @@ from __future__ import annotations
 from functools import partial
 
 from puripuly_heart.app.services.voice_feedback import (
+    ResultLine,
     VoiceFeedbackOwner,
     execution_feedback,
     outcome_summary,
+    voice_result,
 )
 from puripuly_heart.ui.i18n import t_for_locale
 
@@ -97,6 +99,41 @@ def test_noop_items_are_not_reported_as_effects() -> None:
     fallback = outcome_summary(_execution("partial", [failed_preset, listen_already_on]), localize)
     assert fallback.startswith("Preset 2: ")
     assert fallback.endswith(" · using current settings")
+
+
+def test_settings_result_names_what_failed_without_sending_the_user_to_the_desktop() -> None:
+    receipt = _execution("partial", PRESET_FAILED_LANGUAGE_APPLIED)
+    result = voice_result(receipt, None, localize)
+    assert result.lines[0] == ResultLine("Preset 2", "failed", "save the preset again")
+    assert [line.kind for line in result.lines] == ["failed", "applied", "applied"]
+    assert result.note == "using current settings"
+
+    listen = {
+        "intent": "toggle_listen",
+        "argument": True,
+        "status": "failed",
+        "controls": {
+            "listen": {"status": "failed", "requested": True, "reason": "capture_not_converged"}
+        },
+    }
+    unknown = voice_result(_execution("failed", [listen]), None, localize)
+    assert unknown.lines == (ResultLine("Listen", "failed"),)
+
+    empty = voice_result(
+        _execution("rejected", [], reason="slot_revision_conflict"), None, localize
+    )
+    assert empty.lines == (ResultLine("Not applied", "failed"),)
+
+
+def test_settings_result_stays_quiet_for_deliberate_cancels_and_explains_missing_keys() -> None:
+    event = {"session": "s", "epoch": 1, "turn": 1}
+    assert voice_result({**event, "kind": "cancelled", "reason": "outside"}, None, localize) is None
+    assert voice_result(_execution("cancelled", [], reason="superseded"), None, localize) is None
+    decision = {**event, "kind": "decision", "status": "unavailable"}
+    missing = voice_result({**decision, "reason": "connect_voice_classifier"}, None, localize)
+    assert missing.lines[0].reason == "needs an OpenRouter or Gemini key"
+    unclear = voice_result({**decision, "reason": "no_intent"}, None, localize)
+    assert unclear.lines == (ResultLine("Didn't get that", "failed"),)
 
 
 def test_status_without_line_uses_check_cue_and_line_shows_summary() -> None:

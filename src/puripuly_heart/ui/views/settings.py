@@ -630,8 +630,6 @@ class SettingsView(ft.Column):
         self._llm_gpu_modal: SettingsModal | None = None
         self._active_category: str | None = None
         self.on_detail_change: Callable[[str | None], None] | None = None
-        self.on_voice_preferences_change: Callable[[VoiceInputSettingsIntent], None] | None = None
-        self.voice_latest_receipt: Callable[[], dict | None] = lambda: None
         self.peer_sharing: Callable[[], object | None] = lambda: None
         self.on_open_preset_editor: Callable[[int], None] | None = None
         self.on_voice_status_requested: Callable[[], None] | None = None
@@ -1321,7 +1319,6 @@ class SettingsView(ft.Column):
         self._voice_panel = VoiceControlPanel(
             kit,
             on_preferences_change=self._on_voice_preferences_change,
-            latest_receipt=lambda: self.voice_latest_receipt(),
         )
         self._presets_panel = PresetsPanel(
             kit,
@@ -1344,7 +1341,7 @@ class SettingsView(ft.Column):
         if key == "sharing":
             self._sharing_panel.on_visible()
         elif key == "voice":
-            self._voice_panel.refresh_latest_result()
+            self._voice_panel.on_visible()
             if self.on_voice_status_requested is not None:
                 self.on_voice_status_requested()
 
@@ -1352,7 +1349,7 @@ class SettingsView(ft.Column):
         if key == "sharing":
             self._sharing_panel.on_hidden()
         elif key == "voice":
-            self._voice_panel.will_hide()
+            self._voice_panel.on_hidden()
         elif key == "presets":
             self._presets_panel.will_hide()
 
@@ -1371,8 +1368,16 @@ class SettingsView(ft.Column):
     def set_voice_input_status(self, status: dict | None) -> None:
         self._voice_panel.set_availability(status)
 
-    def refresh_voice_latest_result(self) -> None:
-        self._voice_panel.refresh_latest_result()
+    def open_voice_control(self) -> None:
+        self._settings_hub.open_category("voice")
+
+    def preview_voice_input(self, on: bool) -> None:
+        self._voice_panel.preview(on)
+
+    def show_voice_input_event(
+        self, event: dict, *, receipt: dict | None = None, heard: str | None = None
+    ) -> None:
+        self._voice_panel.observe(event, receipt=receipt, heard=heard)
 
     def _translation_value_label(self, value: str) -> str:
         if value in ("managed_gemma_cpu", "managed_gemma_gpu"):

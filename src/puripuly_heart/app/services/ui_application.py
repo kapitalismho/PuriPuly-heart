@@ -1041,6 +1041,11 @@ class UiApplicationBoundary:
     def latest_voice_receipt(self) -> dict | None:
         return self._control.latest_voice_receipt() if self._control is not None else None
 
+    def voice_transcript(self, session: str, epoch: int, turn: int) -> str | None:
+        if self._control is None:
+            return None
+        return self._control.voice_transcript(session, epoch, turn)
+
     def observe_voice_input_events(self, callback: Callable[[dict], None]) -> None:
         if self._control is not None:
             self._control.events.observe("voice_input", callback)
