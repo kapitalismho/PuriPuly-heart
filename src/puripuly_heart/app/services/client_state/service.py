@@ -187,6 +187,7 @@ class ClientService:
         self._dirty = asyncio.Event()
         self._evidence_due = asyncio.Event()
         self._evidence_ready = asyncio.Event()
+        self._credential_changes = 0
         self._closing = False
         self._stuck = False
         self._commands = ClientCommands(self)
@@ -243,11 +244,14 @@ class ClientService:
         return diagnostics.diagnostic_id
 
     async def prepare(self) -> None:
+        await self._credentials_current()
+        self.flush()
+
+    async def _credentials_current(self) -> None:
         try:
             await asyncio.wait_for(self._evidence_ready.wait(), FIRST_STATE_TIMEOUT)
         except TimeoutError:
             logger.warning("[Lifecycle] client_state_late")
-        self.flush()
 
     def attach(self, client: Client) -> None:
         self._clients.append(client)
@@ -392,6 +396,7 @@ class ClientService:
         origin.set(call.session)
         try:
             outcome = await self._commands.handlers[operation.command](call)
+            await self._credentials_current()
         except asyncio.CancelledError:
             self._operations.finish(operation, Outcome("cancelled"))
             raise
@@ -463,6 +468,8 @@ class ClientService:
         return self.saved_secret(key) == value
 
     def credentials_changed(self) -> None:
+        self._credential_changes += 1
+        self._evidence_ready.clear()
         self._evidence_due.set()
 
     def navigate(self, section: str, provider: str | None) -> bool:
@@ -933,10 +940,12 @@ class ClientService:
             await self._evidence_due.wait()
             await asyncio.sleep(SETTLE_INTERVAL)
             self._evidence_due.clear()
+            changes = self._credential_changes
             await self._attempt("client_evidence", self._refresh_credentials)
             await self._attempt("client_evidence", self._refresh_photo_locally)
             await self._attempt("client_evidence", self._refresh_availability)
-            self._evidence_ready.set()
+            if changes == self._credential_changes:
+                self._evidence_ready.set()
             self.changed()
 
     async def _attempt(
@@ -974,9 +983,7 @@ class ClientService:
         TelemetryReportingOwner(
             application,
             run_background=lambda work: self.spawn(work(), "client-state-telemetry"),
-            queue_settings_mutation=lambda work: self.spawn(
-                self.control.run_ordered_ui_mutation(work), "client-state-telemetry"
-            ),
+            queue_settings_mutation=lambda work: self.spawn(work(), "client-state-telemetry"),
             is_shutting_down=lambda: self._closing,
         ).schedule_app_active_day_report()
         await asyncio.gather(

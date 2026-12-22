@@ -250,7 +250,9 @@ class UiApplicationRuntimeStub:
         if callable(clear):
             clear(provider)
 
-    async def record_app_active_day(self, active_date_utc: str) -> object | None:
+    async def record_app_active_day(
+        self, active_date_utc: str, *, ordered: object = None
+    ) -> object | None:
         record = getattr(
             self._backend,
             "record_app_active_day",

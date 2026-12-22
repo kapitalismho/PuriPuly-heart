@@ -609,10 +609,7 @@ class ClientCommands:
             self._application.refresh_settings_after_openrouter_pkce_success()
             return Outcome(message=message("openrouter.pkce.connected"))
         if provider == "chatgpt" and arguments.get("select_translation"):
-            selected = await self._control.run_ordered_ui_mutation(
-                self._application.select_chatgpt_translation
-            )
-            if not selected:
+            if not await self._application.select_chatgpt_translation():
                 return Outcome("degraded", code="select_failed", message=_failed())
         if not arguments.get("enable_translation"):
             return Outcome(message=message(f"{provider}_auth.success"))

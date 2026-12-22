@@ -306,7 +306,12 @@ class UiEngagementRuntimePort(Protocol):
 
     def schedule_github_star_prompt_translation_success_observed(self) -> None: ...
 
-    async def record_app_active_day(self, active_date_utc: str) -> object: ...
+    async def record_app_active_day(
+        self,
+        active_date_utc: str,
+        *,
+        ordered: Callable[[Callable[[], Awaitable[object]]], Awaitable[object]] | None = None,
+    ) -> object: ...
 
     def should_show_github_star_prompt(self) -> bool: ...
 

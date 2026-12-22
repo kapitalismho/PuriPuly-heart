@@ -1527,7 +1527,11 @@ class UiApplicationBoundary:
         self._engagement.schedule_github_star_prompt_translation_success_observed()
 
     async def record_app_active_day(self, active_date_utc: str) -> object:
-        return await self._engagement.record_app_active_day(active_date_utc)
+        control = self._control
+        return await self._engagement.record_app_active_day(
+            active_date_utc,
+            ordered=control.run_ordered_ui_mutation if control is not None else None,
+        )
 
     def should_show_github_star_prompt(self) -> bool:
         return bool(self._engagement.should_show_github_star_prompt())

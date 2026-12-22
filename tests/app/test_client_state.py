@@ -9,9 +9,11 @@ from types import SimpleNamespace
 import pytest
 
 from puripuly_heart.app.message_catalog import known_message
+from puripuly_heart.app.ports.chatgpt_account import ChatGptConnectResult
 from puripuly_heart.app.ports.client_messages import Message
 from puripuly_heart.app.services.application_control import ApplicationControlOwner
 from puripuly_heart.app.services.audio_levels import AudioLevelMeters
+from puripuly_heart.app.services.chatgpt_account import ChatGptAccountOwner
 from puripuly_heart.app.services.client_state import service as client_service
 from puripuly_heart.cli import session as client_session
 from puripuly_heart.cli.host import HostedApplication
@@ -19,6 +21,7 @@ from puripuly_heart.composition.client_presentation import ClientPresentation
 from puripuly_heart.composition.headless_application import compose_headless_application
 from puripuly_heart.core.asr_worker import ASRWorkerDevice
 from puripuly_heart.core.control_instance import acquire
+from puripuly_heart.core.telemetry import HttpAppActiveDayTelemetryClient
 from puripuly_heart.protocol.schema import validate
 from scripts.protocol.client import CoreClient, ProtocolFailure
 from tests.app.test_application_control_contract import isolated_settings
@@ -193,6 +196,66 @@ async def test_conversation_and_secrets_reach_no_client_that_did_not_ask(
             assert SECRET not in json.dumps(talker.messages + other.messages)
     assert SECRET not in caplog.text
     assert PRIVATE_LINE not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_saved_and_removed_keys_are_shown_by_the_time_their_result_arrives(
+    tmp_path, monkeypatch
+):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+
+            def present() -> bool:
+                entries = client.sections["credentials"]["entries"]
+                return next(item["present"] for item in entries if item["id"] == "photo_api_key")
+
+            await client.command("credentials.set", credential="photo_api_key", value=SECRET)
+            assert present()
+            await client.command("credentials.clear", credential="photo_api_key")
+            assert not present()
+
+
+@pytest.mark.asyncio
+async def test_signing_in_to_chatgpt_can_also_choose_it_for_translation(tmp_path, monkeypatch):
+    async def connected(_account, **_arguments):
+        return ChatGptConnectResult(succeeded=True)
+
+    monkeypatch.setattr(ChatGptAccountOwner, "connect", connected)
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            await asyncio.wait_for(
+                client.command("accounts.sign_in", provider="chatgpt", select_translation=True), 10
+            )
+            values = client.sections["settings"]["values"]
+    assert values["translation.connection"] == "chatgpt"
+
+
+@pytest.mark.asyncio
+async def test_slow_usage_report_does_not_hold_back_commands(tmp_path, monkeypatch):
+    after_launch = client_service.ClientService._after_launch
+    sending, answered = asyncio.Event(), asyncio.Event()
+
+    async def slow(_client, _identifier, _day, *, base_url):
+        sending.set()
+        await answered.wait()
+        return True
+
+    async def nothing(_service):
+        return None
+
+    monkeypatch.setattr(HttpAppActiveDayTelemetryClient, "record_app_active_day", slow)
+    monkeypatch.setattr(client_service.ClientService, "_announce", nothing)
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            await client.change(**{"telemetry.enabled": True})
+            await after_launch(host.clients)
+            await asyncio.wait_for(sending.wait(), 5)
+            await asyncio.wait_for(client.command("translation.set", enabled=False), 5)
+            answered.set()
+            async with asyncio.timeout(5):
+                settings = host.clients.control.settings
+                while settings.require_committed().state.telemetry.last_sent_date_utc is None:
+                    await asyncio.sleep(0.01)
 
 
 @pytest.mark.asyncio
