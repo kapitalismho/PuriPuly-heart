@@ -240,7 +240,7 @@ from puripuly_heart.ui.i18n import (
     provider_label,
     t,
 )
-from puripuly_heart.ui.presets import PresetController
+from puripuly_heart.ui.presets import PresetController, engine_label
 from puripuly_heart.ui.settings.contract import (
     SettingsApiSurfaceSlots,
     SettingsChatGptIntents,
@@ -1245,19 +1245,14 @@ class SettingsView(ft.Column):
         try:
             return self._translation_model_display_label(TranslationModel(value))
         except ValueError:
-            return provider_label(value).replace("\n", " ")
+            return engine_label(value)
 
     def preset_editor_options(self) -> tuple[tuple[OptionItem, ...], tuple[OptionItem, ...]]:
-        stt_options = tuple(
-            self._stt_option_item(provider)
-            for section in RECOGNITION_SECTIONS
-            if section != "settings.stt.section.all_in_one"
-            for provider in RECOGNITION_PROVIDERS
-            if RECOGNITION_SECTION_BY_PROVIDER[provider] == section
-        )
+        stt_options = tuple(self._voice_options())
         translation_options: list[OptionItem] = []
         for section_key in TRANSLATION_SECTIONS:
             if section_key == "settings.translation_model.section.all_in_one":
+                translation_options.append(self._live_translate_option(section_key))
                 continue
             for model in TRANSLATION_MODELS:
                 if model == TranslationModel.MANAGED_GEMMA:
@@ -5036,11 +5031,8 @@ class SettingsView(ft.Column):
             section=t(section),
         )
 
-    def _open_voice_picker(self, *, peer: bool) -> None:
-        settings = self._build_settings_with_provider_draft()
-        if settings is None or not is_control_mounted(self):
-            return
-        options = []
+    def _voice_options(self) -> list[OptionItem]:
+        options: list[OptionItem] = []
         for section in RECOGNITION_SECTIONS:
             if section == "settings.stt.section.all_in_one":
                 options.append(self._live_translate_option(section))
@@ -5050,11 +5042,17 @@ class SettingsView(ft.Column):
                 for provider in RECOGNITION_PROVIDERS
                 if RECOGNITION_SECTION_BY_PROVIDER[provider] == section
             )
+        return options
+
+    def _open_voice_picker(self, *, peer: bool) -> None:
+        settings = self._build_settings_with_provider_draft()
+        if settings is None or not is_control_mounted(self):
+            return
         provider = self._active_stt_provider(settings, peer=peer)
         SettingsModal(
             self.page,
             t("settings.section.peer_stt" if peer else "settings.section.stt"),
-            options,
+            self._voice_options(),
             self._on_peer_stt_selected if peer else self._on_stt_selected,
             show_description=True,
             two_column=True,

@@ -1,11 +1,6 @@
 from __future__ import annotations
 
-import socket
 import threading
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
 
 import pytest
 
@@ -17,47 +12,18 @@ from puripuly_heart.core.chatgpt.loopback import (
     ChatGptOAuthLoopbackListener,
     bind_chatgpt_loopback,
 )
-
-
-def _free_loopback_port() -> int:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-    finally:
-        sock.close()
-
-
-def _callback_url(listener: object, **params: str) -> str:
-    return f"{listener.redirect_uri}?{urllib.parse.urlencode(params)}"
-
-
-def _get_response(url: str) -> tuple[int, str]:
-    try:
-        with urllib.request.urlopen(url, timeout=2.0) as response:
-            return response.status, response.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8")
-
-
-def _wait_for_listener_threads(port: int, timeout_s: float = 2.0) -> list[str]:
-    prefix = f"chatgpt-oauth-loopback-{port}"
-    deadline = time.monotonic() + timeout_s
-    while True:
-        alive = [
-            thread.name
-            for thread in threading.enumerate()
-            if thread.name.startswith(prefix) and thread.is_alive()
-        ]
-        if not alive or time.monotonic() >= deadline:
-            return alive
-        time.sleep(0.01)
+from tests.helpers.chatgpt_loopback import (
+    callback_url,
+    free_loopback_port,
+    http_get,
+    wait_for_listener_threads,
+)
 
 
 def test_bind_chatgpt_loopback_uses_loopback_redirect_uri(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    port = _free_loopback_port()
+    port = free_loopback_port()
     monkeypatch.setattr(loopback_module, "CHATGPT_OAUTH_LOOPBACK_PORTS", (port,))
     listener = bind_chatgpt_loopback()
     try:
@@ -65,23 +31,26 @@ def test_bind_chatgpt_loopback_uses_loopback_redirect_uri(
         assert listener.redirect_uri == (f"http://127.0.0.1:{port}{CHATGPT_OAUTH_LOOPBACK_PATH}")
     finally:
         listener.close()
-    assert _wait_for_listener_threads(port) == []
+    assert wait_for_listener_threads(port) == []
 
 
 def test_rejects_stale_and_conflicting_callbacks_without_closing_listener() -> None:
     listener = ChatGptOAuthLoopbackListener(0)
     port = listener.port
     try:
-        assert _get_response(_callback_url(listener, code="stale", state="current"))[0] == 400
-        listener.expect_state("current")
-        assert _get_response(_callback_url(listener, code="stale", state="stale"))[0] == 400
         assert (
-            _get_response(_callback_url(listener, error="access_denied", state="stale"))[0] == 400
+            http_get(callback_url(listener.redirect_uri, code="stale", state="current"))[0] == 400
+        )
+        listener.expect_state("current")
+        assert http_get(callback_url(listener.redirect_uri, code="stale", state="stale"))[0] == 400
+        assert (
+            http_get(callback_url(listener.redirect_uri, error="access_denied", state="stale"))[0]
+            == 400
         )
         assert (
-            _get_response(
-                _callback_url(
-                    listener,
+            http_get(
+                callback_url(
+                    listener.redirect_uri,
                     code="code-1",
                     state="current",
                     error="access_denied",
@@ -89,18 +58,15 @@ def test_rejects_stale_and_conflicting_callbacks_without_closing_listener() -> N
             )[0]
             == 400
         )
-        assert _get_response(f"{listener.redirect_uri}?state=current")[0] == 400
-        assert (
-            _get_response(f"{listener.redirect_uri}?code=code-1&state=current&state=stale")[0]
-            == 400
-        )
-        assert _get_response(f"http://127.0.0.1:{port}/wrong?code=code-1&state=current")[0] == 404
+        assert http_get(f"{listener.redirect_uri}?state=current")[0] == 400
+        assert http_get(f"{listener.redirect_uri}?code=code-1&state=current&state=stale")[0] == 400
+        assert http_get(f"http://127.0.0.1:{port}/wrong?code=code-1&state=current")[0] == 404
         with pytest.raises(TimeoutError):
             listener.wait(timeout=0.01)
 
-        status, body = _get_response(
-            _callback_url(
-                listener,
+        status, body = http_get(
+            callback_url(
+                listener.redirect_uri,
                 code="code-1",
                 state="current",
                 client_id="client-1",
@@ -119,7 +85,7 @@ def test_rejects_stale_and_conflicting_callbacks_without_closing_listener() -> N
         )
     finally:
         listener.close()
-    assert _wait_for_listener_threads(port) == []
+    assert wait_for_listener_threads(port) == []
 
 
 def test_error_only_callback_returns_204_and_completes_with_error() -> None:
@@ -127,8 +93,8 @@ def test_error_only_callback_returns_204_and_completes_with_error() -> None:
     port = listener.port
     try:
         listener.expect_state("state-2")
-        status, body = _get_response(
-            _callback_url(listener, error="access_denied", state="state-2")
+        status, body = http_get(
+            callback_url(listener.redirect_uri, error="access_denied", state="state-2")
         )
 
         assert status == 204
@@ -140,7 +106,7 @@ def test_error_only_callback_returns_204_and_completes_with_error() -> None:
         assert result.error == "access_denied"
     finally:
         listener.close()
-    assert _wait_for_listener_threads(port) == []
+    assert wait_for_listener_threads(port) == []
 
 
 def test_close_unblocks_wait_and_stops_listener_thread() -> None:
@@ -165,7 +131,7 @@ def test_close_unblocks_wait_and_stops_listener_thread() -> None:
 
     assert thread.is_alive() is False
     assert isinstance(outcome.get("error"), ChatGptOAuthLoopbackClosedError)
-    assert _wait_for_listener_threads(port) == []
+    assert wait_for_listener_threads(port) == []
 
 
 def test_expect_state_rejects_invalid_and_conflicting_registration() -> None:
@@ -182,4 +148,4 @@ def test_expect_state_rejects_invalid_and_conflicting_registration() -> None:
         listener.close()
     with pytest.raises(ChatGptOAuthLoopbackClosedError):
         listener.expect_state("after-close")
-    assert _wait_for_listener_threads(port) == []
+    assert wait_for_listener_threads(port) == []

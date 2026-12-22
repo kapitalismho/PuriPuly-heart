@@ -403,6 +403,42 @@ async def test_preset_editor_modal_auto_saves_on_dismiss_and_inline_renames() ->
     assert closed_flags == [True]
 
 
+def test_preset_editor_shows_direct_voice_in_every_engine_until_another_is_chosen() -> None:
+    direct = "gemini-4-live-translate"
+
+    class _FakePage:
+        def show_dialog(self, _dialog: ft.AlertDialog) -> None:
+            return None
+
+    modal = PresetEditorModal(
+        _FakePage(),
+        stt_options=(
+            OptionItem(value="soniox", label="Soniox"),
+            OptionItem(value="deepgram", label="Deepgram"),
+            OptionItem(value=direct, label="Live"),
+        ),
+        translation_options=(
+            OptionItem(value="gemma4", label="Gemma 4"),
+            OptionItem(value=direct, label="Live"),
+        ),
+        on_save=lambda _slot, _values: None,
+        run_task=lambda *_args: None,
+    )
+    languages = PresetLanguages("ko", "en", "", "en", "ko", "manual")
+    modal.open(1, PresetEditorValues(languages, "soniox", "soniox", "gemma4"))
+
+    def shown() -> list[str]:
+        return [
+            modal._model_cards[key].label_text.value
+            for key in ("self_stt", "peer_stt", "translation")
+        ]
+
+    modal._select_engine("translation", direct)
+    assert shown() == ["Live", "Live", "Live"]
+    modal._select_engine("peer_stt", "deepgram")
+    assert shown() == ["Soniox", "Deepgram", "Gemma 4"]
+
+
 def test_presets_panel_renders_equal_pipelines_and_routes_actions() -> None:
     opened_editors: list[int] = []
     applied_slots: list[int] = []

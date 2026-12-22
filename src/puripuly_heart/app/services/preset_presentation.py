@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from puripuly_heart.app.ports.client_messages import Message, Need
+from puripuly_heart.config.translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,8 @@ class PresetEditorValues:
     self_stt: str
     peer_stt: str
     translation: str
+    self_direct: bool = False
+    peer_direct: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,7 +84,12 @@ def preset_presentation_from_inspection(inspection: Mapping[str, object]) -> Pre
             )
             self_stt = configuration["stt"]["provider"]
             peer_stt = configuration["peer_stt"]["provider"]
-            translation = configuration["translation"]["model"]
+            routed = configuration["translation"]
+            translation = routed["model"]
+            if routed["self_voice_route"] == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+                self_stt = translation = GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+            if routed["peer_voice_route"] == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+                peer_stt = GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
         slots.append(
             PresetSlotPresentation(
                 slot=raw["slot"],

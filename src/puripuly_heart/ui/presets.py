@@ -11,8 +11,9 @@ from puripuly_heart.app.services.preset_presentation import (
     PresetPresentation,
     PresetSlotPresentation,
 )
+from puripuly_heart.config.translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
 from puripuly_heart.core.language import get_language_info
-from puripuly_heart.ui.i18n import language_name, localize_message, t
+from puripuly_heart.ui.i18n import language_name, localize_message, provider_label, t
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,12 @@ def effective_peer_target(languages: PresetLanguages) -> str:
 
 def peer_source_label(code: str) -> str:
     return t("dashboard.peer_source.automatic") if code == PEER_SOURCE_AUTO else language_name(code)
+
+
+def engine_label(value: str) -> str:
+    if value == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
+        return t(f"settings.voice_translation.{value}")
+    return provider_label(value).replace("\n", " ")
 
 
 def pair_label(entry: PresetSlotPresentation) -> str:
@@ -213,6 +220,7 @@ __all__ = [
     "PresetController",
     "effective_peer_source",
     "effective_peer_target",
+    "engine_label",
     "first_reason",
     "pair_label",
     "peer_source_label",

@@ -24,6 +24,11 @@ from puripuly_heart.config.settings_vnext.schema import (
     SonioxSTTIntent,
 )
 from puripuly_heart.config.settings_vnext.serialization import to_dict, to_json_text
+from puripuly_heart.config.translation_values import (
+    ASR_LLM_VOICE_ROUTE,
+    GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+)
+from puripuly_heart.config.voice_routing import with_self_voice_route
 
 
 def test_preset_carries_second_self_source_and_legacy_slot_keeps_the_current_one() -> None:
@@ -262,6 +267,65 @@ def test_retired_asr_choice_migrates_in_saved_preset_without_losing_other_option
     first, second, _ = reopened.settings.intent.presets.slots
     assert first == PresetSlot(1, "Studio", 4, configuration)
     assert second.invalid_configuration and second.configuration is None
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_preset_saved_before_voice_routes_loads_with_the_original_behavior(version) -> None:
+    base = AppSettingsVNext()
+    configuration = snapshot_preset(base)
+    del configuration["translation"]["self_voice_route"]
+    del configuration["translation"]["peer_voice_route"]
+    del configuration["stt"]["custom"]["realtime_profile"]
+    raw = to_dict(base)
+    raw["intent"]["presets"]["version"] = version
+    raw["intent"]["presets"]["slots"][0].update(configuration=configuration, revision=1)
+    slot = from_dict(raw).intent.presets.slots[0]
+    assert not slot.invalid_configuration
+    assert slot.configuration == snapshot_preset(base)
+
+    configuration["translation"]["self_voice_route"] = "unsupported"
+    assert from_dict(raw).intent.presets.slots[0].invalid_configuration
+
+
+def test_leaving_direct_voice_by_preset_forgets_the_model_it_replaced() -> None:
+    base = AppSettingsVNext()
+    keyboard = replace(
+        base.intent.translation, model="index_translate_35b", connection="public_api"
+    )
+    configuration = snapshot_preset(
+        replace(base, intent=replace(base.intent, translation=keyboard))
+    )
+    direct = with_self_voice_route(base.intent.translation, GEMINI_LIVE_TRANSLATE_VOICE_ROUTE)
+    assert direct.previous_llm_model == base.intent.translation.model
+    live = replace(base, intent=replace(base.intent, translation=direct))
+    assert not preset_matches(live, configuration)
+
+    applied = materialize_preset(live, configuration).intent.translation
+    toggled = with_self_voice_route(
+        with_self_voice_route(applied, GEMINI_LIVE_TRANSLATE_VOICE_ROUTE), ASR_LLM_VOICE_ROUTE
+    )
+    assert (toggled.model, toggled.self_voice_route) == (keyboard.model, ASR_LLM_VOICE_ROUTE)
+
+
+def test_entering_direct_voice_by_preset_ignores_an_older_restore_model() -> None:
+    base = AppSettingsVNext()
+    direct = replace(
+        base.intent.translation,
+        model="index_translate_35b",
+        connection="public_api",
+        self_voice_route=GEMINI_LIVE_TRANSLATE_VOICE_ROUTE,
+    )
+    configuration = snapshot_preset(replace(base, intent=replace(base.intent, translation=direct)))
+    custom_http = replace(
+        base.intent.translation,
+        model="custom_http",
+        connection="custom_http",
+        previous_llm_model="deepseek_v4_flash_41",
+    )
+    live = replace(base, intent=replace(base.intent, translation=custom_http))
+
+    applied = materialize_preset(live, configuration).intent.translation
+    assert with_self_voice_route(applied, ASR_LLM_VOICE_ROUTE).model == direct.model
 
 
 def test_invalid_snapshot_is_unavailable_without_dropping_another_slot() -> None:

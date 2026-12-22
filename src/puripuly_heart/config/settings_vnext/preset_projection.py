@@ -8,7 +8,9 @@ from copy import deepcopy
 from dataclasses import replace
 from urllib.parse import parse_qsl, urlsplit
 
+from puripuly_heart.config.provider_values import CUSTOM_STT_REALTIME_LEGACY
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, UserIntentSettings
+from puripuly_heart.config.translation_values import ASR_LLM_VOICE_ROUTE
 
 _FIELDS = {
     "languages": {
@@ -48,6 +50,7 @@ _FIELDS = {
             "endpoint": None,
             "model": None,
             "extra": None,
+            "realtime_profile": None,
         },
     },
     "peer_stt": {"provider": None},
@@ -75,8 +78,15 @@ _FIELDS = {
             "singapore": {"endpoint_mode": None, "api_host": None},
         },
         "gpu_device_id": None,
+        "self_voice_route": None,
+        "peer_voice_route": None,
     },
     "local_llm": {"backend": None, "base_url": None, "model": None, "extra_body": None},
+}
+_LATER_FIELD_DEFAULTS = {
+    "realtime_profile": CUSTOM_STT_REALTIME_LEGACY,
+    "self_voice_route": ASR_LLM_VOICE_ROUTE,
+    "peer_voice_route": ASR_LLM_VOICE_ROUTE,
 }
 _OPTION_FIELDS = {"extra", "extra_body"}
 _LEGACY_OPTIONAL_FIELDS = {"secondary_source_language"}
@@ -194,7 +204,12 @@ def _project(value, fields) -> dict[str, object]:
     for key, nested in fields.items():
         if _absent(value, key):
             continue
-        item = value[key] if isinstance(value, Mapping) else getattr(value, key)
+        if not isinstance(value, Mapping):
+            item = getattr(value, key)
+        elif key in _LATER_FIELD_DEFAULTS:
+            item = value.get(key, _LATER_FIELD_DEFAULTS[key])
+        else:
+            item = value[key]
         if nested is not None:
             projected[key] = _project(item, nested)
         else:
@@ -266,5 +281,11 @@ def validate_preset_projection(
 def materialize_preset(
     settings: AppSettingsVNext, configuration: Mapping[str, object]
 ) -> AppSettingsVNext:
-    intent = _replace(settings.intent, configuration, _FIELDS)
-    return replace(settings, intent=intent) if intent is not settings.intent else settings
+    current = settings.intent
+    intent = _replace(current, configuration, _FIELDS)
+    if intent is current:
+        return settings
+    translation = intent.translation
+    if translation.self_voice_route != current.translation.self_voice_route:
+        intent = replace(intent, translation=replace(translation, previous_llm_model=None))
+    return replace(settings, intent=intent)

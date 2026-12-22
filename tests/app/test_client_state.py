@@ -131,6 +131,28 @@ async def test_everything_unavailable_says_why_whatever_is_selected(tmp_path, mo
 
 
 @pytest.mark.asyncio
+async def test_direct_voice_asks_for_its_own_key_wherever_it_is_offered(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+
+            def needed():
+                fields = client.sections["choices"]["fields"]
+                return [
+                    option.get("needs")
+                    for field in ("recognition.self", "recognition.peer", "translation.selection")
+                    for option in fields[field]["options"]
+                    if option["value"] == "gemini-4-live-translate"
+                ]
+
+            await client.wait(lambda state: state["choices"]["checked"])
+            assert needed() == [{"kind": "credential", "id": "gemini_api_key"}] * 3
+            await client.command("credentials.set", credential="gemini_api_key", value=SECRET)
+            assert needed() == [None] * 3
+
+
+@pytest.mark.asyncio
 async def test_saved_gpu_is_missing_only_once_the_search_for_gpus_ended(tmp_path, monkeypatch):
     def seen(phase, *devices):
         return SimpleNamespace(gpu=SimpleNamespace(phase=phase, devices=devices))

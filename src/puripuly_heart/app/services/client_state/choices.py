@@ -250,13 +250,16 @@ def availability_scopes(
 
     for channel, label in (("self", "Self"), ("peer", "Peer")):
         for value in recognition_values():
-            scope = frozenset({label})
-            if value == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE:
-                scope = frozenset({"Translation"})
-            add("recognition", (channel, value), {f"recognition.{channel}": value}, scope)
+            add(
+                "recognition",
+                (channel, value),
+                {f"recognition.{channel}": value},
+                frozenset({label}),
+            )
     translation = frozenset({"Translation"})
     for value in translation_values():
-        add("translation", value, {"translation.selection": value}, translation)
+        scope = frozenset({"Self"}) if value == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE else translation
+        add("translation", value, {"translation.selection": value}, scope)
     current = evidence.settings.intent.translation
     if not uses_direct_voice(evidence.settings, "self"):
         for connection in supported_translation_connections(TranslationModel(current.model)):

@@ -12,6 +12,7 @@ from puripuly_heart.app.ports.ui_models import OptionItem
 from puripuly_heart.app.services.preset_presentation import PresetEditorValues
 from puripuly_heart.config.runtime_resolution import effective_secondary_source_language
 from puripuly_heart.config.settings_vnext.preset_projection import PrivatePresetConfiguration
+from puripuly_heart.config.translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
 from puripuly_heart.core.language import get_all_language_options
 from puripuly_heart.ui import motion
 from puripuly_heart.ui.components.language_card import weighted_len
@@ -887,9 +888,11 @@ class PresetEditorModal:
         if values is None:
             return
         labels = {
-            "self_stt": self._option_label(self._stt_options, values.self_stt),
-            "peer_stt": self._option_label(self._stt_options, values.peer_stt),
-            "translation": self._option_label(self._translation_options, values.translation),
+            "self_stt": self._option_label(self._stt_options, self._engine("self_stt")),
+            "peer_stt": self._option_label(self._stt_options, self._engine("peer_stt")),
+            "translation": self._option_label(
+                self._translation_options, self._engine("translation")
+            ),
         }
         for key, label in labels.items():
             card = self._model_cards[key]
@@ -1076,55 +1079,49 @@ class PresetEditorModal:
             current=effective_peer_target(values.languages), recent=self._recent_languages
         )
 
-    def _pick_stt(self, *, peer: bool) -> None:
+    def _engine(self, key: str) -> str:
         values = self._values
-        if values is None:
+        if values.peer_direct if key == "peer_stt" else values.self_direct:
+            return GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+        return getattr(values, key)
+
+    def _select_engine(self, key: str, value: str) -> None:
+        if self._values is None or self._engine(key) == value:
+            return
+        direct = value == GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+        values = replace(self._values, self_direct=direct, peer_direct=direct)
+        self._values = values if direct else replace(values, **{key: value})
+        self._dirty = True
+        self._render_models(changed_key=key)
+        self._sync_secondary_codes()
+        self._render_languages()
+
+    def _pick_stt(self, *, peer: bool) -> None:
+        if self._values is None:
             return
         key = "peer_stt" if peer else "self_stt"
-
-        def select(value: str) -> None:
-            if self._values is None or getattr(self._values, key) == value:
-                return
-            self._values = replace(self._values, **{key: value})
-            self._dirty = True
-            self._render_models(changed_key=key)
-            if not peer:
-                self._sync_secondary_codes()
-                self._render_languages()
-
         SettingsModal(
             self._page,
             t("settings.section.peer_stt" if peer else "settings.section.stt"),
             self._stt_options,
-            select,
+            lambda value: self._select_engine(key, value),
             show_description=True,
             two_column=True,
             left_column_sections=2,
-        ).open(values.peer_stt if peer else values.self_stt)
+        ).open(self._engine(key))
 
     def _pick_translation(self) -> None:
-        values = self._values
-        if values is None:
+        if self._values is None:
             return
-
-        def select(value: str) -> None:
-            if self._values is None or self._values.translation == value:
-                return
-            self._values = replace(self._values, translation=value)
-            self._dirty = True
-            self._render_models(changed_key="translation")
-            self._sync_secondary_codes()
-            self._render_languages()
-
         SettingsModal(
             self._page,
             t("settings.section.translation"),
             self._translation_options,
-            select,
+            lambda value: self._select_engine("translation", value),
             show_description=True,
             two_column=True,
             left_column_sections=1,
-        ).open(values.translation)
+        ).open(self._engine("translation"))
 
     async def _save_async(self, values: PresetEditorValues) -> None:
         try:

@@ -57,6 +57,8 @@ from puripuly_heart.config.runtime_resolution import (
     stt_supports_auto_language_detection,
 )
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, SecretsIntent
+from puripuly_heart.config.translation_values import GEMINI_LIVE_TRANSLATE_VOICE_ROUTE
+from puripuly_heart.config.voice_routing import uses_direct_voice
 from puripuly_heart.core.chatgpt.session import (
     CHATGPT_CLIENT_ID_SECRET,
     CHATGPT_REFRESH_TOKEN_SECRET,
@@ -149,7 +151,7 @@ def _reason(
     text: str,
     *,
     scope: str | None = None,
-    provider: str | None = None,
+    provider: str | Message | None = None,
     model: str | None = None,
     needs: Need | None = None,
 ) -> UnavailableReason:
@@ -157,7 +159,9 @@ def _reason(
     if scope is not None:
         values["scope"] = message(f"availability.scope.{_SCOPES[scope]}")
     if provider is not None:
-        values["provider"] = message(f"provider.{provider}")
+        values["provider"] = (
+            provider if isinstance(provider, Message) else message(f"provider.{provider}")
+        )
     if model is not None:
         values["model"] = _model_names().get(model, model)
     return UnavailableReason(Message(f"availability.{code}", values), text, needs)
@@ -430,10 +434,11 @@ def _inspect_candidate(
                     )
                 )
 
-    for label, code, resolve, auto in (
-        ("Self", languages.source_language, evidence.runtime.resolve_self_stt, False),
+    for label, channel, code, resolve, auto in (
+        ("Self", "self", languages.source_language, evidence.runtime.resolve_self_stt, False),
         (
             "Peer",
+            "peer",
             languages.effective_peer_source,
             evidence.runtime.resolve_peer_stt,
             languages.peer_source_mode == "auto",
@@ -449,6 +454,10 @@ def _inspect_candidate(
                     scope=f"{label} source",
                 )
             )
+            continue
+        if uses_direct_voice(settings, channel):
+            if (problem := _direct_voice_reason(label, secrets)) is not None:
+                reasons.append(problem)
             continue
         try:
             config = resolve(settings)
@@ -614,6 +623,27 @@ def _rolling_reason(
         f"{label}: add a credential for an enabled, compatible rolling recognition provider.",
         scope=label,
         needs=_CREDENTIAL_NEEDS[eligible[0]],
+    )
+
+
+def _direct_voice_reason(label: str, secrets: _SecretEvidence) -> UnavailableReason | None:
+    provider = message(f"settings.voice_translation.{GEMINI_LIVE_TRANSLATE_VOICE_ROUTE}")
+    try:
+        if secrets.has_credential(CREDENTIAL_REF_GEMINI_API_KEY):
+            return None
+    except _SecretReadUnknown:
+        return _reason(
+            "credential_unchecked",
+            f"{label}: could not check credentials for {GEMINI_LIVE_TRANSLATE_VOICE_ROUTE}.",
+            scope=label,
+            provider=provider,
+        )
+    return _reason(
+        "credential_missing",
+        f"{label}: add a credential for {GEMINI_LIVE_TRANSLATE_VOICE_ROUTE}.",
+        scope=label,
+        provider=provider,
+        needs=_CREDENTIAL_NEEDS[CREDENTIAL_REF_GEMINI_API_KEY],
     )
 
 
