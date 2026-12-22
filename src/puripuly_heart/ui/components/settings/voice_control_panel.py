@@ -12,20 +12,21 @@ from puripuly_heart.app.ports.settings_view import (
 from puripuly_heart.app.services.voice_feedback import voice_result
 from puripuly_heart.ui import motion
 from puripuly_heart.ui.components.power_button import PowerButton
+from puripuly_heart.ui.components.press_key import KEY_LABEL, KEY_PADDING, PressKey
 from puripuly_heart.ui.components.settings.card_kit import SettingsCardKit
 from puripuly_heart.ui.components.settings.highlighter import fit_text, font_for_text
 from puripuly_heart.ui.components.settings.voice_control_cuts import (
-    BUTTON_SIZE,
     CUT_RADIUS,
+    KEY_EDGE,
     PICTURE_TOP,
     PICTURE_WIDTH,
     RESULT_WIDTH,
     TITLE_LEFT,
     TITLE_SIZE,
     Cut,
+    KeyColumn,
     Picture,
     ResultView,
-    RoundButton,
 )
 from puripuly_heart.ui.components.settings.voice_control_intro import (
     Box,
@@ -44,9 +45,6 @@ from puripuly_heart.ui.components.settings.voice_gesture import (
     Person,
     Rings,
     VoiceBars,
-    hand_badge,
-    haptics_badge,
-    sound_badge,
 )
 from puripuly_heart.ui.components.window_cover import WindowCover
 from puripuly_heart.ui.flet_runtime import is_hover_active, update_control_if_mounted
@@ -74,10 +72,7 @@ _PERSON_LEAN = 8
 _PAD_SCALE = 1.25
 _PAD_CENTER = (PICTURE_WIDTH / 2, 200)
 _RING_RADIUS = 130
-_BUTTON_EDGE = 16
-_BUTTON_GAP = 8
-_BUTTON_LABEL = 24
-_BUTTON_LABEL_WIDTH = 96
+_TEXT_EDGE = 16
 
 _EXAMPLE_SIZE = 44
 _EXAMPLE_WIDTH = 228
@@ -94,9 +89,6 @@ _FADE_ASLEEP = ft.Animation(300, ft.AnimationCurve.EASE_OUT)
 _LIVE_S = 3.0
 _LISTENING_S = 20.0
 _VOLUMES = (0, 30, 70, 100)
-_LEFT = hand_badge(False)
-_RIGHT = hand_badge(True)
-_SOUNDS = tuple(sound_badge(level) for level in range(len(_VOLUMES)))
 
 type Phase = Literal["idle", "listening", "live", "kept"]
 
@@ -163,18 +155,18 @@ class VoiceControlPanel:
         self._head_picture = Picture(
             self._person, on_click=lambda: self._choose_hand(self._other_hand())
         )
-        self._left = RoundButton(lambda: self._choose_hand("left"))
-        self._right = RoundButton(lambda: self._choose_hand("right"))
-        self._head = Cut(self._head_picture, self._left, self._right)
+        self._left = PressKey(lambda: self._choose_hand("left"))
+        self._right = PressKey(lambda: self._choose_hand("right"))
+        self._head = Cut(self._head_picture, KeyColumn(self._left, self._right))
 
         center_x, center_y = _PAD_CENTER
         self._rings = Rings(1.0, COLOR_PRIMARY, x=center_x, y=center_y, radius=_RING_RADIUS)
         self._pad = Pad(_PAD_SCALE, ON_SURFACE, x=center_x, y=center_y)
         self._loop = HoldLoop(self._pad, self._rings, self._scope)
         self._hold_picture = Picture(self._rings, self._pad)
-        self._sound = RoundButton(self._on_sound)
-        self._buzz = RoundButton(self._on_haptics)
-        self._hold = Cut(self._hold_picture, self._sound, self._buzz)
+        self._sound = PressKey(self._on_sound)
+        self._buzz = PressKey(self._on_haptics)
+        self._hold = Cut(self._hold_picture, KeyColumn(self._sound, self._buzz))
 
         self._bars = VoiceBars(
             unit=15, gap=16 / 15, color=COLOR_ON_ACCENT, shape=_BAR_SHAPE, levels=_BAR_LEVELS
@@ -192,7 +184,7 @@ class VoiceControlPanel:
         self._foot = ft.Text(weight=ft.FontWeight.BOLD, style=ft.TextStyle(height=1.25))
         self._foot_box = self._link(self._foot)
         self._foot_box.left = TITLE_LEFT
-        self._foot_box.right = _BUTTON_EDGE
+        self._foot_box.right = _TEXT_EDGE
         self._foot_box.bottom = 20
         self._speak = Cut(self._speech, self._foot_box)
 
@@ -400,7 +392,8 @@ class VoiceControlPanel:
             "settings.voice.step.speak",
         )
         names = [t(key) for key in steps]
-        width = self._widths(wide=True)[0] - TITLE_LEFT - _BUTTON_EDGE
+        narrow = self._widths(wide=True)[0]
+        width = narrow - TITLE_LEFT - _TEXT_EDGE
         fitted = [fit_text(name, width, TITLE_SIZE) for name in names]
         size = min(size for _text, size in fitted)
         for cut, (text, _size) in zip(self._cuts, fitted, strict=True):
@@ -408,14 +401,13 @@ class VoiceControlPanel:
         labels = {
             self._left: t("settings.voice.hand.left"),
             self._right: t("settings.voice.hand.right"),
-            self._sound: t("settings.voice.sound"),
+            self._sound: f"{t('settings.voice.sound')} {max(_VOLUMES)}",
             self._buzz: t("settings.voice.haptics"),
         }
-        size = min(
-            fit_text(label, _BUTTON_LABEL_WIDTH, _BUTTON_LABEL)[1] for label in labels.values()
-        )
-        for button, label in labels.items():
-            button.name(label, size)
+        width = narrow - 2 * (KEY_EDGE + KEY_PADDING)
+        self._key_label = min(fit_text(label, width, KEY_LABEL)[1] for label in labels.values())
+        for key, label in labels.items():
+            key.name(label, self._key_label, font_for_text(label))
 
     def _write_example(self) -> None:
         if self._microphone_ready:
@@ -464,10 +456,14 @@ class VoiceControlPanel:
         level = sound_level(self._volume, self._muted)
         self._rings.level = level
         self._loop.haptics = self._haptics
-        self._left.show(self._hand == "left", _LEFT)
-        self._right.show(self._hand == "right", _RIGHT)
-        self._sound.show(level > 0, _SOUNDS[level])
-        self._buzz.show(self._haptics, haptics_badge)
+        sound = t("settings.voice.sound")
+        self._sound.name(
+            f"{sound} {self._volume}" if level else sound, self._key_label, font_for_text(sound)
+        )
+        self._left.show(self._hand == "left")
+        self._right.show(self._hand == "right")
+        self._sound.show(level > 0)
+        self._buzz.show(self._haptics)
         update_control_if_mounted(self._board)
         if on and self._shown and not self._scope.pending("example"):
             self._play()
@@ -490,14 +486,8 @@ class VoiceControlPanel:
             cut.place(left, width, _CUTS_WIDTH, animate=animate)
             cut.border_radius = corner
             left += width + gap
-        width = widths[0]
-        size = min(BUTTON_SIZE, (width - 2 * _BUTTON_EDGE - _BUTTON_GAP) / 2)
-        reach = (size + _BUTTON_GAP) / 2 + (width - 2 * _BUTTON_EDGE - 2 * size - _BUTTON_GAP) / 6
         for picture in (self._head_picture, self._hold_picture):
-            picture.center_in(width, animate=animate)
-        for first, second in ((self._left, self._right), (self._sound, self._buzz)):
-            first.place(width / 2 - reach, size, animate=animate)
-            second.place(width / 2 + reach, size, animate=animate)
+            picture.center_in(widths[0], animate=animate)
 
     def _speak_now(self, *, animate: bool) -> None:
         if self._phase == "listening":

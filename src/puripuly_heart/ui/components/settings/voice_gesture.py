@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import flet as ft
@@ -34,16 +34,6 @@ _HEADSET = (
     "M-68 -60H68Q100 -60 100 -30V4Q100 36 68 36H42Q29 36 20 24Q0 0 -20 24"
     "Q-29 36 -42 36H-68Q-100 36 -100 4V-30Q-100 -60 -68 -60Z"
 )
-_SPEAKER = (
-    "M-38 -11H-29L-17 -23Q-12 -27 -12 -20V20Q-12 27 -17 23L-29 11H-38Q-42 11 -42 7"
-    "V-7Q-42 -11 -38 -11Z"
-)
-_WAVES = (
-    "M-1 -11Q4 -7 4 0Q4 7 -1 11",
-    "M11 -21Q20 -12 20 0Q20 12 11 21",
-    "M23 -31Q36 -18 36 0Q36 18 23 31",
-)
-_BUZZ = ("M-31 -14L-38 -7L-31 0L-38 7L-31 14", "M31 -14L38 -7L31 0L38 7L31 14")
 _CHAT_OFF = ("M4 5H20V16H8L4 20Z", "M3 3L21 21")
 
 _HALO = 9
@@ -511,71 +501,6 @@ class VoiceBars(ft.Row):
         update_control_if_mounted(self)
 
 
-type Badge = Callable[[str, str, float], list[cv.Shape]]
-
-
-def hand_badge(right: bool) -> Badge:
-    def shapes(color: str, ground: str, unit: float) -> list[cv.Shape]:
-        def drawn(path: str, scale: float, x: float, y: float) -> list[cv.Path.PathElement]:
-            side = -x if right else x
-            return trace(
-                path,
-                scale=scale * unit,
-                x=(52 + side) * unit,
-                y=(52 + y) * unit,
-                mirror=right,
-            )
-
-        headset = drawn(_HEADSET, 0.2, 10, -4)
-        handle = drawn(_HANDLE, 0.2, -28, -5)
-        return [
-            _fill(drawn(_SHOULDERS, 0.2, 10, -4), color),
-            _fill(drawn(_HEAD, 0.2, 10, -4), color),
-            _line(headset, ground, 3.6 * unit),
-            _fill(headset, color),
-            _fill(drawn(_GRIP, 0.2, -28, -5), color),
-            _line(handle, ground, 3.6 * unit),
-            _fill(handle, color),
-            _fill(drawn(_TRIGGER, 0.148, -28, -18.2), ground),
-        ]
-
-    return shapes
-
-
-def sound_badge(level: int) -> Badge:
-    def shapes(color: str, ground: str, unit: float) -> list[cv.Shape]:
-        def drawn(path: str) -> list[cv.Path.PathElement]:
-            return trace(path, scale=unit, x=52 * unit, y=52 * unit)
-
-        return [_fill(drawn(_SPEAKER), color)] + [
-            _line(
-                drawn(wave),
-                color if index < level else ft.Colors.with_opacity(0.2, color),
-                7 * unit,
-            )
-            for index, wave in enumerate(_WAVES)
-        ]
-
-    return shapes
-
-
-def haptics_badge(color: str, ground: str, unit: float) -> list[cv.Shape]:
-    def drawn(path: str, scale: float = 1.0, y: float = 0.0) -> list[cv.Path.PathElement]:
-        return trace(path, scale=scale * unit, x=54 * unit, y=(52 + y) * unit)
-
-    handle = drawn(_HANDLE, 0.31)
-    return [
-        _fill(drawn(_GRIP, 0.31), color),
-        _line(handle, ground, 5.6 * unit),
-        _fill(handle, color),
-        _fill(drawn(_TRIGGER, 0.23, -20.5), ground),
-        *(
-            _line(trace(path, scale=unit, x=52 * unit, y=52 * unit), color, 7 * unit)
-            for path in _BUZZ
-        ),
-    ]
-
-
 def chat_off(size: float, color: str, **box: object) -> cv.Canvas:
     return cv.Canvas(
         [_line(trace(path, scale=size / 24), color, size / 12) for path in _CHAT_OFF],
@@ -590,7 +515,6 @@ __all__ = [
     "ON_PRIMARY",
     "ON_SURFACE",
     "RING_RADIUS",
-    "Badge",
     "HoldLoop",
     "Ink",
     "Pad",
@@ -598,7 +522,4 @@ __all__ = [
     "Rings",
     "VoiceBars",
     "chat_off",
-    "hand_badge",
-    "haptics_badge",
-    "sound_badge",
 ]

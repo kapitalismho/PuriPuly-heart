@@ -41,6 +41,7 @@ COLOR_NEUTRAL = _window_color(ft.Colors.ON_SECONDARY_FIXED_VARIANT, _LIGHT.neutr
 COLOR_NEUTRAL_DARK = _window_color(ft.Colors.ON_SURFACE, _LIGHT.neutral_dark)
 COLOR_SURFACE_TONAL = _window_color(ft.Colors.SURFACE_CONTAINER, _LIGHT.surface_tonal)
 COLOR_SURFACE_BRIGHT = _window_color(ft.Colors.SURFACE_BRIGHT, ft.Colors.WHITE)
+COLOR_KEY_FACE = _window_color(ft.Colors.PRIMARY_FIXED_DIM, "#FEFBFB")
 COLOR_TITLE_HOVER = _window_color(ft.Colors.SURFACE_CONTAINER_HIGHEST, _LIGHT.primary_container)
 COLOR_ON_ACCENT = _window_color(ft.Colors.ON_PRIMARY, ft.Colors.WHITE)
 COLOR_ACTIVE_CONTROL = _window_color(ft.Colors.PRIMARY_FIXED, _LIGHT.primary)
@@ -207,6 +208,7 @@ def _app_color_scheme(palette: FoundationPaletteTokens, *, dark: bool) -> ft.Col
         scheme.on_primary = "#2A161C" if dark else ft.Colors.WHITE
         scheme.primary_fixed = palette.primary_container if dark else palette.primary
         scheme.on_primary_fixed = palette.on_primary_container if dark else ft.Colors.WHITE
+        scheme.primary_fixed_dim = "#4A4358" if dark else "#FEFBFB"
         scheme.error_container = "#4D3E72" if dark else palette.warning
         scheme.on_error_container = "#E8DFFF" if dark else ft.Colors.WHITE
     if dark:

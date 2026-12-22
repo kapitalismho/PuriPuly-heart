@@ -4,10 +4,10 @@ import math
 from collections.abc import Callable, Sequence
 
 import flet as ft
-import flet.canvas as cv
 
 from puripuly_heart.app.services.voice_feedback import ResultLine, VoiceResult
 from puripuly_heart.ui import motion
+from puripuly_heart.ui.components.press_key import KEY_DEPTH, PressKey
 from puripuly_heart.ui.components.settings.highlighter import (
     MarkedText,
     ems,
@@ -16,15 +16,13 @@ from puripuly_heart.ui.components.settings.highlighter import (
     wrap_text,
 )
 from puripuly_heart.ui.components.settings.voice_control_notice import ACCENT_MARK, quoted
-from puripuly_heart.ui.components.settings.voice_gesture import Badge
-from puripuly_heart.ui.flet_runtime import is_hover_active, update_control_if_mounted
+from puripuly_heart.ui.flet_runtime import update_control_if_mounted
 from puripuly_heart.ui.theme import (
     COLOR_ON_ACCENT,
     COLOR_ON_BACKGROUND,
     COLOR_PRIMARY,
     COLOR_SECONDARY,
     COLOR_SURFACE,
-    COLOR_TRANS_TONAL,
 )
 
 CUT_RADIUS = 16
@@ -38,10 +36,9 @@ _SLIDE = ft.Animation(480, ft.AnimationCurve.EASE_OUT_CUBIC)
 _TINT = ft.Animation(300, ft.AnimationCurve.EASE_OUT)
 _FADE = ft.Animation(250, ft.AnimationCurve.EASE_OUT)
 
-BUTTON_SIZE = 112
-_BUTTON_BOTTOM = 20
-_BUTTON_LIFT = 1.05
-_BADGE_BOX = 104
+KEY_EDGE = 20
+_KEY_GAP = 20
+_KEY_BOTTOM = 32
 
 RESULT_WIDTH = 318
 _RESULT_HEIGHT = 440
@@ -119,62 +116,17 @@ class Picture(ft.Container):
         self.left = (width - PICTURE_WIDTH) / 2
 
 
-class RoundButton(ft.Container):
-    def __init__(self, on_click: Callable[[], None]) -> None:
-        self._face: tuple[bool, Badge] | None = None
-        self._canvas = cv.Canvas(width=BUTTON_SIZE, height=BUTTON_SIZE)
-        self._disc = ft.Container(
-            self._canvas,
-            width=BUTTON_SIZE,
-            height=BUTTON_SIZE,
-            border_radius=BUTTON_SIZE / 2,
-            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-            animate=_TINT,
-            scale=1.0,
-            animate_scale=motion.HOVER_LIFT,
-        )
-        self._frame = ft.Container(
-            self._disc, scale=ft.Scale(1.0, alignment=ft.Alignment.BOTTOM_CENTER)
-        )
-        self._label = ft.Text(
-            "", weight=ft.FontWeight.BOLD, no_wrap=True, style=ft.TextStyle(height=1.25)
-        )
+class KeyColumn(ft.Column):
+    def __init__(self, *keys: PressKey) -> None:
         super().__init__(
-            ft.Column(
-                [self._frame, self._label],
-                spacing=10,
-                tight=True,
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-            width=BUTTON_SIZE,
-            bottom=_BUTTON_BOTTOM,
-            on_click=lambda _e: on_click(),
-            on_hover=lambda event: motion.hover_lift(
-                self._disc, is_hover_active(event), scale=_BUTTON_LIFT
-            ),
-            on_tap_down=lambda _e: motion.press(self._disc, depth=0.9),
+            list(keys),
+            left=KEY_EDGE,
+            right=KEY_EDGE,
+            bottom=_KEY_BOTTOM - KEY_DEPTH,
+            spacing=_KEY_GAP - KEY_DEPTH,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
-
-    def name(self, text: str, size: int) -> None:
-        self._label.value = text
-        self._label.size = size
-        self._label.font_family = font_for_text(text)
-
-    def place(self, center: float, size: float, *, animate: bool) -> None:
-        curve = _SLIDE if animate else motion.INSTANT
-        self.animate_position = self._frame.animate_scale = curve
-        self.left = center - BUTTON_SIZE / 2
-        self._frame.scale = ft.Scale(size / BUTTON_SIZE, alignment=ft.Alignment.BOTTOM_CENTER)
-
-    def show(self, on: bool, badge: Badge) -> None:
-        if self._face == (on, badge):
-            return
-        self._face = (on, badge)
-        ground = COLOR_PRIMARY if on else COLOR_TRANS_TONAL
-        color = COLOR_ON_ACCENT if on else COLOR_SECONDARY
-        self._disc.bgcolor = ground
-        self._label.color = COLOR_ON_BACKGROUND if on else COLOR_SECONDARY
-        self._canvas.shapes = badge(color, ground, BUTTON_SIZE / _BADGE_BOX)
 
 
 def _small(text: str, *, left: float = 0, top: float = 0) -> ft.Container:
@@ -283,15 +235,15 @@ class ResultView(ft.Column):
 
 
 __all__ = [
-    "BUTTON_SIZE",
     "CUT_RADIUS",
+    "KEY_EDGE",
     "PICTURE_TOP",
     "PICTURE_WIDTH",
     "RESULT_WIDTH",
     "TITLE_LEFT",
     "TITLE_SIZE",
     "Cut",
+    "KeyColumn",
     "Picture",
     "ResultView",
-    "RoundButton",
 ]
