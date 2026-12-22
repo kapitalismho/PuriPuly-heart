@@ -1,0 +1,65 @@
+#ifndef RUNNER_APP_WINDOW_H_
+#define RUNNER_APP_WINDOW_H_
+
+#include <flutter/dart_project.h>
+#include <flutter/encodable_value.h>
+#include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
+#include <windows.h>
+
+#include <memory>
+#include <vector>
+
+enum class WindowKind { kApp, kCaptions };
+
+class AppWindow {
+ public:
+  AppWindow(const flutter::DartProject &project, WindowKind kind,
+            UINT activate_message);
+  ~AppWindow();
+
+  AppWindow(const AppWindow &) = delete;
+  AppWindow &operator=(const AppWindow &) = delete;
+
+  bool Create();
+
+  static constexpr const wchar_t *kTitle = L"PuriPuly <3";
+  static constexpr int kWidth = 1136;
+  static constexpr int kHeight = 850;
+
+ private:
+  using Value = flutter::EncodableValue;
+
+  static LRESULT CALLBACK WndProc(HWND window, UINT message, WPARAM wparam,
+                                  LPARAM lparam) noexcept;
+  static void CALLBACK OrderChanged(HWINEVENTHOOK hook, DWORD event,
+                                    HWND window, LONG object, LONG child,
+                                    DWORD thread, DWORD time);
+  LRESULT Handle(UINT message, WPARAM wparam, LPARAM lparam) noexcept;
+  void HandleCall(const flutter::MethodCall<Value> &call,
+                  std::unique_ptr<flutter::MethodResult<Value>> result);
+  void Tell(const char *event);
+  RECT Placement() const;
+  void Activate();
+  void SetClickThrough(bool enabled);
+  bool Raise();
+  void WatchOrder(bool enabled);
+  void CheckOrder();
+  std::vector<HWND> TopmostAhead() const;
+  Value Bounds() const;
+  void SetBounds(double x, double y, double width, double height);
+
+  flutter::DartProject project_;
+  const WindowKind kind_;
+  const UINT activate_message_;
+  HWND window_ = nullptr;
+  HWND view_ = nullptr;
+  std::unique_ptr<flutter::FlutterViewController> controller_;
+  std::unique_ptr<flutter::MethodChannel<Value>> channel_;
+  std::vector<HWINEVENTHOOK> hooks_;
+  std::vector<HWND> ahead_;
+  bool order_pending_ = false;
+  bool others_moved_ = false;
+};
+
+#endif  // RUNNER_APP_WINDOW_H_

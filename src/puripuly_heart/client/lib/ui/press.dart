@@ -1,0 +1,201 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import 'tokens.dart';
+
+final class PressOrigin {
+  const PressOrigin(this.rect, this.radius, this.face);
+
+  final Rect rect;
+  final double radius;
+  final Color? face;
+
+  static PressOrigin? current;
+
+  static void during(PressOrigin origin, VoidCallback action) {
+    current = origin;
+    action();
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (identical(current, origin)) {
+          current = null;
+        }
+      })
+      ..ensureVisualUpdate();
+  }
+}
+
+class AppRoot extends InheritedWidget {
+  const AppRoot({super.key, required this.root, required super.child});
+
+  final GlobalKey root;
+
+  static GlobalKey keyOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<AppRoot>()!.root;
+
+  static RenderBox boxOf(BuildContext context) =>
+      keyOf(context).currentContext!.findRenderObject()! as RenderBox;
+
+  @override
+  bool updateShouldNotify(AppRoot oldWidget) => root != oldWidget.root;
+}
+
+Rect rectIn(BuildContext context) {
+  final box = context.findRenderObject()! as RenderBox;
+  return MatrixUtils.transformRect(
+    box.getTransformTo(AppRoot.boxOf(context)),
+    Offset.zero & box.size,
+  );
+}
+
+class Pressable extends StatefulWidget {
+  const Pressable({
+    super.key,
+    required this.builder,
+    this.onTap,
+    this.onSecondaryTap,
+    this.cursor,
+    this.focusable = true,
+    this.radius = 0,
+    this.face,
+    this.label,
+    this.selected,
+  });
+
+  final Widget Function(BuildContext context, bool hover, bool down) builder;
+  final VoidCallback? onTap;
+  final VoidCallback? onSecondaryTap;
+  final MouseCursor? cursor;
+  final bool focusable;
+  final double radius;
+  final Color? face;
+  final String? label;
+  final bool? selected;
+
+  @override
+  State<Pressable> createState() => _PressableState();
+}
+
+class _PressableState extends State<Pressable> {
+  static final _claimed = <int>{};
+
+  bool _hover = false;
+  bool _focus = false;
+  int? _pointer;
+
+  @override
+  void dispose() {
+    _claimed.remove(_pointer);
+    super.dispose();
+  }
+
+  void _release() {
+    final pointer = _pointer;
+    if (pointer == null) {
+      return;
+    }
+    _claimed.remove(pointer);
+    if (mounted) {
+      setState(() => _pointer = null);
+    }
+  }
+
+  void _down(PointerDownEvent event) {
+    if (event.buttons != kPrimaryButton || !_claimed.add(event.pointer)) {
+      return;
+    }
+    setState(() => _pointer = event.pointer);
+  }
+
+  void _tap() {
+    final onTap = widget.onTap;
+    if (onTap == null) {
+      return;
+    }
+    PressOrigin.during(
+      PressOrigin(rectIn(context), widget.radius, widget.face),
+      onTap,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    Widget child = widget.builder(context, _hover, _pointer != null);
+    if (_focus) {
+      child = CustomPaint(
+        foregroundPainter: _FocusRing(Tones.of(context).on, widget.radius),
+        child: child,
+      );
+    }
+    if (!enabled && widget.onSecondaryTap == null) {
+      return MouseRegion(
+        cursor: widget.cursor ?? MouseCursor.defer,
+        child: child,
+      );
+    }
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      selected: widget.selected,
+      label: widget.label,
+      onTap: _tap,
+      child: FocusableActionDetector(
+        enabled: widget.focusable && enabled,
+        mouseCursor: widget.cursor ?? SystemMouseCursors.click,
+        onShowHoverHighlight: (value) => setState(() => _hover = value),
+        onShowFocusHighlight: (value) => setState(() => _focus = value),
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              _tap();
+              return null;
+            },
+          ),
+        },
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: enabled ? _down : null,
+          onPointerUp: (_) => _release(),
+          onPointerCancel: (_) => _release(),
+          child: GestureDetector(
+            excludeFromSemantics: true,
+            behavior: HitTestBehavior.opaque,
+            onTap: enabled ? _tap : null,
+            onTapCancel: _release,
+            onSecondaryTap: widget.onSecondaryTap,
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FocusRing extends CustomPainter {
+  const _FocusRing(this.color, this.radius);
+
+  final Color color;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        (Offset.zero & size).inflate(5.5),
+        Radius.circular(radius + 5.5),
+      ),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 5
+        ..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_FocusRing old) =>
+      old.color != color || old.radius != radius;
+}
+
+bool shiftDown() => HardwareKeyboard.instance.isShiftPressed;

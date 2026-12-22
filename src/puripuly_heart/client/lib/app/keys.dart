@@ -1,0 +1,154 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import 'model.dart';
+import 'nav.dart';
+
+final class AppKeys {
+  AppKeys(this.app);
+
+  final AppModel app;
+
+  void attach() {
+    FocusManager.instance.addEarlyKeyEventHandler(_key);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
+  }
+
+  void detach() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_key);
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointer);
+  }
+
+  void _pointer(PointerEvent event) {
+    if (event is! PointerDownEvent || app.firstRun.value) {
+      return;
+    }
+    if (event.buttons & kBackMouseButton != 0) {
+      app.nav.back();
+    } else if (event.buttons & kForwardMouseButton != 0) {
+      app.nav.forward();
+    }
+  }
+
+  static EditableTextState? get _field {
+    final context = FocusManager.instance.primaryFocus?.context;
+    return context?.findAncestorStateOfType<EditableTextState>();
+  }
+
+  KeyEventResult _key(KeyEvent event) {
+    if (event is KeyUpEvent || app.firstRun.value) {
+      return KeyEventResult.ignored;
+    }
+    final field = _field;
+    if (field != null && field.textEditingValue.composing.isValid) {
+      return KeyEventResult.ignored;
+    }
+    final action = _action(event, field);
+    if (action == null) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) {
+      action();
+    }
+    return KeyEventResult.handled;
+  }
+
+  VoidCallback? _action(KeyEvent event, EditableTextState? field) {
+    final keyboard = HardwareKeyboard.instance;
+    final control = keyboard.isControlPressed;
+    final alt = keyboard.isAltPressed;
+    final shift = keyboard.isShiftPressed;
+    final key = event.logicalKey;
+    final nav = app.nav;
+    if (alt && !control) {
+      return switch (key) {
+        LogicalKeyboardKey.arrowLeft => nav.back,
+        LogicalKeyboardKey.arrowRight => nav.forward,
+        _ => null,
+      };
+    }
+    if (control && !alt) {
+      if (event.physicalKey == PhysicalKeyboardKey.keyC &&
+          app.hasPick &&
+          (field == null || field.textEditingValue.selection.isCollapsed)) {
+        return app.copyPick;
+      }
+      final writing = field != null && field.textEditingValue.text.isNotEmpty;
+      final number = switch (key) {
+        LogicalKeyboardKey.digit1 || LogicalKeyboardKey.numpad1 => 1,
+        LogicalKeyboardKey.digit2 || LogicalKeyboardKey.numpad2 => 2,
+        LogicalKeyboardKey.digit3 || LogicalKeyboardKey.numpad3 => 3,
+        _ => null,
+      };
+      if (number != null) {
+        return () => app.presetKey(number);
+      }
+      return switch (event.physicalKey) {
+        PhysicalKeyboardKey.keyZ when !writing => shift ? _redo : _undo,
+        PhysicalKeyboardKey.keyY when !writing => _redo,
+        PhysicalKeyboardKey.comma => () {
+          if (nav.covers.isEmpty && nav.place != Place.hub) {
+            nav.go(Place.hub);
+          }
+        },
+        PhysicalKeyboardKey.tab => () => _tab(shift ? -1 : 1),
+        _ => null,
+      };
+    }
+    if (control || alt) {
+      return null;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      return () => nav.covers.isEmpty && nav.fold == null && nav.aside == null
+          ? (nav.place == Place.hub ? null : nav.go(Place.hub))
+          : nav.up();
+    }
+    if (nav.covers.isNotEmpty) {
+      return null;
+    }
+    if (key == LogicalKeyboardKey.tab && !shift && nav.place == Place.dash) {
+      return app.swapOwnLanguages;
+    }
+    if (field == null || field.widget.maxLines == 1) {
+      final step = switch (key) {
+        LogicalKeyboardKey.pageDown => 1,
+        LogicalKeyboardKey.pageUp => -1,
+        LogicalKeyboardKey.arrowDown when field == null => 1,
+        LogicalKeyboardKey.arrowUp when field == null => -1,
+        _ => 0,
+      };
+      if (step != 0 && nav.place.pages > 1) {
+        return () => nav.turn(step);
+      }
+    }
+    if (field == null &&
+        (nav.place == Place.dash || nav.place == Place.chat) &&
+        (event.character?.trim().isNotEmpty ?? false) &&
+        app.entryFocus.context != null) {
+      app.entryFocus.requestFocus();
+    }
+    return null;
+  }
+
+  void _undo() {
+    if (!(app.nav.top?.page.once ?? false)) {
+      app.undo();
+    }
+  }
+
+  void _redo() {
+    if (!(app.nav.top?.page.once ?? false)) {
+      app.redo();
+    }
+  }
+
+  void _tab(int step) {
+    if (app.nav.top?.page.required ?? false) {
+      app.nav.back();
+      return;
+    }
+    const tabs = [Place.dash, Place.chat, Place.hub, Place.about];
+    app.nav.go(tabs[(app.nav.place.tab + step) % 4]);
+  }
+}

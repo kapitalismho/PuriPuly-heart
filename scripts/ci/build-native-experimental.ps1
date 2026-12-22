@@ -71,10 +71,13 @@ function Copy-Tree {
         [Parameter(Mandatory = $true)]
         [string]$Source,
         [Parameter(Mandatory = $true)]
-        [string]$Destination
+        [string]$Destination,
+        [string[]]$Exclude = @()
     )
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
-    Copy-Item -Path (Join-Path $Source "*") -Destination $Destination -Recurse -Force
+    Get-ChildItem -LiteralPath $Source -Force |
+        Where-Object { $_.Name -notin $Exclude } |
+        Copy-Item -Destination $Destination -Recurse -Force
 }
 
 function Test-PathWithin {
@@ -434,7 +437,7 @@ serious_python_windows = "$($spec.versions.serious_python)"
         "--output", (Join-Path $evidenceRoot "native-packaging-pruning.json")
     ) -WorkingDirectory $repoRoot
 
-    Copy-Tree -Source (Join-Path $repoRoot "src\puripuly_heart") -Destination (Join-Path $artifactRoot "app\puripuly_heart")
+    Copy-Tree -Source (Join-Path $repoRoot "src\puripuly_heart") -Destination (Join-Path $artifactRoot "app\puripuly_heart") -Exclude "client"
     Get-ChildItem -LiteralPath (Join-Path $artifactRoot "app") -Directory -Filter "__pycache__" -Recurse | Remove-Item -Recurse -Force
     Get-ChildItem -LiteralPath (Join-Path $artifactRoot "app") -File -Filter "*.pyc" -Recurse | Remove-Item -Force
     Copy-Item -LiteralPath (Join-Path $repoRoot "native\windows_host\product_bootstrap.py") -Destination (Join-Path $artifactRoot "app\product_bootstrap.py") -Force
