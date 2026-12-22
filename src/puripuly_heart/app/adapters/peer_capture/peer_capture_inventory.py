@@ -10,7 +10,7 @@ from puripuly_heart.config.process_capture_resolution import (
     ProcessCaptureResolver,
 )
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
-from puripuly_heart.core.audio.loopback_manager import (
+from puripuly_heart.core.audio.native_audio import (
     close_loopback_manager,
     open_loopback_manager,
 )
