@@ -157,7 +157,7 @@ impl Line {
                 } else {
                     guess.settled
                 };
-                salvage(&guess.transcript, end, failure)
+                salvage(guess.transcript, end, failure)
             }
             None => Outcome::Failed(failure),
         };
@@ -169,16 +169,40 @@ pub(crate) fn end_of(block: &Block) -> Position {
     Position(block.at.0 + block.samples.len() as u64)
 }
 
-fn salvage(transcript: &Transcript, end: usize, failure: Failure) -> Outcome {
-    let text = &transcript.text[..end];
-    let kept = text.len() - text.trim_start().len()..text.trim_end().len();
+pub(crate) fn without_outer_space(outcome: Outcome) -> Outcome {
+    match outcome {
+        Outcome::Final(transcript) => {
+            let kept = words(&transcript.text);
+            if kept.is_empty() {
+                Outcome::Empty
+            } else {
+                Outcome::Final(cut(transcript, kept))
+            }
+        }
+        Outcome::Partial(transcript, failure) => {
+            let end = transcript.text.len();
+            salvage(transcript, end, failure)
+        }
+        outcome => outcome,
+    }
+}
+
+fn words(text: &str) -> Range<usize> {
+    text.len() - text.trim_start().len()..text.trim_end().len()
+}
+
+fn salvage(transcript: Transcript, end: usize, failure: Failure) -> Outcome {
+    let kept = words(&transcript.text[..end]);
     if kept.is_empty() {
         return Outcome::Failed(failure);
     }
     Outcome::Partial(cut(transcript, kept), failure)
 }
 
-fn cut(transcript: &Transcript, kept: Range<usize>) -> Transcript {
+fn cut(transcript: Transcript, kept: Range<usize>) -> Transcript {
+    if kept.len() == transcript.text.len() {
+        return transcript;
+    }
     let inside = |run: &Range<usize>| {
         let start = run.start.max(kept.start);
         let end = run.end.min(kept.end);
@@ -206,6 +230,6 @@ fn cut(transcript: &Transcript, kept: Range<usize>) -> Transcript {
                 })
             })
             .collect(),
-        detected: transcript.detected.clone(),
+        detected: transcript.detected,
     }
 }

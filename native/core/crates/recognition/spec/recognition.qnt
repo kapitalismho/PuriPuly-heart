@@ -388,7 +388,7 @@ module recognition {
 
   action serviceRefuses(id: int): bool = all {
     c.sessions.has(x => x.id == id and Set("open", "last", "stuck").contains(x.stage)),
-    happens({ ...c.lose(id, "gone"),
+    happens({ ...c.lose(id, "gone").failWaiting(),
       sessions: c.sessions.eachSession(x => if (x.id == id) c.leave(x, "lost") else x),
       attempts: c.attempts + 1, pausedUntil: Never, gaveUp: true, trouble: true }),
   }

@@ -8,7 +8,7 @@ use puripuly_base::speech::{
 };
 use puripuly_base::{Channel, Failure, FailureCategory, Time};
 
-use crate::line::{End, Guess, Line, Segment, Tally, Work, end_of};
+use crate::line::{End, Guess, Line, Segment, Tally, Work, end_of, without_outer_space};
 use crate::service::{Manners, News, Order, Refusal, Speech, Terms};
 use crate::status::{Phase, Status};
 use crate::stream::Stream;

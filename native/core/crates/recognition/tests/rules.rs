@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use puripuly_base::speech::{
-    Block, Boundary, Heard, Interruption, Outcome, Position, Recognized, Recognizer, SegmentId,
-    SourceLanguage, SpeechId, Transcript,
+    Block, Boundary, Heard, Interruption, LanguageRun, Outcome, Position, Recognized, Recognizer,
+    SegmentId, SourceLanguage, SpeakerRun, SpeechId, Transcript,
 };
 use puripuly_base::{Channel, Failure, FailureCategory, Time};
 use puripuly_recognition::machine::{Choice, Effect, Event, Machine, SessionId, Stop};
@@ -606,6 +606,82 @@ fn units_arrive_while_their_segment_is_open() {
         },
     );
     assert_eq!(guesses(&desk), ["one", "two"]);
+}
+
+#[test]
+fn a_segment_loses_its_outer_space_and_a_unit_keeps_it() {
+    let language = |text, language: &str| LanguageRun {
+        text,
+        language: language.into(),
+    };
+    let speaker = |text, overlaps| SpeakerRun {
+        text,
+        speaker: None,
+        spoken_ms: None,
+        overlaps,
+    };
+    let heard = Transcript {
+        text: "  Hello, \u{b2c8}\u{b2e4}. ".into(),
+        languages: [language(0..9, "en"), language(9..17, "ko")].into(),
+        speakers: [
+            speaker(0..1, true),
+            speaker(1..9, false),
+            speaker(9..17, true),
+        ]
+        .into(),
+        detected: Some("en".into()),
+    };
+    let trimmed = Transcript {
+        text: "Hello, \u{b2c8}\u{b2e4}.".into(),
+        languages: [language(0..7, "en"), language(7..14, "ko")].into(),
+        speakers: [speaker(0..7, false), speaker(7..14, true)].into(),
+        detected: Some("en".into()),
+    };
+    let failure = Failure::new("test", "seal", "stt.late", FailureCategory::Unknown);
+    let told = |speech: fn(SegmentId) -> Speech, manners: Manners, outcome: Outcome| {
+        let mut desk = Desk::new(Channel::Peer, Terms::default());
+        let segment = desk.say(3);
+        desk.news(1, News::Ready(manners));
+        desk.sent(1, Some(segment));
+        desk.news(
+            1,
+            News::Closed {
+                speech: speech(segment),
+                outcome,
+                joined: Vec::new(),
+            },
+        );
+        desk.news(
+            1,
+            News::Closed {
+                speech: Speech::Segment(segment),
+                outcome: Outcome::Streamed,
+                joined: Vec::new(),
+            },
+        );
+        desk.said
+            .into_iter()
+            .find_map(|said| match said {
+                Recognized::Closed { outcome, .. } if outcome != Outcome::Streamed => Some(outcome),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let segment = |outcome| told(Speech::Segment, Manners::default(), outcome);
+    assert_eq!(
+        segment(Outcome::Final(heard.clone())),
+        Outcome::Final(trimmed.clone())
+    );
+    assert_eq!(
+        segment(Outcome::Partial(heard, failure.clone())),
+        Outcome::Partial(trimmed, failure.clone())
+    );
+    assert_eq!(
+        segment(Outcome::Partial(words(" \n"), failure.clone())),
+        Outcome::Failed(failure)
+    );
+    let unit = Outcome::Final(words(" and then we "));
+    assert_eq!(told(|_| Speech::Unit(1), continuous(), unit.clone()), unit);
 }
 
 #[test]

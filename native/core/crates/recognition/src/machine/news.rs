@@ -52,11 +52,12 @@ impl Machine {
                     self.sessions[index].busy.retain(|busy| *busy != segment);
                 }
                 self.sessions[index].useful = true;
-                let outcome = match outcome {
-                    Outcome::Final(transcript) if transcript.text.trim().is_empty() => {
+                let outcome = match (speech, outcome) {
+                    (Speech::Segment(_), outcome) => without_outer_space(outcome),
+                    (_, Outcome::Final(transcript)) if transcript.text.trim().is_empty() => {
                         Outcome::Empty
                     }
-                    outcome => outcome,
+                    (_, outcome) => outcome,
                 };
                 let recovers = matches!(outcome, Outcome::Final(_) | Outcome::Empty);
                 let Some(line) = self.line_for(now, index, speech) else {
