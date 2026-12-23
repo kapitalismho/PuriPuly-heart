@@ -59,7 +59,9 @@ final class OpenCover {
   final int layer;
   final key = GlobalKey();
   final shake = ValueNotifier(0);
+  final pull = ValueNotifier(0.0);
   bool Function()? onEscape;
+  bool Function(int step)? onTurn;
   bool washed = false;
 }
 

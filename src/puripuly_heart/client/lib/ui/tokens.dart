@@ -22,6 +22,7 @@ abstract final class Time {
   static const hover = Duration(milliseconds: 190);
   static const move = Duration(milliseconds: 420);
   static const enter = Duration(milliseconds: 320);
+  static const turn = Duration(milliseconds: 320);
   static const page = Duration(milliseconds: 560);
   static const theme = Duration(milliseconds: 220);
 }

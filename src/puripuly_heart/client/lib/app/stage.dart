@@ -111,8 +111,6 @@ class _PanelView extends StatefulWidget {
 
 class _PanelViewState extends State<_PanelView>
     with SingleTickerProviderStateMixin {
-  static const _turn = Duration(milliseconds: 320);
-
   late final _motion = AnimationController(vsync: this);
   late Rect _from;
   late Rect _to = _target;
@@ -157,7 +155,7 @@ class _PanelViewState extends State<_PanelView>
     _to = target;
     _sprouting = false;
     _turning = old.shown != widget.shown;
-    _run(_turning ? _turn : Time.move);
+    _run(_turning ? Time.turn : Time.move);
   }
 
   Rect get _now => _motion.isAnimating
@@ -265,6 +263,12 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
   late final Nav _nav = context.app.nav;
 
   @override
+  void initState() {
+    super.initState();
+    _pull.addListener(() => _nav.top?.pull.value = _pull.value);
+  }
+
+  @override
   void dispose() {
     _rest?.cancel();
     _swipe.dispose();
@@ -302,7 +306,11 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
         .whereType<RenderViewportBase>()
         .map((viewport) => viewport.offset)
         .whereType<ScrollPosition>()
-        .where((position) => position.axis == Axis.vertical)
+        .where(
+          (position) =>
+              position.axis == Axis.vertical &&
+              position.physics.allowUserScrolling,
+        )
         .firstOrNull;
   }
 
@@ -330,9 +338,11 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
     }
     final nav = _nav;
     final app = context.app;
+    final cover = nav.top;
+    final turn = cover == null ? nav.turn : cover.onTurn;
     final next = switch (nav.place) {
-      Place.dash => Place.chat,
-      Place.chat => Place.dash,
+      Place.dash when cover == null => Place.chat,
+      Place.chat when cover == null => Place.dash,
       _ => null,
     };
     if (now.isBefore(_held)) {
@@ -342,11 +352,11 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
       }
       return;
     }
-    final about = nav.place == Place.about;
-    if (nav.covers.isNotEmpty ||
+    final about = cover == null && nav.place == Place.about;
+    if (turn == null ||
         delta == 0 ||
         about && delta < 0 ||
-        nav.place == Place.chat &&
+        next == Place.dash &&
             !app.chatNewest &&
             !(delta < 0 && app.chatOldest)) {
       return;
@@ -376,7 +386,7 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
       app.showIntro();
     } else if (next != null) {
       unawaited(_swap(next, direction));
-    } else if (!nav.turn(direction)) {
+    } else if (!turn(direction)) {
       unawaited(_bump(direction));
     }
   }

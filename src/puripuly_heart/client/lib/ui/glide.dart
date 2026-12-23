@@ -78,6 +78,76 @@ class GlidePosition extends ScrollPositionWithSingleContext {
   }
 }
 
+class LeafController extends ScrollController {
+  LeafController({required this.step, int leaf = 0})
+    : super(initialScrollOffset: leaf * step);
+
+  final double step;
+
+  bool turn(int by) => (position as LeafPosition).turn(by);
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => LeafPosition(
+    step: step,
+    physics: physics,
+    context: context,
+    initialPixels: initialScrollOffset,
+    oldPosition: oldPosition,
+  );
+}
+
+class LeafPosition extends ScrollPositionWithSingleContext {
+  LeafPosition({
+    required this.step,
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.oldPosition,
+  });
+
+  @override
+  void pointerScroll(double delta) {}
+
+  final double step;
+  late int _leaf = (pixels / step).round();
+
+  bool turn(int by) {
+    final to = _leaf + by;
+    if (to < 0 || to * step > maxScrollExtent + 1) {
+      return false;
+    }
+    _show(to);
+    return true;
+  }
+
+  void _show(int leaf) {
+    if (leaf != _leaf) {
+      _leaf = leaf;
+      animateTo(leaf * step, duration: Time.turn, curve: Curve$.cubic);
+    }
+  }
+
+  @override
+  Future<void> ensureVisible(
+    RenderObject object, {
+    double alignment = 0,
+    Duration duration = Duration.zero,
+    Curve curve = Curves.ease,
+    ScrollPositionAlignmentPolicy alignmentPolicy =
+        ScrollPositionAlignmentPolicy.explicit,
+    RenderObject? targetRenderObject,
+  }) async {
+    final top = RenderAbstractViewport.of(object)
+        .getOffsetToReveal(object, 0, axis: axis)
+        .offset;
+    _show((top / step).floor());
+  }
+}
+
 class Glide extends StatefulWidget {
   const Glide({
     super.key,

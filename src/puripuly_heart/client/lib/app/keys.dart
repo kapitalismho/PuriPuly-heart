@@ -143,6 +143,14 @@ final class AppKeys {
           : nav.up();
     }
     if (nav.covers.isNotEmpty) {
+      final leaf = switch (key) {
+        LogicalKeyboardKey.pageDown => 1,
+        LogicalKeyboardKey.pageUp => -1,
+        _ => 0,
+      };
+      if (nav.top?.onTurn case final turn? when leaf != 0) {
+        return () => turn(leaf);
+      }
       final step = _way(key);
       final scope = FocusManager.instance.primaryFocus?.nearestScope;
       final writing = field != null && field.textEditingValue.text.isNotEmpty;
