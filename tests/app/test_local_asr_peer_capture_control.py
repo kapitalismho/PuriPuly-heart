@@ -196,7 +196,9 @@ def _peer_command_owners(
             set_peer_translation_enabled=peer_app.set_enabled,
         ),
         settings=SimpleNamespace(
-            committed_settings=harness.settings.canonical, observe_commits=lambda callback: None
+            canonical=harness.settings.canonical,
+            committed_settings=harness.settings.canonical,
+            observe_commits=lambda callback: None,
         ),
         pipeline=SimpleNamespace(
             self_capture=self_capture,

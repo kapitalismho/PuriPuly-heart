@@ -644,17 +644,19 @@ end;
 function CloseInstalledPrograms(Files: TArrayOfString): Boolean;
 var
   Started: Int64;
+  LastRound: Boolean;
   Index: Integer;
 begin
   Started := GetTickCount64();
   repeat
+    LastRound := GetTickCount64() - Started > 10000;
     Result := True;
     for Index := 0 to GetArrayLength(Files) - 1 do
       if not CloseProgram(Files[Index]) then
         Result := False;
     if not Result then
       Sleep(250);
-  until Result or (GetTickCount64() - Started > 10000);
+  until Result or LastRound;
 end;
 
 procedure StopInstalledApplication();

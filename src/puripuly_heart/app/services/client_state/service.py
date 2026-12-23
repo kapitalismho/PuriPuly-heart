@@ -188,7 +188,6 @@ class ClientService:
         self._devices = Devices()
         self._credentials: dict[str, bool] = {}
         self._stored: frozenset[str] = frozenset()
-        self._unproven: frozenset[str] = frozenset()
         self._credentials_readable = False
         self._availability = Availability()
         self._blocked = Availability()
@@ -1001,8 +1000,11 @@ class ClientService:
             ).candidate,
         )
         return collect(
-            await self.control.preset_readiness.inspect_scopes(scopes, doubted=self._unproven)
+            await self.control.preset_readiness.inspect_scopes(scopes, doubted=self._unproven())
         )
+
+    def _unproven(self) -> frozenset[str]:
+        return unproven_credentials(self.control.settings.require_committed(), self._stored)
 
     def _publish_choices(self, accounts: frozenset[str] | None = None) -> None:
         evidence = self._evidence(self.control.settings.require_committed(), accounts)
@@ -1052,9 +1054,6 @@ class ClientService:
         self._stored = frozenset(
             key for key in keys if loaded.snapshot is not None and loaded.snapshot.get(key)
         )
-        self._unproven = unproven_credentials(
-            self.control.settings.require_committed(), self._stored
-        )
 
     async def _refresh_photo_locally(self) -> None:
         self._photo_status = await self.application.photo_status(refresh=False)
@@ -1065,7 +1064,7 @@ class ClientService:
         if self.control.settings.require_committed() is settings:
             self._availability = availability
             self._blocked = availability.trusting(
-                frozenset(key for key in self._unproven if not self.rejected(key))
+                frozenset(key for key in self._unproven() if not self.rejected(key))
             )
             self._checked = True
         else:
