@@ -249,7 +249,7 @@ mod tests {
     }
 
     fn receipt(api: &vr::VR_IVRInput_FnTable, result: ProbeResult<bool>) -> (ExitCode, String) {
-        let input = Input { api, set: Default::default(), trigger: 1, grip: 2 };
+        let input = Input { api, set: Default::default(), trigger: 1, grip: 2, haptic: 3 };
         let mut output = Vec::new();
         let status = finish_sampling(&mut output, result, &input, 12, "left");
         (status, String::from_utf8(output).unwrap())

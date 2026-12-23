@@ -202,7 +202,7 @@ async def test_explicit_capture_entrypoints_release_restore_authority(
             enabled=value,
         )
 
-    async def peer_enabled(value):
+    async def peer_enabled(value, *, enable_captions=True):
         assert not value or not audio.active
         changes.append(("peer", value))
         await peer_owner.apply_intent(
