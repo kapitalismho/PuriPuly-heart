@@ -1,0 +1,2142 @@
+[
+ {
+  "channel": "peer",
+  "source": "ar",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "ar"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "bg",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "bg"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "ca",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "ca"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "cs",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "cs"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "da",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "da"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "de",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "de"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "el",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "el"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "en",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "en"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "es",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "es"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "et",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "et"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "fi",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "fi"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "fr",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "fr"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "hi",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "hi"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "hu",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "hu"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "id",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "id"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "it",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "it"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "ja",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "ja"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "ko",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "ko"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "lt",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "lt"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "lv",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "lv"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "ms",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "ms"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "nl",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "nl"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "no",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "no"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "pl",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "pl"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "pt",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "pt"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "ro",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "ro"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "ru",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "ru"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "sk",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "sk"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "sv",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "sv"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "th",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "th"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "tr",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "tr"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "uk",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "uk"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "vi",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "vi"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "zh-CN",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "zh"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "zh-TW",
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "zh"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "self",
+  "source": "ar",
+  "vocabulary": [
+   "PuriPuly",
+   " 푸리풀리 ",
+   "a term that is longer than twenty letters",
+   "PuriPuly",
+   ""
+  ],
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "ar"
+   ],
+   [
+    "keyterms",
+    "PuriPuly"
+   ],
+   [
+    "keyterms",
+    "푸리풀리"
+   ],
+   [
+    "keyterms",
+    "a term that is longe"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "self",
+  "source": "bg",
+  "vocabulary": [
+   "PuriPuly",
+   " 푸리풀리 ",
+   "a term that is longer than twenty letters",
+   "PuriPuly",
+   ""
+  ],
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "bg"
+   ],
+   [
+    "keyterms",
+    "PuriPuly"
+   ],
+   [
+    "keyterms",
+    "푸리풀리"
+   ],
+   [
+    "keyterms",
+    "a term that is longe"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "self",
+  "source": "ca",
+  "vocabulary": [
+   "PuriPuly",
+   " 푸리풀리 ",
+   "a term that is longer than twenty letters",
+   "PuriPuly",
+   ""
+  ],
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "ca"
+   ],
+   [
+    "keyterms",
+    "PuriPuly"
+   ],
+   [
+    "keyterms",
+    "푸리풀리"
+   ],
+   [
+    "keyterms",
+    "a term that is longe"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "self",
+  "source": "ko",
+  "vocabulary": [],
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "ko"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "self",
+  "source": "ko",
+  "vocabulary": [
+   "PuriPuly",
+   " 푸리풀리 ",
+   "a term that is longer than twenty letters",
+   "PuriPuly",
+   ""
+  ],
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "ko"
+   ],
+   [
+    "keyterms",
+    "PuriPuly"
+   ],
+   [
+    "keyterms",
+    "푸리풀리"
+   ],
+   [
+    "keyterms",
+    "a term that is longe"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "self",
+  "source": "ko",
+  "vocabulary": [
+   "word 0",
+   "word 1",
+   "word 2",
+   "word 3",
+   "word 4",
+   "word 5",
+   "word 6",
+   "word 7",
+   "word 8",
+   "word 9",
+   "word 10",
+   "word 11",
+   "word 12",
+   "word 13",
+   "word 14",
+   "word 15",
+   "word 16",
+   "word 17",
+   "word 18",
+   "word 19",
+   "word 20",
+   "word 21",
+   "word 22",
+   "word 23",
+   "word 24",
+   "word 25",
+   "word 26",
+   "word 27",
+   "word 28",
+   "word 29",
+   "word 30",
+   "word 31",
+   "word 32",
+   "word 33",
+   "word 34",
+   "word 35",
+   "word 36",
+   "word 37",
+   "word 38",
+   "word 39",
+   "word 40",
+   "word 41",
+   "word 42",
+   "word 43",
+   "word 44",
+   "word 45",
+   "word 46",
+   "word 47",
+   "word 48",
+   "word 49",
+   "word 50",
+   "word 51",
+   "word 52",
+   "word 53",
+   "word 54",
+   "word 55",
+   "word 56",
+   "word 57",
+   "word 58",
+   "word 59",
+   "word 60",
+   "word 61",
+   "word 62",
+   "word 63",
+   "word 64",
+   "word 65",
+   "word 66",
+   "word 67",
+   "word 68",
+   "word 69"
+  ],
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "ko"
+   ],
+   [
+    "keyterms",
+    "word 0"
+   ],
+   [
+    "keyterms",
+    "word 1"
+   ],
+   [
+    "keyterms",
+    "word 2"
+   ],
+   [
+    "keyterms",
+    "word 3"
+   ],
+   [
+    "keyterms",
+    "word 4"
+   ],
+   [
+    "keyterms",
+    "word 5"
+   ],
+   [
+    "keyterms",
+    "word 6"
+   ],
+   [
+    "keyterms",
+    "word 7"
+   ],
+   [
+    "keyterms",
+    "word 8"
+   ],
+   [
+    "keyterms",
+    "word 9"
+   ],
+   [
+    "keyterms",
+    "word 10"
+   ],
+   [
+    "keyterms",
+    "word 11"
+   ],
+   [
+    "keyterms",
+    "word 12"
+   ],
+   [
+    "keyterms",
+    "word 13"
+   ],
+   [
+    "keyterms",
+    "word 14"
+   ],
+   [
+    "keyterms",
+    "word 15"
+   ],
+   [
+    "keyterms",
+    "word 16"
+   ],
+   [
+    "keyterms",
+    "word 17"
+   ],
+   [
+    "keyterms",
+    "word 18"
+   ],
+   [
+    "keyterms",
+    "word 19"
+   ],
+   [
+    "keyterms",
+    "word 20"
+   ],
+   [
+    "keyterms",
+    "word 21"
+   ],
+   [
+    "keyterms",
+    "word 22"
+   ],
+   [
+    "keyterms",
+    "word 23"
+   ],
+   [
+    "keyterms",
+    "word 24"
+   ],
+   [
+    "keyterms",
+    "word 25"
+   ],
+   [
+    "keyterms",
+    "word 26"
+   ],
+   [
+    "keyterms",
+    "word 27"
+   ],
+   [
+    "keyterms",
+    "word 28"
+   ],
+   [
+    "keyterms",
+    "word 29"
+   ],
+   [
+    "keyterms",
+    "word 30"
+   ],
+   [
+    "keyterms",
+    "word 31"
+   ],
+   [
+    "keyterms",
+    "word 32"
+   ],
+   [
+    "keyterms",
+    "word 33"
+   ],
+   [
+    "keyterms",
+    "word 34"
+   ],
+   [
+    "keyterms",
+    "word 35"
+   ],
+   [
+    "keyterms",
+    "word 36"
+   ],
+   [
+    "keyterms",
+    "word 37"
+   ],
+   [
+    "keyterms",
+    "word 38"
+   ],
+   [
+    "keyterms",
+    "word 39"
+   ],
+   [
+    "keyterms",
+    "word 40"
+   ],
+   [
+    "keyterms",
+    "word 41"
+   ],
+   [
+    "keyterms",
+    "word 42"
+   ],
+   [
+    "keyterms",
+    "word 43"
+   ],
+   [
+    "keyterms",
+    "word 44"
+   ],
+   [
+    "keyterms",
+    "word 45"
+   ],
+   [
+    "keyterms",
+    "word 46"
+   ],
+   [
+    "keyterms",
+    "word 47"
+   ],
+   [
+    "keyterms",
+    "word 48"
+   ],
+   [
+    "keyterms",
+    "word 49"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "expected": [
+   "ko"
+  ],
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "expected": [
+   "en",
+   "ja",
+   "zh-CN",
+   "zh-TW",
+   "ko",
+   "de",
+   "fr"
+  ],
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "expected": [
+   "he",
+   "ru"
+  ],
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "speakers": true,
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "true"
+   ],
+   [
+    "include_timestamps",
+    "true"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "en"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "self",
+  "speakers": true,
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "false"
+   ],
+   [
+    "include_timestamps",
+    "false"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "language_code",
+    "en"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ },
+ {
+  "channel": "peer",
+  "speakers": true,
+  "expected": [
+   "ko",
+   "en"
+  ],
+  "address": "wss://api.elevenlabs.io/v1/speech-to-text/realtime",
+  "query": [
+   [
+    "model_id",
+    "scribe_v3_live"
+   ],
+   [
+    "audio_format",
+    "pcm_16000"
+   ],
+   [
+    "commit_strategy",
+    "manual"
+   ],
+   [
+    "diarize",
+    "true"
+   ],
+   [
+    "include_timestamps",
+    "true"
+   ],
+   [
+    "filter_background_audio",
+    "false"
+   ],
+   [
+    "multilang_mode",
+    "true"
+   ]
+  ],
+  "headers": {
+   "xi-api-key": "synthetic-key"
+  }
+ }
+]

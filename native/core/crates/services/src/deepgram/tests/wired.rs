@@ -1,0 +1,280 @@
+use std::cell::Cell;
+
+use puripuly_base::speech::{Boundary, Outcome};
+use puripuly_base::{Channel, FailureCategory, Time};
+use puripuly_network::{Closed, Frame, HttpClients, Secret, SocketError};
+use puripuly_recognition::{News, Order, Refusal};
+use puripuly_settings::DeepgramStt;
+use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message;
+use url::Url;
+
+use crate::deepgram::{Deepgram, check, machine};
+use crate::samples;
+use crate::session::{Effect, Event, Machine};
+use crate::stand_in::{StandIn, Talk};
+use crate::wire::WireEvent;
+
+fn service(server: &StandIn) -> Deepgram {
+    let mut service = Deepgram::new(
+        DeepgramStt::default(),
+        Vec::new(),
+        Secret::new("test-key"),
+        HttpClients::new(),
+    );
+    service.endpoint = Url::parse(&format!("ws://127.0.0.1:{}", server.port)).unwrap();
+    service
+}
+
+fn result(text: &str, settled: bool, finished: bool) -> Value {
+    json!({
+        "type": "Results",
+        "channel": {"alternatives": [{"transcript": text}]},
+        "is_final": settled,
+        "from_finalize": finished,
+    })
+}
+
+async fn lost(talk: &mut Talk) -> Refusal {
+    loop {
+        match talk.news().await {
+            News::Lost(refusal) => return refusal,
+            News::Closed { outcome, .. } => panic!("{outcome:?}"),
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_segment_is_ended_by_the_answer_to_finalize() {
+    let server = StandIn::new().await;
+    let service = service(&server);
+    let mut talk = Talk::open(&service, Channel::Own);
+    let mut caller = server.answer().await;
+    talk.is_ready().await;
+    talk.begin(1);
+    talk.sound(1);
+    assert_eq!(caller.heard().await.into_data().len(), 1_024);
+    caller.tell(result("hello", true, false)).await;
+    talk.end(1);
+    assert_eq!(caller.read().await, json!({"type": "Finalize"}));
+    caller.tell(result("", true, true)).await;
+    let outcome = loop {
+        if let News::Closed { outcome, .. } = talk.news().await {
+            break outcome;
+        }
+    };
+    assert!(matches!(outcome, Outcome::Final(text) if &*text.text == "hello"));
+    talk.order(Order::Finish);
+    caller.is_left().await;
+    assert_eq!(talk.news().await, News::Released);
+}
+
+#[tokio::test]
+async fn a_refusal_says_whether_to_come_again() {
+    let server = StandIn::new().await;
+    let service = service(&server);
+    for (status, body, category, again) in [
+        (
+            "401 Unauthorized",
+            r#"{"err_code":"INVALID_AUTH","err_msg":"private"}"#,
+            FailureCategory::Authentication,
+            false,
+        ),
+        (
+            "402 Payment Required",
+            r#"{"err_code":"ASR_PAYMENT_REQUIRED"}"#,
+            FailureCategory::Quota,
+            false,
+        ),
+        ("402 Payment Required", "", FailureCategory::Unknown, false),
+        (
+            "503 Service Unavailable",
+            "",
+            FailureCategory::Unavailable,
+            true,
+        ),
+    ] {
+        let mut talk = Talk::open(&service, Channel::Own);
+        server.reply(status, body).await;
+        let refusal = lost(&mut talk).await;
+        assert_eq!((refusal.failure.category, refusal.again), (category, again));
+        assert_eq!(refusal.failure.status, status[..3].parse().ok());
+        assert!(!format!("{refusal:?}").contains("private"));
+        assert_eq!(talk.news().await, News::Released);
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_line_says_whether_to_come_again() {
+    let server = StandIn::new().await;
+    let service = service(&server);
+    for (code, again) in [
+        (None, true),
+        (Some(1000), true),
+        (Some(1001), true),
+        (Some(1008), false),
+        (Some(1011), true),
+    ] {
+        let mut talk = Talk::open(&service, Channel::Peer);
+        talk.begin(1);
+        talk.sound(1);
+        let mut caller = server.answer().await;
+        assert!(matches!(caller.heard().await, Message::Binary(_)));
+        caller.tell(result("half", true, false)).await;
+        while !matches!(talk.news().await, News::Guess { .. }) {}
+        match code {
+            Some(code) => caller.hang_up(code).await,
+            None => caller.cut(),
+        }
+        assert_eq!(lost(&mut talk).await.again, again, "{code:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_key_is_checked_by_asking_for_its_projects() {
+    let server = StandIn::new().await;
+    let address = format!("http://127.0.0.1:{}/v1/projects", server.port);
+    let http = HttpClients::new();
+    let key = Secret::new("test-key");
+    for (status, category) in [
+        ("200 OK", None),
+        ("401 Unauthorized", Some(FailureCategory::Authentication)),
+        (
+            "503 Service Unavailable",
+            Some(FailureCategory::Unavailable),
+        ),
+    ] {
+        let (checked, asked) =
+            tokio::join!(check(&http, &key, &address), server.reply(status, "{}"));
+        assert_eq!(checked.err().map(|failure| failure.category), category);
+        assert!(
+            asked
+                .to_lowercase()
+                .contains("authorization: token test-key")
+        );
+    }
+}
+
+fn closed(code: Option<u16>) -> Event {
+    Event::Wire(WireEvent::Lost {
+        writing: false,
+        error: SocketError::Closed(Closed {
+            code,
+            reason: String::new(),
+        }),
+    })
+}
+
+#[test]
+fn a_missing_answer_is_asked_for_once_more() {
+    let closing = |told: samples::Told| match told.closed {
+        Some(Outcome::Final(text)) => (true, text.text.to_string()),
+        Some(Outcome::Partial(text, _)) => (false, text.text.to_string()),
+        outcome => panic!("{outcome:?}"),
+    };
+    for polite in [true, false] {
+        let mut machine = machine::Deepgram::new(Channel::Own);
+        machine.on_event(Time::ZERO, Event::Wire(WireEvent::Opened));
+        machine.on_event(Time::ZERO, samples::begin(1));
+        machine.on_event(Time(100), samples::heard(&result("half", true, false)));
+        machine.on_event(Time(200), samples::end(1, Boundary::Silence, 1_000));
+        assert_eq!(machine.wake(), Some(Time(1_700)));
+        let asked = machine.on_event(Time(1_700), Event::Tick);
+        let ending = Frame::Text(json!({"type": "CloseStream"}).to_string());
+        assert_eq!(asked, [Effect::Say(ending)]);
+        assert_eq!(machine.wake(), Some(Time(3_200)));
+        let told = samples::told(if polite {
+            machine.on_event(Time(2_000), closed(Some(1000)))
+        } else {
+            machine.on_event(Time(3_200), Event::Tick)
+        });
+        assert!(told.leaving && told.lost.is_none());
+        assert_eq!(closing(told), (polite, "half".to_owned()));
+    }
+}
+
+#[test]
+fn every_order_gives_one_result() {
+    let end = samples::end(1, Boundary::Silence, 1_000);
+    let happenings = [
+        samples::heard(&result("a", true, false)),
+        samples::heard(&result("b", false, false)),
+        samples::heard(&result("c", true, true)),
+        end,
+        Event::Tick,
+        closed(Some(1000)),
+        closed(None),
+        Event::Order(Order::Finish),
+    ];
+    let depth = 6;
+    let mut endings = [0; 4];
+    for path in 0..happenings.len().pow(depth) {
+        let order = (0..depth).map(|place| path / happenings.len().pow(place) % happenings.len());
+        let mut machine = machine::Deepgram::new(Channel::Peer);
+        let mut now = Time::ZERO;
+        let ended: Cell<Option<Time>> = Cell::new(None);
+        let (mut done, mut lost, mut left) = (0, 0, 0);
+        let mut settled = String::new();
+        let mut watch = |now: Time, effects: Vec<Effect>| {
+            for effect in effects {
+                assert_eq!(left, 0, "{path}");
+                if done == 0 && matches!(effect, Effect::News(News::Closed { .. } | News::Lost(_)))
+                {
+                    let late = ended.get().is_some_and(|ended| now > ended.after(3_000));
+                    assert!(!late, "{path}: {now:?}");
+                }
+                match effect {
+                    Effect::News(News::Closed { outcome, .. }) => {
+                        done += 1;
+                        let text = match outcome {
+                            Outcome::Final(text) | Outcome::Partial(text, _) => text.text,
+                            _ => "".into(),
+                        };
+                        let whole = [settled.as_str(), "c"].concat();
+                        assert!(*text == *settled || *text == *whole, "{path}");
+                    }
+                    Effect::News(News::Guess {
+                        transcript,
+                        settled: at,
+                        ..
+                    }) => transcript.text[..at].clone_into(&mut settled),
+                    Effect::News(News::Lost(_)) => lost += 1,
+                    Effect::Hang(_) => left += 1,
+                    _ => {}
+                }
+            }
+        };
+        watch(now, machine.on_event(now, Event::Wire(WireEvent::Opened)));
+        watch(now, machine.on_event(now, samples::begin(1)));
+        for happening in order {
+            let event = happenings[happening].clone();
+            if matches!(event, Event::Order(Order::End { .. })) {
+                if ended.get().is_some() {
+                    continue;
+                }
+                ended.set(Some(now));
+            }
+            if event == Event::Tick {
+                now = machine.wake().unwrap_or(now);
+            }
+            watch(now, machine.on_event(now, event));
+        }
+        if ended.get().is_none() {
+            ended.set(Some(now));
+            watch(
+                now,
+                machine.on_event(now, samples::end(1, Boundary::Silence, 1_000)),
+            );
+        }
+        watch(now, machine.on_event(now, Event::Order(Order::Finish)));
+        while let Some(wake) = machine.wake() {
+            now = wake;
+            watch(now, machine.on_event(now, Event::Tick));
+        }
+        assert!(done <= 1 && lost <= 1 && done + lost >= 1, "{path}");
+        assert_eq!(left, 1, "{path}");
+        endings[done * 2 + lost] += 1;
+    }
+    assert!(endings[1] > 0 && endings[2] > 0, "{endings:?}");
+}

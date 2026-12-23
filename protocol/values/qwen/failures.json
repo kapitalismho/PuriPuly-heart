@@ -1,0 +1,476 @@
+[
+ {
+  "native": "CLIENT_ERROR",
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_native_code": "CLIENT_ERROR",
+   "qwen_failure_kind": "native"
+  },
+  "again": false
+ },
+ {
+  "native": "InvalidApiKey",
+  "category": "auth",
+  "code": "stt.auth",
+  "fields": {
+   "qwen_native_code": "InvalidApiKey",
+   "qwen_failure_kind": "native"
+  },
+  "again": false
+ },
+ {
+  "native": "AccessDenied",
+  "category": "auth",
+  "code": "stt.auth",
+  "fields": {
+   "qwen_native_code": "AccessDenied",
+   "qwen_failure_kind": "native"
+  },
+  "again": false
+ },
+ {
+  "native": "AccessDenied.Unpurchased",
+  "category": "auth",
+  "code": "stt.auth",
+  "fields": {
+   "qwen_native_code": "AccessDenied.Unpurchased",
+   "qwen_failure_kind": "native"
+  },
+  "again": false
+ },
+ {
+  "native": "InvalidParameter",
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_native_code": "InvalidParameter",
+   "qwen_failure_kind": "native"
+  },
+  "again": false
+ },
+ {
+  "native": "DataInspectionFailed",
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_native_code": "DataInspectionFailed",
+   "qwen_failure_kind": "native"
+  },
+  "again": false
+ },
+ {
+  "native": "ModelNotFound",
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_native_code": "ModelNotFound",
+   "qwen_failure_kind": "native"
+  },
+  "again": false
+ },
+ {
+  "native": "Throttling",
+  "category": "rate_limit",
+  "code": "stt.rate_limit",
+  "fields": {
+   "qwen_native_code": "Throttling",
+   "qwen_failure_kind": "native"
+  },
+  "again": true
+ },
+ {
+  "native": "Throttling.RateQuota",
+  "category": "rate_limit",
+  "code": "stt.rate_limit",
+  "fields": {
+   "qwen_native_code": "Throttling.RateQuota",
+   "qwen_failure_kind": "native"
+  },
+  "again": true
+ },
+ {
+  "native": "Throttling.BurstRate",
+  "category": "rate_limit",
+  "code": "stt.rate_limit",
+  "fields": {
+   "qwen_native_code": "Throttling.BurstRate",
+   "qwen_failure_kind": "native"
+  },
+  "again": true
+ },
+ {
+  "native": "Throttling.AllocationQuota",
+  "category": "quota",
+  "code": "stt.quota",
+  "fields": {
+   "qwen_native_code": "Throttling.AllocationQuota",
+   "qwen_failure_kind": "native"
+  },
+  "again": false
+ },
+ {
+  "native": "Throttling.ServiceOverloaded",
+  "category": "service_unavailable",
+  "code": "stt.service_unavailable",
+  "fields": {
+   "qwen_native_code": "Throttling.ServiceOverloaded",
+   "qwen_failure_kind": "native"
+  },
+  "again": true
+ },
+ {
+  "native": "Throttling.ResourceExhausted",
+  "category": "service_unavailable",
+  "code": "stt.service_unavailable",
+  "fields": {
+   "qwen_native_code": "Throttling.ResourceExhausted",
+   "qwen_failure_kind": "native"
+  },
+  "again": true
+ },
+ {
+  "native": "InternalError",
+  "category": "service_unavailable",
+  "code": "stt.service_unavailable",
+  "fields": {
+   "qwen_native_code": "InternalError",
+   "qwen_failure_kind": "native"
+  },
+  "again": true
+ },
+ {
+  "native": "InternalError.Timeout",
+  "category": "timeout",
+  "code": "stt.timeout",
+  "fields": {
+   "qwen_native_code": "InternalError.Timeout",
+   "qwen_failure_kind": "native"
+  },
+  "again": true
+ },
+ {
+  "native": "SystemError",
+  "category": "service_unavailable",
+  "code": "stt.service_unavailable",
+  "fields": {
+   "qwen_native_code": "SystemError",
+   "qwen_failure_kind": "native"
+  },
+  "again": true
+ },
+ {
+  "native": "RequestTimeOut",
+  "category": "timeout",
+  "code": "stt.timeout",
+  "fields": {
+   "qwen_native_code": "RequestTimeOut",
+   "qwen_failure_kind": "native"
+  },
+  "again": true
+ },
+ {
+  "native": "ServiceUnavailable",
+  "category": "service_unavailable",
+  "code": "stt.service_unavailable",
+  "fields": {
+   "qwen_native_code": "ServiceUnavailable",
+   "qwen_failure_kind": "native"
+  },
+  "again": true
+ },
+ {
+  "native": "ModelUnavailable",
+  "category": "service_unavailable",
+  "code": "stt.service_unavailable",
+  "fields": {
+   "qwen_native_code": "ModelUnavailable",
+   "qwen_failure_kind": "native"
+  },
+  "again": true
+ },
+ {
+  "native": "Arrearage",
+  "category": "unknown",
+  "code": "stt.unknown",
+  "fields": {
+   "qwen_native_code": "unknown",
+   "qwen_failure_kind": "native"
+  },
+  "again": false
+ },
+ {
+  "close": null,
+  "category": "network",
+  "code": "stt.network",
+  "fields": {
+   "qwen_failure_kind": "websocket_close",
+   "ws_close_code": 1006
+  },
+  "again": true
+ },
+ {
+  "close": 1000,
+  "category": "network",
+  "code": "stt.network",
+  "fields": {
+   "qwen_failure_kind": "websocket_close",
+   "ws_close_code": 1000
+  },
+  "again": true
+ },
+ {
+  "close": 1001,
+  "category": "network",
+  "code": "stt.network",
+  "fields": {
+   "qwen_failure_kind": "websocket_close",
+   "ws_close_code": 1001
+  },
+  "again": true
+ },
+ {
+  "close": 1002,
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_failure_kind": "websocket_close",
+   "ws_close_code": 1002
+  },
+  "again": false
+ },
+ {
+  "close": 1003,
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_failure_kind": "websocket_close",
+   "ws_close_code": 1003
+  },
+  "again": false
+ },
+ {
+  "close": 1007,
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_failure_kind": "websocket_close",
+   "ws_close_code": 1007
+  },
+  "again": false
+ },
+ {
+  "close": 1008,
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_failure_kind": "websocket_close",
+   "ws_close_code": 1008
+  },
+  "again": false
+ },
+ {
+  "close": 1009,
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_failure_kind": "websocket_close",
+   "ws_close_code": 1009
+  },
+  "again": false
+ },
+ {
+  "close": 1011,
+  "category": "service_unavailable",
+  "code": "stt.service_unavailable",
+  "fields": {
+   "qwen_failure_kind": "websocket_close",
+   "ws_close_code": 1011
+  },
+  "again": true
+ },
+ {
+  "close": 1012,
+  "category": "service_unavailable",
+  "code": "stt.service_unavailable",
+  "fields": {
+   "qwen_failure_kind": "websocket_close",
+   "ws_close_code": 1012
+  },
+  "again": true
+ },
+ {
+  "close": 1013,
+  "category": "service_unavailable",
+  "code": "stt.service_unavailable",
+  "fields": {
+   "qwen_failure_kind": "websocket_close",
+   "ws_close_code": 1013
+  },
+  "again": true
+ },
+ {
+  "close": 1014,
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_failure_kind": "websocket_close",
+   "ws_close_code": 1014
+  },
+  "again": false
+ },
+ {
+  "close": 4000,
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_failure_kind": "websocket_close",
+   "ws_close_code": 4000
+  },
+  "again": false
+ },
+ {
+  "status": 301,
+  "category": "unknown",
+  "code": "stt.unknown",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": false
+ },
+ {
+  "status": 400,
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": false
+ },
+ {
+  "status": 401,
+  "category": "auth",
+  "code": "stt.auth",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": false
+ },
+ {
+  "status": 402,
+  "category": "quota",
+  "code": "stt.quota",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": false
+ },
+ {
+  "status": 403,
+  "category": "auth",
+  "code": "stt.auth",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": false
+ },
+ {
+  "status": 404,
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": false
+ },
+ {
+  "status": 408,
+  "category": "timeout",
+  "code": "stt.timeout",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": true
+ },
+ {
+  "status": 422,
+  "category": "invalid_response",
+  "code": "stt.invalid_response",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": false
+ },
+ {
+  "status": 429,
+  "category": "rate_limit",
+  "code": "stt.rate_limit",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": true
+ },
+ {
+  "status": 500,
+  "category": "service_unavailable",
+  "code": "stt.service_unavailable",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": true
+ },
+ {
+  "status": 501,
+  "category": "unknown",
+  "code": "stt.unknown",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": false
+ },
+ {
+  "status": 502,
+  "category": "service_unavailable",
+  "code": "stt.service_unavailable",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": true
+ },
+ {
+  "status": 503,
+  "category": "service_unavailable",
+  "code": "stt.service_unavailable",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": true
+ },
+ {
+  "status": 504,
+  "category": "service_unavailable",
+  "code": "stt.service_unavailable",
+  "fields": {
+   "qwen_failure_kind": "websocket_handshake"
+  },
+  "again": true
+ },
+ {
+  "transport": "timeout",
+  "category": "timeout",
+  "code": "stt.timeout",
+  "fields": {
+   "qwen_failure_kind": "transport"
+  },
+  "again": true
+ },
+ {
+  "transport": "network",
+  "category": "network",
+  "code": "stt.network",
+  "fields": {
+   "qwen_failure_kind": "transport"
+  },
+  "again": true
+ }
+]

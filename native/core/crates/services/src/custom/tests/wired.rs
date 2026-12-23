@@ -1,0 +1,205 @@
+use puripuly_base::speech::{Boundary, Outcome, SourceLanguage};
+use puripuly_base::{Channel, Clock, FailureCategory, Time};
+use puripuly_network::{HttpClients, Secret};
+use puripuly_recognition::{News, Order, Refusal, Session};
+use puripuly_settings::{CustomStt, SttProvider};
+use serde_json::json;
+use std::time::Duration;
+
+use crate::custom::{Custom, Realtime};
+use crate::samples;
+use crate::session::{Effect, Event, Machine};
+use crate::stand_in::{StandIn, Talk};
+use crate::wire::WireEvent;
+
+fn service(server: &StandIn, provider: SttProvider) -> Custom {
+    let settings = CustomStt {
+        endpoint: format!("http://127.0.0.1:{}", server.port),
+        model: "whisper-1".into(),
+        ..CustomStt::default()
+    };
+    Custom::new(
+        provider,
+        settings,
+        Secret::new("test-key"),
+        HttpClients::new(),
+    )
+}
+
+async fn result(talk: &mut Talk) -> Result<Outcome, Refusal> {
+    loop {
+        match talk.news().await {
+            News::Closed { outcome, .. } => return Ok(outcome),
+            News::Lost(refusal) => return Err(refusal),
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_file_is_sent_and_its_text_comes_back() {
+    let server = StandIn::new().await;
+    let service = service(&server, SttProvider::CustomOffline);
+    let mut talk = Talk::open(&service, Channel::Own);
+    for (number, answer, text) in [
+        (1, r#"{"text": " hello "}"#, Some("hello")),
+        (2, r#"{"transcription": {"text": "there"}}"#, Some("there")),
+        (3, r#"{"text": ""}"#, None),
+    ] {
+        talk.begin(number);
+        talk.sound(number);
+        talk.end(number);
+        let (head, body) = server.reply_to_all("200 OK", answer).await;
+        assert!(head.starts_with("POST /v1/audio/transcriptions "));
+        assert!(
+            head.to_lowercase()
+                .contains("authorization: bearer test-key")
+        );
+        let wave = body.windows(4).position(|bytes| bytes == b"RIFF").unwrap();
+        assert_eq!(body[wave + 40..wave + 44], 1_024_u32.to_le_bytes());
+        let fields = String::from_utf8_lossy(&body[..wave]);
+        assert!(
+            fields.contains("name=\"file\"; filename=\"speech.wav\""),
+            "{fields}"
+        );
+        let heard = match result(&mut talk).await.unwrap() {
+            Outcome::Final(transcript) => Some(transcript.text.to_string()),
+            Outcome::Empty => None,
+            outcome => panic!("{outcome:?}"),
+        };
+        assert_eq!(heard.as_deref(), text);
+    }
+}
+
+#[tokio::test]
+async fn a_refused_file_costs_the_channel_only_what_it_must() {
+    let server = StandIn::new().await;
+    let service = service(&server, SttProvider::CustomOffline);
+    for (status, answer, code, again) in [
+        ("401 Unauthorized", "", "stt.auth_failure", Some(false)),
+        (
+            "404 Not Found",
+            "",
+            "stt.compatibility_mismatch",
+            Some(false),
+        ),
+        (
+            "400 Bad Request",
+            "no such MODEL",
+            "stt.model_unavailable",
+            Some(false),
+        ),
+        ("503 Service Unavailable", "", "stt.unreachable", Some(true)),
+        ("200 OK", "[]", "stt.compatibility_mismatch", Some(false)),
+        ("429 Too Many Requests", "", "stt.unclassified", None),
+        ("413 Payload Too Large", "", "stt.unclassified", None),
+    ] {
+        let mut talk = Talk::open(&service, Channel::Own);
+        talk.begin(1);
+        talk.sound(1);
+        talk.end(1);
+        server.reply_to_all(status, answer).await;
+        let Outcome::Failed(failure) = result(&mut talk).await.unwrap() else {
+            panic!("{status}");
+        };
+        assert_eq!(&*failure.code, code, "{status}");
+        assert!(!format!("{failure:?}").contains("MODEL"));
+        if let Some(again) = again {
+            assert_eq!(result(&mut talk).await.unwrap_err().again, again);
+            assert_eq!(talk.news().await, News::Released);
+        } else {
+            talk.begin(2);
+            talk.end(2);
+            server.reply_to_all("200 OK", r#"{"text": "next"}"#).await;
+            assert!(matches!(result(&mut talk).await, Ok(Outcome::Final(_))));
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_never_comes_is_given_up() {
+    let server = StandIn::new().await;
+    let service = service(&server, SttProvider::CustomOffline);
+    let mut offline = service
+        .offline(&SourceLanguage::Fixed("en".into()))
+        .unwrap();
+    assert_eq!(offline.within, Duration::from_secs(50));
+    offline.within = Duration::from_millis(200);
+    let mut session = Session::start(|orders, news| offline.run(orders, news, Clock::default()));
+    for event in [samples::begin(1), samples::end(1, Boundary::Silence, 1_000)] {
+        let Event::Order(order) = event else {
+            unreachable!()
+        };
+        session.orders.send(order).unwrap();
+    }
+    let mut news = Vec::new();
+    while let Some(told) = session.news.recv().await {
+        news.push(told);
+    }
+    let [
+        News::Ready(_),
+        News::Closed { outcome, .. },
+        News::Lost(refusal),
+        News::Released,
+    ] = &news[..]
+    else {
+        panic!("{news:?}");
+    };
+    assert!(matches!(outcome, Outcome::Failed(_)));
+    assert_eq!(&*refusal.failure.code, "stt.offline_total_timeout");
+    assert!(refusal.again);
+}
+
+#[tokio::test]
+async fn a_live_line_says_whether_to_come_again() {
+    let server = StandIn::new().await;
+    let service = service(&server, SttProvider::CustomRealtime);
+    let mut talk = Talk::open(&service, Channel::Own);
+    server.reply("401 Unauthorized", "").await;
+    let refusal = result(&mut talk).await.unwrap_err();
+    assert_eq!(refusal.failure.category, FailureCategory::Authentication);
+    assert!(!refusal.again);
+    for (code, again) in [
+        (None, true),
+        (Some(1000), true),
+        (Some(1008), false),
+        (Some(1011), true),
+    ] {
+        let mut talk = Talk::open(&service, Channel::Own);
+        let mut caller = server.answer().await;
+        assert_eq!(caller.read().await["type"], "session.update");
+        talk.is_ready().await;
+        talk.begin(1);
+        talk.sound(1);
+        assert_eq!(caller.read().await["type"], "input_audio_buffer.append");
+        match code {
+            Some(code) => caller.hang_up(code).await,
+            None => caller.cut(),
+        }
+        let refusal = result(&mut talk).await.unwrap_err();
+        assert_eq!(refusal.again, again, "{code:?}");
+    }
+}
+
+#[test]
+fn a_live_answer_that_never_comes_is_given_up() {
+    let mut machine = Realtime::new(false, String::new());
+    machine.on_event(Time::ZERO, Event::Wire(WireEvent::Opened));
+    machine.on_event(Time::ZERO, samples::begin(1));
+    machine.on_event(Time(100), samples::end(1, Boundary::Silence, 1_000));
+    machine.on_event(
+        Time(200),
+        samples::heard(&json!({"type": "input_audio_buffer.committed", "item_id": "one"})),
+    );
+    assert_eq!(machine.wake(), Some(Time(20_100)));
+    let effects = machine.on_event(Time(20_100), Event::Tick);
+    let told = samples::told(effects.clone());
+    assert!(told.lost.is_none(), "{effects:?}");
+    let Some(Outcome::Failed(failure)) = told.closed else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(&*failure.code, "stt.final_timeout");
+    assert!(effects.contains(&Effect::Hang(1000)));
+    let late = machine.on_event(Time(20_200), Event::Order(Order::Finish));
+    assert!(late.is_empty());
+}
