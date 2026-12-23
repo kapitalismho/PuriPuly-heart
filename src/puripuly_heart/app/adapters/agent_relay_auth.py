@@ -19,6 +19,7 @@ from puripuly_heart.app.adapters._agent_relay_http import (
     read_json,
     response_details,
     response_failure,
+    warm_connection,
 )
 from puripuly_heart.app.ports.agent_chat import (
     AgentFailureEvidence,
@@ -74,6 +75,22 @@ class AgentRelayTokenOwner:
     async def installation_id(self) -> str:
         return await self._local_installation_id()
 
+    def _http_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = agent_client(
+                "broker_token", timeout=20, allow_loopback_http=self._allow_loopback_http
+            )
+        return self._client
+
+    async def warm(self) -> None:
+        if self._token is not None and self._clock() < self._refresh_at:
+            return
+        try:
+            origin = self._broker_origin()
+        except ValueError:
+            raise AgentServiceError("service_authentication_failed") from None
+        await warm_connection(self._http_client(), origin, "broker_token")
+
     async def get_token(self) -> str:
         if self._closed:
             raise AgentServiceError("service_authentication_failed")
@@ -105,12 +122,9 @@ class AgentRelayTokenOwner:
         try:
             origin = self._broker_origin()
             endpoint = origin + "/v1/puri/token"
-            if self._client is None:
-                self._client = agent_client(
-                    "broker_token", timeout=20, allow_loopback_http=self._allow_loopback_http
-                )
+            client = self._http_client()
             bundle = await self._identity(
-                origin, partial(request_installation_rotation, self._client, origin=origin)
+                origin, partial(request_installation_rotation, client, origin=origin)
             )
             if bundle.signature_alg != "ml-dsa-44":
                 return AgentServiceError("service_authentication_failed")
@@ -123,7 +137,7 @@ class AgentRelayTokenOwner:
                 requested_at = self._clock()
                 try:
                     async with post_stream(
-                        self._client, endpoint, "broker_token", json=request
+                        client, endpoint, "broker_token", json=request
                     ) as response:
                         if response.status_code == 429:
                             return await self._rate_limited(response)

@@ -3353,6 +3353,17 @@ final class DirectLinkJoinCommand extends ClientCommand {
   };
 }
 
+final class ChatPrepareCommand extends ClientCommand {
+  const ChatPrepareCommand();
+
+  @override
+  String get name => "chat.prepare";
+
+  @override
+  Map<String, Object?> get arguments => {
+  };
+}
+
 final class ChatSendCommand extends ClientCommand {
   const ChatSendCommand({
     required this.text,

@@ -978,6 +978,7 @@ CommandArguments = TypedDict(
         "direct_link.leave": "NotRequired[NoArguments]",
         "direct_link.invite": "NotRequired[NoArguments]",
         "direct_link.join": "NotRequired[DirectLinkJoinArguments]",
+        "chat.prepare": "NotRequired[NoArguments]",
         "chat.send": "NotRequired[ChatSendArguments]",
         "chat.cancel": "NotRequired[NoArguments]",
         "chat.reset": "NotRequired[NoArguments]",

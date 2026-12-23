@@ -7,6 +7,7 @@ import re
 import secrets
 from collections import deque
 from collections.abc import Callable
+from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from time import monotonic
@@ -859,6 +860,20 @@ class AgentChatOwner:
             return
         self._started = True
         self._scope.create_task(self._listen(), name="activity", eager_start=True)
+
+    def warm(self) -> None:
+        if (
+            self._closed
+            or not self._started
+            or self._transport is None
+            or "warm-connection" in self._scope.active_task_names
+        ):
+            return
+        self._scope.create_task(self._warm(self._transport), name="warm-connection")
+
+    async def _warm(self, transport: AgentTransport) -> None:
+        with suppress(AgentTransportError):
+            await transport.warm()
 
     async def _listen(self) -> None:
         self._activity.availability = "subscribed"

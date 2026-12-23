@@ -17,7 +17,11 @@ from puripuly_heart.core.first_party_http import (
 )
 from puripuly_heart.core.http_client_logging import suppress_http_client_logs
 from puripuly_heart.core.messages import DiagnosticCategory, DiagnosticFieldValue
-from puripuly_heart.core.network_clients import external_async_client, first_party_user_agent
+from puripuly_heart.core.network_clients import (
+    KEEPALIVE_LIMITS,
+    external_async_client,
+    first_party_user_agent,
+)
 from puripuly_heart.core.network_diagnostics import classify_transport_error, safe_transport_fields
 
 AgentEndpoint = Literal["broker_token", "relay_classify", "relay_response", "relay_support"]
@@ -81,6 +85,7 @@ def agent_client(
         return external_async_client(
             follow_redirects=False,
             timeout=timeout,
+            limits=KEEPALIVE_LIMITS,
             headers={"User-Agent": first_party_user_agent()},
             policy=_AgentLoopbackProxyPolicy() if allow_loopback_http else None,
         )
@@ -102,6 +107,10 @@ async def _http_call[T](
     except _HTTP_FAILURES as exc:
         error = AgentConnectionError(exc, endpoint, response=response, streaming=streaming)
     raise error
+
+
+async def warm_connection(client: httpx.AsyncClient, origin: str, endpoint: AgentEndpoint) -> None:
+    await _http_call(client.head(origin + "/"), endpoint)
 
 
 async def close_agent_client(client: httpx.AsyncClient, endpoint: AgentEndpoint) -> None:

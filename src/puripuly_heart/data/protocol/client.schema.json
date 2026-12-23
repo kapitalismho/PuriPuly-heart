@@ -3800,6 +3800,9 @@
         "direct_link.join": {
           "$ref": "#/$defs/DirectLinkJoinArguments"
         },
+        "chat.prepare": {
+          "$ref": "#/$defs/NoArguments"
+        },
         "chat.send": {
           "$ref": "#/$defs/ChatSendArguments"
         },

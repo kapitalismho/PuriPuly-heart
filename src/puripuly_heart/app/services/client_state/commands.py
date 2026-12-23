@@ -171,6 +171,7 @@ class ClientCommands:
             "direct_link.leave": self._link_action(lambda sharing: sharing.leave()),
             "direct_link.invite": self._link_invite,
             "direct_link.join": self._link_join,
+            "chat.prepare": self._chat_prepare,
             "chat.send": self._chat_send,
             "chat.cancel": self._chat_cancel,
             "chat.reset": self._chat_reset,
@@ -891,6 +892,11 @@ class ClientCommands:
             return {"status": "unavailable"}
         self._opened = {"sign_in": action.provider}
         return {"status": "opened"}
+
+    async def _chat_prepare(self, call: Call) -> Outcome:
+        if self._service.chat.owner is not None:
+            self._service.chat.owner.warm()
+        return Outcome()
 
     async def _chat_send(self, call: Call) -> Outcome:
         owner = self._service.chat.owner
