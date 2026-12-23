@@ -1,14 +1,18 @@
-use puripuly_base::speech::{Outcome, SpeakerRun};
+use puripuly_base::speech::{Block, Boundary, Heard, Outcome, Position, Recognized, SpeakerRun};
 use puripuly_base::{Channel, Time};
 use puripuly_network::{Closed, SocketError, TransportError};
-use puripuly_recognition::{News, Order, Refusal, Speech};
+use puripuly_recognition::{News, Order, Recognition, Refusal, Speech};
+use puripuly_settings::SttProvider;
 use serde_json::{Value, json};
+use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::Message;
 
-use super::machine::{MOST_SAMPLES, SIGN_OF_LIFE_MS, START_MS};
+use super::machine::{MOST_SAMPLES, START_MS};
 use super::*;
+use crate::free_tier::{Builds, FreeTier};
 use crate::samples::{self, begin, end, heard, segment, sound, told};
 use crate::session::{Effect, Event, Machine as _};
-use crate::stand_in::{Caller, StandIn, Talk};
+use crate::stand_in::{Caller, StandIn, Talk, notices_silence};
 use crate::wire::WireEvent;
 
 fn opened(speakers: bool) -> Machine {
@@ -74,10 +78,7 @@ fn answers_become_the_texts_and_speakers_python_makes_of_them() {
                 continue;
             }
             if let Some(turn) = step["end"].as_u64() {
-                machine.on_event(
-                    Time::ZERO,
-                    end(turn, puripuly_base::speech::Boundary::Silence, 1),
-                );
+                machine.on_event(Time::ZERO, end(turn, Boundary::Silence, 1));
                 continue;
             }
             let mut found = Vec::new();
@@ -206,7 +207,7 @@ fn at_most_thirty_seconds_of_sound_wait_for_one_commit() {
             assert!(told.lost.is_none());
         }
         if number == 1 {
-            let end = end(1, puripuly_base::speech::Boundary::Deadline, 1);
+            let end = end(1, Boundary::Deadline, 1);
             machine.on_event(Time::ZERO, end);
             machine.on_event(Time::ZERO, committed(0));
         }
@@ -215,7 +216,7 @@ fn at_most_thirty_seconds_of_sound_wait_for_one_commit() {
         .lost
         .unwrap();
     assert_eq!(cause(&refusal), "scribe_manual_commit_audio_limit");
-    assert!(!refusal.again);
+    assert!(refusal.again);
 }
 
 #[test]
@@ -223,9 +224,8 @@ fn a_silent_session_sends_a_sign_of_life() {
     let mut machine = opened(false);
     machine.on_event(Time(4_000), begin(1));
     machine.on_event(Time(4_000), sound(1, 0, &[0.0; 512]));
-    let due = Time(4_000 + SIGN_OF_LIFE_MS);
-    assert_eq!(machine.wake(), Some(due));
-    let effects = machine.on_event(due, Event::Tick);
+    assert_eq!(machine.wake(), Some(Time(14_000)));
+    let effects = machine.on_event(Time(14_000), Event::Tick);
     let [Effect::Say(puripuly_network::Frame::Text(text))] = &effects[..] else {
         panic!("{effects:?}");
     };
@@ -239,7 +239,7 @@ fn a_silent_session_sends_a_sign_of_life() {
             "commit": false,
         })
     );
-    assert_eq!(machine.wake(), Some(due.after(SIGN_OF_LIFE_MS)));
+    assert_eq!(machine.wake(), Some(Time(24_000)));
 }
 
 #[test]
@@ -344,4 +344,129 @@ async fn a_lost_session_says_why() {
         drop(kept);
         assert_eq!(talk.news().await, News::Released);
     }
+}
+
+#[tokio::test]
+async fn a_dead_line_is_noticed_as_in_python() {
+    let line = line(&HttpClients::new(), &Secret::new("key")).unwrap();
+    let noticed = notices_silence(&line).await.unwrap();
+    assert_eq!(noticed.as_secs(), 40);
+}
+
+struct Ear {
+    recognition: Recognition,
+    clock: Clock,
+    position: u64,
+}
+
+impl Ear {
+    fn speak(&mut self, number: u64, blocks: usize) {
+        let segment = segment(number);
+        self.recognition.heard(Heard::Began {
+            segment,
+            onset: true,
+            ends_after_ms: 700,
+            from: Position(self.position),
+            lead: Vec::new(),
+        });
+        for _ in 0..blocks {
+            let block = Block {
+                at: Position(self.position),
+                heard: self.clock.now(),
+                samples: [0.25; 512].into(),
+                likeness: 1.0,
+                voiced: true,
+            };
+            self.position += 512;
+            self.recognition.heard(Heard::Sound {
+                segment: Some(segment),
+                block,
+            });
+        }
+        self.recognition.heard(Heard::Ended {
+            segment,
+            boundary: Boundary::Silence,
+            silence_ms: 700,
+            unfinished: false,
+            at: self.clock.now(),
+        });
+    }
+}
+
+async fn answers_commits(server: &StandIn) {
+    loop {
+        let mut caller = server.answer().await;
+        let started = json!({"message_type": "session_started", "session_id": "one"});
+        caller.tell(started).await;
+        while let Message::Text(text) = caller.heard().await {
+            if text.contains(r#""commit":true"#) {
+                let said = json!({"message_type": "committed_transcript", "text": "said"});
+                caller.tell(said).await;
+            } else if text.starts_with("gone") {
+                break;
+            }
+        }
+    }
+}
+
+async fn too_long_a_segment_fails_alone(server: &StandIn, service: Arc<dyn Service>) {
+    let clock = Clock::default();
+    let (recognition, mut recognized) = puripuly_recognition::start(Channel::Own, clock);
+    let recognizer = Recognizer {
+        provider: service.provider().into(),
+        revision: 1,
+        source: SourceLanguage::Fixed("en".into()),
+    };
+    recognition.choose(Arc::new(recognizer), service);
+    recognition.start();
+    let mut ear = Ear {
+        recognition,
+        clock,
+        position: 0,
+    };
+    let listening = async {
+        for (number, blocks, whole) in [(1, 20, true), (2, 970, false), (3, 20, true)] {
+            ear.speak(number, blocks);
+            let outcome = loop {
+                let news = timeout(Duration::from_secs(10), recognized.recv()).await;
+                if let Recognized::Closed { outcome, .. } = news.unwrap().unwrap() {
+                    break outcome;
+                }
+            };
+            match outcome {
+                Outcome::Final(_) => assert!(whole, "{number}"),
+                Outcome::Failed(failure) => {
+                    assert!(!whole, "{number}: {failure}");
+                    let why = "scribe_manual_commit_audio_limit";
+                    assert_eq!(failure.fields["recognition_cause"], why);
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    tokio::select! {
+        () = listening => {}
+        () = answers_commits(server) => {}
+    }
+}
+
+#[tokio::test]
+async fn talk_goes_on_after_a_segment_that_was_too_long() {
+    let server = StandIn::new().await;
+    let address = format!("ws://127.0.0.1:{}/realtime", server.port);
+    let scribe = move |key| {
+        let http = HttpClients::new();
+        Arc::new(Scribe::at(http, address.clone(), key, Vec::new(), false)) as Arc<dyn Service>
+    };
+    too_long_a_segment_fails_alone(&server, scribe(Secret::new("key"))).await;
+    let tier = FreeTier::new(
+        &[SttProvider::ElevenlabsScribe],
+        Builds {
+            scribe: Box::new(scribe),
+            gemini: Box::new(|_| unreachable!("not chosen")),
+            deepgram: Box::new(|_| unreachable!("not chosen")),
+        },
+    );
+    tier.set_key(&SttProvider::ElevenlabsScribe, Some(Secret::new("key")));
+    too_long_a_segment_fails_alone(&server, Arc::new(tier)).await;
 }

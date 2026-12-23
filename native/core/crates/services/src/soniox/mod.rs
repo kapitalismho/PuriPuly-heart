@@ -133,6 +133,7 @@ impl Soniox {
             headers,
             within: CONNECTING,
             farewell: FAREWELL,
+            pings: None,
         };
         let url = setup.endpoint.clone();
         Ok((machine::Soniox::new(setup), line, url))

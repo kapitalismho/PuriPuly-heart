@@ -8,7 +8,6 @@ use puripuly_base::speech::{Outcome, Recognizer, SourceLanguage};
 use puripuly_base::{Channel, Clock, FailureCategory};
 use puripuly_network::{HttpClients, Secret};
 use puripuly_recognition::{News, Order, Refusal, Service, Session, Terms};
-use reqwest::Client;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::time::sleep_until;
@@ -17,7 +16,7 @@ use uuid::Uuid;
 
 use crate::failure;
 use crate::language;
-use crate::wire::{Wire, WireEvent};
+use crate::wire::{Line, Wire, WireEvent};
 use machine::{Effect, Event, LineId, Machine, Wishes};
 
 mod machine;
@@ -76,7 +75,7 @@ impl Qwen {
         }
     }
 
-    fn dialler(&self) -> Result<Dialler, Refusal> {
+    fn line(&self) -> Result<(Line, Url), Refusal> {
         let refusal = |failure| Refusal {
             failure,
             again: false,
@@ -103,29 +102,14 @@ impl Qwen {
         let mut bearer = HeaderValue::from_str(&format!("Bearer {}", self.key.expose()))
             .map_err(|_| unusable("invalid_credential"))?;
         bearer.set_sensitive(true);
-        Ok(Dialler {
+        let line = Line {
             client: client.clone(),
-            url,
             headers: HeaderMap::from_iter([(AUTHORIZATION, bearer)]),
-        })
-    }
-}
-
-struct Dialler {
-    client: Client,
-    url: Url,
-    headers: HeaderMap,
-}
-
-impl Dialler {
-    fn dial(&self) -> Wire {
-        Wire::open(
-            &self.client,
-            self.url.clone(),
-            self.headers.clone(),
-            CONNECTING,
-            FAREWELL,
-        )
+            within: CONNECTING,
+            farewell: FAREWELL,
+            pings: None,
+        };
+        Ok((line, url))
     }
 }
 
@@ -144,9 +128,9 @@ impl Service for Qwen {
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
         let wishes = self.wishes(channel, &recognizer.source);
         let machine = Machine::new(wishes, &Uuid::new_v4().simple().to_string());
-        let dialler = self.dialler();
-        Session::start(async move |orders, news| match dialler {
-            Ok(dialler) => run(machine, &dialler, orders, &news, clock).await,
+        let line = self.line();
+        Session::start(async move |orders, news| match line {
+            Ok((line, url)) => run(machine, &line, &url, orders, &news, clock).await,
             Err(refusal) => {
                 let _ = news.send(News::Lost(refusal));
             }
@@ -156,7 +140,8 @@ impl Service for Qwen {
 
 async fn run(
     mut machine: Machine,
-    dialler: &Dialler,
+    line: &Line,
+    url: &Url,
     mut orders: UnboundedReceiver<Order>,
     news: &UnboundedSender<News>,
     clock: Clock,
@@ -167,8 +152,8 @@ async fn run(
     loop {
         for effect in effects.drain(..) {
             match effect {
-                Effect::Connect(line) => {
-                    wires.insert(line, dialler.dial());
+                Effect::Connect(id) => {
+                    wires.insert(id, Wire::open(line, url.clone()));
                 }
                 Effect::Say(line, frame) => {
                     if let Some(wire) = wires.get(&line) {

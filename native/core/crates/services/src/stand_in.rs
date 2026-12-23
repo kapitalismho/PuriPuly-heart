@@ -4,17 +4,20 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use puripuly_base::speech::{Block, Boundary, Position, Recognizer, SourceLanguage};
 use puripuly_base::{Channel, Clock, Time};
+use puripuly_network::{SocketError, TransportError};
 use puripuly_recognition::{News, Order, Service, Session};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{WebSocketStream, accept_hdr_async};
+use url::Url;
 
 use crate::samples::segment;
+use crate::wire::{Line, Wire, WireEvent};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -125,6 +128,28 @@ impl Caller {
     pub(crate) fn cut(self) {
         self.socket.get_ref().set_zero_linger().unwrap();
     }
+}
+
+pub(crate) async fn notices_silence(line: &Line) -> Option<Duration> {
+    let server = StandIn::new().await;
+    let url = format!("ws://127.0.0.1:{}", server.port);
+    let since = Instant::now();
+    let mut wire = Wire::open(line, Url::parse(&url).unwrap());
+    let caller = server.answer().await;
+    assert_eq!(wire.next().await, WireEvent::Opened);
+    tokio::time::pause();
+    let noticed = timeout(Duration::from_secs(120), wire.next()).await;
+    let after = since.elapsed();
+    tokio::time::resume();
+    drop(caller);
+    let lost = WireEvent::Lost {
+        writing: false,
+        error: SocketError::Transport(TransportError::Timeout),
+    };
+    noticed.ok().map(|event| {
+        assert_eq!(event, lost);
+        after
+    })
 }
 
 pub(crate) struct Talk {

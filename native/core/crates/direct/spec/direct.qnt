@@ -4,6 +4,7 @@ module direct {
 
   pure val OPENS_WITHIN = 60
   pure val STANDBY = 300
+  pure val REST = 1000
   pure val SENT_WITHIN = 20
   pure val HANGOVER = 5
   pure val SOUND_STOPS = 3
@@ -31,6 +32,7 @@ module direct {
     hasSpeech: bool,
     sentAgo: int,
     heardAgo: int,
+    wroteAgo: int,
     failed: bool,
   }
 
@@ -58,7 +60,7 @@ module direct {
 
   pure val NoSession = {
     stage: "none", leaving: false, standbyFor: -1, openingFor: 0, queue: [], writing: "", writingFor: 0,
-    tail: 0, tailIn: 0, used: false, hasSpeech: false, sentAgo: -1, heardAgo: -1, failed: false,
+    tail: 0, tailIn: 0, used: false, hasSpeech: false, sentAgo: -1, heardAgo: -1, wroteAgo: 0, failed: false,
   }
   pure val NoGoal = { text: false, textAgo: 0, done: false }
   pure val targets = TARGETS.indices().map(i => TARGETS[i])
@@ -95,7 +97,7 @@ module direct {
     else if (l.queue.length() > 0) {
       ...l,
       queue: l.queue.tail(), writing: if (l.queue.head()) "speech" else "sound", writingFor: 0,
-      used: true, hasSpeech: l.hasSpeech or l.queue.head(),
+      used: true, hasSpeech: l.hasSpeech or l.queue.head(), wroteAgo: 0,
     }
     else if (l.tail > 0 and l.tailIn <= 0) { ...l, tailIn: 1 }
     else l
@@ -218,14 +220,20 @@ module direct {
     }
   }
 
+  pure def rests(s: Core, l: Session): bool = and {
+    s.paused or s.quiet,
+    l.stage == "open", l.used, l.tail == 0, l.writing == "", l.queue.length() == 0,
+    not(l.hasSpeech and s.voice != "none"),
+  }
+
   pure def endOverdue(s: Core, t: int): Core = {
     val l = s.sessions.get(t)
     if (l.stage == "none") s
-    else if (l.standbyFor >= STANDBY) s.leave(t)
+    else if (l.standbyFor >= STANDBY or (s.rests(l) and l.wroteAgo >= REST)) s.leave(t)
     else if (l.stage == "opening" and l.openingFor >= OPENS_WITHIN) s.breakOff(t, "startup_failed")
     else if (l.writing != "" and l.writingFor >= SENT_WITHIN) s.breakOff(t, "transport_failed")
     else if (l.stage == "open" and l.writing == "" and l.queue.length() == 0 and l.tail > 0 and l.tailIn <= 0)
-      s.having(t, { ...l, tail: l.tail - 1, tailIn: 1, writing: "silence", writingFor: 0, used: true })
+      s.having(t, { ...l, tail: l.tail - 1, tailIn: 1, writing: "silence", writingFor: 0, used: true, wroteAgo: 0 })
     else s
   }
 
@@ -240,6 +248,7 @@ module direct {
       ...l,
       standbyFor: older(l.standbyFor), openingFor: l.openingFor + 1, writingFor: l.writingFor + 1,
       tailIn: l.tailIn - 1, sentAgo: older(l.sentAgo), heardAgo: older(l.heardAgo),
+      wroteAgo: l.wroteAgo + 1,
     })
     val overdue = aged.each((q, t) => q.endOverdue(t))
     val still = overdue.soundAgo >= SOUND_STOPS and not(overdue.paused) and not(overdue.quiet)
@@ -274,6 +283,11 @@ module direct {
   action userSpeaks = all { not(c.stopped), happens(now.sound(true)) }
 
   action userFallsSilent = all { not(c.stopped), happens(now.sound(false)) }
+
+  action mutedMicrophoneDelivers = all {
+    not(c.stopped),
+    happens(if (c.paused) now else now.sound(false)),
+  }
 
   action userMutes = all { not(c.stopped), happens(now.pause()) }
 
@@ -315,7 +329,9 @@ module direct {
     val reason = if (l.stage == "open") "transport_failed" else "startup_failed"
     all {
       l.stage == "open" or l.stage == "opening",
-      happens(now.having(t, { ...NoSession, failed: true }).note(nameOf(t)).note(reason)),
+      happens(
+        if (c.rests(l)) now.having(t, { ...NoSession, failed: l.failed })
+        else now.having(t, { ...NoSession, failed: true }).note(nameOf(t)).note(reason)),
     }
   }
 
@@ -333,15 +349,45 @@ module direct {
     all { not(c.stopped), happens(range(0, seconds * 10).foldl(now, (s, _) => s.moment())) }
   }
 
+  pure def written(l: Session): Session =
+    if (l.writing == "") l
+    else {
+      val speech = carries({ ...l, hasSpeech: false })
+      val more = l.queue.length() > 0
+      val before = if (l.writing == "speech" and l.hasSpeech) l.writingFor else l.sentAgo
+      goOn({
+        ...l,
+        queue: [], writing: "", hasSpeech: l.hasSpeech or speech, sentAgo: if (speech) 0 else before,
+        wroteAgo: if (more) 0 else l.wroteAgo,
+      })
+    }
+
+  action serverKeepsUp = {
+    nondet seconds = PASSING_TIMES.oneOf()
+    all {
+      not(c.stopped),
+      happens(range(0, seconds * 10).foldl(now.change(written), (s, _) => s.moment().change(written))),
+    }
+  }
+
   action step = any {
-    listenerPrepares, userSpeaks, userFallsSilent, userMutes, programStops, serverIsReady, soundIsWritten,
-    serverTranslates, sessionBreaks, sessionIsGone, timePasses,
+    listenerPrepares, userSpeaks, userFallsSilent, userMutes, mutedMicrophoneDelivers, programStops, serverIsReady, soundIsWritten,
+    serverTranslates, sessionBreaks, sessionIsGone, timePasses, serverKeepsUp,
   }
 
   action busyStep = any {
     userSpeaks, userFallsSilent, serverIsReady, soundIsWritten, serverTranslates, sessionBreaks, sessionIsGone, timePasses,
   }
 
+  action mutingStep = any {
+    userSpeaks, userMutes, mutedMicrophoneDelivers, serverIsReady, serverKeepsUp, serverTranslates, sessionBreaks,
+    sessionIsGone,
+  }
+
+  val restIsShort = targets.forall(t => {
+    val l = c.sessions.get(t)
+    (l.stage == "open" and c.paused and l.writing == "" and c.voice == "none") implies l.wroteAgo < 1200
+  })
   val oneSession = targets.forall(t => {
     val l = c.sessions.get(t)
     (l.leaving implies Set("none", "waiting").contains(l.stage)) and (l.stage == "waiting" implies l.leaving)
@@ -351,14 +397,15 @@ module direct {
   val nothingAfterTheStop = c.stopped implies c.voice == "none" and targets.forall(t => c.sessions.get(t).stage == "none")
   val textIsShown = targets.exists(t => c.goals.get(t).text) implies c.voice == "shown"
 
-  val safe = and { oneSession, onlyOpenSessionsWrite, everythingEnds, nothingAfterTheStop, textIsShown }
+  val safe = and { restIsShort, oneSession, onlyOpenSessionsWrite, everythingEnds, nothingAfterTheStop, textIsShown }
 
   val oneFailsAlone = told.happened.contains("first") and c.voice == "shown" and c.sessions.get(2).hasSpeech
   val waitsForTheOld = targets.exists(t => c.sessions.get(t).stage == "waiting" and c.sessions.get(t).queue.length() > 1)
   val bothTranslated = targets.forall(t => c.goals.get(t).text)
+  val restedOpen = targets.exists(t => c.rests(c.sessions.get(t)) and c.sessions.get(t).wroteAgo >= 100)
   val stalled = told.happened.contains("translation_stalled")
 }
 
 module real {
-  import direct(TARGETS = [1, 2], PASSING_TIMES = Set(1, 2, 5)).*
+  import direct(TARGETS = [1, 2], PASSING_TIMES = Set(1, 2, 5, 60)).*
 }

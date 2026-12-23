@@ -5,6 +5,7 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::Client;
 use reqwest::header::HeaderMap;
 use reqwest_websocket::{Bytes, CloseCode, Error, Message, Upgrade, WebSocket};
+use tokio::time::Instant;
 use url::Url;
 
 use crate::{TransportError, proxy_for};
@@ -35,7 +36,10 @@ pub struct Socket {
 
 pub struct Sender(SplitSink<WebSocket, Message>);
 
-pub struct Listener(SplitStream<WebSocket>);
+pub struct Listener {
+    stream: SplitStream<WebSocket>,
+    heard: Instant,
+}
 
 impl From<Error> for SocketError {
     fn from(error: Error) -> Self {
@@ -79,7 +83,10 @@ impl Socket {
         let (sender, listener) = socket.split();
         Ok(Self {
             sender: Sender(sender),
-            listener: Listener(listener),
+            listener: Listener {
+                stream: listener,
+                heard: Instant::now(),
+            },
         })
     }
 }
@@ -119,9 +126,15 @@ impl Sender {
 }
 
 impl Listener {
+    pub fn last_heard(&self) -> Instant {
+        self.heard
+    }
+
     pub async fn next(&mut self) -> Result<Frame, SocketError> {
         loop {
-            match self.0.next().await {
+            let message = self.stream.next().await;
+            self.heard = Instant::now();
+            match message {
                 Some(Ok(Message::Text(text))) => return Ok(Frame::Text(text)),
                 Some(Ok(Message::Binary(bytes))) => return Ok(Frame::Binary(bytes)),
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}

@@ -1,7 +1,7 @@
 use std::io;
 use std::time::Duration;
 
-use puripuly_base::speech::{Outcome, Transcript};
+use puripuly_base::speech::{Outcome, Position, Transcript};
 use puripuly_base::{Clock, Failure, FailureCategory};
 use puripuly_recognition::{Manners, News, Order, Refusal, Speech};
 use reqwest::header::HeaderMap;
@@ -114,6 +114,7 @@ impl Offline {
         };
         tell(News::Ready(manners()));
         let mut sound = Vec::new();
+        let mut up_to = Position::default();
         let mut finishing = false;
         while !finishing && let Some(order) = orders.recv().await {
             let (segment, expires) = match order {
@@ -125,6 +126,7 @@ impl Offline {
                     segment: Some(_),
                     block,
                 } => {
+                    up_to = Position(block.at.0 + block.samples.len() as u64);
                     sound.extend(pcm16(&block.samples));
                     continue;
                 }
@@ -141,7 +143,13 @@ impl Offline {
                 tell(closed(segment, Outcome::Expired));
                 continue;
             }
-            let asking = tokio::time::timeout(self.within, self.ask(&sound));
+            let accepted = || {
+                tell(News::Sent {
+                    segment: Some(segment),
+                    up_to,
+                });
+            };
+            let asking = tokio::time::timeout(self.within, self.ask(&sound, accepted));
             let answer = tokio::select! {
                 answer = asking => answer.unwrap_or_else(|_| Err(late())),
                 () = stopped(&mut orders, &mut finishing) => return,
@@ -162,7 +170,7 @@ impl Offline {
         }
     }
 
-    async fn ask(&self, sound: &[u8]) -> Result<String, Refused> {
+    async fn ask(&self, sound: &[u8], accepted: impl FnOnce()) -> Result<String, Refused> {
         let file = Part::bytes(wav(sound))
             .file_name("speech.wav")
             .mime_str("audio/wav")
@@ -192,6 +200,9 @@ impl Offline {
             .await
             .map_err(unreachable)?;
         let status = response.status();
+        if status < StatusCode::BAD_REQUEST {
+            accepted();
+        }
         let body = response.bytes().await.map_err(unreachable)?;
         if status >= StatusCode::BAD_REQUEST {
             let excerpt: String = String::from_utf8_lossy(&body)

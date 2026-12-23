@@ -8,6 +8,7 @@ use reqwest::header::HeaderValue;
 use tokio::time::timeout;
 use url::Url;
 
+use crate::gemini::refusal_category;
 use crate::scribe;
 use crate::{deepgram, failure, soniox};
 
@@ -29,14 +30,14 @@ impl KeyCheck {
     pub async fn run(self, key: &Secret, http: &HttpClients) -> Result<(), Failure> {
         match self {
             Self::Deepgram => deepgram::verify(http, key).await,
-            Self::Gemini => gemini(http, key, GEMINI_MODELS).await,
+            Self::Gemini => ask_gemini(http, key, GEMINI_MODELS).await,
             Self::Scribe => scribe(http, key, scribe::ENDPOINT).await,
             Self::Soniox => soniox::verify(http, key).await,
         }
     }
 }
 
-async fn gemini(http: &HttpClients, key: &Secret, address: &str) -> Result<(), Failure> {
+async fn ask_gemini(http: &HttpClients, key: &Secret, address: &str) -> Result<(), Failure> {
     let unreachable = |error: TransportError| {
         let category = match error {
             TransportError::Timeout => FailureCategory::Timeout,
@@ -63,11 +64,8 @@ async fn gemini(http: &HttpClients, key: &Secret, address: &str) -> Result<(), F
     if status == 200 {
         return Ok(());
     }
-    let category = match status {
-        402 => FailureCategory::Quota,
-        status => failure::status_category("gemini", status),
-    };
-    let mut refused = of_gemini(category);
+    let body = answer.text().await.unwrap_or_default();
+    let mut refused = of_gemini(refusal_category(status, &body));
     refused.status = Some(status);
     Err(refused)
 }
@@ -118,22 +116,49 @@ mod tests {
 
     #[tokio::test]
     async fn gemini_is_asked_for_its_models() {
-        for (reply, expected) in [
-            ("200 OK", None),
-            ("400 Bad Request", Some(("provider.invalid_response", 400))),
-            ("401 Unauthorized", Some(("provider.auth", 401))),
-            ("402 Payment Required", Some(("provider.quota", 402))),
-            ("429 Too Many Requests", Some(("provider.rate_limit", 429))),
+        let wrong_key = json!({"error": {
+            "code": 400,
+            "message": "API key not valid. Please pass a valid API key.",
+            "status": "INVALID_ARGUMENT",
+        }});
+        let other = json!({"error": {
+            "code": 400,
+            "message": "Page size is too large.",
+            "status": "INVALID_ARGUMENT",
+        }});
+        for (reply, body, expected) in [
+            ("200 OK", json!({}), None),
+            ("400 Bad Request", wrong_key, Some(("provider.auth", 400))),
+            (
+                "400 Bad Request",
+                other,
+                Some(("provider.invalid_response", 400)),
+            ),
+            ("401 Unauthorized", json!({}), Some(("provider.auth", 401))),
+            (
+                "402 Payment Required",
+                json!({}),
+                Some(("provider.unknown", 402)),
+            ),
+            (
+                "429 Too Many Requests",
+                json!({}),
+                Some(("provider.rate_limit", 429)),
+            ),
             (
                 "503 Service Unavailable",
+                json!({}),
                 Some(("provider.service_unavailable", 503)),
             ),
         ] {
             let server = StandIn::new().await;
             let address = format!("http://127.0.0.1:{}/v1beta/models", server.port);
             let (http, key) = (HttpClients::new(), Secret::new("key"));
-            let (checked, asked) =
-                tokio::join!(gemini(&http, &key, &address), server.reply(reply, "{}"));
+            let body = body.to_string();
+            let (checked, asked) = tokio::join!(
+                ask_gemini(&http, &key, &address),
+                server.reply(reply, &body)
+            );
             assert!(asked.starts_with("GET /v1beta/models HTTP/1.1"), "{asked}");
             assert!(asked.contains("x-goog-api-key: key"), "{asked}");
             let expected = expected.map(|(code, status)| (code.to_owned(), Some(status)));

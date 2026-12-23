@@ -1,16 +1,14 @@
 use std::collections::VecDeque;
-use std::time::Duration;
 
 use puripuly_base::speech::{Position, SegmentId};
 use puripuly_base::{Clock, Failure, Time};
 use puripuly_network::Frame;
 use puripuly_recognition::{News, Order, Refusal, Session};
-use reqwest::Client;
-use reqwest::header::HeaderMap;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::time::sleep_until;
 use url::Url;
 
+pub(crate) use crate::wire::Line;
 use crate::wire::{Wire, WireEvent};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,13 +67,6 @@ impl Mark {
     }
 }
 
-pub(crate) struct Line {
-    pub client: Client,
-    pub headers: HeaderMap,
-    pub within: Duration,
-    pub farewell: Duration,
-}
-
 pub(crate) fn start<M: Machine>(
     prepared: Result<(M, Line, Url), Failure>,
     clock: Clock,
@@ -102,16 +93,7 @@ pub(crate) async fn run(
     news: UnboundedSender<News>,
     clock: Clock,
 ) {
-    let open = |url| {
-        Wire::open(
-            &line.client,
-            url,
-            line.headers.clone(),
-            line.within,
-            line.farewell,
-        )
-    };
-    let mut wire = Some(open(url));
+    let mut wire = Some(Wire::open(&line, url));
     let mut listening = true;
     loop {
         let wake = machine.wake().map(|at| clock.instant(at).into());
@@ -132,7 +114,7 @@ pub(crate) async fn run(
         };
         for effect in machine.on_event(clock.now(), event) {
             match effect {
-                Effect::Open(url) => wire = Some(open(url)),
+                Effect::Open(url) => wire = Some(Wire::open(&line, url)),
                 Effect::Say(frame) => {
                     if let Some(wire) = &wire {
                         wire.say(frame);

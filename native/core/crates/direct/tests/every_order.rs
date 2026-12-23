@@ -10,11 +10,12 @@ use puripuly_direct::machine::{Effect, Event, LaneId, LaneNews, Machine};
 
 const LONGEST_MS: u64 = 30_000;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Input {
     Speak,
     Hush,
     Mute,
+    MutedZeros,
     Stop,
     Ready(usize),
     Written(usize),
@@ -79,13 +80,13 @@ impl Talk {
         }
         let news = |lane, news| Event::Lane { lane, news };
         let event = match input {
-            Input::Speak | Input::Hush if self.stopped => return None,
+            Input::Speak | Input::Hush | Input::MutedZeros if self.stopped => return None,
             Input::Speak => Event::Sound {
                 samples: Arc::from([0.5]),
                 voiced: true,
             },
-            Input::Hush => Event::Sound {
-                samples: Arc::from([0.0]),
+            Input::Hush | Input::MutedZeros => Event::Sound {
+                samples: Arc::from([if input == Input::Hush { 0.01 } else { 0.0 }]),
                 voiced: false,
             },
             Input::Mute => Event::Paused,
@@ -133,7 +134,6 @@ impl Talk {
             Input::Break(index) => {
                 let connection = &mut talk.connections[index];
                 let lane = connection.live.take()?;
-                connection.failed = true;
                 news(lane, LaneNews::Released(None))
             }
             Input::Gone(index) => {
@@ -149,7 +149,11 @@ impl Talk {
         talk.happens(event);
         for (index, connection) in talk.connections.iter().enumerate() {
             let named = matches!(input, Input::Break(broken) if broken == index);
-            assert_eq!(connection.failed, named, "{input:?} failed target {index}");
+            let rested = named && self.turn.voice.is_none() && !connection.failed;
+            assert!(
+                rested || connection.failed == named,
+                "{input:?} failed target {index}"
+            );
         }
         if matches!(input, Input::Speak) {
             let hears = |connection: &Connection| !connection.open || connection.writing;
@@ -330,7 +334,13 @@ impl Write for Fingerprint {
 
 fn explore(first: Talk, depth: usize, waits: &[u64]) {
     let targets = first.connections.len();
-    let mut inputs = vec![Input::Speak, Input::Hush, Input::Mute, Input::Stop];
+    let mut inputs = vec![
+        Input::Speak,
+        Input::Hush,
+        Input::Mute,
+        Input::MutedZeros,
+        Input::Stop,
+    ];
     inputs.extend(waits.iter().map(|wait| Input::Wait(*wait)));
     for index in 0..targets {
         inputs.extend([

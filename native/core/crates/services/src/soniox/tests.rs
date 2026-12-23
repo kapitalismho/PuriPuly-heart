@@ -5,7 +5,7 @@ mod wired;
 
 use puripuly_base::speech::{Boundary, Outcome};
 use puripuly_base::{Channel, Time};
-use puripuly_network::{Frame, HttpClients, Secret};
+use puripuly_network::{Frame, HttpClients, Secret, SocketError, TransportError};
 use serde_json::Value;
 
 use super::assembly::Hearing;
@@ -167,5 +167,32 @@ fn silence_is_added_only_where_python_adds_it() {
             serde_json::from_str::<Value>(last).unwrap()["type"],
             "finalize"
         );
+    }
+}
+
+#[test]
+fn a_line_is_resumed_only_while_the_service_remembers_it() {
+    let hearing = Hearing {
+        languages: false,
+        speakers: false,
+    };
+    let offer = serde_json::json!({
+        "type": "reconnect",
+        "reconnect_token": "one",
+        "reconnect_url": "wss://example.test/again",
+    });
+    for (silent_ms, resumed) in [(19_000, true), (20_000, false)] {
+        let mut machine = opened(Channel::Own, hearing);
+        machine.on_event(Time(1_000), samples::heard(&offer));
+        let lost = WireEvent::Lost {
+            writing: false,
+            error: SocketError::Transport(TransportError::Network),
+        };
+        let now = Time(1_000 + silent_ms);
+        let mut effects = machine.on_event(now, Event::Wire(lost));
+        effects.extend(machine.on_event(now, Event::Wire(WireEvent::Gone)));
+        let opens = |effect: &Effect| matches!(effect, Effect::Open(_));
+        assert_eq!(effects.iter().any(opens), resumed, "{effects:?}");
+        assert_eq!(samples::told(effects).lost.is_none(), resumed);
     }
 }

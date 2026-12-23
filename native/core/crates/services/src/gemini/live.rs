@@ -9,14 +9,23 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::Value;
 
-use crate::session::Line;
+use crate::wire::{Line, PINGS};
 use crate::{failure, pcm};
 
 pub(super) const ADDRESS: &str = "wss://generativelanguage.googleapis.com//ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 pub(super) const OPENS_WITHIN: Duration = Duration::from_secs(10);
 pub(super) const NORMAL: u16 = 1000;
 const FAREWELL: Duration = Duration::from_secs(1);
-const WRONG_KEY: &str = "api key not valid";
+const POLICY: [u16; 2] = [1007, 1008];
+const NOT_ALLOWED: [&str; 7] = [
+    "unregistered callers",
+    "authentication credential",
+    "permission denied",
+    "permission_denied",
+    "denied access",
+    "has been suspended",
+    "are blocked",
+];
 const NO_QUOTA: &str = "you exceeded your current quota";
 
 #[derive(Debug, Default, Deserialize)]
@@ -126,6 +135,7 @@ pub(super) fn line(http: &HttpClients, key: &Secret, trouble: Trouble) -> Result
         headers: HeaderMap::from_iter([(HeaderName::from_static("x-goog-api-key"), key)]),
         within: OPENS_WITHIN,
         farewell: FAREWELL,
+        pings: Some(PINGS),
     })
 }
 
@@ -142,20 +152,14 @@ impl Trouble {
         let mut failure = failure::socket(self.provider, self.operation, self.cause, error);
         match error {
             SocketError::Refused { status, body } => {
-                #[derive(Deserialize)]
-                struct Refused {
-                    error: Complaint,
-                }
-                if let Ok(Refused { error }) = serde_json::from_str(body)
-                    && let Some(category) = error.category(*status)
-                {
-                    failure.category = category;
-                }
+                failure.category = refusal_category(*status, body);
             }
             SocketError::Closed(closed) => {
                 let reason = closed.reason.to_lowercase();
-                if reason.starts_with(WRONG_KEY) {
-                    failure.category = FailureCategory::Authentication;
+                if closed.code.is_some_and(|code| POLICY.contains(&code))
+                    && let Some(category) = key_trouble(&reason)
+                {
+                    failure.category = category;
                 } else if reason.starts_with(NO_QUOTA) {
                     failure.category = FailureCategory::RateLimit;
                 }
@@ -177,13 +181,33 @@ impl Trouble {
     }
 }
 
+pub(crate) fn refusal_category(status: u16, body: &str) -> FailureCategory {
+    #[derive(Deserialize)]
+    struct Refused {
+        error: Complaint,
+    }
+    serde_json::from_str(body)
+        .ok()
+        .and_then(|refused: Refused| refused.error.category(status))
+        .unwrap_or_else(|| failure::status_category("gemini_transcribe", status))
+}
+
+fn key_trouble(reason: &str) -> Option<FailureCategory> {
+    if reason.contains("api key") {
+        Some(FailureCategory::Authentication)
+    } else if NOT_ALLOWED.iter().any(|words| reason.contains(words)) {
+        Some(FailureCategory::Authorization)
+    } else {
+        None
+    }
+}
+
 impl Complaint {
     fn category(&self, status: u16) -> Option<FailureCategory> {
-        let wrong_key = status == 400 && self.message.to_lowercase().starts_with(WRONG_KEY);
         match &*self.status {
             "UNAUTHENTICATED" => Some(FailureCategory::Authentication),
             "PERMISSION_DENIED" => Some(FailureCategory::Authorization),
-            _ if wrong_key => Some(FailureCategory::Authentication),
+            _ if status == 400 => key_trouble(&self.message.to_lowercase()),
             _ if status == 429 && self.is_daily() => Some(FailureCategory::Quota),
             _ => None,
         }

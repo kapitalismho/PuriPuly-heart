@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use puripuly_base::speech::{Boundary, Outcome};
+use puripuly_base::speech::{Boundary, Outcome, SourceLanguage};
 use puripuly_base::{Channel, FailureCategory, Time};
 use puripuly_network::{Closed, Frame, HttpClients, Secret, SocketError};
 use puripuly_recognition::{News, Order, Refusal};
@@ -12,7 +12,7 @@ use url::Url;
 use crate::deepgram::{Deepgram, check, machine};
 use crate::samples;
 use crate::session::{Effect, Event, Machine};
-use crate::stand_in::{StandIn, Talk};
+use crate::stand_in::{StandIn, Talk, notices_silence};
 use crate::wire::WireEvent;
 
 fn service(server: &StandIn) -> Deepgram {
@@ -137,16 +137,27 @@ async fn a_key_is_checked_by_asking_for_its_projects() {
     let address = format!("http://127.0.0.1:{}/v1/projects", server.port);
     let http = HttpClients::new();
     let key = Secret::new("test-key");
-    for (status, category) in [
-        ("200 OK", None),
-        ("401 Unauthorized", Some(FailureCategory::Authentication)),
+    for (status, body, category) in [
+        ("200 OK", "{}", None),
+        (
+            "401 Unauthorized",
+            "{}",
+            Some(FailureCategory::Authentication),
+        ),
+        (
+            "402 Payment Required",
+            r#"{"err_code":"ASR_PAYMENT_REQUIRED"}"#,
+            Some(FailureCategory::Quota),
+        ),
+        ("402 Payment Required", "{}", Some(FailureCategory::Unknown)),
         (
             "503 Service Unavailable",
+            "{}",
             Some(FailureCategory::Unavailable),
         ),
     ] {
         let (checked, asked) =
-            tokio::join!(check(&http, &key, &address), server.reply(status, "{}"));
+            tokio::join!(check(&http, &key, &address), server.reply(status, body));
         assert_eq!(checked.err().map(|failure| failure.category), category);
         assert!(
             asked
@@ -194,6 +205,29 @@ fn a_missing_answer_is_asked_for_once_more() {
     }
 }
 
+#[tokio::test]
+async fn a_dead_line_is_noticed_as_in_python() {
+    let server = StandIn::new().await;
+    let source = SourceLanguage::Fixed("en".into());
+    let (_, line, _) = service(&server).prepare(Channel::Own, &source).unwrap();
+    let noticed = notices_silence(&line).await.unwrap();
+    assert_eq!(noticed.as_secs(), 40);
+}
+
+#[test]
+fn a_silent_line_is_kept_alive_every_five_seconds() {
+    let mut machine = machine::Deepgram::new(Channel::Own);
+    machine.on_event(Time(100), Event::Wire(WireEvent::Opened));
+    let alive = Effect::Say(Frame::Text(json!({"type": "KeepAlive"}).to_string()));
+    for due in [5_100, 10_100, 15_100, 20_100] {
+        assert_eq!(machine.wake(), Some(Time(due)));
+        assert_eq!(
+            machine.on_event(Time(due), Event::Tick),
+            std::slice::from_ref(&alive)
+        );
+    }
+}
+
 #[test]
 fn every_order_gives_one_result() {
     let end = samples::end(1, Boundary::Silence, 1_000);
@@ -216,6 +250,7 @@ fn every_order_gives_one_result() {
         let ended: Cell<Option<Time>> = Cell::new(None);
         let (mut done, mut lost, mut left) = (0, 0, 0);
         let mut settled = String::new();
+        let alive = Cell::new(Time::ZERO);
         let mut watch = |now: Time, effects: Vec<Effect>| {
             for effect in effects {
                 assert_eq!(left, 0, "{path}");
@@ -241,6 +276,7 @@ fn every_order_gives_one_result() {
                     }) => transcript.text[..at].clone_into(&mut settled),
                     Effect::News(News::Lost(_)) => lost += 1,
                     Effect::Hang(_) => left += 1,
+                    Effect::Say(Frame::Text(text)) if text.contains("KeepAlive") => alive.set(now),
                     _ => {}
                 }
             }
@@ -257,6 +293,7 @@ fn every_order_gives_one_result() {
             }
             if event == Event::Tick {
                 now = machine.wake().unwrap_or(now);
+                assert!(now <= alive.get().after(5_000), "{path}: a silent line");
             }
             watch(now, machine.on_event(now, event));
         }

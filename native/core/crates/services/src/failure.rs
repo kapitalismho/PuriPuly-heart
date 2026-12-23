@@ -84,15 +84,23 @@ pub(crate) fn passing(error: &SocketError) -> bool {
 }
 
 pub(crate) fn key_check(provider: &str, error: &SocketError) -> Failure {
-    let checked = socket(provider, "key_verification", "unknown", error);
+    key_judged(
+        provider,
+        socket(provider, "key_verification", "unknown", error),
+    )
+}
+
+pub(crate) fn key_judged(provider: &str, checked: Failure) -> Failure {
     let mut failure = unverified(provider, checked.category);
     failure.status = checked.status;
-    failure.fields.extend(
-        checked
-            .fields
-            .into_iter()
-            .filter(|(name, _)| matches!(name.as_str(), "transport_error" | "ws_close_code")),
-    );
+    failure
+        .fields
+        .extend(checked.fields.into_iter().filter(|(name, _)| {
+            matches!(
+                name.as_str(),
+                "transport_error" | "ws_close_code" | "deepgram_code"
+            )
+        }));
     failure
 }
 

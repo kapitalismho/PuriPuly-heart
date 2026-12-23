@@ -1,15 +1,15 @@
-use puripuly_base::speech::{Boundary, Outcome, SourceLanguage};
+use puripuly_base::speech::{Boundary, Outcome, Position, SourceLanguage};
 use puripuly_base::{Channel, Clock, FailureCategory, Time};
 use puripuly_network::{HttpClients, Secret};
 use puripuly_recognition::{News, Order, Refusal, Session};
-use puripuly_settings::{CustomStt, SttProvider};
+use puripuly_settings::{CustomStt, RealtimeProfile, SttProvider};
 use serde_json::json;
 use std::time::Duration;
 
 use crate::custom::{Custom, Realtime};
 use crate::samples;
 use crate::session::{Effect, Event, Machine};
-use crate::stand_in::{StandIn, Talk};
+use crate::stand_in::{StandIn, Talk, notices_silence};
 use crate::wire::WireEvent;
 
 fn service(server: &StandIn, provider: SttProvider) -> Custom {
@@ -27,10 +27,16 @@ fn service(server: &StandIn, provider: SttProvider) -> Custom {
 }
 
 async fn result(talk: &mut Talk) -> Result<Outcome, Refusal> {
+    received_and_result(talk).await.1
+}
+
+async fn received_and_result(talk: &mut Talk) -> (Vec<News>, Result<Outcome, Refusal>) {
+    let mut received = Vec::new();
     loop {
         match talk.news().await {
-            News::Closed { outcome, .. } => return Ok(outcome),
-            News::Lost(refusal) => return Err(refusal),
+            News::Closed { outcome, .. } => return (received, Ok(outcome)),
+            news @ News::Sent { .. } => received.push(news),
+            News::Lost(refusal) => return (received, Err(refusal)),
             _ => {}
         }
     }
@@ -62,7 +68,13 @@ async fn a_file_is_sent_and_its_text_comes_back() {
             fields.contains("name=\"file\"; filename=\"speech.wav\""),
             "{fields}"
         );
-        let heard = match result(&mut talk).await.unwrap() {
+        let (received, result) = received_and_result(&mut talk).await;
+        let whole = News::Sent {
+            segment: Some(samples::segment(number)),
+            up_to: Position(512),
+        };
+        assert_eq!(received, [whole]);
+        let heard = match result.unwrap() {
             Outcome::Final(transcript) => Some(transcript.text.to_string()),
             Outcome::Empty => None,
             outcome => panic!("{outcome:?}"),
@@ -99,7 +111,9 @@ async fn a_refused_file_costs_the_channel_only_what_it_must() {
         talk.sound(1);
         talk.end(1);
         server.reply_to_all(status, answer).await;
-        let Outcome::Failed(failure) = result(&mut talk).await.unwrap() else {
+        let (received, result_told) = received_and_result(&mut talk).await;
+        assert_eq!(received.len(), usize::from(status == "200 OK"), "{status}");
+        let Outcome::Failed(failure) = result_told.unwrap() else {
             panic!("{status}");
         };
         assert_eq!(&*failure.code, code, "{status}");
@@ -179,6 +193,16 @@ async fn a_live_line_says_whether_to_come_again() {
         let refusal = result(&mut talk).await.unwrap_err();
         assert_eq!(refusal.again, again, "{code:?}");
     }
+}
+
+#[tokio::test]
+async fn a_live_line_does_not_ping_as_in_python() {
+    let server = StandIn::new().await;
+    let source = SourceLanguage::Fixed("en".into());
+    let profile = RealtimeProfile::Official;
+    let service = service(&server, SttProvider::CustomRealtime);
+    let (_, line, _) = service.realtime(profile, &source).unwrap();
+    assert_eq!(notices_silence(&line).await, None);
 }
 
 #[test]

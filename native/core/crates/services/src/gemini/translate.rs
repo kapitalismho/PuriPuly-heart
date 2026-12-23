@@ -64,13 +64,7 @@ impl LiveTranslation {
         let line = live::line(http, key, OPENING).and_then(|line| {
             let address = Url::parse(address.unwrap_or(live::ADDRESS))
                 .map_err(|_| OPENING.failure(FailureCategory::Configuration))?;
-            Ok(Wire::open(
-                &line.client,
-                address,
-                line.headers,
-                line.within,
-                line.farewell,
-            ))
+            Ok(Wire::open(&line, address))
         });
         let (wire, failure) = match line {
             Ok(wire) => (Some(wire), None),

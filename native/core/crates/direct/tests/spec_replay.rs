@@ -31,6 +31,7 @@ struct Talk {
     connections: [Connection; 2],
     voice: &'static str,
     happened: BTreeSet<String>,
+    keeps_up: bool,
 }
 
 impl State<Talk> for Told {
@@ -68,6 +69,7 @@ impl Talk {
             connections: [nothing(), nothing()],
             voice: "none",
             happened: BTreeSet::new(),
+            keeps_up: false,
         }
     }
 
@@ -108,6 +110,9 @@ impl Talk {
                 let connection = self.connection(lane);
                 assert!(connection.state == "open" && !connection.writing);
                 connection.writing = true;
+                if self.keeps_up {
+                    self.written(lane);
+                }
             }
             Effect::Close { lane } => {
                 let connection = self.connection(lane);
@@ -137,10 +142,10 @@ impl Talk {
         }
     }
 
-    fn sound(&mut self, voiced: bool) {
+    fn sound(&mut self, level: f32) {
         self.send(Event::Sound {
-            samples: Arc::from([0.0]),
-            voiced,
+            samples: Arc::from([level]),
+            voiced: level > 0.1,
         });
     }
 
@@ -159,8 +164,30 @@ impl Talk {
         self.send(Event::Lane { lane, news });
     }
 
+    fn written(&mut self, lane: LaneId) {
+        self.connection(lane).writing = false;
+        let news = LaneNews::Sent;
+        self.happens(Event::Lane { lane, news });
+    }
+
+    fn keep_up(&mut self, seconds: u64) {
+        self.happened.clear();
+        self.keeps_up = true;
+        for index in 0..self.connections.len() {
+            if self.connections[index].writing {
+                self.written(self.connections[index].lane.unwrap());
+            }
+        }
+        self.wait(seconds);
+        self.keeps_up = false;
+    }
+
     fn pass(&mut self, seconds: u64) {
         self.happened.clear();
+        self.wait(seconds);
+    }
+
+    fn wait(&mut self, seconds: u64) {
         let until = self.now.after(seconds * SECOND);
         while let Some(wake) = self.machine.next_wake().filter(|wake| *wake <= until) {
             self.now = wake;
@@ -184,8 +211,9 @@ impl Driver for Talk {
         switch!(step {
             init => *self = Talk::new(),
             listenerPrepares => self.send(Event::Prepare),
-            userSpeaks => self.sound(true),
-            userFallsSilent => self.sound(false),
+            userSpeaks => self.sound(0.5),
+            userFallsSilent => self.sound(0.01),
+            mutedMicrophoneDelivers => self.sound(0.0),
             userMutes => self.send(Event::Paused),
             programStops => self.send(Event::Stop),
             serverIsReady(t: usize) => self.news(t, LaneNews::Ready),
@@ -197,6 +225,7 @@ impl Driver for Talk {
             sessionBreaks(t: usize) => self.news(t, LaneNews::Released(None)),
             sessionIsGone(t: usize) => self.news(t, LaneNews::Released(None)),
             timePasses(seconds: u64) => self.pass(seconds),
+            serverKeepsUp(seconds: u64) => self.keep_up(seconds),
         })
     }
 }
@@ -221,5 +250,17 @@ fn direct_voice_follows_the_spec() -> impl Driver {
 )]
 #[cfg_attr(not(quint), ignore = "quint is not on PATH")]
 fn busy_direct_voice_follows_the_spec() -> impl Driver {
+    Talk::new()
+}
+
+#[quint_run(
+    spec = "spec/direct.qnt",
+    main = "real",
+    step = "mutingStep",
+    max_samples = 400,
+    max_steps = 60
+)]
+#[cfg_attr(not(quint), ignore = "quint is not on PATH")]
+fn muted_direct_voice_follows_the_spec() -> impl Driver {
     Talk::new()
 }

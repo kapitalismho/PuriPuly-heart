@@ -43,8 +43,8 @@ pub(super) struct Deepgram {
     turn: Option<Turn>,
 }
 
-struct Lost {
-    failure: Failure,
+pub(super) struct Lost {
+    pub failure: Failure,
     again: bool,
 }
 
@@ -414,7 +414,7 @@ fn reported(message: &Value) -> Lost {
     }
 }
 
-fn refused(error: &SocketError) -> Lost {
+pub(super) fn refused(error: &SocketError) -> Lost {
     let mut failure = failure::socket(PROVIDER, "readiness", "provider_not_ready", error);
     if let SocketError::Refused { body, .. } = error
         && let Ok(body) = serde_json::from_str::<Value>(body)

@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use puripuly_base::speech::{Block, Heard, Position};
+use puripuly_base::speech::{Block, Heard, Interruption, Position};
 use puripuly_base::voice::{VoiceEnd, Voiced};
 use puripuly_base::{Channel, Clock, FailureCategory};
 use puripuly_direct::{Direct, Languages, Setup, Trouble, translate};
@@ -13,6 +13,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::{sleep, timeout};
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{WebSocketStream, accept_async};
 
 const PATIENCE: Duration = Duration::from_secs(12);
@@ -33,11 +34,15 @@ struct Talk {
 
 impl Talk {
     async fn new(targets: &[&str]) -> Self {
+        Self::on(Channel::Own, targets).await
+    }
+
+    async fn on(channel: Channel, targets: &[&str]) -> Self {
         let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("ws://{}", server.local_addr().unwrap());
         let (heard, ear) = unbounded_channel();
         let setup = Setup {
-            channel: Channel::Own,
+            channel,
             languages: Languages {
                 source: "en".into(),
                 targets: targets.iter().map(|target| (*target).into()).collect(),
@@ -58,11 +63,15 @@ impl Talk {
     }
 
     async fn sound(&mut self, voiced: bool, blocks: usize) {
+        self.blocks([0.25; 512].into(), voiced, blocks).await;
+    }
+
+    async fn blocks(&mut self, samples: Arc<[f32]>, voiced: bool, blocks: usize) {
         for _ in 0..blocks {
             let block = Block {
                 at: Position(self.at),
                 heard: Clock::default().now(),
-                samples: [0.25; 512].into(),
+                samples: Arc::clone(&samples),
                 likeness: 0.0,
                 voiced,
             };
@@ -134,6 +143,24 @@ impl Caller {
 
     async fn hears_speech(&mut self) {
         assert!(self.read().await["realtime_input"]["audio"].is_object());
+    }
+
+    async fn hears_silence(&mut self, times: usize) {
+        let mut heard = 0;
+        while heard < times {
+            let message = self.read().await;
+            let data = message["realtime_input"]["audio"]["data"].as_str().unwrap();
+            let tail = data.len() > 4_000;
+            heard += usize::from(tail && data.trim_matches(['A', '=']).is_empty());
+        }
+    }
+
+    async fn hangs_up(mut self, reason: &str) {
+        let frame = CloseFrame {
+            code: 1008.into(),
+            reason: reason.into(),
+        };
+        self.socket.close(Some(frame)).await.unwrap();
     }
 
     async fn tell(&mut self, message: Value) {
@@ -249,9 +276,65 @@ async fn a_refused_key_ends_the_attempts() {
     );
     let cause = troubles[0].failure.causes.first().unwrap();
     assert_eq!(cause.category, FailureCategory::Authorization);
+    assert_eq!(troubles[0].action, "set_gemini_api_key");
     talk.sound(false, 4).await;
     talk.sound(true, 4).await;
     let again = timeout(Duration::from_millis(300), talk.server.accept()).await;
     assert!(again.is_err(), "a refused key was tried again");
     talk.direct.stop().await;
+}
+
+#[tokio::test]
+async fn a_leaked_key_replaces_an_outage_and_ends_the_attempts() {
+    let mut talk = Talk::new(&["ko"]).await;
+    talk.sound(true, 1).await;
+    talk.call().await.hangs_up("").await;
+    let outage = talk.troubles(1).await;
+    assert_eq!(outage[0].action, "check_gemini_connection_and_speak_again");
+    talk.sound(false, 4).await;
+    talk.sound(true, 1).await;
+    let leaked = "Your API key was reported as leaked. Please use another API key.";
+    talk.call().await.hangs_up(leaked).await;
+    let mut troubles = talk.direct.troubles();
+    let changed = troubles.wait_for(|troubles| troubles[0].action == "set_gemini_api_key");
+    let trouble = timeout(PATIENCE, changed).await.unwrap().unwrap()[0].clone();
+    assert_eq!(trouble.failure.category, FailureCategory::Authentication);
+    assert!(!format!("{trouble:?}").contains("leaked"));
+    talk.sound(false, 4).await;
+    talk.sound(true, 4).await;
+    let again = timeout(Duration::from_millis(300), talk.server.accept()).await;
+    assert!(again.is_err(), "a leaked key was tried again");
+}
+
+#[tokio::test]
+async fn a_muted_microphone_lets_the_server_finish_and_leave() {
+    let mut talk = Talk::new(&["ko"]).await;
+    talk.sound(true, 4).await;
+    let mut korean = talk.call().await;
+    korean.hears_speech().await;
+    let muted = Heard::Interrupted(Interruption::Muted);
+    talk.heard.send(muted).unwrap();
+    tokio::select! {
+        biased;
+        () = korean.hears_silence(4) => {}
+        () = talk.blocks([0.0; 512].into(), false, 100) => {
+            panic!("the muted microphone held the silence back");
+        }
+    }
+    korean.translates("네.").await;
+    assert_eq!(talk.ends().await.0, VoiceEnd::Complete);
+    sleep(Duration::from_millis(300)).await;
+    korean
+        .hangs_up("Session closed due to client inactivity.")
+        .await;
+    sleep(Duration::from_millis(200)).await;
+    assert!(talk.direct.troubles().borrow().is_empty());
+    talk.sound(true, 4).await;
+    talk.call().await.hears_speech().await;
+}
+
+#[tokio::test]
+async fn listen_opens_its_session_before_the_first_sound() {
+    let talk = Talk::on(Channel::Peer, &["ko"]).await;
+    assert_eq!(talk.call().await.target, "ko");
 }

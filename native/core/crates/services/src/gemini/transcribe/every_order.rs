@@ -35,6 +35,9 @@ struct Call {
     reported: u64,
     writing: usize,
     unended: bool,
+    talking: bool,
+    owed: usize,
+    said: Time,
     unit: Option<u64>,
     units: u64,
     frozen: bool,
@@ -52,6 +55,9 @@ impl Call {
             reported: 0,
             writing: 0,
             unended: false,
+            talking: false,
+            owed: 0,
+            said: Time::ZERO,
             unit: None,
             units: 0,
             frozen: false,
@@ -76,6 +82,13 @@ impl Call {
         let mut call = self.clone();
         match input {
             Input::Speak(level) => {
+                if call.owed > 1 {
+                    return None;
+                }
+                if level > 0.0 {
+                    call.talking = true;
+                    call.said = call.now;
+                }
                 let block = Block {
                     at: Position(call.at),
                     heard: call.now,
@@ -102,7 +115,13 @@ impl Call {
             Input::Mute => {
                 call.happens(Event::Order(Order::Interrupted(Interruption::Muted)));
             }
-            Input::Finish => call.happens(Event::Order(Order::Finish)),
+            Input::Finish => {
+                let heard = call.stream.hears();
+                let recent = call.now < call.said.after(10_000);
+                let awaited = call.unit.is_some() || (call.talking || call.owed > 0) && recent;
+                call.happens(Event::Order(Order::Finish));
+                assert!(!heard || call.hung_up != awaited, "the stop waits wrongly");
+            }
             Input::Close => call.happens(Event::Order(Order::Close)),
             Input::Written => {
                 call.writing = call.writing.checked_sub(1)?;
@@ -110,6 +129,7 @@ impl Call {
             }
             Input::Guess => call.hears(said("interimInputTranscription")),
             Input::Final => {
+                call.owed = call.owed.saturating_sub(1);
                 call.hears(said("inputTranscription"));
                 assert!(call.hung_up || call.unit.is_none(), "a final was lost");
             }
@@ -164,6 +184,7 @@ impl Call {
                     self.writing += 1;
                     if text.contains("audioStreamEnd") {
                         assert!(std::mem::take(&mut self.unended), "an end without sound");
+                        self.owed += usize::from(std::mem::take(&mut self.talking));
                     } else if text != "null" {
                         self.unended = true;
                     }
@@ -234,7 +255,12 @@ impl Call {
             self.stream.muted,
             self.stream.told_to_go,
         );
-        let waiting = (self.at - self.reported, self.writing, self.unended);
+        let recent = self
+            .said
+            .after(10_000)
+            .since(self.now.min(self.said.after(10_000)));
+        let owed = (self.talking, self.owed, recent);
+        let waiting = (self.at - self.reported, self.writing, self.unended, owed);
         (
             stage,
             preview,
@@ -265,7 +291,7 @@ fn explore(channel: Channel) {
         Input::Final,
         Input::GoAway,
         Input::Break,
-        Input::Wait(600),
+        Input::Wait(1_000),
         Input::Wait(2_000),
         Input::Wait(600_000),
     ];

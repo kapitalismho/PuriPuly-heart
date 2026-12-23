@@ -1,4 +1,4 @@
-use puripuly_base::speech::Outcome;
+use puripuly_base::speech::{Outcome, SourceLanguage};
 use puripuly_base::{Channel, FailureCategory};
 use puripuly_network::{HttpClients, Secret};
 use puripuly_recognition::{News, Order, Refusal};
@@ -8,7 +8,7 @@ use tokio_tungstenite::tungstenite::Message;
 use url::Url;
 
 use crate::soniox::{Soniox, check};
-use crate::stand_in::{Caller, StandIn, Talk};
+use crate::stand_in::{Caller, StandIn, Talk, notices_silence};
 
 fn service(server: &StandIn) -> Soniox {
     let settings = SonioxStt {
@@ -193,4 +193,12 @@ async fn a_key_is_checked_by_the_first_answer() {
         let (checked, ()) = tokio::join!(checking, answering);
         assert_eq!(checked.err().map(|failure| failure.category), category);
     }
+}
+
+#[tokio::test]
+async fn the_line_itself_does_not_ping_as_in_python() {
+    let server = StandIn::new().await;
+    let source = SourceLanguage::Fixed("en".into());
+    let (_, line, _) = service(&server).prepare(Channel::Own, &source).unwrap();
+    assert_eq!(notices_silence(&line).await, None);
 }

@@ -292,7 +292,8 @@ impl Machine {
     fn break_off(&mut self, cause: &str, effects: &mut Vec<Effect>) {
         let again = matches!(
             cause,
-            "scribe_session_time_limit_exceeded"
+            "scribe_manual_commit_audio_limit"
+                | "scribe_session_time_limit_exceeded"
                 | "scribe_insufficient_audio_activity"
                 | "scribe_rate_limited"
                 | "scribe_resource_exhausted"

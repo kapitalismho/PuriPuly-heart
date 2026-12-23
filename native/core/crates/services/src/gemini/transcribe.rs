@@ -21,6 +21,8 @@ const MOST_LANGUAGES: usize = 32;
 const MOST_TERMS: usize = 1_000;
 const LONGEST_MS: u64 = 9 * 60_000;
 const LAST_WORDS_MS: u64 = 2_000;
+const LATEST_WORDS_MS: u64 = 10_000;
+const TURN_ENDS_SAMPLES: u64 = 6_400;
 const PREVIEW_PAUSE_MS: u64 = 500;
 const PREVIEW_GRACE_MS: u64 = 600;
 
@@ -162,6 +164,14 @@ struct Unit {
     preview: Preview,
 }
 
+#[derive(Clone, Default)]
+struct Spoken {
+    talking: Option<Position>,
+    sent: Position,
+    said: Time,
+    unanswered: usize,
+}
+
 #[derive(Clone)]
 pub(super) struct Stream {
     peer: bool,
@@ -171,10 +181,44 @@ pub(super) struct Stream {
     writing: usize,
     skipped: Option<Position>,
     unended: bool,
+    spoken: Spoken,
     muted: bool,
     told_to_go: bool,
     unit: Option<Unit>,
     units: u64,
+}
+
+impl Spoken {
+    fn sound(&mut self, now: Time, up_to: Position, voiced: bool) {
+        if voiced {
+            self.end_if_quiet(up_to);
+            self.talking = Some(up_to);
+            self.said = now;
+        }
+        self.sent = up_to;
+    }
+
+    fn end_if_quiet(&mut self, up_to: Position) {
+        if self
+            .talking
+            .is_some_and(|talking| up_to.0 - talking.0 >= TURN_ENDS_SAMPLES)
+        {
+            self.end();
+        }
+    }
+
+    fn end(&mut self) {
+        self.unanswered += usize::from(self.talking.take().is_some());
+    }
+
+    fn answered(&mut self) {
+        self.end_if_quiet(self.sent);
+        self.unanswered = self.unanswered.saturating_sub(1);
+    }
+
+    fn awaits(&self, now: Time) -> bool {
+        (self.talking.is_some() || self.unanswered > 0) && now < self.said.after(LATEST_WORDS_MS)
+    }
 }
 
 impl Stream {
@@ -189,6 +233,7 @@ impl Stream {
             writing: 0,
             skipped: None,
             unended: false,
+            spoken: Spoken::default(),
             muted: false,
             told_to_go: false,
             unit: None,
@@ -213,6 +258,7 @@ impl Stream {
                     let sound = live::sound([&*block.samples]);
                     self.say(sound, Some(mark), effects);
                     self.unended = true;
+                    self.spoken.sound(now, up_to, block.voiced);
                 }
             }
             Order::End {
@@ -259,6 +305,7 @@ impl Stream {
     fn end_stream(&mut self, effects: &mut Vec<Effect>) -> bool {
         let ended = std::mem::take(&mut self.unended);
         if ended {
+            self.spoken.end();
             self.say(live::end_of_stream(), None, effects);
         }
         ended
@@ -284,11 +331,19 @@ impl Stream {
         }
     }
 
+    fn awaits_words(&self, now: Time) -> bool {
+        self.unit.is_some() || self.spoken.awaits(now)
+    }
+
     fn finish(&mut self, now: Time, effects: &mut Vec<Effect>) {
-        self.end_stream(effects);
-        self.stage = Stage::LastWords {
-            until: now.after(LAST_WORDS_MS),
-        };
+        if self.awaits_words(now) {
+            self.end_stream(effects);
+            self.stage = Stage::LastWords {
+                until: now.after(LAST_WORDS_MS),
+            };
+        } else {
+            self.leave(effects);
+        }
     }
 
     fn leave(&mut self, effects: &mut Vec<Effect>) {
@@ -352,7 +407,7 @@ impl Stream {
             effects.push(Effect::News(News::Ready(Manners {
                 continuous: true,
                 longest_session: Some(Duration::from_millis(LONGEST_MS)),
-                final_within: Duration::from_secs(10),
+                final_within: Duration::from_millis(LATEST_WORDS_MS),
                 ..Manners::default()
             })));
         }
@@ -407,6 +462,7 @@ impl Stream {
         let speech = Speech::Unit(unit.number);
         if last {
             self.unit = None;
+            self.spoken.answered();
             let outcome = if text.chars().all(char::is_whitespace) {
                 Outcome::Empty
             } else {
@@ -417,6 +473,9 @@ impl Stream {
                 outcome,
                 joined: Vec::new(),
             }));
+            if matches!(self.stage, Stage::LastWords { .. }) && !self.awaits_words(now) {
+                self.leave(effects);
+            }
         } else if match unit.preview {
             Preview::Growing => true,
             Preview::EndsAt(end) => now < end,

@@ -173,6 +173,7 @@ impl Custom {
             headers: greeting.headers,
             within: CONNECTING,
             farewell: FAREWELL,
+            pings: None,
         };
         let machine = Realtime::new(
             profile == RealtimeProfile::Official,

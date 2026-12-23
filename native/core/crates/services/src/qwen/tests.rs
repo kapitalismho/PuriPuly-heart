@@ -13,7 +13,7 @@ use tokio_tungstenite::tungstenite::Message;
 use super::machine::{CONNECTIONS, REUSE_MS, START_MS, run_task};
 use super::*;
 use crate::samples;
-use crate::stand_in::{Caller, StandIn, Talk};
+use crate::stand_in::{Caller, StandIn, Talk, notices_silence};
 
 const SPOKEN: &[f32] = &[0.0; 512];
 
@@ -123,10 +123,12 @@ fn the_first_message_is_that_of_python() {
             Secret::new("synthetic-key"),
             samples::terms(&case),
         );
-        let dialler = service.dialler().unwrap();
-        assert_eq!(dialler.url.as_str(), case["address"]);
+        let Ok((line, url)) = service.line() else {
+            panic!("the address is right");
+        };
+        assert_eq!(url.as_str(), case["address"]);
         assert_eq!(
-            dialler.headers[AUTHORIZATION],
+            line.headers[AUTHORIZATION],
             *case["headers"]["Authorization"].as_str().unwrap()
         );
         let Frame::Text(hello) = run_task(&service.wishes(channel, &source), "task") else {
@@ -642,6 +644,15 @@ fn cause(failure: &Failure) -> &str {
 fn service(server: &StandIn) -> Qwen {
     let address = format!("ws://127.0.0.1:{}/inference", server.port);
     Qwen::at(HttpClients::new(), address, Secret::new("key"), Vec::new())
+}
+
+#[tokio::test]
+async fn a_line_does_not_ping_as_in_python() {
+    let server = StandIn::new().await;
+    let Ok((line, _)) = service(&server).line() else {
+        panic!("the address is right");
+    };
+    assert_eq!(notices_silence(&line).await, None);
 }
 
 async fn starts_task(caller: &mut Caller) -> Value {

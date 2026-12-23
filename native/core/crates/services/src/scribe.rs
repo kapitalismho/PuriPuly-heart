@@ -10,6 +10,7 @@ use url::Url;
 
 use crate::failure;
 use crate::session::{Line, start};
+use crate::wire::PINGS;
 use machine::Machine;
 pub(crate) use machine::read_start;
 
@@ -99,6 +100,7 @@ pub(crate) fn line(http: &HttpClients, key: &Secret) -> Result<Line, Failure> {
         headers: HeaderMap::from_iter([(HeaderName::from_static("xi-api-key"), key)]),
         within: CONNECTING,
         farewell: FAREWELL,
+        pings: Some(PINGS),
     })
 }
 

@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::failure;
 use crate::language;
 use crate::session::{Line, start};
+use crate::wire::PINGS;
 
 const PROVIDER: &str = "deepgram";
 const MODEL: &str = "nova-3";
@@ -106,6 +107,7 @@ impl Deepgram {
             headers,
             within: CONNECTING,
             farewell: FAREWELL,
+            pings: Some(PINGS),
         };
         Ok((
             machine::Deepgram::new(channel),
@@ -159,14 +161,11 @@ async fn check(http: &HttpClients, key: &Secret, address: &str) -> Result<(), Fa
         .send()
         .await
         .map_err(|error| failed(TransportError::of(&error, false)))?;
-    match response.status().as_u16() {
-        200 => Ok(()),
-        status => Err(failure::key_check(
-            PROVIDER,
-            &SocketError::Refused {
-                status,
-                body: String::new(),
-            },
-        )),
+    let status = response.status().as_u16();
+    if status == 200 {
+        return Ok(());
     }
+    let body = response.text().await.unwrap_or_default();
+    let refused = machine::refused(&SocketError::Refused { status, body });
+    Err(failure::key_judged(PROVIDER, refused.failure))
 }

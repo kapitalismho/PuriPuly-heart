@@ -101,6 +101,7 @@ fn failures_have_pythons_category_except_for_a_wrong_key_and_quota() {
         let known = category_text(failure.category);
         let expected = match reason {
             _ if reason.starts_with("API key not valid") => "auth",
+            _ if reason.starts_with("Method doesn't allow unregistered") => "auth",
             _ if reason.starts_with("You exceeded") => "rate_limit",
             _ => row["opening"][2].as_str().unwrap(),
         };
@@ -401,7 +402,6 @@ fn a_go_away_leaves_time_for_the_last_words() {
     assert!(talk.news.is_empty());
     talk.last("the end");
     assert_eq!(talk.take_news().len(), 1);
-    talk.wait(2_000);
     assert!(talk.hung_up && talk.sounds() == 2);
 }
 
@@ -520,4 +520,178 @@ async fn a_refused_key_is_told_at_once_and_not_tried_again() {
     assert_eq!(refusal.failure.status, Some(400));
     assert!(!format!("{:?}", refusal.failure).contains("valid"));
     assert_eq!(talk.news().await, News::Released);
+}
+
+fn finish(talk: &mut Talk) {
+    talk.event(Event::Order(Order::Finish));
+}
+
+#[test]
+fn a_stop_without_open_words_is_immediate() {
+    let mut talk = Talk::new(Channel::Own);
+    for _ in 0..20 {
+        talk.speak(0.0);
+    }
+    finish(&mut talk);
+    assert!(talk.hung_up);
+
+    let mut talk = Talk::new(Channel::Own);
+    talk.speak(0.5);
+    talk.pause(Boundary::Silence, 500);
+    talk.last("one");
+    for _ in 0..20 {
+        talk.speak(0.0);
+    }
+    finish(&mut talk);
+    assert!(talk.hung_up);
+
+    let mut talk = Talk::new(Channel::Own);
+    talk.speak(0.5);
+    talk.wait(10_000);
+    finish(&mut talk);
+    assert!(
+        talk.hung_up,
+        "a noise without words delays the stop for ever"
+    );
+}
+
+#[test]
+fn a_stop_waits_for_every_sentence_without_a_final() {
+    let mut talk = Talk::new(Channel::Own);
+    talk.speak(0.5);
+    talk.pause(Boundary::Silence, 500);
+    talk.speak(0.5);
+    talk.last("one");
+    finish(&mut talk);
+    assert_eq!((talk.ends(), talk.hung_up), (2, false));
+    talk.last("two");
+    assert!(talk.hung_up);
+
+    let mut talk = Talk::new(Channel::Own);
+    talk.speak(0.5);
+    talk.last("the start of a");
+    finish(&mut talk);
+    talk.wait(1_999);
+    assert!(!talk.hung_up);
+    talk.wait(1);
+    assert!(talk.hung_up);
+
+    let mut talk = Talk::new(Channel::Own);
+    talk.speak(0.5);
+    for _ in 0..13 {
+        talk.speak(0.0);
+    }
+    talk.speak(0.5);
+    talk.last("one");
+    finish(&mut talk);
+    assert!(
+        !talk.hung_up,
+        "the second sentence of one stream was forgotten"
+    );
+}
+
+#[test]
+fn a_preview_without_its_final_delays_the_stop() {
+    let mut talk = Talk::new(Channel::Peer);
+    talk.speak(0.5);
+    talk.guess("one");
+    talk.wait(10_000);
+    finish(&mut talk);
+    assert!(!talk.hung_up);
+    talk.last("One.");
+    assert!(talk.hung_up);
+}
+
+#[test]
+fn every_refusal_of_the_key_is_a_key_problem() {
+    let trouble = Trouble {
+        provider: "gemini_transcribe",
+        operation: "readiness",
+        cause: "provider_not_ready",
+    };
+    let closed = |code: u16, reason: &str| {
+        let closed = Closed {
+            code: Some(code),
+            reason: reason.to_owned(),
+        };
+        SocketError::Closed(closed)
+    };
+    let refused = |status: u16, message: &str| {
+        let error = json!({ "code": status, "message": message, "status": "INVALID_ARGUMENT" });
+        SocketError::Refused {
+            status,
+            body: json!({ "error": error }).to_string(),
+        }
+    };
+    let (key, project) = (
+        FailureCategory::Authentication,
+        FailureCategory::Authorization,
+    );
+    let expired = "API key expired. Please renew the API key.";
+    let refusals = [
+        (
+            closed(1007, "API key not valid. Please pass a valid API key."),
+            key,
+        ),
+        (closed(1007, expired), key),
+        (closed(1008, expired), key),
+        (
+            closed(
+                1008,
+                "Your API key was reported as leaked. Please use another API key.",
+            ),
+            key,
+        ),
+        (
+            closed(1008, "API Key not found. Please pass a valid API key."),
+            key,
+        ),
+        (
+            closed(
+                1008,
+                "Method doesn't allow unregistered callers (callers without established",
+            ),
+            project,
+        ),
+        (
+            closed(
+                1008,
+                "Requests to this API generativelanguage.googleapis.com are blocked.",
+            ),
+            project,
+        ),
+        (
+            closed(1008, "Your project has been denied access."),
+            project,
+        ),
+        (refused(400, expired), key),
+        (refused(401, ""), key),
+        (
+            refused(403, "Your project has been denied access."),
+            project,
+        ),
+    ];
+    for (error, category) in refusals {
+        assert_eq!(trouble.socket(&error).category, category, "{error:?}");
+        let mut talk = Talk::new(Channel::Own);
+        talk.wire(WireEvent::Lost {
+            writing: false,
+            error: error.clone(),
+        });
+        assert!(
+            matches!(&talk.take_news()[..], [News::Lost(refusal)] if !refusal.again),
+            "{error:?} is tried again"
+        );
+    }
+    let others = [
+        closed(1008, "Session closed due to client inactivity."),
+        closed(1008, "models/x is not found for API version v1beta"),
+        closed(1007, "Request contains an invalid argument."),
+        closed(1011, "Internal error encountered."),
+        refused(400, "User location is not supported for the API use."),
+    ];
+    for error in others {
+        let category = trouble.socket(&error).category;
+        assert!(category != key && category != project, "{error:?}");
+    }
 }

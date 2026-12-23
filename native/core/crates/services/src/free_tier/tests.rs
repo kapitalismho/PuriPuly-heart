@@ -377,11 +377,14 @@ impl World {
                 });
             }
         } else if let Some(ticket) = self.serving {
-            for (kind, _) in KINDS {
+            for (kind, again) in KINDS {
                 one(&|world| {
                     world.refused(ticket, kind);
                     let walk = Walk::among(&Name::IN_ORDER, true);
-                    let told = refusal(failed(kind));
+                    let told = Refusal {
+                        again,
+                        ..refusal(failed(kind))
+                    };
                     let told = world.standing.lost(&walk, ticket, told);
                     let current = world.keys[ticket.name as usize] == ticket.key;
                     let moves = kind == "auth"
@@ -389,7 +392,8 @@ impl World {
                         || kind == "unpaid" && ticket.name != Name::Scribe;
                     let another = Name::IN_ORDER.iter().any(|name| world.may(*name));
                     let out = world.out[ticket.name as usize];
-                    assert_eq!(told.again, (moves || out) && another, "{world:?}");
+                    let expected = again || (moves || out) && another;
+                    assert_eq!(told.again, expected, "{world:?}");
                     world.serving = None;
                 });
             }

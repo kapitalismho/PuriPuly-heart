@@ -11,10 +11,11 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{oneshot, watch};
 use tokio::time::sleep_until;
 
-use crate::machine::{Effect, Event, LaneId, LaneNews, Languages, Machine, Sound};
+use crate::machine::{Effect, Event, LaneId, LaneNews, Languages, Machine, Sound, is_refusal};
 
 const COMPONENT: &str = "provider.gemini_live_translate";
 const CODES: &str = "gemini_live_translate";
+const SET_KEY: &str = "set_gemini_api_key";
 
 pub struct Setup {
     pub channel: Channel,
@@ -103,7 +104,7 @@ impl Trouble {
 
     fn new(channel: Channel, target: &Arc<str>, reason: &str, cause: Option<Failure>) -> Self {
         let (action, category) = match reason {
-            "credential_required" => ("set_gemini_api_key", FailureCategory::Authentication),
+            "credential_required" => (SET_KEY, FailureCategory::Authentication),
             "credential_read_failed" => {
                 ("retry_gemini_credential_read", FailureCategory::Unavailable)
             }
@@ -114,6 +115,9 @@ impl Trouble {
             "translation_stalled" => ("speak_again", FailureCategory::Timeout),
             _ => ("speak_again", FailureCategory::Unavailable),
         };
+        let refused = cause.as_ref().filter(|cause| is_refusal(cause));
+        let (action, category) =
+            refused.map_or((action, category), |cause| (SET_KEY, cause.category));
         let known = language_info(target).map_or("unknown", |language| language.code);
         let code = format!("{CODES}.{reason}");
         let mut failure = Failure::new(COMPONENT, "voice_translate", &code, category)
@@ -220,11 +224,13 @@ impl Owner {
             } => {
                 let trouble = Trouble::new(self.setup.channel, &target, reason.as_str(), cause);
                 self.troubles.send_if_modified(|troubles| {
-                    let new = troubles.iter().all(|known| known.target != target);
-                    if new {
-                        troubles.push(trouble);
+                    let known = troubles.iter_mut().find(|known| known.target == target);
+                    match known {
+                        Some(known) if trouble.action == SET_KEY => *known = trouble,
+                        Some(_) => return false,
+                        None => troubles.push(trouble),
                     }
-                    new
+                    true
                 });
             }
             Effect::Working { target } => {

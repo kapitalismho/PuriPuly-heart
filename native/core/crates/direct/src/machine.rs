@@ -28,6 +28,7 @@ const STALLED_MS: u64 = 5_000;
 const DISPLAY_CUT_MS: u64 = 6_000;
 const DISPLAY_GRACE_MS: u64 = 1_500;
 const QUIET_MS: u64 = 300;
+const REST_MS: u64 = 100_000;
 const TAIL_MS: u64 = 100;
 const TAIL_FRAMES: u32 = 30;
 const TAIL_AFTER_TEXT: u32 = 9;
@@ -138,6 +139,7 @@ struct Lane {
     used: bool,
     has_speech: bool,
     speech_sent: Option<Time>,
+    last_sent: Option<Time>,
     heard: Option<Time>,
     source_at: Option<Time>,
     translated_at: Option<Time>,
@@ -244,6 +246,7 @@ impl Lane {
             used: false,
             has_speech: false,
             speech_sent: None,
+            last_sent: None,
             heard: None,
             source_at: None,
             translated_at: None,
@@ -287,6 +290,7 @@ impl Lane {
 
     fn send(&mut self, now: Time, packet: Packet, effects: &mut Vec<Effect>) {
         self.used = true;
+        self.last_sent = Some(now);
         self.has_speech |= packet.speech;
         self.writing = Some(Writing {
             speech: packet.speech,
@@ -419,7 +423,12 @@ impl Machine {
     pub fn next_wake(&self) -> Option<Time> {
         let lanes = self.places.iter().filter_map(|place| place.lane.as_ref());
         lanes
-            .filter_map(Lane::next_wake)
+            .filter_map(|lane| {
+                [lane.next_wake(), self.leaves_at(lane)]
+                    .into_iter()
+                    .flatten()
+                    .min()
+            })
             .chain(self.tick)
             .chain(self.quiet_at())
             .min()
@@ -432,10 +441,14 @@ impl Machine {
     fn end_overdue(&mut self, now: Time, effects: &mut Vec<Effect>) {
         let due = |at: Option<Time>| at.is_some_and(|at| at <= now);
         for index in 0..self.places.len() {
+            let Some(lane) = &self.places[index].lane else {
+                continue;
+            };
+            let rested = due(self.leaves_at(lane));
             let Some(lane) = &mut self.places[index].lane else {
                 continue;
             };
-            if due(lane.standby) {
+            if rested || due(lane.standby) {
                 self.leave(index, effects);
             } else if matches!(lane.stage, Stage::Opening { until } if until <= now) {
                 self.fail(index, Reason::StartupFailed, None, effects);
@@ -453,6 +466,21 @@ impl Machine {
             self.tick = None;
             self.settle(now, effects);
         }
+    }
+
+    fn rests(&self, lane: &Lane) -> bool {
+        (self.paused || self.quiet)
+            && lane.stage == Stage::Open
+            && lane.used
+            && lane.tail == 0
+            && lane.writing.is_none()
+            && lane.queue.is_empty()
+            && !(lane.has_speech && self.turn.voice.is_some())
+    }
+
+    fn leaves_at(&self, lane: &Lane) -> Option<Time> {
+        let last = lane.last_sent.filter(|_| self.rests(lane))?;
+        Some(last.after(REST_MS))
     }
 
     fn quiet_at(&self) -> Option<Time> {
@@ -538,6 +566,10 @@ impl Machine {
         effects: &mut Vec<Effect>,
     ) {
         let lane_of = |place: &Place| place.lane.as_ref().map(|lane| lane.id);
+        let lanes = self.places.iter().filter_map(|place| place.lane.as_ref());
+        let rested = lanes
+            .into_iter()
+            .any(|lane| lane.id == id && self.rests(lane));
         let Some(place) = self
             .places
             .iter_mut()
@@ -556,7 +588,9 @@ impl Machine {
                     target: Arc::clone(&place.language),
                 });
             }
-        } else if let Some(lane) = place.lane.take() {
+        } else if let Some(lane) = place.lane.take()
+            && !rested
+        {
             place.failed_burst = Some(self.burst);
             place.refused = cause.as_ref().is_some_and(is_refusal);
             let reason = if lane.stage == Stage::Open {
@@ -578,6 +612,9 @@ impl Machine {
     }
 
     fn sound(&mut self, now: Time, samples: Arc<[f32]>, voiced: bool, effects: &mut Vec<Effect>) {
+        if self.paused && samples.iter().all(|sample| *sample == 0.0) {
+            return;
+        }
         let resumed = mem::take(&mut self.paused);
         if mem::take(&mut self.quiet) || resumed {
             for lane in self.lanes_mut() {
@@ -1224,7 +1261,7 @@ impl Machine {
     }
 }
 
-fn is_refusal(cause: &Failure) -> bool {
+pub(crate) fn is_refusal(cause: &Failure) -> bool {
     matches!(
         cause.category,
         FailureCategory::Authentication | FailureCategory::Authorization
