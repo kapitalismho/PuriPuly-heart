@@ -8,9 +8,11 @@ import 'package:flutter/widgets.dart';
 
 import '../app/model.dart';
 import '../app/covers.dart';
+import '../app/nav.dart';
 import '../app/shell.dart';
 import '../core/language_order.dart';
 import '../screens/deck.dart';
+import '../ui/covered.dart';
 import '../ui/fit_text.dart';
 import '../ui/fonts.dart';
 import '../ui/icons.dart';
@@ -25,9 +27,10 @@ import 'timeline.dart';
 enum _Phase { waiting, playing, asking }
 
 class FirstRun extends StatefulWidget {
-  const FirstRun({super.key, required this.dashboard});
+  const FirstRun({super.key, required this.dashboard, required this.returning});
 
   final GlobalKey dashboard;
+  final bool returning;
 
   @override
   State<FirstRun> createState() => _FirstRunState();
@@ -39,11 +42,15 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
 
   late final AppModel _app = context.app;
   late final _ticker = createTicker(_tick);
+  late final _sway = EndlessMotion(
+    vsync: this,
+    duration: const Duration(milliseconds: 9000),
+  );
   late final _fade = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 200),
-    value: 1,
-  );
+    value: _app.nav.visit == 0 ? 1 : 0,
+  )..forward();
   final _focus = FocusScopeNode(debugLabel: 'first run');
   final _frame = ValueNotifier(0);
   String? _mine;
@@ -52,10 +59,11 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   Ending? _ending;
   _Phase _phase = _Phase.waiting;
   Duration _last = Duration.zero;
-  double _idle = 0;
   double _time = 0;
   double? _skip;
   bool _touched = false;
+  bool _leaving = false;
+  double _rolled = 0;
   Color? _title;
   _Grid? _grid;
 
@@ -65,8 +73,36 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    _ticker.start();
+    _sway
+      ..addListener(_swayed)
+      ..play();
     _app.core.catalog.addListener(_localeChanged);
+    if (widget.returning) {
+      _answer();
+      _app.core.settings.addListener(_settingsChanged);
+    }
+  }
+
+  bool _answer() {
+    final settings = _app.core.settings;
+    final own = settings.text('languages.source');
+    final target = settings.text('languages.target');
+    final known = own.isNotEmpty && target.isNotEmpty;
+    final mine = known ? own : _own;
+    final first = known ? target : suggestions(mine).first;
+    if (mine == _mine && first == _first || _ending?.dashboard != null) {
+      return false;
+    }
+    _mine = mine;
+    _first = first;
+    _ending = Ending(code: first, key: 0);
+    return true;
+  }
+
+  void _settingsChanged() {
+    if (_answer()) {
+      setState(_make);
+    }
   }
 
   @override
@@ -79,7 +115,9 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   @override
   void dispose() {
     _app.core.catalog.removeListener(_localeChanged);
+    _app.core.settings.removeListener(_settingsChanged);
     _ticker.dispose();
+    _sway.dispose();
     _fade.dispose();
     _focus.dispose();
     _frame.dispose();
@@ -116,24 +154,21 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     _ticker.start();
   }
 
+  void _swayed() {
+    final half = _sway.value * 2;
+    film.sway = half < 1
+        ? Ease.soft.transform(half)
+        : 1 - Ease.soft.transform(half - 1);
+    _frame.value++;
+  }
+
   void _tick(Duration elapsed) {
     final passed = math.min(
       (elapsed - _last).inMicroseconds / 1000,
       _longestStep,
     );
     _last = elapsed;
-    switch (_phase) {
-      case _Phase.waiting:
-        _idle = (_idle + passed) % 9000;
-        final half = _idle / 4500;
-        film.sway = half < 1
-            ? Ease.soft.transform(half)
-            : 1 - Ease.soft.transform(half - 1);
-        _frame.value++;
-      case _Phase.playing:
-        _play(passed);
-      case _Phase.asking:
-    }
+    _play(passed);
   }
 
   void _play(double passed) {
@@ -171,13 +206,42 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
 
   Future<void> _finish() async {
     await _fade.reverse();
-    _app.firstRun.value = false;
+    _app.closeIntro();
   }
 
-  void _begin() => setState(() {
-    _phase = _Phase.playing;
-    _make();
-  });
+  void _leave() {
+    if (widget.returning && !_leaving) {
+      _leaving = true;
+      _sway.rest();
+      _ticker.stop();
+      unawaited(_finish());
+    }
+  }
+
+  void _roll(double delta) {
+    if (_phase != _Phase.waiting || _app.nav.place != Place.about) {
+      return;
+    }
+    _rolled = math.min(0, _rolled + delta);
+    if (_rolled <= -60) {
+      _leave();
+    }
+  }
+
+  void _begin() {
+    if (_leaving) {
+      return;
+    }
+    if (_app.nav.place != Place.dash) {
+      _app.nav.go(Place.dash, arrival: Arrival.still);
+    }
+    _sway.rest();
+    setState(() {
+      _phase = _Phase.playing;
+      _make();
+    });
+    _resume();
+  }
 
   void _next() {
     if (_phase != _Phase.playing || _skip != null) {
@@ -244,6 +308,7 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     _touched = true;
     if (event.buttons & kBackMouseButton != 0) {
       _closeGrid();
+      _leave();
     }
   }
 
@@ -290,6 +355,10 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
         _next();
       case _Phase.asking when back:
         _closeGrid();
+      case _ when back && widget.returning:
+        _leave();
+      case _Phase.waiting when key == LogicalKeyboardKey.pageUp:
+        _roll(-60);
       default:
         return KeyEventResult.ignored;
     }
@@ -301,6 +370,12 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     opacity: _fade,
     child: Listener(
       onPointerDown: _press,
+      onPointerSignal: (event) {
+        if (event is PointerScrollEvent) {
+          _roll(event.scrollDelta.dy * View.of(context).devicePixelRatio);
+        }
+      },
+      onPointerPanZoomUpdate: (event) => _roll(-event.panDelta.dy * 2),
       child: FocusScope(
         node: _focus,
         autofocus: true,
@@ -476,7 +551,8 @@ class _QuestionKeysState extends State<_QuestionKeys>
   @override
   void initState() {
     super.initState();
-    _rest(500);
+    covered.addListener(_settle);
+    _settle();
   }
 
   @override
@@ -489,6 +565,7 @@ class _QuestionKeysState extends State<_QuestionKeys>
 
   @override
   void dispose() {
+    covered.removeListener(_settle);
     _pause?.cancel();
     _nudge.dispose();
     super.dispose();
@@ -502,7 +579,7 @@ class _QuestionKeysState extends State<_QuestionKeys>
   void _settle() {
     _pause?.cancel();
     _nudge.value = 0;
-    if (!_calm && !widget.covered) {
+    if (!_calm && !widget.covered && !covered.value) {
       _rest(500);
     }
   }

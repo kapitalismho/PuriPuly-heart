@@ -19,9 +19,12 @@ import 'links.dart';
 import 'native.dart';
 import 'nav.dart';
 import 'needs.dart';
+import 'preview.dart';
 import 'toasts.dart';
 
 enum Power { talk, listen, translation, captions }
+
+enum Intro { newcomer, returning }
 
 final class Reversal {
   const Reversal(this.direction, this.keys);
@@ -56,15 +59,19 @@ extension AppContext on BuildContext {
 }
 
 final class AppModel {
-  AppModel({required List<String> arguments}) : this._(settingsFile(arguments));
+  AppModel({required List<String> arguments})
+    : this._(
+        settingsFile(arguments),
+        previews: arguments.contains('--debug-ui-preview'),
+      );
 
-  AppModel._(File settings)
+  AppModel._(File settings, {required bool previews})
     : _themeFile = File('${settings.path}.theme'),
       _newcomer = File('${settings.path}.first-run'),
-      firstRun = ValueNotifier(false) {
+      _introduced = File('${settings.path}.intro') {
     newcomer = _newcomer.existsSync() || _untouched(settings);
-    firstRun.value = newcomer;
     if (newcomer) {
+      intro.value = Intro.newcomer;
       _newcomer
         ..parent.createSync(recursive: true)
         ..writeAsStringSync('');
@@ -82,8 +89,9 @@ final class AppModel {
     core.phase.addListener(_phase);
     core.live.addListener(_spoken);
     nav.addListener(_moved);
-    firstRun.addListener(_moved);
+    intro.addListener(_moved);
     window.onClose = () => unawaited(leave());
+    preview = previews ? Preview(this) : null;
   }
 
   String get logFolder =>
@@ -105,6 +113,7 @@ final class AppModel {
 
   final File _themeFile;
   final File _newcomer;
+  final File _introduced;
   final window = NativeWindow();
   final nav = Nav();
   final toasts = Toasts();
@@ -121,10 +130,12 @@ final class AppModel {
   final openedKeyCards = <String>{};
   FocusNode? entryFocus;
   late final CoreState core;
-  final ValueNotifier<bool> firstRun;
+  final intro = ValueNotifier<Intro?>(null);
   late final bool newcomer;
   late final ValueNotifier<bool> dark;
-  bool chatResting = true;
+  late final Preview? preview;
+  bool chatNewest = true;
+  bool chatOldest = true;
   int _navigated = 0;
   bool _letterShown = false;
   bool _leaving = false;
@@ -136,6 +147,30 @@ final class AppModel {
   void start() {
     unawaited(core.link.start());
     _moved();
+  }
+
+  Future<void> greet() async {
+    if (!newcomer && !_introduced.existsSync() && !await window.playing()) {
+      intro.value = Intro.returning;
+    }
+  }
+
+  void showIntro() => intro.value = Intro.returning;
+
+  void closeIntro() {
+    if (intro.value == Intro.returning && !core.rehearsing) {
+      _markIntroduced();
+    }
+    intro.value = null;
+    _openLetter();
+  }
+
+  void _markIntroduced() {
+    try {
+      _introduced.writeAsStringSync('');
+    } on FileSystemException catch (error) {
+      core.journal.write('$error');
+    }
   }
 
   Future<void> leave() async {
@@ -197,6 +232,7 @@ final class AppModel {
       final reply = await core.settings.apply(languages);
       if (reply.done) {
         await _newcomer.delete();
+        _markIntroduced();
         return;
       }
       if (reply.operation != null || reply.refusal != null) {
@@ -706,12 +742,12 @@ final class AppModel {
   void _moved() {
     toasts
       ..covered = nav.covers.isNotEmpty
-      ..firstRun = firstRun.value;
+      ..introducing = intro.value != null;
     if (!_choosing && core.settings.holding) {
       unawaited(core.settings.settle().then(report));
     }
     if (nav.covers.isEmpty &&
-        !firstRun.value &&
+        intro.value == null &&
         (nav.place == Place.dash || nav.place == Place.chat)) {
       focusEntry();
     }
@@ -840,44 +876,63 @@ final class AppModel {
     if (launch == null) {
       return;
     }
-    if (launch.founderLetter && !_letterShown) {
+    _openLetter();
+    if (launch.update case final update?) {
+      tellUpdate(
+        update.version,
+        update.url,
+        onGone: () => _dismiss(LaunchDismissCommandItem.update),
+      );
+    }
+    if (launch.starPrompt) {
+      askStar(
+        onGone: ({required opened}) =>
+            _dismiss(LaunchDismissCommandItem.starPrompt, opened: opened),
+      );
+    }
+  }
+
+  void _openLetter() {
+    if ((core.launch.value?.founderLetter ?? false) &&
+        !_letterShown &&
+        intro.value == null) {
       _letterShown = true;
       nav.open(LetterCover());
     }
-    if (launch.update case final update?) {
+  }
+
+  void tellUpdate(String version, String url, {VoidCallback? onGone}) =>
       toasts.show(
         Toast(
           id: 'update',
-          text: () => text('update.available', {'version': update.version}),
+          text: () => text('update.available', {'version': version}),
           tone: ToastTone.hot,
           stay: const Duration(seconds: 30),
           priority: 1,
           background: true,
           action: () => text('update.download'),
-          onAction: () => open(update.url),
-          onGone: () => _dismiss(LaunchDismissCommandItem.update),
+          onAction: () => open(url),
+          onGone: onGone,
         ),
       );
-    }
-    if (launch.starPrompt) {
-      var opened = false;
-      toasts.show(
-        Toast(
-          id: 'star',
-          text: () => text('github_star.snackbar.message'),
-          stay: const Duration(seconds: 8),
-          priority: 0,
-          background: true,
-          action: () => text('github_star.snackbar.action'),
-          onAction: () {
-            opened = true;
-            open(repositoryUrl);
-          },
-          onGone: () =>
-              _dismiss(LaunchDismissCommandItem.starPrompt, opened: opened),
-        ),
-      );
-    }
+
+  void askStar({void Function({required bool opened})? onGone}) {
+    var opened = false;
+    toasts.show(
+      Toast(
+        id: 'star',
+        text: () => text('github_star.snackbar.message'),
+        stay: const Duration(seconds: 8),
+        priority: 0,
+        background: true,
+        action: () => text('github_star.snackbar.action'),
+        onAction: () {
+          opened = true;
+          open(repositoryUrl);
+        },
+        onGone: () => onGone?.call(opened: opened),
+      ),
+    );
   }
 
   void _dismiss(LaunchDismissCommandItem item, {bool? opened}) =>

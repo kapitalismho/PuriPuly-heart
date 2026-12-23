@@ -24,7 +24,7 @@ final class AppKeys {
   }
 
   void _pointer(PointerEvent event) {
-    if (event is! PointerDownEvent || app.firstRun.value) {
+    if (event is! PointerDownEvent || app.intro.value != null) {
       return;
     }
     if (event.buttons & kBackMouseButton != 0) {
@@ -40,7 +40,7 @@ final class AppKeys {
   }
 
   KeyEventResult _key(KeyEvent event) {
-    if (event is KeyUpEvent || app.firstRun.value) {
+    if (event is KeyUpEvent || app.intro.value != null) {
       return KeyEventResult.ignored;
     }
     final field = _field;
@@ -163,6 +163,9 @@ final class AppKeys {
       };
       if (step != 0 && nav.place.pages > 1) {
         return () => nav.turn(step);
+      }
+      if (step > 0 && nav.place == Place.about) {
+        return app.showIntro;
       }
     }
     if (field == null &&

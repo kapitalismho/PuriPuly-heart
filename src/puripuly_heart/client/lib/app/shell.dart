@@ -17,6 +17,7 @@ import 'covers.dart';
 import 'keys.dart';
 import 'model.dart';
 import 'nav.dart';
+import 'preview.dart';
 import 'stage.dart';
 import 'toasts.dart';
 
@@ -158,13 +159,14 @@ class _WindowState extends State<_Window> {
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: context.app.firstRun,
-    builder: (context, first, child) => Stack(
+    valueListenable: context.app.intro,
+    builder: (context, intro, child) => Stack(
       fit: StackFit.expand,
       children: [
-        Shut(shut: first, child: child!),
-        if (first) FirstRun(dashboard: _dashboard),
-        _OverBar(raised: !first),
+        Shut(shut: intro != null, child: child!),
+        if (intro != null)
+          FirstRun(dashboard: _dashboard, returning: intro == Intro.returning),
+        _OverBar(raised: intro == null),
       ],
     ),
     child: RepaintBoundary(
@@ -304,9 +306,47 @@ class _TitleKeys extends StatelessWidget {
         null when nav.place == Place.about => tones.onActive,
         _ => null,
       };
-      return TitleKeys(ink: ink);
+      final preview = context.app.preview;
+      return TitleKeys(
+        ink: ink,
+        leading: preview == null ? null : _PreviewKeys(preview, ink: ink),
+      );
     },
   );
+}
+
+class _PreviewKeys extends StatelessWidget {
+  const _PreviewKeys(this.preview, {required this.ink});
+
+  final Preview preview;
+  final Color? ink;
+
+  @override
+  Widget build(BuildContext context) {
+    final tones = Tones.of(context);
+    Widget key(String word, VoidCallback onTap, {bool on = false}) =>
+        WordButton(
+          onTap: onTap,
+          focusable: false,
+          label: word,
+          ink: ink ?? (on ? tones.primary : tones.label),
+          builder: (context, hover, down) => Container(
+            height: 48,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            alignment: Alignment.center,
+            child: FitText(word, size: 16),
+          ),
+        );
+    return ListenableBuilder(
+      listenable: preview,
+      builder: (context, _) => Row(
+        children: [
+          if (preview.staged) key('NEXT', preview.next, on: true),
+          key('DBG', preview.toggle, on: preview.staged),
+        ],
+      ),
+    );
+  }
 }
 
 class TitleKeys extends StatelessWidget {

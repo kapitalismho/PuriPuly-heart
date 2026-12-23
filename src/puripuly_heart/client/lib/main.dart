@@ -22,7 +22,10 @@ Future<void> main(List<String> arguments) async {
     model.core.journal.write('$error\n$stack');
     return false;
   };
-  await (model.firstRun.value ? loadUiFonts() : loadUiFont(model.text.locale));
+  await model.greet();
+  await (model.intro.value == null
+      ? loadUiFont(model.text.locale)
+      : loadUiFonts());
   runApp(AppWindow(model: model));
   model.start();
   await loadUiFonts();

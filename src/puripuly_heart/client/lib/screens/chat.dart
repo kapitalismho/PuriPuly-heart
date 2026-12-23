@@ -17,10 +17,10 @@ import '../ui/fonts.dart';
 import '../ui/glide.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
-import '../ui/marked_text.dart';
 import '../ui/press.dart';
 import '../ui/rise.dart';
 import '../ui/slab.dart';
+import '../ui/spoken_text.dart';
 import '../ui/tokens.dart';
 import 'dashboard.dart';
 
@@ -349,7 +349,9 @@ class _TalkState extends State<_Talk> {
   final _thread = GlobalKey();
   late final _controller = _ReadingController(
     () => _thread.currentContext?.findRenderObject() as RenderFlex?,
-    (resting) => _app.chatResting = resting,
+    ({required newest, required oldest}) => _app
+      ..chatNewest = newest
+      ..chatOldest = oldest,
   );
   final _shown = <String, int>{};
   final _spokenAs = <String, String>{};
@@ -361,7 +363,9 @@ class _TalkState extends State<_Talk> {
   @override
   void initState() {
     super.initState();
-    _app.chatResting = true;
+    _app
+      ..chatNewest = true
+      ..chatOldest = true;
     _app.core.chat.addListener(_changed);
     _app.core.chatMessages.addListener(_changed);
     _app.core.catalog.addListener(_changed);
@@ -592,11 +596,13 @@ class _TalkState extends State<_Talk> {
   }
 }
 
+typedef _Reached = void Function({required bool newest, required bool oldest});
+
 class _ReadingController extends GlideController {
-  _ReadingController(this.thread, this.onRest);
+  _ReadingController(this.thread, this.onReached);
 
   final RenderFlex? Function() thread;
-  final ValueChanged<bool> onRest;
+  final _Reached onReached;
 
   @override
   ScrollPosition createScrollPosition(
@@ -605,7 +611,7 @@ class _ReadingController extends GlideController {
     ScrollPosition? oldPosition,
   ) => _ReadingPosition(
     thread: thread,
-    onRest: onRest,
+    onReached: onReached,
     physics: physics,
     context: context,
     oldPosition: oldPosition,
@@ -615,7 +621,7 @@ class _ReadingController extends GlideController {
 class _ReadingPosition extends GlidePosition {
   _ReadingPosition({
     required this.thread,
-    required this.onRest,
+    required this.onReached,
     required super.physics,
     required super.context,
     super.oldPosition,
@@ -624,7 +630,7 @@ class _ReadingPosition extends GlidePosition {
   static const _slack = 4.0;
 
   final RenderFlex? Function() thread;
-  final ValueChanged<bool> onRest;
+  final _Reached onReached;
   RenderBox? _row;
   double _top = 0;
   double _length = 0;
@@ -647,7 +653,10 @@ class _ReadingPosition extends GlidePosition {
     }
     _row = row;
     _top = row == null ? 0 : _length - _start(row);
-    onRest(math.max(pixels, heading) <= _slack);
+    onReached(
+      newest: math.max(pixels, heading) <= _slack,
+      oldest: pixels >= maxScrollExtent - _slack,
+    );
   }
 
   @override

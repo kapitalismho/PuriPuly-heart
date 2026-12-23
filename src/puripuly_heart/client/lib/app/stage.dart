@@ -111,14 +111,13 @@ class _PanelView extends StatefulWidget {
 
 class _PanelViewState extends State<_PanelView>
     with SingleTickerProviderStateMixin {
-  static const _flow = 640;
+  static const _turn = Duration(milliseconds: 320);
 
   late final _motion = AnimationController(vsync: this);
   late Rect _from;
   late Rect _to = _target;
-  bool _flows = false;
+  bool _turning = false;
   bool _sprouting = false;
-  int _direction = 0;
 
   Rect get _target => switch (widget.spec.page) {
     null => widget.spec.box,
@@ -157,32 +156,13 @@ class _PanelViewState extends State<_PanelView>
     _from = _now;
     _to = target;
     _sprouting = false;
-    _flows = old.shown != widget.shown;
-    _direction = (widget.shown - old.shown).sign;
-    _run(_flows ? const Duration(milliseconds: _flow) : Time.move);
+    _turning = old.shown != widget.shown;
+    _run(_turning ? _turn : Time.move);
   }
 
-  Rect get _now {
-    if (!_motion.isAnimating) {
-      return _to;
-    }
-    final t = _motion.value;
-    if (!_flows) {
-      return Rect.lerp(_from, _to, Curve$.cubic.transform(t))!;
-    }
-    final delay = widget.spec.box.left / contentWidth * 80;
-    final elapsed = ((t * _flow - delay) / 560).clamp(0.0, 1.0);
-    return Rect.lerp(_from, _to, Curve$.back.transform(elapsed))!;
-  }
-
-  double get _squash {
-    if (!_flows || !_motion.isAnimating) {
-      return 0;
-    }
-    return _peak(
-      Curve$.out.transform((_motion.value * _flow / 560).clamp(0.0, 1.0)),
-    );
-  }
+  Rect get _now => _motion.isAnimating
+      ? Rect.lerp(_from, _to, Curve$.cubic.transform(_motion.value))!
+      : _to;
 
   @override
   void dispose() {
@@ -194,28 +174,11 @@ class _PanelViewState extends State<_PanelView>
   Widget build(BuildContext context) {
     final spec = widget.spec;
     final growing = _from.size != _to.size;
-    Widget body = EnterScope(
+    final body = EnterScope(
       animate: widget.enter,
       fromPress: widget.grow,
       child: RepaintBoundary(child: spec.child),
     );
-    if (spec.page != null) {
-      body = AnimatedBuilder(
-        animation: _motion,
-        child: body,
-        builder: (context, child) {
-          final squash = _squash;
-          return squash == 0
-              ? child!
-              : Transform(
-                  alignment: Alignment.center,
-                  transform: Matrix4.diagonal3Values(1, 1 - .015 * squash, 1)
-                    ..setTranslationRaw(0, _direction * 14 * squash, 0),
-                  child: child,
-                );
-        },
-      );
-    }
     return AnimatedBuilder(
       animation: _motion,
       child: body,
@@ -258,9 +221,12 @@ class _PanelViewState extends State<_PanelView>
           child: Visibility(
             visible: spec.page == null || _visible(rect),
             maintainState: true,
-            child: spec.still || widget.grow
-                ? view
-                : Enter(kind: EnterKind.panel, child: view),
+            child: IgnorePointer(
+              ignoring: _turning && _motion.isAnimating,
+              child: spec.still || widget.grow
+                  ? view
+                  : Enter(kind: EnterKind.panel, child: view),
+            ),
           ),
         );
       },
@@ -363,23 +329,33 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
       return;
     }
     final nav = _nav;
-    if (now.isBefore(_held) || nav.covers.isNotEmpty) {
-      return;
-    }
+    final app = context.app;
     final next = switch (nav.place) {
-      Place.dash => (-1, Place.chat),
-      Place.chat => (1, Place.dash),
+      Place.dash => Place.chat,
+      Place.chat => Place.dash,
       _ => null,
     };
-    if (nav.place == Place.about ||
+    if (now.isBefore(_held)) {
+      final rest = now.add(_sameRoll);
+      if (next != null && rest.isAfter(_held)) {
+        _held = rest;
+      }
+      return;
+    }
+    final about = nav.place == Place.about;
+    if (nav.covers.isNotEmpty ||
         delta == 0 ||
-        (nav.place == Place.chat && !context.app.chatResting) ||
-        (next != null && delta.sign != next.$1)) {
+        about && delta < 0 ||
+        nav.place == Place.chat &&
+            !app.chatNewest &&
+            !(delta < 0 && app.chatOldest)) {
       return;
     }
     _rolled += delta;
     if (_rolled.abs() < _threshold) {
-      _pull.value = -_rolled * .35;
+      if (!about) {
+        _pull.value = -_rolled * .35;
+      }
       _rest?.cancel();
       _rest = Timer(const Duration(milliseconds: 130), () {
         _rolled = 0;
@@ -396,8 +372,10 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
     _rest?.cancel();
     _held = now.add(_cooldown);
     _pull.value = 0;
-    if (next != null) {
-      unawaited(_swap(next.$2, direction));
+    if (about) {
+      app.showIntro();
+    } else if (next != null) {
+      unawaited(_swap(next, direction));
     } else if (!nav.turn(direction)) {
       unawaited(_bump(direction));
     }

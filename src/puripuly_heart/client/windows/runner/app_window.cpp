@@ -5,6 +5,7 @@
 #include <flutter/standard_method_codec.h>
 #include <flutter_windows.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <cmath>
@@ -83,6 +84,23 @@ bool Cloaked(HWND window) {
   return SUCCEEDED(::DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked,
                                            sizeof(cloaked))) &&
          cloaked != 0;
+}
+
+bool PlayingVr() {
+  const HANDLE processes = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (processes == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  PROCESSENTRY32W process = {};
+  process.dwSize = sizeof(process);
+  bool found = false;
+  for (BOOL more = ::Process32FirstW(processes, &process); more && !found;
+       more = ::Process32NextW(processes, &process)) {
+    found = ::_wcsicmp(process.szExeFile, L"VRChat.exe") == 0 ||
+            ::_wcsicmp(process.szExeFile, L"vrserver.exe") == 0;
+  }
+  ::CloseHandle(processes);
+  return found;
 }
 
 double MonitorScale(HMONITOR monitor) {
@@ -590,6 +608,9 @@ void AppWindow::HandleCall(
     const auto folder =
         PickFolder(window_, text == nullptr ? L"" : Utf16FromUtf8(*text));
     result->Success(folder ? Value(Utf8FromUtf16(folder->c_str())) : Value());
+    return;
+  } else if (name == "playing") {
+    result->Success(Value(PlayingVr()));
     return;
   } else if (name == "bounds") {
     result->Success(Bounds());

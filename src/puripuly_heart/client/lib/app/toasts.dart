@@ -36,14 +36,14 @@ final class Toasts extends ChangeNotifier {
   Toast? current;
   Timer? _timer;
   bool _covered = false;
-  bool _firstRun = false;
+  bool _introducing = false;
   bool over = false;
 
-  set firstRun(bool value) {
-    if (value == _firstRun) {
+  set introducing(bool value) {
+    if (value == _introducing) {
       return;
     }
-    _firstRun = value;
+    _introducing = value;
     if (!value && current == null) {
       _put(_next());
     }
@@ -66,7 +66,7 @@ final class Toasts extends ChangeNotifier {
 
   void show(Toast toast) {
     _waiting.removeWhere((item) => item.id == toast.id);
-    if (_firstRun && toast.background) {
+    if (_introducing && toast.background) {
       _waiting.add(toast);
       return;
     }
@@ -86,7 +86,7 @@ final class Toasts extends ChangeNotifier {
   void _put(Toast? toast) {
     _timer?.cancel();
     current = toast;
-    over = _covered || _firstRun;
+    over = _covered || _introducing;
     _timer = toast == null ? null : Timer(toast.stay, dismiss);
     notifyListeners();
   }
@@ -94,7 +94,7 @@ final class Toasts extends ChangeNotifier {
   Toast? _next() {
     _waiting.sort((a, b) => b.priority - a.priority);
     final next = _waiting
-        .where((toast) => !_firstRun || !toast.background)
+        .where((toast) => !_introducing || !toast.background)
         .firstOrNull;
     _waiting.remove(next);
     return next;

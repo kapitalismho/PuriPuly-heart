@@ -39,7 +39,7 @@ enum Server {
     labels: 'settings.local_llm',
   ),
   photo(
-    title: 'settings.photo.route.custom',
+    title: 'settings.photo.model.custom',
     address: 'photo.base_url',
     model: 'photo.model',
     extra: 'photo.extra_body_json',

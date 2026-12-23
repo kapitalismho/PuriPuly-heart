@@ -133,7 +133,6 @@ class _ColumnState extends State<_Column> {
   Widget _face(BuildContext context, PresetSlot entry) {
     final text = _app.text;
     final state = switch (entry.state) {
-      PresetSlotState.modified => text('presets.state.modified'),
       PresetSlotState.notRunning => text('presets.state.not_running'),
       _ => null,
     };

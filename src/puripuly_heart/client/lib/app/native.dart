@@ -27,6 +27,8 @@ final class NativeWindow {
   Future<void> show() => _channel.invokeMethod('show');
   Future<void> destroy() => _channel.invokeMethod('destroy');
   Future<void> title(String text) => _channel.invokeMethod('title', text);
+  Future<bool> playing() async =>
+      await _channel.invokeMethod<bool>('playing') ?? false;
   Future<bool> open(String target) async =>
       await _channel.invokeMethod<bool>('open', target) ?? false;
   Future<void> openFolder(String path) =>

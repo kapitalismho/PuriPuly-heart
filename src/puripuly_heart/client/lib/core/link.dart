@@ -18,6 +18,19 @@ final class Reply {
   const Reply({this.operation, this.result, this.refusal});
 
   static const lost = Reply();
+  static const rehearsed = Reply(
+    operation: Operation(
+      id: '',
+      command: '',
+      status: OperationStatus.cancelled,
+      progressPercent: null,
+      code: null,
+      message: null,
+      field: null,
+      needs: null,
+      diagnosticId: null,
+    ),
+  );
 
   final Operation? operation;
   final Map<String, Object?>? result;
@@ -252,6 +265,12 @@ final class CoreLink {
     _joining = socket;
     _write(socket, _hello(endpoint));
     return joined.future;
+  }
+
+  void refresh() {
+    if (_socket case final socket?) {
+      _write(socket, const Sync());
+    }
   }
 
   void _write(Socket socket, ClientMessage message) =>

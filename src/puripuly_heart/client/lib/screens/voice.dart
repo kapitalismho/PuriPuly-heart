@@ -103,6 +103,11 @@ class _VoiceScreenState extends State<VoiceScreen>
     _app.core.voiceControl.addListener(_heard);
     _app.live.addListener(_changed);
     _play();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _app.preview?.voice(notice: _introduce, replay: _replay);
+      }
+    });
   }
 
   @override
@@ -187,18 +192,20 @@ class _VoiceScreenState extends State<VoiceScreen>
     } else if (settings.flag(_guideKey)) {
       _app.change({_enabled: true});
     } else {
-      _app.nav.open(
-        VoiceNotice(
-          right: () => _right,
-          landing: _landing,
-          onAccept: () {
-            _example = 0;
-            _app.change({_enabled: true, _guideKey: true});
-          },
-        ),
-      );
+      _introduce();
     }
   }
+
+  void _introduce() => _app.nav.open(
+    VoiceNotice(
+      right: () => _right,
+      landing: _landing,
+      onAccept: () {
+        _example = 0;
+        _app.change({_enabled: true, _guideKey: true});
+      },
+    ),
+  );
 
   void _replay() {
     final phrases = voicePhrases(_app.text);

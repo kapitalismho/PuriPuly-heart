@@ -55,11 +55,6 @@ class TranslationScreen extends StatelessWidget {
         );
         final connecting = app.nav.fold == 'connection';
         final hints = app.core.rule('vocabulary.terms');
-        final saved = [
-          for (final MapEntry(:key, :value) in keyNames.entries)
-            if (app.core.credential(key)?.present ?? false) value,
-          if (hasQwen(app)) 'Qwen',
-        ];
         final installed = (app.core.models.value?.entries ?? const [])
             .where((model) => model.status == 'installed')
             .length;
@@ -140,10 +135,9 @@ class TranslationScreen extends StatelessWidget {
                 narrow: true,
                 keys: [
                   KeyCap(
-                    '${saved.length}',
+                    '${verifiedKeys(app)}',
                     size: KeySize.narrow,
-                    note: saved.join(', '),
-                    noteLines: 2,
+                    note: text('api_key.verified_count'),
                     onTap: () => app.nav.open(KeysCover()),
                   ),
                 ],

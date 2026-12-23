@@ -9,10 +9,10 @@ import '../core/link.dart';
 import '../core/protocol.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
-import '../ui/marked_text.dart';
 import '../ui/press.dart';
 import '../ui/rise.dart';
 import '../ui/slab.dart';
+import '../ui/spoken_text.dart';
 import '../ui/tokens.dart';
 import 'deck.dart';
 
@@ -449,13 +449,12 @@ class _DisplayState extends State<Display> {
               final action = shown.id.startsWith('notice:')
                   ? notice?.action
                   : null;
-              final body = MarkedText(
+              final body = SpokenText(
                 shown.text,
                 size: 48,
                 cap: shown.translated ? _cap : null,
                 height: 1.43,
                 language: shown.language,
-                marked: shown.translated,
                 color: shown.source ? tones.label : tones.on,
                 onSized: (size) => shown.source ? _cap = size : null,
               );
