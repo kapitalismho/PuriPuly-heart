@@ -140,6 +140,48 @@ async def test_terminal_refresh_failure_signs_out_but_keeps_registration() -> No
     await session.close()
 
 
+def test_status_reads_storage_again_only_after_a_write_a_failure_or_a_while(
+    tmp_path: Path,
+) -> None:
+    opened = 0
+    broken = False
+    path = tmp_path / "secrets.json"
+    now = [0.0]
+
+    def store() -> EncryptedFileSecretStore:
+        nonlocal opened
+        opened += 1
+        if broken:
+            raise OSError("locked")
+        return EncryptedFileSecretStore(path, passphrase="synthetic")
+
+    session = ChatGptSession(secret_store=store)
+    session._observed.clock = lambda: now[0]
+
+    assert [session.status().signed_in for _ in range(3)] == [False] * 3
+    assert opened == 1
+
+    writer = EncryptedFileSecretStore(path, passphrase="synthetic")
+    writer.set(CHATGPT_CLIENT_ID_SECRET, "oaiapp_client")
+    writer.set(CHATGPT_REFRESH_TOKEN_SECRET, "r0")
+    assert session.status().signed_in is True
+    writer.delete(CHATGPT_REFRESH_TOKEN_SECRET)
+    assert session.status().signed_in is False
+
+    signed_out = path.read_text(encoding="utf-8")
+    writer.set(CHATGPT_REFRESH_TOKEN_SECRET, "r1")
+    assert session.status().signed_in is True
+    path.write_text(signed_out, encoding="utf-8")
+    assert session.status().signed_in is True
+    now[0] = 31.0
+    assert session.status().signed_in is False
+
+    now[0], broken = 62.0, True
+    assert session.status().signed_in is None
+    broken = False
+    assert session.status().signed_in is False
+
+
 async def test_signed_out_session_requires_reauthorization() -> None:
     session = _session(InMemorySecretStore(), _TokenServer(), [1000.0])
     with pytest.raises(ChatGptReauthRequired):
