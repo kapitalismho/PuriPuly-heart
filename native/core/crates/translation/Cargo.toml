@@ -11,20 +11,17 @@ workspace = true
 [dependencies]
 puripuly-base.workspace = true
 puripuly-messages.workspace = true
+puripuly-network.workspace = true
 encoding_rs = "0.8"
 httpdate = "1"
 log.workspace = true
 regex = "1"
-reqwest = { version = "0.13", default-features = false, features = ["deflate", "gzip", "rustls-no-provider", "socks"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-native-certs = "0.8"
-rustls-platform-verifier = "0.7"
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
 tokio.workspace = true
 url = "2"
-windows-registry = "0.6"
 
 [dev-dependencies]
 anyhow.workspace = true

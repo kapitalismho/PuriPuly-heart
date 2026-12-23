@@ -252,7 +252,7 @@ async fn child() {
         compatible(&url)
     };
     let http = HttpClients::new();
-    let unusable = http.outside().err();
+    let unusable = http.outside().err().map(Failure::from);
     let outcome = match Translator::new(service, http, Arc::new(|_, _| {}))
         .translate(request())
         .await

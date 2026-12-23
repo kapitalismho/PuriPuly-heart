@@ -9,8 +9,9 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::failure;
-use crate::service::{Provider, Secret};
+use crate::service::Provider;
 use crate::text::{self, SplitUrl, strip};
+use puripuly_network::Secret;
 
 static IDENTIFIER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9._-]{0,63}$").expect("a constant pattern"));

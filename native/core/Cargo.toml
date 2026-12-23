@@ -29,8 +29,16 @@ puripuly-view = { path = "crates/view" }
 puripuly-catalog = { path = "crates/catalog" }
 puripuly-control = { path = "crates/control" }
 puripuly-cli = { path = "crates/cli" }
+puripuly-network = { path = "crates/network" }
+puripuly-audio = { path = "crates/audio" }
+puripuly-speech = { path = "crates/speech" }
+puripuly-recognition = { path = "crates/recognition" }
+puripuly-services = { path = "crates/services" }
+puripuly-models = { path = "crates/models" }
+puripuly-local = { path = "crates/local" }
 anyhow = "1"
 log = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["deflate", "gzip", "rustls-no-provider", "socks"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = "3"

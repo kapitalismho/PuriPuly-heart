@@ -14,14 +14,13 @@ use crate::alibaba::{self, Region};
 use crate::body::{self, Prepared};
 use crate::extension::{Extension, Extensions, secret_key};
 use crate::failure::{self, category_text};
-use crate::http::{Incoming, Outgoing, TransportError};
+use crate::http::{Incoming, Outgoing};
 use crate::race::{self, Effect, Outcome, Racing, RouteOwner, Routes, Runner};
-use crate::service::{
-    CompatibleServer, OpenRouterKey, OpenRouterModel, Provider, Secret, ServiceConfig,
-};
+use crate::service::{CompatibleServer, OpenRouterKey, OpenRouterModel, Provider, ServiceConfig};
 use crate::translator::{Disposition, Reporter, Request};
 use crate::verify::{KeyCheck, verification_message};
 use crate::{answer, language, prompt};
+use puripuly_network::{Secret, TransportError};
 
 const KEY: &str = "test-key";
 const TRANSPORT_ERRORS: [TransportError; 5] = [

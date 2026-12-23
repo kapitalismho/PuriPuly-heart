@@ -1,5 +1,6 @@
 pub mod failure;
 pub mod paths;
+pub mod speech;
 pub mod time;
 pub mod turn;
 

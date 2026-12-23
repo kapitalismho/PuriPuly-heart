@@ -6,9 +6,10 @@ use serde_json::{Map, Value, json};
 
 use crate::extension::Extension;
 use crate::http::{Outgoing, Reach};
-use crate::service::{INDEX_TRANSLATE_MODEL, OPENAI_LUNA, OpenRouterKey, Secret, ServiceConfig};
+use crate::service::{INDEX_TRANSLATE_MODEL, OPENAI_LUNA, OpenRouterKey, ServiceConfig};
 use crate::translator::Request;
 use crate::{context, prompt, text};
+use puripuly_network::Secret;
 
 const INDEX_TRANSLATE_URL: &str = "https://index-translate.bilibili.com/v1/chat/completions";
 const INDEX_TRANSLATE_TOKENS: u32 = 2048;

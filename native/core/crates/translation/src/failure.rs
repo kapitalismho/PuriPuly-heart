@@ -2,8 +2,8 @@ use puripuly_base::{Failure, FailureCategory};
 use puripuly_messages::Message;
 use serde_json::Value;
 
-use crate::http::TransportError;
 use crate::service::Provider;
+use puripuly_network::TransportError;
 
 const COMPONENT: &str = "provider.llm";
 const COMPOUND: &str = "provider.compound_failure";

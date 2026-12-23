@@ -110,8 +110,10 @@ impl Parts {
         let clock = Clock::default();
         let (notices, outbox) = mpsc::unbounded_channel();
         let http = HttpClients::new();
-        let readings =
-            ReadingsHandle::start(&paths::user_data().join("models"), http.outside().cloned());
+        let readings = ReadingsHandle::start(
+            &paths::user_data().join("models"),
+            http.outside().cloned().map_err(Failure::from),
+        );
         readings.configure(convert::readings(settings), &settings.intent.ui.locale);
         let (captions, reports) = captions::start(captions::Setup::new(
             convert::captions(settings, configuration.translating),

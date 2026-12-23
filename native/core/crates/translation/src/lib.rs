@@ -6,7 +6,6 @@ pub mod extension;
 mod failure;
 mod http;
 mod language;
-mod network;
 mod prompt;
 pub mod race;
 mod service;
@@ -17,9 +16,7 @@ mod translator;
 mod verify;
 
 pub use failure::message;
-pub use http::HttpClients;
-pub use service::{
-    CompatibleServer, InvalidServer, OpenRouterKey, OpenRouterModel, Secret, ServiceConfig,
-};
+pub use puripuly_network::{HttpClients, Secret};
+pub use service::{CompatibleServer, InvalidServer, OpenRouterKey, OpenRouterModel, ServiceConfig};
 pub use translator::{Answer, Disposition, Reporter, Request, Translator};
 pub use verify::{KeyCheck, verification_message};

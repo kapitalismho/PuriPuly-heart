@@ -1,25 +1,13 @@
-use std::error::Error;
 use std::time::Duration;
 
 use puripuly_base::{Failure, FailureCategory};
+use reqwest::Method;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
-use reqwest::{Client, Method, Proxy, redirect};
 use serde_json::Value;
 use url::Url;
 
-use crate::network;
-use crate::service::Secret;
 use crate::text;
-
-const IDLE_CONNECTION: Duration = Duration::from_secs(45);
-const USER_AGENT: &str = concat!("PuriPulyHeart/", env!("CARGO_PKG_VERSION"));
-
-#[derive(Clone)]
-pub struct HttpClients {
-    outside: Result<Client, TransportError>,
-    nearby: Result<Client, TransportError>,
-    extension: Result<Client, TransportError>,
-}
+use puripuly_network::{HttpClients, Secret, TransportError, proxy_for};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reach {
@@ -28,132 +16,38 @@ pub(crate) enum Reach {
     Extension,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TransportError {
-    Timeout,
-    Tls,
-    Proxy,
-    Network,
-    Misconfigured(&'static str),
-}
-
-impl TransportError {
-    pub(crate) fn reason(self) -> &'static str {
-        match self {
-            Self::Timeout => "timeout",
-            Self::Tls => "tls",
-            Self::Proxy => "proxy",
-            Self::Network => "network",
-            Self::Misconfigured(reason) => reason,
-        }
-    }
-
-    fn of(error: &reqwest::Error, through_proxy: bool) -> Self {
-        let mut io = false;
-        let mut source: Option<&(dyn Error + 'static)> = Some(error);
-        while let Some(cause) = source {
-            if is_tls(cause) {
-                return Self::Tls;
-            }
-            io |= cause.is::<std::io::Error>();
-            source = cause.source();
-        }
-        match () {
-            () if error.is_timeout() => Self::Timeout,
-            () if through_proxy && error.is_connect() && !io => Self::Proxy,
-            () => Self::Network,
-        }
-    }
-}
-
-fn is_tls(error: &(dyn Error + 'static)) -> bool {
-    let inner = error
-        .downcast_ref::<std::io::Error>()
-        .and_then(std::io::Error::get_ref);
-    error.is::<rustls::Error>() || inner.is_some_and(|inner| is_tls(inner))
-}
-
-impl Default for HttpClients {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl HttpClients {
-    pub fn new() -> Self {
-        let seconds = Duration::from_secs;
-        let build =
-            |trust: Result<rustls::ClientConfig, TransportError>, connect, read, proxied: bool| {
-                let builder = Client::builder()
-                    .tls_backend_preconfigured(trust?)
-                    .http1_only()
-                    .user_agent(USER_AGENT)
-                    .redirect(redirect::Policy::none())
-                    .referer(false)
-                    .pool_idle_timeout(IDLE_CONNECTION)
-                    .connect_timeout(connect)
-                    .read_timeout(read)
-                    .no_proxy();
-                let builder = if proxied {
-                    builder.proxy(Proxy::custom(|url| network::proxy_for(url).ok().flatten()))
-                } else {
-                    builder
-                };
-                builder
-                    .build()
-                    .map_err(|_| TransportError::Misconfigured(network::INVALID_TLS))
-            };
-        Self {
-            outside: build(network::environment_trust(), seconds(30), seconds(30), true),
-            nearby: build(network::system_trust(), seconds(5), seconds(30), false),
-            extension: build(network::system_trust(), seconds(10), seconds(10), false),
-        }
-    }
-
-    pub fn outside(&self) -> Result<&Client, Failure> {
-        self.outside.as_ref().map_err(|error| {
-            Failure::new(
-                "network",
-                "connect",
-                error.reason(),
-                FailureCategory::Configuration,
-            )
+pub(crate) async fn exchange(
+    clients: &HttpClients,
+    outgoing: Outgoing,
+) -> Result<Incoming, TransportError> {
+    let client = match outgoing.reach {
+        Reach::Outside => clients.outside(),
+        Reach::Nearby => clients.nearby(),
+        Reach::Extension => clients.extension(),
+    }?;
+    let proxied = outgoing.reach == Reach::Outside && proxy_for(&outgoing.url)?.is_some();
+    let request = client
+        .request(outgoing.method, outgoing.url)
+        .headers(outgoing.headers)
+        .body(outgoing.body);
+    let exchange = async {
+        let response = request.send().await?;
+        let (status, headers) = (response.status().as_u16(), response.headers().clone());
+        let body = response.bytes().await?.to_vec();
+        Ok(Incoming {
+            status,
+            headers,
+            body,
         })
-    }
-
-    pub(crate) async fn exchange(&self, outgoing: Outgoing) -> Result<Incoming, TransportError> {
-        let client = match outgoing.reach {
-            Reach::Outside => self.outside.as_ref(),
-            Reach::Nearby => self.nearby.as_ref(),
-            Reach::Extension => self.extension.as_ref(),
-        }
-        .map_err(|error| *error)?;
-        let proxied =
-            outgoing.reach == Reach::Outside && network::proxy_for(&outgoing.url)?.is_some();
-        let request = client
-            .request(outgoing.method, outgoing.url)
-            .headers(outgoing.headers)
-            .body(outgoing.body);
-        let exchange = async {
-            let response = request.send().await?;
-            let (status, headers) = (response.status().as_u16(), response.headers().clone());
-            let body = response.bytes().await?.to_vec();
-            Ok(Incoming {
-                status,
-                headers,
-                body,
-            })
-        };
-        let result = match outgoing.deadline {
-            Some(deadline) => tokio::time::timeout(deadline, exchange)
-                .await
-                .map_err(|_| TransportError::Timeout)?,
-            None => exchange.await,
-        };
-        result.map_err(|error: reqwest::Error| TransportError::of(&error, proxied))
-    }
+    };
+    let result = match outgoing.deadline {
+        Some(deadline) => tokio::time::timeout(deadline, exchange)
+            .await
+            .map_err(|_| TransportError::Timeout)?,
+        None => exchange.await,
+    };
+    result.map_err(|error: reqwest::Error| TransportError::of(&error, proxied))
 }
-
 #[derive(Clone, Debug)]
 pub(crate) struct Outgoing {
     pub(crate) method: Method,

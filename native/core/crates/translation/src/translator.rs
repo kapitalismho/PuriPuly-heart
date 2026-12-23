@@ -4,10 +4,11 @@ use puripuly_base::{Channel, ContextEntry, Failure, Text};
 use tokio::sync::Semaphore;
 
 use crate::body::Prepared;
-use crate::http::HttpClients;
+use crate::http::exchange;
 use crate::race::{Outcome, Racing, RouteOwner};
 use crate::service::ServiceConfig;
 use crate::{answer, body, failure, language};
+use puripuly_network::HttpClients;
 
 const DEFAULT_CONCURRENCY: usize = 10;
 
@@ -115,9 +116,7 @@ impl Shared {
         let started = tokio::time::Instant::now();
         let result = async {
             let outgoing = body::outgoing(&self.service, endpoint, prepared)?;
-            let incoming = self
-                .http
-                .exchange(outgoing)
+            let incoming = exchange(&self.http, outgoing)
                 .await
                 .map_err(|error| failure::transport(provider, "translate", &error))?;
             answer::read(&self.service, &incoming)

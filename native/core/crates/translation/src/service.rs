@@ -1,31 +1,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use puripuly_network::Secret;
 use serde_json::{Map, Value};
 
 use crate::body::Route;
 use crate::extension::Extension;
 use crate::race::{self, Plan};
 use crate::text;
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct Secret(String);
-
-impl Secret {
-    pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into())
-    }
-
-    pub(crate) fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Debug for Secret {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("Secret")
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpenRouterKey {

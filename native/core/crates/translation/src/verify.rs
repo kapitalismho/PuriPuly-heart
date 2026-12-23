@@ -6,8 +6,9 @@ use serde_json::json;
 
 use crate::answer;
 use crate::failure::{self, OPENROUTER_AUTH};
-use crate::http::{HttpClients, Incoming, Outgoing, TransportError};
-use crate::service::{OPENAI_LUNA, Provider, Secret};
+use crate::http::{Incoming, Outgoing, exchange};
+use crate::service::{OPENAI_LUNA, Provider};
+use puripuly_network::{HttpClients, Secret, TransportError};
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const OPERATION: &str = "key_verification";
@@ -24,8 +25,7 @@ pub enum KeyCheck {
 impl KeyCheck {
     pub async fn run(&self, key: &Secret, http: &HttpClients) -> Result<(), Failure> {
         let outgoing = self.outgoing(key)?;
-        let incoming = http
-            .exchange(outgoing)
+        let incoming = exchange(http, outgoing)
             .await
             .map_err(|error| self.unreachable(error))?;
         self.read(&incoming)
