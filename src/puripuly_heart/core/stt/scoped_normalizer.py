@@ -235,6 +235,7 @@ class STTScopedTurnNormalizer:
             native_segment=terminal.native_segment if outcome == "final" else None,
             observed_at=terminal.observed_at,
             continued_segment_ids=(terminal.continued_segment_ids if outcome == "final" else ()),
+            from_preview=terminal.from_preview,
         )
         return self._terminal
 

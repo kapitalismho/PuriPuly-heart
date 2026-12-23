@@ -45,10 +45,9 @@ from puripuly_heart.providers.stt.local_continuation import (
     LocalContinuationAudio,
     LocalJoinedAudio,
 )
+from puripuly_heart.providers.stt.local_preview import LocalPreviewResult, LocalPreviewText
 
 logger = logging.getLogger(__name__)
-_SELF_PAUSE_PAD_MS = 224
-_SELF_PAUSE_PAD_PCM16 = bytes(16_000 * _SELF_PAUSE_PAD_MS // 1000 * 2)
 
 
 @dataclass(slots=True)
@@ -176,6 +175,9 @@ class _LocalGpuSTTSession(STTBackendSession):
     _buffer: list[np.ndarray] = field(init=False, default_factory=list, repr=False)
     _pcm_buffer: list[bytes] = field(init=False, default_factory=list, repr=False)
     _preview_turn: GpuASRPendingTurn | None = field(init=False, default=None, repr=False)
+    _preview_result: LocalPreviewResult = field(
+        init=False, default_factory=LocalPreviewResult, repr=False
+    )
     _continuation: SegmentContinuation | None = field(init=False, default=None, repr=False)
     _continuation_audio: LocalContinuationAudio = field(init=False, repr=False)
     _event_projection: STTSessionEventProjection = field(init=False, repr=False)
@@ -212,6 +214,7 @@ class _LocalGpuSTTSession(STTBackendSession):
             raise RuntimeError("local GPU STT session is unavailable")
         self._pcm_buffer.clear()
         self._continuation = None
+        self._preview_result.clear()
         self._event_projection.begin(request)
         self._buffer.clear()
 
@@ -237,6 +240,7 @@ class _LocalGpuSTTSession(STTBackendSession):
     def request_preview(
         self, identity: STTProviderTurnIdentity, *, budget_ms: int, attempt: int = 1
     ) -> None:
+        _ = budget_ms
         if (
             self._preview_turn is not None
             or self._pending_turns
@@ -246,7 +250,7 @@ class _LocalGpuSTTSession(STTBackendSession):
             return
         turn = self._preview_turn = GpuASRPendingTurn(preview=True)
         task = asyncio.create_task(
-            self._decode_preview(identity, turn, attempt, budget_ms), name="gpu-asr-preview"
+            self._decode_preview(identity, turn, attempt), name="gpu-asr-preview"
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -256,7 +260,6 @@ class _LocalGpuSTTSession(STTBackendSession):
         identity: STTProviderTurnIdentity,
         turn: GpuASRPendingTurn,
         attempt: int,
-        budget_ms: int,
     ) -> None:
         try:
             if (
@@ -267,11 +270,8 @@ class _LocalGpuSTTSession(STTBackendSession):
                 or not self.backend.runtime.preview_available
             ):
                 return
-            if self.backend.channel == "self" and budget_ms >= _SELF_PAUSE_PAD_MS:
-                pcm = b"".join((*self._pcm_buffer, _SELF_PAUSE_PAD_PCM16))
-            else:
-                pcm = b"".join(self._pcm_buffer)
-                self._pcm_buffer[:] = [pcm]
+            pcm = b"".join(self._pcm_buffer)
+            self._pcm_buffer[:] = [pcm]
             result = await self.backend.runtime.submit_pcm16(
                 self.backend.channel,
                 pcm,
@@ -287,10 +287,20 @@ class _LocalGpuSTTSession(STTBackendSession):
                 self._preview_turn = None
         if self._stopping or turn.withdrawn or self.backend._should_suppress(result.text):
             return
-        language = result.detected_language if self.backend.source_mode == "auto" else None
-        self._event_projection.put_local_preview(
-            identity, result.text, attempt=attempt, language=(language or "").strip()
+        text = result.text.strip()
+        detected_language = (result.detected_language or "").strip()
+        self._preview_result.finish(
+            LocalPreviewText(identity, attempt, text, detected_language=detected_language)
         )
+        self._event_projection.put_local_preview(
+            identity,
+            text,
+            attempt=attempt,
+            language=detected_language if self.backend.source_mode == "auto" else "",
+        )
+
+    def confirm_preview(self, identity: STTProviderTurnIdentity, *, attempt: int) -> None:
+        self._preview_result.confirm(identity, attempt)
 
     def _retire_preview(self) -> None:
         if self._preview_turn is not None:
@@ -321,6 +331,12 @@ class _LocalGpuSTTSession(STTBackendSession):
             return
         joined = self._continuation_audio.seal(identity.segment.segment_id, pcm, self._continuation)
         self._continuation = None
+        preview = self._preview_result.confirmed
+        if preview is not None and joined is None:
+            self._terminalize_text(
+                identity, preview.text, preview.detected_language, from_preview=True
+            )
+            return
         self._pending_turns[identity] = GpuASRPendingTurn()
         task = asyncio.create_task(
             self._transcribe(
@@ -371,6 +387,7 @@ class _LocalGpuSTTSession(STTBackendSession):
         retire: bool = False,
         exception: BaseException | None = None,
         continued_segment_ids: tuple[UUID, ...] = (),
+        from_preview: bool = False,
     ) -> None:
         self._pending_turns.pop(identity, None)
         if not self._event_projection.can_terminal(identity):
@@ -400,6 +417,7 @@ class _LocalGpuSTTSession(STTBackendSession):
                 ),
                 failure_resource_id=getattr(exception, "failure_resource_id", None),
                 continued_segment_ids=continued_segment_ids,
+                from_preview=from_preview,
                 failure_diagnostics=(
                     recognition_failure_diagnostics(
                         exception,
@@ -526,20 +544,12 @@ class _LocalGpuSTTSession(STTBackendSession):
             return
         text = result.text.strip()
         detected_language = (result.detected_language or "").strip()
-        final_language_runs = (
-            (FinalLanguageRun(text=text, language=detected_language),)
-            if self.backend.channel == "peer"
-            and self.backend.source_mode == "auto"
-            and text
-            and detected_language
-            else ()
-        )
         if scoped_identity is None:
             self._event_projection.put_legacy(
                 STTBackendTranscriptEvent(
                     text=text,
                     is_final=True,
-                    final_language_runs=final_language_runs,
+                    final_language_runs=self._final_language_runs(text, detected_language),
                 )
             )
         if joined is not None and (self.backend._should_suppress(text) or not joined.accepts(text)):
@@ -549,22 +559,49 @@ class _LocalGpuSTTSession(STTBackendSession):
             if self.backend._should_suppress(text):
                 self._terminalize_scoped(scoped_identity, outcome="suppressed")
             else:
-                self._terminalize_scoped(
+                self._terminalize_text(
                     scoped_identity,
-                    outcome="final" if text else "empty",
-                    text=text,
-                    final_language_runs=final_language_runs,
-                    reading_detected_language=(
-                        detected_language
-                        if detected_language.casefold().replace("_", "-").split("-")[0]
-                        != (self.backend.language_hint or "")
-                        .casefold()
-                        .replace("_", "-")
-                        .split("-")[0]
-                        else ""
-                    ),
+                    text,
+                    detected_language,
                     continued_segment_ids=joined.segment_ids if joined is not None else (),
                 )
+
+    def _final_language_runs(
+        self, text: str, detected_language: str
+    ) -> tuple[FinalLanguageRun, ...]:
+        if (
+            self.backend.channel == "peer"
+            and self.backend.source_mode == "auto"
+            and text
+            and detected_language
+        ):
+            return (FinalLanguageRun(text=text, language=detected_language),)
+        return ()
+
+    def _terminalize_text(
+        self,
+        identity: STTProviderTurnIdentity,
+        text: str,
+        detected_language: str,
+        *,
+        continued_segment_ids: tuple[UUID, ...] = (),
+        from_preview: bool = False,
+    ) -> None:
+        hint = self.backend.language_hint or ""
+        self._terminalize_scoped(
+            identity,
+            outcome="final" if text else "empty",
+            text=text,
+            final_language_runs=self._final_language_runs(text, detected_language),
+            reading_detected_language=(
+                detected_language
+                if detected_language.casefold().replace("_", "-").split("-")[0]
+                != hint.casefold().replace("_", "-").split("-")[0]
+                else ""
+            ),
+            continued_segment_ids=continued_segment_ids,
+            from_preview=from_preview,
+        )
 
     async def stop(self) -> None:
         self._stopping = True
