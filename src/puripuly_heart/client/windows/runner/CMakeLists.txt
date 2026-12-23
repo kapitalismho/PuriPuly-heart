@@ -15,6 +15,7 @@ configure_file(Runner.rc.in "${CMAKE_CURRENT_BINARY_DIR}/Runner.rc" @ONLY)
 add_executable(${BINARY_NAME} WIN32
   "app_window.cpp"
   "folder_dialog.cpp"
+  "frame_pacing.cpp"
   "main.cpp"
   "utils.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
@@ -39,7 +40,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
-target_link_libraries(${BINARY_NAME} PRIVATE dwmapi shell32 ole32 shlwapi)
+target_link_libraries(${BINARY_NAME} PRIVATE comctl32 dwmapi shell32 ole32 shlwapi)
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
