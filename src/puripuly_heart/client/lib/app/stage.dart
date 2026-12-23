@@ -222,8 +222,10 @@ class _PanelViewState extends State<_PanelView>
       builder: (context, child) {
         final rect = _now;
         final changing = growing && _motion.isAnimating;
+        final cut = spec.clip && spec.color == null;
         final full =
-            changing && !_sprouting && !(spec.live && _from.width == _to.width);
+            changing &&
+            (cut || !_sprouting && !(spec.live && _from.width == _to.width));
         Widget view = OverflowBox(
           minWidth: full ? _to.width : null,
           maxWidth: full ? _to.width : null,
@@ -231,6 +233,13 @@ class _PanelViewState extends State<_PanelView>
           maxHeight: full ? _to.height : null,
           child: child,
         );
+        if (cut) {
+          view = ClipRRect(
+            clipBehavior: changing ? Clip.antiAlias : Clip.none,
+            borderRadius: BorderRadius.circular(spec.radius),
+            child: view,
+          );
+        }
         if (spec.color case final color?) {
           view = DecoratedBox(
             decoration: BoxDecoration(

@@ -502,7 +502,8 @@ final class AppModel {
     return reply;
   }
 
-  bool resting(PresetSlot slot) => slot.running && !core.settings.holding;
+  bool resting(PresetSlot slot) =>
+      slot.running && !core.settings.holding && nextPreset.value == null;
 
   final nextPreset = ValueNotifier<int?>(null);
   Future<bool>? _applying;

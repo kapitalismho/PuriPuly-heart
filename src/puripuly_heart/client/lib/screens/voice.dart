@@ -279,6 +279,7 @@ class _VoiceScreenState extends State<VoiceScreen>
         PanelSpec(
           id: 'cuts',
           box: const Rect.fromLTWH(_tileWidth + _gap, 0, _cutsWidth, _height),
+          clip: true,
           child: _cuts(context),
         ),
       ],
