@@ -620,7 +620,7 @@ async def test_placement_command_outliving_its_client_leaves_no_placement_behind
             placing = CoreClient(endpoint(host))
             await placing.connect()
             await placing.command("overlay.calibrate", action="begin")
-            assert watching.sections["captions"]["calibration"] is not None
+            await watching.wait(lambda state: state["captions"]["calibration"] is not None)
             await placing.close()
             await watching.wait(lambda state: state["captions"]["calibration"] is None)
 

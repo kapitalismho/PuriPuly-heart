@@ -37,9 +37,11 @@ class SettingsLedger:
 
     def refresh(self) -> None:
         source = (self._settings(), self._loopback_target())
-        held = self._source
-        if held is not None and held[0] is source[0] and held[1] == source[1]:
-            return
+        if self._source is not None:
+            settings, target = self._source
+            unannounced = settings is not source[0] and settings != source[0]
+            if unannounced or target == source[1]:
+                return
         projection = project_settings(source[0], loopback_target=source[1])
         authors, self._pending = self._pending or {CORE}, set()
         self._source = source
