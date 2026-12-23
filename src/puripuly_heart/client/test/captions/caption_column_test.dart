@@ -1,16 +1,17 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:puripuly_client/captions/caption_column.dart';
+import 'package:puripuly_client/captions/caption_fade.dart';
 
 class _Scene {
   _Scene(this.tester);
   final WidgetTester tester;
   final viewport = find.byType(CaptionColumn);
   Finder card(int i) =>
-      find.descendant(of: viewport, matching: find.byType(Opacity)).at(i);
+      find.descendant(of: viewport, matching: find.byType(CaptionFade)).at(i);
   double top(int i) =>
       tester.getTopLeft(card(i)).dy - tester.getTopLeft(viewport).dy;
-  double alpha(int i) => tester.widget<Opacity>(card(i)).opacity;
+  double alpha(int i) => tester.widget<CaptionFade>(card(i)).opacity;
   Future<void> advance(int ms) => tester.pump(Duration(milliseconds: ms));
 
   Future<void> mount(List<CaptionTurn> turns) async {
@@ -179,7 +180,7 @@ void main() {
     await scene.advance(40);
     await scene.show([], epoch: 2);
     expect(
-      find.descendant(of: scene.viewport, matching: find.byType(Opacity)),
+      find.descendant(of: scene.viewport, matching: find.byType(CaptionFade)),
       findsNothing,
     );
     await scene.show(lone, epoch: 2);

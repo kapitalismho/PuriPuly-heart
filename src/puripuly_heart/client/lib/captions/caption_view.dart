@@ -31,6 +31,7 @@ class CaptionView extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onPanStart: plan.editing ? (_) => onDrag() : null,
       child: DecoratedBox(
+        position: DecorationPosition.foreground,
         decoration: BoxDecoration(
           color: Color.from(
             alpha: plan.editing ? plan.opacity : 0,
@@ -39,6 +40,7 @@ class CaptionView extends StatelessWidget {
             blue: 0,
           ),
           borderRadius: radius,
+          backgroundBlendMode: BlendMode.dstOver,
         ),
         child: Stack(
           alignment: Alignment.center,
