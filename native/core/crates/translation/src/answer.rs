@@ -3,6 +3,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 use puripuly_base::{Failure, FailureCategory};
+use puripuly_gemma::Reply;
 use regex::Regex;
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use serde_json::Value;
@@ -22,6 +23,22 @@ static THOUGHT: LazyLock<Regex> = LazyLock::new(|| {
 pub(crate) struct Read {
     pub(crate) text: String,
     pub(crate) usage: String,
+}
+
+impl From<&Reply> for Read {
+    fn from(reply: &Reply) -> Self {
+        let mut usage = format!(
+            " input_tokens={} output_tokens={}",
+            reply.prompt_tokens, reply.completion_tokens
+        );
+        if let Some(cached) = reply.cached_tokens {
+            write!(usage, " cached_input_tokens={cached}").expect("writing into a string");
+        }
+        Self {
+            text: reply.text.clone(),
+            usage,
+        }
+    }
 }
 
 pub(crate) fn read(service: &ServiceConfig, incoming: &Incoming) -> Result<Read, Failure> {

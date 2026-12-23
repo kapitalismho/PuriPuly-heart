@@ -7,10 +7,13 @@ use puripuly_base::{Channel, Failure, FailureCategory};
 
 use crate::language;
 use crate::text::strip;
+use crate::translator::Kind;
 
 const DIRECTORY_VARIABLE: &str = "PURIPULY_HEART_PROMPTS_DIR";
 const UNSPECIFIED: &str = "<input>";
 const FALLBACK_EXAMPLES: &str = "fallback";
+const NEIGHBOURS_INSTRUCTION: &str = "Current peer turn is reference only. Translate only <input>, \
+    returning only the translation of that segment.";
 
 macro_rules! bundled {
     ($directory:literal: $($name:literal),+ $(,)?) => {
@@ -26,6 +29,8 @@ macro_rules! bundled {
 struct Prompts {
     template: String,
     luna: Option<String>,
+    provisional: Option<String>,
+    continuation: Option<String>,
     target_rules: BTreeMap<String, String>,
     pair_examples: BTreeMap<String, String>,
     external: bool,
@@ -42,13 +47,15 @@ fn prompts() -> Result<&'static Prompts, Failure> {
     PROMPTS.as_ref().map_err(Clone::clone)
 }
 
-pub(crate) fn render(
-    custom: Option<&str>,
-    luna: bool,
-    channel: Channel,
-    source_language: &str,
-    target_language: &str,
-) -> Result<String, Failure> {
+pub(crate) struct Asked<'a> {
+    pub channel: Channel,
+    pub kind: Kind,
+    pub neighbours: bool,
+    pub source: &'a str,
+    pub target: &'a str,
+}
+
+pub(crate) fn render(custom: Option<&str>, luna: bool, asked: &Asked) -> Result<String, Failure> {
     let prompts = prompts()?;
     let template = match custom.filter(|prompt| !strip(prompt).is_empty()) {
         Some(prompt) => prompt,
@@ -58,7 +65,7 @@ pub(crate) fn render(
             .ok_or_else(|| unreadable("translation_prompt_luna"))?,
         None => &prompts.template,
     };
-    Ok(prompts.render(template, channel, source_language, target_language))
+    prompts.render(template, asked)
 }
 
 pub(crate) fn fill_languages(
@@ -115,10 +122,15 @@ fn unreadable(name: &str) -> Failure {
 
 impl Prompts {
     fn bundled() -> Self {
-        let mut templates = bundled!("": "translation_prompt", "translation_prompt_luna");
+        let mut templates = bundled!(
+            "": "translation_prompt", "translation_prompt_luna",
+            "peer_provisional_instruction", "peer_continuation_instruction",
+        );
         Self {
             template: templates.remove("translation_prompt").unwrap_or_default(),
             luna: templates.remove("translation_prompt_luna"),
+            provisional: templates.remove("peer_provisional_instruction"),
+            continuation: templates.remove("peer_continuation_instruction"),
             target_rules: bundled!(
                 "prompt-rules/target-language/": "chinese", "english", "japanese", "korean",
             ),
@@ -164,13 +176,35 @@ impl Prompts {
             template: file("translation_prompt.md")
                 .map_err(|_| unreadable("translation_prompt"))?,
             luna: file("translation_prompt_luna.md").ok(),
+            provisional: file("peer_provisional_instruction.md").ok(),
+            continuation: file("peer_continuation_instruction.md").ok(),
             target_rules: folder("prompt-rules/target-language"),
             pair_examples: folder("prompt-examples/language-pair"),
             external: true,
         })
     }
 
-    fn render(&self, template: &str, channel: Channel, source: &str, target: &str) -> String {
+    fn render(&self, template: &str, asked: &Asked) -> Result<String, Failure> {
+        let Asked {
+            channel,
+            source,
+            target,
+            ..
+        } = *asked;
+        let peer = channel == Channel::Peer;
+        let provisional = peer && asked.kind == Kind::Preview;
+        let continuation = peer && asked.kind == Kind::Continuation;
+        let instruction =
+            |wanted: bool, section: &str, name: &str, text: &Option<String>| match text
+                .as_deref()
+                .filter(|text| !text.is_empty())
+            {
+                Some(text) if wanted => Ok(Cow::Owned(format!("\n\n{text}"))),
+                None if wanted && template.contains(&format!("${{{section}}}")) => {
+                    Err(unreadable(name))
+                }
+                _ => Ok(Cow::Borrowed("")),
+            };
         let source_name = (source != "auto").then(|| language::name(source));
         let target_name = language::name(target);
         let target_key = pair_key(target_name);
@@ -199,8 +233,24 @@ impl Prompts {
                 "translationExamplesSection",
                 section("## Examples", &examples),
             ),
-            ("peerContinuationSection", Cow::Borrowed("")),
-            ("peerProvisionalSection", Cow::Borrowed("")),
+            (
+                "peerContinuationSection",
+                instruction(
+                    continuation,
+                    "peerContinuationSection",
+                    "peer_continuation_instruction",
+                    &self.continuation,
+                )?,
+            ),
+            (
+                "peerProvisionalSection",
+                instruction(
+                    provisional,
+                    "peerProvisionalSection",
+                    "peer_provisional_instruction",
+                    &self.provisional,
+                )?,
+            ),
             (
                 "sourceLanguageSetting",
                 source_name.unwrap_or("Unspecified").into(),
@@ -208,7 +258,14 @@ impl Prompts {
             ("endCompleteSourceOnly", Cow::Borrowed("")),
             ("targetLanguageRules", rules.into()),
             ("translationExamples", examples.as_str().into()),
-            ("completeSourceOnly", Cow::Borrowed("true")),
+            (
+                "completeSourceOnly",
+                Cow::Borrowed(if provisional || continuation {
+                    ""
+                } else {
+                    "true"
+                }),
+            ),
             ("sourceTextRef", source_text),
             ("inputChannel", channel.as_str().into()),
             ("sourceName", source_name.unwrap_or(UNSPECIFIED).into()),
@@ -224,7 +281,12 @@ impl Prompts {
         while rendered.contains("\n\n\n") {
             rendered = rendered.replace("\n\n\n", "\n\n");
         }
-        rendered
+        if peer && asked.neighbours {
+            rendered.truncate(rendered.trim_end().len());
+            rendered.push_str("\n\n");
+            rendered.push_str(NEIGHBOURS_INSTRUCTION);
+        }
+        Ok(rendered)
     }
 
     fn examples(&self, source: &str, target: &str) -> &str {

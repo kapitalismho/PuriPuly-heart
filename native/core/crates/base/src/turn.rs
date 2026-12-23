@@ -88,8 +88,17 @@ pub struct Piece {
     pub target: Arc<str>,
     pub translation: Option<Arc<str>>,
     pub preview: bool,
+    pub as_original: bool,
     pub absorbs: Vec<TurnId>,
+    pub needs: Vec<TurnId>,
     pub voice: Voice,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Seen {
+    Whole(Arc<str>),
+    Partly,
+    Over,
 }
 
 impl Turn {

@@ -254,7 +254,17 @@ def entry(item: dict[str, Any], index: int) -> ContextEntry:
 
 def context_text(request: dict[str, Any]) -> str:
     entries = tuple(entry(item, index) for index, item in enumerate(request["context"]))
-    return ContextResolver.render(entries, request["target"], shared_speakers=True)
+    context = ContextResolver.render(entries, request["target"], shared_speakers=True)
+    if not request["neighbours"]:
+        return context
+    parts = "\n".join(
+        f"{index} / language={part['language'] or 'unknown'}: "
+        f"{json.dumps(part['text'], ensure_ascii=False)}"
+        for index, part in enumerate(request["neighbours"])
+    )
+    return (
+        f"{context}\n\n[Current peer turn; target segment={request['segment']}]\n{parts}"
+    ).lstrip()
 
 
 def system_prompt(request: dict[str, Any], model: str | None) -> str:
@@ -266,6 +276,8 @@ def system_prompt(request: dict[str, Any], model: str | None) -> str:
         source_name=UNSPECIFIED_SOURCE_TEXT_REF if unspecified else None,
         input_channel=request["channel"],
         source_specified=not unspecified,
+        peer_request_kind=request["kind"],
+        has_peer_turn_reference=bool(request["neighbours"]),
     )
 
 
@@ -294,6 +306,9 @@ def request(text: str, source: str, target: str, **rest: Any) -> dict[str, Any]:
         "context": [],
         "prompt": None,
         "participants": None,
+        "kind": "final",
+        "neighbours": [],
+        "segment": 0,
     } | rest
 
 
@@ -314,6 +329,10 @@ def line(
 OWN_PROMPT = (
     "Translate ${sourceName} into ${targetName}. ${sourceTextRef}, ${inputChannel}.\n\n\n\n"
     "${translationExamplesSection}${targetLanguageRulesSection}End."
+)
+KINDS_PROMPT = (
+    "Translate.${completeSourceOnly} All of it.${endCompleteSourceOnly}"
+    "${peerProvisionalSection}${peerContinuationSection}"
 )
 CODES_PROMPT = 'From {source_language} to {target_language}: {{"keep": "braces"}}'
 SPECIAL = (
@@ -352,6 +371,43 @@ REQUESTS = {
         "ja",
         context=[line("self", "self", "en", SPECIAL, {"ja": SPECIAL})],
         prompt='Say "it" \\ <plainly> & ' + SPECIAL,
+    ),
+    "preview": request(
+        "So I was thinking", "en", "ko", channel="peer", prompt=KINDS_PROMPT, kind="preview"
+    ),
+    "repair": request(
+        "So I was thinking we", "en", "ko", channel="peer", prompt=KINDS_PROMPT, kind="repair"
+    ),
+    "continuation": request(
+        "we could go there.",
+        "en",
+        "ko",
+        channel="peer",
+        context=CONTEXT[:2],
+        prompt=KINDS_PROMPT,
+        kind="continuation",
+    ),
+    "part of a turn": request(
+        "네.",
+        "ko",
+        "ja",
+        channel="peer",
+        context=CONTEXT[1:2],
+        prompt=KINDS_PROMPT,
+        neighbours=[
+            {"text": 'Did you say "yes"?\n', "language": "en"},
+            {"text": "네.", "language": "ko"},
+            {"text": "\u2028\\ ok", "language": ""},
+        ],
+        segment=1,
+    ),
+    "part without context": request(
+        "Yes.",
+        "auto",
+        "ja",
+        channel="peer",
+        prompt=KINDS_PROMPT,
+        neighbours=[{"text": "Yes.", "language": ""}, {"text": "네.", "language": "ko"}],
     ),
     "long": request(
         "이 문장은 아주 길게 이어집니다. " * 40,
@@ -499,8 +555,25 @@ def prompts() -> list[dict[str, Any]]:
         cases.append(value | {"luna": False, "rendered": system_prompt(value, None)})
     value = request("", "ko", "en")
     cases.append(value | {"luna": True, "rendered": system_prompt(value, "gpt-6-luna")})
+    parts = [{"text": "네.", "language": "ko"}]
+    for model, prompt in ((None, None), ("gpt-6-luna", None), (None, KINDS_PROMPT)):
+        for kind, channel, neighbours in (
+            ("preview", "peer", []),
+            ("repair", "peer", []),
+            ("continuation", "peer", []),
+            ("continuation", "peer", parts),
+            ("final", "peer", parts),
+            ("preview", "self", parts),
+        ):
+            value = request(
+                "", "ko", "en", channel=channel, prompt=prompt, kind=kind, neighbours=neighbours
+            )
+            cases.append(
+                value | {"luna": model is not None, "rendered": system_prompt(value, model)}
+            )
+    keys = ("prompt", "luna", "channel", "kind", "source", "target", "rendered")
     return [
-        {key: case[key] for key in ("prompt", "luna", "channel", "source", "target", "rendered")}
+        {key: case[key] for key in keys} | {"neighbours": bool(case["neighbours"])}
         for case in cases
     ]
 

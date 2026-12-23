@@ -1,13 +1,15 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use puripuly_base::{Failure, Text};
+use puripuly_gemma::Prefix;
 use serde_json::{Map, Value, json};
 
 use crate::extension::Extension;
 use crate::http::{Outgoing, Reach};
 use crate::service::{INDEX_TRANSLATE_MODEL, OPENAI_LUNA, OpenRouterKey, ServiceConfig};
-use crate::translator::Request;
+use crate::translator::{Kind, Request};
 use crate::{context, prompt, text};
 use puripuly_network::Secret;
 
@@ -22,7 +24,15 @@ const DEEPSEEK_URL: &str = "https://api.deepseek.com/chat/completions";
 const TEMPERATURE: f64 = 0.6;
 
 pub(crate) enum Prepared {
-    Chat { system: String, user: String },
+    Chat {
+        system: String,
+        user: String,
+    },
+    Gemma {
+        prefix: Arc<Prefix>,
+        user: String,
+        preview: bool,
+    },
     Extension(Outgoing),
 }
 
@@ -36,9 +46,13 @@ impl Prepared {
         let rendered = prompt::render(
             request.prompt.as_deref(),
             service.uses_luna(),
-            request.channel,
-            &request.source.language,
-            &request.target_language,
+            &prompt::Asked {
+                channel: request.channel,
+                kind: request.kind,
+                neighbours: !request.neighbours.parts.is_empty(),
+                source: &request.source.language,
+                target: &request.target_language,
+            },
         )?;
         let system = match service {
             ServiceConfig::IndexTranslate => rendered,
@@ -48,9 +62,21 @@ impl Prepared {
                 &request.target_language,
             )?,
         };
-        let context = context::render(&request.context, &request.target_language);
+        let mut context = context::render(&request.context, &request.target_language);
+        context::add_neighbours(&mut context, &request.neighbours);
         let user = context::user_message(&request.source.text, &context, request.participants);
-        Ok(Self::Chat { system, user })
+        Ok(match service {
+            ServiceConfig::Gemma(_) => Self::Gemma {
+                prefix: Arc::new(Prefix {
+                    source: request.source.language,
+                    target: request.target_language,
+                    system: system.into(),
+                }),
+                user,
+                preview: request.kind == Kind::Preview,
+            },
+            _ => Self::Chat { system, user },
+        })
     }
 }
 
@@ -62,6 +88,7 @@ pub(crate) fn outgoing(
     let (system, user) = match prepared {
         Prepared::Extension(outgoing) => return Ok(outgoing.clone()),
         Prepared::Chat { system, user } => (system.as_str(), user.as_str()),
+        Prepared::Gemma { .. } => unreachable!("Gemma runs on this computer"),
     };
     match service {
         ServiceConfig::IndexTranslate => Ok(Outgoing::json(
@@ -158,7 +185,9 @@ pub(crate) fn outgoing(
             )?
             .through(Reach::Nearby))
         }
-        ServiceConfig::Extension { .. } => unreachable!("an extension prepares its whole request"),
+        ServiceConfig::Gemma(_) | ServiceConfig::Extension { .. } => {
+            unreachable!("neither is asked as a chat service")
+        }
     }
 }
 

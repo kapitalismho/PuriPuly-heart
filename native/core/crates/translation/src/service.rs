@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use puripuly_gemma::Selection;
 use puripuly_network::Secret;
 use serde_json::{Map, Value};
 
@@ -43,6 +44,7 @@ pub enum ServiceConfig {
         base_url: String,
     },
     Compatible(CompatibleServer),
+    Gemma(Selection),
     Extension {
         extension: Arc<Extension>,
         secrets: BTreeMap<String, Secret>,
@@ -142,6 +144,7 @@ pub(crate) enum Provider {
     DeepSeek,
     Qwen,
     Compatible,
+    Gemma,
     Extension,
 }
 
@@ -154,6 +157,7 @@ impl Provider {
             Self::DeepSeek => "deepseek",
             Self::Qwen => "qwen",
             Self::Compatible => "local_llm",
+            Self::Gemma => "managed_gemma",
             Self::Extension => "custom_http",
         }
     }
@@ -171,6 +175,7 @@ impl ServiceConfig {
             Self::DeepSeek { .. } => Provider::DeepSeek,
             Self::Qwen { .. } => Provider::Qwen,
             Self::Compatible(_) => Provider::Compatible,
+            Self::Gemma(_) => Provider::Gemma,
             Self::Extension { .. } => Provider::Extension,
         }
     }
@@ -184,7 +189,7 @@ impl ServiceConfig {
                 OpenRouterModel::Gpt6Luna => race::HEDGED_WITH_LAST_RESORT,
             },
             Self::OpenAi { .. } | Self::DeepSeek { .. } | Self::Qwen { .. } => race::HEDGED,
-            Self::Compatible(_) | Self::Extension { .. } => race::SINGLE,
+            Self::Compatible(_) | Self::Gemma(_) | Self::Extension { .. } => race::SINGLE,
         }
     }
 
@@ -209,7 +214,10 @@ impl ServiceConfig {
             | Self::OpenAi { .. }
             | Self::DeepSeek { .. }
             | Self::Qwen { .. } => "secret_store",
-            Self::IndexTranslate | Self::Compatible(_) | Self::Extension { .. } => "none",
+            Self::IndexTranslate
+            | Self::Compatible(_)
+            | Self::Gemma(_)
+            | Self::Extension { .. } => "none",
         }
     }
 
@@ -220,6 +228,7 @@ impl ServiceConfig {
             Self::OpenAi { .. } => OPENAI_LUNA,
             Self::DeepSeek { model, .. } | Self::Qwen { model, .. } => model,
             Self::Compatible(server) => &server.model,
+            Self::Gemma(selection) => selection.model().alias(),
             Self::Extension { .. } => "none",
         }
     }

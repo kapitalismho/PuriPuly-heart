@@ -8,37 +8,60 @@ module conversation {
   pure val Never = -1
   pure val Writing = 0
   pure val Punctuation = 0
+  pure val WithPeriod = 10
 
   pure val Pending = 0
   pure val Failed = -1
   pure val Cancelled = -2
   pure val SourceOnly = -3
 
+  pure val GRACE = 4
+  pure val PATIENCE = 30
+  pure val COMPOSING = 30
+  pure val SUBMITTED = 100
+  pure val WAIT = 120
+  pure val ANSWER = 600
+
   type Line = {
     id: int,
     typed: bool,
-    text: int,
+    hidden: bool,
+    outdated: bool,
+    askedOn: bool,
+    eager: bool,
+    admitted: bool,
+    text: List[int],
     closedAt: int,
     ended: str,
     goals: List[Goal],
     typingUntil: int,
   }
 
-  type Shown = { text: int, phase: str, targets: List[int] }
-  type Job = { id: int, turn: int, target: int, text: int }
+  type Hold = Speaking | Until(int) | Released
+  type Segment = { id: int, hold: Hold, endedAt: int }
+  type Part = { segment: int, text: int }
+
+  type Shown = { text: List[int], phase: str, targets: List[int] }
+  type Job = { id: int, turn: int, target: int, text: List[int] }
 
   type Core = {
     now: int,
     turns: int,
     asked: int,
+    spoken: int,
     targets: int,
     enabled: bool,
     available: bool,
     lines: List[Line],
+    segments: List[Segment],
+    parts: List[Part],
+    grace: int,
+    early: int,
     composing: int,
     jobs: Set[Job],
     screen: int -> Shown,
     typing: Set[int],
+    holding: Set[int],
   }
 
   pure val RUNNING = 2
@@ -58,7 +81,7 @@ module conversation {
 
   pure def isDraft(l: Line): bool = l.closedAt == Never
   pure def asking(l: Line): bool = l.has(isAsked)
-  pure def waits(l: Line): bool = not(l.isDraft()) and not(l.asking()) and l.has(isUnasked)
+  pure def waits(l: Line): bool = not(l.isDraft()) and not(l.admitted) and not(l.asking()) and l.has(isUnasked)
 
   pure def phase(l: Line): str =
     if (l.ended != "") l.ended
@@ -77,18 +100,22 @@ module conversation {
     targets: l.goals.foldl([], (ts, g) => ts.append(match g { | Done(x) => if (held) Pending else x | _ => Pending })),
   }
 
+  pure def translating(s: Core): bool = s.enabled and s.available
+
   pure def request(s: Core, i: int, most: int): Core = {
     val l = s.lines[i]
-    l.goals.indices().filter(k => k < most and l.goals[k].isUnasked()).fold(s, (r, k) => {
-      val job = r.asked + 1
-      val goal = Asked({ job: job, until: r.now + 60, early: l.isDraft() })
-      {
-        ...r,
-        asked: job,
-        jobs: r.jobs.union(Set({ id: job, turn: l.id, target: k, text: l.text })),
-        lines: r.lines.replaceAt(i, { ...r.lines[i], goals: r.lines[i].goals.replaceAt(k, goal) }),
-      }
-    })
+    range(0, l.goals.length()).foldl(s, (r, k) =>
+      if (k >= most or not(l.goals[k].isUnasked())) r
+      else {
+        val job = r.asked + 1
+        val goal = Asked({ job: job, until: r.now + ANSWER, early: l.isDraft() })
+        {
+          ...r,
+          asked: job,
+          jobs: r.jobs.union(Set({ id: job, turn: l.id, target: k, text: l.text })),
+          lines: r.lines.replaceAt(i, { ...r.lines[i], goals: r.lines[i].goals.replaceAt(k, goal) }),
+        }
+      })
   }
 
   pure def endWaiting(l: Line, why: str): Line = { ...l.each(_ => Done(SourceOnly)), ended: why }
@@ -96,22 +123,32 @@ module conversation {
   pure def expire(s: Core): Core = {
     ...s,
     lines: s.lines.foldl([], (ls, l) => ls.append(
-      if (l.waits() and l.closedAt + 12 <= s.now) l.endWaiting("expired") else l
+      if (l.waits() and l.closedAt + WAIT <= s.now) l.endWaiting("expired") else l
     )),
   }
 
   pure def countIf(s: Core, p: (Line) => bool): int = s.lines.indices().filter(i => p(s.lines[i])).size()
-  pure def running(s: Core): int = s.countIf(l => not(l.isDraft()) and l.asking())
+  pure def running(s: Core): int = s.countIf(l => l.admitted and not(l.over()))
 
   pure def startClosed(s: Core): Core =
-    range(0, s.lines.length()).foldl(s, (r, i) =>
-      if (r.lines[i].isDraft()) r
-      else if (r.lines[i].waits() and r.running() >= RUNNING) r
-      else r.request(i, 9))
+    range(0, s.lines.length()).foldl(s, (r, i) => {
+      val l = r.lines[i]
+      if (l.isDraft()) r
+      else if (l.admitted) r.request(i, 9)
+      else if (l.over() or r.running() >= RUNNING) r
+      else { ...r, lines: r.lines.replaceAt(i, { ...l, admitted: true }) }.request(i, 9)
+    })
+
+  pure def isOutdated(s: Core, l: Line): bool = l.outdated or l.askedOn != s.enabled
+
+  pure def draftIndex(s: Core): Set[int] = s.lines.indices().filter(i => s.lines[i].isDraft())
+  pure def only(s: Set[int]): int = s.fold(0, (_, k) => k)
 
   pure def startDraft(s: Core): Core =
-    range(0, s.lines.length()).foldl(s, (r, i) =>
-      if (r.lines[i].isDraft() and r.enabled and r.available and r.running() <= RUNNING) r.request(i, 1) else r)
+    if (not(s.translating()) or s.lines.indices().exists(i =>
+      not(s.lines[i].isDraft()) and not(s.lines[i].admitted) and s.lines[i].asking())) s
+    else s.draftIndex().fold(s, (r, i) =>
+      if (r.isOutdated(r.lines[i])) r else r.request(i, if (r.lines[i].eager) 9 else 1))
 
   pure def makeRoom(s: Core): Core = {
     val spoken = s.lines.indices().filter(i => s.lines[i].waits() and not(s.lines[i].typed))
@@ -126,48 +163,108 @@ module conversation {
     s.lines[i].typed and range(0, i).foldl(false, (b, k) => b or (s.lines[k].typed and not(s.lines[k].over())))
 
   pure def publish(s: Core): Core = {
-    val shown = s.lines.indices().fold(s.screen, (m, i) => m.put(s.lines[i].id, s.lines[i].view(s.isHeld(i))))
+    val shown = s.lines.indices().filter(i => not(s.lines[i].hidden))
+      .fold(s.screen, (m, i) => m.put(s.lines[i].id, s.lines[i].view(s.isHeld(i))))
     val left = s.lines.indices().filter(i => s.isHeld(i) or not(s.lines[i].over()))
     val leaving = s.lines.indices().exclude(left).map(i => s.lines[i].id)
     {
       ...s,
       screen: shown,
       typing: s.typing.exclude(leaving),
+      holding: s.parts.indices().map(i => s.parts[i].segment),
       lines: range(0, s.lines.length()).foldl([], (ls, i) => if (left.contains(i)) ls.append(s.lines[i]) else ls),
     }
   }
 
   pure def settle(s: Core): Core = s.expire().startClosed().startDraft().makeRoom().publish()
 
-  pure def newGoals(s: Core, text: int): List[Goal] =
-    if (text == Punctuation) [] else range(0, s.targets).foldl([], (gs, _) => gs.append(Unasked))
+  pure def newGoals(s: Core, text: List[int]): List[Goal] =
+    if (text == [Punctuation]) [] else range(0, s.targets).foldl([], (gs, _) => gs.append(Unasked))
 
   pure def writingEnds(s: Core): Core = { ...s, composing: Never, typing: s.typing.exclude(Set(Writing)) }
 
   pure def untranslated(l: Line): Line = l.each(g => if (g.isUnasked()) Done(SourceOnly) else g)
 
-  pure def draftIndex(s: Core): Set[int] = s.lines.indices().filter(i => s.lines[i].isDraft())
-
-  pure def wanted(s: Core): Set[int] = s.lines.indices().fold(Set(), (a, i) => a.union(wantedBy(s.lines[i])))
   pure def wantedBy(l: Line): Set[int] = l.goals.indices().fold(Set(), (a, k) =>
     match l.goals[k] { | Asked(x) => a.union(Set(x.job)) | _ => a })
+  pure def wanted(s: Core): Set[int] = s.lines.indices().fold(Set(), (a, i) => a.union(wantedBy(s.lines[i])))
 
-  pure def keptBack(s: Core): Set[int] = s.lines.indices().fold(Set(), (a, i) =>
+  pure def keptBack(s: Core): Set[int] = s.lines.indices().filter(i => s.isHeld(i)).fold(Set(), (a, i) =>
     s.lines[i].goals.indices().fold(a, (b, k) =>
-      match s.lines[i].goals[k] { | Done(x) => if (x > 0 and s.screen.get(s.lines[i].id).targets[k] != x) b.union(Set(x)) else b | _ => b }))
+      match s.lines[i].goals[k] { | Done(x) => if (x > 0) b.union(Set(x)) else b | _ => b }))
 
-  action happens(after: Core, killed: Set[int]): bool = all {
-    c' = settle(after),
-    forbidden' = forbidden.union(killed),
-    typedLines' = typedLines,
-    remembered' = remembered.union(if (killed.intersect(c.keptBack()) != Set()) Set("held answer dropped") else Set()),
+  pure def opens(s: Core, hidden: bool): Core = {
+    ...s,
+    turns: s.turns + 1,
+    lines: s.lines.append({
+      id: s.turns + 1, typed: false, hidden: hidden, outdated: false, askedOn: s.enabled, eager: false, admitted: false,
+      text: [], closedAt: Never, ended: "", goals: [], typingUntil: Never,
+    }),
+  }
+
+  pure def bare(text: List[int]): List[int] =
+    text.foldl([], (ts, t) => ts.append(if (t > WithPeriod) t - WithPeriod else t))
+
+  pure def revise(s: Core, text: List[int], onlyTheEnd: bool): Core =
+    s.draftIndex().fold(s, (r, i) => {
+      val l = r.lines[i]
+      val same = if (onlyTheEnd) l.text.bare() == text.bare() else l.text == text
+      val kept = same and not(r.isOutdated(l)) and l.goals.length() == r.newGoals(text).length()
+      val settled = if (kept) l else { ...l, goals: r.newGoals(text), eager: false }
+      { ...r, lines: r.lines.replaceAt(i, { ...settled, text: text, outdated: false, askedOn: r.enabled }) }
+    })
+
+  pure def compose(s: Core, onlyTheEnd: bool): Core =
+    s.revise(s.parts.foldl([], (ts, p) => ts.append(p.text)), onlyTheEnd)
+
+  pure def withdrawDraft(s: Core): Core =
+    { ...s, lines: s.lines.select(l => not(l.isDraft())) }
+
+  pure def dropEarly(s: Core, segment: int): Core =
+    if (s.early == segment) { ...s, early: Never }.withdrawDraft() else s
+
+  pure def commit(s: Core): Core = {
+    val r = s.compose(false).startDraft()
+    val i = r.draftIndex().only()
+    val l = { ...r.lines[i], closedAt: r.now }.each(g => match g { | Missed => Unasked | _ => g })
+    {
+      ...r,
+      parts: [],
+      lines: r.lines.replaceAt(i, if (r.translating()) l else l.untranslated()),
+    }
+  }
+
+  pure def isHolding(s: Segment): bool = match s.hold { | Released => false | _ => true }
+
+  pure def rest(s: Core): Core =
+    if (s.parts == []) s
+    else {
+      val waits = s.segments.indices().exists(i => s.segments[i].isHolding())
+      val i = s.draftIndex().only()
+      val r = { ...s, lines: s.lines.replaceAt(i, { ...s.lines[i], eager: s.lines[i].eager or not(waits) }) }
+        .startDraft()
+      if (waits or s.grace != Never) r else r.commit()
+    }
+
+  action happens(after: Core, answered: Set[int]): bool = {
+    val settled = settle(after)
+    val held = c.keptBack()
+    val dropped = held.exclude(settled.keptBack()).filter(x =>
+      not(settled.screen.keys().exists(id => settled.screen.get(id).targets.indices().exists(k => settled.screen.get(id).targets[k] == x))))
+    all {
+      c' = settled,
+      forbidden' = forbidden.union(c.wanted().exclude(settled.wanted()).exclude(answered)).union(dropped),
+      typedLines' = typedLines,
+      remembered' = remembered.union(if (dropped != Set()) Set("held answer dropped") else Set()),
+    }
   }
 
   action init = all {
     nondet targets = Set(1, 2).oneOf()
     c' = {
-      now: 0, turns: 0, asked: 0, targets: targets, enabled: true, available: true,
-      lines: [], composing: Never, jobs: Set(), screen: Map(), typing: Set(),
+      now: 0, turns: 0, asked: 0, spoken: 0, targets: targets, enabled: true, available: true,
+      lines: [], segments: [], parts: [], grace: Never, early: Never, composing: Never,
+      jobs: Set(), screen: Map(), typing: Set(), holding: Set(),
     },
     forbidden' = Set(),
     typedLines' = Set(),
@@ -176,12 +273,12 @@ module conversation {
 
   action typeLine(text: int): bool = {
     val s = c.writingEnds()
-    val translate = s.enabled and s.available
-    val refused = text != Punctuation and translate and s.countIf(waits) >= WAITING
+    val refused = text != Punctuation and s.translating() and s.countIf(waits) >= WAITING
     val id = s.turns + 1
     val line = {
-      id: id, typed: true, text: text, closedAt: s.now, ended: "", goals: s.newGoals(text),
-      typingUntil: if (text == Punctuation) Never else s.now + 10,
+      id: id, typed: true, hidden: false, outdated: false, askedOn: s.enabled, eager: true, admitted: false,
+      text: [text], closedAt: s.now, ended: "", goals: s.newGoals([text]),
+      typingUntil: if (text == Punctuation) Never else s.now + SUBMITTED,
     }
     all {
       c' = settle(
@@ -190,7 +287,7 @@ module conversation {
           ...s,
           turns: id,
           typing: if (text == Punctuation) s.typing else s.typing.union(Set(id)),
-          lines: s.lines.append(if (translate) line else line.untranslated()),
+          lines: s.lines.append(if (s.translating()) line else line.untranslated()),
         }),
       forbidden' = forbidden,
       typedLines' = if (refused) typedLines else typedLines.union(Set(id)),
@@ -199,57 +296,72 @@ module conversation {
   }
 
   action write(active: bool): bool = happens(
-    if (active) { ...c, composing: c.now + 3, typing: c.typing.union(Set(Writing)) } else c.writingEnds(),
+    if (active) { ...c, composing: c.now + COMPOSING, typing: c.typing.union(Set(Writing)) } else c.writingEnds(),
     Set())
 
-  action revise(text: int): bool = {
-    val drafts = c.draftIndex()
-    if (drafts == Set())
-      happens({
-        ...c,
-        turns: c.turns + 1,
-        lines: c.lines.append({
-          id: c.turns + 1, typed: false, text: text, closedAt: Never, ended: "", goals: c.newGoals(text), typingUntil: Never,
-        }),
-      }, Set())
-    else {
-      val i = drafts.fold(0, (_, k) => k)
-      val l = c.lines[i]
-      if (l.text == text) happens(c, Set())
-      else happens(
-        { ...c, lines: c.lines.replaceAt(i, { ...l, text: text, goals: c.newGoals(text) }) },
-        c.jobs.filter(j => j.turn == l.id).map(j => j.id))
+  pure def speaker(s: Core): Set[int] = s.segments.indices().filter(i => s.segments[i].hold == Speaking)
+
+  action begin: bool = all {
+    c.speaker() == Set(),
+    c.segments.length() < 2,
+    happens({
+      ...c,
+      spoken: c.spoken + 1,
+      segments: c.segments.append({ id: c.spoken + 1, hold: Speaking, endedAt: Never }),
+    }, Set()),
+  }
+
+  action end: bool = all {
+    c.speaker() != Set(),
+    val i = c.speaker().only()
+    happens({
+      ...c,
+      segments: c.segments.replaceAt(i, { ...c.segments[i], hold: Until(c.now + PATIENCE), endedAt: c.now }),
+    }.rest(), Set()),
+  }
+
+  action guess(text: int): bool = all {
+    c.speaker() != Set(),
+    val id = c.segments[c.speaker().only()].id
+    val s = c.dropEarly(id)
+    happens(
+      if (text == Punctuation or s.segments.length() != 1 or s.parts != [] or not(s.translating())) s
+      else { ...s.opens(true), early: id }.revise([text], true),
+      Set()),
+  }
+
+  action hear(text: int): bool = all {
+    c.segments != [],
+    val segment = c.segments[0]
+    val released = { ...c, segments: c.segments.replaceAt(0, { ...segment, hold: Released }) }
+    val adopts = c.parts == [] and c.early == segment.id
+    val base = if (adopts) released else released.dropEarly(segment.id)
+    val open = if (adopts) {
+      val i = base.draftIndex().only()
+      { ...base, early: Never, lines: base.lines.replaceAt(i, { ...base.lines[i], hidden: false }) }
+    } else if (base.parts == []) base.opens(false) else base
+    val until = segment.endedAt + GRACE
+    val said = {
+      ...open,
+      parts: open.parts.append({ segment: segment.id, text: text }),
+      grace: if (until > c.now) until else Never,
+    }.compose(adopts).rest()
+    all {
+      segment.endedAt != Never,
+      happens({ ...said, segments: said.segments.tail() }.rest(), Set()),
     }
   }
 
-  action withdraw: bool = {
-    val drafts = c.draftIndex()
-    if (drafts == Set()) happens(c, Set())
-    else {
-      val i = drafts.fold(0, (_, k) => k)
-      val id = c.lines[i].id
-      happens({
-        ...c,
-        lines: range(0, c.lines.length()).foldl([], (ls, k) => if (k == i) ls else ls.append(c.lines[k])),
-        screen: c.screen.keys().exclude(Set(id)).mapBy(k => c.screen.get(k)),
-      }, c.jobs.filter(j => j.turn == id).map(j => j.id))
-    }
-  }
-
-  action close: bool = {
-    val drafts = c.draftIndex()
-    if (drafts == Set()) happens(c, Set())
-    else {
-      val i = drafts.fold(0, (_, k) => k)
-      val l = { ...c.lines[i], closedAt: c.now }.each(g => match g { | Missed => Unasked | _ => g })
-      happens({ ...c, lines: c.lines.replaceAt(i, if (c.enabled and c.available) l else l.untranslated()) },
-        Set())
-    }
+  action hearNothing: bool = all {
+    c.segments != [],
+    c.segments[0].endedAt != Never,
+    val s = c.dropEarly(c.segments[0].id)
+    happens({ ...s, segments: s.segments.tail() }.rest(), Set()),
   }
 
   pure def afterEarly(l: Line): Goal = if (l.isDraft()) Missed else Unasked
 
-  action hear(job: Job, ok: bool): bool = happens({
+  action answer(job: Job, ok: bool): bool = happens({
     ...c,
     jobs: c.jobs.exclude(Set(job)),
     lines: c.lines.foldl([], (ls, l) => ls.append(l.each(g => match g {
@@ -260,30 +372,26 @@ module conversation {
           else Done(Failed)
       | _ => g
     }))),
-  }, Set())
+  }, Set(job.id))
 
-  pure def cancelAll(s: Core): Core = {
+  pure def cancel(s: Core, typedToo: bool): Core = {
     ...s,
-    lines: s.lines.indices().fold(s.lines, (ls, i) => {
-      val l = s.lines[i]
-      ls.replaceAt(i, {
+    segments: [], parts: [], grace: Never, early: Never,
+    lines: s.lines.select(l => (l.typed and not(typedToo)) or not(l.hidden)).foldl([], (ls, l) => ls.append(
+      if (l.typed and not(typedToo)) l
+      else {
         ...l,
         ended: "cancelled",
         goals: range(0, l.goals.length()).foldl([], (gs, k) => gs.append(match l.goals[k] {
           | Done(x) => if (s.screen.get(l.id).targets[k] == x) Done(x) else Done(Cancelled)
           | _ => Done(Cancelled)
         })),
-      })
-    }),
+      })),
   }
 
-  action changeLanguages: bool = {
-    val cancelled = c.cancelAll()
-    happens({ ...cancelled, targets: 3 - c.targets }, c.jobs.map(j => j.id).union(c.keptBack()))
-  }
-
-  action clear: bool =
-    happens(c.writingEnds().cancelAll(), c.jobs.map(j => j.id).union(c.keptBack()))
+  action changeLanguages: bool = happens({ ...c.cancel(true), targets: 3 - c.targets }, Set())
+  action clear: bool = happens(c.writingEnds().cancel(true), Set())
+  action stop: bool = happens(c.cancel(false), Set())
 
   action switchTranslation(on: bool): bool = happens({ ...c, enabled: on }, Set())
 
@@ -291,76 +399,85 @@ module conversation {
     ...c,
     available: available,
     lines: c.lines.foldl([], (ls, l) => {
-      val dropped = l.each(g => match g {
+      val dropped = { ...l, outdated: l.isDraft() }.each(g => match g {
         | Asked(x) => if (x.early) Unasked else Done(Cancelled)
         | Missed => Unasked
         | _ => g
       })
       ls.append(if (available or l.isDraft()) dropped else dropped.untranslated())
     }),
-  }, c.jobs.map(j => j.id))
+  }, Set())
 
-  action pass(seconds: int): bool = {
-    val now = c.now + seconds
+  action pass(time: int): bool = {
+    val now = c.now + time
     val quiet = c.lines.indices().filter(i => c.lines[i].typingUntil != Never and c.lines[i].typingUntil <= now)
       .map(i => c.lines[i].id)
-    happens({
+    def late(h: Hold): bool = match h { | Until(x) => x <= now | _ => false }
+    val gaveUp = c.segments.indices().exists(i => late(c.segments[i].hold))
+    val s = {
       ...c,
       now: now,
       composing: if (c.composing <= now) Never else c.composing,
       typing: c.typing.exclude(quiet).exclude(if (c.composing <= now) Set(Writing) else Set()),
+      segments: c.segments.foldl([], (ss, x) => ss.append(if (late(x.hold)) { ...x, hold: Released } else x)),
+      grace: if (gaveUp or c.grace <= now) Never else c.grace,
       lines: c.lines.foldl([], (ls, l) => ls.append(l.each(g => match g {
         | Asked(x) => if (x.until > now) g else if (x.early) l.afterEarly() else Done(Failed)
         | _ => g
       }))),
-    }, Set())
+    }
+    happens((if (gaveUp and s.early != Never) s.dropEarly(s.early) else s).rest(), Set())
   }
 
   action someoneTypes = { nondet text = 0.to(3).oneOf() typeLine(text) }
   action someoneWrites = { nondet active = Set(true, false).oneOf() write(active) }
-  action recognitionRevises = { nondet text = 0.to(3).oneOf() revise(text) }
-  action translatorAnswers = { nondet job = c.jobs.oneOf() nondet ok = Set(true, true, false).oneOf() hear(job, ok) }
+  action recognitionGuesses = { nondet text = 0.to(2).oneOf() guess(text) }
+  action recognitionHears = { nondet text = Set(1, 2, 11, 12).oneOf() hear(text) }
+  action translatorAnswers = { nondet job = c.jobs.oneOf() nondet ok = Set(true, true, false).oneOf() answer(job, ok) }
   action userSwitches = { nondet on = Set(true, false).oneOf() switchTranslation(on) }
   action serviceChanges = { nondet available = Set(true, false).oneOf() replaceService(available) }
-  action timePasses = { nondet seconds = Set(1, 2, 3, 4, 10, 12, 60).oneOf() pass(seconds) }
+  action timePasses = { nondet time = Set(1, 3, 4, 10, 30, 100, 120, 600).oneOf() pass(time) }
+  action momentPasses = { nondet time = Set(1, 4).oneOf() pass(time) }
 
   action step = any {
-    someoneTypes, someoneTypes, someoneTypes, someoneWrites,
-    recognitionRevises, recognitionRevises, close, close, withdraw,
-    translatorAnswers, translatorAnswers, translatorAnswers, translatorAnswers,
-    timePasses, changeLanguages, clear, userSwitches, serviceChanges,
+    someoneTypes, someoneTypes, someoneWrites,
+    begin, begin, end, end, recognitionGuesses, recognitionGuesses, recognitionHears, recognitionHears, hearNothing,
+    translatorAnswers, translatorAnswers, translatorAnswers,
+    timePasses, momentPasses, changeLanguages, clear, stop, userSwitches, serviceChanges,
   }
 
   action busyStep = any {
-    someoneTypes, recognitionRevises, recognitionRevises, close, close, translatorAnswers, timePasses,
+    someoneTypes, begin, begin, end, end, recognitionGuesses, recognitionHears, recognitionHears,
+    translatorAnswers, momentPasses, momentPasses, timePasses,
   }
-
-  action smallStep = all { c.turns <= 2, c.asked <= 3, c.now <= 12, smallEvent }
-  action smallEvent = any {
-    smallType, smallRevise, withdraw, close, translatorAnswers, changeLanguages, clear, replaceService(true), pass(12),
-  }
-  action smallType = { nondet text = 0.to(1).oneOf() typeLine(text) }
-  action smallRevise = { nondet text = 0.to(2).oneOf() revise(text) }
 
   pure def results(s: Shown): Set[int] = s.targets.indices().map(k => s.targets[k])
 
   val noOldText = c.screen.keys().forall(id => c.screen.get(id).results().intersect(forbidden) == Set())
 
-  val nothingIsStuck = c.screen.keys().forall(id => {
-    c.screen.get(id).phase == "closed" implies c.wanted() != Set()
-  })
+  val rightText = c.jobs.forall(j => c.lines.indices().forall(i =>
+    (c.lines[i].id == j.turn and c.lines[i].wantedBy().contains(j.id)) implies c.lines[i].text.bare() == j.text.bare()))
+
+  val nothingIsStuck = c.screen.keys().forall(id =>
+    c.screen.get(id).phase == "closed" implies c.wanted() != Set())
+
+  val speechCloses = c.draftIndex() != Set() implies or {
+    c.grace > c.now,
+    c.segments.indices().exists(i => match c.segments[i].hold { | Speaking => true | Until(x) => x > c.now | Released => false }),
+  }
 
   val inOrder = typedLines.forall(b => typedLines.forall(a =>
     (a < b and c.screen.get(b).results().exists(x => x != Pending)) implies c.screen.get(a).finished()))
 
   val withinLimits = and {
-    c.lines.indices().filter(i => c.lines[i].asking()).size() <= RUNNING + 1,
+    c.running() <= RUNNING,
     c.countIf(waits) <= WAITING,
+    c.draftIndex().size() <= 1,
   }
 
   val signGoesOut = (c.lines == [] and c.composing == Never) implies c.typing == Set()
 
-  val safe = and { noOldText, nothingIsStuck, inOrder, withinLimits, signGoesOut }
+  val safe = and { noOldText, rightText, nothingIsStuck, speechCloses, inOrder, withinLimits, signGoesOut }
 
   val shown = c.screen.keys().map(id => c.screen.get(id))
   observation translated = shown.exists(s => s.phase == "complete" and s.results().exists(x => x > 0))
@@ -372,5 +489,7 @@ module conversation {
   observation heldBack = c.keptBack() != Set()
   observation heldAnswerDropped = remembered.contains("held answer dropped")
   observation earlyAnswerUsed = shown.exists(s => s.phase == "open" and s.results().exists(x => x > 0))
-  observation punctuationFinished = shown.exists(s => s.text == Punctuation and s.phase == "complete")
+  observation speechResumed = shown.exists(s => s.text.length() == 2 and s.phase == "complete")
+  observation secondLanguageEarly = c.lines.indices().exists(i => c.lines[i].isDraft() and c.lines[i].wantedBy().size() == 2)
+  observation punctuationFinished = shown.exists(s => s.text == [Punctuation] and s.phase == "complete")
 }

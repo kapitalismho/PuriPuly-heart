@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use puripuly_base::{Channel, Failure, FailureCategory, Text};
 use puripuly_translation::{
-    Answer, CompatibleServer, Disposition, HttpClients, Request, Secret, ServiceConfig, Translator,
+    Answer, CompatibleServer, Disposition, HttpClients, Kind, Neighbours, Request, Secret,
+    ServiceConfig, Translator,
 };
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -29,6 +30,8 @@ const PROXY_VARIABLES: [&str; 8] = [
 fn request() -> Request {
     Request {
         channel: Channel::Own,
+        kind: Kind::Final,
+        neighbours: Neighbours::default(),
         source: Text {
             text: "안녕".into(),
             language: "ko".into(),

@@ -1,20 +1,39 @@
 use std::sync::Arc;
 
 use puripuly_base::{Channel, ContextEntry, Failure, Text};
+use puripuly_gemma::{Gemma, Prefix, Selection};
 use tokio::sync::Semaphore;
 
+use crate::answer::Read;
 use crate::body::Prepared;
 use crate::http::exchange;
 use crate::race::{Outcome, Racing, RouteOwner};
-use crate::service::ServiceConfig;
+use crate::service::{Provider, ServiceConfig};
 use crate::{answer, body, failure, language};
 use puripuly_network::HttpClients;
 
 const DEFAULT_CONCURRENCY: usize = 10;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Final,
+    Preview,
+    Repair,
+    Continuation,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Neighbours {
+    pub parts: Arc<[Text]>,
+    pub index: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub channel: Channel,
+    pub kind: Kind,
+    pub neighbours: Neighbours,
     pub source: Text,
     pub target_language: Arc<str>,
     pub context: Vec<ContextEntry>,
@@ -43,22 +62,47 @@ pub struct Translator {
 
 struct Shared {
     service: ServiceConfig,
-    http: HttpClients,
+    way: Way,
     report: Reporter,
     routes: Arc<RouteOwner>,
 }
 
+enum Way {
+    Web(HttpClients),
+    Gemma(Gemma),
+}
+
 impl Translator {
     pub fn new(service: ServiceConfig, http: HttpClients, report: Reporter) -> Self {
+        Self::over(Way::Web(http), service, report)
+    }
+
+    pub fn on_gemma(gemma: Gemma, report: Reporter) -> Self {
+        let service = ServiceConfig::Gemma(gemma.selection().clone());
+        Self::over(Way::Gemma(gemma), service, report)
+    }
+
+    fn over(way: Way, service: ServiceConfig, report: Reporter) -> Self {
         let routes = Arc::new(RouteOwner::new(service.plan()));
         Self {
             shared: Arc::new(Shared {
                 service,
-                http,
+                way,
                 report,
                 routes,
             }),
             permits: Arc::new(Semaphore::new(DEFAULT_CONCURRENCY)),
+        }
+    }
+
+    pub fn insists(&self) -> bool {
+        self.shared.service.provider() == Provider::IndexTranslate
+    }
+
+    pub fn preview_slots(&self) -> Option<usize> {
+        match &self.shared.service {
+            ServiceConfig::Gemma(selection) => Some(selection.slots()),
+            _ => None,
         }
     }
 
@@ -111,17 +155,37 @@ impl Translator {
 }
 
 impl Shared {
+    async fn over_the_web(
+        &self,
+        http: &HttpClients,
+        endpoint: usize,
+        prepared: &Prepared,
+    ) -> Result<Read, Failure> {
+        let outgoing = body::outgoing(&self.service, endpoint, prepared)?;
+        let incoming = exchange(http, outgoing)
+            .await
+            .map_err(|error| failure::transport(self.service.provider(), "translate", &error))?;
+        answer::read(&self.service, &incoming)
+    }
+
     async fn attempt(&self, endpoint: usize, prepared: &Prepared) -> Result<String, Failure> {
         let provider = self.service.provider();
         let started = tokio::time::Instant::now();
-        let result = async {
-            let outgoing = body::outgoing(&self.service, endpoint, prepared)?;
-            let incoming = exchange(&self.http, outgoing)
+        let result = match (&self.way, prepared) {
+            (
+                Way::Gemma(gemma),
+                Prepared::Gemma {
+                    prefix,
+                    user,
+                    preview,
+                },
+            ) => gemma
+                .translate(prefix.clone(), user.clone(), *preview)
                 .await
-                .map_err(|error| failure::transport(provider, "translate", &error))?;
-            answer::read(&self.service, &incoming)
-        }
-        .await;
+                .map(|reply| Read::from(&*reply)),
+            (Way::Web(http), prepared) => self.over_the_web(http, endpoint, prepared).await,
+            (Way::Gemma(_), _) => unreachable!("prepared for another service"),
+        };
         let (status, usage) = match &result {
             Ok(answer) => ("success", answer.usage.as_str()),
             Err(failure) => (failure.code.as_str(), ""),
@@ -138,6 +202,14 @@ impl Shared {
     }
 }
 
+pub fn gemma_prefix(request: &Request) -> Result<Arc<Prefix>, Failure> {
+    let service = ServiceConfig::Gemma(Selection::cpu());
+    match Prepared::new(&service, request.clone())? {
+        Prepared::Gemma { prefix, .. } => Ok(prefix),
+        _ => unreachable!("prepared for another service"),
+    }
+}
+
 impl Request {
     pub fn probe(source_language: &str, target_language: &str) -> Option<Self> {
         let (code, source) = language::supported(source_language)?;
@@ -148,6 +220,8 @@ impl Request {
         );
         Some(Self {
             channel: Channel::Own,
+            kind: Kind::Final,
+            neighbours: Neighbours::default(),
             source: Text {
                 text: sample.into(),
                 language: source_language.into(),

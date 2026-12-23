@@ -1,17 +1,33 @@
 use std::sync::Arc;
 
+use puripuly_base::speech::{
+    Outcome, Recognized, Recognizer, SegmentId, SourceLanguage, Speaker, SpeakerRun, SpeechId,
+    Transcript,
+};
 use puripuly_base::{
-    Channel, Failure, FailureCategory, Target, TargetState, Text, Time, Turn, TurnId, TurnPhase,
+    Channel, Failure, FailureCategory, Origin, Target, TargetState, Text, Time, Turn, TurnId,
+    TurnPhase, Voice,
 };
 use puripuly_conversation::{
-    Conversation, Effect, Event, History, Languages, Limits, Request, TypedLine,
+    Conversation, Effect, Event, History, Languages, Limits, Request, Service, Settings, TypedLine,
 };
 
-fn languages(source: &str) -> Languages {
-    Languages {
+fn settings(source: &str, translating: bool) -> Arc<Settings> {
+    let languages = |source: &str, target: &str| Languages {
         source: source.into(),
-        targets: vec!["en".into()],
-    }
+        detected: false,
+        targets: vec![target.into()],
+    };
+    Arc::new(Settings {
+        own: languages(source, "en"),
+        peer: languages("en", "ko"),
+        peer_speakers: true,
+        translating,
+        concurrency: 10,
+        prompt: None,
+        captions: true,
+        caption_scale_percent: 100,
+    })
 }
 
 struct Talk {
@@ -20,9 +36,12 @@ struct Talk {
 
 impl Talk {
     fn new() -> Self {
-        let mut conversation = Conversation::new(languages("ko"), Limits::default());
-        conversation.on_event(Time::ZERO, Event::ServiceReplaced { available: true });
-        conversation.on_event(Time::ZERO, Event::TranslationSwitched(true));
+        let mut conversation = Conversation::new(settings("ko", true), Limits::default());
+        let service = Service {
+            insists: false,
+            slots: None,
+        };
+        conversation.on_event(Time::ZERO, Event::ServiceReplaced(Some(service)));
         Self { conversation }
     }
 
@@ -114,22 +133,99 @@ fn context_holds_the_last_four_lines_of_one_minute_in_the_same_language() {
     let request = talk.say(60_001, "six");
     assert_eq!(sources(&request), ["two", "three", "four", "five"]);
     talk.conversation
-        .on_event(Time(60_002), Event::LanguagesChanged(languages("ja")));
+        .on_event(Time(60_002), Event::Configured(settings("ja", true)));
     assert_eq!(context(&talk.say(60_002, "seven")), []);
     talk.conversation
-        .on_event(Time(60_003), Event::LanguagesChanged(languages("ko")));
+        .on_event(Time(60_003), Event::Configured(settings("ko", true)));
     assert_eq!(sources(&talk.say(60_003, "eight")), ["four", "five", "six"]);
-    talk.conversation
-        .on_event(Time(60_004), Event::TranslationSwitched(true));
+    for translating in [false, true] {
+        talk.conversation
+            .on_event(Time(60_004), Event::Configured(settings("ko", translating)));
+    }
     assert_eq!(context(&talk.say(60_004, "nine")), []);
+}
+
+#[test]
+fn a_speaker_keeps_the_color_when_listening_starts_again() {
+    let mut talk = Talk::new();
+    let recognizer = Arc::new(Recognizer {
+        provider: "elevenlabs_scribe".into(),
+        revision: 0,
+        source: SourceLanguage::Fixed("en".into()),
+    });
+    let mut speaks = |number: u64, label: &str| {
+        let segment = SegmentId {
+            channel: Channel::Peer,
+            number,
+        };
+        let at = Time(number * 10_000);
+        let speaker = Speaker {
+            service: "elevenlabs_scribe".into(),
+            scope: "session".into(),
+            label: label.into(),
+        };
+        let run = SpeakerRun {
+            text: 0..5,
+            speaker: Some(speaker),
+            spoken_ms: None,
+            overlaps: false,
+        };
+        let mut conversation = |heard| conversation_of(&mut talk, at, Event::Recognized(heard));
+        conversation(Recognized::Began {
+            segment,
+            onset: true,
+            at,
+            recognizer: recognizer.clone(),
+        });
+        let effects = conversation(Recognized::Closed {
+            speech: SpeechId::Segment(segment),
+            recognizer: recognizer.clone(),
+            outcome: Outcome::Final(Transcript {
+                text: "Hello".into(),
+                speakers: [run].into(),
+                ..Transcript::default()
+            }),
+            joined: Vec::new(),
+            at,
+        });
+        let ticket = effects.iter().find_map(|effect| match effect {
+            Effect::Translate(request) => Some(request.ticket),
+            _ => None,
+        });
+        let answered = Event::Answered {
+            ticket: ticket.expect("a request"),
+            result: Ok("hi".into()),
+        };
+        let effects = conversation_of(&mut talk, at, answered);
+        let voice = effects.into_iter().find_map(|effect| match effect {
+            Effect::Piece(piece) => match piece.voice {
+                Voice::Known { color, .. } => color,
+                _ => None,
+            },
+            _ => None,
+        });
+        conversation_of(&mut talk, at, Event::Stopped(Channel::Peer));
+        voice.expect("a color")
+    };
+    let (first, second) = (speaks(1, "a"), speaks(2, "b"));
+    assert_ne!(first, second);
+    assert_eq!(speaks(3, "b"), second);
+    assert_eq!(speaks(4, "a"), first);
+}
+
+fn conversation_of(talk: &mut Talk, at: Time, event: Event) -> Vec<Effect> {
+    talk.conversation.on_event(at, event)
 }
 
 fn turn(id: u64, typed: bool, phase: TurnPhase, states: &[TargetState]) -> Turn {
     let languages: [Arc<str>; 2] = ["en".into(), "ja".into()];
     Turn {
         id: TurnId(id),
+        place: TurnId(id),
+        after: None,
         channel: Channel::Own,
-        typed,
+        origin: if typed { Origin::Typed } else { Origin::Spoken },
+        heard: Arc::default(),
         source: Text {
             text: "line".into(),
             language: "ko".into(),

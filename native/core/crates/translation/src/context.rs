@@ -2,6 +2,8 @@ use std::fmt::Write;
 
 use puripuly_base::{Channel, ContextEntry};
 
+use crate::translator::Neighbours;
+
 pub fn render(entries: &[ContextEntry], target_language: &str) -> String {
     let mut output = String::new();
     for entry in entries {
@@ -22,6 +24,29 @@ pub fn render(entries: &[ContextEntry], target_language: &str) -> String {
         }
     }
     output
+}
+
+pub fn add_neighbours(context: &mut String, neighbours: &Neighbours) {
+    if neighbours.parts.is_empty() {
+        return;
+    }
+    if !context.is_empty() {
+        context.push_str("\n\n");
+    }
+    write!(
+        context,
+        "[Current peer turn; target segment={}]",
+        neighbours.index
+    )
+    .expect("writing into a string");
+    for (index, part) in neighbours.parts.iter().enumerate() {
+        let language = match &*part.language {
+            "" => "unknown",
+            language => language,
+        };
+        write!(context, "\n{index} / language={language}: ").expect("writing into a string");
+        context.push_str(&serde_json::Value::from(&*part.text).to_string());
+    }
 }
 
 fn label(entry: &ContextEntry) -> &str {

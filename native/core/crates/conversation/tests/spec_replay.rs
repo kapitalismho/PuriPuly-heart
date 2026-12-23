@@ -1,23 +1,33 @@
-use std::collections::{BTreeMap, BTreeSet};
+#[path = "every_order/common.rs"]
+mod common;
 
-use puripuly_base::{Failure, FailureCategory, TargetState, Time, TurnPhase};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
+
+use puripuly_base::speech::{Outcome, Recognizer, SegmentId};
+use puripuly_base::{Channel, TargetState, Time, TurnPhase};
 use puripuly_conversation::{
-    Conversation, Effect, Event, Languages, Limits, Ticket, TypedLine, TypingReason,
+    Conversation, Effect, Event, Languages, Limits, Settings, Ticket, TypedLine, TypingReason,
 };
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, switch};
 use serde::Deserialize;
+
+use common::{
+    SERVICE, began, closed, conversation, ended, failure, guess, languages, recognizer, said,
+    segment, settings,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 struct Job {
     id: i64,
     turn: i64,
     target: i64,
-    text: i64,
+    text: Vec<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 struct Shown {
-    text: i64,
+    text: Vec<i64>,
     phase: String,
     targets: Vec<i64>,
 }
@@ -27,16 +37,21 @@ struct Visible {
     jobs: BTreeSet<Job>,
     screen: BTreeMap<i64, Shown>,
     typing: BTreeSet<i64>,
+    holding: BTreeSet<u64>,
 }
 
 struct World {
     conversation: Conversation,
-    targets: usize,
+    settings: Settings,
+    recognizer: Arc<Recognizer>,
     now: Time,
+    begun: u64,
+    segments: VecDeque<SegmentId>,
     tickets: Vec<Ticket>,
     jobs: BTreeSet<Job>,
     screen: BTreeMap<i64, Shown>,
     typing: BTreeSet<i64>,
+    holding: BTreeSet<u64>,
 }
 
 impl State<World> for Visible {
@@ -45,30 +60,41 @@ impl State<World> for Visible {
             jobs: world.jobs.clone(),
             screen: world.screen.clone(),
             typing: world.typing.clone(),
+            holding: world.holding.clone(),
         })
     }
 }
 
-fn languages(targets: usize) -> Languages {
-    let targets = (0..targets)
-        .map(|target| target.to_string().as_str().into())
-        .collect();
-    Languages {
-        source: "ko".into(),
-        targets,
-    }
+fn targets(count: usize) -> Languages {
+    let targets = ["0", "1"];
+    languages("ko", &targets[..count])
 }
 
 fn text(number: i64) -> String {
-    if number == 0 {
-        "...".to_owned()
-    } else {
-        number.to_string()
+    match number {
+        0 => "...".to_owned(),
+        11.. => format!("{}.", number - 10),
+        _ => number.to_string(),
     }
 }
 
 fn number(text: &str) -> i64 {
     text.parse().unwrap_or(0)
+}
+
+fn numbers(text: &str) -> Vec<i64> {
+    let mut numbers = Vec::new();
+    for character in text.chars() {
+        match (character.to_digit(10), numbers.last_mut()) {
+            (Some(digit), _) => numbers.push(i64::from(digit)),
+            (None, Some(last)) if character == '.' => *last += 10,
+            _ => {}
+        }
+    }
+    if numbers.is_empty() {
+        numbers.push(0);
+    }
+    numbers
 }
 
 fn phase(phase: TurnPhase) -> &'static str {
@@ -94,25 +120,36 @@ fn result(state: &TargetState) -> i64 {
 }
 
 impl World {
-    fn new(targets: usize) -> Self {
-        let mut conversation = Conversation::new(
-            languages(targets),
-            Limits {
-                running: 2,
-                waiting: 1,
-            },
-        );
-        conversation.on_event(Time::ZERO, Event::ServiceReplaced { available: true });
-        conversation.on_event(Time::ZERO, Event::TranslationSwitched(true));
+    fn new(count: usize) -> Self {
+        let mut settings = settings(&[]);
+        settings.own = targets(count);
+        let limits = Limits {
+            running: 2,
+            waiting: 1,
+            ..Limits::default()
+        };
         Self {
-            conversation,
-            targets,
+            conversation: conversation(&settings, limits),
+            settings,
+            recognizer: recognizer("local_cohere_nano", "ko"),
             now: Time::ZERO,
+            begun: 0,
+            segments: VecDeque::new(),
             tickets: Vec::new(),
             jobs: BTreeSet::new(),
             screen: BTreeMap::new(),
             typing: BTreeSet::new(),
+            holding: BTreeSet::new(),
         }
+    }
+
+    fn configure(&mut self) {
+        self.send(Event::Configured(Arc::new(self.settings.clone())));
+    }
+
+    fn hear(&mut self, outcome: Outcome) {
+        let segment = self.segments.pop_front().expect("a segment is open");
+        self.send(closed(segment, &self.recognizer, outcome, self.now));
     }
 
     fn send(&mut self, event: Event) {
@@ -124,12 +161,12 @@ impl World {
                         id: self.tickets.len() as i64,
                         turn: request.turn.0 as i64,
                         target: number(&request.target),
-                        text: number(&request.source.text),
+                        text: numbers(&request.source.text),
                     });
                 }
                 Effect::Turn(turn) => {
                     let shown = Shown {
-                        text: number(&turn.source.text),
+                        text: numbers(&turn.source.text),
                         phase: phase(turn.phase).to_owned(),
                         targets: turn
                             .targets
@@ -146,6 +183,7 @@ impl World {
                     let reason = match reason {
                         TypingReason::Composing => 0,
                         TypingReason::Submitted(turn) => turn.0 as i64,
+                        TypingReason::Speaking => continue,
                     };
                     if active {
                         self.typing.insert(reason)
@@ -153,13 +191,17 @@ impl World {
                         self.typing.remove(&reason)
                     };
                 }
-                Effect::StopTranslation(_)
-                | Effect::Admitted(_)
-                | Effect::Refused(_)
-                | Effect::Failed { .. }
-                | Effect::GaveUp { .. } => {}
+                Effect::Holding(segments) => {
+                    self.holding = segments.iter().map(|segment| segment.number).collect();
+                }
+                _ => {}
             }
         }
+    }
+
+    fn pass(&mut self, time: u64) {
+        self.now = self.now.after(time * 100);
+        self.send(Event::Tick);
     }
 
     fn answer(&mut self, job: Job, ok: bool) {
@@ -168,12 +210,7 @@ impl World {
         let result = if ok {
             Ok(job.id.to_string().as_str().into())
         } else {
-            Err(Failure::new(
-                "translation",
-                "translate",
-                "provider_error",
-                FailureCategory::Provider,
-            ))
+            Err(failure())
         };
         self.send(Event::Answered { ticket, result });
     }
@@ -196,21 +233,46 @@ impl Driver for World {
                 self.send(Event::Typed(TypedLine::new(&self::text(text)).expect("every model text has characters")));
             },
             someoneWrites(active: bool) => self.send(Event::Composing(active)),
-            recognitionRevises(text: i64) => self.send(Event::DraftRevised(self::text(text))),
-            withdraw => self.send(Event::DraftWithdrawn),
-            close => self.send(Event::DraftClosed),
+            begin => {
+                self.begun += 1;
+                let segment = segment(Channel::Own, self.begun);
+                self.segments.push_back(segment);
+                self.send(began(segment, &self.recognizer, self.now));
+            },
+            end => {
+                let segment = *self.segments.back().expect("someone speaks");
+                self.send(ended(segment, self.now));
+            },
+            recognitionGuesses(text: i64) => {
+                let segment = *self.segments.back().expect("someone speaks");
+                let text = if text == 0 { String::new() } else { self::text(text) };
+                self.send(guess(segment, &self.recognizer, &text, 0, true, self.now));
+            },
+            recognitionHears(text: i64) => self.hear(Outcome::Final(said(&self::text(text)))),
+            hearNothing => self.hear(Outcome::Empty),
             translatorAnswers(job: Job, ok: bool) => self.answer(job, ok),
             changeLanguages => {
-                self.targets = 3 - self.targets;
-                self.send(Event::LanguagesChanged(languages(self.targets)));
+                self.settings.own = targets(3 - self.settings.own.targets.len());
+                self.segments.clear();
+                self.configure();
             },
-            clear => self.send(Event::Cleared),
-            userSwitches(on: bool) => self.send(Event::TranslationSwitched(on)),
-            serviceChanges(available: bool) => self.send(Event::ServiceReplaced { available }),
-            timePasses(seconds: u64) => {
-                self.now = self.now.after(seconds * 1_000);
-                self.send(Event::Tick);
+            clear => {
+                self.segments.clear();
+                self.send(Event::Cleared);
             },
+            stop => {
+                self.segments.clear();
+                self.send(Event::Stopped(Channel::Own));
+            },
+            userSwitches(on: bool) => {
+                self.settings.translating = on;
+                self.configure();
+            },
+            serviceChanges(available: bool) => {
+                self.send(Event::ServiceReplaced(available.then_some(SERVICE)));
+            },
+            timePasses(time: u64) => self.pass(time),
+            momentPasses(time: u64) => self.pass(time),
         })
     }
 }

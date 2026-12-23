@@ -1,17 +1,33 @@
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+use puripuly_base::speech::LanguageRun;
 use puripuly_base::{
-    Channel, ContextEntry, Target, TargetState, Text, Time, Turn, TurnId, TurnPhase,
+    Channel, ContextEntry, Failure, Origin, Target, TargetState, Text, Time, Turn, TurnId,
+    TurnPhase,
 };
 
-use crate::machine::{Languages, Ticket};
+use crate::machine::{Settings, Shared, Ticket};
+use crate::text::has_words;
 
 pub const WAIT_MS: u64 = 12_000;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lost(pub Arc<Failure>);
+
+impl Eq for Lost {}
+
+impl Hash for Lost {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.code.hash(state);
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
     Unasked,
     Missed,
+    Refused(Lost),
     Asked {
         ticket: Ticket,
         until: Time,
@@ -23,6 +39,7 @@ pub enum Step {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Goal {
     pub language: Arc<str>,
+    pub exact: bool,
     pub step: Step,
 }
 
@@ -30,25 +47,32 @@ pub struct Goal {
 pub struct Line {
     pub id: TurnId,
     pub typed: bool,
+    pub hidden: bool,
+    pub asked_with: Arc<Settings>,
+    pub outdated: bool,
+    pub eager: bool,
     pub source: Text,
+    pub spoken_in: Arc<str>,
+    pub heard: Arc<[LanguageRun]>,
     pub context: Arc<[ContextEntry]>,
     pub started: Time,
     pub closed: Option<Time>,
+    pub admitted: bool,
     pub ended: Option<TurnPhase>,
     pub goals: Vec<Goal>,
     pub shown: Option<Arc<Turn>>,
     pub typing: Option<Time>,
 }
 
-pub fn goals(text: &str, languages: &Languages) -> Vec<Goal> {
-    if !text.chars().any(char::is_alphanumeric) {
+pub fn goals(text: &str, targets: &[Arc<str>]) -> Vec<Goal> {
+    if !has_words(text) {
         return Vec::new();
     }
-    languages
-        .targets
+    targets
         .iter()
         .map(|language| Goal {
             language: language.clone(),
+            exact: true,
             step: Step::Unasked,
         })
         .collect()
@@ -64,6 +88,10 @@ impl Goal {
 }
 
 impl Line {
+    pub fn outdated(&self, shared: &Shared) -> bool {
+        self.outdated || !self.asked_with.asks_like(&shared.settings)
+    }
+
     pub fn asking(&self) -> bool {
         self.goals
             .iter()
@@ -72,6 +100,7 @@ impl Line {
 
     pub fn waiting(&self) -> bool {
         self.closed.is_some()
+            && !self.admitted
             && !self.asking()
             && self.goals.iter().any(|goal| goal.step == Step::Unasked)
     }
@@ -134,6 +163,7 @@ impl Line {
         let unchanged = self.shown.as_ref().is_some_and(|turn| {
             turn.phase == phase
                 && turn.source == self.source
+                && turn.heard == self.heard
                 && turn
                     .targets
                     .iter()
@@ -145,9 +175,16 @@ impl Line {
         }
         let turn = Arc::new(Turn {
             id: self.id,
+            place: self.id,
+            after: None,
             channel: Channel::Own,
-            typed: self.typed,
+            origin: if self.typed {
+                Origin::Typed
+            } else {
+                Origin::Spoken
+            },
             source: self.source.clone(),
+            heard: self.heard.clone(),
             targets: self
                 .goals
                 .iter()

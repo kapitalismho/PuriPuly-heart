@@ -17,7 +17,7 @@ use crate::failure::{self, category_text};
 use crate::http::{Incoming, Outgoing};
 use crate::race::{self, Effect, Outcome, Racing, RouteOwner, Routes, Runner};
 use crate::service::{CompatibleServer, OpenRouterKey, OpenRouterModel, Provider, ServiceConfig};
-use crate::translator::{Disposition, Reporter, Request};
+use crate::translator::{Disposition, Kind, Neighbours, Reporter, Request};
 use crate::verify::{KeyCheck, verification_message};
 use crate::{answer, language, prompt};
 use puripuly_network::{Secret, TransportError};
@@ -134,6 +134,16 @@ fn channel(value: &Value) -> Channel {
     }
 }
 
+fn kind(name: &str) -> Kind {
+    match name {
+        "final" => Kind::Final,
+        "preview" => Kind::Preview,
+        "repair" => Kind::Repair,
+        "continuation" => Kind::Continuation,
+        other => panic!("{other}"),
+    }
+}
+
 fn request(value: &Value) -> Request {
     let line = |value: &Value| Text {
         text: text(&value["text"]).into(),
@@ -141,6 +151,16 @@ fn request(value: &Value) -> Request {
     };
     Request {
         channel: channel(&value["channel"]),
+        kind: value["kind"].as_str().map_or(Kind::Final, kind),
+        neighbours: Neighbours {
+            parts: value["neighbours"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(line)
+                .collect(),
+            index: value["segment"].as_u64().unwrap_or_default() as usize,
+        },
         source: Text {
             text: text(&value["text"]).into(),
             language: text(&value["source"]).into(),
@@ -224,9 +244,13 @@ fn prompts_are_rendered_as_python_renders_them() {
         let rendered = prompt::render(
             case["prompt"].as_str(),
             case["luna"] == true,
-            channel(&case["channel"]),
-            text(&case["source"]),
-            text(&case["target"]),
+            &prompt::Asked {
+                channel: channel(&case["channel"]),
+                kind: kind(text(&case["kind"])),
+                neighbours: case["neighbours"] == true,
+                source: text(&case["source"]),
+                target: text(&case["target"]),
+            },
         );
         assert_eq!(rendered.unwrap(), text(&case["rendered"]), "{case:#}");
     }

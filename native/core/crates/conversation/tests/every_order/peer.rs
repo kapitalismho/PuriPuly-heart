@@ -1,0 +1,610 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::sync::Arc;
+
+use puripuly_base::speech::{
+    Outcome, Recognized, Recognizer, Speaker, SpeakerChange, SpeakerRun, SpeechId, Transcript,
+};
+use puripuly_base::{Channel, Piece, Seen, TargetState, Time, Turn, TurnId, Voice};
+use puripuly_conversation::{Conversation, Effect, Event, Kind, Limits, Settings, Ticket};
+
+use crate::common::{
+    SERVICE, began, closed, conversation, ended, failure, guess, recognizer, segment, settings,
+};
+use crate::explore;
+
+const LABELS: [[Option<&str>; 2]; 4] = [
+    [Some("a"), Some("a")],
+    [Some("a"), Some("b")],
+    [Some("b"), Some("b")],
+    [None, None],
+];
+
+fn runs(text: &str, labels: &[Option<&str>]) -> Arc<[SpeakerRun]> {
+    let mut start = 0;
+    let run = |(word, label): (&str, &Option<&str>)| {
+        let text: Range<usize> = start..start + word.len();
+        start = text.end;
+        SpeakerRun {
+            text,
+            speaker: label.map(|label| Speaker {
+                service: "elevenlabs_scribe".into(),
+                scope: "session".into(),
+                label: label.into(),
+            }),
+            spoken_ms: None,
+            overlaps: false,
+        }
+    };
+    text.split_inclusive(' ').zip(labels).map(run).collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Job {
+    turn: TurnId,
+    preview: bool,
+    source: Arc<str>,
+    answer: Arc<str>,
+    stopped: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct Budget {
+    speeches: u8,
+    guesses: u8,
+    revised: u8,
+    over: u8,
+    whole: u8,
+    empty: u8,
+    service: u8,
+    switched: u8,
+    cleared: u8,
+    failed: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Speech {
+    number: u64,
+    ended: bool,
+    guesses: u8,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct World {
+    conversation: Conversation,
+    settings: Settings,
+    recognizer: Arc<Recognizer>,
+    now: Time,
+    left: Budget,
+    jobs: BTreeMap<Ticket, Job>,
+    speeches: Vec<Speech>,
+    count: u64,
+    closed: BTreeSet<u64>,
+    history: Vec<Arc<Turn>>,
+    pieces: BTreeMap<TurnId, Arc<Piece>>,
+    over: BTreeSet<TurnId>,
+    whole: BTreeSet<Arc<str>>,
+    known: BTreeSet<Arc<str>>,
+    banned: BTreeSet<Arc<str>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    Begin,
+    End,
+    Guess(usize),
+    Close(usize),
+    Empty,
+    Revise(u64, usize),
+    Over(TurnId),
+    Whole(TurnId),
+    Answer(usize),
+    Fail(usize),
+    ReplaceService,
+    LoseService,
+    Switch,
+    Clear,
+    Stop,
+    Sleep,
+}
+
+impl World {
+    fn new(provider: &str, left: Budget) -> Self {
+        let settings = settings(&["en"]);
+        let limits = Limits {
+            running: 2,
+            waiting: 1,
+            pieces: 2,
+        };
+        Self {
+            conversation: conversation(&settings, limits),
+            settings,
+            recognizer: recognizer(provider, "en"),
+            now: Time::ZERO,
+            left,
+            jobs: BTreeMap::new(),
+            speeches: Vec::new(),
+            count: 0,
+            closed: BTreeSet::new(),
+            history: Vec::new(),
+            pieces: BTreeMap::new(),
+            over: BTreeSet::new(),
+            whole: BTreeSet::new(),
+            known: BTreeSet::new(),
+            banned: BTreeSet::new(),
+        }
+    }
+
+    fn corrects(&self) -> bool {
+        &*self.recognizer.provider == "elevenlabs_scribe"
+    }
+
+    fn local(&self) -> bool {
+        self.recognizer.provider.starts_with("local_")
+    }
+
+    fn send(&mut self, event: Event) -> Result<(), String> {
+        for effect in self.conversation.on_event(self.now, event) {
+            match effect {
+                Effect::Translate(request) => {
+                    for entry in &*request.context {
+                        for translation in &entry.translations {
+                            if !self.known.contains(&translation.text) {
+                                return Err("the context has text nobody asked for".to_owned());
+                            }
+                            let before = self
+                                .history
+                                .iter()
+                                .find(|turn| turn.source.text == entry.source.text);
+                            if request.kind == Kind::Continuation
+                                && before.is_some_and(|turn| Some(turn) == self.history.last())
+                                && !self.whole.contains(&translation.text)
+                            {
+                                return Err("a continuation has text nobody saw".to_owned());
+                            }
+                        }
+                    }
+                    let answer = format!("{}#{:?}", request.source.text, request.ticket).into();
+                    let job = Job {
+                        turn: request.turn,
+                        preview: request.kind == Kind::Preview,
+                        source: request.source.text,
+                        answer,
+                        stopped: false,
+                    };
+                    self.jobs.insert(request.ticket, job);
+                }
+                Effect::StopTranslation(ticket) => {
+                    if let Some(job) = self.jobs.get_mut(&ticket) {
+                        job.stopped = true;
+                    }
+                }
+                Effect::Turn(turn) => self.record(turn)?,
+                Effect::Withdrawn(turn) => self.history.retain(|known| known.id != turn),
+                Effect::Piece(piece) => self.show(piece)?,
+                Effect::PieceGone(piece) => {
+                    if self.pieces.remove(&piece).is_none() {
+                        return Err("a piece left before it was shown".to_owned());
+                    }
+                }
+                Effect::PieceFrozen { .. }
+                | Effect::PiecesStopped
+                | Effect::EarlyUseful(..)
+                | Effect::Failed { .. }
+                | Effect::GaveUp { .. } => {}
+                Effect::Admitted(_)
+                | Effect::Refused(_)
+                | Effect::Typing(..)
+                | Effect::Holding(_) => {
+                    return Err("the other side's words became the user's".to_owned());
+                }
+            }
+        }
+        if self.jobs.values().filter(|job| !job.stopped).count() > if self.local() { 12 } else { 2 }
+        {
+            return Err("too many pieces are translated at once".to_owned());
+        }
+        if self
+            .conversation
+            .next_wake()
+            .is_some_and(|wake| wake <= self.now)
+        {
+            return Err("time stands still".to_owned());
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, turn: Arc<Turn>) -> Result<(), String> {
+        if let TargetState::Ready(text) = &turn.targets[0].state {
+            self.fits(&turn.source.text, text)?;
+        }
+        let place = |id: TurnId| self.history.iter().position(|known| known.id == id);
+        match (place(turn.id), turn.after.and_then(place)) {
+            (Some(known), _) => self.history[known] = turn,
+            (None, Some(before)) => self.history.insert(before + 1, turn),
+            (None, None) => self.history.push(turn),
+        }
+        let spoken: Vec<&str> = self
+            .history
+            .iter()
+            .flat_map(|turn| turn.source.text.split(' '))
+            .collect();
+        if spoken.is_sorted() {
+            Ok(())
+        } else {
+            Err("the lines are not in the order they were spoken".to_owned())
+        }
+    }
+
+    fn show(&mut self, piece: Arc<Piece>) -> Result<(), String> {
+        if let Some(text) = &piece.translation {
+            self.fits(&piece.source.text, text)?;
+        }
+        let gone = |id: &TurnId| self.over.contains(id);
+        if self.corrects() && (gone(&piece.id) || piece.needs.iter().any(gone)) {
+            return Err("a piece that is over came back".to_owned());
+        }
+        if piece.preview && matches!(piece.voice, Voice::Known { .. }) && !self.corrects() {
+            return Err("an early piece has a speaker".to_owned());
+        }
+        self.over.remove(&piece.id);
+        for id in &piece.absorbs {
+            self.pieces.remove(id);
+        }
+        self.pieces.insert(piece.id, piece);
+        Ok(())
+    }
+
+    fn fits(&self, source: &str, translation: &Arc<str>) -> Result<(), String> {
+        if self.banned.contains(translation) {
+            return Err("old text appeared".to_owned());
+        }
+        if translation.split('#').next().map(str::trim) != Some(source) {
+            return Err("a translation belongs to other text".to_owned());
+        }
+        Ok(())
+    }
+
+    fn transcript(&self, number: u64, labels: usize) -> Transcript {
+        let text = format!("w{number}a w{number}b.");
+        Transcript {
+            speakers: if self.corrects() {
+                runs(&text, &LABELS[labels])
+            } else {
+                Arc::default()
+            },
+            text: text.into(),
+            ..Transcript::default()
+        }
+    }
+}
+
+impl crate::World for World {
+    type Act = Act;
+
+    fn acts(&self) -> Vec<Act> {
+        let left = &self.left;
+        let speaking = self.speeches.last().filter(|speech| !speech.ended);
+        let ended = self.speeches.first().filter(|speech| speech.ended);
+        let mut acts = Vec::new();
+        let mut allow = |allowed: bool, act: Act| {
+            if allowed {
+                acts.push(act);
+            }
+        };
+        allow(
+            left.speeches > 0 && speaking.is_none() && self.speeches.len() < 2,
+            Act::Begin,
+        );
+        allow(speaking.is_some(), Act::End);
+        for (index, speech) in self.speeches.iter().enumerate() {
+            allow(
+                left.guesses > 0 && speech.guesses < if self.local() { 1 } else { 2 },
+                Act::Guess(index),
+            );
+        }
+        let labels = if self.corrects() { LABELS.len() } else { 1 };
+        for label in 0..labels {
+            allow(ended.is_some(), Act::Close(label));
+        }
+        allow(left.empty > 0 && ended.is_some(), Act::Empty);
+        if self.corrects() && left.revised > 0 {
+            for speech in &self.closed {
+                for label in 0..labels {
+                    allow(true, Act::Revise(*speech, label));
+                }
+            }
+        }
+        for (id, piece) in &self.pieces {
+            allow(left.over > 0 && !self.over.contains(id), Act::Over(*id));
+            allow(
+                left.whole > 0 && !self.over.contains(id) && piece.translation.is_some(),
+                Act::Whole(*id),
+            );
+        }
+        for (index, job) in self.jobs.values().enumerate() {
+            allow(true, Act::Answer(index));
+            allow(left.failed > 0 && !job.stopped, Act::Fail(index));
+        }
+        allow(left.service > 0, Act::ReplaceService);
+        allow(left.service > 0, Act::LoseService);
+        allow(left.switched > 0, Act::Switch);
+        allow(left.cleared > 0, Act::Clear);
+        allow(left.cleared > 0, Act::Stop);
+        allow(self.conversation.next_wake().is_some(), Act::Sleep);
+        acts
+    }
+
+    fn act(&mut self, act: Act) -> Result<(), String> {
+        let id = |number: u64| segment(Channel::Peer, number);
+        let event = match act {
+            Act::Begin => {
+                self.left.speeches -= 1;
+                self.count += 1;
+                self.speeches.push(Speech {
+                    number: self.count,
+                    ended: false,
+                    guesses: 0,
+                });
+                began(id(self.count), &self.recognizer, self.now)
+            }
+            Act::End => {
+                let speech = self.speeches.last_mut().expect("someone speaks");
+                speech.ended = true;
+                ended(id(speech.number), self.now)
+            }
+            Act::Guess(index) => {
+                self.left.guesses -= 1;
+                let speech = &mut self.speeches[index];
+                speech.guesses += 1;
+                let number = speech.number;
+                let text = if speech.guesses == 1 {
+                    format!("w{number}a")
+                } else {
+                    format!("w{number}a w{number}b")
+                };
+                guess(id(number), &self.recognizer, &text, 0, false, self.now)
+            }
+            Act::Close(labels) => {
+                let speech = self.speeches.remove(0);
+                self.closed.insert(speech.number);
+                let words = Outcome::Final(self.transcript(speech.number, labels));
+                closed(id(speech.number), &self.recognizer, words, self.now)
+            }
+            Act::Empty => {
+                self.left.empty -= 1;
+                let speech = self.speeches.remove(0);
+                closed(
+                    id(speech.number),
+                    &self.recognizer,
+                    Outcome::Empty,
+                    self.now,
+                )
+            }
+            Act::Revise(number, labels) => {
+                self.left.revised -= 1;
+                Event::Recognized(Recognized::Speakers(SpeakerChange::Revised {
+                    speech: SpeechId::Segment(id(number)),
+                    speakers: self.transcript(number, labels).speakers,
+                }))
+            }
+            Act::Over(piece) => {
+                self.left.over -= 1;
+                self.over.insert(piece);
+                Event::Seen {
+                    piece,
+                    seen: Seen::Over,
+                }
+            }
+            Act::Whole(piece) => {
+                self.left.whole -= 1;
+                let text = self.pieces[&piece].translation.clone();
+                let text = text.expect("only translations are read");
+                self.whole.insert(text.clone());
+                Event::Seen {
+                    piece,
+                    seen: Seen::Whole(text),
+                }
+            }
+            Act::Answer(index) | Act::Fail(index) => {
+                let ticket = *self.jobs.keys().nth(index).expect("the request is open");
+                let job = self.jobs.remove(&ticket).expect("the request is open");
+                let result = if matches!(act, Act::Fail(_)) {
+                    self.left.failed -= 1;
+                    Err(failure())
+                } else {
+                    if job.stopped {
+                        self.banned.insert(job.answer.clone());
+                    } else if !job.preview {
+                        self.known.insert(job.answer.clone());
+                    }
+                    Ok(job.answer)
+                };
+                Event::Answered { ticket, result }
+            }
+            Act::ReplaceService | Act::LoseService => {
+                self.left.service -= 1;
+                self.closed.clear();
+                Event::ServiceReplaced((act == Act::ReplaceService).then_some(SERVICE))
+            }
+            Act::Switch => {
+                self.left.switched -= 1;
+                self.settings.translating = !self.settings.translating;
+                Event::Configured(Arc::new(self.settings.clone()))
+            }
+            Act::Clear | Act::Stop => {
+                self.left.cleared -= 1;
+                self.closed.clear();
+                self.speeches.clear();
+                if act == Act::Clear {
+                    self.known.clear();
+                    Event::Cleared
+                } else {
+                    Event::Stopped(Channel::Peer)
+                }
+            }
+            Act::Sleep => {
+                self.now = self.conversation.next_wake().expect("something waits");
+                Event::Tick
+            }
+        };
+        self.send(event)
+    }
+
+    fn at_rest(&self) -> Result<(), String> {
+        if self.conversation.next_wake().is_some() || !self.speeches.is_empty() {
+            return Ok(());
+        }
+        for speech in &self.closed {
+            for part in ["a", "b"] {
+                let word = format!("w{speech}{part}");
+                let mut lines = self.history.iter().filter(|turn| {
+                    let pending = turn.targets[0].state == TargetState::Pending;
+                    !pending && turn.source.text.contains(&word)
+                });
+                if lines.next().is_none() || lines.next().is_some() {
+                    return Err("words were lost or shown twice".to_owned());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn heard(provider: &str, left: Budget) {
+    let name = format!("{provider} {left:?}");
+    explore(&name, World::new(provider, left));
+}
+
+#[test]
+fn pieces_of_a_service_that_joins() {
+    let none = Budget::default();
+    for change in [
+        Budget { guesses: 2, ..none },
+        Budget {
+            guesses: 1,
+            over: 1,
+            ..none
+        },
+        Budget {
+            guesses: 1,
+            whole: 1,
+            ..none
+        },
+        Budget {
+            guesses: 1,
+            empty: 1,
+            ..none
+        },
+        Budget {
+            guesses: 1,
+            service: 1,
+            ..none
+        },
+        Budget {
+            guesses: 1,
+            switched: 1,
+            ..none
+        },
+        Budget {
+            guesses: 1,
+            cleared: 1,
+            ..none
+        },
+        Budget { failed: 1, ..none },
+    ] {
+        heard(
+            "soniox",
+            Budget {
+                speeches: 2,
+                ..change
+            },
+        );
+    }
+}
+
+#[test]
+fn pieces_whose_speakers_are_corrected() {
+    let none = Budget::default();
+    for change in [
+        Budget { revised: 2, ..none },
+        Budget {
+            revised: 1,
+            over: 1,
+            ..none
+        },
+        Budget {
+            revised: 1,
+            guesses: 1,
+            over: 1,
+            ..none
+        },
+        Budget {
+            revised: 1,
+            failed: 1,
+            ..none
+        },
+        Budget {
+            revised: 1,
+            cleared: 1,
+            ..none
+        },
+    ] {
+        heard(
+            "elevenlabs_scribe",
+            Budget {
+                speeches: 1,
+                ..change
+            },
+        );
+    }
+    heard(
+        "elevenlabs_scribe",
+        Budget {
+            speeches: 2,
+            revised: 1,
+            ..none
+        },
+    );
+}
+
+#[test]
+fn pieces_of_a_model_on_this_computer() {
+    let none = Budget::default();
+    for change in [
+        Budget {
+            guesses: 2,
+            over: 1,
+            ..none
+        },
+        Budget {
+            guesses: 1,
+            empty: 1,
+            ..none
+        },
+        Budget {
+            guesses: 1,
+            service: 1,
+            ..none
+        },
+        Budget {
+            guesses: 1,
+            switched: 1,
+            ..none
+        },
+        Budget {
+            guesses: 1,
+            cleared: 1,
+            ..none
+        },
+        Budget { failed: 1, ..none },
+    ] {
+        heard(
+            "local_cohere_nano",
+            Budget {
+                speeches: 2,
+                ..change
+            },
+        );
+    }
+}
