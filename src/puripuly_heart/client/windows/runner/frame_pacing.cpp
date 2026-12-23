@@ -20,7 +20,7 @@ int64_t Nanoseconds(uint64_t ticks, int64_t frequency) {
 
 int64_t IntervalReaching(int64_t next, int64_t period) {
   constexpr int64_t kClose = 50000;
-  constexpr int64_t kReach = 2000;
+  constexpr int64_t kReach = 5000;
   const int64_t base = next / ((next + period / 2) / period);
   int64_t best = base;
   int64_t least = period;

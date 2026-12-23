@@ -26,7 +26,8 @@ constexpr UINT kCheckOrder = WM_APP + 1;
 constexpr UINT kLeave = WM_APP + 2;
 constexpr UINT_PTR kForceExitTimer = 1;
 constexpr UINT_PTR kCoveredTimer = 2;
-constexpr UINT kCoveredMs = 1000;
+constexpr UINT kCoverMs = 1000;
+constexpr UINT kUncoverMs = 100;
 constexpr UINT kForceExitMs = 30000;
 constexpr UINT_PTR kTouchpadTimer = 1;
 constexpr UINT kTouchpadMs = 14;
@@ -250,7 +251,7 @@ bool AppWindow::Create() {
       Activate();
     });
     controller_->ForceRedraw();
-    ::SetTimer(window_, kCoveredTimer, kCoveredMs, nullptr);
+    ::SetTimer(window_, kCoveredTimer, kCoverMs, nullptr);
   }
   return true;
 }
@@ -495,6 +496,8 @@ void AppWindow::CheckCovered() {
   const bool covered = Covered();
   if (covered != covered_) {
     covered_ = covered;
+    ::SetTimer(window_, kCoveredTimer, covered ? kUncoverMs : kCoverMs,
+               nullptr);
     channel_->InvokeMethod("covered", std::make_unique<Value>(covered));
   }
 }
