@@ -65,12 +65,14 @@ def test_full_setup_compiles_current_model_include_and_emits_canonical_product_m
     helper_payload = ("p2p/node.exe", "p2p/helper.cjs", helper_binding)
     for name in (
         "PuriPulyHeart.exe",
+        "PuriPulyHeartCore.exe",
         "puripuly.exe",
         "PuriPulyHeartOverlay.exe",
         "PuriPulyHeartVoiceInput.exe",
         "PuriPulyHeartASRWorker.exe",
         "kanaria_asr_worker/PuriPulyHeartKanariaASRWorker.exe",
         "kanaria_asr_worker/onnxruntime.dll",
+        "app/puripuly_heart/data/photo-fonts.txt",
         *helper_payload,
     ):
         payload = f"nonexecuted packaging fixture {name}".encode()
@@ -121,13 +123,10 @@ def test_full_setup_compiles_current_model_include_and_emits_canonical_product_m
         if line.lstrip().startswith("Compressing: ")
     }
     assert {str(package / name) for name in helper_payload} <= compressed
-    identity = json.loads(
-        (ROOT / "tests/config/public_compatibility_surfaces_snapshot.json").read_text()
-    )["installer_identity"]["defines"]
     expected = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     values = verify_pe_product_metadata(
         output / "compiled-full-setup.exe",
         expected_version=expected,
-        expected_product=identity["MyAppName"],
+        expected_product="PuriPuly <3",
     )
-    assert values["CompanyName"].strip() == identity["MyAppPublisher"]
+    assert values["CompanyName"].strip() == "salee"

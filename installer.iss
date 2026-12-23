@@ -551,12 +551,16 @@ begin
   end;
 end;
 
+function FreeConsole(): Boolean;
+  external 'FreeConsole@kernel32.dll stdcall';
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then begin
     KeepPreviousNativeManifest();
   end;
   if CurStep = ssPostInstall then begin
+    FreeConsole();
     PersistTelemetryPreference();
     CompleteNativeLegacyCleanup();
   end;
@@ -582,19 +586,66 @@ begin
   if Result = '' then RunSetupPhotoFonts();
 end;
 
+function RmStartSession(var Session: DWORD; Flags: DWORD; Key: String): DWORD;
+  external 'RmStartSession@rstrtmgr.dll stdcall uninstallonly';
+function RmRegisterResources(Session, FileCount: DWORD; Files: TArrayOfString;
+  ProcessCount: DWORD; Processes: NativeUInt; ServiceCount: DWORD; Services: NativeUInt): DWORD;
+  external 'RmRegisterResources@rstrtmgr.dll stdcall uninstallonly';
+function RmGetList(Session: DWORD; var Needed, Count: DWORD; Processes: NativeUInt; var RebootReasons: DWORD): DWORD;
+  external 'RmGetList@rstrtmgr.dll stdcall uninstallonly';
+function RmShutdown(Session, Flags: DWORD; Progress: NativeUInt): DWORD;
+  external 'RmShutdown@rstrtmgr.dll stdcall uninstallonly';
+function RmEndSession(Session: DWORD): DWORD;
+  external 'RmEndSession@rstrtmgr.dll stdcall uninstallonly';
+
+procedure FindInstalledExecutables(Folder: String; var Files: TArrayOfString);
+var
+  Entry: TFindRec;
+begin
+  if FindFirst(Folder + '\*', Entry) then begin
+    try
+      repeat
+        if Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0 then begin
+          if (CompareText(ExtractFileExt(Entry.Name), '.exe') = 0) and
+             (CompareText(Folder + '\' + Entry.Name, ExpandConstant('{uninstallexe}')) <> 0) then begin
+            SetArrayLength(Files, GetArrayLength(Files) + 1);
+            Files[GetArrayLength(Files) - 1] := Folder + '\' + Entry.Name;
+          end;
+        end else if (Entry.Name <> '.') and (Entry.Name <> '..') then
+          FindInstalledExecutables(Folder + '\' + Entry.Name, Files);
+      until not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
+end;
+
+function CloseProcessesUsing(Files: TArrayOfString): Boolean;
+var
+  Session, Needed, Count, RebootReasons: DWORD;
+begin
+  Result := False;
+  if RmStartSession(Session, 0, StringOfChar(' ', 33)) = 0 then begin
+    if RmRegisterResources(Session, GetArrayLength(Files), Files, 0, 0, 0, 0) = 0 then begin
+      Count := 0;
+      Result := (RmGetList(Session, Needed, Count, 0, RebootReasons) = 0) and (Needed = 0);
+      if not Result then
+        Log(Format('Closing %d running programs: %d', [Needed, RmShutdown(Session, 1, 0)]));
+    end;
+    RmEndSession(Session);
+  end;
+end;
+
 procedure StopInstalledApplication();
 var
+  Files: TArrayOfString;
   Attempt: Integer;
-  ResultCode: Integer;
 begin
-  Exec(ExpandConstant('{app}\{#MyCliExeName}'), 'app stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  for Attempt := 1 to 100 do begin
-    try
-      TFileStream.Create(ExpandConstant('{app}\{#MyAppExeName}'), fmOpenReadWrite or fmShareExclusive).Free;
+  FindInstalledExecutables(ExpandConstant('{app}'), Files);
+  for Attempt := 1 to 50 do begin
+    if CloseProcessesUsing(Files) then
       exit;
-    except
-      Sleep(100);
-    end;
+    Sleep(100);
   end;
 end;
 
