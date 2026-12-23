@@ -12,6 +12,11 @@ const SAMPLES_PER_MS: u64 = RATE as u64 / 1_000;
 #[derive(Clone, Default)]
 pub(super) struct Audience(Arc<Shared>);
 
+pub(super) struct Entrance {
+    shared: Arc<Shared>,
+    number: u64,
+}
+
 #[derive(Default)]
 struct Shared {
     hall: Mutex<Hall>,
@@ -21,6 +26,7 @@ struct Shared {
 #[derive(Default)]
 struct Hall {
     members: Vec<Member>,
+    admitted: Option<u64>,
     next: u64,
     heard: Option<Time>,
     loudest: f32,
@@ -35,9 +41,15 @@ struct Member {
     interrupted: bool,
 }
 
+impl Shared {
+    fn hall(&self) -> MutexGuard<'_, Hall> {
+        self.hall.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 impl Audience {
     fn hall(&self) -> MutexGuard<'_, Hall> {
-        self.0.hall.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.hall()
     }
 
     pub fn level(&self) -> f32 {
@@ -78,8 +90,30 @@ impl Audience {
         }
     }
 
+    pub fn admit(&self, number: u64) -> Entrance {
+        self.hall().admitted = Some(number);
+        Entrance {
+            shared: self.0.clone(),
+            number,
+        }
+    }
+
+    pub fn revoke(&self) {
+        let mut hall = self.hall();
+        hall.admitted = None;
+        hall.interrupted(Interruption::Lost { samples: None });
+        (hall.loudest, hall.measured) = (0.0, 0);
+        self.0.level.store(0, Ordering::Relaxed);
+    }
+}
+
+impl Entrance {
+    fn hall(&self) -> Option<MutexGuard<'_, Hall>> {
+        Some(self.shared.hall()).filter(|hall| hall.admitted == Some(self.number))
+    }
+
     pub fn resumes_at(&self, first_sample: Time) -> Position {
-        let hall = self.hall();
+        let hall = self.shared.hall();
         let missing = hall
             .heard
             .map_or(0, |heard| first_sample.since(heard) * SAMPLES_PER_MS);
@@ -87,11 +121,13 @@ impl Audience {
     }
 
     pub fn sound(&self, piece: Piece) {
-        let mut hall = self.hall();
+        let Some(mut hall) = self.hall() else {
+            return;
+        };
         hall.next = piece.at.0 + piece.samples.len() as u64;
         hall.heard = Some(piece.heard);
         if let Some(level) = hall.measure(&piece.samples) {
-            self.0.level.store(level.to_bits(), Ordering::Relaxed);
+            self.shared.level.store(level.to_bits(), Ordering::Relaxed);
         }
         let held = hall.held();
         hall.members.retain_mut(|member| {
@@ -109,18 +145,9 @@ impl Audience {
     }
 
     pub fn interrupted(&self, interruption: Interruption) {
-        for member in &mut self.hall().members {
-            if !member.interrupted {
-                member.interrupted = true;
-                let _ = member.outlet.interrupted(interruption);
-            }
+        if let Some(mut hall) = self.hall() {
+            hall.interrupted(interruption);
         }
-    }
-
-    pub fn silence(&self) {
-        let mut hall = self.hall();
-        (hall.loudest, hall.measured) = (0.0, 0);
-        self.0.level.store(0, Ordering::Relaxed);
     }
 }
 
@@ -129,6 +156,15 @@ impl Hall {
         self.members
             .iter()
             .any(|member| member.purpose == Purpose::Command)
+    }
+
+    fn interrupted(&mut self, interruption: Interruption) {
+        for member in &mut self.members {
+            if !member.interrupted {
+                member.interrupted = true;
+                let _ = member.outlet.interrupted(interruption);
+            }
+        }
     }
 
     fn measure(&mut self, samples: &[f32]) -> Option<f32> {

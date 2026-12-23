@@ -16,7 +16,7 @@ use super::windows_devices::mme_index;
 use crate::{Format, Loss};
 
 const RATE: u32 = 44_100;
-const MOST_CHANNELS: u16 = 2;
+const FEWER_CHANNELS: [u16; 2] = [2, 1];
 const BUFFERS: usize = 16;
 const BUFFER_FRAMES: usize = RATE as usize / 50;
 const HEADER: u32 = size_of::<WAVEHDR>() as u32;
@@ -45,16 +45,22 @@ impl Mme {
             step: Step::Find,
             code: MMSYSERR_BADDEVICEID,
         })?;
-        let channels = device
-            .own
-            .map_or(1, |own| own.channels.clamp(1, MOST_CHANNELS));
-        let (handle, channels) = match open_with(index, channels) {
-            Err(Ending {
-                code: WAVERR_BADFORMAT,
-                ..
-            }) if channels > 1 => (open_with(index, 1)?, 1),
-            opened => (opened?, channels),
-        };
+        let mut channels = device.own.map_or(1, |own| own.channels.max(1));
+        let mut opened = open_with(index, channels);
+        for fewer in FEWER_CHANNELS {
+            let refused = matches!(
+                opened,
+                Err(Ending {
+                    code: WAVERR_BADFORMAT,
+                    ..
+                })
+            );
+            if refused && fewer < channels {
+                channels = fewer;
+                opened = open_with(index, channels);
+            }
+        }
+        let handle = opened?;
         let size = BUFFER_FRAMES * usize::from(channels);
         let mut memory = vec![0_i16; size * BUFFERS].into_boxed_slice();
         let headers = memory

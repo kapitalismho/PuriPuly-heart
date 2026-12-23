@@ -1,6 +1,7 @@
 mod audience;
 mod choice;
 mod listing;
+mod mixer;
 mod mme_stream;
 pub mod opener;
 mod owner;

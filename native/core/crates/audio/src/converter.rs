@@ -20,7 +20,6 @@ pub enum Loss {
 
 pub struct Converter {
     format: Format,
-    mixed: usize,
     resampling: Option<Resampling>,
     start: u64,
     taken: u64,
@@ -36,13 +35,8 @@ struct Resampling {
 
 impl Converter {
     pub fn new(format: Format) -> Self {
-        Self::mixing(format, format.channels)
-    }
-
-    pub fn mixing(format: Format, channels: u16) -> Self {
         Self {
             format,
-            mixed: channels.min(format.channels).into(),
             resampling: (format.rate as usize != RATE).then(|| Resampling::new(format.rate)),
             start: 0,
             taken: 0,
@@ -68,10 +62,10 @@ impl Converter {
 
     pub fn convert(&mut self, sound: &[f32], heard: Time) -> Option<Piece> {
         let width = usize::from(self.format.channels);
-        let share = 1.0 / self.mixed as f32;
+        let share = 1.0 / width as f32;
         let mono = sound
             .chunks_exact(width)
-            .map(|frame| frame[..self.mixed].iter().sum::<f32>() * share);
+            .map(|frame| frame.iter().sum::<f32>() * share);
         self.taken += (sound.len() / width) as u64;
         let samples = match &mut self.resampling {
             None => mono.collect(),

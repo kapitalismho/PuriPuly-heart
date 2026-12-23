@@ -43,7 +43,7 @@ module outputs {
     val want = world.wanted(s.saved)
     val isFallback = s.saved != "" and want != s.saved and want != "none"
     if (want != "none" and want == s.captured) { ...looked, fallback: isFallback }
-    else if (want == "none") looked
+    else if (want == "none") { ...looked, lookIn: if (s.captured == "none") RETRY else -1 }
     else if (world.refusing.contains(want)) { ...looked.order(opening(want)), lookIn: RETRY }
     else { ...looked.order(opening(want)), captured: want, fallback: isFallback, broken: false }
   }
@@ -163,6 +163,8 @@ module outputs {
   val saysWhenItFallsBack =
     c.captured != "none" implies (c.fallback iff c.saved != "" and c.captured != c.saved)
 
+  val looksOnWhileNothingIsCaptured = c.captured == "none" implies c.lookIn >= 0
+
   val staysWhileItWorks = not(leftWorking)
 
   val opensOncePerLook = not(openedTwice)
@@ -170,6 +172,7 @@ module outputs {
   val safe = and {
     capturesTheWantedOutputWhenQuiet,
     saysWhenItFallsBack,
+    looksOnWhileNothingIsCaptured,
     staysWhileItWorks,
     opensOncePerLook,
   }

@@ -13,8 +13,10 @@ use crate::{DeviceId, Format, Loss};
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
 const UNSUPPORTED_FORMAT: u32 = 0x8889_0008;
 const DEVICE_INVALIDATED: u32 = 0x8889_0004;
+const DEVICE_IN_USE: u32 = 0x8889_000a;
 const MME_BAD_FORMAT: u32 = 32;
 const MME_NO_DRIVER: u32 = 6;
+const MME_ALLOCATED: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
@@ -29,6 +31,9 @@ enum What {
     Stuck,
     Silent,
     Zeros,
+    Taken,
+    Hang,
+    Linger,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,6 +60,9 @@ fn rule((span, words): (Span, Vec<&str>)) -> Result<Rule, NotUnderstood> {
         "stuck" => What::Stuck,
         "silent" => What::Silent,
         "zeros" => What::Zeros,
+        "taken" => What::Taken,
+        "hang" => What::Hang,
+        "linger" => What::Linger,
         _ => return Err(NotUnderstood),
     };
     Ok(Rule {
@@ -84,7 +92,7 @@ struct Playing {
     played: Arc<Played>,
     device: Part,
     way: Way,
-    began: Instant,
+    began: Option<Instant>,
     block: u64,
     missed: u64,
     sound: Vec<f32>,
@@ -123,7 +131,20 @@ impl Played {
     }
 
     fn size(&self) -> usize {
-        (self.recording.rate / BLOCKS_PER_SECOND) as usize
+        (self.recording.rate / BLOCKS_PER_SECOND) as usize * self.recording.channels
+    }
+
+    fn format(&self) -> Format {
+        Format {
+            rate: self.recording.rate,
+            channels: self.recording.channels as u16,
+        }
+    }
+
+    fn wait_out(&self, device: Part, what: What, way: Way) {
+        while self.in_force(device, what, way, Instant::now()) {
+            std::thread::sleep(LOOK_AGAIN);
+        }
     }
 
     fn cut_off(&self) -> std::sync::MutexGuard<'_, Option<Instant>> {
@@ -150,10 +171,7 @@ impl Microphones for StandIn {
                     name,
                     label: "".into(),
                     adapter: "".into(),
-                    own: Some(Format {
-                        rate: self.played.recording.rate,
-                        channels: 1,
-                    }),
+                    own: Some(self.played.format()),
                 }
             })
             .collect();
@@ -186,9 +204,7 @@ impl Microphones for StandIn {
         } else {
             Part::Other
         };
-        while played.in_force(device, What::Stuck, way, Instant::now()) {
-            std::thread::sleep(LOOK_AGAIN);
-        }
+        played.wait_out(device, What::Stuck, way);
         if !played.present(device) {
             return Err(Ending {
                 step: Step::Find,
@@ -205,11 +221,21 @@ impl Microphones for StandIn {
                 },
             });
         }
+        if played.in_force(device, What::Taken, way, Instant::now()) {
+            return Err(Ending {
+                step: Step::Open,
+                code: if way == Way::Mme {
+                    MME_ALLOCATED
+                } else {
+                    DEVICE_IN_USE
+                },
+            });
+        }
         Ok(Box::new(Playing {
             played: played.clone(),
             device,
             way,
-            began: Instant::now(),
+            began: None,
             block: 0,
             missed: 0,
             sound: Vec::new(),
@@ -254,23 +280,21 @@ impl Drop for Watched {
 }
 
 impl Playing {
-    fn due(&self, block: u64) -> Instant {
-        self.began + Duration::from_secs(1) / BLOCKS_PER_SECOND * block as u32
+    fn due(&self, began: Instant, block: u64) -> Instant {
+        began + Duration::from_secs(1) / BLOCKS_PER_SECOND * block as u32
     }
 }
 
 impl Stream for Playing {
     fn format(&self) -> Format {
-        Format {
-            rate: self.played.recording.rate,
-            channels: 1,
-        }
+        self.played.format()
     }
 
     fn start(&mut self) -> Result<(), Ending> {
         let now = Instant::now();
-        self.began = self.played.cut_off().take().unwrap_or(now);
-        while self.due(self.block) < now {
+        let began = self.played.cut_off().take().unwrap_or(now);
+        self.began = Some(began);
+        while self.due(began, self.block) < now {
             self.block += 1;
         }
         Ok(())
@@ -286,9 +310,29 @@ impl Stream for Playing {
                 code: gone(self.way),
             });
         }
+        if self
+            .played
+            .in_force(self.device, What::Taken, self.way, Instant::now())
+        {
+            return Err(Ending {
+                step: Step::Read,
+                code: DEVICE_INVALIDATED,
+            });
+        }
+        if self
+            .played
+            .in_force(self.device, What::Hang, self.way, Instant::now())
+        {
+            *self.played.cut_off() = self.began;
+            self.played.wait_out(self.device, What::Hang, self.way);
+            self.began = self.played.cut_off().take_if(|at| Some(*at) == self.began);
+        }
+        let Some(began) = self.began else {
+            return Ok(());
+        };
         let size = self.played.size();
         loop {
-            let due = self.due(self.block);
+            let due = self.due(began, self.block);
             if due > Instant::now() {
                 return Ok(());
             }
@@ -298,7 +342,7 @@ impl Stream for Playing {
                 .played
                 .in_force(self.device, What::Silent, self.way, due)
             {
-                self.missed += size as u64;
+                self.missed += (size / self.played.recording.channels) as u64;
                 continue;
             }
             self.sound.clear();
@@ -319,8 +363,14 @@ impl Stream for Playing {
 
 impl Drop for Playing {
     fn drop(&mut self) {
-        if self.device == Part::Other || !self.played.present(self.device) {
-            *self.played.cut_off() = Some(self.began);
+        let taken = self
+            .played
+            .in_force(self.device, What::Taken, self.way, Instant::now());
+        if (self.device == Part::Other || !self.played.present(self.device) || taken)
+            && let Some(began) = self.began
+        {
+            *self.played.cut_off() = Some(began);
         }
+        self.played.wait_out(self.device, What::Linger, self.way);
     }
 }

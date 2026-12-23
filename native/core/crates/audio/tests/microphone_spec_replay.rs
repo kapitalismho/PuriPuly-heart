@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use puripuly_audio::Format;
-use puripuly_audio::microphone::opener::{Effect, Event, Opener};
-use puripuly_audio::microphone::{Choice, Ending, Endpoint, Listing, Stage, Step as OpenStep};
+use puripuly_audio::microphone::opener::{Call, Effect, Event, Opener};
+use puripuly_audio::microphone::{Choice, Ending, Endpoint, Listing, Stage, Step as OpenStep, Way};
 use puripuly_base::Time;
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, switch};
 use serde::Deserialize;
@@ -15,6 +15,12 @@ const FORMAT: Format = Format {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 struct Order {
     what: String,
+    device: String,
+    way: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Hung {
     device: String,
     way: String,
 }
@@ -36,6 +42,7 @@ struct House {
     device: String,
     way: String,
     orders: Vec<Order>,
+    probed: Option<Call>,
 }
 
 impl State<House> for Told {
@@ -118,6 +125,21 @@ impl House {
                     self.stream_gone();
                     "abandon"
                 }
+                Effect::Probe { device, way } => {
+                    self.probed = Some(Call {
+                        device: device.id,
+                        way,
+                    });
+                    self.orders.push(Order {
+                        what: "probe".to_owned(),
+                        device: device.name.to_string(),
+                        way: way.as_str().to_owned(),
+                    });
+                    continue;
+                }
+                Effect::Stalled => "stalled",
+                Effect::NothingOpened { more: true } => "nothing yet",
+                Effect::NothingOpened { more: false } => "nothing",
                 Effect::Failed => "failed",
                 Effect::Tried(_) | Effect::OnlyZeros(_) => continue,
             };
@@ -191,6 +213,17 @@ impl Driver for House {
             streamEnds => {
                 self.stream_gone();
                 self.send(Event::Ended(Ending { step: OpenStep::Read, code: 1 }));
+            },
+            soundGoesOn => self.send(Event::HeardUntil(self.now)),
+            streamBreaks => self.send(Event::Broke(Ending { step: OpenStep::Read, code: 1 })),
+            probeAnswers(works: bool) => {
+                let call = self.probed.take().expect("a probe to answer");
+                self.send(Event::Returned { call, works });
+            },
+            hungCallReturns(call: Hung) => {
+                let way = Way::parse(&call.way).expect("a way");
+                let call = Call { device: call.device.as_str().into(), way };
+                self.send(Event::Returned { call, works: false });
             },
             timePasses(milliseconds: u64) => self.pass(milliseconds),
         })

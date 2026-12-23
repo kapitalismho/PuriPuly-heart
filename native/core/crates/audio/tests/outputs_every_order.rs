@@ -209,7 +209,7 @@ impl Room {
 
     fn settles(mut self) {
         self.world.refusing.clear();
-        if self.world.untold {
+        if self.world.untold && self.capture.is_some() {
             self.take(Input::Told);
         }
         self.wait(RETRY_MS);

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use puripuly_base::{Clock, Time};
@@ -50,10 +50,18 @@ struct Playing {
 
 impl StandIn {
     pub fn chosen(clock: Clock) -> Option<Self> {
+        static FIRST: OnceLock<StandIn> = OnceLock::new();
         let path = std::env::var_os(STAND_IN)?;
-        let script = std::env::var(STAND_IN_SCRIPT).unwrap_or_default();
-        let recording = Recording::read((!path.is_empty()).then(|| path.into()));
-        Some(Self::new(recording, &script, clock))
+        let first = FIRST.get_or_init(|| {
+            let script = std::env::var(STAND_IN_SCRIPT).unwrap_or_default();
+            let recording = Recording::read((!path.is_empty()).then(|| path.into())).mono();
+            Self::new(recording, &script, clock)
+        });
+        Some(Self {
+            played: first.played.clone(),
+            present: first.played.present(),
+            clock,
+        })
     }
 
     pub fn new(recording: Recording, script: &str, clock: Clock) -> Self {

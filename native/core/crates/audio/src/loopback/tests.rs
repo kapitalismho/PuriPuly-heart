@@ -84,6 +84,7 @@ fn counting(name: &str) -> Recording {
     let lead = RATE * 6 / 10;
     Recording {
         name: name.into(),
+        channels: 1,
         rate: RATE as u32,
         sound: (0..6 * RATE)
             .map(|place| (place + 1).saturating_sub(lead) as f32)

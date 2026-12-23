@@ -1,5 +1,5 @@
 use wasapi::{
-    AudioCaptureClient, AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode,
+    AudioCaptureClient, AudioClient, Device, DeviceEnumerator, Direction, SampleType, StreamMode,
     WasapiError, WaveFormat,
 };
 
@@ -9,7 +9,7 @@ use super::windows_devices::code;
 use crate::{DeviceId, Format, Loss};
 
 const BUFFER_100NS: i64 = 2_000_000;
-const CONVERTED_CHANNELS: u16 = 2;
+const FEWEST_CHANNELS: u16 = 2;
 
 pub struct Wasapi {
     client: AudioClient,
@@ -42,19 +42,31 @@ impl Wasapi {
         let device = DeviceEnumerator::new()
             .and_then(|devices| devices.get_device(&id.0))
             .map_err(at(Step::Find))?;
-        let mut client = device.get_iaudioclient().map_err(at(Step::Find))?;
-        let own = client.get_mixformat().map_err(at(Step::Format))?;
-        let wave = if converted {
+        let own = device
+            .get_iaudioclient()
+            .and_then(|client| client.get_mixformat())
+            .map_err(at(Step::Format))?;
+        if !converted {
+            return Self::open_as(&device, &own, false);
+        }
+        let float = |channels: u16| {
             let rate = own.get_samplespersec() as usize;
-            let channels = own.get_nchannels().min(CONVERTED_CHANNELS).into();
-            WaveFormat::new(32, 32, SampleType::Float, rate, channels, None)
-        } else {
-            own
+            WaveFormat::new(32, 32, SampleType::Float, rate, channels.into(), None)
         };
-        let samples = Samples::of(&wave).map_err(at(Step::Format))?;
+        let channels = own.get_nchannels();
+        let opened = Self::open_as(&device, &float(channels), true);
+        if opened.is_err() && channels > FEWEST_CHANNELS {
+            return Self::open_as(&device, &float(FEWEST_CHANNELS), true);
+        }
+        opened
+    }
+
+    fn open_as(device: &Device, wave: &WaveFormat, converted: bool) -> Result<Self, Ending> {
+        let mut client = device.get_iaudioclient().map_err(at(Step::Find))?;
+        let samples = Samples::of(wave).map_err(at(Step::Format))?;
         client
             .initialize_client(
-                &wave,
+                wave,
                 Direction::Capture,
                 StreamMode::PollingShared {
                     autoconvert: converted,

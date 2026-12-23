@@ -1,32 +1,79 @@
-use std::sync::Arc;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use puripuly_audio::microphone::{
-    Choice, Ending, Endpoint, Found, Listing, Microphone, Microphones, Purpose, Setup, Stream, Way,
+    Choice, Ending, Endpoint, Found, Listing, Microphone, Microphones, Purpose, Setup, Stage, Step,
+    Stream, Way,
 };
 use puripuly_audio::{Format, Listener, Loss};
 use puripuly_base::Clock;
 use puripuly_base::speech::{Arrival, Interruption, SoundSource};
 
-const FORMAT: Format = Format {
-    rate: 16_000,
-    channels: 1,
+const ENDING: Ending = Ending {
+    step: Step::Read,
+    code: 1,
 };
+const LOST: Interruption = Interruption::Lost { samples: None };
 
-#[derive(Default)]
-struct Counting {
-    open: Arc<AtomicUsize>,
-    opened: AtomicUsize,
+#[derive(Clone, Copy, Debug)]
+struct Play {
+    value: f32,
+    channel: usize,
+    channels: u16,
+    refuses: bool,
+    breaks: Option<u64>,
+    hangs: Option<u64>,
+    hangs_for: u64,
+    stalls: Option<u64>,
+    closes_in: u64,
 }
 
-struct Steady {
+const STEADY: Play = Play {
+    value: 0.25,
+    channel: 0,
+    channels: 1,
+    refuses: false,
+    breaks: None,
+    hangs: None,
+    hangs_for: 20_000,
+    stalls: None,
+    closes_in: 0,
+};
+const REFUSING: Play = Play {
+    refuses: true,
+    ..STEADY
+};
+
+struct Fake {
+    plays: Mutex<VecDeque<Play>>,
+    ways: Mutex<Vec<Way>>,
+    open: Arc<AtomicUsize>,
+}
+
+struct Playing {
+    play: Play,
     open: Arc<AtomicUsize>,
     began: Instant,
     given: u64,
 }
 
-impl Microphones for Counting {
+impl Fake {
+    fn new(plays: &[Play]) -> Arc<Self> {
+        Arc::new(Self {
+            plays: Mutex::new(plays.iter().copied().collect()),
+            ways: Mutex::default(),
+            open: Arc::default(),
+        })
+    }
+
+    fn opened(&self) -> Vec<Way> {
+        self.ways.lock().unwrap().clone()
+    }
+}
+
+impl Microphones for Fake {
     fn list(&self) -> Result<Listing, u32> {
         Ok(Listing {
             endpoints: vec![Endpoint {
@@ -34,17 +81,27 @@ impl Microphones for Counting {
                 name: "one".into(),
                 label: "".into(),
                 adapter: "".into(),
-                own: Some(FORMAT),
+                own: None,
             }],
             default: Some("one".into()),
             ..Listing::default()
         })
     }
 
-    fn open(&self, _: &Found, _: Way) -> Result<Box<dyn Stream>, Ending> {
-        assert_eq!(self.open.fetch_add(1, Ordering::SeqCst), 0, "two streams");
-        self.opened.fetch_add(1, Ordering::SeqCst);
-        Ok(Box::new(Steady {
+    fn open(&self, _: &Found, way: Way) -> Result<Box<dyn Stream>, Ending> {
+        self.ways.lock().unwrap().push(way);
+        let mut plays = self.plays.lock().unwrap();
+        let play = if plays.len() > 1 {
+            plays.pop_front().unwrap()
+        } else {
+            plays[0]
+        };
+        if play.refuses {
+            return Err(ENDING);
+        }
+        self.open.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(Playing {
+            play,
             open: self.open.clone(),
             began: Instant::now(),
             given: 0,
@@ -56,27 +113,86 @@ impl Microphones for Counting {
     }
 }
 
-impl Stream for Steady {
+impl Stream for Playing {
     fn format(&self) -> Format {
-        FORMAT
+        Format {
+            rate: 16_000,
+            channels: self.play.channels,
+        }
     }
 
     fn start(&mut self) -> Result<(), Ending> {
+        self.began = Instant::now();
         Ok(())
     }
 
     fn read(&mut self, take: &mut dyn FnMut(Option<Loss>, &[f32])) -> Result<(), Ending> {
-        while self.began.elapsed().as_millis() as u64 >= self.given * 10 {
+        let elapsed = self.began.elapsed().as_millis() as u64;
+        let over = |at: Option<u64>| at.is_some_and(|at| elapsed >= at);
+        if over(self.play.breaks) {
+            return Err(ENDING);
+        }
+        if over(self.play.hangs) {
+            std::thread::sleep(Duration::from_millis(self.play.hangs_for));
+            self.play.hangs = None;
+        }
+        let channels = usize::from(self.play.channels);
+        let mut sound = vec![0.0; 160 * channels];
+        for frame in sound.chunks_exact_mut(channels) {
+            frame[self.play.channel] = self.play.value;
+        }
+        while elapsed >= self.given * 10 && !over(self.play.stalls) {
             self.given += 1;
-            take(None, &[0.25; 160]);
+            take(None, &sound);
         }
         Ok(())
     }
 }
 
-impl Drop for Steady {
+impl Drop for Playing {
     fn drop(&mut self) {
+        std::thread::sleep(Duration::from_millis(self.play.closes_in));
         self.open.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn started(fake: &Arc<Fake>) -> Microphone {
+    Microphone::start(Setup {
+        choice: Choice::saved("Windows WASAPI", ""),
+        clock: Clock::default(),
+        microphones: fake.clone(),
+    })
+}
+
+#[derive(Default)]
+struct Told {
+    order: Vec<Result<i32, Interruption>>,
+    missing_ms: u64,
+    next: Option<u64>,
+}
+
+impl Told {
+    fn during(listener: &mut Listener, milliseconds: u64) -> Self {
+        let mut told = Self::default();
+        let until = Instant::now() + Duration::from_millis(milliseconds);
+        while Instant::now() < until {
+            match listener.next(Duration::from_millis(5)) {
+                Arrival::Sound(piece) => {
+                    let next = told.next.unwrap_or(piece.at.0);
+                    assert!(piece.at.0 >= next, "sound went back");
+                    told.missing_ms += (piece.at.0 - next) / 16;
+                    told.next = Some(piece.at.0 + piece.samples.len() as u64);
+                    let heard = Ok((piece.samples[0] * 100.0) as i32);
+                    if told.order.last() != Some(&heard) {
+                        told.order.push(heard);
+                    }
+                }
+                Arrival::Interrupted(interruption) => told.order.push(Err(interruption)),
+                Arrival::Nothing => {}
+                Arrival::Ended(failure) => panic!("ended {failure:?}"),
+            }
+        }
+        told
     }
 }
 
@@ -103,12 +219,8 @@ fn hear(listener: &mut Listener, during: Duration) -> (usize, Vec<Interruption>,
 
 #[tokio::test(flavor = "multi_thread")]
 async fn talk_and_a_voice_command_share_one_open_microphone() {
-    let windows = Arc::new(Counting::default());
-    let microphone = Microphone::start(Setup {
-        choice: Choice::saved("Windows WASAPI", ""),
-        clock: Clock::default(),
-        microphones: windows.clone(),
-    });
+    let windows = Fake::new(&[STEADY]);
+    let microphone = started(&windows);
     let short = Duration::from_millis(200);
     let mut talk = microphone.open(Purpose::Talk).await.unwrap();
     let (sounds, interruptions, _) = hear(&mut talk, short);
@@ -132,15 +244,154 @@ async fn talk_and_a_voice_command_share_one_open_microphone() {
 
     microphone.choose(Choice::saved("Windows WASAPI", ""));
     assert!(hear(&mut talk, short).1.is_empty());
-    assert_eq!(windows.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(windows.opened().len(), 1);
 
     microphone.choose(Choice::saved("MME", ""));
     let (sounds, interruptions, jumps) = hear(&mut talk, short);
     assert!(sounds > 5 && jumps.iter().sum::<u64>() < 16_000);
     assert_eq!(interruptions, [Interruption::Lost { samples: None }]);
-    assert_eq!(windows.opened.load(Ordering::SeqCst), 2);
+    assert_eq!(windows.opened().len(), 2);
 
     drop(talk);
     microphone.close().await;
     assert_eq!(windows.open.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_close_leaves_one_gap_and_nothing_else() {
+    let slow = Play {
+        breaks: Some(300),
+        closes_in: 1_800,
+        ..STEADY
+    };
+    let fake = Fake::new(&[
+        slow,
+        Play {
+            value: 0.5,
+            ..STEADY
+        },
+    ]);
+    let mut talk = started(&fake).open(Purpose::Talk).await.unwrap();
+    let told = Told::during(&mut talk, 2_800);
+    assert_eq!(told.order, [Ok(25), Err(LOST), Ok(50)]);
+    assert!(
+        (780..1_100).contains(&told.missing_ms),
+        "{} ms",
+        told.missing_ms
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hanging_read_is_left_and_its_way_not_called_again() {
+    let hanging = Play {
+        hangs: Some(300),
+        ..STEADY
+    };
+    let breaking = Play {
+        value: 0.5,
+        breaks: Some(200),
+        ..STEADY
+    };
+    let fake = Fake::new(&[hanging, breaking, REFUSING, STEADY]);
+    let microphone = started(&fake);
+    let mut talk = microphone.open(Purpose::Talk).await.unwrap();
+    let told = Told::during(&mut talk, 3_000);
+    assert_eq!(told.order, [Ok(25)]);
+    let told = Told::during(&mut talk, 4_500);
+    assert_eq!(told.order, [Err(LOST), Ok(50), Err(LOST), Ok(25)]);
+    assert_eq!(
+        fake.opened(),
+        [Way::Wasapi, Way::Converted, Way::Mme, Way::Converted]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_that_returns_late_is_not_heard() {
+    let late = Play {
+        hangs: Some(300),
+        hangs_for: 4_400,
+        ..STEADY
+    };
+    let fake = Fake::new(&[
+        late,
+        Play {
+            value: 0.5,
+            ..STEADY
+        },
+    ]);
+    let mut talk = started(&fake).open(Purpose::Talk).await.unwrap();
+    let told = Told::during(&mut talk, 5_500);
+    assert_eq!(told.order, [Ok(25), Err(LOST), Ok(50)]);
+    assert_eq!(fake.opened(), [Way::Wasapi, Way::Converted]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_that_falls_silent_is_opened_again() {
+    let stalling = Play {
+        stalls: Some(300),
+        ..STEADY
+    };
+    let fake = Fake::new(&[
+        stalling,
+        Play {
+            value: 0.5,
+            ..STEADY
+        },
+    ]);
+    let mut talk = started(&fake).open(Purpose::Talk).await.unwrap();
+    let told = Told::during(&mut talk, 3_800);
+    assert_eq!(told.order, [Ok(25), Err(LOST), Ok(50)]);
+    assert!(
+        (2_900..3_400).contains(&told.missing_ms),
+        "{} ms",
+        told.missing_ms
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_zeros_are_told_as_the_ear_hears_them() {
+    let third_of_eight = Play {
+        channel: 2,
+        channels: 8,
+        ..STEADY
+    };
+    for (play, only_zeros, heard) in [
+        (
+            Play {
+                value: 0.0,
+                ..STEADY
+            },
+            true,
+            0,
+        ),
+        (third_of_eight, false, 25),
+    ] {
+        let microphone = started(&Fake::new(&[play]));
+        let mut talk = microphone.open(Purpose::Talk).await.unwrap();
+        assert!(!microphone.state().only_zeros);
+        let told = Told::during(&mut talk, 3_300);
+        assert_eq!(told.order, [Ok(heard)]);
+        assert_eq!(microphone.state().only_zeros, only_zeros);
+        assert_eq!(microphone.state().stage, Stage::Open);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_voice_command_is_answered_while_talk_waits_for_a_lost_microphone() {
+    let mut plays = vec![Play {
+        breaks: Some(300),
+        ..STEADY
+    }];
+    plays.extend([REFUSING; 6]);
+    plays.push(STEADY);
+    let microphone = started(&Fake::new(&plays));
+    let mut talk = microphone.open(Purpose::Talk).await.unwrap();
+    Told::during(&mut talk, 600);
+    assert_eq!(microphone.state().stage, Stage::Lost);
+    let asked = Instant::now();
+    let failure = microphone.open(Purpose::Command).await.err().unwrap();
+    assert!(asked.elapsed() < Duration::from_millis(2_500));
+    assert_eq!(failure.causes.len(), 3);
+    let told = Told::during(&mut talk, 2_500);
+    assert_eq!(told.order.last(), Some(&Ok(25)));
 }

@@ -8,6 +8,7 @@ const LEAD_SECONDS: f64 = 0.6;
 pub(crate) struct Recording {
     pub name: Arc<str>,
     pub rate: u32,
+    pub channels: usize,
     pub sound: Vec<f32>,
 }
 
@@ -37,22 +38,40 @@ impl Recording {
             .as_ref()
             .and_then(|path| path.file_name())
             .map_or("silence".into(), |name| name.to_string_lossy().into());
-        let (rate, recorded) = path.map_or((48_000, Vec::new()), |path| {
+        let (rate, channels, recorded) = path.map_or((48_000, 1, Vec::new()), |path| {
             samples(&path)
                 .unwrap_or_else(|error| panic!("{} cannot be played: {error}", path.display()))
         });
-        let lead = (LEAD_SECONDS * f64::from(rate)).round() as usize;
+        let lead = (LEAD_SECONDS * f64::from(rate)).round() as usize * channels;
         let mut sound = Vec::with_capacity(lead + recorded.len());
         sound.resize(lead, 0.0);
         sound.extend(recorded);
-        Self { name, rate, sound }
+        Self {
+            name,
+            rate,
+            channels,
+            sound,
+        }
+    }
+
+    pub fn mono(self) -> Self {
+        let share = 1.0 / self.channels as f32;
+        Self {
+            sound: self
+                .sound
+                .chunks_exact(self.channels)
+                .map(|frame| frame.iter().sum::<f32>() * share)
+                .collect(),
+            channels: 1,
+            ..self
+        }
     }
 }
 
-fn samples(path: &Path) -> Result<(u32, Vec<f32>), hound::Error> {
+fn samples(path: &Path) -> Result<(u32, usize, Vec<f32>), hound::Error> {
     let mut wave = hound::WavReader::open(path)?;
     let form = wave.spec();
-    let samples: Vec<f32> = match form.sample_format {
+    let samples = match form.sample_format {
         hound::SampleFormat::Float => wave.samples::<f32>().collect::<Result<_, _>>()?,
         hound::SampleFormat::Int => {
             let most = 1.0 / (1_u64 << (form.bits_per_sample - 1)) as f32;
@@ -61,27 +80,32 @@ fn samples(path: &Path) -> Result<(u32, Vec<f32>), hound::Error> {
                 .collect::<Result<_, hound::Error>>()?
         }
     };
-    let channels = usize::from(form.channels);
-    let share = 1.0 / channels as f32;
-    let mono = samples
-        .chunks_exact(channels)
-        .map(|frame| frame.iter().sum::<f32>() * share)
-        .collect();
-    Ok((form.sample_rate, mono))
+    Ok((form.sample_rate, form.channels.into(), samples))
 }
 
 pub(crate) fn rules(text: &str) -> Result<Vec<(Span, Vec<&str>)>, NotUnderstood> {
     text.split(';')
         .filter(|rule| !rule.trim().is_empty())
         .map(|rule| {
-            let mut words = rule.split_whitespace();
-            let span = Span::parse(words.next().ok_or(NotUnderstood)?)?;
+            let mut words = rule.split_whitespace().peekable();
+            let timed = words.next_if(|word| {
+                word.starts_with(|first: char| first == '@' || first.is_ascii_digit())
+            });
+            let span = timed.map_or(Ok(Span::ALWAYS), Span::parse)?;
             Ok((span, words.collect()))
         })
         .collect()
 }
 
 impl Span {
+    const ALWAYS: Self = Self {
+        from: Moment {
+            seconds: 0.0,
+            since_start: true,
+        },
+        to: None,
+    };
+
     fn parse(text: &str) -> Result<Self, NotUnderstood> {
         let (from, to) = match text.split_once('-') {
             Some((from, "")) => (from, None),
@@ -162,7 +186,10 @@ mod tests {
                 (span(moment(3.0, false), None), vec!["silent"]),
             ])
         );
-        assert_eq!(rules("absent"), Err(NotUnderstood));
-        assert_eq!(rules("x- silent"), Err(NotUnderstood));
+        assert_eq!(
+            rules("refuse mme"),
+            Ok(vec![(span(moment(0.0, true), None), vec!["refuse", "mme"])])
+        );
+        assert_eq!(rules("0-x silent"), Err(NotUnderstood));
     }
 }

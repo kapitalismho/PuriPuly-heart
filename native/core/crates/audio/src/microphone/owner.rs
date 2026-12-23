@@ -9,9 +9,9 @@ use tokio::time::sleep_until;
 use super::audience::Audience;
 use super::choice::{Choice, Way};
 use super::listing::{Found, Listing};
-use super::opener::{Attempt, Effect, Ending, Event, Opener, Stage};
+use super::opener::{Attempt, Effect, Ending, Event, Opener, STALLED, Stage};
 use super::report;
-use super::stream::Reading;
+use super::stream::{Caller, News, Reading};
 use super::system::Microphones;
 use crate::Format;
 use crate::listener::{Listener, Outlet, WAITING_PIECES, outlet};
@@ -44,6 +44,11 @@ pub struct State {
 
 type Opened = oneshot::Sender<Result<(), Arc<Failure>>>;
 
+struct Opening {
+    purpose: Purpose,
+    opened: Opened,
+}
+
 enum Request {
     Choose(Choice),
     Join {
@@ -74,12 +79,18 @@ impl Microphone {
         let (state, watched_state) = watch::channel(State::default());
         let (devices, watched_devices) = watch::channel(Arc::default());
         let audience = Audience::default();
+        let (news_sender, news) = mpsc::unbounded_channel();
         let owner = Owner {
             opener: Opener::default(),
             choice: setup.choice,
-            clock: setup.clock,
-            microphones: setup.microphones.clone(),
+            caller: Caller {
+                microphones: setup.microphones.clone(),
+                clock: setup.clock,
+                news: news_sender,
+            },
             audience: audience.clone(),
+            news,
+            calls: 0,
             reading: None,
             ending: None,
             looking: None,
@@ -172,13 +183,14 @@ impl Microphone {
 struct Owner {
     opener: Opener,
     choice: Choice,
-    clock: Clock,
-    microphones: Arc<dyn Microphones>,
+    caller: Caller,
     audience: Audience,
+    news: UnboundedReceiver<News>,
+    calls: u64,
     reading: Option<Reading>,
     ending: Option<Ending>,
     looking: Option<JoinHandle<Result<Listing, u32>>>,
-    opening: Vec<Opened>,
+    opening: Vec<Opening>,
     state: watch::Sender<State>,
     devices: watch::Sender<Arc<Listing>>,
     closing: Vec<oneshot::Sender<()>>,
@@ -198,6 +210,7 @@ impl Owner {
         requests: mpsc::WeakUnboundedSender<Request>,
     ) {
         let _watching = self
+            .caller
             .microphones
             .watch(Box::new(move || {
                 if let Some(requests) = requests.upgrade() {
@@ -209,13 +222,16 @@ impl Owner {
             });
         self.apply(Event::DevicesChanged);
         loop {
-            let wake = self.opener.next_wake().map(|at| self.clock.instant(at));
+            let wake = self
+                .opener
+                .next_wake()
+                .map(|at| self.caller.clock.instant(at));
             tokio::select! {
                 request = inbox.recv() => match request {
                     Some(request) => self.answer(request),
                     None => return,
                 },
-                news = or_never(self.reading.as_mut().map(Reading::news)) => self.hear(news),
+                Some(news) = self.news.recv() => self.hear(news),
                 listing = or_never(self.looking.as_mut()) => {
                     self.looking = None;
                     self.looked(listing.unwrap_or(Err(0)));
@@ -249,7 +265,8 @@ impl Owner {
                     return;
                 }
                 self.audience.join(number, purpose, outlet);
-                self.opening.extend(opened);
+                self.opening
+                    .extend(opened.map(|opened| Opening { purpose, opened }));
                 self.want();
                 self.tell_opened();
             }
@@ -271,13 +288,52 @@ impl Owner {
         self.apply(Event::Wanted(choice));
     }
 
-    fn hear(&mut self, news: Event) {
-        if let Event::Ended(ending) = news {
-            self.reading = None;
-            self.ending = Some(ending);
+    fn hear(&mut self, news: News) {
+        let News {
+            number,
+            call,
+            event,
+        } = news;
+        let current = self
+            .reading
+            .as_ref()
+            .is_some_and(|reading| reading.number == number);
+        match event {
+            Event::Returned { .. } => self.apply(event),
+            Event::Ended(_) if !current => self.apply(Event::Returned { call, works: false }),
+            _ if !current => {}
+            Event::Broke(ending) => {
+                self.ending = Some(ending);
+                self.apply(event);
+            }
+            Event::Ended(ending) => {
+                self.audience.revoke();
+                self.reading = None;
+                self.ending = Some(ending);
+                self.apply(event);
+            }
+            _ => self.apply(event),
         }
-        self.apply(news);
         self.ending = None;
+    }
+
+    fn numbered(&mut self) -> u64 {
+        self.calls += 1;
+        self.calls
+    }
+
+    fn give_up_opening(&mut self, more: bool) {
+        let mut given_up = self
+            .opening
+            .extract_if(.., |opening| !more || opening.purpose == Purpose::Command)
+            .peekable();
+        if given_up.peek().is_none() {
+            return;
+        }
+        let failure = Arc::new(report::failure(&self.choice, &self.opener.status()));
+        for opening in given_up {
+            let _ = opening.opened.send(Err(failure.clone()));
+        }
     }
 
     fn looked(&mut self, listing: Result<Listing, u32>) {
@@ -301,29 +357,37 @@ impl Owner {
     }
 
     fn apply(&mut self, event: Event) {
-        let effects = self.opener.on_event(self.clock.now(), event);
+        let now = self.caller.clock.now();
+        let heard_until = self.reading.as_ref().and_then(Reading::heard_until);
+        let mut effects = heard_until.map_or_else(Vec::new, |at| {
+            self.opener.on_event(now, Event::HeardUntil(at))
+        });
+        effects.extend(self.opener.on_event(now, event));
         let mut failure = None;
         for effect in effects {
             match effect {
                 Effect::Look => {
-                    let microphones = self.microphones.clone();
+                    let microphones = self.caller.microphones.clone();
                     self.looking = Some(tokio::task::spawn_blocking(move || microphones.list()));
                 }
                 Effect::Open { device, way } => {
-                    self.reading = Some(Reading::start(
-                        self.microphones.clone(),
-                        device,
-                        way,
-                        self.audience.clone(),
-                        self.clock,
-                    ));
+                    let number = self.numbered();
+                    let entrance = self.audience.admit(number);
+                    self.reading = Some(self.caller.read(number, device, way, entrance));
+                }
+                Effect::Probe { device, way } => {
+                    let number = self.numbered();
+                    self.caller.probe(number, device, way);
                 }
                 Effect::Close => {
+                    self.audience.revoke();
                     if let Some(reading) = &self.reading {
                         reading.close();
                     }
                 }
                 Effect::Abandon => self.reading = None,
+                Effect::Stalled => self.ending = Some(STALLED),
+                Effect::NothingOpened { more } => self.give_up_opening(more),
                 Effect::Tried(attempt) => report::attempt(&attempt),
                 Effect::OnlyZeros(only) => report::only_zeros(&self.opener.status(), only),
                 Effect::Failed => {
@@ -344,7 +408,7 @@ impl Owner {
             report::opened(&self.choice, &status);
         }
         if status.stage == Stage::Lost && before.stage == Stage::Open {
-            report::lost(&before, self.ending);
+            report::lost(&before, self.ending.take());
         }
         let failure = failure.or(before
             .failure
@@ -375,8 +439,8 @@ impl Owner {
                         .collect::<Vec<_>>()
                         .join(" ")
                 );
-                for opened in self.opening.drain(..) {
-                    let _ = opened.send(Err(failure.clone()));
+                for opening in self.opening.drain(..) {
+                    let _ = opening.opened.send(Err(failure.clone()));
                 }
             }
             self.audience.end(failure);
@@ -386,8 +450,8 @@ impl Owner {
 
     fn tell_opened(&mut self) {
         if self.state.borrow().stage == Stage::Open {
-            for opened in self.opening.drain(..) {
-                let _ = opened.send(Ok(()));
+            for opening in self.opening.drain(..) {
+                let _ = opening.opened.send(Ok(()));
             }
         }
     }

@@ -109,7 +109,7 @@ impl Machine {
         let mut effects = Vec::new();
         match event {
             Event::Changed => self.look_at = Some(now.after(SETTLE_MS)),
-            Event::Found(outputs) => self.found(&outputs, &mut effects),
+            Event::Found(outputs) => self.found(now, &outputs, &mut effects),
             Event::Opened => {
                 self.current = self.opening.take();
                 effects.push(Effect::Report(self.current.clone()));
@@ -131,7 +131,7 @@ impl Machine {
         effects
     }
 
-    fn found(&mut self, outputs: &Outputs, effects: &mut Vec<Effect>) {
+    fn found(&mut self, now: Time, outputs: &Outputs, effects: &mut Vec<Effect>) {
         let choice = self.wish.choose(outputs);
         let captured = |choice: &Choice| {
             self.current
@@ -148,6 +148,8 @@ impl Machine {
         if let Some(choice) = choice {
             self.opening = Some(choice.clone());
             effects.push(Effect::Open(choice));
+        } else if self.current.is_none() {
+            self.look_at = Some(now.after(RETRY_MS));
         }
     }
 
