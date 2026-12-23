@@ -10,21 +10,22 @@ Match the loaded build and [CLI host](cli.md#entry-point-and-host-lifecycle) to 
 
 **Comparisons:** Keep inputs and environment fixed, name the start and end of the measured interval, and retain failed runs. Screenshots and GPU readbacks can change the timing you are measuring.
 
-**Windows source GUI:** From the checkout, run `uv sync --locked --extra dev --extra build`, then `pwsh -File scripts/ci/build-flet-dev-client.ps1` for the custom Flutter controls. Launch with `uv run --locked python -m puripuly_heart.main run-gui`. Restart after Python changes; rebuild the [client](../scripts/ci/build-flet-dev-client.ps1) after wheel or Flutter changes.
+**Windows source GUI:** Install the Flutter version pinned in [upstream-inputs.json](../native/windows_host/upstream-inputs.json) and run `uv sync --locked --extra dev --extra build`. Then run `flutter run -d windows` in [src/puripuly_heart/client](../src/puripuly_heart/client/). The app starts the core from the checkout's `.venv`. Restart it after Python changes. Release builds do not look for the checkout; use a debug or profile build from source.
 
 ### Isolated Windows GUI from an agent
 
-Use a persistent Python cell. In a **copy** of the environment, point `USERPROFILE` at a temporary `profile`, `APPDATA` and `LOCALAPPDATA` at its `AppData\Roaming` and `AppData\Local`, and `FLET_APP_STORAGE_DATA`, `FLET_APP_STORAGE_CACHE` and `FLET_APP_STORAGE_TEMP` at separate directories inside it. Create the directories and disposable settings file `config` there.
+Build the window once with `flutter build windows --debug` in `src/puripuly_heart/client`, using your normal environment. Then use a persistent Python cell. In a **copy** of the environment, point `USERPROFILE` at a temporary `profile`, and `APPDATA` and `LOCALAPPDATA` at its `AppData\Roaming` and `AppData\Local`. Create the directories. `config` is the path of a disposable settings file there; without the file, the app opens its first-run questions.
 
 ```python
-entry = [str(Path(".venv/Scripts/python.exe").resolve()), "-m", "puripuly_heart.main"]
+window = Path("src/puripuly_heart/client/build/windows/x64/runner/Debug/PuriPulyHeart.exe").resolve()
 with (profile / "gui.log").open("wb") as log:
-    gui = subprocess.Popen([*entry, "--config", str(config), "run-gui"], env=env,
+    gui = subprocess.Popen([str(window), "--config", str(config)], env=env,
                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-client = [*entry, "cli", "--config", str(config)]
+client = [str(Path(".venv/Scripts/python.exe").resolve()), "-m", "puripuly_heart.main",
+          "cli", "--config", str(config)]
 ```
 
-Within a startup deadline, check `gui.poll()` for early exit and run `[*client, "app", "status"]` with `env=env` and a timeout. Read `gui.log` on failure. For visual checks, observe the window itself. If the display is off, ask the owner to wake it. Stop with `[*client, "app", "stop"]` in the same environment with a timeout, then `gui.wait(timeout=15)` before cleanup.
+Within a startup deadline, check `gui.poll()` for early exit and run `[*client, "app", "status"]` with `env=env` and a timeout. On failure read `gui.log` for the window and `AppData\Local\puripuly-heart\puripuly_heart.log` for the core. For visual checks, observe the window itself. If the display is off, ask the owner to wake it. Stop with `[*client, "app", "stop"]` in the same environment with a timeout; the window closes with its core. Then use `gui.wait(timeout=15)` before cleanup.
 
 ### Clients
 
@@ -63,7 +64,7 @@ For local CPU ASR changes, run the [Japanese benchmark](../benchmarks/asr/README
 
 Submit known text and inspect wrapping, clipping and order on the target surface. For a stale VR caption, match the [scene revision](architecture.md#output-and-context) to the [native submission](../native/overlay/README.md), then observe the display. An [OSC packet](vrchat-osc.md) establishes what was sent, not what VRChat displayed.
 
-For motion, the [desktop probe](../scripts/measure_desktop_caption_motion.py) can capture the window. The [VR probe](../scripts/measure_vr_caption_motion.py) measures application submissions, not when a frame reached the headset.
+For desktop caption motion, record the caption window. The [VR probe](../scripts/measure_vr_caption_motion.py) measures application submissions, not when a frame reached the headset.
 
 ### SteamVR without a physical headset
 

@@ -1,7 +1,7 @@
 # VRChat OSC controls
 
 - Purpose: control PuriPuly from VRChat and synchronize dashboard state
-- PuriPuly setting: **Settings > General > VRChat OSC**
+- PuriPuly setting: **Settings > General > OSC Connection**
 - VRChat setting: **Action Menu > Settings > OSC > Enable**
 - Automatic: OSCQuery discovery and dynamic receive port
 - Manual: send `9000`, receive `9001` by default
@@ -142,7 +142,7 @@
 | 3 | Preset 3 |
 
 - Used by: `PuriPuly_Preset`
-- Sending `1`–`3` applies that saved preset, like Apply in **Settings > Presets**. An empty or unavailable slot is refused and the app publishes the current value again.
+- Sending `1`–`3` applies that saved preset, like choosing it in **Settings > Presets**. An empty or unavailable slot is refused and the app publishes the current value again.
 - Sending `0` does nothing.
 - The published value is the active preset only while current settings still match it. After any later change, it reads `0` until a preset is applied again.
 

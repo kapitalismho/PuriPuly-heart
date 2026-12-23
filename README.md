@@ -222,10 +222,10 @@ For cloud ASR, we recommend starting with **Gemini Transcribe Live 1**.
 <details>
 <summary><h3>OpenRouter</h3></summary>
 
-1. Set the options inside the red circle as shown in the screenshot.
+1. Open **Settings > Translation** and set the options inside the red circle as shown in the screenshot.
    ![step0](docs/images/openrouter/0.png)
 
-2. In the app, click the button inside the red circle.
+2. Scroll down to **API Keys**, open **OpenRouter**, and click the button inside the red circle.
    ![step1](docs/images/openrouter/1.png)
 
 3. Login at OpenRouter.
@@ -243,7 +243,7 @@ For cloud ASR, we recommend starting with **Gemini Transcribe Live 1**.
 <details>
 <summary><h3>If clicking Authorize didn't authenticate you</h3></summary>
 
-You can bypass browser authorization by creating an API key as below and pasting it into the OpenRouter API Key field. Click outside the field to save and verify it; you do not need to press the authentication button again.
+You can bypass browser authorization by creating an API key as below and pasting it in **Settings > Translation > API Keys > OpenRouter**. The app saves and verifies it right away; you do not need to press the authentication button again.
 
 Network, proxy, TLS certificate, and service errors do not mean your key is invalid. The app distinguishes these failures and automatically records safe diagnostic metadata without the key or authorization code. SOCKS5 proxies are supported; native Windows startup preserves explicitly configured CA certificate settings. Certificate verification stays enabled, and an unavailable proxy is not silently bypassed.
 
@@ -253,7 +253,7 @@ Network, proxy, TLS certificate, and service errors do not mean your key is inva
 7. Click the Create button.
    ![step7](docs/images/openrouter/7.png)
 
-8. Click the button to copy the API key, then paste it into the API tab of the translator.
+8. Click the button to copy the API key, then click **Paste** in **Settings > Translation > API Keys > OpenRouter**.
    ![step8](docs/images/openrouter/8.png)
 
 </details>
@@ -263,7 +263,7 @@ Network, proxy, TLS certificate, and service errors do not mean your key is inva
 <details>
 <summary><h3>DeepSeek</h3></summary>
 
-1. Set the options inside the red circle as shown in the screenshot.
+1. Open **Settings > Translation** and set the options inside the red circle as shown in the screenshot.
    ![step0](docs/images/deepseek/0.png)
 
 2. Go to the [DeepSeek official homepage](https://www.deepseek.com/en/) and click the **Access API** button.
@@ -275,7 +275,7 @@ Network, proxy, TLS certificate, and service errors do not mean your key is inva
 4. Go to the API Keys tab and click **Create new API Keys**.
    ![step3](docs/images/deepseek/3.png)
 
-5. Click the button to copy the API key, then paste it into the API tab of the translator.
+5. Click the button to copy the API key, then click **Paste** in **Settings > Translation > API Keys > DeepSeek**.
    ![step4](docs/images/deepseek/4.png)
 
 6. Go to the Top Up tab and prepay as much as you plan to use.
@@ -286,13 +286,13 @@ Network, proxy, TLS certificate, and service errors do not mean your key is inva
 <details>
 <summary><h3>Cloud Free Tier ASR (Gemini, Deepgram, ElevenLabs)</h3></summary>
 
-1. Set the two ASR options as shown in the screenshot.
+1. Open **Settings > Translation** and set the two ASR options as shown in the screenshot.
    ![step1](docs/images/ASR_freetier/1.png)
 
-2. (Optional) Select the ASR providers you want to use.
+2. (Optional) Open **API Keys**, click **Auto Select (Cloud Free Tier)** at the top, and select the ASR providers you want to use.
    ![step2](docs/images/ASR_freetier/2.png)
 
-3. Follow the guides below to issue API keys and enter them in the API key fields.
+3. Follow the guides below to issue API keys and paste them in **API Keys**.
 
 <details>
 <summary><h3>Gemini</h3></summary>
@@ -452,7 +452,7 @@ See [`docs/architecture.md`](docs/architecture.md).
 
 ## Development
 
-Requires Windows x64, standard GIL-enabled CPython **3.14.10**, and [uv](https://docs.astral.sh/uv/) **0.13.6**, matching the CI pins. Install the selected Python explicitly before synchronizing the environment. Run these commands from the repository root.
+Requires Windows x64, standard GIL-enabled CPython **3.14.10**, and [uv](https://docs.astral.sh/uv/) **0.13.12**, matching the CI pins. The GUI also needs [Flutter](https://docs.flutter.dev/get-started) **3.50.4**. Install the selected Python explicitly before synchronizing the environment. Run these commands from the repository root.
 
 ### Setup
 
@@ -463,8 +463,12 @@ uv sync --locked --extra dev --python 3.14.10
 ### GUI
 
 ```powershell
-uv run python -m puripuly_heart.main run-gui
+Push-Location src/puripuly_heart/client
+flutter run -d windows
+Pop-Location
 ```
+
+The window starts the Python core from the checkout's `.venv`.
 
 ### CLI
 

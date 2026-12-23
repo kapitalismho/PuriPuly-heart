@@ -222,10 +222,10 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 <details>
 <summary><h3>OpenRouter</h3></summary>
 
-1. 赤い丸の中のオプションをスクリーンショットのとおりに設定してください。
+1. **設定 > 翻訳**を開き、赤い丸の中のオプションをスクリーンショットのとおりに設定してください。
    ![step0](../images/openrouter/0.png)
 
-2. アプリ内で赤い丸の中のボタンを押します。
+2. 下にスクロールして**APIキー**から**OpenRouter**を開き、赤い丸の中のボタンを押します。
    ![step1](../images/openrouter/1.png)
 
 3. OpenRouterでログインします。
@@ -243,7 +243,7 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 <details>
 <summary><h3>Authorizeボタンを押しても認証されない場合</h3></summary>
 
-以下の手順でAPIキーを発行し、OpenRouter API Key欄に貼り付けると、ブラウザー認証を省略できます。入力欄の外をクリックすると保存と検証が行われます。認証ボタンをもう一度押す必要はありません。
+以下の手順でAPIキーを発行し、**設定 > 翻訳 > APIキー > OpenRouter**に貼り付けると、ブラウザー認証を省略できます。貼り付けるとすぐに保存と検証が行われます。認証ボタンをもう一度押す必要はありません。
 
 ネットワーク、プロキシ、TLS証明書、サービスのエラーは、キーが無効であることを意味しません。アプリは失敗の種類を区別し、キーや認証コードを含まない安全な診断情報を自動記録します。SOCKS5プロキシに対応し、Windowsネイティブ版は明示的なCA証明書設定を維持します。証明書検証を無効にしたり、接続できないプロキシを自動的に迂回したりしません。
 
@@ -253,7 +253,7 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 7. Createボタンを押します。
    ![step7](../images/openrouter/7.png)
 
-8. ボタンを押してAPIキーをコピーし、翻訳機のAPIタブに貼り付けます。
+8. ボタンを押してAPIキーをコピーし、**設定 > 翻訳 > APIキー > OpenRouter**に貼り付けます。
    ![step8](../images/openrouter/8.png)
 
 </details>
@@ -263,7 +263,7 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 <details>
 <summary><h3>DeepSeek</h3></summary>
 
-1. 赤い丸の中のオプションをスクリーンショットのとおりに設定してください。
+1. **設定 > 翻訳**を開き、赤い丸の中のオプションをスクリーンショットのとおりに設定してください。
    ![step0](../images/deepseek/0.png)
 
 2. [DeepSeek公式サイト](https://www.deepseek.com/en/)にアクセスし、**Access API** ボタンをクリックします。
@@ -275,7 +275,7 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 4. API Keysタブに移動して **Create new API Keys** を押します。
    ![step3](../images/deepseek/3.png)
 
-5. ボタンを押してAPIキーをコピーし、翻訳機のAPIタブに貼り付けます。
+5. ボタンを押してAPIキーをコピーし、**設定 > 翻訳 > APIキー > DeepSeek**に貼り付けます。
    ![step4](../images/deepseek/4.png)
 
 6. Top Upタブに移動し、使う分だけ前払いでチャージします。
@@ -286,13 +286,13 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 <details>
 <summary><h3>Cloud Free Tier ASR (Gemini, Deepgram, ElevenLabs)</h3></summary>
 
-1. 2つのASRオプションをスクリーンショットのとおりに設定してください。
+1. **設定 > 翻訳**を開き、2つのASRオプションをスクリーンショットのとおりに設定してください。
    ![step1](../images/ASR_freetier/1.png)
 
-2. （任意）利用したいASRプロバイダーを選択してください。
+2. （任意）**APIキー**を開き、上の**自動選択（クラウドフリーティア）**を押して、利用したいASRプロバイダーを選択してください。
    ![step2](../images/ASR_freetier/2.png)
 
-3. 下のガイドを参考にAPIキーを発行し、APIキー入力欄に貼り付けてください。
+3. 下のガイドを参考にAPIキーを発行し、**APIキー**に貼り付けてください。
 
 <details>
 <summary><h3>Gemini</h3></summary>
@@ -462,10 +462,12 @@ uv sync --locked --extra dev --python 3.14.10
 
 ### GUI
 
-ソースから初めて GUI を起動するときは、先に [Windows 開発用クライアントの準備](../verification.md#shared-entrypoints-and-evidence) を行ってください。標準の Flet クライアントには本アプリ用のスクロールコントロールが含まれていません。ビルド後、Python コードだけを変更した場合は、次のコマンドで再起動できます。
+GUI には [Flutter](https://docs.flutter.dev/get-started) **3.50.4** も必要です。ウィンドウは、チェックアウト内の `.venv` にある Python で本体を起動します。詳細は[検証ガイド](../verification.md#shared-entrypoints-and-evidence)を参照してください。
 
 ```powershell
-uv run python -m puripuly_heart.main run-gui
+Push-Location src/puripuly_heart/client
+flutter run -d windows
+Pop-Location
 ```
 
 ### CLI
