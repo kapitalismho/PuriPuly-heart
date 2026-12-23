@@ -27,6 +27,7 @@ share/python-wheels/
 MANIFEST
 
 *.manifest
+!/native/windows_host/host/host.manifest
 *.spec
 
 # Installer logs

@@ -7,6 +7,8 @@ on:
     paths:
       - '.github/workflows/flutter-client.yml'
       - 'src/puripuly_heart/client/**'
+      - 'src/puripuly_heart/data/fonts/**'
+      - 'src/puripuly_heart/data/icons/**'
       - 'native/windows_host/upstream-inputs.json'
       - '!**/*.md'
 

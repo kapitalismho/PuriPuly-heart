@@ -25,7 +25,6 @@ FORBIDDEN_SERVICE_IMPORT_PREFIXES = (
     "puripuly_heart.core.runtime",
     "puripuly_heart.core.storage",
     "puripuly_heart.providers",
-    "puripuly_heart.ui",
 )
 
 

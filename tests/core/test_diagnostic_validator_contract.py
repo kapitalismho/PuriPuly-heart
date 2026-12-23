@@ -14,7 +14,6 @@ FORBIDDEN_IMPORT_PREFIXES = (
     "puripuly_heart.core.osc",
     "puripuly_heart.core.runtime_logging",
     "puripuly_heart.providers",
-    "puripuly_heart.ui",
 )
 
 
