@@ -1,0 +1,229 @@
+use puripuly_base::{Failure, FailureCategory};
+use puripuly_messages::Message;
+use serde_json::Value;
+
+use crate::http::TransportError;
+use crate::service::Provider;
+
+const COMPONENT: &str = "provider.llm";
+const COMPOUND: &str = "provider.compound_failure";
+pub(crate) const OPENROUTER_AUTH: &str = "provider.openrouter.auth";
+const UNKNOWN_PROVIDER: &str = "llm";
+
+pub(crate) fn category_text(category: FailureCategory) -> &'static str {
+    match category {
+        FailureCategory::Authentication | FailureCategory::Authorization => "auth",
+        FailureCategory::Connectivity => "network",
+        FailureCategory::Timeout => "timeout",
+        FailureCategory::Quota => "quota",
+        FailureCategory::RateLimit => "rate_limit",
+        FailureCategory::Provider | FailureCategory::InvalidInput => "invalid_response",
+        FailureCategory::Unavailable => "service_unavailable",
+        FailureCategory::Configuration | FailureCategory::Internal => "lifecycle",
+        FailureCategory::Persistence => "transaction",
+        FailureCategory::Unknown => "unknown",
+    }
+}
+
+fn status_category(status: u16, otherwise: FailureCategory) -> FailureCategory {
+    match status {
+        401 => FailureCategory::Authentication,
+        403 => FailureCategory::Authorization,
+        402 => FailureCategory::Quota,
+        408 => FailureCategory::Timeout,
+        429 if otherwise == FailureCategory::Quota => FailureCategory::Quota,
+        429 => FailureCategory::RateLimit,
+        500 | 502 | 503 | 504 => FailureCategory::Unavailable,
+        400..=499 => FailureCategory::Provider,
+        _ => otherwise,
+    }
+}
+
+fn failure(provider: &str, operation: &str, category: FailureCategory) -> Failure {
+    let code = format!("provider.{}", category_text(category));
+    Failure::new(COMPONENT, operation, &code, category).with("provider", provider)
+}
+
+pub(crate) fn status(
+    provider: Provider,
+    operation: &str,
+    status: u16,
+    otherwise: FailureCategory,
+) -> Failure {
+    let mut failure = failure(
+        provider.label(),
+        operation,
+        status_category(status, otherwise),
+    );
+    failure.status = Some(status);
+    failure
+}
+
+pub(crate) fn unusable(provider: Provider, reason: &str) -> Failure {
+    failure(provider.label(), "translate", FailureCategory::Provider).with("reason", reason)
+}
+
+pub(crate) fn missing_credential(provider: Provider, credential: &str) -> Failure {
+    failure(
+        provider.label(),
+        "translate",
+        FailureCategory::Authentication,
+    )
+    .with("reason", "missing_credential")
+    .with("credential", credential)
+}
+
+pub(crate) fn transport(provider: Provider, operation: &str, error: &TransportError) -> Failure {
+    let category = match error {
+        TransportError::Timeout => FailureCategory::Timeout,
+        TransportError::Tls | TransportError::Proxy | TransportError::Network => {
+            FailureCategory::Connectivity
+        }
+        TransportError::Misconfigured(_) => FailureCategory::Unknown,
+    };
+    let label = match provider {
+        Provider::Compatible => UNKNOWN_PROVIDER,
+        provider => provider.label(),
+    };
+    failure(label, operation, category).with("transport_error", error.reason())
+}
+
+pub(crate) fn retryable(failure: &Failure) -> bool {
+    failure
+        .status
+        .is_none_or(|status| matches!(status, 408 | 425 | 429 | 500..=599))
+}
+
+pub(crate) fn compound(causes: Vec<Failure>) -> Failure {
+    let shared = |field: fn(&Failure) -> Option<Value>| {
+        let first = causes.first().and_then(field);
+        first.filter(|first| {
+            causes
+                .iter()
+                .all(|cause| field(cause).as_ref() == Some(first))
+        })
+    };
+    let provider = shared(|cause| cause.fields.get("provider").cloned());
+    let category = causes
+        .first()
+        .map_or(FailureCategory::Unknown, |cause| cause.category);
+    let status = causes.first().and_then(|cause| cause.status);
+    let same = provider.is_some()
+        && causes
+            .iter()
+            .all(|cause| cause.category == category && cause.status == status);
+
+    let mut failure = Failure::new(
+        COMPONENT,
+        "translate",
+        COMPOUND,
+        if same {
+            category
+        } else {
+            FailureCategory::Unknown
+        },
+    );
+    if same {
+        failure.status = status;
+        failure.retry_after_ms = causes
+            .first()
+            .and_then(|cause| cause.retry_after_ms)
+            .filter(|wait| {
+                causes
+                    .iter()
+                    .all(|cause| cause.retry_after_ms == Some(*wait))
+            });
+    }
+    let mut fields = vec![
+        (
+            "provider",
+            Some(provider.unwrap_or_else(|| UNKNOWN_PROVIDER.into())),
+        ),
+        (
+            "credential_source",
+            shared(|cause| cause.fields.get("credential_source").cloned()),
+        ),
+    ];
+    if failure.status == Some(402) {
+        fields.push((
+            "limit_source",
+            shared(|cause| cause.fields.get("limit_source").cloned()),
+        ));
+        fields.push((
+            "limit_reason",
+            shared(|cause| cause.fields.get("limit_reason").cloned()),
+        ));
+    }
+    for (name, value) in fields {
+        if let Some(value) = value {
+            failure = failure.with(name, value);
+        }
+    }
+    failure.causes = causes;
+    failure
+}
+
+fn text<'a>(failure: &'a Failure, field: &str) -> Option<&'a str> {
+    failure.fields.get(field).and_then(Value::as_str)
+}
+
+pub fn message(failure: &Failure) -> Message {
+    if failure.component == OPENROUTER_AUTH {
+        let reason = failure.code.rsplit('.').next().unwrap_or("unknown");
+        return Message::new(format!("error.openrouter_auth.{reason}"));
+    }
+    let provider = text(failure, "provider").unwrap_or("unknown");
+    Message::new(message_id(failure, provider))
+        .with("category", category_text(failure.category))
+        .with("operation", failure.operation.as_str())
+        .with("provider", provider)
+}
+
+fn message_id(failure: &Failure, provider: &str) -> &'static str {
+    match (provider, failure.status) {
+        ("openai", _) => openai(failure),
+        ("openrouter", Some(402)) => openrouter_payment(failure),
+        _ => "provider.failure",
+    }
+}
+
+fn openai(failure: &Failure) -> &'static str {
+    match failure.status {
+        Some(400 | 422) if text(failure, "openai_error_code") == Some("model_not_found") => {
+            "error.openai.model_unavailable"
+        }
+        Some(400 | 422) => "error.openai.request_rejected",
+        Some(401) => "error.openai.authentication_rejected",
+        Some(403) => "error.openai.permission_denied",
+        Some(404) => "error.openai.model_unavailable",
+        _ => match failure.category {
+            FailureCategory::Quota => "error.openai.quota",
+            FailureCategory::RateLimit => "error.openai.rate_limit",
+            FailureCategory::Unavailable => "error.openai.service_unavailable",
+            FailureCategory::Timeout => "error.network_timeout",
+            FailureCategory::Connectivity => "error.network_error",
+            _ => "error.openai.request_failed",
+        },
+    }
+}
+
+fn openrouter_payment(failure: &Failure) -> &'static str {
+    const PLEASE_CHECK: &str = "provider.openrouter.payment_required";
+    if let Some(first) = failure.causes.first() {
+        let first = openrouter_payment(first);
+        let agreed = failure
+            .causes
+            .iter()
+            .all(|cause| openrouter_payment(cause) == first);
+        return if agreed { first } else { PLEASE_CHECK };
+    }
+    match (text(failure, "limit_source"), text(failure, "limit_reason")) {
+        (_, Some("weight_exceeds_budget")) => PLEASE_CHECK,
+        (None | Some("openrouter_in_flight_budget"), Some("in_flight_budget_exhausted"))
+        | (Some("openrouter_in_flight_budget"), None) => "provider.openrouter.temporary_limit",
+        (_, Some(_)) => PLEASE_CHECK,
+        (Some("openrouter_key_limit"), None) => "provider.openrouter.key_limit",
+        (Some("openrouter_credits"), None) => "provider.openrouter.insufficient_credits",
+        (_, None) => PLEASE_CHECK,
+    }
+}

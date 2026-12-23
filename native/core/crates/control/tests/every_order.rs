@@ -1,0 +1,784 @@
+use std::collections::{HashMap, VecDeque};
+
+use puripuly_control::schedule::{
+    Author, Base, Effect, End, Event, KeyStore, Lane, OpId, Resource, Save, Schedule, SessionId,
+    Submission, Verdict, Work,
+};
+
+const A: Author = Author::Session(SessionId(1));
+const B: Author = Author::Session(SessionId(2));
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Command {
+    Edit(Author),
+    Exact,
+    Key {
+        by: Author,
+        settings: bool,
+        verify: bool,
+    },
+    Switch(Resource, bool),
+    Probe,
+    Line,
+    Locale,
+}
+
+impl Command {
+    fn aside(self) -> bool {
+        matches!(
+            self,
+            Self::Locale | Self::Switch(Resource::Talk | Resource::Listen, false)
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Asked {
+    Run,
+    StoreKey,
+    Save,
+    RestoreKey,
+    Activate,
+    Verify,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Status {
+    Unsent,
+    Waiting,
+    Running { asked: Asked, stopping: bool },
+    Settled(Verdict),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Act {
+    Submit(usize),
+    Answer(usize, bool),
+    Same(usize),
+    Stopped(usize),
+    Decline(usize),
+    Look(Author),
+    Cancel(usize),
+    Elsewhere,
+    Freeze,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct World {
+    schedule: Schedule,
+    status: Vec<Status>,
+    base: Vec<u64>,
+    saved: Vec<Option<u64>>,
+    unchanged: Vec<bool>,
+    key: Vec<bool>,
+    key_changed: Vec<bool>,
+    activation_failed: Vec<bool>,
+    order: Vec<usize>,
+    lane: Option<usize>,
+    aside: Option<usize>,
+    seen: [u64; 2],
+    changes: Vec<(Author, u64)>,
+    on: Resources,
+    wanted: Resources,
+    elsewhere: bool,
+    frozen: bool,
+    overtakes: bool,
+}
+
+type Resources = [Option<bool>; 3];
+
+fn client(author: Author) -> usize {
+    usize::from(author == B)
+}
+
+fn slot(resource: Resource) -> usize {
+    match resource {
+        Resource::Talk => 0,
+        Resource::Listen => 1,
+        Resource::Translation => 2,
+    }
+}
+
+impl World {
+    fn new(commands: &[Command]) -> Self {
+        let count = commands.len();
+        Self {
+            schedule: Schedule::default(),
+            status: vec![Status::Unsent; count],
+            base: vec![0; count],
+            saved: vec![None; count],
+            unchanged: vec![false; count],
+            key: vec![false; count],
+            key_changed: vec![false; count],
+            activation_failed: vec![false; count],
+            order: Vec::new(),
+            lane: None,
+            aside: None,
+            seen: [1, 1],
+            changes: Vec::new(),
+            on: [None; 3],
+            wanted: [None; 3],
+            elsewhere: false,
+            frozen: false,
+            overtakes: false,
+        }
+    }
+
+    fn act(&self, commands: &[Command], act: Act) -> Option<Result<World, String>> {
+        let mut world = self.clone();
+        let event = match act {
+            Act::Submit(index) => {
+                let twin_first = index > 0
+                    && commands[index - 1] == commands[index]
+                    && self.status[index - 1] == Status::Unsent;
+                if self.status[index] != Status::Unsent || twin_first {
+                    return None;
+                }
+                world.status[index] = Status::Waiting;
+                world.order.push(index);
+                Event::Submitted(world.submission(commands, index))
+            }
+            Act::Answer(index, ok) => {
+                let Status::Running { asked, .. } = self.status[index] else {
+                    return None;
+                };
+                let op = OpId(index as u64);
+                let end = if ok { End::Completed } else { End::Failed };
+                match asked {
+                    Asked::Run if !ok => return None,
+                    Asked::Run => {
+                        world.switched(commands[index]);
+                        Event::Ended { op, end }
+                    }
+                    Asked::StoreKey => {
+                        world.key[index] = ok;
+                        world.key_changed[index] = ok;
+                        let key = if ok {
+                            KeyStore::Changed
+                        } else {
+                            KeyStore::Failed
+                        };
+                        Event::KeyStored { op, key }
+                    }
+                    Asked::RestoreKey => {
+                        world.key[index] = !ok;
+                        Event::KeyRestored { op, ok }
+                    }
+                    Asked::Save if ok => Event::Saved {
+                        op,
+                        save: Save::Done { visible: true },
+                    },
+                    Asked::Save => Event::Saved {
+                        op,
+                        save: Save::Failed,
+                    },
+                    Asked::Activate => {
+                        world.activation_failed[index] = !ok;
+                        Event::Ended { op, end }
+                    }
+                    Asked::Verify => Event::Ended { op, end },
+                }
+            }
+            Act::Same(index) => {
+                let Status::Running { asked, .. } = self.status[index] else {
+                    return None;
+                };
+                let op = OpId(index as u64);
+                match asked {
+                    Asked::StoreKey => {
+                        world.key[index] = true;
+                        let key = KeyStore::Unchanged;
+                        Event::KeyStored { op, key }
+                    }
+                    Asked::Save => {
+                        let save = Save::Unchanged;
+                        Event::Saved { op, save }
+                    }
+                    _ => return None,
+                }
+            }
+            Act::Stopped(index) => {
+                let Status::Running { stopping: true, .. } = self.status[index] else {
+                    return None;
+                };
+                world.switched(commands[index]);
+                Event::Ended {
+                    op: OpId(index as u64),
+                    end: End::Stopped,
+                }
+            }
+            Act::Decline(index) => {
+                let Status::Running {
+                    asked: Asked::Save, ..
+                } = self.status[index]
+                else {
+                    return None;
+                };
+                if matches!(commands[index], Command::Key { .. }) {
+                    return None;
+                }
+                Event::Saved {
+                    op: OpId(index as u64),
+                    save: Save::Declined,
+                }
+            }
+            Act::Look(author) => {
+                world.seen[client(author)] = self.schedule.ledger().revision();
+                return (world != *self).then_some(Ok(world));
+            }
+            Act::Cancel(index) => {
+                if self.status[index] == Status::Unsent {
+                    return None;
+                }
+                if let Command::Switch(resource, true) = commands[index]
+                    && !matches!(self.status[index], Status::Settled(_))
+                {
+                    world.wanted[slot(resource)] = None;
+                }
+                Event::CancelAsked(OpId(index as u64))
+            }
+            Act::Elsewhere => {
+                if self.elsewhere {
+                    return None;
+                }
+                world.elsewhere = true;
+                Event::Changed {
+                    author: Author::Core,
+                    visible: true,
+                }
+            }
+            Act::Freeze => {
+                if self.frozen {
+                    return None;
+                }
+                world.frozen = true;
+                Event::Frozen
+            }
+        };
+        let before = self.schedule.ledger().revision();
+        let effects = world.schedule.on_event(event);
+        let done = match event {
+            Event::Saved {
+                op,
+                save: Save::Done { .. } | Save::Unchanged,
+            } => Some(op.0 as usize),
+            Event::KeyStored { op, key } if key != KeyStore::Failed => {
+                let bare = matches!(
+                    commands[op.0 as usize],
+                    Command::Key {
+                        settings: false,
+                        ..
+                    }
+                );
+                bare.then_some(op.0 as usize)
+            }
+            _ => None,
+        };
+        let saves = matches!(
+            event,
+            Event::Saved {
+                save: Save::Done { .. },
+                ..
+            }
+        );
+        let writes = done.is_some_and(|index| saves || world.key_changed[index]);
+        let rises = u64::from(writes || matches!(event, Event::Changed { .. }));
+        if world.schedule.revision() != self.schedule.revision() + rises {
+            return Some(Err(format!("the revision did not rise by {rises}")));
+        }
+        if let Some(index) = done {
+            world.unchanged[index] = !writes;
+            world.saved[index] = writes.then_some(world.schedule.revision());
+        }
+        if world.schedule.ledger().revision() > before {
+            let author = match event {
+                Event::Saved { op, .. } => world.author(commands, op.0 as usize),
+                _ => Author::Core,
+            };
+            world.changes.push((author, before + 1));
+        }
+        Some(world.follow(commands, effects).map(|()| world))
+    }
+
+    fn author(&self, commands: &[Command], index: usize) -> Author {
+        match commands[index] {
+            Command::Edit(by) | Command::Key { by, .. } => by,
+            Command::Locale => B,
+            _ => Author::Core,
+        }
+    }
+
+    fn submission(&mut self, commands: &[Command], index: usize) -> Submission {
+        let change = Work::Change {
+            key: false,
+            settings: true,
+            verify: false,
+        };
+        let author = self.author(commands, index);
+        let (lane, base, work) = match commands[index] {
+            Command::Edit(by) => {
+                self.base[index] = self.seen[client(by)];
+                (Lane::Ordered, Base::Seen(self.base[index]), change)
+            }
+            Command::Exact => {
+                self.base[index] = self.schedule.revision();
+                (Lane::Ordered, Base::Revision(self.base[index]), change)
+            }
+            Command::Key {
+                settings, verify, ..
+            } => (
+                Lane::Ordered,
+                Base::Any,
+                Work::Change {
+                    key: true,
+                    settings,
+                    verify,
+                },
+            ),
+            Command::Locale => (Lane::Aside, Base::Any, change),
+            Command::Probe => (Lane::Free, Base::Any, Work::Run),
+            Command::Line => (Lane::Line, Base::Any, Work::Run),
+            Command::Switch(resource, on) => {
+                self.overtakes |= !on
+                    && self
+                        .lane
+                        .is_some_and(|holder| commands[holder] == Command::Switch(resource, true));
+                if !self.frozen {
+                    self.wanted[slot(resource)] = Some(on);
+                }
+                (Lane::Switch { resource, on }, Base::Any, Work::Run)
+            }
+        };
+        Submission {
+            op: OpId(index as u64),
+            lane,
+            base,
+            author,
+            work,
+        }
+    }
+
+    fn switched(&mut self, command: Command) {
+        if let Command::Switch(resource, on) = command {
+            self.on[slot(resource)] = Some(on);
+        }
+    }
+
+    fn follow(&mut self, commands: &[Command], effects: Vec<Effect>) -> Result<(), String> {
+        for effect in effects {
+            let (OpId(op), asked) = match effect {
+                Effect::Run(op) => (op, Asked::Run),
+                Effect::StoreKey(op) => (op, Asked::StoreKey),
+                Effect::Save(op) => (op, Asked::Save),
+                Effect::RestoreKey(op) => (op, Asked::RestoreKey),
+                Effect::Activate(op) => (op, Asked::Activate),
+                Effect::Verify(op) => (op, Asked::Verify),
+                Effect::Stop(OpId(op)) => {
+                    match &mut self.status[op as usize] {
+                        Status::Running { stopping, .. } if !*stopping => *stopping = true,
+                        other => return Err(format!("{op} stopped from {other:?}")),
+                    }
+                    continue;
+                }
+                Effect::Settle {
+                    op: OpId(op),
+                    verdict,
+                    saved,
+                } => {
+                    self.settle(commands, op as usize, verdict, saved)?;
+                    continue;
+                }
+            };
+            self.ask(commands, op as usize, asked)?;
+        }
+        Ok(())
+    }
+
+    fn ask(&mut self, commands: &[Command], index: usize, asked: Asked) -> Result<(), String> {
+        match self.status[index] {
+            Status::Waiting => {
+                if self.frozen {
+                    return Err(format!("{index} began after the freeze"));
+                }
+                self.begun(commands, index)?;
+            }
+            Status::Running {
+                stopping: false, ..
+            } => {}
+            status => return Err(format!("{index} was asked for {asked:?} from {status:?}")),
+        }
+        if asked == Asked::Verify {
+            self.leave_lane(index);
+        }
+        if asked == Asked::Save && matches!(commands[index], Command::Key { .. }) != self.key[index]
+        {
+            return Err(format!(
+                "{index} saves settings about a key that is not stored"
+            ));
+        }
+        self.status[index] = Status::Running {
+            asked,
+            stopping: false,
+        };
+        Ok(())
+    }
+
+    fn begun(&mut self, commands: &[Command], index: usize) -> Result<(), String> {
+        match commands[index] {
+            Command::Probe => return Ok(()),
+            Command::Edit(by) if self.changed_by_another(by, self.base[index]) => {
+                return Err(format!("{index} overwrites another client"));
+            }
+            Command::Exact if self.base[index] != self.schedule.revision() => {
+                return Err(format!("{index} runs on another revision"));
+            }
+            _ => {}
+        }
+        let aside = commands[index].aside();
+        let line = |holder: &usize| commands[*holder] == Command::Line;
+        if let Some(holder) = self
+            .aside
+            .or(self.lane.filter(|holder| !(aside && line(holder))))
+        {
+            return Err(format!("{index} began beside {holder}"));
+        }
+        *(if aside {
+            &mut self.aside
+        } else {
+            &mut self.lane
+        }) = Some(index);
+        for &earlier in self.order.iter().take_while(|sent| **sent != index) {
+            let waits =
+                self.status[earlier] == Status::Waiting && commands[earlier] != Command::Probe;
+            let allowed =
+                self.overtakes && commands[index] == Command::Switch(Resource::Translation, false);
+            if waits && commands[earlier].aside() == aside && !allowed {
+                return Err(format!("{index} overtook {earlier}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn leave_lane(&mut self, index: usize) {
+        self.lane = self.lane.filter(|holder| *holder != index);
+        self.aside = self.aside.filter(|holder| *holder != index);
+    }
+
+    fn settle(
+        &mut self,
+        commands: &[Command],
+        index: usize,
+        verdict: Verdict,
+        saved: Option<u64>,
+    ) -> Result<(), String> {
+        let status = self.status[index];
+        if matches!(status, Status::Unsent | Status::Settled(_)) {
+            return Err(format!("{index} settled from {status:?}"));
+        }
+        if saved != self.saved[index] {
+            return Err(format!(
+                "{index} saved {:?} but reported {saved:?}",
+                self.saved[index]
+            ));
+        }
+        let kept = saved.is_some() || self.unchanged[index];
+        let ran = matches!(status, Status::Running { .. });
+        let key = matches!(commands[index], Command::Key { .. });
+        let fits = match verdict {
+            Verdict::Ran => ran && saved.is_none(),
+            Verdict::Applied => kept && !self.activation_failed[index],
+            Verdict::Degraded => kept && self.activation_failed[index],
+            Verdict::Unverified => kept && key,
+            Verdict::Declined => ran && saved.is_none() && !key,
+            Verdict::Conflict => {
+                !ran && match commands[index] {
+                    Command::Edit(by) => self.changed_by_another(by, self.base[index]),
+                    Command::Exact => self.base[index] != self.schedule.revision(),
+                    _ => false,
+                }
+            }
+            Verdict::KeyNotStored => ran && !self.key[index],
+            Verdict::NotSaved { key_lost } => {
+                ran && saved.is_none() && self.key[index] == key_lost && (key || !key_lost)
+            }
+            Verdict::Cancelled | Verdict::Interrupted => {
+                kept || !matches!(
+                    status,
+                    Status::Running {
+                        asked: Asked::StoreKey | Asked::Save | Asked::RestoreKey,
+                        ..
+                    }
+                )
+            }
+        };
+        if !fits {
+            return Err(format!("{index} was told {verdict:?} from {status:?}"));
+        }
+        if self.key[index] && !kept && verdict != (Verdict::NotSaved { key_lost: true }) {
+            return Err(format!(
+                "{index} left a key nobody was told about: {verdict:?}"
+            ));
+        }
+        self.leave_lane(index);
+        self.status[index] = Status::Settled(verdict);
+        Ok(())
+    }
+
+    fn changed_by_another(&self, by: Author, base: u64) -> bool {
+        self.changes
+            .iter()
+            .any(|(author, at)| *author != by && *at > base)
+    }
+
+    fn rules(&self, commands: &[Command]) -> Result<(), String> {
+        for (index, command) in commands.iter().enumerate() {
+            let Command::Switch(resource, true) = *command else {
+                continue;
+            };
+            let Status::Running {
+                stopping: false, ..
+            } = self.status[index]
+            else {
+                continue;
+            };
+            let sent = self
+                .order
+                .iter()
+                .position(|sent| *sent == index)
+                .unwrap_or_default();
+            if self.order[sent..]
+                .iter()
+                .any(|later| commands[*later] == Command::Switch(resource, false))
+            {
+                return Err(format!("start {index} ignored a later stop"));
+            }
+        }
+        let busy = |index: &usize| matches!(self.status[*index], Status::Running { .. });
+        if let Some(index) = (0..commands.len()).find(|index| {
+            self.frozen
+                && matches!(
+                    self.status[*index],
+                    Status::Running {
+                        asked: Asked::Run | Asked::Activate | Asked::Verify,
+                        stopping: false
+                    }
+                )
+        }) {
+            return Err(format!("{index} was not told to stop"));
+        }
+        let waiting = |index: &usize| self.status[*index] == Status::Waiting;
+        if self
+            .lane
+            .is_some_and(|holder| commands[holder] == Command::Line)
+            && self.aside.is_none()
+        {
+            return match (0..commands.len())
+                .find(|index| commands[*index].aside() && waiting(index))
+            {
+                Some(stuck) => Err(format!("{stuck} waits for a typed line")),
+                None => Ok(()),
+            };
+        }
+        if (0..commands.len()).any(|index| busy(&index))
+            && (self.lane.is_some() || self.aside.is_some())
+        {
+            return Ok(());
+        }
+        if let Some(stuck) = (0..commands.len()).find(waiting) {
+            return Err(format!("{stuck} waits for nothing"));
+        }
+        if !(0..commands.len()).any(|index| busy(&index)) && !self.schedule.idle() {
+            return Err("work is remembered after it settled".to_owned());
+        }
+        for (on, wanted) in self.on.iter().zip(&self.wanted) {
+            if let (false, Some(wanted), Some(on)) = (self.frozen, wanted, on)
+                && wanted != on
+            {
+                return Err(format!("the last wish was {wanted} but it is {on}"));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn explore(commands: &[Command], acts: &[Act], reachable: &[Verdict]) {
+    let every: Vec<Act> = (0..commands.len())
+        .flat_map(|index| {
+            [
+                Act::Submit(index),
+                Act::Answer(index, true),
+                Act::Answer(index, false),
+                Act::Decline(index),
+                Act::Stopped(index),
+            ]
+        })
+        .chain(acts.iter().copied())
+        .collect();
+    let start = World::new(commands);
+    let mut from: HashMap<World, Option<(World, Act)>> = HashMap::from([(start.clone(), None)]);
+    let mut queue = VecDeque::from([start]);
+    while let Some(world) = queue.pop_front() {
+        for &act in &every {
+            let Some(next) = world.act(commands, act) else {
+                continue;
+            };
+            let next = next
+                .and_then(|next| next.rules(commands).map(|()| next))
+                .unwrap_or_else(|rule| {
+                    let (mut path, mut at) = (vec![act], &world);
+                    while let Some(Some((before, act))) = from.get(at) {
+                        path.push(*act);
+                        at = before;
+                    }
+                    path.reverse();
+                    panic!("{rule}: {path:?} ({} states seen)", from.len());
+                });
+            if !from.contains_key(&next) {
+                from.insert(next.clone(), Some((world.clone(), act)));
+                queue.push_back(next);
+            }
+        }
+        assert!(from.len() < 400_000, "state space no longer finite");
+    }
+    println!("{} states", from.len());
+    for verdict in reachable {
+        assert!(
+            from.keys()
+                .any(|world| world.status.contains(&Status::Settled(*verdict))),
+            "{verdict:?} never happened"
+        );
+    }
+}
+
+#[test]
+fn two_clients_edit_at_once() {
+    explore(
+        &[Command::Edit(A), Command::Edit(A), Command::Edit(B)],
+        &[
+            Act::Same(0),
+            Act::Same(2),
+            Act::Look(A),
+            Act::Look(B),
+            Act::Elsewhere,
+            Act::Cancel(0),
+            Act::Freeze,
+        ],
+        &[
+            Verdict::Applied,
+            Verdict::Degraded,
+            Verdict::Declined,
+            Verdict::Conflict,
+            Verdict::NotSaved { key_lost: false },
+            Verdict::Cancelled,
+            Verdict::Interrupted,
+        ],
+    );
+}
+
+#[test]
+fn a_key_and_its_setting_change_together() {
+    explore(
+        &[
+            Command::Key {
+                by: A,
+                settings: true,
+                verify: true,
+            },
+            Command::Key {
+                by: B,
+                settings: false,
+                verify: false,
+            },
+            Command::Edit(A),
+        ],
+        &[
+            Act::Same(0),
+            Act::Same(1),
+            Act::Look(A),
+            Act::Elsewhere,
+            Act::Cancel(0),
+            Act::Freeze,
+        ],
+        &[
+            Verdict::Applied,
+            Verdict::Degraded,
+            Verdict::Unverified,
+            Verdict::KeyNotStored,
+            Verdict::NotSaved { key_lost: false },
+            Verdict::NotSaved { key_lost: true },
+            Verdict::Conflict,
+            Verdict::Interrupted,
+        ],
+    );
+}
+
+#[test]
+fn a_key_saved_in_between_does_not_hide_another_edit() {
+    explore(
+        &[
+            Command::Key {
+                by: A,
+                settings: true,
+                verify: false,
+            },
+            Command::Edit(A),
+        ],
+        &[Act::Same(0), Act::Same(1), Act::Look(A), Act::Elsewhere],
+        &[Verdict::Conflict, Verdict::Applied],
+    );
+}
+
+#[test]
+fn a_stop_overtakes_a_start() {
+    let translation = Resource::Translation;
+    explore(
+        &[
+            Command::Switch(translation, true),
+            Command::Switch(translation, true),
+            Command::Switch(translation, false),
+            Command::Edit(A),
+        ],
+        &[Act::Cancel(0), Act::Cancel(3), Act::Freeze],
+        &[Verdict::Ran, Verdict::Cancelled, Verdict::Interrupted],
+    );
+}
+
+#[test]
+fn a_typed_line_holds_back_all_but_stops_and_the_language() {
+    explore(
+        &[
+            Command::Line,
+            Command::Line,
+            Command::Switch(Resource::Listen, true),
+            Command::Switch(Resource::Listen, false),
+            Command::Locale,
+        ],
+        &[Act::Freeze],
+        &[
+            Verdict::Ran,
+            Verdict::Applied,
+            Verdict::Cancelled,
+            Verdict::Interrupted,
+        ],
+    );
+}
+
+#[test]
+fn toggles_probes_and_exact_revisions_share_the_lane() {
+    explore(
+        &[
+            Command::Switch(Resource::Listen, true),
+            Command::Switch(Resource::Listen, false),
+            Command::Switch(Resource::Translation, false),
+            Command::Exact,
+            Command::Probe,
+        ],
+        &[Act::Cancel(4), Act::Elsewhere, Act::Freeze],
+        &[
+            Verdict::Ran,
+            Verdict::Conflict,
+            Verdict::Cancelled,
+            Verdict::Interrupted,
+        ],
+    );
+}

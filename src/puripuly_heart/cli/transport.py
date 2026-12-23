@@ -383,7 +383,7 @@ class ControlServer:
             validate("ClientMessage", hello)
         except SchemaError as exc:
             return rejection("invalid_message", rule=str(exc))
-        if hello["instance_id"] != self.instance_id:
+        if hello.get("instance_id") != self.instance_id:
             return rejection("stale_instance")
         if self._sessions is None:
             return rejection("clients_unavailable")

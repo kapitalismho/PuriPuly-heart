@@ -1,0 +1,130 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use puripuly_control::{Configuration, Control, Notice, Opening};
+use puripuly_host::{Failures, Host, HostConfig, Launch, Refusal};
+use puripuly_messages::Map;
+use puripuly_secrets::SecretStore;
+use puripuly_settings::{LoadError, Settings};
+use puripuly_translation::extension;
+use tokio::sync::mpsc;
+
+use crate::parts::Parts;
+
+const FAILED: i32 = 1;
+const INTERRUPTED: i32 = 130;
+
+pub fn run(config: HostConfig) -> i32 {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("{error}");
+            return FAILED;
+        }
+    };
+    let code = runtime.block_on(serve(config));
+    runtime.shutdown_background();
+    code
+}
+
+async fn serve(config: HostConfig) -> i32 {
+    let (retained, records) = mpsc::unbounded_channel();
+    let config = HostConfig {
+        retained_failures: Some(retained),
+        ..config
+    };
+    let claim = match Host::claim(config).await {
+        Ok(Launch::Owner(claim)) => claim,
+        Ok(Launch::Relay(relay)) => {
+            relay.run().await;
+            return 0;
+        }
+        Ok(Launch::Refused(refusal)) => {
+            eprintln!("{}", reason(refusal));
+            return FAILED;
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            return FAILED;
+        }
+    };
+    let failures = claim.failures();
+    let path = claim.settings().to_owned();
+    let loading = tokio::task::spawn_blocking({
+        let (path, failures) = (path.clone(), failures.clone());
+        move || load(&path, &failures)
+    });
+    let (settings, first_run) = match loading.await.expect("a panic ends the process") {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            claim.fail(error.reason(), &error.failure()).await;
+            return FAILED;
+        }
+    };
+    let location = &settings.intent.secrets;
+    let secrets = SecretStore::open(
+        &path,
+        location.backend.as_str(),
+        &location.encrypted_file_path,
+    );
+    let configuration = Configuration {
+        settings: Arc::new(settings.clone()),
+        translating: false,
+    };
+    let (parts, notices) = Parts::start(&configuration, failures.clone(), claim.log());
+    let extensions = extension::default_directory();
+    let opening = Opening::of(&claim, settings, first_run, secrets, extensions);
+    let control = Control::start(opening, parts).await;
+    tokio::spawn(tell(control.clone(), notices, records));
+    let host = match claim.serve(Arc::new(control.clone())).await {
+        Ok(host) => host,
+        Err(error) => {
+            eprintln!("{error}");
+            control.close().await;
+            return FAILED;
+        }
+    };
+    let code = tokio::select! {
+        () = control.stop_requested() => 0,
+        Ok(()) = tokio::signal::ctrl_c() => INTERRUPTED,
+    };
+    host.stop_accepting();
+    control.close().await;
+    host.finish().await;
+    code
+}
+
+fn reason(refusal: Refusal) -> &'static str {
+    match refusal {
+        Refusal::Busy => "An earlier core with these settings is still closing",
+        Refusal::AlreadyRunning => "Application host already owns these settings",
+        Refusal::Foreign => "Another program holds the name of this core",
+    }
+}
+
+fn load(path: &Path, failures: &Failures) -> Result<(Settings, bool), LoadError> {
+    let mut settings = puripuly_settings::open(path)?.settings;
+    let first_run = !settings.state.main_input_hint.first_launch_completed;
+    if first_run {
+        settings.state.main_input_hint.first_launch_completed = true;
+        if let Err(error) = puripuly_settings::save(path, &settings) {
+            failures.report(&error.failure());
+            settings.state.main_input_hint.first_launch_completed = false;
+        }
+    }
+    Ok((settings, first_run))
+}
+
+async fn tell(
+    control: Control<Parts>,
+    mut notices: mpsc::UnboundedReceiver<Notice>,
+    mut records: mpsc::UnboundedReceiver<Map>,
+) {
+    loop {
+        tokio::select! {
+            Some(notice) = notices.recv() => control.notice(notice),
+            Some(record) = records.recv() => control.failure_recorded(record),
+            else => return,
+        }
+    }
+}

@@ -1,0 +1,332 @@
+module commands {
+  type Op = {
+    by: int,
+    kind: str,
+    base: int,
+    stage: str,
+    stop: str,
+    asked: bool,
+    rekeyed: bool,
+    saved: int,
+    degraded: bool,
+    verdict: str,
+  }
+
+  type Core = {
+    ops: List[Op],
+    queue: List[int],
+    passing: List[int],
+    frozen: bool,
+    revision: int,
+    changes: List[int],
+  }
+
+  var c: Core
+  var looked: int -> int
+  var written: Set[int]
+  var asItWas: Set[int]
+  var newKeys: Set[int]
+  var key: int
+  var proof: int
+  var keyBefore: int
+  var lost: bool
+  var translating: bool
+
+  pure val MOST = 6
+  pure val BOTH = Set(1, 2)
+  pure val KINDS = Set("edit", "key", "bare", "line", "on", "off", "locale", "hush", "probe")
+
+  pure def op(s: Core, id: int): Op = s.ops[id - 1]
+  pure def ids(s: Core): Set[int] = 1.to(s.ops.length())
+  pure def having(s: Core, id: int, o: Op): Core = { ...s, ops: s.ops.replaceAt(id - 1, o) }
+  pure def without(l: List[int], id: int): List[int] = l.select(other => other != id)
+
+  pure def passes(kind: str): bool = Set("locale", "hush").contains(kind)
+  pure def isWorking(o: Op): bool = not(Set("waiting", "done").contains(o.stage))
+  pure def hasLane(o: Op): bool = o.isWorking() and o.stage != "check" and o.kind != "probe"
+  pure def canStop(o: Op): bool = Set("run", "start", "check").contains(o.stage)
+  pure def changesSettings(kind: str): bool = Set("edit", "key", "locale").contains(kind)
+  pure def visible(kind: str): bool = Set("edit", "locale").contains(kind)
+
+  pure def lane(s: Core): Set[int] = s.ids().filter(id => s.op(id).hasLane() and not(passes(s.op(id).kind)))
+  pure def beside(s: Core): Set[int] = s.ids().filter(id => s.op(id).hasLane() and passes(s.op(id).kind))
+
+  pure def settle(s: Core, id: int, verdict: str): Core = {
+    ...s.having(id, { ...s.op(id), stage: "done", asked: false, verdict: verdict }),
+    queue: s.queue.without(id),
+    passing: s.passing.without(id),
+  }
+  pure def outdated(s: Core, o: Op): bool =
+    o.kind == "edit" and s.changes.indices().exists(i => i >= o.base and s.changes[i] != o.by)
+
+  pure def enter(s: Core, id: int, stage: str): Core = {
+    ...s.having(id, { ...s.op(id), stage: stage, asked: false }),
+    queue: s.queue.without(id),
+    passing: s.passing.without(id),
+  }
+
+  pure def begin(s: Core, id: int): Core = {
+    val o = s.op(id)
+    if (s.outdated(o)) s.settle(id, "conflict")
+    else if (Set("key", "bare").contains(o.kind)) s.enter(id, "key")
+    else if (o.kind.changesSettings()) s.enter(id, "save")
+    else s.enter(id, "run")
+  }
+
+  pure def startOne(s: Core): Core =
+    if (s.passing.length() > 0 and s.beside() == Set()
+        and s.lane().forall(id => s.op(id).kind == "line")) s.begin(s.passing[0])
+    else if (s.queue.length() > 0 and s.beside() == Set() and s.lane() == Set()) s.begin(s.queue[0])
+    else s
+
+  pure def startWaiting(s: Core): Core = range(0, MOST + 1).foldl(s, (t, _) => t.startOne())
+
+  pure def takeBack(s: Core, id: int, verdict: str): Core = {
+    val o = s.op(id)
+    if (o.stage == "waiting") s.settle(id, verdict)
+    else if (o.isWorking() and o.stop == "") s.having(id, { ...o, stop: verdict, asked: o.canStop() })
+    else s
+  }
+  pure def stopNow(s: Core, id: int): Core = {
+    val starts = s.ids().filter(other => s.op(other).kind == "on" and s.op(other).stage != "done")
+    val running = starts.exists(other => s.op(other).isWorking())
+    val rest = starts.fold(s, (t, other) => t.takeBack(other, "cancelled"))
+    val ahead = rest.queue.select(other => running and rest.op(other).kind == "off")
+    val behind = rest.queue.select(other => not(running and rest.op(other).kind == "off"))
+    { ...rest, queue: if (running) ahead.append(id).concat(behind) else rest.queue.append(id) }
+  }
+
+  pure def submitted(s: Core, by: int, kind: str, base: int): Core = {
+    val id = s.ops.length() + 1
+    val added = { ...s, ops: s.ops.append({
+      by: by, kind: kind, base: base, stage: "waiting", stop: "", asked: false, rekeyed: false,
+      saved: 0, degraded: false, verdict: "",
+    }) }
+    if (s.frozen) added.settle(id, "interrupted")
+    else if (kind == "probe") added.begin(id)
+    else if (passes(kind)) { ...added, passing: added.passing.append(id) }
+    else if (kind == "off") added.stopNow(id)
+    else { ...added, queue: added.queue.append(id) }
+  }
+  pure def kept(s: Core, id: int): Core = {
+    val o = s.op(id)
+    val revision = s.revision + 1
+    val saved = {
+      ...s.having(id, { ...o, saved: revision }),
+      revision: revision,
+      changes: if (visible(o.kind)) s.changes.append(o.by) else s.changes,
+    }
+    if (o.stop != "") saved.settle(id, o.stop) else saved.enter(id, "start")
+  }
+
+  pure def keptAsItWas(s: Core, id: int): Core =
+    if (s.op(id).stop != "") s.settle(id, s.op(id).stop) else s.enter(id, "start")
+
+  pure def nothingNew(s: Core, id: int): Core = {
+    val o = s.op(id)
+    if (o.stage == "key" and o.kind != "bare") s.enter(id, "save")
+    else if (o.rekeyed) s.kept(id)
+    else s.keptAsItWas(id)
+  }
+
+  pure def started(s: Core, id: int, ok: bool): Core = {
+    val o = s.op(id)
+    if (o.kind == "key" and o.stop != "") s.settle(id, o.stop)
+    else if (o.kind == "key") s.having(id, { ...o, stage: "check", degraded: not(ok) })
+    else s.settle(id, if (ok) "applied" else "degraded")
+  }
+
+  pure def answered(s: Core, id: int, ok: bool): Core = {
+    val o = s.op(id)
+    if (o.stage == "run") s.settle(id, "ran")
+    else if (o.stage == "key") {
+      if (not(ok)) s.settle(id, "key not stored")
+      else if (o.kind == "bare") s.kept(id)
+      else s.having(id, { ...o, rekeyed: true }).enter(id, "save")
+    }
+    else if (o.stage == "save") {
+      if (ok) s.kept(id)
+      else if (o.kind == "key") s.enter(id, "restore")
+      else s.settle(id, "not saved")
+    }
+    else if (o.stage == "restore") s.settle(id, if (ok) "not saved" else "key lost")
+    else if (o.stage == "start") s.started(id, ok)
+    else if (not(ok)) s.settle(id, "unverified")
+    else s.settle(id, if (o.degraded) "degraded" else "applied")
+  }
+
+  action outsideStays = all {
+    written' = written, asItWas' = asItWas, newKeys' = newKeys, key' = key, proof' = proof, keyBefore' = keyBefore,
+    lost' = lost, translating' = translating,
+  }
+
+  action init = all {
+    c' = { ops: [], queue: [], passing: [], frozen: false, revision: 1, changes: [] },
+    looked' = Map(1 -> 0, 2 -> 0),
+    written' = Set(), asItWas' = Set(), newKeys' = Set(), key' = 0, proof' = 0, keyBefore' = 0, lost' = false, translating' = false,
+  }
+
+  action submitOf(people: Set[int], kinds: Set[str]): bool = {
+    nondet by = people.oneOf()
+    nondet kind = kinds.oneOf()
+    all {
+      c.ops.length() < MOST,
+      c' = c.submitted(by, kind, looked.get(by)).startWaiting(),
+      looked' = looked,
+      outsideStays,
+    }
+  }
+
+  action answer = {
+    nondet id = c.ids().filter(id => c.op(id).isWorking()).oneOf()
+    nondet ok = Set(true, false).oneOf()
+    val o = c.op(id)
+    all {
+      c' = c.answered(id, ok).startWaiting(),
+      looked' = looked,
+      written' = if (ok and (o.stage == "save" or (o.stage == "key" and o.kind == "bare")))
+          written.union(Set(id)) else written,
+      asItWas' = asItWas,
+      newKeys' = if (ok and o.stage == "key") newKeys.union(Set(id)) else newKeys,
+      key' = if (ok and o.stage == "key") id
+          else if (ok and o.stage == "restore") keyBefore else key,
+      keyBefore' = if (o.stage == "key") key else keyBefore,
+      proof' = if (ok and (o.kind == "key" and o.stage == "save" or o.kind == "bare" and o.stage == "key"))
+          id else proof,
+      lost' = (lost or (o.stage == "restore" and not(ok))),
+      translating' = if (o.stage == "run" and o.kind == "on") ok
+          else if (o.stage == "run" and o.kind == "off") false else translating,
+    }
+  }
+
+  action unchanged = {
+    nondet id = c.ids().filter(id => Set("key", "save").contains(c.op(id).stage)).oneOf()
+    val o = c.op(id)
+    val ends = o.stage == "save" or o.kind == "bare"
+    all {
+      c' = c.nothingNew(id).startWaiting(),
+      looked' = looked,
+      written' = if (ends and newKeys.contains(id)) written.union(Set(id)) else written,
+      asItWas' = if (ends and not(newKeys.contains(id))) asItWas.union(Set(id)) else asItWas,
+      newKeys' = newKeys,
+      key' = if (o.stage == "key") id else key,
+      keyBefore' = if (o.stage == "key") key else keyBefore,
+      proof' = if (ends and Set("key", "bare").contains(o.kind)) id else proof,
+      lost' = lost,
+      translating' = translating,
+    }
+  }
+
+  action giveUp = {
+    nondet id = c.ids().filter(id => c.op(id).asked).oneOf()
+    all {
+      c' = c.settle(id, c.op(id).stop).startWaiting(),
+      looked' = looked,
+      outsideStays,
+    }
+  }
+
+  action cancel = {
+    nondet id = c.ids().oneOf()
+    all { c' = c.takeBack(id, "cancelled").startWaiting(), looked' = looked, outsideStays }
+  }
+
+  action look = {
+    nondet by = Set(1, 2).oneOf()
+    all { looked' = looked.set(by, c.changes.length()), c' = c, outsideStays }
+  }
+
+  action changeElsewhere = all {
+    c.changes.length() < MOST + 2,
+    c' = { ...c, revision: c.revision + 1, changes: c.changes.append(0) },
+    looked' = looked,
+    outsideStays,
+  }
+
+  action shutDown = all {
+    not(c.frozen),
+    c' = c.ids().fold({ ...c, frozen: true }, (s, id) => s.takeBack(id, "interrupted")),
+    looked' = looked,
+    outsideStays,
+  }
+
+  action step = any {
+    submitOf(BOTH, KINDS), submitOf(BOTH, KINDS), answer, answer, answer, unchanged, giveUp, cancel, look, changeElsewhere, shutDown,
+  }
+  action crowdedStep = any {
+    submitOf(BOTH, Set("edit", "key", "line", "on", "off", "locale")),
+    submitOf(BOTH, Set("on", "off", "line", "hush")),
+    answer, answer, unchanged, giveUp, look,
+  }
+  action twoCommands = any {
+    all { c.ops.length() < 2, submitOf(BOTH, KINDS) },
+    all { c.changes.length() < 1, changeElsewhere },
+    answer, unchanged, giveUp, cancel, look, shutDown,
+  }
+
+  action threeCommands = any {
+    all { c.ops.length() < 3, submitOf(Set(1), KINDS) },
+    answer, unchanged, giveUp, cancel, shutDown,
+  }
+  val everybodyIsAnswered = c.ids().exists(id => c.op(id).stage == "waiting") implies
+    c.ids().exists(id => c.op(id).kind != "probe" and not(Set("waiting", "done", "check").contains(c.op(id).stage)))
+  val resultsTellTheTruth = c.ids().forall(id => {
+    val o = c.op(id)
+    o.stage == "done" implies and {
+      written.contains(id) == (o.saved > 0),
+      Set("applied", "degraded", "unverified").contains(o.verdict) implies written.union(asItWas).contains(id),
+      Set("not saved", "key lost", "key not stored", "conflict").contains(o.verdict) implies not(written.contains(id)),
+      o.verdict == "conflict" implies c.changes.indices().exists(i => i >= o.base and c.changes[i] != o.by),
+    }
+  })
+  val keyAndSettingsAgree = or {
+    lost and c.ids().exists(id => c.op(id).verdict == "key lost"),
+    key == proof,
+    c.ids().exists(id => c.op(id).kind == "key" and Set("save", "restore").contains(c.op(id).stage)),
+  }
+  val aStartNeverWinsOverALaterStop = c.ids().forall(off =>
+    (c.op(off).kind == "off" and c.op(off).verdict == "ran" and translating) implies
+      c.ids().exists(on => on > off and c.op(on).kind == "on" and c.op(on).verdict == "ran"))
+  val nothingStartsAfterCancel = c.ids().forall(id =>
+    (c.op(id).stage == "start" and c.op(id).stop != "") implies c.op(id).asked)
+  val aRunningStartIsToldToStop = c.ids().forall(on => {
+    val o = c.op(on)
+    (o.kind == "on" and o.stage == "run" and not(o.asked)) implies
+      not(c.ids().exists(off => off > on and c.op(off).kind == "off"))
+  })
+
+  val revisionCountsWhatWasWritten =
+    c.revision == 1 + written.size() + c.changes.select(by => by == 0).length()
+
+  val changesNeverOverlap = and {
+    c.lane().size() <= 1,
+    c.beside().size() <= 1,
+    c.beside().size() == 0 or c.lane().forall(id => c.op(id).kind == "line"),
+  }
+
+  val safe = and {
+    everybodyIsAnswered, resultsTellTheTruth, keyAndSettingsAgree,
+    aStartNeverWinsOverALaterStop, aRunningStartIsToldToStop, nothingStartsAfterCancel,
+    revisionCountsWhatWasWritten,
+    changesNeverOverlap,
+  }
+
+  def ended(kind: str, verdict: str): bool = c.ids().exists(id => c.op(id).kind == kind and c.op(id).verdict == verdict)
+
+  val overtaken = c.ids().exists(on => c.op(on).kind == "on" and c.op(on).asked
+    and c.queue.length() > 1 and c.op(c.queue[0]).kind == "off")
+  val savedYetCancelled = c.ids().exists(id => c.op(id).verdict == "cancelled" and c.op(id).saved > 0)
+  val savedYetInterrupted = c.ids().exists(id => c.op(id).verdict == "interrupted" and c.op(id).saved > 0)
+  val lostWhileStopping = c.ids().exists(id => c.op(id).verdict == "not saved" and c.op(id).stop != "")
+  val ownEditIsFine = c.ids().exists(id => c.op(id).kind == "edit" and c.op(id).verdict == "applied"
+    and c.op(id).base + 1 < c.changes.length())
+  val appliedWithoutWriting = c.ids().exists(id => c.op(id).verdict == "applied" and asItWas.contains(id))
+  val newKeyWithOldSettings = c.ids().exists(id => c.op(id).kind == "key" and c.op(id).verdict == "applied"
+    and newKeys.contains(id) and c.changes.length() == 0)
+  val conflicting = ended("edit", "conflict")
+  val keyLost = ended("key", "key lost")
+  val unverified = ended("key", "unverified")
+  val passedALine = c.beside().size() > 0 and c.lane().size() > 0
+  val checkedBesideOthers = c.ids().exists(id => c.op(id).stage == "check") and c.lane().size() > 0
+  val translatingAfterStop = translating and ended("off", "ran")
+}

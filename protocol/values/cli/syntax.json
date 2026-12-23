@@ -1,0 +1,1742 @@
+{
+ "puripuly app start": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--background",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": true,
+    "choices": [],
+    "default": null,
+    "help": "Run independently of the launching terminal"
+   },
+   {
+    "name": "--foreground",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": true,
+    "choices": [],
+    "default": null,
+    "help": "Run until stopped or Ctrl+C"
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly app restart": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--background",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": true,
+    "choices": [],
+    "default": null,
+    "help": "Run independently of the launching terminal"
+   },
+   {
+    "name": "--foreground",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": true,
+    "choices": [],
+    "default": null,
+    "help": "Run until stopped or Ctrl+C"
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly app list": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly app status": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly app discover": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly app stop": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Return accepted shutdown receipt without observing host termination"
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly app": {
+  "about": "List, start, discover, stop, and restart hosts",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly capabilities": {
+  "about": "Discover available queries, commands, arguments, and choices",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly query": {
+  "about": "Run a named, side-effect-free application query",
+  "arguments": [
+   {
+    "name": "--arguments",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": true,
+    "choices": [],
+    "default": null,
+    "help": "Typed JSON object (never use for secrets or conversation content)"
+   },
+   {
+    "name": "--file",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": true,
+    "choices": [],
+    "default": null,
+    "help": "UTF-8 file containing typed JSON object"
+   },
+   {
+    "name": "name",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Name from capabilities, e.g. settings.current"
+   }
+  ],
+  "positionals": [
+   "name"
+  ]
+ },
+ "puripuly command": {
+  "about": "Submit a named application command",
+  "arguments": [
+   {
+    "name": "--arguments",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": true,
+    "choices": [],
+    "default": null,
+    "help": "Typed JSON object (never use for secrets or conversation content)"
+   },
+   {
+    "name": "--expected-revision",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--file",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": true,
+    "choices": [],
+    "default": null,
+    "help": "UTF-8 file containing typed JSON object"
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Return accepted operation ID immediately"
+   },
+   {
+    "name": "--request-id",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Stable caller id for deduplication after uncertain delivery"
+   },
+   {
+    "name": "name",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Name from capabilities, e.g. provider.apply"
+   }
+  ],
+  "positionals": [
+   "name"
+  ]
+ },
+ "puripuly operation status": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "operation_id",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "operation_id"
+  ]
+ },
+ "puripuly operation wait": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "operation_id",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "operation_id"
+  ]
+ },
+ "puripuly operation cancel": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "operation_id",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "operation_id"
+  ]
+ },
+ "puripuly operation": {
+  "about": "Inspect, wait for, or cancel an operation",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly events follow": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--after",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Resume after a received nonnegative sequence number"
+   },
+   {
+    "name": "--channel",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "self",
+     "peer"
+    ],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--include-transcripts",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Explicitly request recognition content"
+   },
+   {
+    "name": "--include-translations",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Explicitly request translated content"
+   },
+   {
+    "name": "--instance-id",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Originating host identity for replay cursor"
+   },
+   {
+    "name": "--topic",
+    "value": true,
+    "required": false,
+    "repeats": true,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Subscribed topic, repeatable"
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly events": {
+  "about": "Follow independent bounded application events",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly logs follow": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--after",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Replay after an event sequence"
+   },
+   {
+    "name": "--instance-id",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Originating host identity for replay cursor"
+   },
+   {
+    "name": "--level",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "debug",
+     "info",
+     "warning",
+     "error"
+    ],
+    "default": "warning",
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly logs": {
+  "about": "Follow bounded, content-redacted application logs",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly secrets set": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--stdin",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Read secret from standard input instead of a hidden prompt"
+   },
+   {
+    "name": "name",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Secret identifier from capabilities"
+   }
+  ],
+  "positionals": [
+   "name"
+  ]
+ },
+ "puripuly secrets delete": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "name",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "name"
+  ]
+ },
+ "puripuly secrets presence": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly secrets verify": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--stdin",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Read credential to verify from standard input instead of a hidden prompt"
+   },
+   {
+    "name": "name",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "name"
+  ]
+ },
+ "puripuly secrets": {
+  "about": "Set a secret without exposing it in process arguments",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly capture set": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--accept-peer-terms",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Explicitly accept the terms shown by capture terms and enable peer capture"
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "channel",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "self",
+     "peer"
+    ],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "state",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "on",
+     "off"
+    ],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "channel",
+   "state"
+  ]
+ },
+ "puripuly capture terms": {
+  "about": "Read peer-translation terms and current consent",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly capture status": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly capture": {
+  "about": "Control self or peer capture",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly voice-input status": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly voice-input interpret": {
+  "about": "Classify a finalized command without applying it",
+  "arguments": [
+   {
+    "name": "--stdin",
+    "value": false,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Read private transcript from stdin"
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly voice-input set": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--hand",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "left",
+     "right"
+    ],
+    "default": null,
+    "help": "Selected hand (default left)"
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "state",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "on",
+     "off"
+    ],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "state"
+  ]
+ },
+ "puripuly voice-input": {
+  "about": "Control runtime-only SteamVR gesture input",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly translation set": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "state",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "on",
+     "off"
+    ],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "state"
+  ]
+ },
+ "puripuly translation": {
+  "about": "Control translation",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly asr status": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly asr set": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--channel",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "self",
+     "peer",
+     "both"
+    ],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--provider",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly asr": {
+  "about": "Inspect and change selected ASR providers",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly audio devices list": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly audio devices": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly audio processes list": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly audio processes": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly audio target status": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly audio target set": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "value",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "value"
+  ]
+ },
+ "puripuly audio target": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly audio retry": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly audio test": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "state",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "on",
+     "off"
+    ],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "state"
+  ]
+ },
+ "puripuly audio diagnose": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly audio": {
+  "about": "Discover audio devices, set the loopback target, and test audio",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly settings current": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly settings choices": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly settings apply": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--arguments",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": true,
+    "choices": [],
+    "default": null,
+    "help": "Typed JSON object (never use for secrets or conversation content)"
+   },
+   {
+    "name": "--expected-revision",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--file",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": true,
+    "choices": [],
+    "default": null,
+    "help": "UTF-8 file containing typed JSON object"
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly settings": {
+  "about": "Inspect choices and apply typed settings changes",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly presets inspect": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--include-configuration",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Include local provider options"
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly presets save": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--expected-revision",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "slot",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "1",
+     "2",
+     "3"
+    ],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "slot"
+  ]
+ },
+ "puripuly presets rename": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--expected-revision",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "alias",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "slot",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "1",
+     "2",
+     "3"
+    ],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "slot",
+   "alias"
+  ]
+ },
+ "puripuly presets apply": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--expected-revision",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--slot-revision",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "selector",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "selector"
+  ]
+ },
+ "puripuly presets": {
+  "about": "Inspect, save, rename, and apply full presets",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly text submit": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--file",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Read UTF-8 content from a file"
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--stdin",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Read content from standard input"
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly text": {
+  "about": "Submit manual text through the normal pipeline",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly models status": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly models install": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--backend",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "cpu",
+     "gpu"
+    ],
+    "default": "gpu",
+    "help": null
+   },
+   {
+    "name": "--model-id",
+    "value": true,
+    "required": false,
+    "repeats": true,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly models prepare": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--backend",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "cpu",
+     "gpu"
+    ],
+    "default": "cpu",
+    "help": null
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--verify-checksums",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly models cancel": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--backend",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "cpu",
+     "gpu"
+    ],
+    "default": "gpu",
+    "help": null
+   },
+   {
+    "name": "--model-id",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly models retry": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--backend",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "gpu"
+    ],
+    "default": "gpu",
+    "help": null
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly models download": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--model-id",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--source",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "auto",
+     "huggingface",
+     "modelscope",
+     "hf-mirror"
+    ],
+    "default": "auto",
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly models import": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--dir",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--model-id",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly models delete": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--model-id",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly models": {
+  "about": "Inspect, download, import, delete, install, retry or cancel local models",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly gemma prepare": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly gemma cancel": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly gemma": {
+  "about": "Prepare or cancel managed Gemma assets",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly gpu status": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly gpu discover": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly gpu": {
+  "about": "Inspect and discover GPU devices",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly overlay status": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly overlay set": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "state",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "on",
+     "off"
+    ],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "state"
+  ]
+ },
+ "puripuly overlay lock": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "state",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "on",
+     "off"
+    ],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "state"
+  ]
+ },
+ "puripuly overlay size": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "preset",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "preset"
+  ]
+ },
+ "puripuly overlay reset-position": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly overlay calibrate": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--field",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "anchor",
+     "offset_x",
+     "offset_y",
+     "distance",
+     "text_scale",
+     "background_alpha"
+    ],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--value",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Anchor name or finite numeric calibration value"
+   },
+   {
+    "name": "step",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "begin",
+     "change",
+     "apply",
+     "cancel"
+    ],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "step"
+  ]
+ },
+ "puripuly overlay": {
+  "about": "Inspect and control overlay output",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly osc status": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly osc discovery retry": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": []
+ },
+ "puripuly osc discovery": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly osc": {
+  "about": "Inspect OSC output or run bounded automatic discovery recovery",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly auth status": {
+  "about": null,
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly auth login": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "--open-browser",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Explicitly open the authorization URL"
+   },
+   {
+    "name": "--stdin",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Read protected JSON fields from stdin"
+   },
+   {
+    "name": "provider",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "qq",
+     "discord",
+     "openrouter",
+     "chatgpt"
+    ],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "provider"
+  ]
+ },
+ "puripuly auth logout": {
+  "about": null,
+  "arguments": [
+   {
+    "name": "--no-wait",
+    "value": false,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": null
+   },
+   {
+    "name": "provider",
+    "value": true,
+    "required": true,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [
+     "qq",
+     "discord",
+     "openrouter",
+     "chatgpt"
+    ],
+    "default": null,
+    "help": null
+   }
+  ],
+  "positionals": [
+   "provider"
+  ]
+ },
+ "puripuly auth": {
+  "about": "Inspect, authorize and remove account login",
+  "arguments": [],
+  "positionals": []
+ },
+ "puripuly": {
+  "about": "Local application control (JSON output protocol v1)",
+  "arguments": [
+   {
+    "name": "--config",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": null,
+    "help": "Settings file identity (default: user settings)"
+   },
+   {
+    "name": "--timeout",
+    "value": true,
+    "required": false,
+    "repeats": false,
+    "exclusive": false,
+    "choices": [],
+    "default": "30",
+    "help": "Client wait timeout in seconds; timeout never retries mutations"
+   }
+  ],
+  "positionals": []
+ }
+}

@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "2.14.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+result_large_err = "allow"
+
+[workspace.dependencies]
+puripuly-messages = { path = "crates/messages" }
+puripuly-base = { path = "crates/base" }
+puripuly-settings = { path = "crates/settings" }
+puripuly-secrets = { path = "crates/secrets" }
+puripuly-translation = { path = "crates/translation" }
+puripuly-conversation = { path = "crates/conversation" }
+puripuly-captions = { path = "crates/captions" }
+puripuly-vrchat = { path = "crates/vrchat" }
+puripuly-readings = { path = "crates/readings" }
+puripuly-host = { path = "crates/host" }
+puripuly-view = { path = "crates/view" }
+puripuly-catalog = { path = "crates/catalog" }
+puripuly-control = { path = "crates/control" }
+puripuly-cli = { path = "crates/cli" }
+anyhow = "1"
+log = "0.4"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+windows = "0.62"
+
+[profile.release]
+lto = "thin"
+panic = "abort"
+strip = "symbols"
+
+[profile.dev]
+debug = "line-tables-only"
+panic = "abort"

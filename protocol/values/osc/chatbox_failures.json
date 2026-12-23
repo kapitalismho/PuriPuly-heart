@@ -1,0 +1,7 @@
+[
+{"name": "typing", "reports": [{"operation": "typing_reason", "code": "osc_local_send_failed", "severity": "warning", "disposition": "degraded", "stage": "typing_state"}]},
+{"name": "typing", "reports": []},
+{"name": "typing stopped", "reports": [{"operation": "typing_clear", "code": "osc_local_send_failed", "severity": "warning", "disposition": "degraded", "stage": "typing_state"}]},
+{"name": "announcement", "reports": [{"operation": "publish", "code": "osc_local_send_failed", "severity": "error", "disposition": "degraded", "stage": "destination_delivery"}]},
+{"name": "page", "reports": [{"operation": "publish", "code": "osc_local_send_failed", "severity": "warning", "disposition": "degraded", "stage": "chatbox_page"}]}
+]

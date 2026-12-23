@@ -1,0 +1,220 @@
+{
+  "settings_version": 31,
+  "intent": {
+    "translation": {
+      "model": "gemma4",
+      "connection": "managed",
+      "connection_history": {
+        "gemma4": "managed"
+      },
+      "concurrency_limit": 5,
+      "fallback": {
+        "enabled": false,
+        "model": "deepseek_v4_flash",
+        "connection": "official_byok",
+        "selection_alias": "none"
+      },
+      "openrouter_broker_base_url": "https://puripuly-heart-broker.kapitalismho.workers.dev",
+      "openrouter_routing_mode": "latency",
+      "openrouter_model": "google/gemma-4-26b-a4b-it",
+      "openrouter_selected_source": "managed",
+      "openrouter_selection_alias": "gemma4_managed",
+      "openrouter_provider_routing": "default",
+      "gemini": {
+        "llm_model": "gemini-3.1-flash-lite"
+      },
+      "deepseek": {
+        "llm_model": "deepseek-v4-flash"
+      },
+      "qwen": {
+        "region": "beijing",
+        "llm_model": "qwen3.5-plus"
+      },
+      "cerebras": {
+        "llm_model": "gemma-4-31b"
+      }
+    },
+    "local_llm": {
+      "backend": "ollama",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "model": "llama3.1:8b",
+      "extra_body": {
+        "reasoning_effort": "none"
+      }
+    },
+    "stt": {
+      "provider": "local_cpu_auto",
+      "drain_timeout_s": 2.0,
+      "vad_speech_threshold": 0.4,
+      "low_latency_mode": true,
+      "low_latency_vad_hangover_ms": 500,
+      "low_latency_merge_gap_ms": 600,
+      "low_latency_spec_retry_max": 10,
+      "custom_vocabulary_enabled": true,
+      "custom_terms": {},
+      "gpu_device_id": "auto",
+      "deepgram": {
+        "model": "nova-3"
+      },
+      "qwen_asr": {
+        "model": "qwen3-asr-flash-realtime"
+      },
+      "soniox": {
+        "model": "stt-rt-v5",
+        "endpoint": "wss://stt-rt.soniox.com/transcribe-websocket",
+        "keepalive_interval_s": 10.0,
+        "trailing_silence_ms": 100
+      }
+    },
+    "peer_stt": {
+      "provider": "local_cpu_auto"
+    },
+    "languages": {
+      "source_language": "ko",
+      "target_language": "en",
+      "peer_source_language": "en",
+      "peer_target_language": "ko",
+      "peer_source_mode": "manual",
+      "peer_expected_languages": [],
+      "recent_source_languages": [
+        "en",
+        "zh-CN",
+        "ja"
+      ],
+      "recent_target_languages": [
+        "en",
+        "zh-CN",
+        "ja"
+      ]
+    },
+    "audio": {
+      "ring_buffer_ms": 500,
+      "input_host_api": "Windows WASAPI (Compatibility Mode)",
+      "input_device": ""
+    },
+    "desktop_audio": {
+      "output_device": "",
+      "capture_target": {
+        "kind": "default_output_device",
+        "device_name": null,
+        "process": null
+      },
+      "vad_speech_threshold": 0.5,
+      "vad_hangover_ms": 500,
+      "vad_pre_roll_ms": 500
+    },
+    "overlay": {
+      "target": "steamvr",
+      "show_translation": true,
+      "show_peer_original": true,
+      "calibration": {
+        "anchor": "head_locked",
+        "offset_x": 0.0,
+        "offset_y": -0.45,
+        "distance": 1.1,
+        "text_scale": 1.0,
+        "background_alpha": 0.24
+      },
+      "desktop_flet": {
+        "size_preset": "medium",
+        "position": {
+          "x": null,
+          "y": null
+        },
+        "visual": {
+          "background_alpha": 0.6
+        }
+      }
+    },
+    "osc": {
+      "host": "127.0.0.1",
+      "port": 9000,
+      "chatbox_address": "/chatbox/input",
+      "chatbox_send": true,
+      "chatbox_clear": false,
+      "chatbox_max_chars": 144,
+      "vrc_mic_intercept": false,
+      "chatbox_include_source": false
+    },
+    "secrets": {
+      "backend": "keyring",
+      "encrypted_file_path": "secrets.json"
+    },
+    "ui": {
+      "locale": "en"
+    },
+    "clipboard": {
+      "auto_translate_enabled": false
+    },
+    "integrated_context": {
+      "enabled": true
+    },
+    "telemetry": {
+      "consent": "allow"
+    },
+    "prompts": {
+      "system_prompt": ""
+    }
+  },
+  "state": {
+    "provider_verification": {
+      "deepgram": {
+        "status": "unknown"
+      },
+      "soniox": {
+        "status": "unknown"
+      },
+      "google": {
+        "status": "unknown"
+      },
+      "openrouter": {
+        "status": "unknown"
+      },
+      "deepseek": {
+        "status": "unknown"
+      },
+      "cerebras": {
+        "status": "unknown"
+      },
+      "alibaba_beijing": {
+        "status": "unknown"
+      },
+      "alibaba_singapore": {
+        "status": "unknown"
+      }
+    },
+    "managed_connection": {
+      "installation_id": "",
+      "release_token": null,
+      "release_token_expires_at": null,
+      "verified_hardware_hash": null,
+      "verified_hardware_hash_salt_version": null,
+      "active_managed_credential_ref": null,
+      "active_managed_expires_at": null,
+      "founder_letter_seen_credential_ref": null,
+      "referral_id": null,
+      "local_managed_claim_sources": [],
+      "pending_delivery_ack_source": null,
+      "pending_delivery_ack_delivery_id": null,
+      "pending_delivery_ack_managed_credential_ref": null,
+      "pending_delivery_ack_expires_at": null
+    },
+    "github_star_prompt": {
+      "clicked": false,
+      "last_shown_at": null,
+      "show_count": 0,
+      "translation_success_observed": false,
+      "eligible_launch_count": 0
+    },
+    "peer_translation": {
+      "eula_accepted": false
+    },
+    "integrated_context": {
+      "bootstrapped": false
+    },
+    "telemetry": {
+      "anonymous_id": "00000000000040008000000000000718",
+      "sent_translation_success_dates_utc": []
+    }
+  }
+}

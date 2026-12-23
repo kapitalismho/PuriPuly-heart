@@ -1,0 +1,71 @@
+use std::fmt::Write;
+
+use puripuly_base::{Channel, ContextEntry};
+
+pub fn render(entries: &[ContextEntry], target_language: &str) -> String {
+    let mut output = String::new();
+    for entry in entries {
+        if !output.is_empty() {
+            output.push('\n');
+        }
+        output.push_str("- [");
+        output.push_str(label(entry));
+        output.push_str("] ");
+        quote(&entry.source.text, &mut output);
+        let translation = entry
+            .translations
+            .iter()
+            .find(|translation| &*translation.language == target_language);
+        if let Some(translation) = translation {
+            output.push_str(" => ");
+            quote(&translation.text, &mut output);
+        }
+    }
+    output
+}
+
+fn label(entry: &ContextEntry) -> &str {
+    let numbered = entry.origin.strip_prefix("peer ").is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit())
+    });
+    match entry.channel {
+        Channel::Peer if numbered => &entry.origin,
+        channel => channel.as_str(),
+    }
+}
+
+fn quote(text: &str, output: &mut String) {
+    output.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => output.push_str("\\\""),
+            '\\' => output.push_str("\\\\"),
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\t' => output.push_str("\\t"),
+            '\u{8}' => output.push_str("\\b"),
+            '\u{c}' => output.push_str("\\f"),
+            '\0'..='\u{1f}' | '<' | '>' | '&' | '\u{2028}' | '\u{2029}' | '\u{7f}'..='\u{9f}' => {
+                write!(output, "\\u{:04x}", u32::from(character)).expect("writing into a string");
+            }
+            _ => output.push(character),
+        }
+    }
+    output.push('"');
+}
+
+pub(crate) fn user_message(text: &str, context: &str, participants: Option<u32>) -> String {
+    let mut output = String::with_capacity(text.len() + context.len() + 96);
+    if !context.is_empty() {
+        output.push_str("<context>\n");
+        output.push_str(context);
+        output.push_str("\n</context>\n\n");
+    }
+    if let Some(people) = participants.filter(|people| *people > 0) {
+        write!(output, "<scene>\nPeople: {people}\n</scene>\n\n").expect("writing into a string");
+    }
+    output.push_str("<input>\n");
+    output.push_str(text);
+    output.push_str("\n</input>");
+    output
+}

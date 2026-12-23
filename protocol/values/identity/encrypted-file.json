@@ -1,0 +1,12 @@
+{
+ "passphrase": "exported-passphrase",
+ "file": "{\r\n  \"version\": 1,\r\n  \"salt\": \"jOmgQv905sDp0FehJ+qQOQ==\",\r\n  \"items\": {\r\n    \"openrouter_api_key\": \"gAAAAABo53gAUVJ94fMb-3syFKtvHrynIXb0oUF59tqveKRQzvk1_yjhDmBJODi8vu6FCOxdHg_NIuW-h2jHu4n_SeCYNM55hg==\",\r\n    \"gemini_api_key\": \"gAAAAABo53gAVAT9-bCI82a2xYKxrIWGabUzvL8dksYQLkO4wYt132GkWgoEW9p2yfdT7ONZvWbY5g-B8284S1-wLCddWxOkXQ==\",\r\n    \"empty\": \"gAAAAABo53gAyNEMqqw_VIvyZN1I94yGeF_f_sZCkcV0BXdYWfa_4Z3H54vpAVHRXWK6ZqoHkf2KQWqvhiZvAukBeAS2OKU6kA==\",\r\n    \"written_ahead_of_time\": \"gAAAAAIYcRoAXRxPxAGlcb4TucCks262i8slUJB-PeFTJT8WFElu_Wlmj8migpR4uLigdvJsIv8QYLIIYeoIenxKbaX6RTQyGQ==\"\r\n  }\r\n}",
+ "values": {
+  "openrouter_api_key": "own-key",
+  "gemini_api_key": "열쇠 🔑",
+  "empty": "",
+  "written_ahead_of_time": "clock was wrong"
+ },
+ "deleted": "openrouter_api_key",
+ "after_delete": "{\r\n  \"version\": 1,\r\n  \"salt\": \"jOmgQv905sDp0FehJ+qQOQ==\",\r\n  \"items\": {\r\n    \"gemini_api_key\": \"gAAAAABo53gAVAT9-bCI82a2xYKxrIWGabUzvL8dksYQLkO4wYt132GkWgoEW9p2yfdT7ONZvWbY5g-B8284S1-wLCddWxOkXQ==\",\r\n    \"empty\": \"gAAAAABo53gAyNEMqqw_VIvyZN1I94yGeF_f_sZCkcV0BXdYWfa_4Z3H54vpAVHRXWK6ZqoHkf2KQWqvhiZvAukBeAS2OKU6kA==\",\r\n    \"written_ahead_of_time\": \"gAAAAAIYcRoAXRxPxAGlcb4TucCks262i8slUJB-PeFTJT8WFElu_Wlmj8migpR4uLigdvJsIv8QYLIIYeoIenxKbaX6RTQyGQ==\"\r\n  }\r\n}"
+}

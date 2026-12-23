@@ -1,0 +1,478 @@
+use std::sync::Arc;
+
+use puripuly_base::{Channel, Text, TurnId};
+use puripuly_captions as captions;
+use puripuly_messages as messages;
+use puripuly_messages::{
+    AppPhase, AppState, ChatGptAccount, ConversationEntry, ExtensionProblem, NavigationState,
+    ReadingSpan, VoicePhase,
+};
+use puripuly_readings as readings;
+use puripuly_settings::{OscMode, OverlayTarget, Settings, SttProvider};
+use puripuly_translation::extension::Extensions;
+use puripuly_view::{
+    AccountsStatus, CaptionsLifecycle, CaptionsStatus, DashboardStatus, ExtensionsStatus,
+    ManagedStatus, ModelState, ModelStatus, NoticeStatus, Origin, OscAvailability, OscStatus,
+    Passage, PhotoStatus, Starting, TranslationStatus, VoiceStatus,
+};
+use puripuly_vrchat as vrchat;
+
+use crate::core::{Core, Shared, Survey};
+use crate::runtime::Runtime;
+use crate::schedule::Resource;
+use crate::service::Account;
+
+pub(crate) struct Shown {
+    survey: Arc<Survey>,
+    revision: u64,
+    running: Option<Arc<Settings>>,
+}
+
+impl<R: Runtime> Shared<R> {
+    pub async fn keep_published(self: Arc<Self>) {
+        loop {
+            self.changed.notified().await;
+            self.publish();
+        }
+    }
+
+    pub fn publish_first(&self) {
+        let state = &self.published;
+        state.set(AppState {
+            phase: AppPhase::Ready,
+            core_version: messages::CORE_VERSION.to_owned(),
+            instance_id: self.instance.clone(),
+            attended: self.attended,
+            log_directory: self.log_directory.clone(),
+        });
+        state.set(NavigationState {
+            sequence: 0,
+            section: None,
+            provider: None,
+        });
+        state.set(puripuly_view::chat_section());
+        state.set(puripuly_view::direct_link_section(None));
+        self.publish();
+    }
+
+    pub fn publish(&self) {
+        self.look(|core| {
+            self.publish_settings(core);
+            self.publish_running(core);
+            self.publish_conversation(core);
+            for (session, finished) in std::mem::take(&mut core.replies) {
+                if let Some((_, client)) = core.sessions.iter().find(|(id, _)| *id == session) {
+                    client.post(finished);
+                }
+            }
+        });
+    }
+
+    fn publish_settings(&self, core: &mut Core<R>) {
+        let survey = core.survey();
+        let revision = core.schedule.revision();
+        let same = |left: &Option<Arc<Settings>>, right: &Option<Arc<Settings>>| {
+            left.as_ref().map(Arc::as_ptr) == right.as_ref().map(Arc::as_ptr)
+        };
+        if core.shown.as_ref().is_some_and(|shown| {
+            Arc::ptr_eq(&shown.survey, &survey)
+                && shown.revision == revision
+                && same(&shown.running, &core.running)
+        }) {
+            return;
+        }
+        let state = &self.published;
+        let (settings, evidence) = (core.settings.clone(), core.evidence.clone());
+        state.set(puripuly_view::settings_section(
+            puripuly_view::project_settings(&settings),
+            core.schedule.ledger().revision() as i64,
+        ));
+        state.set(puripuly_view::build_choices(
+            &settings,
+            &evidence,
+            Some(&survey.availability),
+        ));
+        state.set(puripuly_view::presets_section(
+            &settings,
+            Some(&evidence),
+            |wanted| core.runs(wanted),
+        ));
+        state.set(puripuly_view::models_section(&evidence.models));
+        state.set(puripuly_view::extensions_section(&ExtensionsStatus {
+            directory: self.extensions_directory.display().to_string(),
+            problems: problems(&core.extensions),
+        }));
+        state.set(puripuly_view::credentials_section(&settings, &evidence));
+        state.set(puripuly_view::accounts_section(
+            &settings,
+            &accounts(&settings, &evidence),
+        ));
+        state.set(puripuly_view::photo_section(
+            &settings,
+            &PhotoStatus::default(),
+        ));
+        state.set(puripuly_view::voice_control_section(
+            &settings,
+            &VoiceStatus {
+                available: false,
+                capture_available: false,
+                ready: false,
+                phase: VoicePhase::Idle,
+            },
+            None,
+        ));
+        state.set(puripuly_view::consent_section(&settings, false));
+        core.shown = Some(Shown {
+            survey,
+            revision,
+            running: core.running.clone(),
+        });
+    }
+
+    fn publish_running(&self, core: &mut Core<R>) {
+        let state = &self.published;
+        let survey = core.survey();
+        let settings = core.settings.clone();
+        let captions = captions_status(&core.captions);
+        let dashboard = DashboardStatus {
+            starting: Starting {
+                talk: false,
+                listen: false,
+                translation: core.schedule.starting(Resource::Translation),
+            },
+            translation: core.translation(),
+            ..DashboardStatus::default()
+        };
+        state.set(puripuly_view::dashboard_section(
+            &settings,
+            &dashboard,
+            &captions,
+            None,
+            &survey.blocked,
+        ));
+        let notices = NoticeStatus {
+            vrchat_osc_disabled: core.osc_disabled,
+            ..NoticeStatus::default()
+        };
+        state.set::<Vec<messages::Notice>>(core.notices.section(&notices, &captions));
+        state.set::<Vec<messages::Alert>>(core.alerts.section());
+        let placement = core.captions.draft.as_ref().map(placement);
+        state.set(puripuly_view::captions_section(
+            &settings, &captions, placement,
+        ));
+        state.set(puripuly_view::osc_section(
+            &settings,
+            &osc_status(&core.vrchat),
+        ));
+        state.set(core.launch.clone());
+        state.set(core.live.section());
+        if core.operations.moved() {
+            state.replace(core.operations.shown());
+        }
+        let avatar = avatar(&settings, core.translating, core.captions.wanted);
+        if core.avatar != avatar {
+            core.avatar.clone_from(&avatar);
+            if let Some(avatar) = avatar {
+                self.runtime.show_avatar(avatar);
+            }
+        }
+    }
+
+    fn publish_conversation(&self, core: &mut Core<R>) {
+        let moved = std::mem::take(&mut core.moved);
+        if std::mem::take(&mut core.redraw) {
+            core.times
+                .retain(|turn, _| core.history.entries().iter().any(|entry| entry.id == *turn));
+            let entries: Vec<_> = core
+                .history
+                .entries()
+                .iter()
+                .map(|entry| Arc::new(self.conversation(core, entry)))
+                .collect();
+            self.published.replace(entries);
+            return;
+        }
+        for (turn, channel) in moved {
+            match core
+                .history
+                .entries()
+                .iter()
+                .rev()
+                .find(|entry| entry.id == turn)
+            {
+                Some(entry) => {
+                    self.published.put(self.conversation(core, entry));
+                }
+                None => {
+                    let id = puripuly_view::conversation_id(channel, turn);
+                    self.published.remove::<ConversationEntry>(&id);
+                    core.times.remove(&turn);
+                }
+            }
+        }
+    }
+
+    fn conversation(
+        &self,
+        core: &Core<R>,
+        entry: &puripuly_conversation::Entry,
+    ) -> ConversationEntry {
+        puripuly_view::conversation_entry(puripuly_view::Entry {
+            id: entry.id,
+            channel: entry.channel,
+            origin: if entry.typed {
+                Origin::Typed
+            } else {
+                Origin::Microphone
+            },
+            time: core.times.get(&entry.id).map_or("", String::as_str),
+            active: entry.active,
+            source: self.passage(&entry.source, entry.readable),
+            translations: entry
+                .translations
+                .iter()
+                .map(|text| self.passage(text, true))
+                .collect(),
+            failed: entry.failed,
+        })
+    }
+
+    fn passage<'a>(&self, text: &'a Text, readable: bool) -> Passage<'a> {
+        let (read, readings) = if readable {
+            match self.runtime.annotate(&text.text, &text.language) {
+                readings::Answer::Unreadable => (false, None),
+                readings::Answer::Later => (true, None),
+                readings::Answer::Now(annotation) => (true, Some(spans(&annotation))),
+            }
+        } else {
+            (false, None)
+        };
+        Passage {
+            text,
+            read,
+            readings,
+        }
+    }
+}
+
+impl<R> Core<R> {
+    pub fn runs(&self, wanted: &Settings) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|running| running.same_configuration(wanted))
+    }
+
+    pub fn translation(&self) -> TranslationStatus {
+        TranslationStatus {
+            on: self.translating,
+            starting: false,
+            needs_key: !self.ready(),
+            ready: self.ready(),
+        }
+    }
+
+    pub fn declares(&self, name: &str) -> bool {
+        let extensions = self.evidence.extensions.iter().flatten();
+        let mut added = extensions.flat_map(|extension| &extension.secrets);
+        puripuly_catalog::SECRETS.contains(&name) || added.any(|secret| secret.key == name)
+    }
+
+    pub fn conversation_moved(&mut self, turn: TurnId, channel: Channel) {
+        self.moved.insert(turn, channel);
+    }
+}
+
+fn spans(annotation: &readings::Annotation) -> Vec<ReadingSpan> {
+    annotation
+        .spans()
+        .iter()
+        .map(|span| ReadingSpan {
+            text: span.text.to_string(),
+            reading: span
+                .reading
+                .as_ref()
+                .map(|reading| reading.text.to_string()),
+            language: span
+                .reading
+                .as_ref()
+                .map(|reading| reading.language.as_str().to_owned()),
+        })
+        .collect()
+}
+
+fn problems(extensions: &Extensions) -> Vec<ExtensionProblem> {
+    extensions
+        .refused
+        .iter()
+        .map(|refused| ExtensionProblem {
+            file: refused
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            detail: refused.reason.clone(),
+        })
+        .collect()
+}
+
+fn accounts(settings: &Settings, evidence: &puripuly_view::Evidence) -> AccountsStatus {
+    let selected = Account::of(&settings.intent.translation.connection);
+    AccountsStatus {
+        chatgpt: ChatGptAccount {
+            signed_in: false,
+            email: None,
+            in_progress: false,
+            sign_in_required: false,
+        },
+        managed: ManagedStatus {
+            provider: selected.map(|account| account.as_str().to_owned()),
+            selected: selected.is_some(),
+            key_present: evidence.accounts.managed,
+            ..ManagedStatus::default()
+        },
+        sign_in: None,
+    }
+}
+
+pub(crate) fn overlay_target(target: captions::Target) -> OverlayTarget {
+    match target {
+        captions::Target::SteamVr => OverlayTarget::SteamVr,
+        captions::Target::Desktop => OverlayTarget::Desktop,
+    }
+}
+
+pub(crate) fn lifecycle(lifecycle: captions::Lifecycle) -> CaptionsLifecycle {
+    match lifecycle {
+        captions::Lifecycle::Off => CaptionsLifecycle::Off,
+        captions::Lifecycle::Starting => CaptionsLifecycle::Starting,
+        captions::Lifecycle::Recovering => CaptionsLifecycle::Recovering,
+        captions::Lifecycle::Connected => CaptionsLifecycle::Connected,
+        captions::Lifecycle::Stopping => CaptionsLifecycle::Stopping,
+        captions::Lifecycle::Failed => CaptionsLifecycle::Failed,
+    }
+}
+
+fn captions_status(status: &captions::Status) -> CaptionsStatus {
+    CaptionsStatus {
+        wanted: status.wanted,
+        lifecycle: lifecycle(status.lifecycle),
+        failure: status.cause.map(|cause| cause.as_str().to_owned()),
+        activation_pending: status.restarting,
+        running: status.running,
+        presented: status.effective.is_some() && status.visible,
+        target: status.effective.map(overlay_target),
+        desktop_visible: status.effective == Some(captions::Target::Desktop) && status.visible,
+        locked: status.locked,
+        fell_back_to_desktop: status.fallback.is_some(),
+    }
+}
+
+pub(crate) fn placement(draft: &messages::renderer::Calibration) -> messages::Calibration {
+    messages::Calibration {
+        anchor: draft.anchor.clone(),
+        distance: draft.distance,
+        offset_x: draft.offset_x,
+        offset_y: draft.offset_y,
+        text_scale: draft.text_scale,
+    }
+}
+
+fn osc_status(status: &vrchat::Status) -> OscStatus {
+    OscStatus {
+        availability: match status.availability {
+            vrchat::Availability::Starting => OscAvailability::Starting,
+            vrchat::Availability::Available => OscAvailability::Available,
+            vrchat::Availability::Off => OscAvailability::Off,
+            vrchat::Availability::ReceiverUnavailable => OscAvailability::ReceiverUnavailable,
+            vrchat::Availability::SenderUnavailable => OscAvailability::SenderUnavailable,
+            vrchat::Availability::Closed => OscAvailability::Closed,
+        },
+        effective_mode: match status.effective_mode() {
+            vrchat::ConnectionMode::Automatic => OscMode::Automatic,
+            vrchat::ConnectionMode::Manual => OscMode::Manual,
+            vrchat::ConnectionMode::Off => OscMode::Off,
+        },
+        send_port: status.send_port,
+        receive_port: status.receive_port,
+        discovered: status.remote.is_some(),
+    }
+}
+
+pub(crate) fn avatar(
+    settings: &Settings,
+    translation: bool,
+    captions: bool,
+) -> Option<vrchat::AvatarState> {
+    let intent = &settings.intent;
+    let languages = &intent.languages;
+    let language = vrchat::LanguageId::from_code;
+    let second = |code: &str| (!code.is_empty()).then(|| language(code));
+    let realtime = intent.stt.custom.mode.as_str() == "realtime";
+    let recognizer = |provider: &SttProvider| {
+        vrchat::RecognizerId::from_name(match provider.as_str() {
+            "custom" if realtime => "custom_realtime",
+            "custom" => "custom_offline",
+            name => name,
+        })
+    };
+    Some(vrchat::AvatarState {
+        talk: false,
+        listen: false,
+        translation,
+        captions,
+        peer_source_auto: languages.peer_source_mode.as_str() == "auto",
+        mute_sync: intent.osc.vrc_mic_intercept,
+        chatbox_source: intent.osc.chatbox_include_source,
+        own_source: language(&languages.source_language)?,
+        own_second_source: second(settings.effective_secondary_source_language()).flatten(),
+        own_target: language(&languages.target_language)?,
+        own_second_target: second(&languages.secondary_target_language).flatten(),
+        peer_source: language(languages.effective_peer_source())?,
+        peer_target: language(languages.effective_peer_target())?,
+        own_recognizer: recognizer(&intent.stt.provider)?,
+        peer_recognizer: recognizer(&intent.peer_stt.provider)?,
+        translator: vrchat::TranslatorId::from_selection(
+            intent.translation.model.as_str(),
+            intent.translation.connection.as_str(),
+        )?,
+        preset: settings
+            .active_preset()
+            .and_then(vrchat::PresetSlot::from_number),
+    })
+}
+
+pub(crate) fn dictionary_model(state: &readings::DictionaryState) -> ModelState {
+    ModelState {
+        asset: puripuly_view::ModelAsset {
+            id: readings::DICTIONARY_ID,
+            name: readings::DICTIONARY_NAME,
+            description: "unidic_lite",
+            purpose: puripuly_view::ModelPurpose::Reading,
+            size_bytes: readings::DICTIONARY_BYTES,
+            importable: false,
+            required_files: &[],
+        },
+        status: match state.status {
+            readings::DictionaryStatus::Missing => ModelStatus::Missing,
+            readings::DictionaryStatus::Invalid => ModelStatus::Invalid,
+            readings::DictionaryStatus::Installed => ModelStatus::Installed,
+            readings::DictionaryStatus::Downloading { .. } => ModelStatus::Downloading,
+            readings::DictionaryStatus::Deleting => ModelStatus::Deleting,
+        },
+        progress_percent: state.status.percent(),
+        failure: state.failure.as_ref().map(|failure| failure.code.clone()),
+    }
+}
+
+pub(crate) fn models(dictionary: &readings::DictionaryState) -> Vec<ModelState> {
+    puripuly_view::LOCAL_MODELS
+        .iter()
+        .map(|asset| ModelState {
+            asset: *asset,
+            status: ModelStatus::Unchecked,
+            progress_percent: None,
+            failure: None,
+        })
+        .chain([dictionary_model(dictionary)])
+        .collect()
+}
