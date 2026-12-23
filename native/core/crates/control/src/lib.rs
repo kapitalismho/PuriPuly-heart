@@ -16,7 +16,7 @@ mod start;
 mod work;
 
 pub use runtime::{
-    Configuration, DictionaryAction, Heard, KeyCheck, ModelAction, Notice, Part, Recognized,
-    Runtime, Submission as LineSubmission, Trial,
+    Configuration, Configured, DictionaryAction, Heard, KeyCheck, ModelAction, Notice, Part,
+    Recognized, Runtime, Submission as LineSubmission, Trial,
 };
 pub use start::{Control, Opening};

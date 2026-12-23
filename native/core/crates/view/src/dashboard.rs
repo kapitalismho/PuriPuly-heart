@@ -91,6 +91,7 @@ fn talk(
         needs: first_need(reasons),
         local_alternative: local_alternative(settings, Channel::Own, reasons),
         retry: false,
+        device: talk.device.clone().filter(|_| talk.active),
     }
 }
 
@@ -131,6 +132,7 @@ fn listen(
         },
         local_alternative: local_alternative(settings, Channel::Peer, reasons),
         retry,
+        device: listen.device.clone().filter(|_| listen.active),
     }
 }
 

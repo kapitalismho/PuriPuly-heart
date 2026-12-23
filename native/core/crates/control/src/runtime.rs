@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -144,8 +145,13 @@ pub enum Notice {
     },
 }
 
+pub struct Configured {
+    pub failures: Vec<Failure>,
+    pub taken_up: Pin<Box<dyn Future<Output = Vec<Failure>> + Send>>,
+}
+
 pub trait Runtime: Send + Sync + 'static {
-    fn configure(&self, configuration: Configuration) -> impl Future<Output = Vec<Failure>> + Send;
+    fn configure(&self, configuration: Configuration) -> impl Future<Output = Configured> + Send;
 
     fn use_service(
         &self,
@@ -203,7 +209,10 @@ pub trait Runtime: Send + Sync + 'static {
 
     fn gemma_adapters(&self) -> impl Future<Output = Vec<gemma::Adapter>> + Send;
 
-    fn prepare_gemma(&self, download: bool) -> impl Future<Output = Result<(), Failure>> + Send;
+    fn prepare_gemma(
+        &self,
+        download: bool,
+    ) -> impl Future<Output = Result<Arc<gemma::Status>, Failure>> + Send;
 
     fn cancel_gemma(&self) -> impl Future<Output = bool> + Send;
 

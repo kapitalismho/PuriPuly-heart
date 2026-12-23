@@ -39,11 +39,7 @@ pub enum Base {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Work {
     Run,
-    Change {
-        key: bool,
-        settings: bool,
-        verify: bool,
-    },
+    Change { key: bool, settings: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -73,6 +69,7 @@ pub enum Save {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum End {
     Completed,
+    Degraded,
     Failed,
     Stopped,
 }
@@ -203,6 +200,7 @@ pub struct Schedule {
     holder: Option<OpId>,
     waiting_aside: VecDeque<OpId>,
     aside: Option<OpId>,
+    waiting_stops: VecDeque<OpId>,
 }
 
 impl Default for Schedule {
@@ -216,6 +214,7 @@ impl Default for Schedule {
             holder: None,
             waiting_aside: VecDeque::new(),
             aside: None,
+            waiting_stops: VecDeque::new(),
         }
     }
 }
@@ -320,7 +319,7 @@ impl Schedule {
             self.withdraw(op, Verdict::Cancelled, effects);
         }
         if resource != Resource::Translation {
-            self.waiting_aside.push_back(id);
+            self.waiting_stops.push_back(id);
         } else if overtaken.is_some() {
             let stops = self
                 .waiting
@@ -341,17 +340,17 @@ impl Schedule {
             .collect()
     }
 
-    fn start_still_runs(&self, stop: OpId) -> bool {
+    fn stop_must_wait(&self, stop: OpId) -> bool {
         let Lane::Switch { resource, .. } = self.ops[&stop].lane else {
             return false;
         };
-        let start = Lane::Switch { resource, on: true };
-        self.ops
-            .values()
-            .any(|op| op.lane == start && op.stop.is_some())
+        let (start, stop) = [true, false].map(|on| Lane::Switch { resource, on }).into();
+        self.ops.values().any(|op| {
+            op.lane == start && op.stop.is_some() || op.lane == stop && op.stage != Stage::Waiting
+        })
     }
 
-    fn stop_still_waits(&self, start: OpId) -> bool {
+    fn stop_still_open(&self, start: OpId) -> bool {
         let Lane::Switch { resource, on: true } = self.ops[&start].lane else {
             return false;
         };
@@ -359,9 +358,7 @@ impl Schedule {
             resource,
             on: false,
         };
-        self.waiting_aside
-            .iter()
-            .any(|waiting| self.ops[waiting].lane == stop)
+        resource != Resource::Translation && self.ops.values().any(|op| op.lane == stop)
     }
 
     fn withdraw(&mut self, id: OpId, verdict: Verdict, effects: &mut Vec<Effect>) {
@@ -371,6 +368,7 @@ impl Schedule {
         if op.stage == Stage::Waiting {
             self.waiting.retain(|waiting| *waiting != id);
             self.waiting_aside.retain(|waiting| *waiting != id);
+            self.waiting_stops.retain(|waiting| *waiting != id);
             self.settle(id, verdict, effects);
         } else if op.stop.is_none() {
             op.stop = Some(verdict);
@@ -384,22 +382,23 @@ impl Schedule {
     }
 
     fn advance(&mut self, effects: &mut Vec<Effect>) {
+        while let Some(place) = self
+            .waiting_stops
+            .iter()
+            .position(|stop| !self.stop_must_wait(*stop))
+            && let Some(next) = self.waiting_stops.remove(place)
+        {
+            self.begin(next, effects);
+        }
         while self.aside.is_none() {
             let passable = self
                 .holder
                 .is_none_or(|holder| self.ops[&holder].lane == Lane::Line);
-            let ready = self
-                .waiting_aside
-                .iter()
-                .position(|stop| !self.start_still_runs(*stop));
-            if passable
-                && let Some(place) = ready
-                && let Some(next) = self.waiting_aside.remove(place)
-            {
+            if passable && let Some(next) = self.waiting_aside.pop_front() {
                 self.aside = self.begin(next, effects).then_some(next);
             } else if self.holder.is_none()
                 && let Some(next) = self.waiting.front().copied()
-                && !self.stop_still_waits(next)
+                && !self.stop_still_open(next)
             {
                 self.waiting.pop_front();
                 self.holder = self.begin(next, effects).then_some(next);
@@ -494,22 +493,18 @@ impl Schedule {
         }
         let verdict = match op.stage {
             Stage::Activating => {
-                op.degraded = end == End::Failed;
-                if matches!(op.work, Work::Change { verify: true, .. }) {
-                    if op.stop.is_none() {
+                op.degraded = end != End::Completed;
+                match op.stop {
+                    Some(verdict) => verdict,
+                    None => {
                         self.leave_lane(id);
                         self.enter(id, Stage::Verifying, effects);
                         return;
                     }
-                    op.stop.unwrap_or(Verdict::Interrupted)
-                } else if op.degraded {
-                    Verdict::Degraded
-                } else {
-                    Verdict::Applied
                 }
             }
             Stage::Verifying if end == End::Failed => Verdict::Unverified,
-            Stage::Verifying if op.degraded => Verdict::Degraded,
+            Stage::Verifying if op.degraded || end == End::Degraded => Verdict::Degraded,
             Stage::Verifying => Verdict::Applied,
             _ => Verdict::Ran,
         };

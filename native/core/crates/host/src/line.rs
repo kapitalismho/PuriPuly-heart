@@ -54,6 +54,17 @@ impl<R: AsyncRead + Unpin> Lines<R> {
         }
     }
 
+    pub(crate) async fn finish_line(&mut self) {
+        while !self.buffer[self.searched..].contains(&b'\n') {
+            self.buffer.clear();
+            self.searched = 0;
+            self.buffer.reserve(CHUNK);
+            if matches!(self.reader.read_buf(&mut self.buffer).await, Ok(0) | Err(_)) {
+                return;
+            }
+        }
+    }
+
     pub(crate) async fn ended(&mut self) {
         loop {
             self.buffer.clear();

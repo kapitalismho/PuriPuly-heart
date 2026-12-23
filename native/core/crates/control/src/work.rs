@@ -414,7 +414,7 @@ pub(crate) fn reload_extensions<R: Runtime>() -> Plan<R> {
         if !changed {
             return Ok(Answer::applied());
         }
-        let failures = shared.activate(true).await;
+        let failures = shared.activate(true).await.failures;
         Ok(shared.committed(&failures))
     })
 }
@@ -472,6 +472,7 @@ impl<R: Runtime> Shared<R> {
                 translating: on,
             })
             .await
+            .failures
     }
 
     fn translation_answer(&self, failures: &[Failure]) -> Answer {
@@ -519,6 +520,11 @@ impl<R: Runtime> Shared<R> {
                 code: "translation_direction_unavailable",
             };
         };
+        if self.look(|core| core.waits_for_gemma()) {
+            return TargetProbe::Unavailable {
+                code: "translation_preparation_required",
+            };
+        }
         let failure = match self.runtime.probe(request).await {
             Ok(answer) if !answer.text.trim().is_empty() => return TargetProbe::Succeeded,
             Ok(_) => Failure::new(

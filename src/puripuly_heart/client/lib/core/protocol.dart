@@ -569,7 +569,28 @@ final class Tile {
   final Need? needs;
 }
 
+/// way: how Windows opens a microphone; an output has none. fallback: it stands in for the
+/// chosen device.
+final class SoundDevice {
+  const SoundDevice({
+    required this.name,
+    required this.way,
+    required this.fallback,
+  });
+
+  factory SoundDevice.fromJson(Map<String, Object?> json) => SoundDevice(
+    name: json["name"] as String,
+    way: json["way"] == null ? null : SoundDeviceWay.fromJson(json["way"]),
+    fallback: json["fallback"] as bool,
+  );
+
+  final String name;
+  final SoundDeviceWay? way;
+  final bool fallback;
+}
+
 /// local_alternative: recognition.use_local gets past the problem. retry: audio.retry may.
+/// device: the one in use now, left out while there is none.
 final class CaptureTile {
   const CaptureTile({
     required this.on,
@@ -579,6 +600,7 @@ final class CaptureTile {
     required this.needs,
     required this.localAlternative,
     required this.retry,
+    this.device,
   });
 
   factory CaptureTile.fromJson(Map<String, Object?> json) => CaptureTile(
@@ -589,6 +611,7 @@ final class CaptureTile {
     needs: json["needs"] == null ? null : Need.fromJson(_map(json["needs"])),
     localAlternative: json["local_alternative"] as bool,
     retry: json["retry"] as bool,
+    device: json["device"] == null ? null : SoundDevice.fromJson(_map(json["device"])),
   );
 
   final bool on;
@@ -598,6 +621,7 @@ final class CaptureTile {
   final Need? needs;
   final bool localAlternative;
   final bool retry;
+  final SoundDevice? device;
 }
 
 final class DashboardState {
@@ -3623,6 +3647,19 @@ enum TileState {
   final String value;
 
   static TileState fromJson(Object? value) =>
+      values.firstWhere((item) => item.value == value);
+}
+
+enum SoundDeviceWay {
+  wasapi("wasapi"),
+  converted("converted"),
+  mme("mme");
+
+  const SoundDeviceWay(this.value);
+
+  final String value;
+
+  static SoundDeviceWay fromJson(Object? value) =>
       values.firstWhere((item) => item.value == value);
 }
 

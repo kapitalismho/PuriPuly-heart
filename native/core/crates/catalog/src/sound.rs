@@ -1,4 +1,5 @@
 use puripuly_base::Channel;
+use puripuly_messages::MicrophoneWay;
 use puripuly_settings::Settings;
 use serde_json::{Map, Value, json};
 
@@ -71,7 +72,7 @@ pub enum DeviceInUse {
     Microphone {
         name: String,
         host_api: String,
-        way: String,
+        way: MicrophoneWay,
         fallback: bool,
     },
     Output {

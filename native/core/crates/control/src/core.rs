@@ -27,7 +27,7 @@ use crate::answer::Answer;
 use crate::machines::{self, Machines};
 use crate::operations::{Ended, Name, Operations, Refusal, Request, Submitted};
 use crate::publish::Shown;
-use crate::runtime::{Configuration, Part, Runtime};
+use crate::runtime::{Configuration, Configured, Part, Runtime};
 use crate::schedule::{
     Author, Base, Effect, End, Event, KeyStore, Lane, OpId, Save, Schedule, SessionId, Submission,
     Verdict, Work,
@@ -44,6 +44,7 @@ pub(crate) type Edit = Box<dyn FnOnce(&Held<'_>) -> Edited + Send>;
 pub(crate) type Tell<R> = Box<dyn FnOnce(Answer, &mut Core<R>) -> Answer + Send>;
 pub(crate) type Now<R> = Box<dyn FnOnce(&mut Core<R>) -> Answer + Send>;
 pub(crate) type Done = Result<Answer, Answer>;
+type Waited = Pin<Box<dyn Future<Output = Vec<Failure>> + Send>>;
 pub(crate) type Act<R> =
     Box<dyn FnOnce(Arc<Shared<R>>) -> Pin<Box<dyn Future<Output = Done> + Send>> + Send>;
 
@@ -97,6 +98,7 @@ struct Job<R> {
     shape: Option<Shape>,
     answer: Option<Answer>,
     failures: Vec<Failure>,
+    taken_up: Option<Waited>,
     stop: watch::Sender<bool>,
 }
 
@@ -310,7 +312,6 @@ impl<R> Plan<R> {
         Work::Change {
             key: self.key.is_some(),
             settings: self.edit.is_some(),
-            verify: self.act.is_some(),
         }
     }
 }
@@ -401,6 +402,7 @@ impl<R: Runtime> Core<R> {
             shape: None,
             answer: None,
             failures: Vec::new(),
+            taken_up: None,
             stop: watch::channel(false).0,
         };
         self.jobs.insert(op, job);
@@ -421,6 +423,13 @@ impl<R: Runtime> Core<R> {
 
     pub fn ready(&self) -> bool {
         self.service.is_some()
+    }
+
+    pub fn waits_for_gemma(&self) -> bool {
+        matches!(
+            &self.service,
+            Some(ServiceConfig::Gemma(chosen)) if self.machines.gemma.serves.as_ref() != Some(chosen)
+        )
     }
 
     pub fn evidence_mut(&mut self) -> &mut Evidence {
@@ -648,7 +657,8 @@ impl<R: Runtime> Shared<R> {
     async fn perform(self: Arc<Self>, op: OpId, step: Step) -> Next {
         let mut settings = None;
         let event = match step {
-            Step::Run | Step::Verify => self.act(op).await,
+            Step::Run => self.act(op).await,
+            Step::Verify => self.verify(op).await,
             Step::Activate => self.activate_for(op).await,
             Step::StoreKey => Event::KeyStored {
                 op,
@@ -702,6 +712,49 @@ impl<R: Runtime> Shared<R> {
             }
         };
         Event::Ended { op, end }
+    }
+
+    async fn verify(self: &Arc<Self>, op: OpId) -> Event {
+        let (acts, taken_up) = self.look(|core| {
+            core.jobs.get_mut(&op).map_or((false, None), |job| {
+                (job.act.is_some(), job.taken_up.take())
+            })
+        });
+        let act = async {
+            if acts {
+                self.act(op).await
+            } else {
+                let end = End::Completed;
+                Event::Ended { op, end }
+            }
+        };
+        let taken_up = async {
+            match taken_up {
+                Some(taken_up) => self.until_stopped(op, taken_up).await,
+                None => Some(Vec::new()),
+            }
+        };
+        let (acted, failures) = tokio::join!(act, taken_up);
+        let Some(failures) = failures else {
+            let end = End::Stopped;
+            return Event::Ended { op, end };
+        };
+        let degraded = !failures.is_empty();
+        self.look(|core| {
+            if let Some(job) = core.jobs.get_mut(&op) {
+                job.failures.extend(failures);
+            }
+        });
+        match acted {
+            Event::Ended {
+                op,
+                end: End::Completed,
+            } if degraded => {
+                let end = End::Degraded;
+                Event::Ended { op, end }
+            }
+            acted => acted,
+        }
     }
 
     async fn store_key(self: &Arc<Self>, op: OpId) -> KeyStore {
@@ -850,7 +903,7 @@ impl<R: Runtime> Shared<R> {
             return Event::Ended { op, end };
         }
         let work = async {
-            let failures = self.activate(renew).await;
+            let configured = self.activate(renew).await;
             match then {
                 Then::Nothing | Then::KeepPutBack => {}
                 Then::Recentre => self.runtime.recentre_captions().await,
@@ -864,24 +917,30 @@ impl<R: Runtime> Shared<R> {
                     }
                 }
             }
-            failures
+            configured
         };
         let end = match self.until_stopped(op, work).await {
             None => End::Stopped,
-            Some(failures) if failures.is_empty() => End::Completed,
-            Some(failures) => {
+            Some(Configured { failures, taken_up }) => {
+                let degraded = !failures.is_empty();
                 self.look(|core| {
                     if let Some(job) = core.jobs.get_mut(&op) {
                         job.failures.extend(failures);
+                        let switches = job.act.is_some() && job.checking.is_none();
+                        job.taken_up = (!switches).then_some(taken_up);
                     }
                 });
-                End::Failed
+                if degraded {
+                    End::Degraded
+                } else {
+                    End::Completed
+                }
             }
         };
         Event::Ended { op, end }
     }
 
-    pub async fn activate(self: &Arc<Self>, renew: bool) -> Vec<Failure> {
+    pub async fn activate(self: &Arc<Self>, renew: bool) -> Configured {
         let (settings, before, translating) = self.look(|core| {
             (
                 core.settings.clone(),
@@ -910,15 +969,29 @@ impl<R: Runtime> Shared<R> {
             settings: settings.clone(),
             translating,
         };
-        failures.extend(self.runtime.configure(configuration).await);
+        let configured = self.runtime.configure(configuration).await;
+        failures.extend(configured.failures);
         self.change(|core| {
             core.running = failures.is_empty().then(|| settings.clone());
-            core.configured = Some(settings);
+            core.configured = Some(settings.clone());
         });
         if gpus_moved {
             self.look_for_gpus_if_needed(if starts { "startup" } else { "settings" });
         }
-        failures
+        let shared = self.clone();
+        let taken_up = Box::pin(async move {
+            let failures = configured.taken_up.await;
+            if !failures.is_empty() {
+                shared.change(|core| {
+                    let latest = core.configured.as_ref();
+                    if latest.is_some_and(|latest| Arc::ptr_eq(latest, &settings)) {
+                        core.running = None;
+                    }
+                });
+            }
+            failures
+        });
+        Configured { failures, taken_up }
     }
 
     pub async fn renew_service(self: &Arc<Self>, settings: &Settings) -> Result<(), Failure> {

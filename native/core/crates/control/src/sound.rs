@@ -1,7 +1,7 @@
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::task::{Context, Waker};
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use puripuly_audio::loopback::Captured;
@@ -16,7 +16,7 @@ use puripuly_catalog::{
 };
 use puripuly_host::Failures;
 use puripuly_listening::{Phase, Reading, State, Waiting};
-use puripuly_messages::{Feed, Level, Message};
+use puripuly_messages::{Feed, Level, Message, MicrophoneWay, SoundDevice};
 use puripuly_settings::{CaptureTarget, ProcessTarget, Settings};
 use puripuly_view::{Stored, known, loopback_options};
 use tokio::time::Instant;
@@ -134,6 +134,10 @@ impl Sound {
         }
     }
 
+    fn never_restore(&mut self, channel: Channel) {
+        self.test.restore.retain(|kept| *kept != channel);
+    }
+
     pub fn testing(&self) -> bool {
         self.test.state() != "off"
     }
@@ -154,6 +158,24 @@ impl Sound {
                 Captured::NoOutput | Captured::Ended(_) => None,
             },
         }
+    }
+
+    pub fn shown(&self, channel: Channel) -> Option<SoundDevice> {
+        let (name, way, fallback) = match self.device(channel)? {
+            DeviceInUse::Microphone {
+                name,
+                way,
+                fallback,
+                ..
+            } => (name, Some(way), fallback),
+            DeviceInUse::Output { name, fallback } => (name, None, fallback),
+            DeviceInUse::Program { .. } => return None,
+        };
+        Some(SoundDevice {
+            name,
+            way,
+            fallback,
+        })
     }
 
     pub fn tested(&self) -> AudioTest {
@@ -271,7 +293,11 @@ fn microphone_in_use(state: &microphone::State) -> Option<DeviceInUse> {
     (state.stage == Stage::Open).then(|| DeviceInUse::Microphone {
         name: device.name.to_string(),
         host_api: way.host_api().to_owned(),
-        way: way.as_str().to_owned(),
+        way: match way {
+            Way::Wasapi => MicrophoneWay::Wasapi,
+            Way::Converted => MicrophoneWay::Converted,
+            Way::Mme => MicrophoneWay::Mme,
+        },
         fallback: state.fallback,
     })
 }
@@ -389,10 +415,38 @@ impl<R: Runtime> Shared<R> {
     async fn captured(self: &Arc<Self>, channel: Channel, on: bool) -> Outcome {
         let state = self.runtime.capture(channel, on).await;
         self.change(|core| {
+            if !on {
+                core.sound.never_restore(channel);
+            }
             core.sound.set(channel, state);
             core.events.publish(Happened::Capture { channel });
             self.capture_outcome(core, channel)
         })
+    }
+
+    async fn restored(self: &Arc<Self>, channel: Channel) -> Restoration {
+        let mut order = pin!(self.runtime.capture(channel, true));
+        let ordered = self.change(|core| {
+            let restore = &mut core.sound.test.restore;
+            let place = restore.iter().position(|kept| *kept == channel)?;
+            restore.remove(place);
+            Some(order.as_mut().poll(&mut Context::from_waker(Waker::noop())))
+        });
+        let state = match ordered {
+            None => return Restoration::Skipped,
+            Some(Poll::Ready(state)) => state,
+            Some(Poll::Pending) => order.await,
+        };
+        let returned = state.phase == Phase::On;
+        self.change(|core| {
+            core.sound.set(channel, state);
+            core.events.publish(Happened::Capture { channel });
+        });
+        if returned {
+            Restoration::Restored
+        } else {
+            Restoration::Failed
+        }
     }
 
     pub fn order_capture(&self, channel: Channel, on: bool) {
@@ -429,19 +483,18 @@ impl<R: Runtime> Shared<R> {
     }
 
     pub fn end_test(self: &Arc<Self>, without: Option<Channel>) {
-        let restore = self.change(|core| {
+        self.change(|core| {
             if !core.sound.testing() {
-                return Vec::new();
+                return;
             }
             let ended = std::mem::take(&mut core.sound.test);
             self.measure_wanted(core);
-            ended.restore
-        });
-        for channel in restore {
-            if Some(channel) != without {
-                self.order_capture(channel, true);
+            for channel in ended.restore {
+                if Some(channel) != without {
+                    self.order_capture(channel, true);
+                }
             }
-        }
+        });
     }
 
     async fn pause_captures(self: &Arc<Self>) -> bool {
@@ -516,7 +569,7 @@ pub(crate) fn capture<R: Runtime>(
         return Plan::act(
             capture_lane(channel, false),
             move |shared: Arc<Shared<R>>| async move {
-                shared.change(|core| core.sound.test.restore.retain(|kept| *kept != channel));
+                shared.change(|core| core.sound.never_restore(channel));
                 Ok(shared.captured(channel, false).await.into())
             },
         );
@@ -582,7 +635,7 @@ impl<R> Core<R> {
 }
 
 pub(crate) fn retry_capture<R: Runtime>() -> Plan<R> {
-    Plan::act(Lane::Ordered, |shared: Arc<Shared<R>>| async move {
+    Plan::act(Lane::Free, |shared: Arc<Shared<R>>| async move {
         if !shared.look(|core| core.sound.listen.can_retry()) {
             return Ok(Outcome::nothing_to_retry().into());
         }
@@ -664,12 +717,11 @@ impl<R: Runtime> Drop for Restoring<R> {
         if self.done {
             return;
         }
-        let restore = self
-            .shared
-            .change(|core| std::mem::take(&mut core.sound.test.restore));
-        for channel in restore {
-            self.shared.order_capture(channel, true);
-        }
+        self.shared.change(|core| {
+            for channel in std::mem::take(&mut core.sound.test.restore) {
+                self.shared.order_capture(channel, true);
+            }
+        });
     }
 }
 
@@ -767,21 +819,7 @@ pub(crate) fn diagnose<R: Runtime>() -> Plan<R> {
         }
         let mut ended = [Restoration::NotNeeded; 2];
         for channel in restore {
-            let kept = shared.change(|core| {
-                let restore = &mut core.sound.test.restore;
-                let place = restore.iter().position(|kept| *kept == channel);
-                place.map(|place| restore.remove(place)).is_some()
-            });
-            ended[side(channel)] = if !kept {
-                Restoration::Skipped
-            } else {
-                shared.captured(channel, true).await;
-                if shared.look(|core| core.sound.of(channel).phase == Phase::On) {
-                    Restoration::Restored
-                } else {
-                    Restoration::Failed
-                }
-            };
+            ended[side(channel)] = shared.restored(channel).await;
         }
         restoring.done = true;
         Ok(shared.diagnosed(|diagnosis| {

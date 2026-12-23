@@ -1,5 +1,5 @@
 use puripuly_messages::{
-    ChatGptAccount, DirectLinkMode, ExtensionProblem, ReceiveRoute, SignIn, VoicePhase,
+    ChatGptAccount, DirectLinkMode, ExtensionProblem, ReceiveRoute, SignIn, SoundDevice, VoicePhase,
 };
 use puripuly_settings::{OscMode, OverlayTarget};
 
@@ -17,6 +17,7 @@ pub struct TalkStatus {
     pub tried: bool,
     pub failure: Option<String>,
     pub phase: TalkPhase,
+    pub device: Option<SoundDevice>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -33,6 +34,7 @@ pub struct ListenStatus {
     pub active: bool,
     pub starting: bool,
     pub warning: Option<String>,
+    pub device: Option<SoundDevice>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

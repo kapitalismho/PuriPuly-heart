@@ -12,11 +12,7 @@ const B: Author = Author::Session(SessionId(2));
 enum Command {
     Edit(Author),
     Exact,
-    Key {
-        by: Author,
-        settings: bool,
-        verify: bool,
-    },
+    Key { by: Author, settings: bool },
     Switch(Resource, bool),
     Probe,
     Line,
@@ -24,15 +20,18 @@ enum Command {
 }
 
 impl Command {
-    fn aside(self) -> bool {
+    fn passing_stop(self) -> bool {
         matches!(
             self,
-            Self::Locale
-                | Self::Switch(
-                    Resource::Talk | Resource::Listen | Resource::AudioTest,
-                    false
-                )
+            Self::Switch(
+                Resource::Talk | Resource::Listen | Resource::AudioTest,
+                false
+            )
         )
+    }
+
+    fn has_check(self) -> bool {
+        self.saves_first() || matches!(self, Self::Key { .. })
     }
 
     fn saves_first(self) -> bool {
@@ -152,7 +151,11 @@ impl World {
                     return None;
                 };
                 let op = OpId(index as u64);
-                let end = if ok { End::Completed } else { End::Failed };
+                let end = match (ok, asked) {
+                    (true, _) => End::Completed,
+                    (false, Asked::Verify) if commands[index].has_check() => End::Failed,
+                    (false, _) => End::Degraded,
+                };
                 match asked {
                     Asked::Run if !ok => return None,
                     Asked::Run => {
@@ -189,6 +192,7 @@ impl World {
                         Event::Ended { op, end }
                     }
                     Asked::Verify => {
+                        world.activation_failed[index] |= end == End::Degraded;
                         world.switched(commands[index]);
                         Event::Ended { op, end }
                     }
@@ -328,7 +332,6 @@ impl World {
         let change = Work::Change {
             key: false,
             settings: true,
-            verify: false,
         };
         let author = self.author(commands, index);
         let (lane, base, work) = match commands[index] {
@@ -340,15 +343,12 @@ impl World {
                 self.base[index] = self.schedule.revision();
                 (Lane::Ordered, Base::Revision(self.base[index]), change)
             }
-            Command::Key {
-                settings, verify, ..
-            } => (
+            Command::Key { settings, .. } => (
                 Lane::Ordered,
                 Base::Any,
                 Work::Change {
                     key: true,
                     settings,
-                    verify,
                 },
             ),
             Command::Locale => (Lane::Aside, Base::Any, change),
@@ -366,7 +366,6 @@ impl World {
                     Work::Change {
                         key: false,
                         settings: true,
-                        verify: true,
                     }
                 } else {
                     Work::Run
@@ -407,26 +406,41 @@ impl World {
         })
     }
 
-    fn waits_for_a_start(&self, commands: &[Command], index: usize) -> bool {
-        let held = |stop: &usize| {
-            self.status[*stop] == Status::Waiting && self.start_runs(commands, *stop)
+    fn stop_runs(&self, commands: &[Command], index: usize) -> bool {
+        let Command::Switch(resource, _) = commands[index] else {
+            return false;
         };
-        if commands[index].aside() {
-            return held(&index);
+        let stop = Command::Switch(resource, false);
+        stop.passing_stop()
+            && (0..commands.len()).any(|other| {
+                commands[other] == stop && matches!(self.status[other], Status::Running { .. })
+            })
+    }
+
+    fn stop_is_open(&self, commands: &[Command], start: usize) -> bool {
+        let Command::Switch(resource, true) = commands[start] else {
+            return false;
+        };
+        let stop = Command::Switch(resource, false);
+        stop.passing_stop()
+            && self.order.iter().any(|other| {
+                commands[*other] == stop && !matches!(self.status[*other], Status::Settled(_))
+            })
+    }
+
+    fn waits_for_a_switch(&self, commands: &[Command], index: usize) -> bool {
+        if commands[index].passing_stop() {
+            return self.start_runs(commands, index) || self.stop_runs(commands, index);
+        }
+        if commands[index] == Command::Locale {
+            return false;
         }
         self.order
             .iter()
             .take_while(|sent| **sent != index)
             .chain([&index])
             .filter(|ahead| self.status[**ahead] == Status::Waiting)
-            .any(|ahead| {
-                let Command::Switch(resource, true) = commands[*ahead] else {
-                    return false;
-                };
-                self.order
-                    .iter()
-                    .any(|stop| commands[*stop] == Command::Switch(resource, false) && held(stop))
-            })
+            .any(|ahead| self.stop_is_open(commands, *ahead))
     }
 
     fn follow(&mut self, commands: &[Command], effects: Vec<Effect>) -> Result<(), String> {
@@ -502,7 +516,17 @@ impl World {
         if self.start_runs(commands, index) {
             return Err(format!("stop {index} ran beside its start"));
         }
-        let aside = commands[index].aside();
+        if self.stop_is_open(commands, index) {
+            return Err(format!("start {index} ran beside a stop"));
+        }
+        if commands[index].passing_stop() {
+            return if self.stop_runs(commands, index) {
+                Err(format!("stop {index} ran beside another"))
+            } else {
+                Ok(())
+            };
+        }
+        let aside = commands[index] == Command::Locale;
         let line = |holder: &usize| commands[*holder] == Command::Line;
         if let Some(holder) = self
             .aside
@@ -516,12 +540,12 @@ impl World {
             &mut self.lane
         }) = Some(index);
         for &earlier in self.order.iter().take_while(|sent| **sent != index) {
-            let waits =
-                self.status[earlier] == Status::Waiting && commands[earlier] != Command::Probe;
+            let waits = self.status[earlier] == Status::Waiting
+                && commands[earlier] != Command::Probe
+                && !commands[earlier].passing_stop();
             let allowed =
                 self.overtakes && commands[index] == Command::Switch(Resource::Translation, false);
-            let allowed = allowed || (aside && self.waits_for_a_start(commands, earlier));
-            if waits && commands[earlier].aside() == aside && !allowed {
+            if waits && (commands[earlier] == Command::Locale) == aside && !allowed {
                 return Err(format!("{index} overtook {earlier}"));
             }
         }
@@ -637,15 +661,20 @@ impl World {
             return Err(format!("{index} was not told to stop"));
         }
         let waiting = |index: &usize| {
-            self.status[*index] == Status::Waiting && !self.waits_for_a_start(commands, *index)
+            self.status[*index] == Status::Waiting && !self.waits_for_a_switch(commands, *index)
         };
+        if let Some(stop) =
+            (0..commands.len()).find(|index| commands[*index].passing_stop() && waiting(index))
+        {
+            return Err(format!("stop {stop} waits for something else"));
+        }
         if self
             .lane
             .is_some_and(|holder| commands[holder] == Command::Line)
             && self.aside.is_none()
         {
             return match (0..commands.len())
-                .find(|index| commands[*index].aside() && waiting(index))
+                .find(|index| commands[*index] == Command::Locale && waiting(index))
             {
                 Some(stuck) => Err(format!("{stuck} waits for a typed line")),
                 None => Ok(()),
@@ -736,7 +765,6 @@ fn two_clients_edit_at_once() {
             Act::Look(B),
             Act::Elsewhere,
             Act::Cancel(0),
-            Act::Freeze,
         ],
         &[
             Verdict::Applied,
@@ -745,7 +773,6 @@ fn two_clients_edit_at_once() {
             Verdict::Conflict,
             Verdict::NotSaved { key_lost: false },
             Verdict::Cancelled,
-            Verdict::Interrupted,
         ],
     );
 }
@@ -757,23 +784,14 @@ fn a_key_and_its_setting_change_together() {
             Command::Key {
                 by: A,
                 settings: true,
-                verify: true,
             },
             Command::Key {
                 by: B,
                 settings: false,
-                verify: false,
             },
             Command::Edit(A),
         ],
-        &[
-            Act::Same(0),
-            Act::Same(1),
-            Act::Look(A),
-            Act::Elsewhere,
-            Act::Cancel(0),
-            Act::Freeze,
-        ],
+        &[Act::Same(0), Act::Look(A), Act::Elsewhere, Act::Cancel(0)],
         &[
             Verdict::Applied,
             Verdict::Degraded,
@@ -782,7 +800,6 @@ fn a_key_and_its_setting_change_together() {
             Verdict::NotSaved { key_lost: false },
             Verdict::NotSaved { key_lost: true },
             Verdict::Conflict,
-            Verdict::Interrupted,
         ],
     );
 }
@@ -794,7 +811,6 @@ fn a_key_saved_in_between_does_not_hide_another_edit() {
             Command::Key {
                 by: A,
                 settings: true,
-                verify: false,
             },
             Command::Edit(A),
         ],
@@ -848,13 +864,8 @@ fn toggles_probes_and_exact_revisions_share_the_lane() {
             Command::Exact,
             Command::Probe,
         ],
-        &[Act::Cancel(4), Act::Freeze],
-        &[
-            Verdict::Ran,
-            Verdict::Conflict,
-            Verdict::Cancelled,
-            Verdict::Interrupted,
-        ],
+        &[Act::Cancel(4)],
+        &[Verdict::Ran, Verdict::Conflict, Verdict::Cancelled],
     );
 }
 
@@ -890,5 +901,41 @@ fn a_test_and_a_capture_start_and_stop_beside_each_other() {
         ],
         &[Act::Same(1), Act::Cancel(0), Act::Freeze],
         &[Verdict::Ran, Verdict::Unverified, Verdict::Cancelled],
+    );
+}
+
+#[test]
+fn a_stop_passes_a_change_and_the_start_of_another() {
+    let (talk, listen) = (Resource::Talk, Resource::Listen);
+    explore(
+        &[
+            Command::Switch(talk, true),
+            Command::Edit(A),
+            Command::Switch(listen, true),
+            Command::Switch(talk, false),
+        ],
+        &[Act::Freeze],
+        &[
+            Verdict::Ran,
+            Verdict::Applied,
+            Verdict::Degraded,
+            Verdict::Cancelled,
+        ],
+    );
+}
+
+#[test]
+fn nothing_goes_on_after_the_freeze() {
+    explore(
+        &[
+            Command::Key {
+                by: A,
+                settings: true,
+            },
+            Command::Edit(B),
+            Command::Probe,
+        ],
+        &[Act::Same(0), Act::Same(1), Act::Freeze],
+        &[Verdict::Applied, Verdict::Interrupted],
     );
 }

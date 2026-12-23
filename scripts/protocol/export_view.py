@@ -89,6 +89,7 @@ from puripuly_heart.core.http_extensions import (  # noqa: E402
 )
 from puripuly_heart.core.i18n import available_locales  # noqa: E402
 from puripuly_heart.core.photo.coordinates import inferred_coordinates  # noqa: E402
+from puripuly_heart.protocol.schema import validate  # noqa: E402
 
 OUTPUT = ROOT / "protocol/values/view"
 HOST_APIS = ["MME", "Windows DirectSound", "Windows WASAPI"]
@@ -1057,8 +1058,15 @@ IDLE = {
         "tried": False,
         "failure": None,
         "phase": None,
+        "device": None,
     },
-    "listen": {"wanted": False, "active": False, "starting": False, "warning": None},
+    "listen": {
+        "wanted": False,
+        "active": False,
+        "starting": False,
+        "warning": None,
+        "device": None,
+    },
     "translation": {"on": False, "starting": False, "needs_key": False, "ready": True},
 }
 
@@ -1108,6 +1116,15 @@ def dashboard_cases() -> Iterable[tuple[str, dict, dict, dict, dict, str | None]
     for route in ("direct", "game_audio"):
         listen = status(listen={"wanted": True, "active": True})
         yield f"listen over {route}", agreed, FULL, listen, connected, route
+    for way in ("wasapi", "converted", "mme"):
+        device = {"name": "Microphone (Example)", "way": way, "fallback": way != "wasapi"}
+        for active in (True, False):
+            talk = status(talk={"wanted": True, "active": active, "device": device})
+            yield f"talk through {way}, active {active}", talking, FULL, talk, OFF, None
+    speakers = {"name": "Speakers (Example)", "way": None, "fallback": True}
+    for active in (True, False):
+        listen = status(listen={"wanted": True, "active": active, "device": speakers})
+        yield f"listen to speakers, active {active}", agreed, FULL, listen, connected, None
     for name, translation in {
         "on": {"on": True},
         "starting": {"on": True, "starting": True},
@@ -1171,6 +1188,10 @@ async def export_dashboard() -> list[dict[str, Any]]:
             sharing=SimpleNamespace(receive_route=route) if route is not None else None,
             tried_talk=talk["tried"],
         )
+        for tile in ("talk", "listen"):
+            if status[tile]["active"] and (device := status[tile]["device"]):
+                section[tile]["device"] = device
+        validate("DashboardState", plain(section))
         cases.append(
             {
                 "name": name,

@@ -100,12 +100,14 @@ fn the_dashboard_reads_as_today() {
                     Some("failed") => TalkPhase::Failed,
                     _ => TalkPhase::Settled,
                 },
+                device: parsed(&talk["device"]),
             },
             listen: ListenStatus {
                 wanted: flag(listen, "wanted"),
                 active: flag(listen, "active"),
                 starting: flag(listen, "starting"),
                 warning: text(&listen["warning"]),
+                device: parsed(&listen["device"]),
             },
             translation: TranslationStatus {
                 on: flag(translation, "on"),

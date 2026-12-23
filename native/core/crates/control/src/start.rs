@@ -124,7 +124,7 @@ impl<R: Runtime> Control<R> {
             failures,
         };
         let shared = Shared::new(begin, runtime);
-        for failure in shared.activate(true).await {
+        for failure in shared.activate(true).await.failures {
             shared.failures.report(&failure);
         }
         shared.publish_first();

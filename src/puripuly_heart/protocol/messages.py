@@ -207,6 +207,12 @@ class Tile(TypedDict):
     needs: Need | None
 
 
+class SoundDevice(TypedDict):
+    name: str
+    way: Literal["wasapi", "converted", "mme"] | None
+    fallback: bool
+
+
 class CaptureTile(TypedDict):
     on: bool
     state: Literal["off", "starting", "on", "warning"]
@@ -215,6 +221,7 @@ class CaptureTile(TypedDict):
     needs: Need | None
     local_alternative: bool
     retry: bool
+    device: NotRequired[SoundDevice]
 
 
 class DashboardState(TypedDict):

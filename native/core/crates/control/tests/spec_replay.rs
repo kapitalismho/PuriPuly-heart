@@ -96,29 +96,25 @@ impl World {
     }
 
     fn submit(&mut self, by: u64, kind: String) {
-        let change = |key, settings, verify| Work::Change {
-            key,
-            settings,
-            verify,
-        };
+        let change = |key, settings| Work::Change { key, settings };
         let translation = |on| Lane::Switch {
             resource: Resource::Translation,
             on,
         };
         let (lane, work) = match kind.as_str() {
-            "edit" => (Lane::Ordered, change(false, true, false)),
-            "key" => (Lane::Ordered, change(true, true, true)),
-            "bare" => (Lane::Ordered, change(true, false, false)),
+            "edit" => (Lane::Ordered, change(false, true)),
+            "key" => (Lane::Ordered, change(true, true)),
+            "bare" => (Lane::Ordered, change(true, false)),
             "line" => (Lane::Line, Work::Run),
             "on" => (translation(true), Work::Run),
             "off" => (translation(false), Work::Run),
-            "locale" => (Lane::Aside, change(false, true, false)),
+            "locale" => (Lane::Aside, change(false, true)),
             "listen" => (
                 Lane::Switch {
                     resource: Resource::Listen,
                     on: true,
                 },
-                change(false, true, true),
+                change(false, true),
             ),
             "hush" => (
                 Lane::Switch {
@@ -188,7 +184,11 @@ impl World {
             "restore" => Event::KeyRestored { op, ok },
             _ => Event::Ended {
                 op,
-                end: if ok { End::Completed } else { End::Failed },
+                end: match asked.kind.as_str() {
+                    _ if ok => End::Completed,
+                    "key" | "listen" if asked.stage == "check" => End::Failed,
+                    _ => End::Degraded,
+                },
             },
         };
         self.send(event);

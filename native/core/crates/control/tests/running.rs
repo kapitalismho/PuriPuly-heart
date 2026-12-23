@@ -13,8 +13,8 @@ use puripuly_base::{
 };
 use puripuly_captions as captions;
 use puripuly_control::{
-    Configuration, Control, DictionaryAction, Heard, KeyCheck, LineSubmission, ModelAction, Notice,
-    Opening, Part, Recognized, Runtime, Trial,
+    Configuration, Configured, Control, DictionaryAction, Heard, KeyCheck, LineSubmission,
+    ModelAction, Notice, Opening, Part, Recognized, Runtime, Trial,
 };
 use puripuly_gemma as gemma;
 use puripuly_host::{Claim, Host, HostConfig, Launch};
@@ -56,6 +56,8 @@ struct Fake {
     lines: Mutex<Vec<oneshot::Sender<()>>>,
     service: Mutex<Option<translation::ServiceConfig>>,
     capture_open: watch::Sender<bool>,
+    plans_taken: watch::Sender<bool>,
+    plan_failure: Mutex<Option<Failure>>,
     troubles: Mutex<Vec<(Channel, listening::Trouble)>>,
     trial: Mutex<Trial>,
     gpus: Mutex<local::Status>,
@@ -78,6 +80,8 @@ impl Runner {
             lines: Mutex::default(),
             service: Mutex::default(),
             capture_open: watch::channel(true).0,
+            plans_taken: watch::channel(true).0,
+            plan_failure: Mutex::default(),
             troubles: Mutex::default(),
             trial: Mutex::default(),
             gpus: Mutex::new(local::Status {
@@ -132,16 +136,24 @@ fn failure(code: &str) -> Failure {
 }
 
 impl Runtime for Runner {
-    async fn configure(&self, configuration: Configuration) -> Vec<Failure> {
+    async fn configure(&self, configuration: Configuration) -> Configured {
         self.note(format!(
             "configure translating={}",
             configuration.translating
         ));
         let failing = *self.0.failing.lock().unwrap();
-        failing
-            .then(|| failure("not_configured"))
-            .into_iter()
-            .collect()
+        let mut taken = self.0.plans_taken.subscribe();
+        let trouble = self.0.plan_failure.lock().unwrap().clone();
+        Configured {
+            failures: failing
+                .then(|| failure("not_configured"))
+                .into_iter()
+                .collect(),
+            taken_up: Box::pin(async move {
+                let _ = taken.wait_for(|taken| *taken).await;
+                trouble.into_iter().collect()
+            }),
+        }
     }
 
     async fn use_service(
@@ -292,9 +304,12 @@ impl Runtime for Runner {
         Vec::new()
     }
 
-    async fn prepare_gemma(&self, download: bool) -> Result<(), Failure> {
+    async fn prepare_gemma(&self, download: bool) -> Result<Arc<gemma::Status>, Failure> {
         self.note(format!("prepare gemma {download}"));
-        Ok(())
+        match self.0.model_failure.lock().unwrap().take() {
+            Some(failure) => Err(failure),
+            None => Ok(Arc::default()),
+        }
     }
 
     async fn cancel_gemma(&self) -> bool {
@@ -870,7 +885,11 @@ async fn a_typed_line_holds_later_changes_but_not_the_language_of_the_app() {
             }
         }
     }
-    assert_eq!(order, [locale, quiet, line, held]);
+    order[..2].sort();
+    let mut passing = [locale, quiet];
+    passing.sort();
+    assert_eq!(order[..2], passing);
+    assert_eq!(order[2..], [line, held]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1884,9 +1903,9 @@ async fn an_audio_test_pauses_talk_and_brings_it_back() {
                 fallback: true,
             }));
         core.control
-            .notice(Notice::Level(Channel::Own, heard(0.25)));
-        core.control
             .notice(Notice::Level(Channel::Peer, heard(0.5)));
+        core.control
+            .notice(Notice::Level(Channel::Own, heard(0.25)));
     };
     let (started, ()) = tokio::join!(asked, hears);
     assert_eq!(started["status"], "applied", "{started}");
@@ -2104,4 +2123,173 @@ async fn a_gpu_that_broke_is_shown_and_starts_again_only_when_asked() {
         alerts.contains("dashboard.managed_gemma_notice.fallback"),
         "{alerts}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_microphone_or_speakers_reaches_every_window() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let open = |name: &str, way: microphone::Way, fallback: bool| {
+        Notice::Microphone(microphone::State {
+            stage: microphone::Stage::Open,
+            device: Some(microphone::Found {
+                id: name.into(),
+                name: name.into(),
+                own: None,
+            }),
+            way: Some(way),
+            fallback,
+            ..microphone::State::default()
+        })
+    };
+    core.control
+        .notice(open("Desk", microphone::Way::Wasapi, false));
+    window.run("capture.set", capture("self", true)).await;
+    let desk = json!({ "name": "Desk", "way": "wasapi", "fallback": false });
+    assert_eq!(window.sections["dashboard"]["talk"]["device"], desk);
+    core.control
+        .notice(open("Headset", microphone::Way::Mme, true));
+    while window.sections["dashboard"]["talk"]["device"] == desk {
+        window.read().await;
+    }
+    let headset = json!({ "name": "Headset", "way": "mme", "fallback": true });
+    assert_eq!(window.sections["dashboard"]["talk"]["device"], headset);
+    window.run("capture.set", capture("self", false)).await;
+    let tiles = &window.sections["dashboard"];
+    assert_eq!(tiles["talk"].get("device"), None);
+
+    core.control.notice(Notice::Listening(
+        Channel::Peer,
+        listening::State {
+            wanted: true,
+            phase: listening::Phase::On,
+            ..listening::State::default()
+        },
+    ));
+    core.control
+        .notice(Notice::Loopback(loopback::Captured::Output {
+            name: "Speakers".to_owned(),
+            fallback: true,
+        }));
+    while window.sections["dashboard"]["listen"]["device"].is_null() {
+        window.read().await;
+    }
+    let speakers = json!({ "name": "Speakers", "way": null, "fallback": true });
+    assert_eq!(window.sections["dashboard"]["listen"]["device"], speakers);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn talk_goes_off_at_once_while_a_change_and_listen_wait() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let runner = &core.runner.0;
+    runner.capture_open.send_replace(false);
+    runner.plans_taken.send_replace(false);
+    let talk = window
+        .send("capture.set", capture("self", true), None)
+        .await;
+    core.runner.until_called("capture Own true").await;
+    let shows = changes("overlay.translation.enabled", false);
+    let revision = Some(window.revision());
+    let changed = window.send("settings.apply", shows, revision).await;
+    let with_terms = json!({ "channel": "peer", "enabled": true, "accept_terms": true });
+    let listen = window.send("capture.set", with_terms, None).await;
+    core.runner.until_called("capture Peer true").await;
+    let translation = json!({ "enabled": false });
+    window.run("translation.set", translation).await;
+
+    let off = window
+        .send("capture.set", capture("self", false), None)
+        .await;
+    let ended = window.both([&talk, &off]).await;
+    assert_eq!(ended[0]["status"], "cancelled");
+    assert_eq!(ended[1]["status"], "applied");
+    assert_eq!(window.sections["dashboard"]["talk"]["state"], "off");
+
+    runner.plans_taken.send_replace(true);
+    runner.capture_open.send_replace(true);
+    let ended = window.both([&changed, &listen]).await;
+    assert_eq!(ended[0]["status"], "applied");
+    assert_eq!(ended[1]["status"], "applied");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recognizer_that_refuses_a_change_is_told_with_it_and_raises_no_alert() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let refused = failure("credential_missing");
+    *core.runner.0.plan_failure.lock().unwrap() = Some(refused.clone());
+    let told = window
+        .run(
+            "settings.apply",
+            changes("overlay.translation.enabled", false),
+        )
+        .await;
+    assert_eq!(told["operation"]["status"], "degraded");
+    let state = listening::State {
+        wanted: true,
+        phase: listening::Phase::Failed,
+        trouble: Some(listening::Trouble {
+            reason: listening::Reason::ProviderFailed,
+            failure: Arc::new(refused.clone()),
+        }),
+        ..listening::State::default()
+    };
+    core.control.notice(Notice::Listening(Channel::Own, state));
+    window.until_tile("talk", "warning").await;
+    assert_eq!(window.sections["alerts"], json!([]));
+
+    core.control.notice(Notice::Failed {
+        failure: refused,
+        channel: Some(Channel::Own),
+        turn: None,
+    });
+    while window.sections["alerts"] == json!([]) {
+        window.read().await;
+    }
+    let alert = &window.sections["alerts"][0];
+    assert_eq!(alert["message"]["id"], "stt.failure");
+}
+
+fn gemma_on_the_cpu() -> Settings {
+    let mut settings = openrouter();
+    let translation = &mut settings.intent.translation;
+    translation.model = puripuly_settings::TranslationModel::ManagedGemma;
+    translation.connection = puripuly_settings::Connection::Cpu;
+    settings.materialize_translation();
+    settings
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_probe_never_starts_gemma() {
+    let core = Core::start(gemma_on_the_cpu(), Some(KEY)).await;
+    core.runner.calls();
+    let asked = json!({ "channel": "self" });
+    let told = core
+        .submit("translation.probe", asked.clone(), "early")
+        .await;
+    assert_eq!(told["status"], "action_required", "{told}");
+    let reason = "translation_preparation_required";
+    assert!(told.to_string().contains(reason), "{told}");
+    assert_eq!(core.runner.calls(), Vec::<String>::new());
+
+    let selection = Some(gemma::Selection::cpu());
+    core.control.notice(Notice::Gemma(Arc::new(gemma::Status {
+        stage: gemma::Stage::Ready,
+        selection: selection.clone(),
+        serves: selection,
+        ..gemma::Status::default()
+    })));
+    let told = core.submit("translation.probe", asked, "ready").await;
+    assert_eq!(told["status"], "applied", "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_preparation_of_gemma_is_no_failure() {
+    let core = Core::start(gemma_on_the_cpu(), Some(KEY)).await;
+    *core.runner.0.model_failure.lock().unwrap() = Some(failure("model_assets.cancelled"));
+    let told = core.submit("gemma.prepare", json!({}), "prepare").await;
+    assert_eq!(told["status"], "cancelled", "{told}");
+    let window = core.window().await;
+    assert_eq!(window.sections["alerts"], json!([]));
 }

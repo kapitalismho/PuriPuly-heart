@@ -32,6 +32,14 @@ impl<R: Runtime> Shared<R> {
             Notice::ReadingsChanged => core.redraw = true,
             Notice::Listening(channel, state) => {
                 let kept = state.kept;
+                let circumstances = Circumstances {
+                    channel: Some(channel),
+                    ..Circumstances::default()
+                };
+                let troubles = state.trouble.iter().map(|trouble| &*trouble.failure);
+                for failure in troubles.chain(state.voices.iter().map(|voice| &voice.failure)) {
+                    self.failures.report_as(failure, &circumstances);
+                }
                 if *core.sound.of(channel) != state {
                     core.sound.set(channel, state);
                     core.events.publish(Happened::Capture { channel });
@@ -105,8 +113,11 @@ impl<R: Runtime> Shared<R> {
             .get("diagnostic_id")
             .and_then(|id| id.as_str())
             .map(str::to_owned);
-        core.alerts
-            .add(failure_message(message(failure)), AlertTone::Error, id);
+        let mut told = message(failure);
+        if channel.is_some() && turn.is_none() {
+            told.id = "stt.failure".to_owned();
+        }
+        core.alerts.add(failure_message(told), AlertTone::Error, id);
     }
 }
 

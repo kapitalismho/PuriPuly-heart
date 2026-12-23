@@ -592,8 +592,41 @@
       ],
       "additionalProperties": false
     },
+    "SoundDevice": {
+      "description": "way: how Windows opens a microphone; an output has none. fallback: it stands in for the chosen device.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "way": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "wasapi",
+                "converted",
+                "mme"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fallback": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "way",
+        "fallback"
+      ],
+      "additionalProperties": false
+    },
     "CaptureTile": {
-      "description": "local_alternative: recognition.use_local gets past the problem. retry: audio.retry may.",
+      "description": "local_alternative: recognition.use_local gets past the problem. retry: audio.retry may. device: the one in use now, left out while there is none.",
       "type": "object",
       "properties": {
         "on": {
@@ -639,6 +672,9 @@
         },
         "retry": {
           "type": "boolean"
+        },
+        "device": {
+          "$ref": "#/$defs/SoundDevice"
         }
       },
       "required": [

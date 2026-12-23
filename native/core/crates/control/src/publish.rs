@@ -278,6 +278,7 @@ impl<R: Runtime> Core<R> {
                 Phase::Failed => TalkPhase::Failed,
                 _ => TalkPhase::Settled,
             },
+            device: self.sound.shown(Channel::Own),
         }
     }
 
@@ -291,6 +292,7 @@ impl<R: Runtime> Core<R> {
             warning: trouble
                 .filter(|_| sound::listens_to_program(&self.settings))
                 .map(|trouble| trouble.code()),
+            device: self.sound.shown(Channel::Peer),
         }
     }
 

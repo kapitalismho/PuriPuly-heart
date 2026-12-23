@@ -40,6 +40,11 @@ inline_names! {
         On = "on",
         Warning = "warning",
     }
+    enum MicrophoneWay {
+        Wasapi = "wasapi",
+        Converted = "converted",
+        Mme = "mme",
+    }
     enum AlertTone {
         Info = "info",
         Error = "error",
@@ -157,7 +162,13 @@ objects! {
         message: Option<Message>,
         needs: Option<Need>,
     }
-    struct CaptureTile ("local_alternative: recognition.use_local gets past the problem. retry: audio.retry may.") {
+    #[derive(Eq)]
+    struct SoundDevice ("way: how Windows opens a microphone; an output has none. fallback: it stands in for the chosen device.") {
+        name: String,
+        way: Option<MicrophoneWay>,
+        fallback: bool,
+    }
+    struct CaptureTile ("local_alternative: recognition.use_local gets past the problem. retry: audio.retry may. device: the one in use now, left out while there is none.") {
         on: bool,
         state: TileState,
         code: Option<String>,
@@ -165,6 +176,8 @@ objects! {
         needs: Option<Need>,
         local_alternative: bool,
         retry: bool,
+    } optional {
+        device: SoundDevice,
     }
     struct DashboardState {
         talk: CaptureTile,

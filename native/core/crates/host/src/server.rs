@@ -90,6 +90,7 @@ where
         Line::TooLong => {
             let error = too_large("request_too_large", "Control request");
             answer(host, &mut wire, None, Outcome::Error(error)).await;
+            let _ = tokio::time::timeout(LAST_READ, lines.finish_line()).await;
             return;
         }
     };

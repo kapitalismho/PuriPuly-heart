@@ -390,6 +390,14 @@ impl Wire {
         writeln!(self.0.get_mut(), "{message}").unwrap();
     }
 
+    fn say_with_a_pause(&mut self, message: &Value) {
+        let line = format!("{message}\n");
+        let (most, end) = line.split_at(line.len() - 2);
+        self.0.get_mut().write_all(most.as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        self.0.get_mut().write_all(end.as_bytes()).unwrap();
+    }
+
     fn read(&mut self) -> Value {
         read(&mut self.0).expect("a line")
     }
@@ -653,6 +661,9 @@ fn requests_and_limits_answer_as_before() {
     assert_eq!(code(folder.pipe().ask(&large)), "response_too_large");
     let long = request("query", json!({ "name": "x".repeat(65 * 1024) }));
     assert_eq!(code(folder.pipe().ask(&long)), "request_too_large");
+    let mut slow = folder.pipe();
+    slow.say_with_a_pause(&long);
+    assert_eq!(code(slow.read()), "request_too_large");
     let mut follower = folder.pipe();
     let topics = follower.ask(&request("subscribe", json!({ "topics": ["logs"] })));
     assert_eq!(topics["result"], json!({ "subscribed": ["logs"] }));
@@ -679,8 +690,8 @@ fn requests_and_limits_answer_as_before() {
         (&wrong["type"], &wrong["id"]),
         (&json!("refused"), &json!(id))
     );
-    let endless = client.ask(&json!({ "type": "x".repeat(1024 * 1024) }));
-    assert_eq!(endless["code"], "message_too_large");
+    client.say_with_a_pause(&json!({ "type": "x".repeat(1024 * 1024) }));
+    assert_eq!(client.read()["code"], "message_too_large");
     assert_eq!(client.read()["reason"], "protocol_error");
     drop(core);
 }
@@ -742,8 +753,12 @@ fn window_of(process: u32) -> Option<HWND> {
 fn windows_asks_through_the_hidden_window() {
     let folder = Folder::new();
     let close = |core: &Core| {
-        let window = window_of(core.process.id()).expect("a hidden window");
-        unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
+        let mut window = None;
+        until("a hidden window", || {
+            window = window_of(core.process.id());
+            window.is_some()
+        });
+        unsafe { PostMessageW(window, WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
     };
     let mut core = folder.headless(&[]);
     let mut client = folder.pipe();
@@ -805,7 +820,7 @@ fn main() -> ExitCode {
         ),
         ("hidden_window", windows_asks_through_the_hidden_window),
     ];
-    let mut failed = false;
+    let (mut passed, mut failed) = (0, 0);
     for (name, test) in tests {
         if wanted
             .as_ref()
@@ -813,13 +828,16 @@ fn main() -> ExitCode {
         {
             continue;
         }
-        let passed = std::panic::catch_unwind(test).is_ok();
-        println!("{name}: {}", if passed { "ok" } else { "FAILED" });
-        failed |= !passed;
+        let ok = std::panic::catch_unwind(test).is_ok();
+        println!("test {name} ... {}", if ok { "ok" } else { "FAILED" });
+        passed += usize::from(ok);
+        failed += usize::from(!ok);
     }
-    if failed {
-        ExitCode::FAILURE
-    } else {
+    let result = if failed == 0 { "ok" } else { "FAILED" };
+    println!("test result: {result}. {passed} passed; {failed} failed");
+    if failed == 0 {
         ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }

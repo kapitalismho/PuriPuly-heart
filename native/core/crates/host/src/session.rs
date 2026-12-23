@@ -226,6 +226,7 @@ where
         Heard::Parting(parting) => parting,
         Heard::Nonsense => {
             let _ = tokio::time::timeout(LAST_WORDS, send).await;
+            let _ = tokio::time::timeout(LAST_WORDS, lines.finish_line()).await;
             Parting::Lost
         }
     }

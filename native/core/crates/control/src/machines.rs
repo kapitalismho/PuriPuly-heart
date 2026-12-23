@@ -314,7 +314,10 @@ impl Machines {
     }
 
     pub fn gemma_answer(&self, failures: &Failures) -> GemmaState {
-        let status = &self.gemma;
+        Self::gemma_state(&self.gemma, failures)
+    }
+
+    fn gemma_state(status: &gemma::Status, failures: &Failures) -> GemmaState {
         let selection = status.selection.as_ref();
         GemmaState {
             state: status.stage.as_str(),
@@ -496,28 +499,6 @@ impl<R: Runtime> Core<R> {
             )
         {
             return;
-        }
-        let mut line = format!("[ManagedGemma] state={}", status.stage.as_str());
-        let mut add = |name: &str, value: Option<&str>| {
-            if let Some(value) = value {
-                line.push_str(&format!(" {name}={value}"));
-            }
-        };
-        add(
-            "backend",
-            status.selection.as_ref().map(gemma::Selection::backend),
-        );
-        add("effective", status.route.map(gemma::Route::as_str));
-        add("device", status.device_id.as_deref());
-        add("reason", status.reason.map(gemma::Reason::as_str));
-        add(
-            "cause",
-            status.failure.as_ref().map(|failure| failure.code.as_str()),
-        );
-        if status.stage == GemmaStage::Failed {
-            log::error!("{line}");
-        } else {
-            log::info!("{line}");
         }
         if let Some(failure) = &status.failure {
             failures.report(failure);
@@ -814,10 +795,11 @@ pub(crate) fn act_on_gpu<R: Runtime>(action: puripuly_messages::GpuAction) -> Pl
 
 pub(crate) fn prepare_gemma<R: Runtime>() -> Plan<R> {
     Plan::act(Lane::Free, |shared: Arc<Shared<R>>| async move {
-        let prepared = shared.runtime.prepare_gemma(true).await;
-        let state = shared.look(|core| core.machines.gemma_answer(&shared.failures));
-        Ok(match prepared {
-            Ok(()) => Answer::applied().with("gemma", state.to_json()),
+        Ok(match shared.runtime.prepare_gemma(true).await {
+            Ok(status) => {
+                let state = Machines::gemma_state(&status, &shared.failures);
+                Answer::applied().with("gemma", state.to_json())
+            }
             Err(failure) if failure.code.ends_with(CANCELLED) => {
                 Outcome::new(Status::Cancelled).into()
             }

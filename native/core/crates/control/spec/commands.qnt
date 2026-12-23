@@ -16,6 +16,7 @@ module commands {
     ops: List[Op],
     queue: List[int],
     passing: List[int],
+    hushes: List[int],
     frozen: bool,
     revision: int,
     changes: List[int],
@@ -42,13 +43,13 @@ module commands {
   pure def having(s: Core, id: int, o: Op): Core = { ...s, ops: s.ops.replaceAt(id - 1, o) }
   pure def without(l: List[int], id: int): List[int] = l.select(other => other != id)
 
-  pure def passes(kind: str): bool = Set("locale", "hush").contains(kind)
+  pure def passes(kind: str): bool = kind == "locale"
   pure def isWorking(o: Op): bool = not(Set("waiting", "done").contains(o.stage))
-  pure def hasLane(o: Op): bool = o.isWorking() and o.stage != "check" and o.kind != "probe"
+  pure def hasLane(o: Op): bool = o.isWorking() and o.stage != "check" and not(Set("probe", "hush").contains(o.kind))
   pure def canStop(o: Op): bool = Set("run", "start", "check").contains(o.stage)
   pure def changesSettings(kind: str): bool = Set("edit", "key", "locale", "listen").contains(kind)
   pure def visible(kind: str): bool = Set("edit", "locale", "listen").contains(kind)
-  pure def isChecked(kind: str): bool = Set("key", "listen").contains(kind)
+  pure def hasOwnCheck(kind: str): bool = Set("key", "listen").contains(kind)
 
   pure def lane(s: Core): Set[int] = s.ids().filter(id => s.op(id).hasLane() and not(passes(s.op(id).kind)))
   pure def beside(s: Core): Set[int] = s.ids().filter(id => s.op(id).hasLane() and passes(s.op(id).kind))
@@ -57,6 +58,7 @@ module commands {
     ...s.having(id, { ...s.op(id), stage: "done", asked: false, verdict: verdict }),
     queue: s.queue.without(id),
     passing: s.passing.without(id),
+    hushes: s.hushes.without(id),
   }
   pure def outdated(s: Core, o: Op): bool =
     o.kind == "edit" and s.changes.indices().exists(i => i >= o.base and s.changes[i] != o.by)
@@ -65,6 +67,7 @@ module commands {
     ...s.having(id, { ...s.op(id), stage: stage, asked: false }),
     queue: s.queue.without(id),
     passing: s.passing.without(id),
+    hushes: s.hushes.without(id),
   }
 
   pure def begin(s: Core, id: int): Core = {
@@ -77,14 +80,17 @@ module commands {
 
   pure def listensStill(s: Core): bool =
     s.ids().exists(id => s.op(id).kind == "listen" and s.op(id).isWorking() and s.op(id).stop != "")
-  pure def hushWaits(s: Core): bool = s.passing.indices().exists(i => s.op(s.passing[i]).kind == "hush")
-  pure def passable(s: Core): List[int] = s.passing.select(id => s.op(id).kind != "hush" or not(s.listensStill()))
+  pure def hushOpen(s: Core): bool =
+    s.ids().exists(id => s.op(id).kind == "hush" and s.op(id).stage != "done")
+  pure def hushRuns(s: Core): bool =
+    s.ids().exists(id => s.op(id).kind == "hush" and s.op(id).isWorking())
 
   pure def startOne(s: Core): Core =
-    if (s.passable().length() > 0 and s.beside() == Set()
-        and s.lane().forall(id => s.op(id).kind == "line")) s.begin(s.passable()[0])
+    if (s.hushes.length() > 0 and not(s.listensStill()) and not(s.hushRuns())) s.begin(s.hushes[0])
+    else if (s.passing.length() > 0 and s.beside() == Set()
+        and s.lane().forall(id => s.op(id).kind == "line")) s.begin(s.passing[0])
     else if (s.queue.length() > 0 and s.beside() == Set() and s.lane() == Set()
-        and not(s.op(s.queue[0]).kind == "listen" and s.hushWaits())) s.begin(s.queue[0])
+        and not(s.op(s.queue[0]).kind == "listen" and s.hushOpen())) s.begin(s.queue[0])
     else s
 
   pure def startWaiting(s: Core): Core = range(0, MOST + 1).foldl(s, (t, _) => t.startOne())
@@ -107,7 +113,7 @@ module commands {
   pure def hushNow(s: Core, id: int): Core = {
     val starts = s.ids().filter(other => s.op(other).kind == "listen" and s.op(other).stage != "done")
     val rest = starts.fold(s, (t, other) => t.takeBack(other, "cancelled"))
-    { ...rest, passing: rest.passing.append(id) }
+    { ...rest, hushes: rest.hushes.append(id) }
   }
 
   pure def submitted(s: Core, by: int, kind: str, base: int): Core = {
@@ -146,9 +152,8 @@ module commands {
 
   pure def started(s: Core, id: int, ok: bool): Core = {
     val o = s.op(id)
-    if (o.kind.isChecked() and o.stop != "") s.settle(id, o.stop)
-    else if (o.kind.isChecked()) s.having(id, { ...o, stage: "check", degraded: not(ok) })
-    else s.settle(id, if (ok) "applied" else "degraded")
+    if (o.stop != "") s.settle(id, o.stop)
+    else s.having(id, { ...o, stage: "check", degraded: not(ok) })
   }
 
   pure def answered(s: Core, id: int, ok: bool): Core = {
@@ -166,7 +171,8 @@ module commands {
     }
     else if (o.stage == "restore") s.settle(id, if (ok) "not saved" else "key lost")
     else if (o.stage == "start") s.started(id, ok)
-    else if (not(ok)) s.settle(id, "unverified")
+    else if (not(ok) and o.kind.hasOwnCheck()) s.settle(id, "unverified")
+    else if (not(ok)) s.settle(id, "degraded")
     else s.settle(id, if (o.degraded) "degraded" else "applied")
   }
 
@@ -176,7 +182,7 @@ module commands {
   }
 
   action init = all {
-    c' = { ops: [], queue: [], passing: [], frozen: false, revision: 1, changes: [] },
+    c' = { ops: [], queue: [], passing: [], hushes: [], frozen: false, revision: 1, changes: [] },
     looked' = Map(1 -> 0, 2 -> 0),
     written' = Set(), asItWas' = Set(), newKeys' = Set(), key' = 0, proof' = 0, keyBefore' = 0, lost' = false, translating' = false,
     listening' = false,
@@ -294,6 +300,11 @@ module commands {
       not(Set("waiting", "done", "check").contains(c.op(id).stage)),
       c.op(id).kind == "listen" and c.op(id).asked,
     })
+  val aHushWaitsOnlyForItsListen = c.ids().forall(hush =>
+    (c.op(hush).kind == "hush" and c.op(hush).stage == "waiting") implies or {
+      c.listensStill(),
+      c.ids().exists(other => other < hush and c.op(other).kind == "hush" and c.op(other).isWorking()),
+    })
   val resultsTellTheTruth = c.ids().forall(id => {
     val o = c.op(id)
     o.stage == "done" implies and {
@@ -340,7 +351,7 @@ module commands {
   }
 
   val safe = and {
-    everybodyIsAnswered, resultsTellTheTruth, keyAndSettingsAgree,
+    everybodyIsAnswered, aHushWaitsOnlyForItsListen, resultsTellTheTruth, keyAndSettingsAgree,
     aStartNeverWinsOverALaterStop, aRunningStartIsToldToStop, nothingStartsAfterCancel,
     aListenNeverWinsOverALaterHush, aHushRunsAfterTheListenItEnds, aRunningListenIsToldToStop,
     revisionCountsWhatWasWritten,
@@ -364,7 +375,8 @@ module commands {
   val unverified = ended("key", "unverified")
   val passedALine = c.beside().size() > 0 and c.lane().size() > 0
   val checkedBesideOthers = c.ids().exists(id => c.op(id).stage == "check") and c.lane().size() > 0
-  val hushWaitsForAListen = c.hushWaits() and c.listensStill()
+  val hushWaitsForAListen = c.hushes.length() > 0 and c.listensStill()
+  val hushPassesAChange = c.hushRuns() and c.lane().size() > 0
   val listensAgainAfterAHush = ended("hush", "ran") and c.ids().exists(on => c.op(on).kind == "listen"
     and c.op(on).stage == "check" and c.ids().exists(hush => hush < on and c.op(hush).kind == "hush"))
   val translatingAfterStop = translating and ended("off", "ran")

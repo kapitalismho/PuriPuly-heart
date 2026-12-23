@@ -3,7 +3,7 @@ use std::io::Write;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, ExitCode, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -30,7 +30,7 @@ const INTERRUPT: &str = "PURIPULY_STAND_IN_INTERRUPT";
 const OWN_CONSOLE: u32 = 0x0800_0000;
 const CORE_EXIT: i32 = 42;
 
-fn main() {
+fn main() -> ExitCode {
     let mut arguments = env::args_os().skip(1);
     match arguments.next().as_ref().and_then(|first| first.to_str()) {
         Some("cli") => {
@@ -38,14 +38,32 @@ fn main() {
             std::process::exit(puripuly_cli::run(arguments, StandIn));
         }
         Some("run-headless") => stand_in_core(&arguments.collect::<Vec<_>>()),
-        _ => {
-            same_as_python();
-            system_code_page();
-            background_core();
-            failed_starts();
-            keyboard();
-            println!("command line: ok");
-        }
+        _ => return all(),
+    }
+    ExitCode::SUCCESS
+}
+
+fn all() -> ExitCode {
+    let tests: [(&str, fn()); 5] = [
+        ("same_as_python", same_as_python),
+        ("system_code_page", system_code_page),
+        ("background_core", background_core),
+        ("failed_starts", failed_starts),
+        ("keyboard", keyboard),
+    ];
+    let mut failed = 0;
+    for (name, test) in tests {
+        let passed = std::panic::catch_unwind(test).is_ok();
+        println!("test {name} ... {}", if passed { "ok" } else { "FAILED" });
+        failed += usize::from(!passed);
+    }
+    let passed = tests.len() - failed;
+    let result = if failed == 0 { "ok" } else { "FAILED" };
+    println!("test result: {result}. {passed} passed; {failed} failed");
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
@@ -141,7 +159,7 @@ fn same_as_python() {
         failures.len(),
         failures.join("\n")
     );
-    println!("{} command lines behave as in Python", cases.len());
+    println!("    {} command lines", cases.len());
 }
 
 fn compare(case: &Value, values: &Value) -> Vec<String> {
@@ -491,7 +509,6 @@ fn background_core() {
     for line in ["app start", "app start --foreground"] {
         assert_eq!(run(line).status.code(), Some(CORE_EXIT));
     }
-    println!("background start, restart and stop: ok");
 }
 
 fn failed_starts() {
@@ -510,7 +527,6 @@ fn failed_starts() {
         assert_eq!(output.status.code(), Some(exit), "{behavior}: {output:?}");
         assert_eq!(receipt(&output)["error"]["code"], code, "{behavior}");
     }
-    println!("failed starts: ok");
 }
 
 fn system_code_page() {
@@ -519,7 +535,7 @@ fn system_code_page() {
         936 => "啊",
         949 => "가",
         1252 => "°¡",
-        page => return println!("piped text in code page {page}: not covered"),
+        page => return println!("    piped text in code page {page}: not covered"),
     };
     let applied = json!({ "result": { "status": "applied", "terminal": true } });
     for (line, name, expected) in [
@@ -534,7 +550,6 @@ fn system_code_page() {
         assert_eq!(output.status.code(), Some(0), "{line}: {output:?}");
         assert_eq!(host.finish()[0]["arguments"]["values"][name], expected);
     }
-    println!("piped text in the system code page: ok");
 }
 
 fn keyboard() {
@@ -573,7 +588,6 @@ fn keyboard() {
         }
         host.runtime.shutdown_background();
     }
-    println!("hidden prompt and Ctrl+C: ok");
 }
 
 fn simulate_keyboard() {
