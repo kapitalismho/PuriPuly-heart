@@ -1,0 +1,373 @@
+{
+  "about": "A core killed during a translation comes back with its settings and presets, and the next line works.",
+  "settings": [
+    "languages.target",
+    "presets"
+  ],
+  "translations": {
+    "안녕하세요, 오늘 뭐 해요?": {
+      "text": "こんにちは、今日は何をしますか?",
+      "after": 8
+    },
+    "저녁에 같이 영화 볼래요?": "今夜、一緒に映画を見ませんか?"
+  },
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "ko",
+          "languages.target": "en",
+          "languages.peer_source": "en",
+          "languages.peer_target": "ko",
+          "translation.selection": "local_llm",
+          "local_llm.base_url": "$services",
+          "local_llm.model": "stand-in",
+          "recognition.self": "custom_offline",
+          "recognition.peer": "custom_offline",
+          "stt.custom.endpoint": "$services",
+          "stt.custom.model": "stand-in",
+          "overlay.mode": "desktop"
+        }
+      }
+    },
+    {
+      "command": "presets.save",
+      "arguments": {
+        "slot": 2
+      }
+    },
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.target": "ja"
+        }
+      }
+    },
+    {
+      "command": "presets.save",
+      "arguments": {
+        "slot": 3
+      }
+    },
+    {
+      "command": "presets.rename",
+      "arguments": {
+        "slot": 3,
+        "alias": "JP"
+      }
+    },
+    {
+      "command": "translation.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "overlay.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "text.submit",
+      "arguments": {
+        "text": "안녕하세요, 오늘 뭐 해요?"
+      },
+      "wait": false
+    },
+    {
+      "asked": 1
+    },
+    {
+      "quiet": 1
+    },
+    {
+      "kill": "core"
+    },
+    {
+      "command": "translation.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "overlay.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "text.submit",
+      "arguments": {
+        "text": "저녁에 같이 영화 볼래요?"
+      }
+    },
+    {
+      "conversation": 1
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "presets.save",
+        "status": "applied"
+      },
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "presets.save",
+        "status": "applied"
+      },
+      {
+        "command": "presets.rename",
+        "status": "applied"
+      },
+      {
+        "command": "translation.set",
+        "status": "applied"
+      },
+      {
+        "command": "overlay.set",
+        "status": "applied"
+      },
+      {
+        "command": "text.submit",
+        "lost": true
+      },
+      {
+        "killed": "core",
+        "left": [],
+        "changed": []
+      },
+      {
+        "command": "translation.set",
+        "status": "applied"
+      },
+      {
+        "command": "overlay.set",
+        "status": "applied"
+      },
+      {
+        "command": "text.submit",
+        "status": "applied"
+      }
+    ],
+    "settings": {
+      "languages.target": "ja",
+      "presets": [
+        {
+          "slot": 1,
+          "alias": "",
+          "revision": 1,
+          "state": "unavailable",
+          "active": false,
+          "values": {
+            "languages.source": "ko",
+            "languages.secondary_source": "",
+            "languages.target": "en",
+            "languages.secondary_target": "",
+            "languages.peer_source": "en",
+            "languages.peer_target": "ko",
+            "recognition.self": "local_cpu_auto",
+            "recognition.peer": "local_cpu_auto",
+            "translation.selection": "gemma4_26b_31b"
+          }
+        },
+        {
+          "slot": 2,
+          "alias": "",
+          "revision": 2,
+          "state": "saved",
+          "active": false,
+          "values": {
+            "languages.source": "ko",
+            "languages.secondary_source": "",
+            "languages.target": "en",
+            "languages.secondary_target": "",
+            "languages.peer_source": "en",
+            "languages.peer_target": "ko",
+            "recognition.self": "custom_offline",
+            "recognition.peer": "custom_offline",
+            "translation.selection": "local_llm"
+          }
+        },
+        {
+          "slot": 3,
+          "alias": "JP",
+          "revision": 4,
+          "state": "running",
+          "active": true,
+          "values": {
+            "languages.source": "ko",
+            "languages.secondary_source": "",
+            "languages.target": "ja",
+            "languages.secondary_target": "",
+            "languages.peer_source": "en",
+            "languages.peer_target": "ko",
+            "recognition.self": "custom_offline",
+            "recognition.peer": "custom_offline",
+            "translation.selection": "local_llm"
+          }
+        }
+      ]
+    },
+    "requests": [
+      "<input>\n안녕하세요, 오늘 뭐 해요?\n</input>",
+      "<input>\n저녁에 같이 영화 볼래요?\n</input>"
+    ],
+    "conversation": [
+      {
+        "channel": "self",
+        "origin": {
+          "id": "source.you",
+          "values": {}
+        },
+        "source": [
+          {
+            "text": "저녁에 같이 영화 볼래요?",
+            "language": "ko"
+          }
+        ],
+        "translations": [
+          {
+            "text": "今夜、一緒に映画を見ませんか?",
+            "language": "ja"
+          }
+        ],
+        "failed": false
+      }
+    ],
+    "alerts": [],
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false,
+        true,
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0,
+        2,
+        0,
+        3
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7,
+        16
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false,
+        true,
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        8
+      ],
+      "/chatbox/input": [
+        [
+          "今夜、一緒に映画を見ませんか?",
+          true,
+          false
+        ]
+      ],
+      "/chatbox/typing": [
+        true,
+        false
+      ]
+    },
+    "scenes": [
+      [],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "안녕하세요, 오늘 뭐 해요?",
+              "language": "ko"
+            }
+          ]
+        }
+      ],
+      [],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "저녁에 같이 영화 볼래요?",
+              "language": "ko"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "저녁에 같이 영화 볼래요?",
+              "language": "ko"
+            },
+            {
+              "text": "今夜、一緒に映画を見ませんか?",
+              "language": "ja"
+            }
+          ]
+        }
+      ]
+    ]
+  }
+}

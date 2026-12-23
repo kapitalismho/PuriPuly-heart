@@ -1,4 +1,7 @@
-"""A client that knows only the protocol: no application code, just its schema and a socket.
+"""A client that knows only the protocol: no application code, just its schema and a connection.
+
+A core that reports a port is reached there. One that does not is spoken to on its own input and
+output, and every further client opens its pipe.
 
 Interactive use against a core started for the occasion:
     python scripts/protocol/client.py launch -- python -m puripuly_heart.main run-headless ...
@@ -9,7 +12,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import csv
+import hashlib
 import json
+import os
+import subprocess
 import sys
 import uuid
 from collections.abc import Callable, Iterable, Mapping
@@ -26,6 +33,36 @@ class ProtocolFailure(RuntimeError):
         super().__init__(json.dumps(self.message))
 
 
+class LaunchReport(dict[str, Any]):
+    settings: str
+    streams: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
+
+
+def pipe_name(settings: str) -> str:
+    whoami = ["whoami", "/user", "/fo", "csv", "/nh"]
+    answer = subprocess.run(whoami, capture_output=True, text=True, check=True).stdout
+    [(_, user)] = csv.reader(answer.splitlines())
+    path = os.path.normcase(os.path.realpath(settings))
+    return rf"\\.\pipe\puripuly-heart.{user}.{hashlib.sha256(path.encode('utf-8')).hexdigest()}"
+
+
+async def open_pipe(name: str) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    loop = asyncio.get_running_loop()
+    reader = asyncio.StreamReader(limit=MAX_LINE, loop=loop)
+    protocol = asyncio.StreamReaderProtocol(reader, loop=loop)
+    transport, _ = await loop.create_pipe_connection(lambda: protocol, name)
+    return reader, asyncio.StreamWriter(transport, protocol, reader, loop)
+
+
+async def open_endpoint(
+    endpoint: Mapping[str, Any] | LaunchReport,
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    if "port" in endpoint:
+        return await asyncio.open_connection("127.0.0.1", endpoint["port"], limit=MAX_LINE)
+    streams, endpoint.streams = endpoint.streams, None
+    return streams or await open_pipe(await asyncio.to_thread(pipe_name, endpoint.settings))
+
+
 class CoreClient:
     def __init__(
         self,
@@ -38,6 +75,7 @@ class CoreClient:
         check: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> None:
         self.endpoint = endpoint
+        self.name = name
         self.state: dict[str, Any] = {"sections": {}, "collections": {}}
         self.version: int | None = None
         self.full_states = 0
@@ -48,8 +86,7 @@ class CoreClient:
         self._hello = {
             "type": "hello",
             "protocol": protocol or json.loads(SCHEMA.read_text("utf-8"))["x-protocol"],
-            "token": endpoint["token"],
-            "instance_id": endpoint["instance_id"],
+            **{name: endpoint[name] for name in ("token", "instance_id") if name in endpoint},
             "client": {"name": name, "version": "1"},
             "attend": attend,
             "feeds": list(feeds),
@@ -69,9 +106,7 @@ class CoreClient:
         await self.close()
 
     async def connect(self) -> None:
-        self._reader, self._writer = await asyncio.open_connection(
-            "127.0.0.1", self.endpoint["port"], limit=MAX_LINE
-        )
+        self._reader, self._writer = await open_endpoint(self.endpoint)
         await self.send(self._hello)
         first = await self._receive()
         if first is None or first["type"] != "welcome":
@@ -90,6 +125,13 @@ class CoreClient:
         self._writer.close()
         with contextlib.suppress(ConnectionError):
             await self._writer.wait_closed()
+        await self._stop_reading()
+
+    async def vanish(self) -> None:
+        self._writer.transport.abort()
+        await self._stop_reading()
+
+    async def _stop_reading(self) -> None:
         if self._reading is not None:
             self._reading.cancel()
             await asyncio.gather(self._reading, return_exceptions=True)
@@ -145,7 +187,12 @@ class CoreClient:
             self.state = {"sections": {}, "collections": {}}
             self.full_states += 1
         self.version = message["version"]
-        self.state["sections"].update(message["sections"])
+        sections = self.state["sections"]
+        sections.update(message["sections"])
+        for name, part in message.get("parts", {}).items():
+            held = sections[name]
+            fields = {"fields": {**held["fields"], **part["fields"]}} if "fields" in part else {}
+            sections[name] = {**held, **part, **fields}
         for name, update in message["collections"].items():
             items = {} if update["reset"] else self.state["collections"].get(name, {})
             for key in update["drop"]:
@@ -214,25 +261,36 @@ class LaunchedCore:
         self._command = command
         self._env = env
         self.process: asyncio.subprocess.Process
-        self.report: dict[str, Any] = {}
+        self.report = LaunchReport()
 
     async def __aenter__(self) -> LaunchedCore:
         self.process = await asyncio.create_subprocess_exec(
             *self._command,
-            stdin=asyncio.subprocess.DEVNULL,
+            stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             env=self._env,
+            limit=MAX_LINE,
         )
         async with asyncio.timeout(120):
             line = await self.process.stdout.readline()
         if not line:
             raise ProtocolFailure({"type": "exited", "code": await self.process.wait()})
-        self.report = json.loads(line)
+        self.report = LaunchReport(json.loads(line))
         if self.report["state"] == "failed":
             raise ProtocolFailure(self.report)
+        if "port" in self.report:
+            self.process.stdin.close()
+        else:
+            self.report.settings = self._command[self._command.index("--config") + 1]
+            self.report.streams = self.process.stdout, self.process.stdin
         return self
 
+    def abandon(self) -> None:
+        for descriptor in (0, 1):
+            self.process._transport.get_pipe_transport(descriptor).close()
+
     async def __aexit__(self, *_exc: object) -> None:
+        self.process.stdin.close()
         if self.process.returncode is None:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self.process.wait(), 60)

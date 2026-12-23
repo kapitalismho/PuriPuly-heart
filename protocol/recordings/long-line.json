@@ -1,0 +1,210 @@
+{
+  "about": "A line longer than one chatbox page is shown page by page.",
+  "translations": {
+    "어제 새로 생긴 카페에 갔는데 분위기가 정말 좋았어요.": "Yesterday I went to the new cafe near the station, and the atmosphere was wonderful. The coffee was a little expensive, but the cheesecake was the best I have had this year. They also have a quiet room upstairs with big windows, so next weekend I would like to go there again with everyone, sit by the window, talk about our next trip, and maybe try the strawberry cake as well."
+  },
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "ko",
+          "languages.target": "en",
+          "languages.peer_source": "en",
+          "languages.peer_target": "ko",
+          "translation.selection": "local_llm",
+          "local_llm.base_url": "$services",
+          "local_llm.model": "stand-in",
+          "recognition.self": "custom_offline",
+          "recognition.peer": "custom_offline",
+          "stt.custom.endpoint": "$services",
+          "stt.custom.model": "stand-in",
+          "overlay.mode": "desktop"
+        }
+      }
+    },
+    {
+      "command": "translation.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "overlay.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "text.submit",
+      "arguments": {
+        "text": "어제 새로 생긴 카페에 갔는데 분위기가 정말 좋았어요."
+      }
+    },
+    {
+      "conversation": 1
+    },
+    {
+      "quiet": 4
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "translation.set",
+        "status": "applied"
+      },
+      {
+        "command": "overlay.set",
+        "status": "applied"
+      },
+      {
+        "command": "text.submit",
+        "status": "applied"
+      }
+    ],
+    "requests": [
+      "<input>\n어제 새로 생긴 카페에 갔는데 분위기가 정말 좋았어요.\n</input>"
+    ],
+    "conversation": [
+      {
+        "channel": "self",
+        "origin": {
+          "id": "source.you",
+          "values": {}
+        },
+        "source": [
+          {
+            "text": "어제 새로 생긴 카페에 갔는데 분위기가 정말 좋았어요.",
+            "language": "ko"
+          }
+        ],
+        "translations": [
+          {
+            "text": "Yesterday I went to the new cafe near the station, and the atmosphere was wonderful. The coffee was a little expensive, but the cheesecake was the best I have had this year. They also have a quiet room upstairs with big windows, so next weekend I would like to go there again with everyone, sit by the window, talk about our next trip, and maybe try the strawberry cake as well.",
+            "language": "en"
+          }
+        ],
+        "failed": false
+      }
+    ],
+    "alerts": [],
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        8
+      ],
+      "/chatbox/input": [
+        [
+          "Yesterday I went to the new cafe near the station, and the atmosphere was wonderful. The coffee was a little expensive, but the cheesecake was",
+          true,
+          false
+        ],
+        [
+          "the best I have had this year. They also have a quiet room upstairs with big windows, so next weekend I would like to go there again with",
+          true,
+          false
+        ],
+        [
+          "everyone, sit by the window, talk about our next trip, and maybe try the strawberry cake as well.",
+          true,
+          false
+        ]
+      ],
+      "/chatbox/typing": [
+        true,
+        false
+      ]
+    },
+    "scenes": [
+      [],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "어제 새로 생긴 카페에 갔는데 분위기가 정말 좋았어요.",
+              "language": "ko"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "어제 새로 생긴 카페에 갔는데 분위기가 정말 좋았어요.",
+              "language": "ko"
+            },
+            {
+              "text": "Yesterday I went to the new cafe near the station, and the atmosphere was wonderful. The coffee was a little expensive, but the cheesecake was the best I have had this year. They also have a quiet room upstairs with big windows, so next weekend I would like to go there again with everyone, sit by the window, talk about our next trip, and maybe try the strawberry cake as well.",
+              "language": "en"
+            }
+          ]
+        }
+      ],
+      []
+    ]
+  }
+}

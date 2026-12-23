@@ -64,6 +64,9 @@
         "status": "applied"
       }
     ],
+    "requests": [
+      "<input>\n안녕하세요, 오늘 뭐 해요?\n</input>"
+    ],
     "conversation": [
       {
         "channel": "self",

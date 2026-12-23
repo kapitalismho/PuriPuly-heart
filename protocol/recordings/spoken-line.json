@@ -80,6 +80,9 @@
         "status": "applied"
       }
     ],
+    "requests": [
+      "<input>\n응, 그래.\n</input>"
+    ],
     "conversation": [
       {
         "channel": "self",

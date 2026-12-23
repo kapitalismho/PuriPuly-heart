@@ -7,10 +7,29 @@ python scripts/protocol/replay.py --record           keep what this core does as
 
 A recording names fixed text or recorded speech, what the stand-in recognition and translation
 services answer, the commands a client sends, and what must come out: command results, the
-conversation, OSC messages and caption scenes.
+translation requests with their context, the conversation, OSC messages and caption scenes.
+
+A translation is a text, a text for each language, or {"text": ...} or {"error": status}, both
+with "after": seconds. The steps:
+
+{"command": name, "arguments": {...}}  "client" names who sends it, "wait": false sends the next
+                                       step at once, "based_on" names a remembered revision
+{"remember": name}                     keep the settings revision every client sees now
+{"asked": count}                       wait for this many translation requests
+{"conversation": count}                wait for this many finished lines
+{"quiet": seconds}                     wait until nothing has come out for this long
+{"kill": "core"}                       end the core without warning and start it again
+{"kill": "window"}                     vanish without a farewell; nothing the core sends afterwards
+                                       is compared, only that all its processes end
+
+"clients" lists the clients, the first being the window; at the end each must hold the same state,
+and "disagrees" names the sections that differ. "settings" lists settings whose final
+values are compared, or "presets" for the slots.
 
 A core under test is run as COMMAND --config FILE run-headless --attended, prints a LaunchReport,
-speaks the client protocol, and honours the variables described in stand_in_core.py.
+speaks the client protocol, and honours the variables described in stand_in_core.py. One that talks
+to its caption renderers over standard input and output starts the program in
+PURIPULY_STAND_IN_RENDERER instead of them, see stand_in_renderer.py.
 """
 
 from __future__ import annotations
@@ -33,15 +52,26 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from client import CoreClient, LaunchedCore
+import psutil
+from client import CoreClient, LaunchedCore, ProtocolFailure
 
 ROOT = Path(__file__).resolve().parents[2]
 RECORDINGS = ROOT / "protocol/recordings"
 REVISED = ("settings.apply", "languages.swap", "prompt.reset")
+SLOT_REVISED = ("presets.apply", "presets.save", "presets.clear", "presets.rename")
 QUIET_SECONDS = 1.2
 LIMIT_SECONDS = 40.0
 TRANSLATION_SECONDS = 0.5
+KILLED_SECONDS = 5.0
+ABANDONED_SECONDS = 5.0
+ABANDONED_ON_PORT_SECONDS = 45.0
 SETTINGS = RECORDINGS / "profile/settings.json"
+RENDERER = [
+    sys._base_executable,
+    "-I",
+    "-S",
+    str(Path(__file__).resolve().with_name("stand_in_renderer.py")),
+]
 
 
 class Services:
@@ -52,6 +82,8 @@ class Services:
 
     def __init__(self, heard: list[str], translations: Mapping[str, Any]) -> None:
         remaining = list(heard)
+        asked: list[str] = []
+        self.asked = asked
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_args: object) -> None:
@@ -62,8 +94,9 @@ class Services:
                 self.send_response(status)
                 self.send_header("content-type", "application/json")
                 self.send_header("content-length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                with contextlib.suppress(ConnectionError):
+                    self.end_headers()
+                    self.wfile.write(body)
 
             def do_GET(self) -> None:
                 self.answer(200, {"object": "list", "data": [{"id": "stand-in"}]})
@@ -73,10 +106,12 @@ class Services:
                 if self.path.endswith("/transcriptions"):
                     self.answer(200, {"text": remaining.pop(0) if remaining else ""})
                     return
-                text, turn = translate(json.loads(body))
-                time.sleep(TRANSLATION_SECONDS * turn)
-                if text is None:
-                    self.answer(500, {"error": {"message": "stand-in failure"}})
+                request = json.loads(body)
+                asked.append(request["messages"][-1]["content"])
+                answer = translate(request)
+                time.sleep(answer["after"])
+                if "error" in answer:
+                    self.answer(answer["error"], {"error": {"message": "stand-in failure"}})
                     return
                 self.answer(
                     200,
@@ -87,7 +122,7 @@ class Services:
                         "choices": [
                             {
                                 "index": 0,
-                                "message": {"role": "assistant", "content": text},
+                                "message": {"role": "assistant", "content": answer["text"]},
                                 "finish_reason": "stop",
                             }
                         ],
@@ -95,17 +130,21 @@ class Services:
                     },
                 )
 
-        def translate(request: Mapping[str, Any]) -> tuple[str | None, int]:
+        def translate(request: Mapping[str, Any]) -> dict[str, Any]:
             asked = request["messages"][-1]["content"]
-            answer = next((value for text, value in translations.items() if text in asked), None)
-            if not isinstance(answer, dict):
-                return answer, 1
-            wording = json.dumps(request["messages"], ensure_ascii=False)
-            return next(
-                (text, turn)
-                for turn, (language, text) in enumerate(answer.items(), 1)
-                if language in wording
-            )
+            known = max(translations, key=asked.rfind, default="")
+            answer = (translations[known] if known and known in asked else None) or {"error": 500}
+            turn = 1
+            if isinstance(answer, dict) and not answer.keys() & {"text", "error"}:
+                wording = json.dumps(request["messages"], ensure_ascii=False)
+                answer, turn = next(
+                    (text, turn)
+                    for turn, (language, text) in enumerate(answer.items(), 1)
+                    if language in wording
+                )
+            if isinstance(answer, str):
+                answer = {"text": answer}
+            return {"after": TRANSLATION_SECONDS * turn, **answer}
 
         self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self._server.server_port}/v1"
@@ -238,67 +277,208 @@ async def until(condition: Callable[[], bool], what: str) -> None:
         raise TimeoutError(f"the core never reached: {what}") from None
 
 
-async def perform(recording: Mapping[str, Any], core: list[str], directory: Path) -> dict[str, Any]:
-    services = Services(recording.get("heard", []), recording.get("translations", {}))
-    outputs = Outputs(directory / "scenes.jsonl")
-    config = directory / "settings.json"
-    settings = json.loads(SETTINGS.read_text(encoding="utf-8"))
-    settings["intent"]["osc"].update(
-        connection_mode="manual",
-        port=outputs.port,
-        send_port=outputs.port,
-        receive_port=free_port(),
-    )
-    config.write_text(json.dumps(settings), encoding="utf-8")
-    environment = isolated_environment(directory / "profile")
-    environment["PURIPULY_STAND_IN_SCENES"] = str(directory / "scenes.jsonl")
-    for sound in ("microphone", "loopback"):
-        path = recording.get(sound)
-        environment[f"PURIPULY_STAND_IN_{sound.upper()}"] = str(ROOT / path) if path else ""
-    command = [*core, "--config", str(config), "run-headless", "--attended"]
-    results: list[dict[str, Any]] = []
-    try:
-        async with (
-            LaunchedCore(command, env=environment) as launched,
-            CoreClient(launched.report, name="replay", attend=True, feeds=("conversation",)) as app,
-        ):
+def processes(pid: int) -> list[psutil.Process]:
+    first = psutil.Process(pid)
+    return [first, *first.children(recursive=True)]
 
-            def settled_entries() -> int:
-                entries = app.items("conversation")
-                return sum(bool(entry["translations"]) or entry["failed"] for entry in entries)
 
-            for step in recording["steps"]:
-                if "conversation" in step:
-                    wanted = step["conversation"]
-                    await until(
-                        lambda count=wanted: settled_entries() >= count,
-                        f"{wanted} finished conversation entries",
-                    )
-                    continue
-                arguments = json.loads(
-                    json.dumps(step.get("arguments", {})).replace("$services", services.url)
-                )
-                name = step["command"]
-                answer = await app.command(
-                    name, revision=app.revision if name in REVISED else None, **arguments
-                )
-                results.append({"command": name, **outcome(answer)})
-            quiet_since, seen = time.monotonic(), (outputs.poll(), app.version)
-            while time.monotonic() - quiet_since < QUIET_SECONDS:
-                await asyncio.sleep(0.05)
-                now = (outputs.poll(), app.version)
-                if now != seen:
-                    quiet_since, seen = time.monotonic(), now
-            return {
-                "results": results,
-                "conversation": [conversation_entry(item) for item in app.items("conversation")],
-                "alerts": [alert["message"]["id"] for alert in app.sections["alerts"]],
-                "osc": outputs.osc(),
-                "scenes": outputs.scenes(),
+async def ended(family: list[psutil.Process], seconds: float) -> list[str]:
+    names = {process.pid: process.name() for process in family}
+    _, alive = await asyncio.to_thread(psutil.wait_procs, family, timeout=seconds)
+    for process in alive:
+        with contextlib.suppress(psutil.NoSuchProcess):
+            process.kill()
+    return sorted(names[process.pid] for process in alive)
+
+
+class Play:
+    def __init__(self, recording: Mapping[str, Any], core: list[str], directory: Path) -> None:
+        self._recording = recording
+        self._services = Services(recording.get("heard", []), recording.get("translations", {}))
+        self._outputs = Outputs(directory / "scenes.jsonl")
+        config = directory / "settings.json"
+        settings = json.loads(SETTINGS.read_text(encoding="utf-8"))
+        settings["intent"]["osc"].update(
+            connection_mode="manual",
+            port=self._outputs.port,
+            send_port=self._outputs.port,
+            receive_port=free_port(),
+        )
+        config.write_text(json.dumps(settings), encoding="utf-8")
+        self._environment = isolated_environment(directory / "profile")
+        self._environment["PURIPULY_STAND_IN_SCENES"] = str(directory / "scenes.jsonl")
+        self._environment["PURIPULY_STAND_IN_RENDERER"] = json.dumps(RENDERER)
+        for sound in ("microphone", "loopback"):
+            path = recording.get(sound)
+            self._environment[f"PURIPULY_STAND_IN_{sound.upper()}"] = (
+                str(ROOT / path) if path else ""
+            )
+        self._command = [*core, "--config", str(config), "run-headless", "--attended"]
+        self._launched: LaunchedCore | None = None
+        self._clients: dict[str, CoreClient] = {}
+        self._remembered: dict[str, dict[str, int]] = {}
+        self._results: list[dict[str, Any] | asyncio.Task[dict[str, Any]]] = []
+
+    @property
+    def _app(self) -> CoreClient:
+        return next(iter(self._clients.values()))
+
+    async def run(self) -> dict[str, Any]:
+        try:
+            await self._start()
+            for step in self._recording["steps"]:
+                if step.get("kill") == "window":
+                    return await self._kill_window()
+                await self._step(step)
+            await self._quiet(QUIET_SECONDS)
+            return await self._outcome()
+        finally:
+            await self._stop()
+            self._outputs.close()
+            self._services.close()
+
+    async def _start(self) -> None:
+        launched = LaunchedCore(self._command, env=self._environment)
+        self._launched = await launched.__aenter__()
+        for name in self._recording.get("clients", ["replay"]):
+            client = CoreClient(
+                self._launched.report,
+                name=name,
+                attend=not self._clients,
+                feeds=("conversation",),
+            )
+            await client.connect()
+            self._clients[name] = client
+
+    async def _stop(self) -> None:
+        for client in reversed(self._clients.values()):
+            await client.close()
+        self._clients = {}
+        if self._launched is not None:
+            await self._launched.__aexit__()
+            self._launched = None
+
+    async def _step(self, step: Mapping[str, Any]) -> None:
+        if "command" in step:
+            task = asyncio.create_task(self._run_command(step))
+            self._results.append(task)
+            await (task if step.get("wait", True) else asyncio.sleep(0))
+        elif "remember" in step:
+            self._remembered[step["remember"]] = {
+                name: client.revision for name, client in self._clients.items()
             }
-    finally:
-        outputs.close()
-        services.close()
+        elif "asked" in step:
+            await until(
+                lambda: len(self._services.asked) >= step["asked"],
+                f"{step['asked']} translation requests",
+            )
+        elif "conversation" in step:
+            await until(
+                lambda: self._settled_entries() >= step["conversation"],
+                f"{step['conversation']} finished conversation entries",
+            )
+        elif "quiet" in step:
+            await self._quiet(step["quiet"])
+        else:
+            await self._kill_core()
+
+    async def _run_command(self, step: Mapping[str, Any]) -> dict[str, Any]:
+        sender = step.get("client")
+        client = self._clients[sender] if sender else self._app
+        name = step["command"]
+        arguments = json.loads(
+            json.dumps(step.get("arguments", {})).replace("$services", self._services.url)
+        )
+        if name in SLOT_REVISED:
+            slots = client.sections["presets"]["slots"]
+            slot = next(slot for slot in slots if slot["slot"] == arguments["slot"])
+            arguments["slot_revision"] = slot["revision"]
+        revision = client.revision if name in REVISED else None
+        if "based_on" in step:
+            revision = self._remembered[step["based_on"]][client.name]
+        shown = {"client": sender, "command": name} if sender else {"command": name}
+        try:
+            return {**shown, **outcome(await client.command(name, revision=revision, **arguments))}
+        except ProtocolFailure:
+            return {**shown, "lost": True}
+
+    def _settled_entries(self) -> int:
+        entries = self._app.items("conversation")
+        return sum(bool(entry["translations"]) or entry["failed"] for entry in entries)
+
+    async def _quiet(self, seconds: float) -> None:
+        quiet_since, seen = time.monotonic(), (self._outputs.poll(), self._app.version)
+        while time.monotonic() - quiet_since < seconds:
+            await asyncio.sleep(0.05)
+            now = (self._outputs.poll(), self._app.version)
+            if now != seen:
+                quiet_since, seen = time.monotonic(), now
+
+    def _kept(self) -> dict[str, Any]:
+        sections = self._app.sections
+        slots = sections.get("presets", {}).get("slots", [])
+        shown = ("slot", "alias", "revision", "state", "active", "values")
+        presets = [{name: slot[name] for name in shown} for slot in slots]
+        return {**sections["settings"]["values"], "presets": presets}
+
+    async def _kill_core(self) -> None:
+        family = processes(self._launched.process.pid)
+        before = self._kept()
+        self._launched.process.kill()
+        left = await ended(family, KILLED_SECONDS)
+        for client in self._clients.values():
+            await client.vanish()
+        self._clients = {}
+        await self._stop()
+        await self._start()
+        with contextlib.suppress(TimeoutError):
+            await until(lambda: self._kept() == before, "the settings it had")
+        after = self._kept()
+        self._results.append(
+            {
+                "killed": "core",
+                "left": left,
+                "changed": [name for name in before if after[name] != before[name]],
+            }
+        )
+
+    async def _kill_window(self) -> dict[str, Any]:
+        self._outputs.poll()
+        outcome = await self._outcome()
+        family = processes(self._launched.process.pid)
+        for client in self._clients.values():
+            await client.vanish()
+        self._clients = {}
+        self._launched.abandon()
+        on_port = "port" in self._launched.report
+        left = await ended(family, ABANDONED_ON_PORT_SECONDS if on_port else ABANDONED_SECONDS)
+        outcome["results"].append({"killed": "window", "left": left})
+        return outcome
+
+    async def _outcome(self) -> dict[str, Any]:
+        app = self._app
+        kept = self._kept()
+        watched = self._recording.get("settings")
+        others = {
+            client.name: [
+                name for name in app.sections if client.sections[name] != app.sections[name]
+            ]
+            for client in self._clients.values()
+            if client is not app
+        }
+        return {
+            "results": [
+                await result if isinstance(result, asyncio.Task) else result
+                for result in self._results
+            ],
+            **({"settings": {name: kept[name] for name in watched}} if watched else {}),
+            **({"disagrees": others} if others else {}),
+            "requests": list(self._services.asked),
+            "conversation": [conversation_entry(item) for item in app.items("conversation")],
+            "alerts": [alert["message"]["id"] for alert in app.sections["alerts"]],
+            "osc": self._outputs.osc(),
+            "scenes": self._outputs.scenes(),
+        }
 
 
 def outcome(answer: Mapping[str, Any]) -> dict[str, Any]:
@@ -319,9 +499,9 @@ async def replay(path: Path, core: list[str], *, record: bool) -> bool:
     recording = json.loads(path.read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix="replay-", ignore_cleanup_errors=True) as directory:
         try:
-            actual = await perform(recording, core, Path(directory))
-        except TimeoutError as exc:
-            print(f"differs  {path.stem}: {exc}")
+            actual = await Play(recording, core, Path(directory)).run()
+        except Exception as exc:
+            print(f"differs  {path.stem}: {type(exc).__name__}: {exc}")
             return False
     if record:
         recording["expected"] = actual
