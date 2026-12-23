@@ -180,6 +180,7 @@
   "settings.cloud_free_tier.inactive": "Только автовыбор",
   "settings.speaker_diarization": "Распознавание говорящего",
   "settings.speaker_diarization.inactive": "Только Soniox / ElevenLabs",
+  "settings.managed_trial_usage.remaining_placeholder": "Проверка",
   "settings.managed_trial_usage.remaining": "{percent}% осталось",
   "settings.managed_key.title": "Управляемый ключ",
   "settings.reset_prompt": "Сбросить промпт",

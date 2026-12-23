@@ -180,6 +180,7 @@
   "settings.cloud_free_tier.inactive": "자동 선택 전용",
   "settings.speaker_diarization": "화자 인식",
   "settings.speaker_diarization.inactive": "Soniox / ElevenLabs\n전용",
+  "settings.managed_trial_usage.remaining_placeholder": "확인 중",
   "settings.managed_trial_usage.remaining": "{percent}% 남음",
   "settings.managed_key.title": "매니지드 키",
   "settings.reset_prompt": "프롬프트 초기화",

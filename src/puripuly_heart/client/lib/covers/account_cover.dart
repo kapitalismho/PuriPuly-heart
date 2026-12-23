@@ -99,10 +99,7 @@ class AccountKeys extends StatelessWidget {
                       share: (left ?? 0) / 100,
                       child: FitText(
                         left == null
-                            ? app.text(
-                                'settings.managed_trial_usage'
-                                '.remaining_placeholder',
-                              )
+                            ? app.text('settings.managed_trial_usage.remaining_placeholder')
                             : app.text(
                                 'settings.managed_trial_usage.remaining',
                                 {'percent': left},

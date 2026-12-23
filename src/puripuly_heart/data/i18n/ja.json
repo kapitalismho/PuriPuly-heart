@@ -180,6 +180,7 @@
   "settings.cloud_free_tier.inactive": "自動選択専用",
   "settings.speaker_diarization": "話者認識",
   "settings.speaker_diarization.inactive": "Soniox / ElevenLabs\n専用",
+  "settings.managed_trial_usage.remaining_placeholder": "確認中",
   "settings.managed_trial_usage.remaining": "{percent}% 残り",
   "settings.managed_key.title": "マネージドキー",
   "settings.reset_prompt": "プロンプト初期化",

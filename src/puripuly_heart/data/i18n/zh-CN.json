@@ -180,6 +180,7 @@
   "settings.cloud_free_tier.inactive": "仅自动选择",
   "settings.speaker_diarization": "说话人识别",
   "settings.speaker_diarization.inactive": "仅限\nSoniox / ElevenLabs",
+  "settings.managed_trial_usage.remaining_placeholder": "查询中",
   "settings.managed_trial_usage.remaining": "剩余 {percent}%",
   "settings.managed_key.title": "托管密钥",
   "settings.reset_prompt": "重置提示词",
