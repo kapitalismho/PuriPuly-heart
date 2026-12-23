@@ -17,7 +17,7 @@ use crate::failure::{self, category_text};
 use crate::http::{Incoming, Outgoing};
 use crate::race::{self, Effect, Outcome, Racing, RouteOwner, Routes, Runner};
 use crate::service::{CompatibleServer, OpenRouterKey, OpenRouterModel, Provider, ServiceConfig};
-use crate::translator::{Disposition, Kind, Neighbours, Reporter, Request};
+use crate::translator::{Disposition, Kind, Neighbours, Reporter, Request, gemma_prefix};
 use crate::verify::{KeyCheck, verification_message};
 use crate::{answer, language, prompt};
 use puripuly_network::{Secret, TransportError};
@@ -253,6 +253,27 @@ fn prompts_are_rendered_as_python_renders_them() {
             },
         );
         assert_eq!(rendered.unwrap(), text(&case["rendered"]), "{case:#}");
+    }
+}
+
+#[test]
+fn gemma_gets_the_prompt_python_gives_it() {
+    for case in list(&values("../gemma/prompts.json")) {
+        let prefix = gemma_prefix(&Request {
+            channel: channel(&case["channel"]),
+            kind: Kind::Final,
+            neighbours: Neighbours::default(),
+            source: Text {
+                text: "".into(),
+                language: text(&case["source"]).into(),
+            },
+            target_language: text(&case["target"]).into(),
+            context: Vec::new(),
+            prompt: case["prompt"].as_str().map(Arc::from),
+            participants: None,
+        });
+        let system = prefix.ok().map(|prefix| prefix.system.clone());
+        assert_eq!(system.as_deref(), case["system"].as_str(), "{case:#}");
     }
 }
 

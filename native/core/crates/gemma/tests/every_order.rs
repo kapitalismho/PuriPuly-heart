@@ -8,6 +8,7 @@ use puripuly_gemma::machine::{
 };
 use puripuly_gemma::slot::{Heard, Task, View};
 use puripuly_gemma::{Model, Prefix, Route, Selection, Trouble};
+use puripuly_models::Package;
 
 const DRAIN: usize = 200;
 
@@ -41,6 +42,7 @@ enum Input {
 enum Choice {
     Cpu,
     Gpu,
+    Large,
 }
 
 impl Choice {
@@ -48,6 +50,7 @@ impl Choice {
         match self {
             Self::Cpu => Selection::cpu(),
             Self::Gpu => Selection::gpu(Model::E4b, "auto"),
+            Self::Large => Selection::gpu(Model::Moe26b, "auto"),
         }
     }
 }
@@ -89,6 +92,7 @@ struct World {
     cuda: bool,
     machine: Machine,
     work: Option<Work>,
+    download: Option<Package>,
     child: Option<Child>,
     jobs: BTreeMap<JobId, Job>,
     asked: u64,
@@ -117,6 +121,7 @@ impl World {
             cuda,
             machine: Machine::default(),
             work: None,
+            download: None,
             child: None,
             jobs: BTreeMap::new(),
             asked: 0,
@@ -158,6 +163,11 @@ impl World {
         Some(Event::Ask(job))
     }
 
+    fn finished(&mut self) -> Option<Work> {
+        self.download = None;
+        self.work.take()
+    }
+
     fn hear(&mut self, slot: SlotId, heard: Heard) -> Option<Event> {
         let place = self.place(slot)?;
         place.talk.take()?;
@@ -189,13 +199,13 @@ impl World {
                 Event::Withdraw(self.jobs.pop_first()?.0)
             }
             Input::WithdrawFirst => return None,
-            Input::WorkDone => match self.work.take()? {
+            Input::WorkDone => match self.finished()? {
                 Work::Model => Event::Fetched(Ok(())),
                 Work::Gpu if self.cuda => Event::Examined(Ok(Examined::RunsCuda)),
                 Work::Gpu => Event::Examined(Ok(Examined::VulkanOnly)),
                 Work::Cuda => Event::CudaFetched(Ok(true)),
             },
-            Input::WorkFails => match self.work.take()? {
+            Input::WorkFails => match self.finished()? {
                 Work::Model => Event::Fetched(Err(Trouble::NotReady)),
                 Work::Gpu => Event::Examined(Err(Trouble::UnknownGpu)),
                 Work::Cuda => Event::CudaFetched(Err(Trouble::NotReady)),
@@ -310,13 +320,26 @@ impl World {
         let trail = self.trail.clone();
         for effect in self.machine.on_event(self.now, event) {
             match effect {
-                Effect::Fetch { .. } => {
+                Effect::Fetch { model, download } => {
                     assert!(self.work.is_none() && self.child.is_none(), "{trail:?}");
                     self.work = Some(Work::Model);
+                    self.download = download.then(|| model.package());
                 }
                 Effect::Examine => self.work = Some(Work::Gpu),
-                Effect::FetchCuda { .. } => self.work = Some(Work::Cuda),
-                Effect::DropWork => assert!(self.work.take().is_some(), "{trail:?}"),
+                Effect::FetchCuda { download } => {
+                    self.work = Some(Work::Cuda);
+                    self.download = download.then_some(Package::LlamaCuda);
+                }
+                Effect::DropWork { download, for_good } => {
+                    assert!(self.work.take().is_some(), "{trail:?}");
+                    assert_eq!(
+                        download,
+                        self.download.take(),
+                        "{trail:?}: another download"
+                    );
+                    let cancelled = trail.last() == Some(&Input::Cancel);
+                    assert_eq!(for_good, cancelled, "{trail:?}");
+                }
                 Effect::Start(route) => {
                     assert!(self.child.is_none(), "{trail:?}: two servers");
                     assert!(self.work.is_none(), "{trail:?}");
@@ -426,6 +449,9 @@ impl World {
             assert!(!alive, "{trail:?}: a released server stays");
             assert!(self.jobs.is_empty(), "{trail:?}");
         }
+        if input == Input::Vacate && !self.machine.is_needed() {
+            assert!(!alive && self.jobs.is_empty(), "{trail:?}: still in use");
+        }
         if self.machine.progress() == puripuly_gemma::machine::Progress::Off {
             assert!(self.child.is_none(), "{trail:?}: off with a server");
             assert!(
@@ -490,7 +516,7 @@ fn on_every_slot(slots: usize, inputs: &[Input], kinds: &[fn(SlotId) -> Input]) 
     inputs.iter().copied().chain(each).collect()
 }
 
-use Choice::{Cpu, Gpu};
+use Choice::{Cpu, Gpu, Large};
 use Input::*;
 
 #[test]
@@ -500,6 +526,7 @@ fn starting_changing_and_stopping_in_every_order() {
         &[
             Want(Gpu, 'a'),
             Want(Cpu, 'a'),
+            Want(Large, 'a'),
             Unwant(true),
             Unwant(false),
             Cancel,
@@ -592,6 +619,7 @@ fn long_random_runs_answer_everybody() {
             Want(Gpu, 'a'),
             Want(Gpu, 'b'),
             Want(Cpu, 'a'),
+            Want(Large, 'a'),
             Unwant(true),
             Cancel,
             Vacate,
@@ -631,5 +659,45 @@ fn long_random_runs_answer_everybody() {
             }
         }
         world.drain();
+    }
+}
+
+#[test]
+fn a_ready_slot_is_taken_before_one_that_still_warms() {
+    let warming = after(
+        false,
+        &[
+            Want(Gpu, 'a'),
+            WorkDone,
+            WorkDone,
+            Ready,
+            Finishes(0),
+            Finishes(0),
+            Finishes(0),
+            Ask(Gpu, 'a'),
+            Finishes(0),
+            Ask(Gpu, 'a'),
+            Finishes(0),
+        ],
+    );
+    let places = warming.child.expect("a server").places;
+    let working = places.map(|place| place.talk.is_some());
+    assert_eq!(working, [true, true, false]);
+}
+
+#[test]
+fn cuda_is_avoided_once_after_a_crash_unless_gemma_was_let_go() {
+    let ready = [Ready, Finishes(0), Finishes(0), Finishes(0)];
+    let found = [WorkDone, WorkDone, WorkDone];
+    for (between, route) in [
+        (&[Want(Gpu, 'a')][..], Route::Vulkan),
+        (&[Unwant(true), Want(Gpu, 'a')], Route::Vulkan),
+        (&[Unwant(true), ToNextWake, Want(Gpu, 'a')], Route::Cuda),
+        (&[Unwant(false), Want(Gpu, 'a')], Route::Cuda),
+    ] {
+        let crash = [&[Want(Gpu, 'a')], &found[..], &ready, &[Dies]].concat();
+        let looks = if route == Route::Cuda { 3 } else { 2 };
+        let world = after(true, &[&crash[..], between, &found[..looks]].concat());
+        assert_eq!(world.child.expect("a server").route, route, "{between:?}");
     }
 }

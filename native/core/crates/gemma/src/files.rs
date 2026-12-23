@@ -1,5 +1,6 @@
 use std::path::PathBuf;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
+use std::task::{Context, Waker};
 
 use puripuly_base::{Failure, FailureCategory};
 use puripuly_models::{ModelsHandle, Package, Status};
@@ -20,7 +21,7 @@ pub trait Files: Send + Sync + 'static {
 
     fn cuda(&self, download: bool) -> Waiting<Result<Option<PathBuf>, Trouble>>;
 
-    fn stop(&self, package: Package);
+    fn stop(&self, package: Package, for_good: bool);
 
     fn progress(&self, package: Package) -> Option<Found>;
 
@@ -53,9 +54,13 @@ impl Files for ModelsHandle {
         })
     }
 
-    fn stop(&self, package: Package) {
-        let models = self.clone();
-        tokio::spawn(async move { models.cancel(package).await });
+    fn stop(&self, package: Package, for_good: bool) {
+        if for_good {
+            let mut asked = pin!(self.cancel(package));
+            let _ = asked.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        } else {
+            self.pause(package);
+        }
     }
 
     fn progress(&self, package: Package) -> Option<Found> {

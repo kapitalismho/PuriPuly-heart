@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use puripuly_base::Time;
+use puripuly_models::Package;
 
 use crate::choice::{Model, Prefix, Reason, Route, Selection};
 use crate::llama::Reply;
@@ -67,7 +68,10 @@ pub enum Effect {
     FetchCuda {
         download: bool,
     },
-    DropWork,
+    DropWork {
+        download: Option<Package>,
+        for_good: bool,
+    },
     Start(Route),
     Kill,
     Do(SlotId, Task),
@@ -137,6 +141,7 @@ struct Demand {
 pub struct Machine {
     phase: Phase,
     setup: Option<Selection>,
+    downloading: Option<Package>,
     route: Route,
     reason: Option<Reason>,
     slots: [Slot; SLOTS],
@@ -155,6 +160,7 @@ impl Default for Machine {
         Self {
             phase: Phase::Off,
             setup: None,
+            downloading: None,
             route: Route::Cpu,
             reason: None,
             slots: std::array::from_fn(Slot::new),
@@ -183,6 +189,10 @@ impl Machine {
 
     pub fn wanted(&self) -> Option<&Wanted> {
         self.demand.as_ref().map(|demand| &demand.wanted)
+    }
+
+    pub fn is_needed(&self) -> bool {
+        self.demand.is_some() && !matches!(self.outcome, Outcome::Failed(_))
     }
 
     pub fn is_preparing(&self) -> bool {
@@ -247,8 +257,10 @@ impl Machine {
                 }
             }
             Event::Vacate => {
-                if self.demand.is_none() {
-                    self.release(now, Trouble::Released, &mut effects);
+                if !self.is_needed() {
+                    self.refuse(|_| true, &Trouble::Released, &mut effects);
+                    self.abandon(now, &Trouble::Released, &mut effects);
+                    self.cuda_broke = None;
                 }
             }
             Event::Ask(job) => {
@@ -313,8 +325,7 @@ impl Machine {
             effects.push(Effect::Prepared(Err(Trouble::Superseded)));
         }
         if wanted.download && !self.downloads() && matches!(self.phase, Phase::Getting(_)) {
-            effects.push(Effect::DropWork);
-            self.phase = Phase::Off;
+            self.drop_work(false, effects);
         }
         self.demand = Some(Demand {
             wanted,
@@ -331,6 +342,7 @@ impl Machine {
                     .is_some_and(|setup| setup.device().is_some()) =>
             {
                 self.phase = Phase::Getting(Work::Gpu);
+                self.downloading = None;
                 effects.push(Effect::Examine);
             }
             Ok(()) => self.start(now, Route::Cpu, effects),
@@ -358,10 +370,10 @@ impl Machine {
         {
             self.reason = Some(Reason::CudaBroke);
         } else if found == Examined::RunsCuda {
+            let download = self.downloads();
             self.phase = Phase::Getting(Work::Cuda);
-            effects.push(Effect::FetchCuda {
-                download: self.downloads(),
-            });
+            self.downloading = download.then_some(Package::LlamaCuda);
+            effects.push(Effect::FetchCuda { download });
             return;
         }
         self.start(now, Route::Vulkan, effects);
@@ -479,11 +491,19 @@ impl Machine {
         let used = self.demand.is_some()
             || !self.queue.is_empty()
             || self.slots.iter().any(|slot| slot.job().is_some());
-        if used || self.phase != Phase::Up {
+        let remains = match self.phase {
+            Phase::Up => true,
+            Phase::Off => self.cuda_broke.is_some(),
+            _ => false,
+        };
+        if used || !remains {
             self.unused_since = None;
         } else if now >= self.unused_since.get_or_insert(now).after(LINGER_MS) {
             self.unused_since = None;
-            self.kill(now, Next::Nothing, effects);
+            self.cuda_broke = None;
+            if self.phase == Phase::Up {
+                self.kill(now, Next::Nothing, effects);
+            }
         }
     }
 
@@ -514,9 +534,13 @@ impl Machine {
         }
         let mut waiting = std::mem::take(&mut self.queue);
         while let Some(job) = waiting.pop_front() {
+            let ready = self
+                .slots
+                .iter()
+                .any(|slot| slot.is_free() && slot.resident.as_ref() == Some(&job.prefix));
             let warming = (0..SLOTS)
                 .find(|&at| !spoken_for[at] && self.slots[at].warming() == Some(&job.prefix));
-            if let Some(at) = warming {
+            if let Some(at) = warming.filter(|_| !ready) {
                 spoken_for[at] = true;
                 self.queue.push_back(job);
                 continue;
@@ -586,14 +610,21 @@ impl Machine {
             && needed
             && self.phase == Phase::Off
         {
-            effects.push(Effect::Fetch {
-                model: selection.model(),
-                download: self.downloads(),
-            });
+            let (model, download) = (selection.model(), self.downloads());
+            effects.push(Effect::Fetch { model, download });
+            self.downloading = download.then(|| model.package());
             self.setup = Some(selection);
             self.reason = None;
             self.phase = Phase::Getting(Work::Model);
         }
+    }
+
+    fn drop_work(&mut self, for_good: bool, effects: &mut Vec<Effect>) {
+        effects.push(Effect::DropWork {
+            download: self.downloading.take(),
+            for_good,
+        });
+        self.phase = Phase::Off;
     }
 
     fn start(&mut self, now: Time, route: Route, effects: &mut Vec<Effect>) {
@@ -656,6 +687,7 @@ impl Machine {
         }
         self.demand = None;
         self.outcome = Outcome::None;
+        self.cuda_broke = None;
         self.refuse(|_| true, &trouble, effects);
         self.abandon(now, &trouble, effects);
     }
@@ -664,8 +696,7 @@ impl Machine {
         match &mut self.phase {
             Phase::Off => {}
             Phase::Getting(_) => {
-                effects.push(Effect::DropWork);
-                self.phase = Phase::Off;
+                self.drop_work(*trouble == Trouble::Cancelled, effects);
             }
             Phase::Starting { .. } => self.kill(now, Next::Nothing, effects),
             Phase::Up => {

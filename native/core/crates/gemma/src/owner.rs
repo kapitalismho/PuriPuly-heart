@@ -192,12 +192,12 @@ impl GemmaHandle {
         self.status.clone()
     }
 
-    pub async fn prepare(
+    pub fn prepare(
         &self,
         selection: Selection,
         prefix: Arc<Prefix>,
         download: bool,
-    ) -> Result<(), Failure> {
+    ) -> impl Future<Output = Result<(), Failure>> + Send + use<> {
         let wanted = Wanted {
             selection,
             prefix,
@@ -205,25 +205,27 @@ impl GemmaHandle {
         };
         let (reply, answer) = oneshot::channel();
         let _ = self.requests.send(Request::Prepare(wanted, reply));
-        answer
-            .await
-            .unwrap_or_else(|_| Err(Trouble::Released.failure()))
+        async {
+            answer
+                .await
+                .unwrap_or_else(|_| Err(Trouble::Released.failure()))
+        }
     }
 
     pub fn release(&self, linger: bool) {
         let _ = self.requests.send(Request::Release { linger });
     }
 
-    pub async fn cancel(&self) -> bool {
+    pub fn cancel(&self) -> impl Future<Output = bool> + Send + use<> {
         let (reply, answer) = oneshot::channel();
         let _ = self.requests.send(Request::Cancel(reply));
-        answer.await.unwrap_or(false)
+        async { answer.await.unwrap_or(false) }
     }
 
-    pub async fn vacate(&self, package: Package) -> bool {
+    pub fn vacate(&self, package: Package) -> impl Future<Output = bool> + Send + use<> {
         let (reply, answer) = oneshot::channel();
         let _ = self.requests.send(Request::Vacate(package, reply));
-        answer.await.unwrap_or(true)
+        async { answer.await.unwrap_or(true) }
     }
 
     pub async fn adapters(&self) -> Vec<Adapter> {
@@ -441,11 +443,8 @@ impl Owner {
             Package::LlamaCuda => self.uses_cuda(),
             package => selection.model().package() == package,
         };
-        if self
-            .machine
-            .wanted()
-            .is_some_and(|wanted| needed(&wanted.selection))
-        {
+        let wanted = self.machine.wanted().filter(|_| self.machine.is_needed());
+        if wanted.is_some_and(|wanted| needed(&wanted.selection)) {
             self.reply(reply, false);
         } else if self.machine.setup().is_some_and(needed) {
             self.vacating.push(reply);
@@ -586,9 +585,11 @@ impl Owner {
                 let found = self.files.cuda(download);
                 self.working = Some(Box::pin(async move { Got::Cuda(found.await) }));
             }
-            Effect::DropWork => {
+            Effect::DropWork { download, for_good } => {
                 self.working = None;
-                self.stop_downloads();
+                if let Some(package) = download {
+                    self.files.stop(package, for_good);
+                }
             }
             Effect::Start(route) => self.launch(route),
             Effect::Kill => {
@@ -631,15 +632,6 @@ impl Owner {
                 reason.as_str(),
                 trouble.failure().code,
             ),
-        }
-    }
-
-    fn stop_downloads(&self) {
-        let model = self.machine.setup().map(|setup| setup.model().package());
-        for package in model.into_iter().chain([Package::LlamaCuda]) {
-            if self.files.progress(package).is_some() {
-                self.files.stop(package);
-            }
         }
     }
 

@@ -10,7 +10,7 @@ module gemma {
   const JOBS: int
   const PASSING_TIMES: Set[int]
 
-  type Job = { who: int, id: int }
+  type Job = { who: int, id: int, model: int }
 
   type Slot = {
     doing: str,
@@ -29,7 +29,10 @@ module gemma {
     route: str,
     after: str,
     leaving: str,
+    model: int,
+    loading: int,
     wanted: int,
+    wantedModel: int,
     pending: bool,
     queue: List[Job],
     slots: int -> Slot,
@@ -42,12 +45,16 @@ module gemma {
 
   pure val CHANNELS = Set(0, 1)
   pure val SLOTS = Set(0, 1, 2)
+  pure val SMALL = 0
+  pure val LARGE = 1
   pure val EMPTY: Slot = { doing: "free", who: -1, id: -1, next: "", holds: -1, used: 0, until: -1, look: -1 }
   pure val WAITS = Set("restoring", "priming", "saving", "templating", "answering", "withdrawn")
 
   var c: Core
   var seen: Seen
   var numbered: int
+  var chosen: int
+  var loads: Set[int]
 
   var lives: bool
   var works: int -> str
@@ -71,7 +78,7 @@ module gemma {
   pure def owedOf(s: Core): Set[Job] = {
     val queued = s.queue.foldl(Set(), (jobs, job) => jobs.union(Set(job)))
     val running = SLOTS.filter(at => s.slots.get(at).hasJob())
-      .map(at => { who: s.slots.get(at).who, id: s.slots.get(at).id })
+      .map(at => { who: s.slots.get(at).who, id: s.slots.get(at).id, model: s.model })
     queued.union(running)
   }
 
@@ -96,18 +103,23 @@ module gemma {
   }
   pure def off(s: Core): Core = { ...s, phase: "off", left: -1, after: "", leaving: "" }
   pure def fallBack(s: Core): Core =
-    if (s.route == "vulkan") s.off().start("cpu") else s.off().disappoint()
+    if (s.route == "vulkan" and s.model == SMALL) s.off().start("cpu") else s.off().disappoint()
 
-  pure def abandon(s: Core): Core =
-    if (s.phase == "model" or s.phase == "gpu") s.tell("drop work", -1).off()
+  pure def dropWork(s: Core, partial: str): Core = {
+    val told = if (s.loading >= 0) s.tell(partial, s.loading) else s
+    { ...told.tell("drop work", -1).off(), loading: -1 }
+  }
+
+  pure def abandon(s: Core, partial: str): Core =
+    if (s.phase == "model" or s.phase == "gpu") s.dropWork(partial)
     else if (s.phase == "starting") s.kill("")
     else if (s.phase == "up") s.failRunning().kill("")
     else if (s.phase == "stopping") { ...s, after: "" }
     else s
 
-  pure def release(s: Core): Core = {
+  pure def release(s: Core, partial: str): Core = {
     val refused = s.disappoint()
-    { ...refused, wanted: -1 }.abandon()
+    { ...refused, wanted: -1 }.abandon(partial)
   }
 
   pure def doubt(s: Core, at: int): Core = {
@@ -208,7 +220,8 @@ module gemma {
     else {
       val done = begun.queue.foldl({ s: { ...begun, queue: [] }, taken: Set(), full: false }, (t, job) => {
         val kept = { ...t.s, queue: t.s.queue.append(job) }
-        val warming = SLOTS.filter(at => not(t.taken.contains(at)) and t.s.slots.get(at).warms() == job.who)
+        val ready = SLOTS.exists(at => t.s.slots.get(at).doing == "free" and t.s.slots.get(at).holds == job.who)
+        val warming = SLOTS.filter(at => not(ready) and not(t.taken.contains(at)) and t.s.slots.get(at).warms() == job.who)
         if (t.full) { ...t, s: kept }
         else if (warming != Set())
           { ...t, s: kept, taken: t.taken.union(Set(warming.fold(9, (least, at) => if (at < least) at else least))) }
@@ -234,14 +247,28 @@ module gemma {
     else s
   }
 
-  pure def settle(s: Core): Core = {
-    val target = s.wanted >= 0 or s.queue.length() > 0
+  pure def target(s: Core): int =
+    if (s.wanted >= 0) s.wantedModel
+    else s.queue.foldl({ id: -1, model: -1 }, (newest, job) =>
+      if (job.id > newest.id) { id: job.id, model: job.model } else newest).model
+
+  pure def begin(s: Core, model: int): Core =
+    if (s.phase == "off" and (s.pending or s.queue.length() > 0))
+      { ...s.tell("fetch", model), phase: "model", model: model, loading: if (s.pending) model else -1 }
+    else s
+
+  pure def settle(before: Core): Core = {
+    val aim = before.target()
+    val stale = before.queue.select(job => job.model != aim)
+    val s = {
+      ...stale.foldl(before, (t, job) => t.tell("failed", job.id)),
+      queue: before.queue.select(job => job.model == aim),
+    }
     val moved =
-      if (s.phase == "off") {
-        if (s.pending or s.queue.length() > 0) { ...s.tell("fetch", -1), phase: "model" } else s
-      }
-      else if (Set("model", "gpu", "starting").contains(s.phase) and not(target)) s.abandon()
+      if (s.phase == "off") s.begin(aim)
+      else if (Set("model", "gpu", "starting").contains(s.phase) and aim != s.model) s.abandon("keep").begin(aim)
       else if (s.phase == "stuck") s.disappoint()
+      else if (s.phase == "up" and aim >= 0 and aim != s.model) s.abandon("keep")
       else if (s.phase == "up" and s.leaving != "") {
         if (SLOTS.exists(at => s.slots.get(at).isBusy())) s
         else s.kill(if (s.leaving == "fall") "fall" else "")
@@ -305,6 +332,11 @@ module gemma {
       c' = shown,
       seen' = shown.look(),
       lives' = (server or shown.says("start")),
+      loads' = {
+        val kept = loads.filter(model => shown.phase == "model"
+          and not(shown.told.contains(("keep", model))) and not(shown.told.contains(("discard", model))))
+        kept.union(shown.told.filter(word => word._1 == "fetch" and shown.pending).map(word => word._2))
+      },
       works' = SLOTS.mapBy(at =>
         if (ended) "none" else if (shown.posts(at)) "queued" else work.get(at)),
       looks' = if (ended) Set() else {
@@ -318,15 +350,18 @@ module gemma {
     }
   }
 
-  action event(after: Core): bool = all { numbered' = numbered, happens(after, lives, works, looks) }
+  action event(after: Core): bool = all { chosen' = chosen, numbered' = numbered, happens(after, lives, works, looks) }
 
   action init = all {
     c' = {
-      phase: "off", left: -1, route: "vulkan", after: "", leaving: "", wanted: -1, pending: false,
+      phase: "off", left: -1, route: "vulkan", after: "", leaving: "", model: -1, loading: -1,
+      wanted: -1, wantedModel: -1, pending: false,
       queue: [], slots: SLOTS.mapBy(_ => EMPTY), uses: 0, unused: -1, told: Set(),
     },
     seen' = { phase: "off", wakes: -1, preparing: false, serves: false, owed: Set(), told: Set() },
     numbered' = 0,
+    chosen' = SMALL,
+    loads' = Set(),
     lives' = false,
     works' = SLOTS.mapBy(_ => "none"),
     looks' = Set(),
@@ -337,26 +372,33 @@ module gemma {
 
   action userPrepares = {
     nondet who = CHANNELS.oneOf()
-    val replaced = if (c.pending and c.wanted != who) c.quiet().tell("superseded", -1) else c.quiet()
+    nondet model = Set(SMALL, LARGE).oneOf()
+    val same = c.wanted == who and c.wantedModel == model
+    val replaced = if (c.pending and not(same)) c.quiet().tell("superseded", -1) else c.quiet()
     val withoutDownload = Set("model", "gpu").contains(c.phase) and not(c.pending)
-    val begun = if (withoutDownload) replaced.tell("drop work", -1).off() else replaced
-    event({ ...begun, wanted: who, pending: true })
+    val begun = if (withoutDownload) replaced.dropWork("keep") else replaced
+    all {
+      chosen' = model,
+      numbered' = numbered,
+      happens({ ...begun, wanted: who, wantedModel: model, pending: true }, lives, works, looks),
+    }
   }
 
   action userStops = {
     nondet waits = Set(true, false).oneOf()
-    val released = if (not(waits) or c.pending) c.quiet().release() else c.quiet()
+    val released = if (not(waits) or c.pending) c.quiet().release("keep") else c.quiet()
     all { c.wanted >= 0, event({ ...released, wanted: -1 }) }
   }
 
-  action userCancels = all { c.pending, event(c.quiet().release()) }
+  action userCancels = all { c.pending, event(c.quiet().release("discard")) }
 
   action sentenceEnds = {
     nondet who = CHANNELS.oneOf()
     all {
       c.owedOf().filter(job => job.who == who).size() < JOBS,
       numbered' = numbered + 1,
-      happens({ ...c.quiet(), queue: c.queue.append({ who: who, id: numbered }) }, lives, works, looks),
+      chosen' = chosen,
+      happens({ ...c.quiet(), queue: c.queue.append({ who: who, id: numbered, model: chosen }) }, lives, works, looks),
     }
   }
 
@@ -378,7 +420,7 @@ module gemma {
       Set("model", "gpu").contains(c.phase),
       event(
         if (not(good)) c.quiet().off().disappoint()
-        else if (c.phase == "model") { ...c.quiet().tell("examine", -1), phase: "gpu" }
+        else if (c.phase == "model") { ...c.quiet().tell("examine", -1), phase: "gpu", loading: -1 }
         else c.quiet().start("vulkan")),
     }
   }
@@ -387,6 +429,7 @@ module gemma {
 
   action serverDies = all {
     lives,
+    chosen' = chosen,
     numbered' = numbered,
     happens(c.quiet().gone(), false, works, looks),
   }
@@ -395,6 +438,7 @@ module gemma {
     nondet at = SLOTS.oneOf()
     all {
       works.get(at) == "queued",
+      chosen' = chosen,
       numbered' = numbered,
       happens(c.quiet(), lives, works.set(at, "running"), looks),
     }
@@ -404,6 +448,7 @@ module gemma {
     val doing = c.slots.get(at).doing
     all {
       WAITS.contains(doing),
+      chosen' = chosen,
       numbered' = numbered,
       happens(
         c.quiet().hear(at, how), lives,
@@ -432,6 +477,7 @@ module gemma {
     all {
       works.get(at) == "running",
       not(WAITS.contains(c.slots.get(at).doing)),
+      chosen' = chosen,
       numbered' = numbered,
       happens(c.quiet(), lives, works.set(at, "none"), looks),
     }
@@ -441,6 +487,7 @@ module gemma {
 
   action shows(at: int, view: str): bool = all {
       looks.contains(at),
+      chosen' = chosen,
       numbered' = numbered,
       happens(c.quiet().see(at, view), lives, works, looks.exclude(Set(at))),
   }
@@ -491,11 +538,17 @@ module gemma {
   val aFreeSlotIsUsed = and {
     c.phase == "up", c.leaving == "", not(c.pending), c.queue.length() > 0,
   } implies SLOTS.exists(at => c.slots.get(at).isBusy())
+  val aReadySlotIsUsed = and {
+    c.phase == "up", c.leaving == "", not(c.pending), not(c.isFull()),
+  } implies c.queue.select(job =>
+    SLOTS.exists(at => c.slots.get(at).doing == "free" and c.slots.get(at).holds == job.who)).length() == 0
+  val onlyTheWantedLoads = loads.forall(model => c.phase == "model" and model == c.model and c.wanted >= 0)
+  val oneModelIsAsked = c.owedOf().forall(job => job.model == c.target() or c.wanted < 0 and job.model == c.model)
   val doubtEnds = c.leaving != "" implies SLOTS.exists(at => c.slots.get(at).isBusy())
 
   val safe = and {
     oneServer, slotsAreAlone, notTooMany, requestsWaitForSomething, servedFromItsPrefix, unusedEnds, offIsOff,
-    aFreeSlotIsUsed, doubtEnds,
+    aFreeSlotIsUsed, aReadySlotIsUsed, onlyTheWantedLoads, oneModelIsAsked, doubtEnds,
   }
 
   val answersTwo = SLOTS.filter(at => c.slots.get(at).doing == "answering").size() == 2
@@ -503,6 +556,7 @@ module gemma {
   val settlesASlot = SLOTS.exists(at => c.slots.get(at).doing == "settling")
   val fellBack = c.phase == "up" and c.route == "cpu"
   val drains = c.phase == "up" and c.leaving != ""
+  val loadsAgain = c.told.exists(word => word._1 == "keep") and c.told.exists(word => word._1 == "fetch")
   val getsStuck = c.phase == "stuck"
 }
 
@@ -511,4 +565,30 @@ module real {
     START = 120000, STOP = 10000, LINGER = 10000, LOOK_AGAIN = 25, FIND_WORK = 250, LEAVE = 2500,
     SETTLE_AGAIN = 100, SETTLE = 120000, JOBS = 2, PASSING_TIMES = Set(5, 25, 250, 10000, 120000)
   ).*
+}
+
+module orders {
+  type Seen = { wanted: str }
+
+  pure val ORDERS = Set("small", "large", "cancel", "stop", "leave")
+
+  var given: List[str]
+  var seen: Seen
+
+  pure def asks(order: str): str = if (Set("small", "large").contains(order)) order else "nothing"
+
+  action init = all { given' = [], seen' = { wanted: "nothing" } }
+
+  action userOrders = {
+    nondet order = ORDERS.oneOf()
+    all { given.length() < 5, given' = given.append(order), seen' = seen }
+  }
+
+  action everybodyListens = all {
+    given.length() > 0,
+    given' = [],
+    seen' = given.foldl(seen, (_, order) => { wanted: order.asks() }),
+  }
+
+  action step = any { userOrders, userOrders, everybodyListens }
 }

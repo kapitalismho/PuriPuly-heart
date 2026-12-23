@@ -7,6 +7,7 @@ use puripuly_gemma::machine::{
 };
 use puripuly_gemma::slot::{Heard, Task, View};
 use puripuly_gemma::{Model, Prefix, Route, Selection, Trouble};
+use puripuly_models::Package;
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, switch};
 use serde::Deserialize;
 
@@ -24,6 +25,7 @@ struct Room {
     now: Time,
     machine: Machine,
     numbered: JobId,
+    chosen: u64,
     owed: BTreeSet<JobId>,
     talks: [Option<Task>; SLOTS],
     told: BTreeSet<(String, i64)>,
@@ -51,8 +53,12 @@ impl State<Room> for Seen {
     }
 }
 
-fn selection() -> Selection {
-    Selection::gpu(Model::E4b, "auto")
+fn selection(model: u64) -> Selection {
+    Selection::gpu([Model::E4b, Model::Moe26b][model as usize], "auto")
+}
+
+fn number(package: Package) -> i64 {
+    i64::from(package == Package::Gemma26b)
 }
 
 fn prefix(who: u64) -> Arc<Prefix> {
@@ -69,6 +75,7 @@ impl Room {
             now: Time::ZERO,
             machine: Machine::default(),
             numbered: 0,
+            chosen: 0,
             owed: BTreeSet::new(),
             talks: [None, None, None],
             told: BTreeSet::new(),
@@ -79,10 +86,16 @@ impl Room {
         self.told.clear();
         for effect in self.machine.on_event(self.now, event) {
             let (what, whom) = match effect {
-                Effect::Fetch { .. } => ("fetch", -1),
+                Effect::Fetch { model, .. } => ("fetch", number(model.package())),
                 Effect::Examine => ("examine", -1),
                 Effect::FetchCuda { .. } => ("fetch cuda", -1),
-                Effect::DropWork => ("drop work", -1),
+                Effect::DropWork { download, for_good } => {
+                    if let Some(package) = download {
+                        let partial = if for_good { "discard" } else { "keep" };
+                        self.told.insert((partial.to_owned(), number(package)));
+                    }
+                    ("drop work", -1)
+                }
                 Effect::Start(route) => ("start", i64::from(route != Route::Cpu)),
                 Effect::Kill => ("kill", -1),
                 Effect::Do(slot, task) => {
@@ -149,11 +162,14 @@ impl Driver for Room {
     fn step(&mut self, step: &Step) -> Result {
         switch!(step {
             init => *self = Room::new(),
-            userPrepares(who: u64) => self.send(Event::Want(Wanted {
-                selection: selection(),
-                prefix: prefix(who),
-                download: true,
-            })),
+            userPrepares(who: u64, model: u64) => {
+                self.chosen = model;
+                self.send(Event::Want(Wanted {
+                    selection: selection(model),
+                    prefix: prefix(who),
+                    download: true,
+                }));
+            },
             userStops(waits: bool) => self.send(Event::Unwant { linger: waits }),
             userCancels => self.send(Event::Cancel),
             sentenceEnds(who: u64) => {
@@ -162,7 +178,7 @@ impl Driver for Room {
                 self.owed.insert(id);
                 self.send(Event::Ask(Job {
                     id,
-                    selection: selection(),
+                    selection: selection(self.chosen),
                     prefix: prefix(who),
                     preview: false,
                 }));

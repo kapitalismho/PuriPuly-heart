@@ -70,10 +70,13 @@ pub(crate) fn render(custom: Option<&str>, luna: bool, asked: &Asked) -> Result<
 
 pub(crate) fn fill_languages(
     prompt: String,
+    target_suffices: bool,
     source: &str,
     target: &str,
 ) -> Result<String, Failure> {
-    if !prompt.contains("{source_language}") {
+    let asked = prompt.contains("{source_language}")
+        || target_suffices && prompt.contains("{target_language}");
+    if !asked {
         return Ok(prompt);
     }
     let mut output = String::with_capacity(prompt.len());

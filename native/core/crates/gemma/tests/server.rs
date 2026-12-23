@@ -242,7 +242,7 @@ impl Files for Installed {
         Box::pin(async { Ok(None) })
     }
 
-    fn stop(&self, _: Package) {}
+    fn stop(&self, _: Package, _: bool) {}
 
     fn progress(&self, _: Package) -> Option<Found> {
         None
@@ -402,6 +402,8 @@ async fn a_crash_at_start_falls_back_and_a_second_one_is_told() {
         (Stage::Failed, false)
     );
     assert!(ask(&room.handle.with(gpu()), "one").await.is_err());
+    assert!(room.handle.vacate(Package::GemmaE4b).await);
+    assert_eq!(room.handle.status().stage, Stage::Failed);
     room.check();
 }
 

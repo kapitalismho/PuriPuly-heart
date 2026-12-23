@@ -58,6 +58,7 @@ impl Prepared {
             ServiceConfig::IndexTranslate => rendered,
             _ => prompt::fill_languages(
                 rendered,
+                matches!(service, ServiceConfig::Gemma(_)),
                 &request.source.language,
                 &request.target_language,
             )?,

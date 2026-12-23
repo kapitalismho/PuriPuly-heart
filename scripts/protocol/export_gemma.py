@@ -1,7 +1,7 @@
 """Write how the Python core runs local Gemma to protocol/values/gemma/.
 
-python scripts/protocol/export_gemma.py            write the file
-python scripts/protocol/export_gemma.py --check    compare with the file already there
+python scripts/protocol/export_gemma.py            write the files
+python scripts/protocol/export_gemma.py --check    compare with the files already there
 """
 
 from __future__ import annotations
@@ -16,15 +16,17 @@ from unittest.mock import patch
 
 import httpx
 
+from puripuly_heart.config.prompts import UNSPECIFIED_SOURCE_TEXT_REF, resolve_system_prompt
 from puripuly_heart.core import gpu_devices
 from puripuly_heart.core.local_translation import cuda_package, devices, runtime, runtime_profile
 from puripuly_heart.core.local_translation.assets import e4b_gemma_spec, gemma_26b_spec
 from puripuly_heart.core.local_translation.prefix_cache import GemmaPrefixCache
+from puripuly_heart.core.orchestrator.translation_request import render_translation_system_prompt
 from puripuly_heart.providers.llm.managed_gemma import HttpxManagedGemmaTransport
 from puripuly_heart.providers.llm.messages import build_translation_user_message
 
 ROOT = Path(__file__).resolve().parents[2]
-TARGET = ROOT / "protocol" / "values" / "gemma" / "decisions.json"
+TARGET = ROOT / "protocol" / "values" / "gemma"
 
 HOME = Path("C:/Gemma")
 SERVERS = {name: HOME / name / "llama-server.exe" for name in ("cpu", "vulkan", "cuda")}
@@ -462,18 +464,66 @@ async def values() -> dict[str, object]:
     }
 
 
+def prompts() -> list[dict[str, object]]:
+    rows = []
+    for prompt in (
+        None,
+        "Translate into {target_language}.",
+        "Translate from {source_language}.",
+        "From {source_language} to {target_language}, {target_language} only.",
+        "From ${sourceName} to ${targetName}. Codes: {target_language}",
+        'Into {target_language}: {{"keep": "braces"}}',
+        'No language: {{"stays": "double"}} {and} {}',
+        "Into {target_language} with {tone}.",
+        "Into {target_language} with { a brace.",
+    ):
+        for source, target, channel in (
+            ("ko", "en", "self"),
+            ("ko", "en", "peer"),
+            ("auto", "zh-CN", "peer"),
+        ):
+            system = render_translation_system_prompt(
+                resolve_system_prompt(prompt),
+                source_language=source,
+                target_language=target,
+                source_name=UNSPECIFIED_SOURCE_TEXT_REF if source == "auto" else None,
+                input_channel=channel,
+                source_specified=source != "auto",
+            )
+            try:
+                system = runtime.build_managed_gemma_system_prompt(
+                    system_prompt=system, source_language=source, target_language=target
+                )
+            except KeyError, ValueError:
+                system = None
+            rows.append(
+                {
+                    "prompt": prompt,
+                    "source": source,
+                    "target": target,
+                    "channel": channel,
+                    "system": system,
+                }
+            )
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     check = parser.parse_args().check
-    text = json.dumps(asyncio.run(values()), ensure_ascii=False, indent=1) + "\n"
+    same = True
+    for name, content in (("decisions", asyncio.run(values())), ("prompts", prompts())):
+        text = json.dumps(content, ensure_ascii=False, indent=1) + "\n"
+        path = TARGET / f"{name}.json"
+        if check:
+            same &= path.is_file() and path.read_text(encoding="utf-8") == text
+            continue
+        TARGET.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
     if check:
-        same = TARGET.is_file() and TARGET.read_text(encoding="utf-8") == text
         print("same" if same else "different")
-        return 0 if same else 1
-    TARGET.parent.mkdir(parents=True, exist_ok=True)
-    TARGET.write_text(text, encoding="utf-8", newline="\n")
-    return 0
+    return 0 if same else 1
 
 
 if __name__ == "__main__":

@@ -51,9 +51,9 @@ impl Trouble {
             Self::Unusable(reason) => {
                 request("invalid_response", FailureCategory::Provider).with("reason", *reason)
             }
-            Self::Superseded => runtime("runtime", "superseded"),
-            Self::Released => runtime("runtime", "released"),
-            Self::Cancelled => runtime("runtime", "cancelled"),
+            Self::Superseded => called_off("superseded"),
+            Self::Released => called_off("released"),
+            Self::Cancelled => called_off("cancelled"),
             Self::UnknownGpu => runtime("runtime", "gpu_not_identifiable"),
             Self::ServerMissing => assets("runtime_files", "runtime_missing"),
             Self::WrongVersion => assets("runtime_version", "runtime_incompatible"),
@@ -95,6 +95,10 @@ fn assets(operation: &str, code: &str) -> Failure {
         &format!("model_assets.{code}"),
         FailureCategory::Unknown,
     )
+}
+
+fn called_off(reason: &str) -> Failure {
+    assets("runtime", "cancelled").with("reason", reason)
 }
 
 fn runtime(operation: &str, reason: &str) -> Failure {
