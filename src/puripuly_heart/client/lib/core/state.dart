@@ -371,7 +371,9 @@ final class CoreState {
         catalog.value = Catalog(locale);
       }
       _keep();
-    } else if (sections.choices != null) {
+    } else if (sections.choices != null ||
+        sections.credentials != null ||
+        sections.accounts != null) {
       settings.review();
     }
     _put(dashboard, sections.dashboard);

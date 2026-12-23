@@ -329,9 +329,14 @@ class _DisplayState extends State<Display> {
       echo ?? (turn == null ? null : '${live!.latest!.value}:${turn.id}'),
       trouble,
     );
+    final urgent =
+        _urgent &&
+        !(notice != null &&
+            notice.working &&
+            pressing?.id == 'availability.asset_missing');
     if (notice != null &&
         !((notice.working || _yielding.contains(notice.id)) &&
-            (echo != null || turn != null || trouble != null || _urgent))) {
+            (echo != null || turn != null || trouble != null || urgent))) {
       return (
         id: 'notice:${notice.id}:${notice.message.id}',
         text: text.message(notice.message),
@@ -340,7 +345,7 @@ class _DisplayState extends State<Display> {
         source: false,
       );
     }
-    if (_urgent) {
+    if (urgent) {
       return _status(text.message(pressing!));
     }
     if (trouble != null) {

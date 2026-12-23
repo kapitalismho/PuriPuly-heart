@@ -17,6 +17,7 @@ from puripuly_heart.app.services.application_shutdown import (
 )
 from puripuly_heart.cli.host import HostedApplication, run_headless
 from puripuly_heart.core import windows_process_ownership
+from puripuly_heart.core.diagnostics import DIAGNOSTIC_RECORD_ATTRIBUTE
 from puripuly_heart.core.lifecycle import SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL
 
 
@@ -277,7 +278,7 @@ async def test_startup_failure_survives_endpoint_and_lease_cleanup_failures(cont
     ("damaged", "reason"), [(False, "settings_unreadable"), (True, "settings_damaged")]
 )
 async def test_window_is_told_whether_settings_are_unreadable_or_damaged(
-    tmp_path, monkeypatch, capsys, damaged, reason
+    tmp_path, monkeypatch, capsys, caplog, damaged, reason
 ):
     monkeypatch.setattr(windows_process_ownership, "retain_current_process_job", lambda: None)
     settings = tmp_path / "settings.json"
@@ -291,3 +292,5 @@ async def test_window_is_told_whether_settings_are_unreadable_or_damaged(
 
     announced = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert (announced["state"], announced["reason"]) == ("failed", reason)
+    logged = [vars(record).get(DIAGNOSTIC_RECORD_ATTRIBUTE) for record in caplog.records]
+    assert announced["diagnostic_id"] in [entry[0].diagnostic_id for entry in logged if entry]

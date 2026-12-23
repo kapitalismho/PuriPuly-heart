@@ -510,6 +510,7 @@ class UiApplicationBoundary:
                     retry_after_ms=None,
                     fields={"phase": phase, **safe_exception_fields(exc)},
                 )
+            exc.failure_diagnostics = primary
             self._emit_startup_diagnostic(
                 ApplicationStartupDiagnostic(
                     outcome="cancelled" if cancelled else "failed",
