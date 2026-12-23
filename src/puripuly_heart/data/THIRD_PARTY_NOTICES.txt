@@ -19,13 +19,11 @@ Runtime/bundled notice-sensitive components:
 - huggingface-hub 2.3.0: Apache-2.0.
 - hf-xet 1.7.1: Apache-2.0 for Xet itself. See the license, notices and source materials for the embedded Windows native components below.
 - httpx2 2.16.0 and httpcore2 2.16.0: BSD-3-Clause. Their upstream license payloads remain in the packaged distribution metadata.
-- Flet 1.1.4 and serious_python 6.1.3: Apache-2.0. Native Windows releases retain Flutter's generated dependency notices under data\flutter_assets\NOTICES.Z; the locked Python Flet wheel retains its upstream license metadata.
-- dart-bridge 1.11.0: MIT. The unmodified upstream license is packaged under puripuly_heart\data\licenses\DART-BRIDGE-1.11.0-LICENSE.txt. Source: https://github.com/flet-dev/dart-bridge/tree/v1.11.0 .
-- flutter_smooth_wheel_scroll 0.1.7: MIT, Copyright (c) 2026 Ki Hyun Park. The Windows client uses this library through PuriPuly's scroll extension. Flutter's dependency notices include the license. Source: https://pub.dev/packages/flutter_smooth_wheel_scroll/versions/0.1.7 .
+- Flutter 3.50.4 and Dart 3.14.4: BSD-3-Clause. Windows releases retain Flutter's generated notices for the engine and Dart packages under data\flutter_assets\NOTICES.Z.
 - soxr / libsoxr: LGPL-2.1-or-later. Windows releases include the LGPL compliance bundle described below. The source-tree license text is `src/puripuly_heart/data/licenses/COPYING.LGPL-2.1.txt`; installed releases stage it under the soxr compliance bundle.
 - python-zeroconf 0.154.1 and its Windows native extension modules: LGPL-2.1-or-later. The exact PyPI source distribution is included in the installed LGPL source bundle described below.
 - certifi: MPL-2.0.
-- NumPy and SciPy binary wheels bundle OpenBLAS, LAPACK, and compiler runtime notices. NumPy carries its wheel-provided notices in the packaged distribution; SciPy's wheel-provided license bundle is included under `puripuly_heart\data\licenses\SCIPY-1.18.0-LICENSE.txt`.
+- The NumPy binary wheel bundles OpenBLAS, LAPACK, and compiler runtime components. Its wheel-provided notices remain in the packaged distribution.
 - CPython 3.14.10: the official distribution LICENSE.txt is packaged under `puripuly_heart\data\licenses\PYTHON-3.14.10-LICENSE.txt`.
 - Node.js 24.23.0 for the Windows P2P transport helper: the upstream license and bundled third-party notices are installed at p2p\LICENSE.node.txt. The locked Hyperswarm, HyperDHT, dht-rpc, udx-native and other npm packages retain their license files under p2p\node_modules; additional notices are under p2p\licenses.
 - Microsoft Visual C++ Runtime: native Windows builds include the x64 Microsoft.VC143.CRT DLLs from the selected Visual Studio toolchain's official redist directory, deployed app-locally under Microsoft's Visual Studio license and redistribution terms. Exact versions, source paths, and SHA256 hashes are recorded in the build's `vc-runtime.json`; redistribution guidance: https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170 .
@@ -538,25 +536,6 @@ SOFTWARE.
 
 ----
 
-SciPy 1.18.0, OpenBLAS, LAPACK, and GCC runtime
-Wheel: https://files.pythonhosted.org/packages/93/3e/902d836831474b0ab5a37d16404f7bc5fafd9efba632890e271ba952635f/scipy-1.18.0-cp314-cp314-win_amd64.whl
-Wheel SHA-256: 2d8bbdc6c817f5b4006a54d799d4f5bab6f910193cbb9a1ff310833d4d270f61
-License member: scipy-1.18.0.dist-info/LICENSE.txt
-Packaged license path: puripuly_heart\data\licenses\SCIPY-1.18.0-LICENSE.txt
-
-The packaged SciPy native modules and
-scipy.libs\libscipy_openblas-197ee2fc9b4d071f7e048078cac74115.dll
-come from the ordinary CPython 3.14 Windows wheel pinned in uv.lock. The packaged
-license file contains the wheel's complete LICENSE.txt member. It includes
-the notices and full license text the wheel supplies for
-SciPy and, depending on the wheel build, its bundled OpenBLAS, LAPACK, and GCC
-runtime components, including the GCC Runtime Library Exception. The wheel's
-additional component-specific license files under `scipy\_lib`,
-`scipy\fft`, `scipy\integrate`, and `scipy\spatial` are also retained at
-their original package-relative paths.
-
-----
-
 CPython 3.14.10 runtime
 Distribution archive: https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip
 Distribution archive SHA-256: 90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159
@@ -566,10 +545,9 @@ License member: tools/LICENSE.txt
 Packaged license path: puripuly_heart\data\licenses\PYTHON-3.14.10-LICENSE.txt
 
 The official NuGet distribution supplies the complete GIL-enabled CPython 3.14.10
-standard library, core DLLs, and extension modules. Every runtime binary shared
-with the official embedded distribution is checked for byte identity before
-building the native shell. Its complete LICENSE.txt is included at the packaged
-path above, including OpenSSL and the runtime's other incorporated software.
+standard library, core DLLs, and extension modules. Its complete LICENSE.txt is
+included at the packaged path above, including OpenSSL and the runtime's other
+incorporated software.
 The native embedded runtime retains its existing reduced-standard-library policy:
 tests, optional GUI tools, bundled package installers, and Lib executables are
 omitted. All selected runtime files come from this same patched distribution.
@@ -584,8 +562,6 @@ NOTICE, and AUTHORS payloads at the original `.dist-info` paths:
 
 - cffi 2.0.0, including LICENSE and AUTHORS.
 - charset-normalizer 3.4.4.
-- msgpack 1.2.3: Apache-2.0.
-- OAuthLib 4.0.1: BSD-3-Clause.
 - pyasn1 0.6.5: BSD-2-Clause.
 - Pydantic 2.14.4 and pydantic-core 2.50.5: MIT. The core wheel's
   CycloneDX dependency inventory is retained alongside its license. The

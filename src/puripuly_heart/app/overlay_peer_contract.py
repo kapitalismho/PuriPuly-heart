@@ -195,7 +195,6 @@ class DashboardCapturePresentation:
     peer: CaptureChannelPresentation
     overlay: CaptureChannelPresentation
     process_capture_warning_active: bool = False
-    process_capture_warning_reason: str | None = None
     process_capture_warning: Message | None = None
 
 
@@ -232,6 +231,5 @@ def capture_presentation_from_contract(
             warning=overlay.state == "warning",
         ),
         process_capture_warning_active=process_warning,
-        process_capture_warning_reason=peer.warning_reason if process_warning else None,
         process_capture_warning=peer.helper,
     )

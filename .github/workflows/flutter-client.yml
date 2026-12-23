@@ -1,0 +1,108 @@
+name: Flutter client CI
+
+on:
+  pull_request:
+    branches:
+      - dev
+    paths:
+      - '.github/workflows/flutter-client.yml'
+      - 'src/puripuly_heart/client/**'
+      - 'src/puripuly_heart/data/fonts/**'
+      - 'src/puripuly_heart/data/icons/**'
+      - 'native/windows_host/upstream-inputs.json'
+      - '!**/*.md'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flutter-client-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter-client:
+    name: Flutter client
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Read pinned Flutter input
+        id: flutter-input
+        shell: pwsh
+        run: |
+          $spec = Get-Content -Raw native/windows_host/upstream-inputs.json | ConvertFrom-Json
+          $archive = $spec.inputs."flutter_windows_$($spec.versions.flutter)-stable.zip"
+          if (-not $archive.url -or $archive.sha256 -notmatch '^[0-9a-f]{64}$') {
+            throw "Pinned Windows Flutter input requires a URL and SHA-256"
+          }
+          "url=$($archive.url)" >> $env:GITHUB_OUTPUT
+          "sha256=$($archive.sha256)" >> $env:GITHUB_OUTPUT
+          "FLUTTER_SDK_CACHE=$(Join-Path $env:RUNNER_TEMP 'flutter-client-sdk')" >> $env:GITHUB_ENV
+          "PUB_CACHE=$(Join-Path $env:RUNNER_TEMP 'flutter-client-pub')" >> $env:GITHUB_ENV
+
+      - name: Cache Flutter SDK
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.FLUTTER_SDK_CACHE }}
+          key: flutter-client-sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.flutter-input.outputs.sha256 }}
+
+      - name: Cache locked Dart packages
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.PUB_CACHE }}
+          key: flutter-client-pub-${{ runner.os }}-${{ runner.arch }}-${{ steps.flutter-input.outputs.sha256 }}-${{ hashFiles('src/puripuly_heart/client/pubspec.lock') }}
+          restore-keys: |
+            flutter-client-pub-${{ runner.os }}-${{ runner.arch }}-${{ steps.flutter-input.outputs.sha256 }}-
+
+      - name: Set up and verify pinned Flutter
+        shell: pwsh
+        env:
+          FLUTTER_ARCHIVE_URL: ${{ steps.flutter-input.outputs.url }}
+          FLUTTER_ARCHIVE_SHA256: ${{ steps.flutter-input.outputs.sha256 }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $flutter = Join-Path $env:FLUTTER_SDK_CACHE "flutter/bin/flutter.bat"
+          if (-not (Test-Path -LiteralPath $flutter -PathType Leaf)) {
+            $archive = Join-Path $env:RUNNER_TEMP "flutter-client-sdk.zip"
+            curl.exe --fail --silent --show-error --location --retry 2 --output $archive $env:FLUTTER_ARCHIVE_URL
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $env:FLUTTER_ARCHIVE_SHA256) {
+              throw "Pinned Flutter archive SHA-256 mismatch"
+            }
+            New-Item -ItemType Directory -Force -Path $env:FLUTTER_SDK_CACHE | Out-Null
+            tar.exe -xf $archive -C $env:FLUTTER_SDK_CACHE
+            Remove-Item -LiteralPath $archive
+          }
+          $versions = (Get-Content -Raw native/windows_host/upstream-inputs.json | ConvertFrom-Json).versions
+          $output = & $flutter --version --machine --no-version-check --suppress-analytics | Out-String
+          $jsonStart = $output.IndexOf('{')
+          if ($jsonStart -lt 0) {
+            throw "Flutter did not report a machine-readable version"
+          }
+          $actual = $output.Substring($jsonStart) | ConvertFrom-Json
+          if ($actual.frameworkVersion -ne $versions.flutter -or
+              $actual.frameworkRevision -ne $versions.flutter_framework_revision -or
+              $actual.dartSdkVersion -ne $versions.dart) {
+            throw "Flutter SDK does not match the selected native Flutter/Dart toolchain"
+          }
+          Write-Host "Flutter $($actual.frameworkVersion) ($($actual.frameworkRevision)), Dart $($actual.dartSdkVersion)"
+          (Split-Path -Parent $flutter) >> $env:GITHUB_PATH
+
+      - name: Resolve locked Dart packages
+        working-directory: src/puripuly_heart/client
+        run: flutter pub get --enforce-lockfile
+
+      - name: Analyze
+        working-directory: src/puripuly_heart/client
+        run: flutter analyze --no-pub
+
+      - name: Run client tests
+        working-directory: src/puripuly_heart/client
+        run: flutter test --no-pub
+
+      - name: Build the Windows client
+        working-directory: src/puripuly_heart/client
+        run: flutter build windows --release --no-pub

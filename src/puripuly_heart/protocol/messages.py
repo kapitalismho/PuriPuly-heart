@@ -451,6 +451,7 @@ class VoiceLine(TypedDict):
 
 
 class VoiceOutcome(TypedDict):
+    id: str
     lines: list[VoiceLine]
     note: Phrase | None
 
@@ -460,7 +461,7 @@ class VoiceControlState(TypedDict):
     available: bool
     ready: bool
     problem: Message | None
-    phase: Literal["idle", "listening"]
+    phase: Literal["idle", "listening", "heard"]
     result: VoiceOutcome | None
 
 
@@ -536,6 +537,8 @@ class LiveTurn(TypedDict):
 
 class LinkSpeech(TypedDict):
     number: int
+    turn: str
+    kind: Literal["original", "translation"]
     text: str
 
 
@@ -798,6 +801,16 @@ class PresetsSaveArguments(TypedDict):
     slot_revision: int
     changes: NotRequired[SettingsChanges]
     base: NotRequired[int]
+    swap: NotRequired[Literal["self", "peer"]]
+
+
+class PresetsActivateArguments(TypedDict):
+    slot: int | None
+
+
+class PresetsClearArguments(TypedDict):
+    slot: int
+    slot_revision: int
 
 
 class PresetsRenameArguments(TypedDict):
@@ -838,6 +851,10 @@ class CredentialsClearArguments(TypedDict):
 
 
 class CredentialsVerifyArguments(TypedDict):
+    credential: str
+
+
+class CredentialsRevealArguments(TypedDict):
     credential: str
 
 
@@ -924,6 +941,8 @@ CommandArguments = TypedDict(
         "recognition.use_local": "NotRequired[RecognitionUseLocalArguments]",
         "presets.apply": "NotRequired[PresetsApplyArguments]",
         "presets.save": "NotRequired[PresetsSaveArguments]",
+        "presets.activate": "NotRequired[PresetsActivateArguments]",
+        "presets.clear": "NotRequired[PresetsClearArguments]",
         "presets.rename": "NotRequired[PresetsRenameArguments]",
         "models.download": "NotRequired[ModelsDownloadArguments]",
         "models.import": "NotRequired[ModelsImportArguments]",
@@ -936,6 +955,7 @@ CommandArguments = TypedDict(
         "credentials.set": "NotRequired[CredentialsSetArguments]",
         "credentials.clear": "NotRequired[CredentialsClearArguments]",
         "credentials.verify": "NotRequired[CredentialsVerifyArguments]",
+        "credentials.reveal": "NotRequired[CredentialsRevealArguments]",
         "accounts.sign_in": "NotRequired[AccountsSignInArguments]",
         "accounts.cancel_sign_in": "NotRequired[NoArguments]",
         "accounts.sign_out": "NotRequired[AccountsSignOutArguments]",

@@ -306,7 +306,7 @@ async def test_overlay_manager_traces_asyncio_process_kill_escalation() -> None:
         process=HangingProcess(),
         terminate_grace_s=0.0,
     )
-    manager = OverlayProcessManager(selected_target="desktop", geometry_authority="flet")
+    manager = OverlayProcessManager(selected_target="desktop", geometry_authority="client")
     manager.state = "connected"
     manager._process = managed
     manager._attach_process_diagnostics(managed)
@@ -947,7 +947,7 @@ async def test_overlay_process_manager_stop_awaits_pre_requested_graceful_cleanu
         graceful_shutdown_request=request_shutdown,
         graceful_shutdown_timeout_s=0.2,
         selected_target="desktop",
-        geometry_authority="flet",
+        geometry_authority="client",
         task_factory=reject_new_runtime_task,
     )
     manager.state = "connected"
@@ -1014,7 +1014,7 @@ async def test_overlay_process_manager_latches_ack_consumed_by_connected_monitor
         graceful_shutdown_request=request_shutdown,
         graceful_shutdown_timeout_s=0.2,
         selected_target="desktop",
-        geometry_authority="flet",
+        geometry_authority="client",
     )
     manager.state = "connected"
     manager._process = process
@@ -1089,7 +1089,7 @@ async def test_overlay_process_manager_reconciles_ack_read_during_monitor_cancel
         graceful_shutdown_request=lambda: asyncio.sleep(0),
         graceful_shutdown_timeout_s=0.2,
         selected_target="desktop",
-        geometry_authority="flet",
+        geometry_authority="client",
     )
     manager.state = "connected"
     manager._process = process
@@ -1137,7 +1137,7 @@ async def test_overlay_process_manager_timeout_does_not_claim_cancelled_waiter_e
         graceful_shutdown_request=request_shutdown,
         graceful_shutdown_timeout_s=0.01,
         selected_target="desktop",
-        geometry_authority="flet",
+        geometry_authority="client",
     )
     manager.state = "connected"
     manager._process = process
@@ -3242,7 +3242,7 @@ async def test_overlay_stop_drains_terminal_child_lifecycle_trace() -> None:
                 )
             ]
 
-    manager = OverlayProcessManager(selected_target="desktop", geometry_authority="flet")
+    manager = OverlayProcessManager(selected_target="desktop", geometry_authority="client")
     manager._process = DrainingProcess()
 
     await manager.stop()
@@ -3295,7 +3295,7 @@ async def test_connected_expected_exit_drains_all_terminal_child_traces() -> Non
             return events
 
     process = ExitedProcess()
-    manager = OverlayProcessManager(selected_target="desktop", geometry_authority="flet")
+    manager = OverlayProcessManager(selected_target="desktop", geometry_authority="client")
     manager.state = "connected"
     manager._process = process
     manager.mark_shutdown_requested()

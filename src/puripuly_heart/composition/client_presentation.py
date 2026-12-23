@@ -8,6 +8,11 @@ from puripuly_heart.app.ports.client_messages import message
 from puripuly_heart.app.services.client_state.alerts import AlertLog, error_alert
 from puripuly_heart.app.services.client_state.conversation import LiveSpeech
 from puripuly_heart.app.services.client_state.store import StateStore
+from puripuly_heart.app.services.ui_event_bridge import (
+    AppErrorEventDestination,
+    AppHistoryEventDestination,
+    UIEventBridge,
+)
 from puripuly_heart.composition.headless_application import (
     HeadlessApplicationPresentation,
     _HeadlessDashboard,
@@ -16,11 +21,6 @@ from puripuly_heart.core.conversation_history import ConversationHistory
 from puripuly_heart.core.readings import ReadingService
 from puripuly_heart.domain.events import SelfTurnPresentation, UIEvent
 from puripuly_heart.domain.models import Transcript
-from puripuly_heart.ui.event_dispatch import (
-    AppErrorEventDestination,
-    AppHistoryEventDestination,
-    UIEventBridge,
-)
 
 
 class _LiveDashboard(_HeadlessDashboard):
@@ -33,7 +33,6 @@ class _LiveDashboard(_HeadlessDashboard):
         text: str,
         *,
         language_code: str | None = None,
-        debug_prefix: str | None = None,
         utterance_id: UUID | None = None,
     ) -> bool:
         self._live.show_transcript(text, language_code, utterance_id)
@@ -44,7 +43,6 @@ class _LiveDashboard(_HeadlessDashboard):
         text: str,
         *,
         language_code: str | None = None,
-        debug_prefix: str | None = None,
         utterance_id: UUID | None = None,
     ) -> bool:
         self._live.show_translation(text, language_code, utterance_id)
@@ -143,7 +141,7 @@ class ClientPresentation(HeadlessApplicationPresentation):
             event_queue=event_queue,
             runtime_logging=runtime_logging,
             dashboard_destination=self.dashboard,
-            history_destination=AppHistoryEventDestination(None, self.history),
+            history_destination=AppHistoryEventDestination(self.history),
             error_destination=_AlertDestination(
                 self.alerts,
                 runtime_logging=runtime_logging,
@@ -151,7 +149,6 @@ class ClientPresentation(HeadlessApplicationPresentation):
                 get_stt_state=lambda: app.state().stt_state,
             ),
             get_language_codes=app.get_event_language_codes,
-            is_translation_enabled=lambda: app.state().translation_enabled,
             get_stt_state=lambda: app.state().stt_state,
             clear_managed_auth_pending=app.clear_managed_auth_pending_state,
             on_github_star_translation_success=(

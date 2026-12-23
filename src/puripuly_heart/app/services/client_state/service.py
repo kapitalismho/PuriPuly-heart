@@ -49,6 +49,7 @@ from puripuly_heart.app.services.client_state.sections import (
     osc_section,
     photo_section,
     presets_section,
+    unproven_credentials,
     voice_control_section,
 )
 from puripuly_heart.app.services.client_state.settings_fields import (
@@ -70,15 +71,22 @@ from puripuly_heart.app.services.model_assets import MODEL_ASSETS_ORIGIN
 from puripuly_heart.app.services.preset_presentation import PresetPresentation
 from puripuly_heart.app.services.telemetry_reporting import TelemetryReportingOwner
 from puripuly_heart.app.services.voice_feedback import voice_result
-from puripuly_heart.config.paths import user_config_dir
 from puripuly_heart.config.provider_values import LOCAL_GPU_PROVIDERS
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+from puripuly_heart.config.translation_values import (
+    TranslationConnection,
+    TranslationModel,
+    provider_llm_for_translation,
+)
 from puripuly_heart.core.conversation_history import ConversationHistory
 from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
 from puripuly_heart.core.http_extensions import http_extension_secret_key
+from puripuly_heart.core.runtime_logging import main_log_directory
+from puripuly_heart.core.updater import UpdateCheckError
 from puripuly_heart.protocol.schema import SchemaError, command_arguments, validate
 
 if TYPE_CHECKING:
+    from puripuly_heart.app.ports.chatgpt_account import ChatGptAccountSnapshot
     from puripuly_heart.app.services.application_control import ApplicationControlOwner
     from puripuly_heart.app.services.ui_application import UiApplicationBoundary
 
@@ -91,7 +99,7 @@ FIRST_CLIENT_TIMEOUT = 30.0
 UNATTENDED_GRACE = 3.0
 UNATTENDED_SHUTDOWN = 30.0
 STAR_PROMPT_DELAY = 2.5
-LISTENING_TIMEOUT = 10.0
+LISTENING_TIMEOUT = 20.0
 _REVISION_COMMANDS = frozenset({"settings.apply", "languages.swap", "prompt.reset"})
 _OBSERVED_TOPICS = (
     "operation",
@@ -131,6 +139,13 @@ class ClientPresentation(Protocol):
     def available_locales(self) -> tuple[str, ...]: ...
 
 
+def signed_in_accounts(
+    chatgpt: ChatGptAccountSnapshot, managed: Mapping[str, object]
+) -> frozenset[str]:
+    signed_in = {"chatgpt": chatgpt.signed_in, "managed": managed["credential_present"]}
+    return frozenset(account for account, present in signed_in.items() if present)
+
+
 class ClientService:
     def __init__(
         self,
@@ -147,11 +162,18 @@ class ClientService:
         self.alerts = presentation.alerts
         self.verifications: dict[str, Verification] = {}
         self.sign_in: dict[str, object] | None = None
-        self.chat = ChatProjection(self.store, application.agent_chat(), presentation.history)
+        self._signing_in = False
+        self.tried_talk = False
         self._presentation = presentation
         self._instance_id = instance_id
         self._attended = attended
         self._clients: list[Client] = []
+        self.chat = ChatProjection(
+            self.store,
+            application.agent_chat(),
+            presentation.history,
+            watched=lambda: any(CHAT_FEED in client.feeds for client in self._clients),
+        )
         self._tasks: set[asyncio.Task[object]] = set()
         self._operations = Operations(self.store)
         self._ledger = SettingsLedger(
@@ -165,15 +187,19 @@ class ClientService:
         self._presets: PresetPresentation | None = None
         self._devices = Devices()
         self._credentials: dict[str, bool] = {}
+        self._stored: frozenset[str] = frozenset()
         self._credentials_readable = False
         self._availability = Availability()
+        self._blocked = Availability()
         self._checked = False
         self._photo_status: PhotoStatusSnapshot | None = None
         self._evidence_key: object = None
         self._shown_choices: object = None
         self._voice_turn: tuple[str, int, int] | None = None
         self._voice_phase = "idle"
-        self._voice_outcome: tuple[Mapping[str, object], Mapping[str, object] | None] | None = None
+        self._voice_outcome: (
+            tuple[str, Mapping[str, object], Mapping[str, object] | None] | None
+        ) = None
         self._voice_timer: asyncio.TimerHandle | None = None
         self._transferring = False
         self._navigation = 0
@@ -329,6 +355,7 @@ class ClientService:
             )
         if any(CONVERSATION_FEED in client.feeds for client in self._clients):
             self.changed()
+        self.chat.refresh()
 
     def _level_sink(self, feed: str, channel: str) -> Callable[[LevelReading], None]:
         def publish(reading: LevelReading) -> None:
@@ -338,6 +365,8 @@ class ClientService:
                 failure = message(
                     identifier if known_message(identifier) else "audio_test.error.generic"
                 ).to_json()
+            elif reading.fallback:
+                failure = message("audio_test.device.default_fallback").to_json()
             sample = {
                 "level": reading.level,
                 "probability": reading.probability,
@@ -440,13 +469,16 @@ class ClientService:
     def blocked_by(self, field: str) -> tuple[UnavailableReason, ...]:
         settings = self.control.settings.require_committed()
         if field == "translation.selection":
-            return self._availability.translation.get(translation_choice(settings), ())
+            return self._blocked.translation.get(translation_choice(settings), ())
         channel = field.removeprefix("recognition.")
-        return self._availability.recognition.get(
-            (channel, recognition_choice(settings, channel)), ()
-        )
+        return self._blocked.recognition.get((channel, recognition_choice(settings, channel)), ())
+
+    def rejected(self, key: str) -> bool:
+        verification = self.verifications.get(key)
+        return verification is not None and verification.state == "failed"
 
     def set_sign_in(self, value: dict[str, object] | None) -> None:
+        self._signing_in = self._signing_in or value is not None
         self.sign_in = value
         self.changed()
 
@@ -455,6 +487,8 @@ class ClientService:
             self.verifications.pop(key, None)
         else:
             self.verifications[key] = state
+        if state is None or state.state == "failed":
+            self.credentials_changed()
         self.changed()
 
     def known_credential(self, key: str) -> bool:
@@ -595,8 +629,9 @@ class ClientService:
         self.changed()
 
     def _link_speech(self, speech: PeerSharingSpeech) -> None:
-        if speech.kind == "translation":
-            self._presentation.live.show_link_speech(speech.number, speech.text)
+        self._presentation.live.show_link_speech(
+            speech.number, turn=speech.turn, kind=speech.kind, text=speech.text
+        )
 
     def _voice_event(self, event: dict) -> None:
         session = event.get("session")
@@ -614,6 +649,11 @@ class ClientService:
                 LISTENING_TIMEOUT, self._voice_idle
             )
             return
+        if kind == "capture_ended":
+            if self._voice_phase == "listening":
+                self._voice_phase = "heard"
+                self.changed()
+            return
         terminal = kind == "execution" and event.get("terminal")
         if not (
             terminal
@@ -625,10 +665,11 @@ class ClientService:
         self._voice_idle()
         if voice_result(event, receipt, as_message) is None:
             return
-        self._voice_outcome = (dict(event), receipt)
+        identity = f"{turn[0]}:{turn[1]}:{turn[2]}"
+        self._voice_outcome = (identity, dict(event), receipt)
         heard = self.application.voice_transcript(*turn)
         self._presentation.live.show_voice_command(
-            {"id": f"{turn[0]}:{turn[1]}:{turn[2]}", "text": heard} if heard else None
+            {"id": identity, "text": heard} if heard else None
         )
 
     def _set_voice_phase(self, phase: str) -> None:
@@ -682,7 +723,7 @@ class ClientService:
                 "core_version": __version__,
                 "instance_id": self._instance_id,
                 "attended": self._attended,
-                "log_directory": str(user_config_dir()),
+                "log_directory": str(main_log_directory()),
             },
         )
         store.set(
@@ -693,9 +734,10 @@ class ClientService:
                 channels=self.control.capture_channels(details=False),
                 starting=self.control.starting_toggles(),
                 settings=settings,
-                availability=self._availability,
+                availability=self._blocked,
                 translation_ready=self.control.translation_control_state()[2],
                 sharing=presentation,
+                tried_talk=self.tried_talk,
             ),
         )
         store.set("notices", notices_section(application, projections, self._notices))
@@ -709,13 +751,27 @@ class ClientService:
         registry = application.http_extension_registry()
         if registry is not None:
             store.set("extensions", extensions_section(registry))
-        store.set("accounts", accounts_section(application, projections, self.sign_in))
+        chatgpt = application.chatgpt_account_snapshot()
+        managed = application.managed_account_snapshot()
+        store.set(
+            "accounts",
+            accounts_section(
+                application,
+                projections,
+                self.sign_in,
+                chatgpt=chatgpt,
+                managed=managed,
+                managed_china=settings.intent.translation.connection
+                == TranslationConnection.MANAGED_CHINA.value,
+            ),
+        )
         store.set(
             "credentials",
             credentials_section(
                 settings,
                 readable=self._credentials_readable,
                 present=self._credentials,
+                stored=self._stored,
                 extension_labels=self._extension_labels(),
                 verifications=self.verifications,
             ),
@@ -790,8 +846,9 @@ class ClientService:
         meters = application.audio_levels()
         if meters is not None and any(set(LEVEL_FEEDS) & client.feeds for client in self._clients):
             meters.refresh()
-        self._publish_choices()
-        self._watch_evidence()
+        accounts = signed_in_accounts(chatgpt, managed)
+        self._publish_choices(accounts)
+        self._watch_evidence(accounts)
 
     def transfers(self) -> dict[str, int | None]:
         found: dict[str, int | None] = {}
@@ -847,13 +904,13 @@ class ClientService:
             for secret in loaded.definition.secrets
         }
 
-    def _watch_evidence(self) -> None:
+    def _watch_evidence(self, accounts: frozenset[str]) -> None:
         registry = self.application.http_extension_registry()
         key = (
             tuple(
                 (entry.model_id, entry.status) for entry in self.application.model_asset_entries()
             ),
-            self._accounts(),
+            accounts,
             registry.snapshot if registry is not None else None,
         )
         if key != self._evidence_key:
@@ -861,14 +918,33 @@ class ClientService:
             self._evidence_due.set()
 
     def _accounts(self) -> frozenset[str]:
-        accounts = set()
-        if self.application.chatgpt_account_snapshot().signed_in:
-            accounts.add("chatgpt")
-        if self.application.managed_account_snapshot()["credential_present"]:
-            accounts.add("managed")
-        return frozenset(accounts)
+        return signed_in_accounts(
+            self.application.chatgpt_account_snapshot(),
+            self.application.managed_account_snapshot(),
+        )
 
-    def _evidence(self, settings: AppSettingsVNext) -> ChoiceEvidence:
+    def _usable_credentials(self) -> dict[str, bool]:
+        return {
+            key: present and not self.rejected(key) for key, present in self._credentials.items()
+        }
+
+    def connected(self) -> Callable[[TranslationModel, TranslationConnection], bool]:
+        accounts = self._accounts()
+        credentials = self._usable_credentials()
+
+        def check(model: TranslationModel, connection: TranslationConnection) -> bool:
+            if connection in (TranslationConnection.MANAGED, TranslationConnection.MANAGED_CHINA):
+                return "managed" in accounts
+            if connection == TranslationConnection.CHATGPT:
+                return "chatgpt" in accounts
+            provider = provider_llm_for_translation(model.value, connection.value)
+            return credentials.get(f"{provider}_api_key", False)
+
+        return check
+
+    def _evidence(
+        self, settings: AppSettingsVNext, accounts: frozenset[str] | None = None
+    ) -> ChoiceEvidence:
         projections = self._presentation.projections
         gpu = self.control.gpu()
         registry = self.application.http_extension_registry()
@@ -889,8 +965,8 @@ class ClientService:
                     else None
                 ),
             ),
-            credentials=self._credentials,
-            accounts=self._accounts(),
+            credentials=self._usable_credentials(),
+            accounts=self._accounts() if accounts is None else accounts,
             extensions=(
                 tuple(
                     (
@@ -912,6 +988,7 @@ class ClientService:
 
     async def _inspect(self, evidence: ChoiceEvidence) -> Availability:
         settings = self.control.settings
+        connected = self.connected()
         scopes, collect = availability_scopes(
             evidence,
             lambda changes: plan_settings(
@@ -919,12 +996,18 @@ class ClientService:
                 changes,
                 materialize_translation=settings.materialize_translation,
                 with_telemetry=settings.with_telemetry_enabled,
+                connected=connected,
             ).candidate,
         )
-        return collect(await self.control.preset_readiness.inspect_scopes(scopes))
+        return collect(
+            await self.control.preset_readiness.inspect_scopes(scopes, doubted=self._unproven())
+        )
 
-    def _publish_choices(self) -> None:
-        evidence = self._evidence(self.control.settings.require_committed())
+    def _unproven(self) -> frozenset[str]:
+        return unproven_credentials(self.control.settings.require_committed(), self._stored)
+
+    def _publish_choices(self, accounts: frozenset[str] | None = None) -> None:
+        evidence = self._evidence(self.control.settings.require_committed(), accounts)
         source = (evidence, self._availability, self._checked)
         if source == self._shown_choices:
             return
@@ -935,7 +1018,10 @@ class ClientService:
         )
 
     async def _keep_evidence(self) -> None:
-        await self._attempt("client_evidence", self.refresh_devices)
+        await asyncio.gather(
+            self._attempt("client_evidence", self.refresh_devices),
+            self._attempt("client_evidence", self.application.refresh_model_assets),
+        )
         while True:
             await self._evidence_due.wait()
             await asyncio.sleep(SETTLE_INTERVAL)
@@ -965,6 +1051,9 @@ class ClientService:
         self._credentials = (
             effective_secret_presence(keys, loaded.snapshot) if loaded.snapshot is not None else {}
         )
+        self._stored = frozenset(
+            key for key in keys if loaded.snapshot is not None and loaded.snapshot.get(key)
+        )
 
     async def _refresh_photo_locally(self) -> None:
         self._photo_status = await self.application.photo_status(refresh=False)
@@ -974,6 +1063,9 @@ class ClientService:
         availability = await self._inspect(self._evidence(settings))
         if self.control.settings.require_committed() is settings:
             self._availability = availability
+            self._blocked = availability.trusting(
+                frozenset(key for key in self._unproven() if not self.rejected(key))
+            )
             self._checked = True
         else:
             self._evidence_due.set()
@@ -999,7 +1091,10 @@ class ClientService:
             exhausted = await self.application.refresh_openrouter_usage_after_launch()
 
         async def update() -> None:
-            info = await self.application.check_for_update()
+            try:
+                info = await self.application.check_for_update()
+            except UpdateCheckError:
+                return
             if info is not None:
                 self._launch["update"] = {
                     "version": info.version,
@@ -1023,7 +1118,12 @@ class ClientService:
         application = self.application
 
         def quiet() -> bool:
-            return self._launch["update"] is None and not self._launch["founder_letter"]
+            return (
+                self._launch["update"] is None
+                and not self._launch["founder_letter"]
+                and not self.alerts.failed
+                and not self._signing_in
+            )
 
         def wanted() -> bool:
             return (

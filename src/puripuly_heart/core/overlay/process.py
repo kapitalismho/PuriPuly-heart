@@ -67,7 +67,7 @@ from .process_runners import (
     DefaultOverlayProcessRunner as DefaultOverlayProcessRunner,
 )
 from .process_runners import (
-    DesktopFletOverlayRunner as DesktopFletOverlayRunner,
+    DesktopOverlayRunner as DesktopOverlayRunner,
 )
 from .process_runners import (
     OverlayPreparationError as OverlayPreparationError,
@@ -104,29 +104,6 @@ _RESET_TO_BOTTOM_CENTER_EVENT_KEYS = {"event"}
 _SHUTDOWN_EVIDENCE_LIMIT = 16
 _SHUTDOWN_STDERR_EVIDENCE_LIMIT = 8
 _DESKTOP_STARTUP_TARGET = "desktop"
-_DESKTOP_STARTUP_BOUNDS_CONFIRMED_PHASE = "bounds_confirmed"
-_DESKTOP_STARTUP_RECOVERABLE_REASONS = frozenset(
-    {
-        "window_reveal_lost",
-        "window_visibility_unstable",
-        "window_observation_failed",
-        "window_bounds_failed",
-        "window_native_ready_failed",
-        "window_identity_failed",
-    }
-)
-_DESKTOP_STARTUP_VISIBILITY_RETAINED_REASON = "visible_bounds_not_retained"
-_DESKTOP_STARTUP_OBSERVATION_ELIGIBLE_PORT_REASONS = frozenset(
-    {"enum_windows_failed", "port_error"}
-)
-_DESKTOP_STARTUP_IDENTITY_ELIGIBLE_PORT_REASONS = frozenset(
-    {"window_not_found", "ambiguous_window", "window_changed", "pid_file_mismatch"}
-)
-_DESKTOP_STARTUP_IDENTITY_INELIGIBLE_PORT_REASONS = frozenset(
-    {"binding_changed", "closed", "process_unbound"}
-)
-_DESKTOP_STARTUP_BOUNDS_ELIGIBLE_PORT_REASON = "bounds_not_retained"
-_DESKTOP_STARTUP_NATIVE_READY_ELIGIBLE_PORT_REASON = "native_ready_timeout"
 _DESKTOP_STARTUP_FIRST_VISIBLE_EVENT = "desktop_first_visible"
 
 
@@ -264,53 +241,7 @@ class OverlayProcessManager:
             return False
         if evidence.get("desktop_target") is not True:
             return False
-        failure_reason = evidence.get("failure_reason")
-        if not isinstance(failure_reason, str) or not failure_reason:
-            return False
-        if failure_reason not in _DESKTOP_STARTUP_RECOVERABLE_REASONS:
-            return False
-        port_reason = evidence.get("port_reason")
-        if failure_reason in {"window_reveal_lost", "window_visibility_unstable"}:
-            return True
-        if failure_reason == "window_observation_failed":
-            if evidence.get("win32_error") is not None:
-                return True
-            return (
-                isinstance(port_reason, str)
-                and port_reason in _DESKTOP_STARTUP_OBSERVATION_ELIGIBLE_PORT_REASONS
-            )
-        if failure_reason == "window_bounds_failed":
-            if not isinstance(port_reason, str):
-                return False
-            if port_reason != _DESKTOP_STARTUP_BOUNDS_ELIGIBLE_PORT_REASON:
-                return False
-            return self._is_positive_canonical_bounds(evidence.get("canonical_bounds"))
-        if failure_reason == "window_native_ready_failed":
-            return port_reason == _DESKTOP_STARTUP_NATIVE_READY_ELIGIBLE_PORT_REASON
-        if failure_reason == "window_identity_failed":
-            if not isinstance(port_reason, str) or not port_reason:
-                return False
-            if port_reason in _DESKTOP_STARTUP_IDENTITY_INELIGIBLE_PORT_REASONS:
-                return False
-            if port_reason in _DESKTOP_STARTUP_IDENTITY_ELIGIBLE_PORT_REASONS:
-                return True
-            if port_reason == _DESKTOP_STARTUP_VISIBILITY_RETAINED_REASON:
-                return evidence.get("title_confirmed") is False
-            return False
-        return False
-
-    @classmethod
-    def _is_positive_canonical_bounds(cls, value: object) -> bool:
-        if not isinstance(value, (list, tuple)) or len(value) != 4:
-            return False
-        if not all(cls._is_finite_non_bool_number(item) for item in value):
-            return False
-        try:
-            width = float(value[2])
-            height = float(value[3])
-        except TypeError, ValueError:
-            return False
-        return width > 0 and height > 0
+        return evidence.get("failure_reason") == "window_reveal_lost"
 
     def __post_init__(self) -> None:
         self.handoff_experiment = normalize_handoff_experiment(self.handoff_experiment)
@@ -1819,6 +1750,7 @@ class OverlayProcessManager:
             stored["overlay_instance_id"] = wire_instance_id
         elif nested_instance_id != wire_instance_id:
             return None
+        stored["failure_reason"] = self._extract_failure_reason(event)
         return stored
 
     def _map_exit_code_to_failure_reason(self, exit_code: int | None) -> str:
@@ -2076,15 +2008,7 @@ class OverlayProcessManager:
             )
         self._set_shutdown_failure(
             failure_reason,
-            fields={
-                **(safe_exception_fields(exception) if exception is not None else {}),
-                **(
-                    {"winerror": self.startup_failure_evidence["win32_error"]}
-                    if self.startup_failure_evidence
-                    and type(self.startup_failure_evidence.get("win32_error")) is int
-                    else {}
-                ),
-            },
+            fields=safe_exception_fields(exception) if exception is not None else {},
             exception=exception,
         )
         failure_reason = self.failure_reason or failure_reason

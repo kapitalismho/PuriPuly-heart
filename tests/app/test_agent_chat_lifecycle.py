@@ -1263,8 +1263,6 @@ async def test_actual_verification_callback_preserves_typed_namespace_without_in
             await owner.send("Help verify OpenRouter", diagnostic_id="synthetic-setup")
         ).status == "completed"
         await watch(owner, "openrouter")
-        controller.force_status("success")
-        assert len(transport.requests) == 1
         controller.notify_edit()
         controller.handle_blur(synthetic_key)
         await controller.run_pending()

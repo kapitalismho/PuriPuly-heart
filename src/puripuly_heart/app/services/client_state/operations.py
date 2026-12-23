@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from puripuly_heart.app.services.client_state.commands import Call, Outcome
@@ -12,6 +12,7 @@ from puripuly_heart.app.services.client_state.store import StateStore
 
 RETAINED = 64
 CAPACITY = 256
+SECRET_RESULTS = frozenset({"credentials.reveal"})
 
 
 class Recipient(Protocol):
@@ -100,6 +101,8 @@ class Operations:
         for recipient in operation.recipients:
             recipient.post(message)
         operation.recipients.clear()
+        if operation.command in SECRET_RESULTS:
+            operation.outcome = replace(outcome, result=None)
         settled = [key for key, entry in self._entries.items() if entry.outcome is not None]
         for key in settled[:-RETAINED]:
             self._entries.pop(key)

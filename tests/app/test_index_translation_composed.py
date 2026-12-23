@@ -13,7 +13,6 @@ import httpx
 import pytest
 
 from puripuly_heart.app.services.managed.managed_usage import ManagedUsageOwner
-from puripuly_heart.app.services.preset_presentation import preset_presentation_from_inspection
 from puripuly_heart.app.services.translation_enable import ManagedTranslationPreparation
 from puripuly_heart.app.wiring import wiring_provider_runtime, wiring_runtime_pipeline
 from puripuly_heart.app.wiring.wiring_managed_auth_factory import (
@@ -629,45 +628,6 @@ async def test_leaving_direct_voice_by_preset_clears_its_missing_key_notice(comp
 
 
 @pytest.mark.asyncio
-async def test_preset_editor_enters_and_leaves_direct_voice(composed):
-    _path, _http, create = composed
-    app, _presentation = create()
-    await app.start()
-    original = app.preset_editor_values(None)
-    assert not original.self_direct and not original.peer_direct
-
-    entered = app.preset_editor_configuration(
-        base_slot=None, values=replace(original, self_direct=True, peer_direct=True)
-    )
-    routes = {"self_voice_route", "peer_voice_route"}
-    assert {entered["translation"][name] for name in routes} == {"gemini-4-live-translate"}
-    saved = await operation(
-        app, "presets.save", {"slot": 2, "configuration": entered}, "save-direct"
-    )
-    assert saved["status"] == "applied"
-    shown = preset_presentation_from_inspection(
-        await app.control().query("presets.inspect", {"include_configuration": True})
-    ).slot(2)
-    assert {shown.self_stt, shown.peer_stt, shown.translation_model} == {"gemini-4-live-translate"}
-
-    direct = app.preset_editor_values(2)
-    assert direct.self_direct and direct.peer_direct
-    left = app.preset_editor_configuration(
-        base_slot=2,
-        values=replace(direct, self_direct=False, peer_direct=False, self_stt="deepgram"),
-    )
-    assert {left["translation"][name] for name in routes} == {"asr_llm"}
-    assert left["stt"]["provider"] == "deepgram"
-    assert left["translation"]["model"] == direct.translation
-
-    changes = {"translation.self_voice_route": "gemini-4-live-translate"}
-    await operation(app, "settings.apply", {"changes": changes}, "route-self")
-    live = app.preset_editor_values(None)
-    assert live.self_direct and not live.peer_direct
-    assert live.translation == original.translation
-
-
-@pytest.mark.asyncio
 async def test_preset_does_not_attach_superseded_route_after_retirement(composed, monkeypatch):
     path, http, create = composed
     app, presentation = create()
@@ -819,7 +779,7 @@ async def test_ready_preset_reconciles_retained_on_without_enabling_capture_or_a
     )
     assert selected["status"] == "degraded"
     failed_enable = await operation(app, "translation.set", {"enabled": True}, "retain-on")
-    assert failed_enable["status"] == "action_required"
+    assert failed_enable["status"] == "failed"
     assert not app.state().translation_enabled
     before = (await app.control().query("capture.channels", {}))["channels"]
     consent = app.compatibility_settings().state.peer_translation

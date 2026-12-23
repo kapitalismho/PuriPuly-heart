@@ -30,9 +30,6 @@ def isolated(tmp_path, monkeypatch):
         "USERPROFILE": "",
         "APPDATA": "AppData/Roaming",
         "LOCALAPPDATA": "AppData/Local",
-        "FLET_APP_STORAGE_DATA": "data",
-        "FLET_APP_STORAGE_CACHE": "cache",
-        "FLET_APP_STORAGE_TEMP": "temp",
     }.items():
         path = profile / suffix
         path.mkdir(parents=True, exist_ok=True)

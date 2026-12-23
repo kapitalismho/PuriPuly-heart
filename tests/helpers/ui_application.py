@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -14,14 +15,11 @@ from puripuly_heart.app.ports.application_runtime_shutdown import (
 )
 from puripuly_heart.app.ports.application_startup import ApplicationStartupDiagnostic
 from puripuly_heart.app.ports.settings_view import (
-    ImmediateSettingsIntent,
     OpenRouterPkceTarget,
-    PromptApplyIntent,
     ProviderApplyIntent,
 )
 from puripuly_heart.app.ports.ui_application_intents import (
     UiAudioTestRuntimePort,
-    UiDiagnosticsRuntimePort,
     UiEngagementRuntimePort,
     UiInputRuntimePort,
     UiManagedRuntimePort,
@@ -45,14 +43,13 @@ from puripuly_heart.app.services.canonical_settings_persistence import (
     materialize_canonical_translation_settings,
 )
 from puripuly_heart.app.services.settings.settings_application import (
-    materialize_immediate_settings_intent,
-    materialize_prompt_apply_intent,
     materialize_provider_apply_intent,
     settings_view_surface_snapshots,
 )
 from puripuly_heart.app.services.settings_secrets import SettingsSecretsOwner
 from puripuly_heart.app.services.ui_application import UiApplicationBoundary
 from puripuly_heart.app.services.ui_application_state import UiApplicationStateOwner
+from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 
 
 class ApplicationRuntimeLoggingStub:
@@ -100,50 +97,12 @@ class UiApplicationRuntimeStub:
     def __getattr__(self, name: str) -> object:
         return getattr(self._backend, name)
 
-    def capture_settings_view_change(self, settings: object) -> object:
-        capture = getattr(self._backend, "capture_settings_view_change", None)
-        return capture(settings) if callable(capture) else settings
-
-    def merge_settings_view_change_with_current(self, captured: object) -> object:
-        merge = getattr(self._backend, "merge_settings_view_change_with_current", None)
-        return merge(captured) if callable(merge) else captured
-
     def _compatibility_settings(self):
         return getattr(self._backend, "settings", None)
-
-    def general_snapshot(self):
-        settings = self._compatibility_settings()
-        return None if settings is None else settings_view_surface_snapshots(settings)[1]
 
     def overlay_snapshot(self):
         settings = self._compatibility_settings()
         return None if settings is None else settings_view_surface_snapshots(settings)[3]
-
-    async def apply_settings_intent(self, intent: ImmediateSettingsIntent) -> object:
-        apply_intent = getattr(self._backend, "apply_settings_intent", None)
-        if callable(apply_intent):
-            return await apply_intent(intent)
-        apply_settings = getattr(self._backend, "apply_settings")
-        current = self._compatibility_settings()
-        pending = (
-            materialize_immediate_settings_intent(current, intent)
-            if current is not None and not isinstance(intent, str)
-            else intent
-        )
-        return await apply_settings(pending)
-
-    async def apply_prompt_intent(self, intent: PromptApplyIntent) -> object:
-        apply_intent = getattr(self._backend, "apply_prompt_intent", None)
-        if callable(apply_intent):
-            return await apply_intent(intent)
-        apply_settings = getattr(self._backend, "apply_settings")
-        current = self._compatibility_settings()
-        pending = (
-            materialize_prompt_apply_intent(current, intent)
-            if current is not None and isinstance(intent, PromptApplyIntent)
-            else intent
-        )
-        return await apply_settings(pending)
 
     def materialize_provider_intent(self, intent: ProviderApplyIntent) -> object:
         materialize = getattr(self._backend, "materialize_provider_intent", None)
@@ -179,22 +138,6 @@ class UiApplicationRuntimeStub:
     def build_managed_openrouter_byok_target(self) -> OpenRouterPkceTarget | None:
         build = getattr(self._backend, "build_managed_openrouter_byok_target", None)
         return build() if callable(build) else None
-
-    def refresh_settings_projection(
-        self,
-        *,
-        preserve_custom_vocab_draft: bool = False,
-    ) -> bool:
-        refresh = getattr(self._backend, "refresh_settings_projection", None)
-        return (
-            bool(
-                refresh(
-                    preserve_custom_vocab_draft=preserve_custom_vocab_draft,
-                )
-            )
-            if callable(refresh)
-            else False
-        )
 
     def refresh_settings_after_openrouter_pkce_success(self) -> bool:
         refresh = getattr(
@@ -232,18 +175,6 @@ class UiApplicationRuntimeStub:
     def managed_auth_last_message_key(self) -> str | None:
         accessor = getattr(self._backend, "managed_auth_last_message_key", None)
         return accessor() if callable(accessor) else None
-
-    async def apply_telemetry_enabled(self, enabled: bool) -> object | None:
-        apply = getattr(self._backend, "apply_telemetry_enabled", None)
-        return await apply(enabled) if callable(apply) else None
-
-    def reopen_openrouter_pkce_authorization_url(self) -> object:
-        reopen = getattr(
-            self._backend,
-            "reopen_openrouter_pkce_authorization_url",
-            None,
-        )
-        return reopen() if callable(reopen) else None
 
     def clear_provider_verification(self, provider: str) -> None:
         clear = getattr(self._backend, "clear_provider_verification", None)
@@ -361,10 +292,6 @@ class UiApplicationStateRuntimeStub:
     @property
     def desktop_overlay_captions_locked(self) -> bool:
         return bool(getattr(self._backend, "desktop_overlay_captions_locked", False))
-
-    @property
-    def overlay_calibration(self) -> object:
-        return getattr(self._backend, "overlay_calibration", None)
 
 
 class ApplicationRuntimeShutdownStub:
@@ -494,6 +421,13 @@ class _SettingslessControl(ApplicationControlOwner):
         return None
 
 
+def with_locale(application: UiApplicationBoundary, locale: str) -> AppSettingsVNext:
+    settings = application.compatibility_settings()
+    return replace(
+        settings, intent=replace(settings.intent, ui=replace(settings.intent.ui, locale=locale))
+    )
+
+
 def compose_test_ui_application_boundary(
     backend: object,
     *,
@@ -519,7 +453,6 @@ def compose_test_ui_application_boundary(
         overlay=cast(UiOverlayRuntimePort, runtime),
         managed=cast(UiManagedRuntimePort, runtime),
         engagement=cast(UiEngagementRuntimePort, runtime),
-        diagnostics=cast(UiDiagnosticsRuntimePort, runtime),
         state=UiApplicationStateOwner(state_runtime),
         runtime_shutdown=runtime_shutdown or ApplicationRuntimeShutdownStub(backend),
         runtime_logging=logging_port,

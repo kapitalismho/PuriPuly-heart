@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal
 
-from puripuly_heart.app.language_selection import LanguageSelectionChange
 from puripuly_heart.app.ports.chatgpt_account import (
     ChatGptAccountSnapshot,
     ChatGptConnectResult,
@@ -14,20 +12,14 @@ from puripuly_heart.app.ports.chatgpt_account import (
 )
 from puripuly_heart.app.ports.provider_verifier import ProviderCredentialVerificationOutcome
 from puripuly_heart.app.ports.settings_view import (
-    AlibabaConnectionApplyResult,
-    AlibabaConnectionDraftSnapshot,
-    GeneralSettingsSnapshot,
-    ImmediateSettingsIntent,
     OpenRouterPkceTarget,
     OverlaySettingsSnapshot,
-    PromptApplyIntent,
     ProviderApplyIntent,
     TranslationSelectionEdit,
 )
 from puripuly_heart.app.ports.ui_models import (
     GpuDeviceOption,
     GpuNoticeAction,
-    ManagedGemmaNoticeAction,
     OverlayPeerPresentationState,
 )
 from puripuly_heart.app.services.application_after_launch import (
@@ -44,16 +36,12 @@ from puripuly_heart.app.services.desktop_overlay_application import (
 from puripuly_heart.app.services.github_star_prompt import GithubStarPromptOwner
 from puripuly_heart.app.services.gpu_runtime_interaction import GpuRuntimeInteractionOwner
 from puripuly_heart.app.services.llm_connection_readiness import LlmConnectionReadinessOwner
-from puripuly_heart.app.services.managed_gemma_translation import (
-    ManagedGemmaTranslationOwner,
-)
 from puripuly_heart.app.services.manual_typing import ManualTypingOwner
 from puripuly_heart.app.services.model_assets import ModelAssetsApplication
 from puripuly_heart.app.services.overlay.overlay_application import OverlayApplicationOwner
 from puripuly_heart.app.services.overlay.overlay_calibration_application import (
     OverlayCalibrationApplicationOwner,
 )
-from puripuly_heart.app.services.provider.alibaba_workspace import AlibabaWorkspaceOwner
 from puripuly_heart.app.services.provider.provider_credential_verification import (
     ProviderCredentialVerificationInteractionOwner,
 )
@@ -63,14 +51,10 @@ from puripuly_heart.app.services.provider.provider_settings import (
 )
 from puripuly_heart.app.services.settings.settings_application import (
     SettingsApplicationOwner,
-    general_settings_snapshot,
-    materialize_immediate_settings_intent,
-    materialize_prompt_apply_intent,
     materialize_provider_apply_intent,
     overlay_settings_snapshot,
     prompt_settings_snapshot,
     provider_settings_snapshot,
-    settings_view_surface_snapshots,
     translation_selection_snapshot,
 )
 from puripuly_heart.app.services.settings.settings_projection import (
@@ -81,7 +65,6 @@ from puripuly_heart.app.wiring.wiring_audio_test import AudioTestRuntime
 from puripuly_heart.app.wiring.wiring_managed_account import ManagedAccountComponents
 from puripuly_heart.app.wiring.wiring_peer_application import PeerApplicationRuntime
 from puripuly_heart.app.wiring.wiring_runtime_pipeline import RuntimePipelineHandle
-from puripuly_heart.config.alibaba_connection import AlibabaEndpointMode, AlibabaRegion
 from puripuly_heart.config.prompts import resolve_system_prompt
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import provider_llm_for_translation
@@ -137,6 +120,9 @@ class UiInputRuntimeAdapter:
         self._sync_connection_readiness()
         return result
 
+    def translation_start_failure(self) -> str | None:
+        return self.translation.start_failure
+
     async def set_stt_enabled(self, enabled: bool) -> object:
         result = await self.self_capture.set_enabled(enabled)
         self._sync_connection_readiness()
@@ -172,9 +158,6 @@ class UiPeerCaptureRuntimeAdapter:
 
     def list_loopback_process_options(self) -> object:
         return self.peer.target.process_options()
-
-    def list_loopback_device_options(self) -> object:
-        return self.peer.target.device_options()
 
     def current_loopback_capture_option_value(self) -> object:
         return self.peer.target.current_value()
@@ -381,8 +364,6 @@ class UiSettingsRuntimeAdapter:
     settings: SettingsOwner
     projection: SettingsProjectionOwner
     application: SettingsApplicationOwner
-    merge_provider_settings: Callable[[AppSettingsVNext], AppSettingsVNext]
-    telemetry_enabled_settings: Callable[[AppSettingsVNext, bool], AppSettingsVNext]
 
     def preset_runtime_converged(self, candidate: AppSettingsVNext) -> bool:
         return self.application.preset_runtime_converged(candidate)
@@ -400,36 +381,6 @@ class UiSettingsRuntimeAdapter:
             publish_runtime_state=publish_runtime_state,
         )
 
-    async def on_dashboard_language_change(
-        self,
-        change: LanguageSelectionChange,
-    ) -> None:
-        await self.application.apply_language_selection(change)
-
-    def capture_settings_view_change(self, settings: AppSettingsVNext) -> object:
-        return self.projection.capture(settings)
-
-    def merge_settings_view_change_with_current(self, captured: object) -> AppSettingsVNext:
-        return self.projection.merge_with_current(captured)
-
-    def refresh_settings_projection(
-        self,
-        *,
-        preserve_custom_vocab_draft: bool = False,
-    ) -> bool:
-        settings = self.settings.canonical
-        if settings is None:
-            return False
-        provider, general, prompt, overlay = settings_view_surface_snapshots(settings)
-        return self.projection.render_surfaces(
-            provider=provider,
-            general=general,
-            prompt=prompt,
-            overlay=overlay,
-            compatibility_settings=settings,
-            preserve_custom_vocab_draft=preserve_custom_vocab_draft,
-        ).loaded
-
     def refresh_settings_after_openrouter_pkce_success(self) -> bool:
         settings = self.settings.canonical
         if settings is None:
@@ -440,12 +391,6 @@ class UiSettingsRuntimeAdapter:
             compatibility_settings=settings,
         ).loaded
 
-    def merge_settings_tab_apply_with_current_languages(
-        self,
-        settings: AppSettingsVNext,
-    ) -> AppSettingsVNext:
-        return self.merge_provider_settings(settings)
-
     async def apply_settings(
         self,
         settings: AppSettingsVNext,
@@ -454,39 +399,8 @@ class UiSettingsRuntimeAdapter:
     ) -> object:
         return await self.application.apply(settings, provider_requested=provider_requested)
 
-    async def apply_telemetry_enabled(self, enabled: bool) -> object | None:
+    def materialize_provider_intent(self, intent: ProviderApplyIntent) -> object:
         settings = self.settings.canonical
-        if settings is None:
-            return None
-        await self.application.apply(self.telemetry_enabled_settings(settings, enabled))
-        return self.settings.canonical
-
-    async def apply_settings_intent(self, intent: ImmediateSettingsIntent) -> object:
-        settings = self.settings.canonical
-        if settings is None:
-            return False
-        return await self.application.apply(materialize_immediate_settings_intent(settings, intent))
-
-    async def retry_settings_runtime(self) -> bool:
-        settings = self.settings.require_committed()
-        runtime = self.application.provider_runtime
-        plan = runtime.build_plan(settings, force_rebuild_llm=False) if runtime else None
-        return await self.application.apply_direct(
-            settings,
-            persist=False,
-            provider_plan=plan,
-        )
-
-    async def apply_prompt_intent(self, intent: PromptApplyIntent) -> object:
-        settings = self.settings.canonical
-        if settings is None:
-            return False
-        return await self.application.apply(materialize_prompt_apply_intent(settings, intent))
-
-    def materialize_provider_intent(
-        self, intent: ProviderApplyIntent, base: AppSettingsVNext | None = None
-    ) -> object:
-        settings = base if base is not None else self.settings.canonical
         if settings is None:
             raise RuntimeError("settings owner has no compatibility settings")
         return materialize_provider_apply_intent(
@@ -501,12 +415,6 @@ class UiSettingsRuntimeAdapter:
             return None
         return overlay_settings_snapshot(settings)
 
-    def general_snapshot(self) -> GeneralSettingsSnapshot | None:
-        settings = self.settings.canonical
-        if settings is None:
-            return None
-        return general_settings_snapshot(settings)
-
 
 @dataclass(slots=True)
 class UiProviderRuntimeAdapter:
@@ -517,73 +425,11 @@ class UiProviderRuntimeAdapter:
     credential_verification: ProviderCredentialVerificationInteractionOwner
     provider_settings: ProviderSettingsOwner
     build_byok_target_settings: Callable[[AppSettingsVNext | None], AppSettingsVNext | None]
-    managed_gemma: ManagedGemmaTranslationOwner | None = None
     llm_devices_sink: Callable[[tuple[GpuDeviceOption, ...]], None] | None = None
     chatgpt: ChatGptAccountOwner | None = None
     connection_readiness: LlmConnectionReadinessOwner | None = None
     model_assets: ModelAssetsApplication | None = None
     gemini_key_changed: Callable[[], Awaitable[None]] | None = None
-    _alibaba_workspace: AlibabaWorkspaceOwner | None = field(default=None, init=False)
-
-    def alibaba_workspace(self) -> AlibabaWorkspaceOwner:
-        if self._alibaba_workspace is None:
-            self._alibaba_workspace = AlibabaWorkspaceOwner(
-                self.settings,
-                self.provider_settings,
-                self.credential_verification.verification_owner.verifier,
-            )
-        return self._alibaba_workspace
-
-    async def begin_alibaba_connection_draft(self) -> AlibabaConnectionDraftSnapshot:
-        return await self.alibaba_workspace().begin()
-
-    async def alibaba_connection_draft(self) -> AlibabaConnectionDraftSnapshot:
-        return await self.alibaba_workspace().read()
-
-    async def alibaba_active_connection(self) -> AlibabaConnectionDraftSnapshot:
-        return await self.alibaba_workspace().active()
-
-    async def edit_alibaba_connection_draft(
-        self,
-        *,
-        token: str,
-        region: AlibabaRegion | None = None,
-        endpoint_mode: AlibabaEndpointMode | None = None,
-        api_host: str | None = None,
-    ) -> AlibabaConnectionDraftSnapshot:
-        return await self.alibaba_workspace().edit(
-            token=token,
-            region=region,
-            endpoint_mode=endpoint_mode,
-            api_host=api_host,
-        )
-
-    async def verify_alibaba_connection_draft(
-        self,
-        *,
-        token: str,
-        capability: Literal["asr", "translation", "both"],
-        api_key: str | None = None,
-    ) -> AlibabaConnectionDraftSnapshot:
-        return await self.alibaba_workspace().verify(
-            token=token,
-            capability=capability,
-            api_key=api_key,
-        )
-
-    async def apply_alibaba_connection_draft(self, *, token: str) -> AlibabaConnectionApplyResult:
-        affected = (await self.alibaba_workspace().read()).affected_consumers
-        committed = await self.alibaba_workspace().apply(
-            token=token, apply_settings=self.apply_providers
-        )
-        return AlibabaConnectionApplyResult(
-            committed=bool(committed),
-            affected_consumers=affected,
-            transaction=self.provider_application.results.current,
-        )
-
-    def cancel_alibaba_connection_draft(self, *, token: str) -> None:
-        self.alibaba_workspace().cancel(token=token)
 
     async def apply_providers(
         self,
@@ -606,9 +452,6 @@ class UiProviderRuntimeAdapter:
             refresh_ui=refresh_ui,
         )
 
-    async def install_selected_gpu_model_if_needed(self) -> None:
-        await self.gpu.install_selected_model_if_needed()
-
     async def ensure_gpu_device_discovery(self) -> None:
         await self.gpu.ensure_device_discovery(
             force=False,
@@ -622,7 +465,7 @@ class UiProviderRuntimeAdapter:
     async def connect_openrouter_via_pkce(
         self,
         *,
-        target: OpenRouterPkceTarget,
+        target: OpenRouterPkceTarget | None,
         launch_source: str,
         open_browser: bool = True,
         authorization_url_sink: Callable[[str], None] | None = None,
@@ -633,9 +476,6 @@ class UiProviderRuntimeAdapter:
             open_browser=open_browser,
             authorization_url_sink=authorization_url_sink,
         )
-
-    def reopen_openrouter_pkce_authorization_url(self) -> object:
-        return self.managed.pkce_flow.reopen_authorization_url()
 
     def chatgpt_account_snapshot(self) -> ChatGptAccountSnapshot:
         if self.chatgpt is None:
@@ -657,9 +497,6 @@ class UiProviderRuntimeAdapter:
         if result.succeeded and self.chatgpt_route_active():
             await self.apply_providers(force_rebuild_llm=True, persist_settings=False)
         return result
-
-    def reopen_chatgpt_authorization_url(self) -> bool:
-        return self.chatgpt is not None and self.chatgpt.reopen_authorization_url()
 
     async def sign_out_chatgpt(self) -> ChatGptSignOutResult:
         if self.chatgpt is None:
@@ -776,14 +613,6 @@ class UiProviderRuntimeAdapter:
     def handle_gpu_notice_action(self, action: GpuNoticeAction) -> object:
         return self.gpu.handle_notice_action(action)
 
-    async def handle_managed_gemma_notice_action(
-        self,
-        action: ManagedGemmaNoticeAction,
-    ) -> object:
-        if action == "cancel":
-            return False if self.managed_gemma is None else self.managed_gemma.cancel()
-        raise ValueError(f"unsupported managed Gemma notice action: {action}")
-
     def model_asset_entries(self) -> tuple[object, ...]:
         return self.model_assets.entries() if self.model_assets is not None else ()
 
@@ -898,23 +727,3 @@ class UiEngagementRuntimeAdapter:
 
     async def persist_github_star_prompt_clicked(self) -> None:
         await self.github_prompt.persist_clicked()
-
-
-@dataclass(slots=True)
-class UiDiagnosticsRuntimeAdapter:
-    cycle_capture_fault: Callable[[], str]
-    cycle_stt_fault: Callable[[], str]
-    clear_audio_faults: Callable[[], None]
-    toggle_photo_limited: Callable[[], bool]
-
-    def cycle_debug_capture_fault_profile(self) -> str:
-        return self.cycle_capture_fault()
-
-    def cycle_debug_stt_fault_profile(self) -> str:
-        return self.cycle_stt_fault()
-
-    def clear_debug_audio_fault_profiles(self) -> None:
-        self.clear_audio_faults()
-
-    def toggle_debug_photo_limited(self) -> bool:
-        return self.toggle_photo_limited()

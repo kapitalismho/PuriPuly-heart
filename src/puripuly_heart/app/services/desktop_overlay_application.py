@@ -397,23 +397,7 @@ class DesktopOverlayApplicationOwner:
             return
         if self._bounds.bounds_from_payload(bounds) is None:
             return
-        desktop = current.intent.overlay.desktop_flet
-        updated = replace(
-            current,
-            intent=replace(
-                current.intent,
-                overlay=replace(
-                    current.intent.overlay,
-                    desktop_flet=replace(
-                        desktop,
-                        position=DesktopFletOverlayPositionIntent(
-                            x=bounds["x"],
-                            y=bounds["y"],
-                        ),
-                    ),
-                ),
-            ),
-        )
+        updated = self._placed(current, bounds)
         application = self.settings_application_provider()
         if not await application.apply_overlay_osc_output(updated):
             return
@@ -563,21 +547,39 @@ class DesktopOverlayApplicationOwner:
         self,
         previous_settings: AppSettingsVNext,
         next_settings: AppSettingsVNext,
-    ) -> None:
+    ) -> AppSettingsVNext:
         previous = previous_settings.intent.overlay.desktop_flet
         next_desktop = next_settings.intent.overlay.desktop_flet
         if (
             previous.size_preset == next_desktop.size_preset
             or not self.runtime_is_running_for_settings(next_settings)
         ):
-            return
+            return next_settings
         await self._bounds.cancel()
         self.drain_pending_user_bounds_events()
         if previous.position.x is None or previous.position.y is None:
-            return
-        self.center_preserving_bounds(
+            return next_settings
+        bounds = self.center_preserving_bounds(
             previous_desktop_settings=previous,
             next_size_preset=next_desktop.size_preset,
+        )
+        return self._placed(next_settings, bounds)
+
+    @staticmethod
+    def _placed(settings: AppSettingsVNext, bounds: Mapping[str, object]) -> AppSettingsVNext:
+        overlay = settings.intent.overlay
+        return replace(
+            settings,
+            intent=replace(
+                settings.intent,
+                overlay=replace(
+                    overlay,
+                    desktop_flet=replace(
+                        overlay.desktop_flet,
+                        position=DesktopFletOverlayPositionIntent(x=bounds["x"], y=bounds["y"]),
+                    ),
+                ),
+            ),
         )
 
     def sync_from_settings(self, settings: AppSettingsVNext) -> None:

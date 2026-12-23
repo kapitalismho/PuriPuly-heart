@@ -20,11 +20,11 @@ from puripuly_heart.core.stt.backend import (
 from puripuly_heart.core.vad.gating import SpeechEnd
 from puripuly_heart.domain.events import UIEvent, UIEventType
 from puripuly_heart.domain.recognition import RecognitionStreamIdentity, RecognitionUnitIdentity
+from tests.app.test_ui_event_bridge import DummyApp, make_bridge
 from tests.core.test_overlay_bridge import _BlockingSendConnection, _wait_until
 from tests.core.test_self_translation_low_latency import BlockingLLMProvider
 from tests.helpers.fakes import RecordingOscQueue
 from tests.helpers.translation_owners import compose_translation_test_harness
-from tests.ui.test_event_bridge import DummyApp, make_bridge
 
 
 @pytest.mark.asyncio

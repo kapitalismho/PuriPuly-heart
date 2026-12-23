@@ -1693,6 +1693,9 @@
     "VoiceOutcome": {
       "type": "object",
       "properties": {
+        "id": {
+          "type": "string"
+        },
         "lines": {
           "type": "array",
           "items": {
@@ -1711,6 +1714,7 @@
         }
       },
       "required": [
+        "id",
         "lines",
         "note"
       ],
@@ -1742,7 +1746,8 @@
           "type": "string",
           "enum": [
             "idle",
-            "listening"
+            "listening",
+            "heard"
           ]
         },
         "result": {
@@ -2112,12 +2117,24 @@
         "number": {
           "type": "integer"
         },
+        "turn": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "original",
+            "translation"
+          ]
+        },
         "text": {
           "type": "string"
         }
       },
       "required": [
         "number",
+        "turn",
+        "kind",
         "text"
       ],
       "additionalProperties": false
@@ -3199,6 +3216,47 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 3
+        },
+        "swap": {
+          "enum": [
+            "self",
+            "peer"
+          ]
+        }
+      },
+      "required": [
+        "slot",
+        "slot_revision"
+      ],
+      "additionalProperties": false
+    },
+    "PresetsActivateArguments": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "minimum": 1,
+          "maximum": 3,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "slot"
+      ],
+      "additionalProperties": false
+    },
+    "PresetsClearArguments": {
+      "type": "object",
+      "properties": {
+        "slot": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "slot_revision": {
+          "type": "integer"
         }
       },
       "required": [
@@ -3333,6 +3391,18 @@
       "additionalProperties": false
     },
     "CredentialsVerifyArguments": {
+      "type": "object",
+      "properties": {
+        "credential": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "credential"
+      ],
+      "additionalProperties": false
+    },
+    "CredentialsRevealArguments": {
       "type": "object",
       "properties": {
         "credential": {
@@ -3603,6 +3673,12 @@
         "presets.save": {
           "$ref": "#/$defs/PresetsSaveArguments"
         },
+        "presets.activate": {
+          "$ref": "#/$defs/PresetsActivateArguments"
+        },
+        "presets.clear": {
+          "$ref": "#/$defs/PresetsClearArguments"
+        },
         "presets.rename": {
           "$ref": "#/$defs/PresetsRenameArguments"
         },
@@ -3638,6 +3714,9 @@
         },
         "credentials.verify": {
           "$ref": "#/$defs/CredentialsVerifyArguments"
+        },
+        "credentials.reveal": {
+          "$ref": "#/$defs/CredentialsRevealArguments"
         },
         "accounts.sign_in": {
           "$ref": "#/$defs/AccountsSignInArguments"

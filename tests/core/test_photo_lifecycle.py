@@ -588,25 +588,6 @@ async def test_allowance_exhaustion_disables_later_offers_until_reset_without_re
         await h.owner.close()
 
 
-async def test_debug_limited_disables_new_offers_until_turned_off(tmp_path):
-    h = Harness(tmp_path, [[block(), PhotoStreamCompleted({}, "gpt-6-luna")]])
-    try:
-        h.owner.debug_limited = True
-        assert await h.owner.captured(capture(Path("capture.png"), h.time))
-        limited_id = h.photo["photo_id"]
-        assert h.photo["phase"] == "limited"
-        assert not h.photo["offer_open"]
-        assert not h.owner.pull(limited_id, "pull-limited")
-        assert h.connections == []
-        h.owner.debug_limited = False
-        renewed_id = await h.offer()
-        assert h.photo["phase"] == "offer"
-        assert h.owner.pull(renewed_id, "pull-renewed")
-        await eventually(lambda: h.photo["phase"] == "completed")
-    finally:
-        await h.owner.close()
-
-
 async def test_allowance_exhaustion_is_scoped_to_its_route(tmp_path):
     h = Harness(
         tmp_path,

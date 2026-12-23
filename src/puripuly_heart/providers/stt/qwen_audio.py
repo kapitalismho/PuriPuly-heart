@@ -157,31 +157,6 @@ class QwenAudioStreamingSTTBackend(STTBackend):
                 raise ValueError("Qwen Audio timeouts must be positive and finite")
         return _QwenAudioSession(self, projection)
 
-    @staticmethod
-    async def verify_api_key(
-        api_key: str,
-        *,
-        endpoint: str = QWEN_AUDIO_DEFAULT_ENDPOINT,
-        model: str = QWEN_AUDIO_MODEL,
-        websocket_factory: WebSocketFactory | None = None,
-    ) -> bool:
-        if not api_key.strip():
-            return False
-        backend = QwenAudioStreamingSTTBackend(
-            api_key=api_key, endpoint=endpoint, model=model, websocket_factory=websocket_factory
-        )
-        session = _QwenAudioSession(backend, LEGACY_STT_SESSION_PROJECTION)
-        try:
-            task = await session._begin(None)
-            await session._ready(task)
-            await session._seal(task)
-            await asyncio.wait_for(task.done.wait(), backend.task_finish_timeout_s)
-            if task.failure is not None:
-                raise task.failure
-            return True
-        finally:
-            await session.close()
-
 
 @dataclass(slots=True)
 class _QwenTaskCapture:

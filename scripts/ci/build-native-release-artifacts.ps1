@@ -6,9 +6,6 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$PinnedInputRoot,
 
-    [Parameter(Mandatory = $true)]
-    [string]$PythonEmbedArchive,
-
     [Parameter()]
     [string]$InnoSetupVersion = "7.1.1",
 
@@ -75,14 +72,11 @@ function Resolve-RepoPath {
     return [System.IO.Path]::GetFullPath((Join-Path $repoRoot $Path))
 }
 
-function Invoke-IsolatedProcess {
+function New-IsolatedStartInfo {
     param(
         [Parameter(Mandatory = $true)][string]$FilePath,
-        [Parameter(Mandatory = $true)][string[]]$ArgumentList,
-        [Parameter(Mandatory = $true)][string]$StateRoot,
-        [Parameter()][string]$RuntimeRoot = "",
-        [Parameter()][switch]$AllowFailure,
-        [Parameter()][int]$TimeoutSeconds = 30
+        [Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$ArgumentList,
+        [Parameter(Mandatory = $true)][string]$StateRoot
     )
     $profile = Join-Path $StateRoot "profile"
     foreach ($directory in @($profile, "$profile\localappdata", "$profile\appdata")) {
@@ -92,10 +86,6 @@ function Invoke-IsolatedProcess {
     $startInfo.FileName = $FilePath
     $startInfo.WorkingDirectory = $StateRoot
     $startInfo.UseShellExecute = $false
-    $startInfo.RedirectStandardOutput = $true
-    $startInfo.RedirectStandardError = $true
-    $startInfo.StandardOutputEncoding = [System.Text.Encoding]::UTF8
-    $startInfo.StandardErrorEncoding = [System.Text.Encoding]::UTF8
     $startInfo.Environment.Clear()
     foreach ($name in @("SystemRoot", "WINDIR", "COMSPEC", "ProgramFiles", "ProgramFiles(x86)")) {
         $value = [Environment]::GetEnvironmentVariable($name)
@@ -113,17 +103,23 @@ function Invoke-IsolatedProcess {
     $startInfo.Environment["PYTHONSAFEPATH"] = "1"
     $startInfo.Environment["PYTHONDONTWRITEBYTECODE"] = "1"
     $startInfo.Environment["PYTHONUTF8"] = "1"
-    if ($RuntimeRoot) {
-        $resources = Join-Path $RuntimeRoot "app"
-        $startInfo.Environment["PYTHONHOME"] = $RuntimeRoot
-        $startInfo.Environment["PYTHONPATH"] = "$resources\python.zip;$RuntimeRoot\python314.zip;$resources;$RuntimeRoot\site-packages"
-        $startInfo.Environment["PATH"] = "$RuntimeRoot;$RuntimeRoot\DLLs;$RuntimeRoot\site-packages;$env:SystemRoot\System32"
-        $startInfo.Environment["PURIPULY_HEART_NATIVE_RESOURCE_ROOT"] = $resources
-        $startInfo.Environment["PURIPULY_HEART_NATIVE_RUNTIME_ROOT"] = $RuntimeRoot
-        $startInfo.Environment["PURIPULY_HEART_NATIVE_HOST_EXECUTABLE"] = Join-Path $RuntimeRoot "PuriPulyHeart.exe"
-        $startInfo.Environment["PURIPULY_HEART_NATIVE_PYTHON_EXECUTABLE"] = Join-Path $RuntimeRoot "python.exe"
-    }
     foreach ($argument in $ArgumentList) { $startInfo.ArgumentList.Add($argument) }
+    return $startInfo
+}
+
+function Invoke-IsolatedProcess {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)][string[]]$ArgumentList,
+        [Parameter(Mandatory = $true)][string]$StateRoot,
+        [Parameter()][switch]$AllowFailure,
+        [Parameter()][int]$TimeoutSeconds = 30
+    )
+    $startInfo = New-IsolatedStartInfo -FilePath $FilePath -ArgumentList $ArgumentList -StateRoot $StateRoot
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $startInfo.StandardErrorEncoding = [System.Text.Encoding]::UTF8
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
     Write-Host "Starting isolated process: $FilePath $($ArgumentList -join ' ')"
     $process = [System.Diagnostics.Process]::Start($startInfo)
@@ -157,10 +153,50 @@ function Invoke-Headless {
         [Parameter()][string]$RuntimeRoot = $OutputDir,
         [Parameter()][string]$StateRoot = $smokeRoot
     )
-    $result = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot "PuriPulyHeart.exe") `
-        -ArgumentList (@("--headless") + $ArgumentList) -StateRoot $StateRoot -RuntimeRoot $RuntimeRoot
+    $result = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot "PuriPulyHeartCore.exe") `
+        -ArgumentList $ArgumentList -StateRoot $StateRoot
     if ($result.Errors) { Write-Host $result.Errors }
     return $result.Output
+}
+
+function Assert-NativeWindowStartup {
+    param(
+        [Parameter(Mandatory = $true)][string]$RuntimeRoot,
+        [Parameter(Mandatory = $true)][string]$StateRoot,
+        [Parameter(Mandatory = $true)][string]$Label
+    )
+    $config = Join-Path $StateRoot "window-startup\settings.json"
+    New-Item -ItemType Directory -Path (Split-Path -Parent $config) -Force | Out-Null
+    $status = @{
+        FilePath = Join-Path $RuntimeRoot $layout.console_executable
+        ArgumentList = @("--config", $config, "app", "status")
+        StateRoot = $StateRoot
+        AllowFailure = $true
+    }
+    $startInfo = New-IsolatedStartInfo -FilePath (Join-Path $RuntimeRoot $layout.window_executable) `
+        -ArgumentList @("--config", $config) -StateRoot $StateRoot
+    $startInfo.Environment["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
+    $window = [System.Diagnostics.Process]::Start($startInfo)
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(60)
+        while ($true) {
+            Start-Sleep -Milliseconds 250
+            $window.Refresh()
+            if ($window.HasExited) { throw "$Label window exited during startup: $($window.ExitCode)" }
+            if ($window.MainWindowHandle -ne 0 -and (Invoke-IsolatedProcess @status).ExitCode -eq 0) { break }
+            if ([DateTime]::UtcNow -gt $deadline) { throw "$Label window did not start its core." }
+        }
+        [void]$window.CloseMainWindow()
+        if (-not $window.WaitForExit(15000) -or $window.ExitCode -ne 0) { throw "$Label window did not close." }
+        if ((Invoke-IsolatedProcess @status).ExitCode -eq 0) { throw "$Label window left its core running." }
+    } finally {
+        if (-not $window.HasExited) {
+            $window.Kill($true)
+            $window.WaitForExit()
+        }
+        $window.Dispose()
+        Remove-Item -LiteralPath (Split-Path -Parent $config) -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Assert-NativeInstalledRuntime {
@@ -171,7 +207,7 @@ function Assert-NativeInstalledRuntime {
     )
     $version = Invoke-Headless -RuntimeRoot $RuntimeRoot -StateRoot $StateRoot -ArgumentList @("--version")
     if ($version -ne $appVersion) { throw "$Label runtime version mismatch: $version" }
-    Write-Host (Invoke-Headless -RuntimeRoot $RuntimeRoot -StateRoot $StateRoot -ArgumentList @("gui-startup-check"))
+    Assert-NativeWindowStartup -RuntimeRoot $RuntimeRoot -StateRoot $StateRoot -Label $Label
     [void](Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot "PuriPulyHeartOverlay.exe") `
         -ArgumentList @("--check-startup-contract") -StateRoot $StateRoot)
     [void](Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot "PuriPulyHeartVoiceInput.exe") `
@@ -422,7 +458,6 @@ function Invoke-InstallerLifecycle {
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\.."))
 $ToolPython = Resolve-RepoPath $ToolPython
 $PinnedInputRoot = Resolve-RepoPath $PinnedInputRoot
-$PythonEmbedArchive = Resolve-RepoPath $PythonEmbedArchive
 $SoxrBuildEnvironment = Resolve-RepoPath $SoxrBuildEnvironment
 $BuildRoot = Resolve-RepoPath $BuildRoot
 $OutputDir = Resolve-RepoPath $OutputDir
@@ -475,7 +510,6 @@ try {
             "-NoProfile", "-File", (Join-Path $PSScriptRoot "build-native-experimental.ps1"),
             "-ToolPython", $ToolPython,
             "-PinnedInputRoot", $PinnedInputRoot,
-            "-PythonEmbedArchive", $PythonEmbedArchive,
             "-SoxrBuildEnvironment", $SoxrBuildEnvironment,
             "-BuildRoot", $BuildRoot,
             "-OutputDir", $OutputDir
@@ -513,9 +547,11 @@ try {
     $upstream = Get-Content -LiteralPath (Join-Path $repoRoot "native\windows_host\upstream-inputs.json") -Raw -Encoding utf8 | ConvertFrom-Json
     $kanariaOrtVersion = $upstream.versions.kanaria_onnxruntime
     $metadataCheck = "import sys; from pathlib import Path; from puripuly_heart.release_evidence.release_identity import verify_pe_product_metadata; [verify_pe_product_metadata(Path(p), expected_version=sys.argv[1]) for p in sys.argv[2:]]"
-    $hostExe = Join-Path $OutputDir "PuriPulyHeart.exe"
     Invoke-Checked -FilePath $ToolPython -ArgumentList @(
-        "-c", $metadataCheck, $appVersion, $hostExe,
+        "-c", $metadataCheck, $appVersion,
+        (Join-Path $OutputDir $layout.window_executable),
+        (Join-Path $OutputDir $layout.core_executable),
+        (Join-Path $OutputDir $layout.console_executable),
         (Join-Path $OutputDir "PuriPulyHeartOverlay.exe"),
         (Join-Path $OutputDir "PuriPulyHeartVoiceInput.exe"),
         (Join-Path $OutputDir "PuriPulyHeartASRWorker.exe"),
@@ -561,6 +597,6 @@ try {
         $env:PYTHONDONTWRITEBYTECODE = $previousDontWriteBytecode
     }
     if (Test-Path -LiteralPath $smokeRoot) {
-        Remove-Item -LiteralPath $smokeRoot -Recurse -Force
+        Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

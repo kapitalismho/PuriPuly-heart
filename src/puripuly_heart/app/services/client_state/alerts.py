@@ -45,9 +45,11 @@ class AlertLog:
         self._store = store
         self._numbers = count(1)
         self._alerts: dict[str, Mapping[str, object]] = {}
+        self.failed = False
         store.set("alerts", [])
 
     def add(self, content: Message, *, tone: str, diagnostic_id: str | None = None) -> None:
+        self.failed = self.failed or tone == "error"
         encoded = content.to_json()
         for identifier, alert in tuple(self._alerts.items()):
             if alert["message"] == encoded and alert["tone"] == tone:

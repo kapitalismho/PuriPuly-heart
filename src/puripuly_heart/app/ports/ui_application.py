@@ -4,9 +4,8 @@ import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
-from puripuly_heart.app.language_selection import LanguageSelectionChange
 from puripuly_heart.app.ports.agent_chat import AgentChatPort
 from puripuly_heart.app.ports.application_control import ApplicationControl
 from puripuly_heart.app.ports.chatgpt_account import (
@@ -18,36 +17,23 @@ from puripuly_heart.app.ports.peer_sharing import PeerSharingActions
 from puripuly_heart.app.ports.provider_verifier import ProviderCredentialVerificationOutcome
 from puripuly_heart.app.ports.settings_secrets import SettingsSecretsPort
 from puripuly_heart.app.ports.settings_view import (
-    AlibabaConnectionApplyResult,
-    AlibabaConnectionDraftSnapshot,
-    GeneralSettingsSnapshot,
-    ImmediateSettingsIntent,
     OpenRouterPkceTarget,
     OverlaySettingsSnapshot,
     PhotoStatusSnapshot,
-    PromptApplyIntent,
     ProviderApplyIntent,
-    SettingsApplyOutcome,
 )
 from puripuly_heart.app.ports.ui_models import (
     GpuNoticeAction,
-    ManagedGemmaNoticeAction,
     OverlayPeerPresentationState,
 )
-from puripuly_heart.app.ports.ui_presentation import UiPresentationPort
-from puripuly_heart.app.ports.vrchat_osc_presence import VrchatOscPresencePort
 from puripuly_heart.app.services.application_shutdown import (
     ApplicationShutdownCallback,
     ApplicationShutdownCoordinator,
-    ApplicationShutdownDiagnostic,
-    ApplicationShutdownStallDiagnostic,
 )
 from puripuly_heart.app.services.audio_levels import AudioLevelMeters
 from puripuly_heart.app.services.preset_presentation import (
-    PresetEditorValues,
     PresetPresentation,
 )
-from puripuly_heart.config.alibaba_connection import AlibabaEndpointMode, AlibabaRegion
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core.orchestrator.self_translation_channel import TextSubmissionAdmission
 
@@ -65,17 +51,6 @@ class UiApplicationState:
     translation_runtime_ready: bool | None = None
 
 
-class UiApplicationFactoryPort(Protocol):
-    def __call__(
-        self,
-        *,
-        presentation: UiPresentationPort,
-        config_path: Path,
-        runtime_logging_sinks: object | None = None,
-        vrchat_osc_presence: VrchatOscPresencePort | None = None,
-    ) -> UiApplicationPort: ...
-
-
 class UiApplicationPort(Protocol):
     def model_asset_entries(self) -> tuple[object, ...]: ...
 
@@ -88,40 +63,15 @@ class UiApplicationPort(Protocol):
     async def cancel_model_asset(self, model_id: str) -> bool: ...
 
     async def delete_model_asset(self, model_id: str) -> object: ...
-    @property
-    def diagnostic_instance_id(self) -> str | None: ...
 
     def control(self) -> ApplicationControl: ...
     def agent_chat(self) -> AgentChatPort | None: ...
     def audio_levels(self) -> AudioLevelMeters | None: ...
     def peer_sharing(self) -> PeerSharingActions | None: ...
     def preset_presentation(self) -> PresetPresentation | None: ...
-    def observe_preset_presentation(
-        self, callback: Callable[[PresetPresentation], None]
-    ) -> Callable[[], None]: ...
     def invalidate_preset_presentation(self) -> None: ...
     def latest_voice_receipt(self) -> dict | None: ...
     def voice_transcript(self, session: str, epoch: int, turn: int) -> str | None: ...
-    def observe_voice_input_events(self, callback: Callable[[dict], None]) -> None: ...
-    async def apply_preset(self, slot: int, *, slot_revision: int) -> dict: ...
-    async def save_preset(
-        self,
-        slot: int,
-        *,
-        slot_revision: int,
-        configuration: dict[str, object] | None = None,
-    ) -> dict: ...
-    async def rename_preset(self, slot: int, alias: str) -> dict: ...
-    def preset_editor_values(self, base_slot: int | None) -> PresetEditorValues: ...
-    def preset_editor_configuration(
-        self, *, base_slot: int | None, values: PresetEditorValues
-    ) -> dict[str, object]: ...
-    def preset_editor_secondary_source_codes(
-        self, *, base_slot: int | None, values: PresetEditorValues
-    ) -> frozenset[str]: ...
-    def bind_presentation_close(self, callback: Callable[[], Awaitable[None]]) -> None: ...
-
-    async def close_presentation(self) -> None: ...
 
     def state(self) -> UiApplicationState: ...
 
@@ -143,27 +93,16 @@ class UiApplicationPort(Protocol):
 
     def compatibility_settings(self) -> AppSettingsVNext | None: ...
 
-    @property
-    def overlay_calibration(self) -> object | None: ...
-
     async def start(self) -> None: ...
 
     async def stop(self) -> None: ...
 
     def application_lifecycle(self) -> ApplicationShutdownCoordinator: ...
-    def capture_application_shutdown_stall_diagnostic(
-        self,
-    ) -> ApplicationShutdownStallDiagnostic: ...
 
     def register_application_shutdown_callbacks(
         self,
         callbacks: Sequence[ApplicationShutdownCallback],
     ) -> None: ...
-
-    def emit_application_shutdown_diagnostic(
-        self,
-        diagnostic: ApplicationShutdownDiagnostic,
-    ) -> Awaitable[None] | None: ...
 
     def log_basic(self, message: str, *, level: int = logging.INFO) -> None: ...
 
@@ -179,6 +118,8 @@ class UiApplicationPort(Protocol):
         *,
         allow_authorization: bool = True,
     ) -> object: ...
+
+    def translation_start_failure(self) -> str | None: ...
 
     async def set_stt_enabled(self, enabled: bool) -> object: ...
 
@@ -196,32 +137,11 @@ class UiApplicationPort(Protocol):
 
     def list_loopback_process_options(self) -> object: ...
 
-    def list_loopback_device_options(self) -> object: ...
-
     def current_loopback_capture_option_value(self) -> object: ...
 
     def loopback_capture_summary(self) -> object: ...
 
-    async def on_dashboard_language_change(
-        self,
-        change: LanguageSelectionChange,
-    ) -> None: ...
-
-    def capture_settings_view_change(self, settings: AppSettingsVNext) -> object: ...
-
-    def merge_settings_view_change_with_current(self, captured: object) -> AppSettingsVNext: ...
-
-    def refresh_settings_projection(
-        self,
-        *,
-        preserve_custom_vocab_draft: bool = False,
-    ) -> bool: ...
-
     def refresh_settings_after_openrouter_pkce_success(self) -> bool: ...
-
-    def merge_settings_tab_apply_with_current_languages(
-        self, settings: AppSettingsVNext
-    ) -> AppSettingsVNext: ...
 
     async def apply_settings(
         self,
@@ -238,8 +158,6 @@ class UiApplicationPort(Protocol):
         persist_settings: bool = True,
         refresh_ui: bool = True,
     ) -> object: ...
-
-    async def install_selected_gpu_model_if_needed(self) -> None: ...
 
     async def ensure_gpu_device_discovery(self) -> None: ...
 
@@ -290,19 +208,9 @@ class UiApplicationPort(Protocol):
 
     def managed_auth_last_message_key(self) -> str | None: ...
 
-    async def apply_telemetry_enabled(self, enabled: bool) -> Any | None: ...
-
-    async def apply_settings_intent(self, intent: ImmediateSettingsIntent) -> object: ...
-
-    async def apply_settings_change(self, intent: object | None) -> SettingsApplyOutcome: ...
-
-    async def apply_prompt_intent(self, intent: PromptApplyIntent) -> object: ...
-
     async def apply_provider_intent(self, intent: ProviderApplyIntent) -> object: ...
 
     def settings_overlay_snapshot(self) -> OverlaySettingsSnapshot | None: ...
-
-    def settings_general_snapshot(self) -> GeneralSettingsSnapshot | None: ...
 
     async def accept_peer_translation_eula_and_enable(self) -> object: ...
 
@@ -311,13 +219,11 @@ class UiApplicationPort(Protocol):
     async def connect_openrouter_via_pkce(
         self,
         *,
-        target: OpenRouterPkceTarget,
+        target: OpenRouterPkceTarget | None,
         launch_source: str,
         open_browser: bool = True,
         authorization_url_sink: Callable[[str], None] | None = None,
     ) -> bool: ...
-
-    def reopen_openrouter_pkce_authorization_url(self) -> None: ...
 
     def chatgpt_account_snapshot(self) -> ChatGptAccountSnapshot: ...
 
@@ -327,8 +233,6 @@ class UiApplicationPort(Protocol):
         open_browser: bool = True,
         authorization_url_sink: Callable[[str], None] | None = None,
     ) -> ChatGptConnectResult: ...
-
-    def reopen_chatgpt_authorization_url(self) -> bool: ...
 
     async def sign_out_chatgpt(self) -> ChatGptSignOutResult: ...
 
@@ -341,29 +245,6 @@ class UiApplicationPort(Protocol):
     async def select_chatgpt_translation(self) -> object: ...
 
     def build_managed_openrouter_byok_target(self) -> OpenRouterPkceTarget | None: ...
-
-    async def begin_alibaba_connection_draft(self) -> AlibabaConnectionDraftSnapshot: ...
-    async def alibaba_connection_draft(self) -> AlibabaConnectionDraftSnapshot: ...
-    async def alibaba_active_connection(self) -> AlibabaConnectionDraftSnapshot: ...
-    async def edit_alibaba_connection_draft(
-        self,
-        *,
-        token: str,
-        region: AlibabaRegion | None = None,
-        endpoint_mode: AlibabaEndpointMode | None = None,
-        api_host: str | None = None,
-    ) -> AlibabaConnectionDraftSnapshot: ...
-    async def verify_alibaba_connection_draft(
-        self,
-        *,
-        token: str,
-        capability: Literal["asr", "translation", "both"],
-        api_key: str | None = None,
-    ) -> AlibabaConnectionDraftSnapshot: ...
-    async def apply_alibaba_connection_draft(
-        self, *, token: str
-    ) -> AlibabaConnectionApplyResult: ...
-    def cancel_alibaba_connection_draft(self, *, token: str) -> None: ...
 
     async def verify_api_key(
         self, provider: str, key: str
@@ -383,14 +264,6 @@ class UiApplicationPort(Protocol):
     async def start_qq_managed_auth_from_dialog(self, **kwargs: Any) -> object: ...
 
     async def start_discord_managed_auth_from_dialog(self, **kwargs: Any) -> object: ...
-
-    def reopen_discord_managed_auth_browser(self) -> object: ...
-
-    def supports_discord_managed_auth_reopen(self) -> bool: ...
-
-    def cancel_discord_managed_auth(self) -> object: ...
-
-    def translation_enable_succeeded(self, result: object) -> bool: ...
 
     def clear_managed_auth_pending_state(self) -> None: ...
 
@@ -421,30 +294,6 @@ class UiApplicationPort(Protocol):
 
     async def close_github_star_prompt_runtime(self) -> None: ...
 
-    def start_managed_auth_task(
-        self,
-        *,
-        task_runner: Callable[[Callable[[], Awaitable[Any]]], object],
-        task_factory: Callable[[], Awaitable[Any]],
-        task_name: str,
-        generation: int,
-    ) -> object: ...
-
-    def clear_managed_auth_task(self, task_name: str) -> None: ...
-
-    def cancel_managed_auth_task(
-        self,
-        handle: object | None,
-        *,
-        task_name: str,
-    ) -> None: ...
-
-    def managed_auth_task_names(self) -> tuple[str, ...]: ...
-
-    def managed_auth_tasks_open(self) -> bool: ...
-
-    async def close_managed_auth_tasks(self) -> None: ...
-
     async def persist_github_star_prompt_opened(
         self,
         *,
@@ -453,20 +302,7 @@ class UiApplicationPort(Protocol):
 
     async def persist_github_star_prompt_clicked(self) -> None: ...
 
-    def cycle_debug_capture_fault_profile(self) -> str: ...
-
-    def cycle_debug_stt_fault_profile(self) -> str: ...
-
-    def clear_debug_audio_fault_profiles(self) -> None: ...
-
-    def toggle_debug_photo_limited(self) -> bool: ...
-
     def handle_gpu_notice_action(self, action: GpuNoticeAction) -> object: ...
-
-    async def handle_managed_gemma_notice_action(
-        self,
-        action: ManagedGemmaNoticeAction,
-    ) -> object: ...
 
 
 __all__ = ["UiApplicationPort", "UiApplicationState"]

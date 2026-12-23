@@ -64,7 +64,9 @@ def test_worker_command_keeps_request_paths_and_current_host_protocol(
     root = tmp_path / "설치 with spaces"
     if native:
         monkeypatch.setenv("PURIPULY_HEART_NATIVE_RESOURCE_ROOT", str(root / "app"))
-        monkeypatch.setenv("PURIPULY_HEART_NATIVE_HOST_EXECUTABLE", str(root / "PuriPulyHeart.exe"))
+        monkeypatch.setenv(
+            "PURIPULY_HEART_NATIVE_HOST_EXECUTABLE", str(root / "PuriPulyHeartCore.exe")
+        )
     else:
         monkeypatch.delenv("PURIPULY_HEART_NATIVE_RESOURCE_ROOT", raising=False)
     request_path = tmp_path / "요청 with spaces.json"
@@ -78,7 +80,7 @@ def test_worker_command_keeps_request_paths_and_current_host_protocol(
     )
     command = list(_default_worker_command(request, request_path, event_path))
     prefix = [str(current_runtime_layout().host_executable)]
-    prefix += ["--headless"] if native else ["-m", "puripuly_heart.main"]
+    prefix += [] if native else ["-m", "puripuly_heart.main"]
     assert command == [
         *prefix,
         "hf-xet-download-worker",

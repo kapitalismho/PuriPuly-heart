@@ -23,16 +23,13 @@ from puripuly_heart.app.adapters.ui_runtime import (
     UiProviderRuntimeAdapter,
     UiSettingsRuntimeAdapter,
 )
-from puripuly_heart.app.ports.settings_view import ProviderApplyIntent
+from puripuly_heart.app.ports.settings_view import ProviderApplyIntent, SelfSttProviderEdit
 from puripuly_heart.app.services.canonical_settings_persistence import compose_settings_owner
 from puripuly_heart.app.services.capture.self_capture_application import (
     SelfCaptureApplicationOwner,
     SelfCaptureApplicationSettings,
 )
 from puripuly_heart.app.services.provider.provider_settings import ProviderApplicationOwner
-from puripuly_heart.app.services.settings.settings_application import (
-    settings_view_surface_snapshots,
-)
 from puripuly_heart.app.services.settings.settings_transaction_result import (
     SettingsTransactionResultOwner,
 )
@@ -81,7 +78,6 @@ from puripuly_heart.core.stt.rolling import RollingProviderDefinition, RollingST
 from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine
 from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart
 from puripuly_heart.domain.events import UIEventType
-from puripuly_heart.ui.views.settings import SettingsView
 from tests.core.runtime.test_local_asr_provider_runtime import (
     FakeGpuRuntimeFactory,
     FakeProvisioningPort,
@@ -570,8 +566,6 @@ async def test_provider_apply_intent_full_vertical_rolling_gemini_soniox_reverse
         settings=settings_owner,
         projection=SimpleNamespace(),
         application=SimpleNamespace(),
-        merge_provider_settings=lambda value: value,
-        telemetry_enabled_settings=lambda value, _enabled: value,
     )
     ui_provider = UiProviderRuntimeAdapter(
         settings=settings_owner,
@@ -592,7 +586,6 @@ async def test_provider_apply_intent_full_vertical_rolling_gemini_soniox_reverse
         overlay=SimpleNamespace(),
         managed=SimpleNamespace(),
         engagement=SimpleNamespace(),
-        diagnostics=SimpleNamespace(),
         state=SimpleNamespace(snapshot=SimpleNamespace()),
         runtime_shutdown=_NoopPort(),
         runtime_logging=SimpleNamespace(emit_basic=lambda *_args, **_kwargs: None),
@@ -600,33 +593,11 @@ async def test_provider_apply_intent_full_vertical_rolling_gemini_soniox_reverse
         osc_state_publisher=lambda: None,
     )
 
-    monkeypatch.setattr(SettingsView, "update", lambda self: None)
-    monkeypatch.setattr(SettingsView, "_load_secrets", lambda self, *_args: None)
-    settings_view = SettingsView()
-    baseline_settings = settings_owner.canonical
-    assert baseline_settings is not None
-    (
-        provider_snapshot,
-        general_snapshot,
-        prompt_snapshot,
-        overlay_snapshot,
-    ) = settings_view_surface_snapshots(baseline_settings)
-    settings_view.load_from_settings(
-        provider=provider_snapshot,
-        general=general_snapshot,
-        prompt=prompt_snapshot,
-        overlay=overlay_snapshot,
-        config_path=tmp_path / "settings.json",
-    )
-    settings_view._on_stt_selected(STTProviderName.SONIOX.value)
-    assert settings_view._provider_draft is not None
-    assert settings_view._provider_draft.stt_provider is STTProviderName.SONIOX
     assert settings_owner.canonical.intent.stt.provider == STTProviderName.ROLLING_FREE.value
     assert runtime.current_provider("self") is initial_provider
     assert runtime.snapshot.channel_for("self").provider_id == STTProviderName.ROLLING_FREE.value
     assert capture_owner.snapshot.provider_id == STTProviderName.ROLLING_FREE.value
-    soniox_intent = settings_view.build_provider_apply_settings()
-    assert isinstance(soniox_intent, ProviderApplyIntent)
+    soniox_intent = ProviderApplyIntent((SelfSttProviderEdit(STTProviderName.SONIOX),))
 
     original_refresh_self_stt = components.runtime.refresh_self_stt
     original_self_runtime_convergence = components.runtime.self_runtime_convergence
@@ -656,9 +627,7 @@ async def test_provider_apply_intent_full_vertical_rolling_gemini_soniox_reverse
     assert capture_owner.source is source
     assert capture_owner.loop_task is loop_task
 
-    settings_view._on_stt_selected(STTProviderName.ROLLING_FREE.value)
-    rolling_intent = settings_view.build_provider_apply_settings()
-    assert isinstance(rolling_intent, ProviderApplyIntent)
+    rolling_intent = ProviderApplyIntent((SelfSttProviderEdit(STTProviderName.ROLLING_FREE),))
     utterance_id = uuid4()
     frame = np.zeros(512, dtype=np.float32)
     vad_dispatch = capture_owner._vad_dispatch

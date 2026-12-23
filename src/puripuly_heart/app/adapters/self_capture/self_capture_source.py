@@ -19,7 +19,6 @@ SelfCaptureDeviceResolver = Callable[..., int | None]
 SelfCaptureChannelDecision = Callable[..., SelfMicCaptureChannelDecision]
 SelfCaptureAudioSourceFactory = Callable[..., object]
 SelfCaptureDiagnosticLog = Callable[..., object]
-SelfCaptureSourceWrapper = Callable[[object], object]
 
 
 class MicrophoneOpenError(RuntimeError):
@@ -48,7 +47,6 @@ class SelfCaptureSourceAdapter:
     channel_decision: SelfCaptureChannelDecision
     source_factory: SelfCaptureAudioSourceFactory
     log_diagnostic: SelfCaptureDiagnosticLog
-    wrap_source: SelfCaptureSourceWrapper
     last_open_diagnostics: ErrorDiagnostics | None = field(default=None, init=False)
     last_open_recovered: bool = field(default=False, init=False)
     diagnostic_delivery_failure: ErrorDiagnostics | None = field(default=None, init=False)
@@ -146,7 +144,7 @@ class SelfCaptureSourceAdapter:
                 disposition="recovered",
                 stage="source_open",
             )
-        return self.wrap_source(source)
+        return source
 
     def _resolve_device(
         self, host_api: str, device: str, failures: list[ErrorDiagnostics]
@@ -314,5 +312,4 @@ __all__ = [
     "SelfCaptureDeviceResolver",
     "SelfCaptureHostApiNormalizer",
     "SelfCaptureSourceAdapter",
-    "SelfCaptureSourceWrapper",
 ]

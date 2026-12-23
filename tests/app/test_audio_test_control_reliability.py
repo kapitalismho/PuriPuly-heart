@@ -17,6 +17,9 @@ from puripuly_heart.app.services.agent_chat.context import AgentActivity, collec
 from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
 from puripuly_heart.app.services.agent_chat.tools import AgentTools
 from puripuly_heart.app.services.recognition_probe import load_recognition_probe_audio
+from puripuly_heart.app.services.settings.settings_application import (
+    materialize_immediate_settings_intent,
+)
 from puripuly_heart.app.wiring import wiring_audio_test
 from puripuly_heart.app.wiring.wiring_stt_factory import (
     build_peer_capture_session_config_from_vnext,
@@ -123,7 +126,11 @@ async def test_actual_self_vad_intent_prepares_paused_owner_then_restores_captur
         "_vad_sink",
     ):
         setattr(owner, field, getattr(synthetic, field))
-    await app.apply_settings_intent(SelfVadSettingsIntent(speech_threshold=0.45))
+    await app.apply_settings(
+        materialize_immediate_settings_intent(
+            app.compatibility_settings(), SelfVadSettingsIntent(speech_threshold=0.45)
+        )
+    )
     await app.set_stt_enabled(True)
     assert owner.snapshot.desired_active
     assert await app.start_audio_test()
@@ -132,7 +139,11 @@ async def test_actual_self_vad_intent_prepares_paused_owner_then_restores_captur
     assert audio.snapshot["restore_capture"] == ["self"]
     generation = owner.snapshot.generation
     token = audio.capture_control.state("self").token
-    await app.apply_settings_intent(SelfVadSettingsIntent(speech_threshold=0.77))
+    await app.apply_settings(
+        materialize_immediate_settings_intent(
+            app.compatibility_settings(), SelfVadSettingsIntent(speech_threshold=0.77)
+        )
+    )
     assert app.compatibility_settings().intent.stt.vad_speech_threshold == pytest.approx(0.77)
     assert json.loads(path.read_text(encoding="utf-8"))["intent"]["stt"][
         "vad_speech_threshold"

@@ -138,8 +138,8 @@ class VoiceHarness(PresetHarness):
         self.overlay = value
         self.overlay_ready = value and "captions" not in self.unready
 
-    def dashboard_managed_auth_prompt_kind(self):
-        return "none"
+    def translation_start_failure(self):
+        return None
 
     async def set_translation_enabled(self, value, *, allow_authorization):
         assert not allow_authorization

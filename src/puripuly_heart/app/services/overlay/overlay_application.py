@@ -37,7 +37,7 @@ from puripuly_heart.core.overlay.diagnostics import OverlayDiagnosticsRecorder
 from puripuly_heart.core.overlay.presenter import OverlayPresenter
 from puripuly_heart.core.overlay.process import (
     DefaultOverlayProcessRunner,
-    DesktopFletOverlayRunner,
+    DesktopOverlayRunner,
     OverlayProcessManager,
     OverlayProcessRunner,
 )
@@ -98,11 +98,7 @@ OVERLAY_FAILURE_REASONS = frozenset(
         "unsupported_binary",
         "termination_unconfirmed",
         "window_reveal_lost",
-        "window_visibility_unstable",
-        "window_identity_failed",
-        "window_observation_failed",
         "window_bounds_failed",
-        "window_native_ready_failed",
         "runtime_control_invalid",
         "runtime_crashed",
         "shutdown_not_acknowledged",
@@ -110,16 +106,6 @@ OVERLAY_FAILURE_REASONS = frozenset(
         "shutdown_forced",
         "shutdown_cleanup_failed",
         "unknown",
-    }
-)
-DESKTOP_STARTUP_RECOVERABLE_REASONS = frozenset(
-    {
-        "window_reveal_lost",
-        "window_visibility_unstable",
-        "window_observation_failed",
-        "window_bounds_failed",
-        "window_native_ready_failed",
-        "window_identity_failed",
     }
 )
 DESKTOP_STARTUP_RECOVERY_MAX_ATTEMPTS = 1
@@ -1249,7 +1235,7 @@ class OverlayApplicationOwner:
         task_factory: object | None,
     ) -> OverlayProcessRunner:
         runner_cls = (
-            DesktopFletOverlayRunner
+            DesktopOverlayRunner
             if target == OVERLAY_TARGET_DESKTOP
             else DefaultOverlayProcessRunner
         )
@@ -1404,8 +1390,6 @@ class OverlayApplicationOwner:
         if manager is None or getattr(manager, "state", None) != "failed":
             return None, None, None, None
         reason = self.normalize_failure_reason(getattr(manager, "failure_reason", failure_reason))
-        if reason not in DESKTOP_STARTUP_RECOVERABLE_REASONS:
-            return None, None, None, None
         if not bool(getattr(manager, "startup_recovery_eligible", False)):
             return None, None, None, None
         raw_evidence = getattr(manager, "startup_failure_evidence", None)
@@ -1995,7 +1979,6 @@ class OverlayApplicationOwner:
 
 
 __all__ = [
-    "DESKTOP_STARTUP_RECOVERABLE_REASONS",
     "DESKTOP_STARTUP_RECOVERY_MAX_ATTEMPTS",
     "OVERLAY_FAILURE_REASONS",
     "OVERLAY_SHUTDOWN_GRACE_S",

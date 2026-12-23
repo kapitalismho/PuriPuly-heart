@@ -29,7 +29,6 @@ from puripuly_heart.core.lifecycle import (
 )
 from puripuly_heart.core.runtime.logging import RuntimeLoggingService
 from puripuly_heart.core.runtime_logging import SessionRuntimeLoggingService, configure_main_logging
-from puripuly_heart.ui.app import TranslatorApp
 from tests.helpers.ui_application import (
     ApplicationRuntimeShutdownStub,
     compose_test_ui_application_boundary,
@@ -173,16 +172,12 @@ async def test_runtime_shutdown_graph_preserves_order_and_logging_last_after_fai
         async def close(self) -> None:
             runtime.events.append("boundary-prompt-close")
 
-    class AuthRuntime:
-        async def close(self) -> None:
-            runtime.events.append("boundary-auth-close")
-
     class FoundationRuntime:
         def application_shutdown_callbacks(self):
             return (
                 application_shutdown_callback(
                     phase=SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
-                    owner_name="FletFoundationRuntime",
+                    owner_name="SurfaceRuntime",
                     callback_name="cancel_page_tasks",
                     callback=self.close,
                 ),
@@ -190,15 +185,6 @@ async def test_runtime_shutdown_graph_preserves_order_and_logging_last_after_fai
 
         async def close(self) -> None:
             runtime.events.append("foundation-page-tasks")
-
-        def bind_application_lifecycle(self, lifecycle) -> None:
-            self.lifecycle = lifecycle
-
-    class ApplicationShim:
-        """Duck-typed application boundary for lifecycle composition."""
-
-        def __init__(self) -> None:
-            self.application = boundary
 
     class UiHooks:
         def freeze_ui_ingress(self) -> None:
@@ -212,35 +198,30 @@ async def test_runtime_shutdown_graph_preserves_order_and_logging_last_after_fai
 
     ui = UiHooks()
     boundary._github_star_prompt_runtime = PromptRuntime()
-    boundary._managed_auth_runtime = AuthRuntime()
     foundation_runtime = FoundationRuntime()
     callbacks = (
         application_shutdown_callback(
             phase=SHUTDOWN_PHASE_FREEZE_INGRESS,
-            owner_name="TranslatorApp",
+            owner_name="ApplicationSurface",
             callback_name="freeze_ui_ingress",
             callback=ui.freeze_ui_ingress,
         ),
         *foundation_runtime.application_shutdown_callbacks(),
         application_shutdown_callback(
             phase=SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
-            owner_name="TranslatorApp",
+            owner_name="ApplicationSurface",
             callback_name="close_after_launch_tasks",
             callback=ui.close_after_launch_ui_tasks,
         ),
         application_shutdown_callback(
             phase=SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
-            owner_name="TranslatorApp",
+            owner_name="ApplicationSurface",
             callback_name="close_managed_auth_tasks",
             callback=ui.close_managed_auth_ui_tasks,
         ),
     )
-    lifecycle = TranslatorApp.compose_application_lifecycle(
-        ApplicationShim(),
-        foundation_runtime,
-        callbacks,
-    )
-    foundation_runtime.bind_application_lifecycle(lifecycle)
+    boundary.register_application_shutdown_callbacks(callbacks)
+    lifecycle = boundary.application_lifecycle()
 
     with pytest.raises(RuntimeError, match="overlay close failed"):
         await lifecycle.shutdown()
@@ -264,8 +245,7 @@ async def test_runtime_shutdown_graph_preserves_order_and_logging_last_after_fai
     # in the same phase.
     for marker in ("foundation-page-tasks", "ui-after-launch", "ui-managed-auth"):
         assert position(marker) < position("manual")
-    for marker in ("boundary-prompt-close", "boundary-auth-close"):
-        assert position(marker) < position("manual")
+    assert position("boundary-prompt-close") < position("manual")
 
     # Owner drain and provider close proceed in phase order after producers.
     assert position("manual") < position("overlay-failed") < position("pipeline")

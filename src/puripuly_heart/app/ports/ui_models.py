@@ -8,7 +8,6 @@ from typing import Literal
 from puripuly_heart.app.ports.client_messages import Message
 
 GpuNoticeAction = Literal["install", "repair", "reinstall", "rediscover", "restart"]
-ManagedGemmaNoticeAction = Literal["cancel"]
 
 
 @dataclass
@@ -58,7 +57,6 @@ class ManagedGemmaDashboardNotice:
     status: str
     backend: str | None = None
     progress_percent: int | None = None
-    action: ManagedGemmaNoticeAction | None = None
     runtime_download: str | None = None
     gpu_only: bool = False
     failure_phase: str | None = None
@@ -116,22 +114,15 @@ class OscControlPresentationState:
     peer_target_language: str
     self_asr: str
     peer_asr: str
-    self_asr_setting: str
-    peer_asr_setting: str
     custom_stt_mode: str
     custom_stt_compatibility: str
     custom_vocabulary_enabled: bool
     custom_vocabulary_terms: tuple[str, ...]
-    custom_vocabulary_other_languages_have_terms: bool
     llm_provider: str
-    openrouter_llm_model: str
     openrouter_selected_source: str
     openrouter_selection_alias: str | None
     translation_model: str
     translation_connection: str
-    translation_connection_history: tuple[tuple[str, str], ...]
-    translation_http_extension_id: str | None
-    translation_previous_model: str | None
 
 
 __all__ = [
@@ -139,7 +130,6 @@ __all__ = [
     "GpuDeviceOption",
     "GpuNoticeAction",
     "ManagedGemmaDashboardNotice",
-    "ManagedGemmaNoticeAction",
     "OptionItem",
     "OscControlPresentationName",
     "OscControlPresentationState",

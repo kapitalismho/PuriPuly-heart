@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
 
 from puripuly_heart.app.ports.capture_vad_runtime import (
     PeerCaptureVadEventRuntime,
@@ -14,7 +13,6 @@ from puripuly_heart.app.ports.local_asr_production_evidence import (
 )
 from puripuly_heart.app.ports.provider_channel_runtime import ProviderChannelResetPort
 from puripuly_heart.app.ports.ui_application import UiApplicationPort
-from puripuly_heart.app.ports.ui_presentation import UiPresentationPort
 from puripuly_heart.app.wiring.wiring_local_asr_provider_runtime import (
     LocalASRProviderRuntimeFactory,
 )
@@ -26,6 +24,7 @@ from puripuly_heart.app.wiring.wiring_stt_factory import (
 from puripuly_heart.composition.application_runtime import (
     compose_application_runtime,
 )
+from puripuly_heart.composition.headless_application import HeadlessApplicationPresentation
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeBuildRequest
 from puripuly_heart.core.orchestrator.configuration import (
@@ -35,7 +34,6 @@ from puripuly_heart.core.runtime.local_asr_provider_runtime import (
     LocalASRProviderRuntimeOwner,
 )
 from puripuly_heart.core.runtime.provider_handle import ProviderRuntimeHandle
-from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
 
 
 @dataclass(slots=True)
@@ -132,15 +130,14 @@ def compose_local_asr_production_evidence(
     *,
     config_path: Path,
 ) -> LocalASRProductionEvidencePort:
-    presentation: UiPresentationPort = FletUiPresentationAdapter(
-        SimpleNamespace(debug_ui_preview=False),
-    )
+    presentation = HeadlessApplicationPresentation()
     captured: list[LocalASRProductionCompositionAccessPort] = []
     application = compose_application_runtime(
         presentation=presentation,
         config_path=config_path,
         local_asr_evidence_sink=captured.append,
     )
+    presentation.application = application
     if len(captured) != 1:
         raise RuntimeError("production application did not expose Local ASR evidence")
     return _ApplicationLocalASRProductionEvidence(

@@ -168,6 +168,7 @@ Source: "{#InstallerPrivacyDir}\zh-TW.txt"; Flags: dontcopy noencryption
 Source: "installer\native-cleanup.ps1"; Flags: dontcopy noencryption
 Source: "{#MyPackagedAppDir}\app\puripuly_heart\data\photo-fonts.txt"; Flags: dontcopy noencryption
 Source: "{#MyPackagedAppDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#MyPackagedAppDir}\{#MyCoreExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyPackagedAppDir}\{#MyCliExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyStagedOverlayDir}\{#MyOverlayExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyPackagedAppDir}\{#MyVoiceInputExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -176,7 +177,7 @@ Source: "{#MyPackagedAppDir}\{#MyKanariaWorkerDir}\{#MyKanariaWorkerExeName}"; D
 Source: "{#MyPackagedAppDir}\{#MyKanariaWorkerDir}\onnxruntime.dll"; DestDir: "{app}\{#MyKanariaWorkerDir}"; Flags: ignoreversion
 ; Installer build/install never resolves SteamVR paths for openvr_api.dll.
 ; Bundled CJK font is staged at {#MyPackagedAppDir}\{#NotoCjkFontRelativePath}; the recursive packaged-tree copy installs it to {app}\{#NotoCjkFontRelativePath}.
-Source: "{#MyPackagedAppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "{#MyAppExeName},{#MyCliExeName},{#MyOverlayExeName},{#MyVoiceInputExeName},{#MyASRWorkerExeName},\{#MyKanariaWorkerDir}\{#MyKanariaWorkerExeName},\{#MyKanariaWorkerDir}\onnxruntime.dll,assets\photo\mbnv4_text_seg.onnx"
+Source: "{#MyPackagedAppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "{#MyAppExeName},{#MyCoreExeName},{#MyCliExeName},{#MyOverlayExeName},{#MyVoiceInputExeName},{#MyASRWorkerExeName},\{#MyKanariaWorkerDir}\{#MyKanariaWorkerExeName},\{#MyKanariaWorkerDir}\onnxruntime.dll,assets\photo\mbnv4_text_seg.onnx"
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
 [Icons]
@@ -538,9 +539,8 @@ begin
   if ResolveInstallerTelemetryConfigPath() <> '' then begin
     Parameters := '--config "' + ResolveInstallerTelemetryConfigPath() + '" ' + Parameters;
   end;
-  Parameters := '--headless ' + Parameters;
   if not ExecAsOriginalUser(
-    ExpandConstant('{app}\{#MyAppExeName}'),
+    ExpandConstant('{app}\{#MyCoreExeName}'),
     Parameters,
     ExpandConstant('{app}'),
     SW_HIDE,
@@ -551,12 +551,16 @@ begin
   end;
 end;
 
+function FreeConsole(): Boolean;
+  external 'FreeConsole@kernel32.dll stdcall';
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then begin
     KeepPreviousNativeManifest();
   end;
   if CurStep = ssPostInstall then begin
+    FreeConsole();
     PersistTelemetryPreference();
     CompleteNativeLegacyCleanup();
   end;
@@ -580,4 +584,97 @@ begin
   Result := RunSetupLocalSttProvisioning();
   if Result = '' then Result := RunSetupPhotoModelProvisioning();
   if Result = '' then RunSetupPhotoFonts();
+end;
+
+function RmStartSession(var Session: DWORD; Flags: DWORD; Key: String): DWORD;
+  external 'RmStartSession@rstrtmgr.dll stdcall uninstallonly';
+function RmRegisterResources(Session, FileCount: DWORD; Files: TArrayOfString;
+  ProcessCount: DWORD; Processes: NativeUInt; ServiceCount: DWORD; Services: NativeUInt): DWORD;
+  external 'RmRegisterResources@rstrtmgr.dll stdcall uninstallonly';
+function RmGetList(Session: DWORD; var Needed, Count: DWORD; Processes: NativeUInt; var RebootReasons: DWORD): DWORD;
+  external 'RmGetList@rstrtmgr.dll stdcall uninstallonly';
+function RmShutdown(Session, Flags: DWORD; Progress: NativeUInt): DWORD;
+  external 'RmShutdown@rstrtmgr.dll stdcall uninstallonly';
+function RmEndSession(Session: DWORD): DWORD;
+  external 'RmEndSession@rstrtmgr.dll stdcall uninstallonly';
+function GetTickCount64(): Int64;
+  external 'GetTickCount64@kernel32.dll stdcall uninstallonly';
+
+procedure FindInstalledExecutables(Folder: String; var Files: TArrayOfString);
+var
+  Entry: TFindRec;
+begin
+  if FindFirst(Folder + '\*', Entry) then begin
+    try
+      repeat
+        if Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0 then begin
+          if (CompareText(ExtractFileExt(Entry.Name), '.exe') = 0) and
+             (CompareText(Folder + '\' + Entry.Name, ExpandConstant('{uninstallexe}')) <> 0) then begin
+            SetArrayLength(Files, GetArrayLength(Files) + 1);
+            Files[GetArrayLength(Files) - 1] := Folder + '\' + Entry.Name;
+          end;
+        end else if (Entry.Name <> '.') and (Entry.Name <> '..') then
+          FindInstalledExecutables(Folder + '\' + Entry.Name, Files);
+      until not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
+end;
+
+function CloseProgram(FileName: String): Boolean;
+var
+  Files: TArrayOfString;
+  Session, Needed, Count, RebootReasons: DWORD;
+begin
+  Result := False;
+  if RmStartSession(Session, 0, StringOfChar(' ', 33)) = 0 then begin
+    SetArrayLength(Files, 1);
+    Files[0] := FileName;
+    if RmRegisterResources(Session, 1, Files, 0, 0, 0, 0) = 0 then begin
+      Count := 0;
+      Result := (RmGetList(Session, Needed, Count, 0, RebootReasons) = 0) and (Needed = 0);
+      if not Result then
+        Log(Format('Closing %s: %d', [FileName, RmShutdown(Session, 1, 0)]));
+    end;
+    RmEndSession(Session);
+  end;
+end;
+
+function CloseInstalledPrograms(Files: TArrayOfString): Boolean;
+var
+  Started: Int64;
+  LastRound: Boolean;
+  Index: Integer;
+begin
+  Started := GetTickCount64();
+  repeat
+    LastRound := GetTickCount64() - Started > 10000;
+    Result := True;
+    for Index := 0 to GetArrayLength(Files) - 1 do
+      if not CloseProgram(Files[Index]) then
+        Result := False;
+    if not Result then
+      Sleep(250);
+  until Result or LastRound;
+end;
+
+procedure StopInstalledApplication();
+var
+  Files: TArrayOfString;
+begin
+  FindInstalledExecutables(ExpandConstant('{app}'), Files);
+  while not CloseInstalledPrograms(Files) do
+    if SuppressibleMsgBox(
+      FmtMessage(SetupMessage(msgUninstallAppRunningError), ['{#MyAppName}']),
+      mbError, MB_OKCANCEL, IDCANCEL
+    ) <> IDOK then
+      Abort();
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then begin
+    StopInstalledApplication();
+  end;
 end;

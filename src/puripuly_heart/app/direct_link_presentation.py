@@ -40,12 +40,11 @@ class DirectLinkGroup:
     can_leave: bool = False
     say: Message | None = None
     blocked: Message | None = None
-    asleep: bool = False
 
 
 def direct_link_group(presentation: PeerSharingPresentation) -> DirectLinkGroup:
     if not presentation.active:
-        return DirectLinkGroup(asleep=True)
+        return DirectLinkGroup()
     manual = presentation.mode == "manual"
     reason = presentation.fallback_reason
     if reason in _ROOM_MESSAGES:

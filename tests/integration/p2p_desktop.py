@@ -5,7 +5,6 @@ import ctypes
 import json
 import os
 import subprocess
-import sys
 from contextlib import asynccontextmanager
 from ctypes import wintypes
 from pathlib import Path
@@ -21,11 +20,9 @@ async def desktop_caption_destination(presenter, profile):
     if not destination:
         yield None
         return
-    import psutil
-
-    view = Path(os.environ["FLET_VIEW_PATH"])
-    if not (view / "flet.exe").is_file() or not (view / "puripuly-flet-client.json").is_file():
-        raise ValueError("desktop readback requires the prebuilt Puri Flet client")
+    client = Path(os.environ["PURI_TEST_CLIENT"])
+    if not client.is_file():
+        raise ValueError("desktop readback requires a built PuriPulyHeart.exe")
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
     output = destination / "peer-caption.png"
@@ -58,13 +55,7 @@ async def desktop_caption_destination(presenter, profile):
         config.write_text(json.dumps(manifest.to_dict()), encoding="utf-8")
         with (profile / "overlay-output.txt").open("wb") as log:
             process = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-m",
-                    "puripuly_heart.ui.desktop_overlay",
-                    "--config",
-                    str(config),
-                ],
+                [str(client), "run-desktop-overlay", "--config", str(config)],
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -85,11 +76,7 @@ async def desktop_caption_destination(presenter, profile):
                 try:
                     await asyncio.to_thread(process.wait, 8)
                 except subprocess.TimeoutExpired:
-                    children = psutil.Process(process.pid).children(recursive=True)
                     process.kill()
-                    for child in children:
-                        if child.is_running():
-                            child.kill()
                     await asyncio.to_thread(process.wait, 3)
                     raise
                 assert process.returncode == 0
@@ -97,23 +84,17 @@ async def desktop_caption_destination(presenter, profile):
             await bridge.stop()
 
 
-def capture_owned_caption(host_pid, output):
-    import psutil
+def capture_owned_caption(client_pid, output):
     from PIL import ImageGrab
 
     user32 = ctypes.windll.user32
-    pids = {
-        child.pid
-        for child in psutil.Process(host_pid).children(recursive=True)
-        if child.name().lower() == "flet.exe"
-    }
     found = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def visit(hwnd, _):
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        if pid.value in pids and user32.IsWindowVisible(hwnd):
+        if pid.value == client_pid and user32.IsWindowVisible(hwnd):
             title = ctypes.create_unicode_buffer(128)
             user32.GetWindowTextW(hwnd, title, len(title))
             if "Overlay" in title.value:

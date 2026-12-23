@@ -40,7 +40,7 @@ from puripuly_heart.core.diagnostics import (
     DIAGNOSTIC_SCHEMA_VERSION,
     DiagnosticQueryArgumentsError,
 )
-from puripuly_heart.ui.i18n import available_locales
+from puripuly_heart.core.i18n import available_locales
 
 from .scenarios import Scenario
 

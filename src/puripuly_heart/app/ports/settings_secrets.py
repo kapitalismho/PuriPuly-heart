@@ -46,12 +46,6 @@ class SettingsSecretValuesSnapshot:
         return next((value for candidate, value in self.values if candidate == key), None)
 
 
-@dataclass(frozen=True, slots=True, repr=False)
-class OpenRouterPkceSecretSnapshot:
-    openrouter_api_key: str | None = None
-    deepseek_api_key: str | None = None
-
-
 SecretSnapshotT = TypeVar("SecretSnapshotT")
 
 
@@ -93,10 +87,6 @@ class SettingsSecretsPort(Protocol):
         keys: tuple[str, ...],
     ) -> SettingsSecretLoadResult[SettingsSecretValuesSnapshot]: ...
 
-    def load_openrouter_pkce(
-        self,
-    ) -> SettingsSecretLoadResult[OpenRouterPkceSecretSnapshot]: ...
-
     def mutate(self, mutation: SettingsSecretMutation) -> SettingsSecretMutationResult: ...
 
 
@@ -109,7 +99,6 @@ class SettingsSecretStorePort(Protocol):
 
 
 __all__ = [
-    "OpenRouterPkceSecretSnapshot",
     "SettingsSecretLoadResult",
     "SettingsSecretKey",
     "SettingsSecretMutation",

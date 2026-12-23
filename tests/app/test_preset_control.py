@@ -138,6 +138,11 @@ async def test_alias_slot_identity_and_reapply_recovery(tmp_path) -> None:
     assert named["slot_revision"] != saved["slot_revision"]
     duplicate = await h.operation("rename", {"slot": 2, "alias": "studio east"})
     assert duplicate["error"]["code"] == "duplicate_alias"
+    unnamed = await h.operation("rename", {"slot": 1, "alias": ""})
+    assert unnamed["status"] == "applied"
+    assert (await h.presets())["slots"][0]["alias"] == ""
+    named = await h.operation("rename", {"slot": 1, "alias": "Studio East"})
+    assert named["status"] == "applied"
     reserved = await h.operation("rename", {"slot": 2, "alias": "Talk off"})
     assert reserved["error"]["code"] == "invalid_or_reserved_alias"
     fuzzy = await h.operation("apply", {"selector": "studio eas"})

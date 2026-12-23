@@ -4,27 +4,40 @@ import asyncio
 import json
 import sys
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
 from puripuly_heart.app.message_catalog import known_message
-from puripuly_heart.app.ports.chatgpt_account import ChatGptConnectResult
+from puripuly_heart.app.ports.chatgpt_account import ChatGptAccountSnapshot, ChatGptConnectResult
 from puripuly_heart.app.ports.client_messages import Message
+from puripuly_heart.app.ports.provider_verifier import ProviderCredentialVerificationOutcome
 from puripuly_heart.app.services.application_control import ApplicationControlOwner
 from puripuly_heart.app.services.audio_levels import AudioLevelMeters
 from puripuly_heart.app.services.chatgpt_account import ChatGptAccountOwner
 from puripuly_heart.app.services.client_state import service as client_service
+from puripuly_heart.app.services.managed.managed_usage import ManagedUsageMetadataResult
+from puripuly_heart.app.services.provider.provider_credential_verification import (
+    ProviderCredentialVerificationInteractionOwner,
+)
+from puripuly_heart.app.services.translation_enable import ManagedTranslationPreparation
+from puripuly_heart.app.wiring.wiring_managed_account import ManagedUsageRuntimeAdapter
+from puripuly_heart.app.wiring.wiring_managed_auth_factory import ManagedTranslationRuntimeAdapter
+from puripuly_heart.app.wiring.wiring_secrets_factory import create_secret_store
 from puripuly_heart.cli import session as client_session
 from puripuly_heart.cli.host import HostedApplication
 from puripuly_heart.composition.client_presentation import ClientPresentation
 from puripuly_heart.composition.headless_application import compose_headless_application
+from puripuly_heart.config.settings_vnext.facade import load_vnext_settings, save_vnext_settings
 from puripuly_heart.core.asr_worker import ASRWorkerDevice
 from puripuly_heart.core.control_instance import acquire
+from puripuly_heart.core.openrouter.openrouter_metadata import OpenRouterKeyMetadata
 from puripuly_heart.core.telemetry import HttpAppActiveDayTelemetryClient
 from puripuly_heart.protocol.schema import validate
 from scripts.protocol.client import CoreClient, ProtocolFailure
 from tests.app.test_application_control_contract import isolated_settings
+from tests.app.test_voice_decision_routes import managed
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows control instance lease")
 
@@ -33,7 +46,7 @@ SECRET = "sk-synthetic-private-0123456789"
 
 
 @asynccontextmanager
-async def running_core(tmp_path, monkeypatch, *, attended=False):
+async def running_core(tmp_path, monkeypatch, *, attended=False, prepare=None):
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
     monkeypatch.setattr(
         client_service,
@@ -52,6 +65,8 @@ async def running_core(tmp_path, monkeypatch, *, attended=False):
     monkeypatch.setattr(client_service.ClientService, "_after_launch", nothing)
     config = tmp_path / "settings.json"
     isolated_settings(config)
+    if prepare is not None:
+        prepare(config)
     presentation = ClientPresentation()
     with acquire(config) as lease:
         host = HostedApplication(
@@ -65,6 +80,15 @@ async def running_core(tmp_path, monkeypatch, *, attended=False):
             yield host
         finally:
             await host.close()
+
+
+def answer_verification(monkeypatch, *statuses):
+    answers = iter(statuses)
+
+    async def verify(_owner, provider, _key):
+        return ProviderCredentialVerificationOutcome(next(answers), provider)
+
+    monkeypatch.setattr(ProviderCredentialVerificationInteractionOwner, "verify", verify)
 
 
 def endpoint(host):
@@ -133,6 +157,7 @@ async def test_everything_unavailable_says_why_whatever_is_selected(tmp_path, mo
 @pytest.mark.asyncio
 async def test_direct_voice_asks_for_its_own_key_wherever_it_is_offered(tmp_path, monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    answer_verification(monkeypatch, "failed", "verified")
 
     async with running_core(tmp_path, monkeypatch) as host:
         async with CoreClient(endpoint(host)) as client:
@@ -149,7 +174,207 @@ async def test_direct_voice_asks_for_its_own_key_wherever_it_is_offered(tmp_path
             await client.wait(lambda state: state["choices"]["checked"])
             assert needed() == [{"kind": "credential", "id": "gemini_api_key"}] * 3
             await client.command("credentials.set", credential="gemini_api_key", value=SECRET)
+            assert needed() == [{"kind": "credential", "id": "gemini_api_key"}] * 3
+            await client.command("credentials.verify", credential="gemini_api_key")
             assert needed() == [None] * 3
+
+
+@pytest.mark.asyncio
+async def test_model_starts_on_the_connection_the_user_has_a_key_for(tmp_path, monkeypatch):
+    for name in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    answer_verification(monkeypatch, "verified")
+
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+
+            def choice(value):
+                options = client.sections["choices"]["fields"]["translation.selection"]["options"]
+                return next(option for option in options if option["value"] == value)
+
+            await client.change(**{"translation.selection": "deepseek_v4_flash_41"})
+            values = client.sections["settings"]["values"]
+            assert values["translation.connection"] == "managed"
+            await client.change(**{"translation.selection": "index_translate_35b"})
+            needs = {"kind": "account", "id": "chatgpt"}
+            await client.wait(lambda _state: choice("gpt_6_luna").get("needs") == needs)
+
+            await client.command("credentials.set", credential="openrouter_api_key", value=SECRET)
+            await client.command("credentials.verify", credential="openrouter_api_key")
+            for model in ("deepseek_v4_flash_41", "gpt_6_luna", "gemma4_26b_31b"):
+                assert choice(model)["available"]
+                await client.change(**{"translation.selection": model})
+                values = client.sections["settings"]["values"]
+                assert values["translation.connection"] == "openrouter"
+
+
+@pytest.mark.asyncio
+async def test_recognizer_that_lacks_the_language_still_asks_for_its_key(tmp_path, monkeypatch):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            await client.change(**{"languages.source": "th"})
+
+            def choice():
+                options = client.sections["choices"]["fields"]["recognition.self"]["options"]
+                return next(option for option in options if option["value"] == "deepgram")
+
+            await client.wait(
+                lambda _state: choice()["reason"]["id"] == "availability.language_unsupported"
+            )
+            assert choice()["needs"] == {"kind": "credential", "id": "deepgram_api_key"}
+
+
+@pytest.mark.asyncio
+async def test_talk_asks_again_for_a_rejected_key_but_not_for_one_never_checked(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
+    answer_verification(monkeypatch, "failed")
+    needed = {"kind": "credential", "id": "deepgram_api_key"}
+
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            await client.change(**{"recognition.self": "deepgram"})
+            await client.command("credentials.set", credential="deepgram_api_key", value=SECRET)
+            refused = await client.command("capture.set", channel="self", enabled=True)
+            assert refused["operation"]["status"] == "action_required"
+            assert refused["operation"]["needs"] == needed
+            assert client.sections["dashboard"]["talk"]["needs"] == needed
+
+            host.clients.set_verification("deepgram_api_key", None)
+            await client.command("photo.refresh")
+            assert client.sections["dashboard"]["talk"]["needs"] is None
+            choices = client.sections["choices"]["fields"]["recognition.self"]["options"]
+            choice = next(option for option in choices if option["value"] == "deepgram")
+            assert choice["needs"] == needed
+
+
+def with_translation(**values):
+    def prepare(config):
+        settings = load_vnext_settings(config).settings
+        translation = replace(settings.intent.translation, **values)
+        settings = replace(settings, intent=replace(settings.intent, translation=translation))
+        assert save_vnext_settings(config, settings).ok
+
+    return prepare
+
+
+def signed_in_to_the_managed_connection(config):
+    with_translation(
+        model="gemma4_26b_31b", connection="managed", openrouter_selected_source="managed"
+    )(config)
+    connection, secrets = managed("discord")
+    settings = load_vnext_settings(config).settings
+    settings = replace(settings, state=replace(settings.state, managed_connection=connection))
+    assert save_vnext_settings(config, settings).ok
+    store = create_secret_store(settings.intent.secrets, config_path=config)
+    for key, value in secrets.items():
+        store.set(key, value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("selection", "reason", "needs"),
+    [
+        (
+            {"model": "gpt_6_luna", "connection": "official_byok"},
+            "availability.credential_missing",
+            {"kind": "credential", "id": "openai_api_key"},
+        ),
+        (
+            {
+                "model": "custom_http",
+                "connection": "custom_http",
+                "http_extension_id": "removed",
+            },
+            "availability.extension_missing",
+            {"kind": "extension", "id": "removed"},
+        ),
+    ],
+)
+async def test_translation_that_cannot_start_names_what_the_selected_model_lacks(
+    tmp_path, monkeypatch, selection, reason, needs
+):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    async with running_core(tmp_path, monkeypatch, prepare=with_translation(**selection)) as host:
+        async with CoreClient(endpoint(host)) as client:
+            refused = (await client.command("translation.set", enabled=True))["operation"]
+            assert refused["status"] == "action_required"
+            assert refused["message"]["id"] == reason
+            assert refused["needs"] == needs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("connection", "account"), [("managed", "discord"), ("managed_china", "qq")]
+)
+async def test_translation_asks_to_sign_in_while_the_managed_connection_has_no_account(
+    tmp_path, monkeypatch, connection, account
+):
+    prepare = with_translation(
+        model="deepseek_v4_flash_41", connection=connection, openrouter_selected_source="managed"
+    )
+    async with running_core(tmp_path, monkeypatch, prepare=prepare) as host:
+        async with CoreClient(endpoint(host)) as client:
+            refused = (await client.command("translation.set", enabled=True))["operation"]
+            assert refused["status"] == "action_required"
+            assert refused["needs"] == {"kind": "account", "id": account}
+            control = host.clients.control
+            accepted = await control.submit("translation.set", {"enabled": True}, request_id="cli")
+            receipt = await control.wait(accepted["operation_id"])
+            assert (receipt["status"], receipt["action"]) == ("action_required", account)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exhausted", [True, False])
+async def test_failed_managed_start_never_asks_a_signed_in_user_to_sign_in(
+    tmp_path, monkeypatch, exhausted
+):
+    async def usage(_adapter):
+        return ManagedUsageMetadataResult(
+            key_available=True,
+            metadata=OpenRouterKeyMetadata(
+                limit_usd=1, remaining_usd=0 if exhausted else 1, usage_usd=1 if exhausted else 0
+            ),
+        )
+
+    async def refused(_adapter, allow_authorization=True):
+        return ManagedTranslationPreparation(ready=False, message_key="discord_auth.error.retry")
+
+    monkeypatch.setattr(ManagedUsageRuntimeAdapter, "fetch_metadata", usage)
+    monkeypatch.setattr(ManagedTranslationRuntimeAdapter, "prepare", refused)
+    prepare = signed_in_to_the_managed_connection
+    async with running_core(tmp_path, monkeypatch, prepare=prepare) as host:
+        async with CoreClient(endpoint(host)) as client:
+            result = (await client.command("translation.set", enabled=True))["operation"]
+            assert result["needs"] is None
+            assert client.sections["dashboard"]["translation"]["on"] is False
+            assert client.sections["launch"]["founder_letter"] is exhausted
+            assert result["code"] == (
+                "managed_trial_exhausted" if exhausted else "discord_auth.error.retry"
+            )
+            told = [alert["message"]["id"] for alert in client.sections["alerts"]]
+            assert told == ([] if exhausted else ["discord_auth.error.retry"])
+
+
+@pytest.mark.asyncio
+async def test_saved_key_is_revealed_only_to_the_client_that_asks(tmp_path, monkeypatch, caplog):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as asking, CoreClient(endpoint(host)) as other:
+            await other.command("credentials.set", credential="photo_api_key", value=SECRET)
+            revealed = await asking.command("credentials.reveal", credential="photo_api_key")
+            assert revealed["result"] == {"value": SECRET}
+            await other.wait(
+                lambda _state: any(
+                    item["command"] == "credentials.reveal" and item["status"] == "applied"
+                    for item in other.items("operations")
+                )
+            )
+            assert SECRET not in json.dumps(other.messages)
+            missing = await asking.command("credentials.reveal", credential="soniox_api_key")
+            unknown = await asking.command("credentials.reveal", credential="chatgpt_refresh_token")
+            assert missing["result"] is None and unknown["result"] is None
+    assert SECRET not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -253,6 +478,69 @@ async def test_signing_in_to_chatgpt_can_also_choose_it_for_translation(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_connected_chatgpt_account_is_chosen_without_signing_in_again(tmp_path, monkeypatch):
+    async def unexpected(_account, **_arguments):
+        raise AssertionError("signed in again")
+
+    monkeypatch.setattr(ChatGptAccountOwner, "connect", unexpected)
+    monkeypatch.setattr(
+        ChatGptAccountOwner, "snapshot", lambda _owner: ChatGptAccountSnapshot(signed_in=True)
+    )
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            chosen = await asyncio.wait_for(
+                client.command("accounts.sign_in", provider="chatgpt", select_translation=True), 10
+            )
+            values = client.sections["settings"]["values"]
+    assert chosen["operation"]["status"] in ("applied", "degraded")
+    assert values["translation.connection"] == "chatgpt"
+
+
+@pytest.mark.asyncio
+async def test_language_the_chosen_recognizer_cannot_hear_is_applied_with_a_word_about_it(
+    tmp_path, monkeypatch
+):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            await client.change(**{"languages.source": "en", "recognition.self": "deepgram"})
+            unsuited = await client.change(**{"languages.source": "th"})
+            suited = await client.change(**{"languages.source": "ko"})
+            assert unsuited["operation"]["status"] in ("applied", "degraded")
+            assert unsuited["operation"]["message"]["id"] == "warning.deepgram_suggest_qwen"
+            assert suited["operation"]["message"] is None
+
+
+@pytest.mark.asyncio
+async def test_swapping_a_preset_with_an_automatic_peer_source_returns_after_two_swaps(
+    tmp_path, monkeypatch
+):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+
+            async def saved(**arguments):
+                slot = client.sections["presets"]["slots"][1]
+                base = {"base": 2} if slot["values"] else {}
+                reply = await client.command(
+                    "presets.save", slot=2, slot_revision=slot["revision"], **base, **arguments
+                )
+                assert reply["operation"]["status"] in ("applied", "degraded")
+                values = client.sections["presets"]["slots"][1]["values"]
+                return values["languages.peer_source"], values["languages.peer_target"]
+
+            languages = {
+                "languages.source": "ko",
+                "languages.target": "en",
+                "languages.peer_source": "fr",
+                "languages.peer_target": "ko",
+                "recognition.peer": "soniox",
+            }
+            await saved(changes=languages)
+            assert await saved(changes={"languages.peer_source": "auto"}) == ("auto", "ko")
+            assert await saved(changes={}, swap="peer") == ("auto", "fr")
+            assert await saved(changes={}, swap="peer") == ("auto", "ko")
+
+
+@pytest.mark.asyncio
 async def test_slow_usage_report_does_not_hold_back_commands(tmp_path, monkeypatch):
     after_launch = client_service.ClientService._after_launch
     sending, answered = asyncio.Event(), asyncio.Event()
@@ -294,8 +582,12 @@ async def test_unsaved_caption_placement_lasts_until_the_last_client_placing_lea
             await leaving.command("overlay.calibrate", action="begin")
             await leaving.close()
             await placing.command("overlay.calibrate", action="change", field="distance", value=1.5)
-            placed = watching.sections["captions"]["calibration"]
-            assert (placed["offset_x"], placed["distance"]) == (0.2, 1.5)
+            await watching.wait(
+                lambda state: (
+                    (placed := state["captions"]["calibration"]) is not None
+                    and (placed["offset_x"], placed["distance"]) == (0.2, 1.5)
+                )
+            )
 
             await placing.close()
             await watching.wait(lambda state: state["captions"]["calibration"] is None)
@@ -328,9 +620,27 @@ async def test_placement_command_outliving_its_client_leaves_no_placement_behind
             placing = CoreClient(endpoint(host))
             await placing.connect()
             await placing.command("overlay.calibrate", action="begin")
-            assert watching.sections["captions"]["calibration"] is not None
+            await watching.wait(lambda state: state["captions"]["calibration"] is not None)
             await placing.close()
             await watching.wait(lambda state: state["captions"]["calibration"] is None)
+
+
+@pytest.mark.asyncio
+async def test_quick_changes_from_one_client_are_all_kept(tmp_path, monkeypatch):
+    changes = {"languages.target": "ja", "languages.source": "en", "overlay.background_alpha": 0.5}
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            replies = await asyncio.gather(
+                *(
+                    client.command(
+                        "settings.apply", revision=client.revision, changes={field: value}
+                    )
+                    for field, value in changes.items()
+                )
+            )
+            assert [reply["operation"]["status"] for reply in replies] == ["applied"] * 3
+            values = client.sections["settings"]["values"]
+            assert {field: values[field] for field in changes} == changes
 
 
 @pytest.mark.asyncio

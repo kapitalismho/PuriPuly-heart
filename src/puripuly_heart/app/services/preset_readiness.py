@@ -185,7 +185,10 @@ class PresetReadiness:
         return await self.inspect_scopes(tuple((candidate, resources) for candidate in candidates))
 
     async def inspect_scopes(
-        self, scopes: Sequence[tuple[AppSettingsVNext, frozenset[str] | None]]
+        self,
+        scopes: Sequence[tuple[AppSettingsVNext, frozenset[str] | None]],
+        *,
+        doubted: frozenset[str] = frozenset(),
     ) -> list[tuple[UnavailableReason, ...]]:
         if not scopes:
             return []
@@ -199,6 +202,7 @@ class PresetReadiness:
                 extensions if isinstance(extensions, HttpExtensionRegistrySnapshot) else None
             ),
             runtime=self.runtime,
+            doubted=doubted,
         )
         inspected = await run_owned_thread_call(
             lambda: [
@@ -234,6 +238,7 @@ class _SecretEvidence:
     config_path: Path
     getenv: Callable[[str], str | None]
     runtime: PresetReadinessRuntime
+    doubted: frozenset[str]
     _reader: Callable[[str], str | None] | None = None
     _reader_failed: bool = False
     _values: dict[str, str | None | _SecretReadUnknown] = field(default_factory=dict)
@@ -263,6 +268,8 @@ class _SecretEvidence:
             return _SecretReadUnknown()
 
     def has_credential(self, reference: str) -> bool:
+        if _CREDENTIAL_NEEDS[reference].id in self.doubted:
+            return False
         if reference == CREDENTIAL_REF_CHATGPT_OAUTH:
             return self._present(CHATGPT_REFRESH_TOKEN_SECRET) and self._present(
                 CHATGPT_CLIENT_ID_SECRET
@@ -293,6 +300,7 @@ class _Evidence:
     config_path: Path
     extensions: HttpExtensionRegistrySnapshot | None
     runtime: PresetReadinessRuntime
+    doubted: frozenset[str] = frozenset()
     _asset_status: dict[str, str] = field(default_factory=dict)
     _secret_stores: dict[SecretsIntent, _SecretEvidence] = field(default_factory=dict)
     _environment: dict[str, str | None] = field(default_factory=dict)
@@ -305,7 +313,7 @@ class _Evidence:
     def secrets(self, settings: SecretsIntent) -> _SecretEvidence:
         if settings not in self._secret_stores:
             self._secret_stores[settings] = _SecretEvidence(
-                settings, self.config_path, self.getenv, self.runtime
+                settings, self.config_path, self.getenv, self.runtime, self.doubted
             )
         return self._secret_stores[settings]
 
@@ -618,11 +626,12 @@ def _rolling_reason(
             f"{label}: could not check credentials for the compatible rolling recognition providers.",
             scope=label,
         )
+    needs = [_CREDENTIAL_NEEDS[reference] for reference in eligible]
     return _reason(
         "rolling_credential_missing",
         f"{label}: add a credential for an enabled, compatible rolling recognition provider.",
         scope=label,
-        needs=_CREDENTIAL_NEEDS[eligible[0]],
+        needs=next((need for need in needs if need.id in secrets.doubted), needs[0]),
     )
 
 
@@ -668,6 +677,7 @@ def _inspect_recognition(
                     scope=label,
                     provider=provider,
                 ),
+                *_recognition_credential_reasons(label, config, secrets),
             )
 
     gpu_model = LOCAL_GPU_MODEL_BY_PROVIDER.get(provider)
@@ -723,6 +733,13 @@ def _inspect_recognition(
         except PermanentSTTScopedSessionError as error:
             return (_reason("soniox_invalid", f"{label}: Soniox {error}.", scope=label),)
 
+    return _recognition_credential_reasons(label, config, secrets)
+
+
+def _recognition_credential_reasons(
+    label: str, config: ResolvedSTTConfig, secrets: _SecretEvidence
+) -> tuple[UnavailableReason, ...]:
+    provider = config.provider
     try:
         reference = config.credential.reference
         if provider in STT_CUSTOM_PROVIDERS:

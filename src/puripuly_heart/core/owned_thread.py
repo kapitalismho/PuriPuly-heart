@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 from collections.abc import Callable
 from typing import TypeVar
 
@@ -12,7 +13,8 @@ async def run_owned_thread_call(
     operation: Callable[[], _ThreadResultT],
 ) -> _ThreadResultT:
     loop = asyncio.get_running_loop()
-    return await wait_for_owned_future(loop.run_in_executor(None, operation))
+    context = contextvars.copy_context()
+    return await wait_for_owned_future(loop.run_in_executor(None, context.run, operation))
 
 
 async def wait_for_owned_future(

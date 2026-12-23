@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from itertools import takewhile
 from uuid import UUID
 
 from puripuly_heart.app.ports.client_messages import message
@@ -60,7 +61,7 @@ def _entry(group: Sequence[ConversationRecord]) -> dict[str, object]:
             failed = True
     return {
         "id": f"{first.channel}:{first.parent_utterance_id or first.utterance_id}",
-        "time": first.timestamp_label,
+        "time": first.timestamp_label[:5],
         "channel": first.channel,
         "origin": message(origin).to_json() if origin is not None else None,
         "active": first.turn_status == "active",
@@ -144,6 +145,7 @@ class LiveSpeech:
         progressive = snapshot.direct_voice_channel is not None
         bound = bound_direct_caption_text if progressive else str
         current = snapshot.status not in ("cancelled", "expired")
+        ready = takewhile(lambda target: target.status == "ready", snapshot.targets)
         self._show(
             channel,
             {
@@ -157,9 +159,8 @@ class LiveSpeech:
                         "text": bound(target.translation.text),
                         "language": target.target_language,
                     }
-                    for target in snapshot.targets
+                    for target in ready
                     if current
-                    and target.status == "ready"
                     and target.source_revision == snapshot.source_revision
                     and target.translation is not None
                 ],
@@ -197,9 +198,9 @@ class LiveSpeech:
             },
         )
 
-    def show_link_speech(self, number: int, text: str) -> None:
+    def show_link_speech(self, number: int, *, turn: str, kind: str, text: str) -> None:
         self._link.pop(str(number), None)
-        self._link[str(number)] = {"number": number, "text": text}
+        self._link[str(number)] = {"number": number, "turn": turn, "kind": kind, "text": text}
         self._publish()
 
     def retain_link_people(self, numbers: frozenset[int]) -> None:

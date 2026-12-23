@@ -33,8 +33,7 @@ class ApiKeyVerificationController:
     """Owns the blur -> save -> verify flow for one API key field.
 
     The controller is UI-independent: it reports status transitions through
-    ``on_status`` and user messages through ``on_message``. The field widget
-    binds those to Flet icons and snackbars.
+    ``on_status`` and user messages through ``on_message``.
     """
 
     def __init__(
@@ -81,25 +80,13 @@ class ApiKeyVerificationController:
     def last_verified_hash(self, value: str) -> None:
         self._last_verified_hash = value
 
-    def force_status(self, status: str) -> None:
-        """Set status without verification (used for projection refresh)."""
-        self._set_status(status)
-
     @property
     def status(self) -> str:
         return self._current_status
 
-    @property
-    def has_pending(self) -> bool:
-        return self._pending is not None
-
     def notify_edit(self) -> None:
         """Mark the current field value dirty after a user edit."""
         self._value_dirty = True
-
-    def replace_value(self) -> None:
-        """Reset dirty tracking after the field value is replaced programmatically."""
-        self._value_dirty = False
 
     def bind_completion(self, callback: CompletionHandler | None) -> None:
         self._on_complete = callback
@@ -143,11 +130,6 @@ class ApiKeyVerificationController:
                 self._is_verifying = False
 
         return drain()
-
-    async def verify_direct(self, key: str) -> None:
-        """Verify one key directly, bypassing blur save/skip gating."""
-        key_hash = self.key_hash(key)
-        await self._verify(key, key_hash, self._result_handler())
 
     async def _drain(self) -> None:
         while self._pending is not None:

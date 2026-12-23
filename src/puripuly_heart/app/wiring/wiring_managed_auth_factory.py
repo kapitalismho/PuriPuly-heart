@@ -1548,12 +1548,11 @@ class ManagedTranslationRuntimeAdapter:
             return ManagedTranslationPreparation(ready=True)
         return ManagedTranslationPreparation(
             ready=False,
-            message_key=result.message_key,
+            message_key=(
+                None if result.message_key == "qq_managed_auth.required" else result.message_key
+            ),
             message_kwargs=dict(result.message_kwargs),
             diagnostics_text=format_managed_openrouter_diagnostics(result.diagnostics),
-            show_qq_dialog=(
-                result.message_key == "qq_managed_auth.required" and self.auth.state().managed_china
-            ),
         )
 
     def show_founder_letter(self) -> None:

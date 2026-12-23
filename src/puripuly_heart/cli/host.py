@@ -12,6 +12,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from puripuly_heart.app.ports.canonical_settings_persistence import (
+    CanonicalSettingsPersistenceError,
+)
 from puripuly_heart.cli.transport import ControlServer
 from puripuly_heart.core.diagnostics import (
     emit_failure,
@@ -242,6 +245,7 @@ class HostedApplication:
 async def run_headless(
     config_path: Path, *, ready_file: Path | None = None, attended: bool = False
 ) -> int:
+    from puripuly_heart.app.adapters.vrchat_osc_presence import PsutilVrchatOscPresenceAdapter
     from puripuly_heart.composition.client_presentation import ClientPresentation
     from puripuly_heart.composition.headless_application import compose_headless_application
     from puripuly_heart.core.control_instance import InstanceAlreadyRunning, acquire, discover
@@ -256,7 +260,10 @@ async def run_headless(
     except InstanceAlreadyRunning:
         running = discover(config_path) if attended else None
         if running is None:
-            raise
+            if not attended:
+                raise
+            _announce("failed", reason="busy")
+            return 1
         _announce(
             "running", port=running.port, token=running.token, instance_id=running.instance_id
         )
@@ -272,7 +279,7 @@ async def run_headless(
             return
         failure_reported = True
         if attended:
-            _announce("failed", reason=type(exc).__name__, diagnostic_id=diagnostics.diagnostic_id)
+            _announce("failed", reason=_cause(exc), diagnostic_id=diagnostics.diagnostic_id)
         if ready_file is None:
             return
         try:
@@ -289,7 +296,11 @@ async def run_headless(
 
     try:
         presentation = ClientPresentation()
-        boundary = compose_headless_application(config_path, presentation=presentation)
+        boundary = compose_headless_application(
+            config_path,
+            presentation=presentation,
+            vrchat_osc_presence=PsutilVrchatOscPresenceAdapter(),
+        )
         host = HostedApplication(boundary, lease, presentation=presentation, attended=attended)
         await host.start(report_failure=report_failure)
         if attended:
@@ -315,6 +326,16 @@ async def run_headless(
             _retain_secondary(primary, cleanup, "host_close")
 
 
+def _cause(exc: BaseException) -> str:
+    if not isinstance(exc, CanonicalSettingsPersistenceError):
+        return "failed"
+    return {
+        "read_failed": "settings_unreadable",
+        "parse_failed": "settings_damaged",
+        "migration_failed": "settings_damaged",
+    }.get(exc.status, "settings_locked")
+
+
 def _announce(state: str, **values: object) -> None:
     sys.stdout.write(json.dumps({"state": state, "protocol": protocol_version(), **values}) + "\n")
     sys.stdout.flush()
@@ -324,54 +345,3 @@ def _write_ready(path: Path, status: dict[str, object]) -> None:
     pending = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     pending.write_text(json.dumps(status), encoding="utf-8")
     pending.replace(path)
-
-
-class GuiControlBoundary:
-    def __init__(self, boundary: Any, lease: Any):
-        self._boundary = boundary
-        self._host = HostedApplication(boundary, lease)
-        self._stop_task: asyncio.Task[None] | None = None
-        self._close_task: asyncio.Task[None] | None = None
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._boundary, name)
-
-    async def start(self) -> None:
-        await self._host.start()
-        self._stop_task = asyncio.create_task(self._stop_on_request())
-
-    async def _close_host(self) -> None:
-        if self._close_task is None:
-            self._close_task = asyncio.create_task(self._host.close())
-        await asyncio.shield(self._close_task)
-
-    async def _stop_on_request(self) -> None:
-        await self._host.wait_for_stop()
-        await self._close_host()
-        await self._boundary.close_presentation()
-
-    async def stop(self) -> None:
-        if self._stop_task is not None and self._close_task is None:
-            self._stop_task.cancel()
-        await self._close_host()
-
-
-def gui_control_factory(factory: Any, lease: Any | None = None) -> Any:
-    pending = [] if lease is None else [lease]
-
-    def compose(*, config_path: Path, **kwargs: Any) -> GuiControlBoundary:
-        from puripuly_heart.core.control_instance import acquire
-
-        lease = pending.pop() if pending else acquire(config_path)
-        try:
-            boundary = factory(config_path=config_path, **kwargs)
-            return GuiControlBoundary(boundary, lease)
-        except BaseException as exc:
-            _record_failure(exc, "host_start")
-            try:
-                lease.close()
-            except BaseException as cleanup:
-                _retain_secondary(exc, cleanup, "endpoint_close")
-            raise
-
-    return compose

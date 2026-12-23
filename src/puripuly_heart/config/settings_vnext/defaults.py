@@ -6,6 +6,7 @@ from dataclasses import replace
 from puripuly_heart.config.llm_profiles import OPENROUTER_MODEL_DEEPSEEK_V4_FLASH_41
 from puripuly_heart.config.settings_vnext.schema import (
     AppSettingsVNext,
+    MainInputHintState,
     UiIntent,
     with_telemetry_enabled,
 )
@@ -63,6 +64,9 @@ def new_settings_for_reset(system_locale: str | None = None) -> AppSettingsVNext
             settings.intent,
             translation=translation,
             ui=UiIntent(locale=locale_value),
+        ),
+        state=replace(
+            settings.state, main_input_hint=MainInputHintState(first_launch_completed=True)
         ),
     )
     return with_telemetry_enabled(settings, True)

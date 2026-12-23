@@ -95,6 +95,7 @@ def test_capture_target_persistence_rejects_unreadable_existing_settings_without
 @pytest.mark.parametrize(
     "status",
     [
+        compat.SettingsPersistenceStatus.READ_FAILED,
         compat.SettingsPersistenceStatus.PARSE_FAILED,
         compat.SettingsPersistenceStatus.MIGRATION_FAILED,
         compat.SettingsPersistenceStatus.BACKUP_FAILED,

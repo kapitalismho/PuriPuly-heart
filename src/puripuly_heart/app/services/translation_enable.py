@@ -32,7 +32,6 @@ class ManagedTranslationPreparation:
     message_key: str | None = None
     message_kwargs: Mapping[str, object] = field(default_factory=dict)
     diagnostics_text: str | None = None
-    show_qq_dialog: bool = False
 
 
 TranslationEnableStateProvider = Callable[[], TranslationEnableState]
@@ -48,7 +47,6 @@ TranslationEnableClearContext = Callable[[], None]
 TranslationEnableWarmup = Callable[[], Awaitable[None]]
 TranslationEnableTeardown = Callable[[], Awaitable[None]]
 TranslationEnableMessageSink = Callable[[str, Mapping[str, object]], None]
-TranslationEnableQqDialogSink = Callable[[], None]
 TranslationEnableResultSink = Callable[[TransactionResult], None]
 TranslationEnableLogSink = Callable[[str], None]
 TranslationEnableFounderLetterSink = Callable[[], None]
@@ -69,7 +67,6 @@ class TranslationEnableOwner:
     clear_context: TranslationEnableClearContext
     warmup: TranslationEnableWarmup
     message_sink: TranslationEnableMessageSink
-    qq_dialog_sink: TranslationEnableQqDialogSink
     result_sink: TranslationEnableResultSink
     log_basic: TranslationEnableLogSink
     log_diagnostic: TranslationEnableLogSink
@@ -84,6 +81,7 @@ class TranslationEnableOwner:
     direct_voice_selected_provider: Callable[[], bool] | None = None
     intent_enabled: bool = False
     generation: int = 0
+    start_failure: str | None = field(init=False, default=None)
     ensure_selected_runtime: Callable[[], Awaitable[bool]] | None = None
     _ingress_stopped: bool = field(init=False, default=False, repr=False)
     _active_requests: dict[asyncio.Task | None, int] = field(
@@ -125,6 +123,7 @@ class TranslationEnableOwner:
 
     async def set_enabled(self, enabled: bool, *, allow_authorization: bool = True) -> bool:
         request_generation = self.record_intent(enabled)
+        self.start_failure = None
         task = asyncio.current_task()
         self._active_requests[task] = request_generation
         try:
@@ -176,6 +175,7 @@ class TranslationEnableOwner:
                     self.runtime_sink(False)
                     self.dashboard_sink(False)
                     self.log_error("Translation is ON but LLM provider is not configured.")
+                    self.start_failure = "translation_unavailable"
                     return False
             if enabled and state.managed_selected and not state.direct_voice_selected:
                 if not await self._prepare_managed(
@@ -207,6 +207,7 @@ class TranslationEnableOwner:
                 self.runtime_sink(False)
                 self.dashboard_sink(False)
                 self.log_error("Translation is ON but LLM provider is not configured.")
+                self.start_failure = "translation_unavailable"
                 return False
             if not state.direct_voice_selected:
                 self.clear_context()
@@ -246,6 +247,7 @@ class TranslationEnableOwner:
         allow_authorization: bool,
     ) -> bool:
         if await self.founder_route():
+            self.start_failure = "managed_trial_exhausted"
             return False
         if not state.managed_release_service_available:
             return True
@@ -268,6 +270,7 @@ class TranslationEnableOwner:
                 if not selected:
                     self.runtime_sink(False)
                     self.dashboard_sink(False)
+                    self.start_failure = "translation_unavailable"
                     return False
                 self.usage_refresh_sink()
                 return True
@@ -283,10 +286,7 @@ class TranslationEnableOwner:
             await self.usage_refresh_now()
         self.runtime_sink(False)
         self.dashboard_sink(False)
-        if result.show_qq_dialog:
-            if allow_authorization:
-                self.qq_dialog_sink()
-            return False
+        self.start_failure = result.message_key or "translation_unavailable"
         if result.message_key is not None:
             self.message_sink(result.message_key, result.message_kwargs)
         return False

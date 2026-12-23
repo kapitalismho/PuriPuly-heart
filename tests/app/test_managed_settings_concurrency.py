@@ -384,7 +384,7 @@ class RuntimeEffects:
     def capture_runtime_signatures(self):
         pass
 
-    async def prepare(self, current, settings):
+    async def prepare(self, current, settings, *, desktop_base=None):
         return SettingsRuntimeTransition(
             settings,
             current,
@@ -428,7 +428,6 @@ async def test_runtime_failure_compensation_preserves_overlapping_managed_commit
         presentation=SimpleNamespace(
             render_settings=lambda *args, **kwargs: SettingsRenderResult(True)
         ),
-        config_path=owner.path,
         current_settings=lambda: owner.canonical,
     )
     projection.remember_all(committed)

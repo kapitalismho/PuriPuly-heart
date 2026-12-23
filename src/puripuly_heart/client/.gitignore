@@ -1,0 +1,7 @@
+.dart_tool/
+.flutter-plugins-dependencies
+.idea/
+*.iml
+/build/
+!/lib/
+!/windows/runner/runner.exe.manifest

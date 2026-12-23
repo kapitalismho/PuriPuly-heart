@@ -2,30 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Awaitable, Callable, Coroutine
-from dataclasses import dataclass
+from collections.abc import Coroutine
 from typing import Any, TypeVar
 
 from puripuly_heart.core.openrouter.openrouter_pkce import OpenRouterPKCEExchangeResult
 
 _TaskResultT = TypeVar("_TaskResultT")
-ExternalTaskRunner = Callable[[Callable[[], Awaitable[Any]]], object]
-
-
-@dataclass(slots=True)
-class _ExternalAuthTask:
-    handle: object | None = None
-    task: asyncio.Task[Any] | None = None
-    cancel_requested: bool = False
 
 
 class OAuthRuntime:
     """Owns OAuth loopback listeners and auth-related background tasks."""
 
     resource_fields = (
-        "_openrouter_pkce_client",
         "_auth_tasks",
-        "_external_task_handles",
         "_loopback_listeners",
     )
     stop_ingress = "cancel auth task / close listener"
@@ -38,9 +27,7 @@ class OAuthRuntime:
         self._auth_task_timeout_s = max(0.0, float(auth_task_timeout_s))
         self._auth_tasks: dict[str, asyncio.Task[Any]] = {}
         self._task_names: dict[asyncio.Task[Any], str] = {}
-        self._external_task_handles: dict[str, _ExternalAuthTask] = {}
         self._loopback_listeners: dict[str, object] = {}
-        self._openrouter_pkce_client: object | None = None
         self._closing = False
         self._closed = False
         self._close_lock = asyncio.Lock()
@@ -52,10 +39,6 @@ class OAuthRuntime:
     @property
     def active_task_names(self) -> tuple[str, ...]:
         return tuple(sorted(self._auth_tasks))
-
-    @property
-    def external_task_names(self) -> tuple[str, ...]:
-        return tuple(sorted(self._external_task_handles))
 
     @property
     def is_closing(self) -> bool:
@@ -124,90 +107,7 @@ class OAuthRuntime:
             run_desktop_flow(),
             task_name="openrouter-pkce",
         )
-        self._openrouter_pkce_client = client
-        try:
-            return await task
-        finally:
-            if self._openrouter_pkce_client is client:
-                self._openrouter_pkce_client = None
-
-    def reopen_openrouter_pkce_authorization_url(self) -> bool:
-        client = self._openrouter_pkce_client
-        if client is None:
-            return False
-        reopen = getattr(client, "reopen_authorization_url", None)
-        if not callable(reopen):
-            return False
-        return bool(reopen())
-
-    def start_external_task(
-        self,
-        *,
-        task_runner: ExternalTaskRunner,
-        task_factory: Callable[[], Awaitable[Any]],
-        task_name: str,
-        generation: int | None = None,
-    ) -> object:
-        _ = generation
-        if self._closing or self._closed:
-            raise RuntimeError("OAuthRuntime is closed to new external auth tasks")
-        if task_name in self._external_task_handles:
-            raise RuntimeError(f"OAuthRuntime already owns external task {task_name!r}")
-        owned = _ExternalAuthTask()
-        self._external_task_handles[task_name] = owned
-
-        async def run_owned() -> Any:
-            if self._external_task_handles.get(task_name) is not owned:
-                return None
-            owned.task = asyncio.current_task()
-            try:
-                if not owned.cancel_requested:
-                    return await task_factory()
-                return None
-            finally:
-                if self._external_task_handles.get(task_name) is owned:
-                    self._external_task_handles.pop(task_name, None)
-
-        try:
-            handle = task_runner(run_owned)
-            if handle is None:
-                raise RuntimeError("OAuthRuntime external task was not admitted")
-        except BaseException:
-            if self._external_task_handles.get(task_name) is owned:
-                self._external_task_handles.pop(task_name, None)
-            raise
-        owned.handle = handle
-        add_done_callback = getattr(handle, "add_done_callback", None)
-        if callable(add_done_callback):
-            add_done_callback(lambda finished: self._clear_external_task(task_name, finished))
-        return handle
-
-    def cancel_external_task(
-        self,
-        handle: object | None = None,
-        *,
-        task_name: str | None = None,
-    ) -> None:
-        owned = self._external_task_handles.get(task_name) if task_name is not None else None
-        if owned is None:
-            owned = next(
-                (item for item in self._external_task_handles.values() if item.handle is handle),
-                None,
-            )
-        if owned is None or owned.cancel_requested:
-            return
-        owned.cancel_requested = True
-        if owned.task is not None:
-            owned.task.get_loop().call_soon_threadsafe(owned.task.cancel)
-        else:
-            cancel = getattr(owned.handle, "cancel", None)
-            if callable(cancel):
-                cancel()
-
-    def clear_external_task(self, task_name: str, handle: object | None = None) -> None:
-        owned = self._external_task_handles.get(task_name)
-        if owned is not None:
-            self._clear_external_task(task_name, owned.handle if handle is None else handle)
+        return await task
 
     async def close(self) -> None:
         if self._closed and not self._has_resources():
@@ -221,20 +121,13 @@ class OAuthRuntime:
             failures: list[Exception] = []
             try:
                 failures.extend(await self._close_loopback_listeners())
-                failures.extend(await self._cancel_external_tasks())
                 failures.extend(await self._cancel_and_gather_auth_tasks())
-                self._openrouter_pkce_client = None
             finally:
                 self._closing = False
             _raise_cleanup_failures("OAuthRuntime close failed", failures)
 
     def _has_resources(self) -> bool:
-        return bool(
-            self._auth_tasks
-            or self._external_task_handles
-            or self._loopback_listeners
-            or self._openrouter_pkce_client is not None
-        )
+        return bool(self._auth_tasks or self._loopback_listeners)
 
     async def _close_loopback_listeners(self) -> list[Exception]:
         failures: list[Exception] = []
@@ -246,36 +139,6 @@ class OAuthRuntime:
             else:
                 if self._loopback_listeners.get(listener_name) is listener:
                     self._loopback_listeners.pop(listener_name, None)
-        return failures
-
-    async def _cancel_external_tasks(self) -> list[Exception]:
-        failures: list[Exception] = []
-        for task_name, owned in tuple(self._external_task_handles.items()):
-            try:
-                self.cancel_external_task(owned.handle, task_name=task_name)
-            except Exception as exc:
-                failures.append(exc)
-        await asyncio.sleep(0)
-        current_task = asyncio.current_task()
-        tasks = {
-            owned.task
-            for owned in self._external_task_handles.values()
-            if owned.task is not None and owned.task is not current_task
-        }
-        if tasks:
-            done, pending = await asyncio.wait(tasks, timeout=self._auth_task_timeout_s)
-            for task in done:
-                _observe_task_exception(task)
-            if pending:
-                failures.append(RuntimeError("OAuthRuntime external auth tasks did not settle"))
-        for task_name, owned in tuple(self._external_task_handles.items()):
-            self._clear_external_task(task_name, owned.handle)
-            if (
-                self._external_task_handles.get(task_name) is owned
-                and owned.task is not current_task
-                and owned.task not in tasks
-            ):
-                failures.append(RuntimeError("OAuthRuntime external task settlement is unobserved"))
         return failures
 
     async def _cancel_and_gather_auth_tasks(self) -> list[Exception]:
@@ -307,18 +170,6 @@ class OAuthRuntime:
         if task_name is not None and self._auth_tasks.get(task_name) is task:
             self._auth_tasks.pop(task_name, None)
         _observe_task_exception(task)
-
-    def _clear_external_task(self, task_name: str, handle: object) -> None:
-        owned = self._external_task_handles.get(task_name)
-        if owned is None or owned.handle is not handle:
-            return
-        if owned.task is not None:
-            settled = owned.task.done()
-        else:
-            done = getattr(handle, "done", None)
-            settled = callable(done) and bool(done())
-        if settled:
-            self._external_task_handles.pop(task_name, None)
 
 
 async def _close_listener(listener: object) -> None:

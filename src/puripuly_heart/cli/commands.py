@@ -253,16 +253,13 @@ async def _start_background(path: Path, timeout: float) -> int:
     ready = Path(filename)
     ready.unlink()
     service_args = ["run-headless", "--config", str(path), "--ready-file", str(ready)]
-    module = "product_bootstrap" if layout.host_kind == "native" else "puripuly_heart.main"
-    argv = [str(layout.python_executable), "-m", module, *service_args]
+    argv = [*layout.host_command, *service_args]
     options: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,
         "close_fds": True,
     }
-    if layout.host_kind == "native":
-        options["env"] = layout.python_child_environment()
     if sys.platform == "win32":
         options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     else:

@@ -968,7 +968,6 @@ async def test_normalized_asr_rejection_projects_the_committed_canonical_state()
     assert current[0].intent.stt.provider == STTProviderName.LOCAL_CPU_AUTO.value
     assert len(projected) == 1
     assert projected[0].changed_control == "PuriPuly_SelfASR"
-    assert projected[0].self_asr_setting == STTProviderName.LOCAL_CPU_AUTO.value
     await integration.close()
 
 

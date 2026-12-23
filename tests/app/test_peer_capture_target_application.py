@@ -1,6 +1,7 @@
 import asyncio
 import errno
 import logging
+from contextlib import suppress
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -11,7 +12,6 @@ from puripuly_heart.app.adapters.peer_capture.peer_capture_admission import (
     PeerCaptureAdmissionAdapter,
 )
 from puripuly_heart.app.adapters.ui_runtime import UiPeerCaptureRuntimeAdapter
-from puripuly_heart.app.ports.settings_view import LoopbackCaptureSettingsIntent
 from puripuly_heart.app.services.canonical_settings_persistence import compose_settings_owner
 from puripuly_heart.app.services.settings.settings_transaction_result import (
     SettingsTransactionResultOwner,
@@ -155,6 +155,13 @@ def capture_application(
     )
 
 
+async def select_target(harness, value):
+    with harness.results.capture() as scope:
+        with suppress(Exception):
+            await harness.app.apply_loopback_capture_option(value)
+        return scope.current
+
+
 @pytest.mark.parametrize(
     ("retain", "close_fails"),
     [
@@ -221,12 +228,8 @@ async def test_pending_capture_target_save_remains_unapplied_until_explicit_appl
 ):
     harness = capture_application(tmp_path, monkeypatch)
     try:
-        result = await harness.app.apply_settings_change(
-            LoopbackCaptureSettingsIntent("device:Synthetic A")
-        )
-        assert result.saved is True
-        assert result.applied is False
-        assert result.transaction.status == "settings_commit_success_runtime_degraded"
+        result = await select_target(harness, "device:Synthetic A")
+        assert result.status == "settings_commit_success_runtime_degraded"
         saved = load_vnext_settings(harness.settings.path).settings
         assert saved.intent.desktop_audio.capture_target.device_name == "Synthetic A"
         assert harness.runtime.snapshot.desired_active is True
@@ -243,12 +246,8 @@ async def test_pending_capture_target_save_remains_unapplied_until_explicit_appl
         )
         harness.settings.commit_delta(current, latest)
         harness.readiness.available = True
-        result = await harness.app.apply_settings_change(
-            LoopbackCaptureSettingsIntent("device:Synthetic A")
-        )
-        assert result.saved is True
-        assert result.applied is True
-        assert result.transaction.status == "settings_commit_success_runtime_applied"
+        result = await select_target(harness, "device:Synthetic A")
+        assert result.status == "settings_commit_success_runtime_applied"
         assert harness.peer.owner.snapshot().effective_enabled is True
         assert harness.runtime.snapshot.effective_active is True
         assert harness.runtime.snapshot.capture_target.device_name == "Synthetic A"
@@ -268,12 +267,8 @@ async def test_capture_target_reports_applied_for_active_rebinding_or_no_listen_
     try:
         await harness.peer.owner.refresh_runtime()
         old_sources = tuple(harness.sources)
-        result = await harness.app.apply_settings_change(
-            LoopbackCaptureSettingsIntent("device:Synthetic B")
-        )
-        assert result.saved is True
-        assert result.applied is True
-        assert result.transaction.status == "settings_commit_success_runtime_applied"
+        result = await select_target(harness, "device:Synthetic B")
+        assert result.status == "settings_commit_success_runtime_applied"
         assert harness.runtime.snapshot.desired_active is demand
         assert harness.runtime.snapshot.effective_active is demand
         assert harness.peer.owner.snapshot().effective_enabled is demand
@@ -302,12 +297,8 @@ async def test_capture_target_provider_pending_or_failure_preserves_saved_unappl
     harness = capture_application(tmp_path, monkeypatch, ready=True)
     harness.provider.replace_result = PeerCaptureProviderMutation(status)
     try:
-        result = await harness.app.apply_settings_change(
-            LoopbackCaptureSettingsIntent("device:Synthetic A")
-        )
-        assert result.saved is True
-        assert result.applied is False
-        assert result.transaction.status == "settings_commit_success_runtime_degraded"
+        result = await select_target(harness, "device:Synthetic A")
+        assert result.status == "settings_commit_success_runtime_degraded"
         assert harness.peer.owner.snapshot().effective_enabled is False
         assert harness.settings.peer_translation_enabled() is True
         saved = load_vnext_settings(harness.settings.path).settings
@@ -325,12 +316,8 @@ async def test_capture_target_save_failure_does_not_apply_runtime(tmp_path, monk
 
     monkeypatch.setattr(harness.settings.persistence, "persist", fail_persist)
     try:
-        result = await harness.app.apply_settings_change(
-            LoopbackCaptureSettingsIntent("device:Synthetic A")
-        )
-        assert result.saved is False
-        assert result.applied is False
-        assert result.transaction.status == "settings_commit_failed"
+        result = await select_target(harness, "device:Synthetic A")
+        assert result.status == "settings_commit_failed"
         assert harness.settings.path.read_bytes() == original
         assert harness.sources == []
         assert harness.provider.requests == []
@@ -356,9 +343,7 @@ def peer_diagnostic_history(tmp_path, monkeypatch):
 
 
 async def assert_applied_capture_target(harness, result, target):
-    assert result.saved is True
-    assert result.applied is True
-    assert result.transaction.status == "settings_commit_success_runtime_applied"
+    assert result.status == "settings_commit_success_runtime_applied"
     config = harness.peer.owner.config_factory()
     snapshot = harness.runtime.snapshot
     assert snapshot.state is PeerCaptureSessionState.RUNNING
@@ -413,14 +398,12 @@ async def test_capture_recovery_reconciles_receipt_without_reprojecting_failure_
     if failure_kind == "before_adoption":
         harness.provider.replace_terminal_error = PermissionError(errno.EACCES, forbidden)
     try:
-        initial = await harness.app.apply_settings_change(
-            LoopbackCaptureSettingsIntent("device:Synthetic A")
-        )
+        initial = await select_target(harness, "device:Synthetic A")
         if failure_kind == "terminal":
             await assert_applied_capture_target(harness, initial, "Synthetic A")
             await harness.provider.terminal_handlers[-1](PermissionError(errno.EACCES, forbidden))
         else:
-            assert initial.saved and not initial.applied
+            assert initial.status == "settings_commit_success_runtime_degraded"
         failed = harness.runtime.snapshot
         assert failed.state is PeerCaptureSessionState.FAULTED
         cause_field = "cause_class_1" if failure_kind == "source_open" else "exception_class"
@@ -436,9 +419,7 @@ async def test_capture_recovery_reconciles_receipt_without_reprojecting_failure_
         fail_open = False
         harness.provider.replace_terminal_error = None
 
-        recovered = await harness.app.apply_settings_change(
-            LoopbackCaptureSettingsIntent("device:Synthetic B")
-        )
+        recovered = await select_target(harness, "device:Synthetic B")
         await assert_applied_capture_target(harness, recovered, "Synthetic B")
         assert peer_diagnostic_history.diagnostic_history({"diagnostic_id": failure_id})[
             "records"
@@ -446,9 +427,7 @@ async def test_capture_recovery_reconciles_receipt_without_reprojecting_failure_
         history = peer_diagnostic_history.diagnostic_history({})["records"]
         generation = harness.runtime.snapshot.generation
         counts = (len(sources), len(harness.provider.requests), harness.provider.start_calls)
-        unchanged = await harness.app.apply_settings_change(
-            LoopbackCaptureSettingsIntent("device:Synthetic B")
-        )
+        unchanged = await select_target(harness, "device:Synthetic B")
         await assert_applied_capture_target(harness, unchanged, "Synthetic B")
         assert harness.runtime.snapshot.generation == generation
         assert counts == (
@@ -506,15 +485,12 @@ async def test_capture_recovery_reconciles_receipt_without_reprojecting_failure_
 async def test_unsuccessful_recovery_remains_degraded_until_ready(tmp_path, monkeypatch, status):
     harness = capture_application(tmp_path, monkeypatch, ready=True)
     try:
-        await harness.app.apply_settings_change(LoopbackCaptureSettingsIntent("device:Synthetic A"))
+        await select_target(harness, "device:Synthetic A")
         await harness.provider.terminal_handlers[-1](RuntimeError("prior failure"))
         prior_failure = harness.runtime.snapshot.failure_diagnostics
         harness.provider.replace_result = PeerCaptureProviderMutation(status, reason="controlled")
-        result = await harness.app.apply_settings_change(
-            LoopbackCaptureSettingsIntent("device:Synthetic B")
-        )
-        assert result.saved and not result.applied
-        assert result.transaction.status == "settings_commit_success_runtime_degraded"
+        result = await select_target(harness, "device:Synthetic B")
+        assert result.status == "settings_commit_success_runtime_degraded"
         assert harness.runtime.snapshot.provider_status is not PeerCaptureProviderStatus.READY
         assert (
             harness.peer.owner.capture_runtime_convergence(harness.peer.owner.config_factory())
@@ -533,9 +509,7 @@ async def test_unsuccessful_recovery_remains_degraded_until_ready(tmp_path, monk
         harness.provider.replace_result = PeerCaptureProviderMutation(
             PeerCaptureProviderMutationStatus.APPLIED
         )
-        recovered = await harness.app.apply_settings_change(
-            LoopbackCaptureSettingsIntent("device:Synthetic B")
-        )
+        recovered = await select_target(harness, "device:Synthetic B")
         await assert_applied_capture_target(harness, recovered, "Synthetic B")
     finally:
         await harness.peer.owner.close()
@@ -549,13 +523,11 @@ async def test_interrupted_recovery_does_not_clear_failure_before_readiness(
     harness = capture_application(tmp_path, monkeypatch, ready=True)
     recovery = None
     try:
-        await harness.app.apply_settings_change(LoopbackCaptureSettingsIntent("device:Synthetic A"))
+        await select_target(harness, "device:Synthetic A")
         await harness.provider.terminal_handlers[-1](RuntimeError("prior failure"))
         prior_failure = harness.runtime.snapshot.failure_diagnostics
         harness.provider.start_gate = asyncio.Event()
-        recovery = asyncio.create_task(
-            harness.app.apply_settings_change(LoopbackCaptureSettingsIntent("device:Synthetic B"))
-        )
+        recovery = asyncio.create_task(select_target(harness, "device:Synthetic B"))
         await wait_until(lambda: harness.provider.start_calls == 2)
         assert harness.runtime.snapshot.state is PeerCaptureSessionState.STARTING
         assert harness.runtime.snapshot.failure_diagnostics == prior_failure
@@ -570,7 +542,7 @@ async def test_interrupted_recovery_does_not_clear_failure_before_readiness(
         else:
             await harness.runtime.apply_intent(harness.peer.owner.config_factory(), enabled=False)
             result = await recovery
-            assert result.saved and not result.applied
+            assert result.status == "settings_commit_success_runtime_degraded"
         assert harness.results.current.status == "settings_commit_success_runtime_degraded"
         assert harness.runtime.snapshot.failure_diagnostics == prior_failure
         assert (
@@ -579,9 +551,7 @@ async def test_interrupted_recovery_does_not_clear_failure_before_readiness(
         )
         harness.provider.start_gate.set()
         harness.provider.start_gate = None
-        recovered = await harness.app.apply_settings_change(
-            LoopbackCaptureSettingsIntent("device:Synthetic B")
-        )
+        recovered = await select_target(harness, "device:Synthetic B")
         await assert_applied_capture_target(harness, recovered, "Synthetic B")
     finally:
         if recovery is not None and not recovery.done():
@@ -598,15 +568,11 @@ async def test_retired_callback_during_gated_target_rebind_cannot_fault_replacem
     harness = capture_application(tmp_path, monkeypatch, ready=True, diagnostics=diagnostics)
     replacement = late_failure = None
     try:
-        initial = await harness.app.apply_settings_change(
-            LoopbackCaptureSettingsIntent("device:Synthetic A")
-        )
+        initial = await select_target(harness, "device:Synthetic A")
         await assert_applied_capture_target(harness, initial, "Synthetic A")
         retired_terminal = harness.provider.terminal_handlers[-1]
         harness.provider.replace_gate = asyncio.Event()
-        replacement = asyncio.create_task(
-            harness.app.apply_settings_change(LoopbackCaptureSettingsIntent("device:Synthetic B"))
-        )
+        replacement = asyncio.create_task(select_target(harness, "device:Synthetic B"))
         await wait_until(lambda: len(harness.provider.requests) == 2)
         late_failure = asyncio.create_task(retired_terminal(RuntimeError("retired failure")))
         await asyncio.sleep(0)
@@ -620,9 +586,7 @@ async def test_retired_callback_during_gated_target_rebind_cannot_fault_replacem
         await assert_applied_capture_target(harness, result, "Synthetic B")
         assert not any(item.event.value == "failure" for item in diagnostics)
         harness.provider.replace_gate = None
-        rebound = await harness.app.apply_settings_change(
-            LoopbackCaptureSettingsIntent("device:Synthetic A")
-        )
+        rebound = await select_target(harness, "device:Synthetic A")
         await assert_applied_capture_target(harness, rebound, "Synthetic A")
     finally:
         if harness.provider.replace_gate is not None:

@@ -101,7 +101,6 @@ class PhotoLifecycle:
         self._renderer_generation = 0
         self._draw_eligible: set[tuple[str, int]] = set()
         self._limited_until: dict[str, float] = {}
-        self.debug_limited = False
 
     @property
     def request_starts(self) -> int:
@@ -202,7 +201,7 @@ class PhotoLifecycle:
             return False
         photo = _Photo(capture=capture, route=route, is_current=is_current)
         self._current = photo
-        if self.debug_limited or limited:
+        if limited:
             photo.phase = "limited"
         else:
             photo.task = self._scope.create_task(self._run(photo), name=photo.photo_id)

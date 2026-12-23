@@ -185,7 +185,7 @@ def test_generator_never_overwrites_manifests_and_invalid_input_creates_no_inclu
 def _selected_packaging() -> tuple[dict[str, bytes], dict[str, bytes], dict]:
     removed = {
         "site-packages/numpy/_core/tests/test_numeric.py": b"numpy-test",
-        "site-packages/scipy/signal/tests/test_signaltools.py": b"scipy-test",
+        "site-packages/numpy/ma/tests/test_core.py": b"numpy-ma-test",
     }
     old_preloads = {
         f"_runtime/local_qwen/{name}": f"python-onnx-{name}".encode()
@@ -197,7 +197,7 @@ def _selected_packaging() -> tuple[dict[str, bytes], dict[str, bytes], dict]:
             for path, payload in old_preloads.items()
         },
         "site-packages/numpy/testing/__init__.py": b"public-testing-helper",
-        "site-packages/scipy/_lib/_testutils.py": b"scipy-import-helper",
+        "site-packages/numpy/ma/testutils.py": b"numpy-import-helper",
     }
     obsolete = {**removed, **old_preloads}
     evidence = {
@@ -492,7 +492,7 @@ def _selected_upgrade(
         "unins000.dat": b"installer-generated-data",
         "settings.json": b"saved-user-settings",
         "models/japanese/sentinel": b"separately-provisioned-model",
-        "site-packages/scipy/signal/tests/user.py": b"unlisted-user-file",
+        "site-packages/numpy/ma/tests/user.py": b"unlisted-user-file",
         "_runtime/local_qwen/private.dll": b"unrecognized-runtime",
     }
     for path, payload in {

@@ -379,7 +379,6 @@ async def participant(name, root, sdk, monkeypatch, *, vrchat=True):
                 clock=clock,
                 log_basic=noop,
                 log_diagnostic=noop,
-                source_wrapper=lambda source: source,
                 self_state_sink=noop,
                 self_diagnostic_sink=noop,
                 peer_state_sink=noop,

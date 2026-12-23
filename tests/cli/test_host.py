@@ -1,123 +1,24 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from puripuly_heart.app.ports.canonical_settings_persistence import (
+    CanonicalSettingsPersistenceError,
+)
 from puripuly_heart.app.services.application_shutdown import (
     ApplicationShutdownCoordinator,
     application_shutdown_callback,
 )
-from puripuly_heart.cli.host import GuiControlBoundary, HostedApplication
-from puripuly_heart.cli.transport import request
+from puripuly_heart.cli.host import HostedApplication, run_headless
+from puripuly_heart.core import windows_process_ownership
+from puripuly_heart.core.diagnostics import DIAGNOSTIC_RECORD_ATTRIBUTE
 from puripuly_heart.core.lifecycle import SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL
-
-
-@pytest.mark.asyncio
-async def test_remote_gui_stop_closes_presentation_after_ordered_runtime_shutdown():
-    events = []
-    shutdown_started = asyncio.Event()
-    release_shutdown = asyncio.Event()
-    presentation_closed = asyncio.Event()
-
-    class Control:
-        def __init__(self):
-            self.stop_requested = asyncio.Event()
-            self.frozen = False
-
-        def bind_instance(self, instance_id):
-            self.instance_id = instance_id
-
-        async def submit(self, name, arguments, *, request_id, expected_revision=None):
-            assert name == "app.stop"
-            assert arguments == {}
-            events.append("stop-requested")
-            self.stop_requested.set()
-            return {
-                "instance_id": self.instance_id,
-                "operation_id": request_id,
-                "status": "accepted",
-                "terminal": False,
-            }
-
-        async def wait_for_stop_request(self):
-            await self.stop_requested.wait()
-
-        def freeze_ingress(self):
-            self.frozen = True
-
-    class Lease:
-        closed = False
-        record = None
-
-        def publish(self, **endpoint):
-            self.record = SimpleNamespace(**endpoint)
-
-        def close(self):
-            self.closed = True
-
-    control = Control()
-    lease = Lease()
-
-    class Boundary:
-        def control(self):
-            return control
-
-        def application_lifecycle(self):
-            return SimpleNamespace(set_cleanup_settlement_required=Mock())
-
-        def register_application_shutdown_callbacks(self, callbacks):
-            self.callbacks = callbacks
-
-        async def start(self):
-            events.append("runtime-started")
-
-        async def stop(self):
-            assert control.frozen
-            events.append("runtime-stopping")
-            shutdown_started.set()
-            await release_shutdown.wait()
-            events.append("runtime-closed")
-
-        async def close_presentation(self):
-            assert events[-1] == "runtime-closed"
-            assert lease.closed
-            events.append("presentation-closed")
-            presentation_closed.set()
-
-    gui = GuiControlBoundary(Boundary(), lease)
-    await gui.start()
-    try:
-        receipt = await request(
-            lease.record,
-            "submit",
-            {"name": "app.stop", "values": {}, "request_id": "stop-operation"},
-        )
-        assert receipt == {
-            "instance_id": lease.record.instance_id,
-            "operation_id": "stop-operation",
-            "status": "accepted",
-            "terminal": False,
-        }
-        await asyncio.wait_for(shutdown_started.wait(), 2)
-        assert not presentation_closed.is_set()
-        assert not lease.closed
-        release_shutdown.set()
-        await asyncio.wait_for(presentation_closed.wait(), 2)
-    finally:
-        release_shutdown.set()
-        await gui.stop()
-
-    assert events == [
-        "runtime-started",
-        "stop-requested",
-        "runtime-stopping",
-        "runtime-closed",
-        "presentation-closed",
-    ]
 
 
 @pytest.fixture
@@ -370,3 +271,26 @@ async def test_startup_failure_survives_endpoint_and_lease_cleanup_failures(cont
     assert diagnostics.causes[-1].causes[-1].fields["exception_class"] == "RuntimeError"
     assert "private" not in repr(diagnostics)
     host.lease.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("damaged", "reason"), [(False, "settings_unreadable"), (True, "settings_damaged")]
+)
+async def test_window_is_told_whether_settings_are_unreadable_or_damaged(
+    tmp_path, monkeypatch, capsys, caplog, damaged, reason
+):
+    monkeypatch.setattr(windows_process_ownership, "retain_current_process_job", lambda: None)
+    settings = tmp_path / "settings.json"
+    if damaged:
+        settings.write_text("{", encoding="utf-8")
+    else:
+        settings.mkdir()
+
+    with pytest.raises(CanonicalSettingsPersistenceError):
+        await run_headless(settings, attended=True)
+
+    announced = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert (announced["state"], announced["reason"]) == ("failed", reason)
+    logged = [vars(record).get(DIAGNOSTIC_RECORD_ATTRIBUTE) for record in caplog.records]
+    assert announced["diagnostic_id"] in [entry[0].diagnostic_id for entry in logged if entry]

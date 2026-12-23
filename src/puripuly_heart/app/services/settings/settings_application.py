@@ -340,7 +340,6 @@ def general_settings_snapshot(settings: object) -> GeneralSettingsSnapshot:
     intent = _snapshot_settings(settings).intent
     return GeneralSettingsSnapshot(
         locale=intent.ui.locale,
-        effective_peer_source_language=intent.languages.effective_peer_source,
         input_host_api=intent.audio.input_host_api,
         input_device=intent.audio.input_device,
         output_device=intent.desktop_audio.output_device,
@@ -349,7 +348,6 @@ def general_settings_snapshot(settings: object) -> GeneralSettingsSnapshot:
         peer_vad_hangover_ms=intent.desktop_audio.vad_hangover_ms,
         peer_vad_pre_roll_ms=intent.desktop_audio.vad_pre_roll_ms,
         osc_connection_mode=intent.osc.connection_mode,
-        osc_port=intent.osc.port,
         osc_send_port=intent.osc.send_port,
         osc_receive_port=intent.osc.receive_port,
         vrc_mic_intercept=intent.osc.vrc_mic_intercept,
@@ -390,11 +388,6 @@ def prompt_settings_snapshot(settings: object) -> PromptSettingsSnapshot:
         system_prompt=resolve_system_prompt(intent.prompts.system_prompt_override),
         custom_vocabulary_enabled=intent.stt.custom_vocabulary_enabled,
         custom_vocabulary_terms=tuple(intent.stt.custom_terms.get(source_language, ())),
-        custom_vocabulary_other_languages_have_terms=any(
-            bool(terms)
-            for language, terms in intent.stt.custom_terms.items()
-            if language != source_language
-        ),
     )
 
 
@@ -471,31 +464,15 @@ def osc_control_presentation_state(
         peer_target_language=intent.languages.peer_target_language,
         self_asr=canonical_state.self_asr,
         peer_asr=canonical_state.peer_asr,
-        self_asr_setting=intent.stt.provider,
-        peer_asr_setting=intent.peer_stt.provider,
         custom_stt_mode=intent.stt.custom.mode,
         custom_stt_compatibility=intent.stt.custom.compatibility,
         custom_vocabulary_enabled=bool(intent.stt.custom_vocabulary_enabled),
         custom_vocabulary_terms=tuple(intent.stt.custom_terms.get(source_language, ())),
-        custom_vocabulary_other_languages_have_terms=any(
-            bool(terms)
-            for language, terms in intent.stt.custom_terms.items()
-            if language != source_language
-        ),
         llm_provider=provider_llm_for_translation(translation.model, translation.connection),
-        openrouter_llm_model=translation.openrouter_model,
         openrouter_selected_source=translation.openrouter_selected_source,
         openrouter_selection_alias=translation.openrouter_selection_alias,
         translation_model=translation.model,
         translation_connection=translation.connection,
-        translation_connection_history=tuple(
-            sorted(
-                (str(model), str(connection))
-                for model, connection in translation.connection_history.items()
-            )
-        ),
-        translation_http_extension_id=translation.http_extension_id,
-        translation_previous_model=translation.previous_llm_model,
     )
 
 
@@ -1018,22 +995,6 @@ def materialize_provider_apply_intent(
     return updated
 
 
-def language_selection_reloads_settings_view(
-    current: AppSettingsVNext,
-    change: LanguageSelectionChange,
-) -> bool:
-    languages = current.intent.languages
-    return (
-        change.source_code != languages.source_language
-        or change.secondary_source_code != languages.secondary_source_language
-        or change.target_code != languages.target_language
-        or change.secondary_target_code != languages.secondary_target_language
-        or change.peer_source_code != languages.peer_source_language
-        or change.peer_target_code != languages.peer_target_language
-        or change.peer_source_mode != languages.peer_source_mode
-    )
-
-
 def materialize_language_selection(
     current: AppSettingsVNext,
     change: LanguageSelectionChange,
@@ -1306,6 +1267,7 @@ class SettingsApplicationOwner:
         strict_persistence_errors: bool = False,
         reload_settings_view: bool = True,
         provider_plan: ProviderRuntimeApplyPlan | None = None,
+        desktop_base: AppSettingsVNext | None = None,
     ) -> bool:
         baseline = self.settings.projection_snapshot or self.settings.canonical
         runtime_flags = (
@@ -1321,6 +1283,7 @@ class SettingsApplicationOwner:
             transition = await self.runtime_effects.prepare(
                 self.settings.canonical,
                 next_settings,
+                desktop_base=desktop_base,
             )
             self.runtime_effects.activate_before_persist(transition)
             if persist:
@@ -1369,9 +1332,7 @@ class SettingsApplicationOwner:
             if provider_plan is not None and self.provider_runtime is not None:
                 runtime_result = await ProviderRuntimeApplyAdapter(
                     owner=self.provider_runtime,
-                    settings_provider=(
-                        self.settings.require_committed if persist else lambda: transition.settings
-                    ),
+                    settings_provider=self.settings.require_committed,
                     plan=provider_plan,
                 ).apply_runtime(
                     RuntimeApplyRequest(
@@ -1443,22 +1404,6 @@ class SettingsApplicationOwner:
     ) -> bool:
         return await self._apply_overlay_osc_output(next_settings)
 
-    async def apply_language_selection(
-        self,
-        change: LanguageSelectionChange,
-    ) -> None:
-        current = self.settings.canonical
-        if current is None:
-            return
-        updated = materialize_language_selection(current, change)
-        reload_settings_view = language_selection_reloads_settings_view(current, change)
-        await self.apply(updated)
-        if reload_settings_view and self.settings.canonical is not None:
-            self.projection.render(
-                self.settings.canonical,
-                preserve_custom_vocab_draft=True,
-            )
-
     async def compensate_failed_local_asr_settings_apply(
         self,
         *,
@@ -1478,7 +1423,6 @@ class SettingsApplicationOwner:
             if base_settings == committed_settings:
                 return
         restored = await self.settings.commit_delta_async(committed_settings, base_settings)
-        self.results.mark_settings_reverted()
         await self.apply_direct(
             restored,
             persist=False,
@@ -1488,7 +1432,6 @@ class SettingsApplicationOwner:
         if reload_settings_view:
             self.projection.render(
                 self.settings.canonical,
-                preserve_custom_vocab_draft=True,
             )
 
     async def _apply_combined(
@@ -1593,7 +1536,6 @@ class SettingsApplicationOwner:
         if reload_settings_view and self.settings.canonical is not None:
             self.projection.render(
                 self.settings.canonical,
-                preserve_custom_vocab_draft=True,
             )
         if (
             self.results.current is not None
@@ -1739,7 +1681,7 @@ class SettingsApplicationOwner:
         notice_only = set(patch_values) == {"intent.osc.activation_notice_enabled"}
         next_settings = copy.deepcopy(next_settings)
         if not notice_only:
-            await self.runtime_effects.prepare_overlay_persistence(
+            next_settings = await self.runtime_effects.prepare_overlay_persistence(
                 base_settings,
                 next_settings,
             )
@@ -1756,14 +1698,23 @@ class SettingsApplicationOwner:
             current = self.settings.require_committed()
             self.runtime_effects.apply_activation_notice(current)
             if reload_settings_view:
-                self.projection.render(current, preserve_custom_vocab_draft=True)
+                self.projection.render(current)
             self.sync_ui()
+
+        async def apply_overlay(settings: AppSettingsVNext, reload_settings_view: bool) -> None:
+            await self.apply_direct(
+                settings,
+                persist=False,
+                strict_runtime_errors=True,
+                reload_settings_view=reload_settings_view,
+                desktop_base=base_settings,
+            )
 
         runtime_apply = (
             NoopRuntimeApply()
             if has_out_of_scope_draft
             else OverlayOscOutputRuntimeApplyAdapter(
-                apply_settings=apply_notice if notice_only else self._apply_runtime_effect,
+                apply_settings=apply_notice if notice_only else apply_overlay,
                 settings=committed_settings,
             )
         )
@@ -1779,7 +1730,6 @@ class SettingsApplicationOwner:
             if notice_only:
                 self.projection.render(
                     self.settings.canonical,
-                    preserve_custom_vocab_draft=True,
                 )
                 self.sync_ui()
             return True

@@ -54,7 +54,7 @@ class Opener:
         await self.device.acquire("meter")
         source = Source(self.device)
         on_acquired(source)
-        return SimpleNamespace(source=source)
+        return SimpleNamespace(source=source, device={})
 
 
 def level_meters(device, tap, talking=lambda: False):
@@ -165,7 +165,6 @@ async def test_listen_opened_while_audio_library_is_busy_holds_nothing_up(monkey
         clock=None,
         log_basic=ignore,
         log_diagnostic=ignore,
-        source_wrapper=ignore,
         self_state_sink=ignore,
         self_diagnostic_sink=ignore,
         peer_state_sink=ignore,

@@ -519,7 +519,7 @@ async def test_overlay_runtime_receives_real_subprocess_shutdown_ack_before_read
         graceful_shutdown_request=request_shutdown,
         graceful_shutdown_timeout_s=0.5,
         selected_target="desktop",
-        geometry_authority="flet",
+        geometry_authority="client",
     )
     manager.state = "connected"
     manager._process = managed

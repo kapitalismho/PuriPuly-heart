@@ -10,6 +10,9 @@ from puripuly_heart.config.paths import user_config_dir
 
 RuntimeHostKind = Literal["source", "native"]
 
+WINDOW_EXECUTABLE_NAME = "PuriPulyHeart.exe"
+_WINDOW_EXECUTABLE_ENV = "PURIPULY_HEART_WINDOW"
+
 
 @dataclass(frozen=True, slots=True)
 class RuntimeLayout:
@@ -32,6 +35,23 @@ class RuntimeLayout:
 
     def native(self, *parts: str) -> Path:
         return self.native_runtime_root.joinpath(*parts)
+
+    @property
+    def host_command(self) -> tuple[str, ...]:
+        if self.host_kind == "native":
+            return (str(self.host_executable),)
+        return (str(self.host_executable), "-m", "puripuly_heart.main")
+
+    @property
+    def window_executable(self) -> Path:
+        if self.host_kind == "native":
+            return self.native(WINDOW_EXECUTABLE_NAME)
+        running = os.getenv(_WINDOW_EXECUTABLE_ENV)
+        if running:
+            return Path(running)
+        return self.package_resource(
+            "client", "build", "windows", "x64", "runner", "Release", WINDOW_EXECUTABLE_NAME
+        )
 
     def python_child_environment(
         self,
@@ -68,8 +88,6 @@ class RuntimeLayout:
                 _NATIVE_PYTHON_EXECUTABLE_ENV: str(self.python_executable),
             }
         )
-        environment.pop("FLET_DART_BRIDGE_PORT", None)
-        environment.pop("FLET_DART_BRIDGE_EXIT_PORT", None)
         return environment
 
 

@@ -322,7 +322,7 @@ async def test_owner_assembles_connected_generation_and_hands_off_monitor(
     assert manager.kwargs["locale"] == "ko"
     assert manager.kwargs["selected_target"] == ("desktop" if desktop else "steamvr")
     assert manager.kwargs["fallback_reason"] is None
-    assert manager.kwargs["geometry_authority"] == ("flet" if desktop else "native")
+    assert manager.kwargs["geometry_authority"] == ("client" if desktop else "native")
     assert callable(manager.kwargs["graceful_shutdown_request"])
     assert FakePresenter.events.index("bridge:start") < FakePresenter.events.index("sink:replace")
     assert FakePresenter.events.index("sink:replace") < FakePresenter.events.index("manager:create")

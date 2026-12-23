@@ -201,7 +201,7 @@ def test_self_hangover_upgrade_preserves_custom_values_and_runs_once(
     assert reopened.settings.intent.stt.low_latency_vad_hangover_ms == expected
 
 
-def test_main_input_first_launch_flag_survives_reload_and_defaults_off(
+def test_main_input_first_launch_flag_survives_reload_and_is_set_for_older_files(
     tmp_path: Path,
 ) -> None:
     current = _serialization().to_dict(AppSettingsVNext())
@@ -212,7 +212,15 @@ def test_main_input_first_launch_flag_survives_reload_and_defaults_off(
     legacy = _compat().load_vnext_settings(legacy_path)
 
     assert legacy.ok
-    assert legacy.settings.state.main_input_hint.first_launch_completed is False
+    assert legacy.settings.state.main_input_hint.first_launch_completed is True
+
+    flat_path = tmp_path / "flat.json"
+    _write_json_bytes(flat_path, {"settings_version": 20, "ui": {"locale": "ja"}})
+
+    flat = _compat().load_vnext_settings(flat_path)
+
+    assert flat.ok
+    assert flat.settings.state.main_input_hint.first_launch_completed is True
 
     completed = _serialization().to_dict(AppSettingsVNext())
     completed["state"]["main_input_hint"]["first_launch_completed"] = True

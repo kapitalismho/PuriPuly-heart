@@ -310,14 +310,14 @@ def test_user_facing_error_str_is_diagnostic_safe_without_ui_i18n(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     i18n_calls: list[tuple[str, dict[str, object]]] = []
-    fake_i18n = types.ModuleType("puripuly_heart.ui.i18n")
+    fake_i18n = types.ModuleType("puripuly_heart.core.i18n")
 
     def fake_t(key: str, **params: object) -> str:
         i18n_calls.append((key, dict(params)))
         return "localized broker raw payload token=provider-secret-123"
 
     fake_i18n.t = fake_t  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "puripuly_heart.ui.i18n", fake_i18n)
+    monkeypatch.setitem(sys.modules, "puripuly_heart.core.i18n", fake_i18n)
     error = ManagedOpenRouterUserFacingError(
         message_key="managed_release.retry_after_ms",
         message_kwargs={"retry_after_ms": 9000, "detail": "provider-secret-123"},
