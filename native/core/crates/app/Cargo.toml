@@ -37,3 +37,7 @@ puripuly-recognize.workspace = true
 clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 log.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true

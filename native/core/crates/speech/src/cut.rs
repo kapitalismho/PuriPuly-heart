@@ -174,7 +174,7 @@ impl Cut {
         }
     }
 
-    pub fn on_block(&mut self, now: Time, heard: Time, samples: usize, voiced: bool) -> Vec<Step> {
+    pub fn on_block(&mut self, heard: Time, samples: usize, voiced: bool) -> Vec<Step> {
         let Some(open) = &mut self.open else {
             return Vec::new();
         };
@@ -193,7 +193,6 @@ impl Cut {
             });
             pause.samples += samples as u64;
         }
-        let boundary = open.boundary(now);
         let age = heard.since(open.since);
         if age >= open.rule.limit_ms() {
             return vec![Step::Cut(Boundary::Deadline)];
@@ -213,7 +212,7 @@ impl Cut {
         };
         if let Some(enough) = enough {
             return if silent >= enough {
-                vec![Step::Cut(boundary)]
+                vec![Step::Cut(Boundary::Pause)]
             } else {
                 Vec::new()
             };
@@ -241,7 +240,7 @@ impl Cut {
             }
         };
         if verdict != Verdict::Continues || silent >= UNFINISHED_MS {
-            steps.push(Step::Cut(boundary));
+            steps.push(Step::Cut(Boundary::Pause));
         }
         steps
     }

@@ -1,13 +1,16 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use puripuly_audio::loopback::Captured;
 use puripuly_audio::microphone::{Microphone, Purpose};
 use puripuly_base::{Channel, Clock, Failure, FailureCategory};
 use puripuly_speech::{Cutting, Level, Mute, Presence, Settings, Setup, Timeline, listen};
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::watch;
 use tokio::time::sleep;
 
 use crate::News;
+use crate::owner::changed;
 use crate::plan::Source;
 use crate::sound::Ears;
 use crate::state::Reading;
@@ -62,10 +65,11 @@ impl Meter {
             .ears
             .clone()
             .open(self.channel, source, microphone, Purpose::Level);
-        let opened = match opening.await {
+        let mut opened = match opening.await {
             Ok(opened) => opened,
             Err(failure) => return failure,
         };
+        self.tell_captured(opened.captured.as_mut());
         self.tell(Reading {
             threshold: self.settings.onset,
             ..Reading::default()
@@ -102,6 +106,9 @@ impl Meter {
                     let level = *level.borrow_and_update();
                     self.tell(reading(level));
                 }
+                () = changed(opened.captured.as_mut()) => {
+                    self.tell_captured(opened.captured.as_mut());
+                }
             }
         }
         let ended = match &ear.state().borrow().presence {
@@ -120,6 +127,13 @@ impl Meter {
         match self.channel {
             Channel::Own => "self",
             Channel::Peer => "peer",
+        }
+    }
+
+    fn tell_captured(&self, captured: Option<&mut watch::Receiver<Captured>>) {
+        if let Some(captured) = captured {
+            let captured = captured.borrow_and_update().clone();
+            let _ = self.news.send(News::Captured(captured));
         }
     }
 

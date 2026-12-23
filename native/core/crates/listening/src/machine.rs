@@ -200,6 +200,12 @@ impl Machine {
         self.earlier.is_some()
     }
 
+    pub fn goes_on_with(&self, plan: &Plan) -> bool {
+        self.plan
+            .as_ref()
+            .is_some_and(|known| known.heard_alike(plan) && known.source == plan.source)
+    }
+
     fn phase(&self) -> Phase {
         if !self.trying() {
             return match (&self.ear, &self.failed) {
@@ -233,10 +239,18 @@ impl Machine {
     }
 
     fn planned(&mut self, plan: Arc<Plan>) {
-        if self.plan.as_ref() == Some(&plan) {
+        let known = self.plan.replace(plan.clone());
+        if known.as_ref().is_some_and(|known| known.same_as(&plan)) {
+            self.plan = known;
             return;
         }
-        self.plan = Some(plan);
+        let keyless = |known: &Arc<Plan>| plan.keys.is_err() && known.heard_alike(&plan);
+        if known.as_ref().is_some_and(keyless) {
+            if let Some((refused, _)) = &mut self.refused {
+                *refused = plan;
+            }
+            return;
+        }
         self.refused = None;
         self.repaired = false;
         if self.wanted {
@@ -383,7 +397,7 @@ impl Machine {
             return;
         }
         if let Err(failure) = &plan.keys {
-            self.decline(Reason::AdmissionRejected, failure.clone());
+            self.decline(Reason::ProviderFailed, failure.clone());
             return;
         }
         let packages = plan.hearer.packages();

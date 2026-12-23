@@ -96,8 +96,27 @@ impl Plan {
 
 impl Plan {
     pub fn heard_alike(&self, other: &Self) -> bool {
-        self.hearer == other.hearer && self.keys == other.keys
+        let keys = match (&self.keys, &other.keys) {
+            (Err(known), Err(failure)) => same_cause(known, failure),
+            (keys, others) => keys == others,
+        };
+        keys && self.hearer == other.hearer
     }
+
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.heard_alike(other) && self.source == other.source && self.ear == other.ear
+    }
+}
+
+fn same_cause(failure: &Failure, other: &Failure) -> bool {
+    failure.code == other.code
+        && failure.fields == other.fields
+        && failure.causes.len() == other.causes.len()
+        && failure
+            .causes
+            .iter()
+            .zip(&other.causes)
+            .all(|(cause, other)| same_cause(cause, other))
 }
 
 impl Source {
@@ -163,6 +182,10 @@ impl Hearer {
 
     pub fn recognizes(&self) -> bool {
         matches!(self, Self::Recognizer(_))
+    }
+
+    fn is_free_tier(&self) -> bool {
+        matches!(self, Self::Recognizer(description) if matches!(description.service, Service::FreeTier { .. }))
     }
 
     pub fn loads(&self) -> bool {
@@ -234,6 +257,12 @@ impl Hearer {
                 Ok(key) => keys.push((name, key)),
                 Err(failure) => return Err(self.without_key(channel, Some(failure))),
             }
+        }
+        if channel == Channel::Own
+            && self.is_free_tier()
+            && keys.iter().all(|(_, key)| key.is_none())
+        {
+            return Err(self.without_key(channel, None));
         }
         Ok(keys)
     }

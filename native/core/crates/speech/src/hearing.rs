@@ -5,13 +5,13 @@ use std::sync::{Arc, LazyLock};
 use puripuly_base::speech::{
     BLOCK, Block, Boundary, Heard, Interruption, Piece, Position, RATE, SegmentId,
 };
-use puripuly_base::{Channel, Clock, Failure, Time};
+use puripuly_base::{Channel, Failure, Time};
 
 use crate::cut::{PauseId, Unanswered, Verdict};
 use crate::journal::Journal;
 use crate::machine::{Effect, Event, Machine};
 use crate::mute::Mute;
-use crate::settings::Settings;
+use crate::settings::{Cutting, Settings};
 use crate::silero::Silero;
 use crate::smart_turn::{Answer, SmartTurn, SmartTurnModel};
 
@@ -70,24 +70,8 @@ impl Judge {
     }
 }
 
-#[derive(Clone, Copy)]
-pub enum Hour {
-    Live(Clock),
-    AsHeard,
-}
-
-impl Hour {
-    fn at(self, heard: Time) -> Time {
-        match self {
-            Self::Live(clock) => clock.now(),
-            Self::AsHeard => heard,
-        }
-    }
-}
-
 pub struct Hearing {
     channel: Channel,
-    hour: Hour,
     machine: Machine,
     silero: Silero,
     judge: Judge,
@@ -108,7 +92,6 @@ type Out<'a> = &'a mut dyn FnMut(Heard);
 impl Hearing {
     pub fn new(
         channel: Channel,
-        hour: Hour,
         settings: Settings,
         mute: Mute,
         silero: Silero,
@@ -117,7 +100,6 @@ impl Hearing {
     ) -> Self {
         Self {
             channel,
-            hour,
             machine: Machine::new(settings),
             silero,
             judge,
@@ -194,11 +176,7 @@ impl Hearing {
         while let Some(wake) = self.machine.next_wake()
             && wake <= now
         {
-            let at = match self.hour {
-                Hour::Live(_) => now,
-                Hour::AsHeard => wake,
-            };
-            self.apply(at, Event::Tick, out);
+            self.apply(wake, Event::Tick, out);
         }
     }
 
@@ -216,7 +194,7 @@ impl Hearing {
                 voiced: false,
             };
             self.rest.clear();
-            let muted = self.mute.closes(now);
+            let muted = self.closes(now);
             self.apply(now, Event::Rest { block, muted }, out);
         }
         self.apply(now, Event::Ended, out);
@@ -224,11 +202,15 @@ impl Hearing {
         Ok(())
     }
 
+    fn closes(&self, now: Time) -> bool {
+        let direct = self.machine.settings().cutting == Cutting::Never;
+        self.mute.closes(now, direct)
+    }
+
     fn score(&mut self, length: usize, out: Out) -> Result<(), Failure> {
         let heard = self.rest_heard;
-        let now = self.hour.at(heard);
-        self.wait(now, out);
-        self.muted = self.mute.closes(now);
+        self.wait(heard, out);
+        self.muted = self.closes(heard);
         let sound = self
             .rest
             .first_chunk_mut::<BLOCK>()
@@ -257,7 +239,7 @@ impl Hearing {
         };
         let (began, muted) = (self.rest_began, self.muted);
         self.apply(
-            now,
+            heard,
             Event::Scored {
                 block,
                 began,

@@ -20,12 +20,13 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::{AbortHandle, spawn_blocking};
 use tokio::time::sleep_until;
 
+use crate::callers::Callers;
 use crate::machine::{Effect, Event, Machine, Standing};
 use crate::meter::{Meter, reading};
 use crate::plan::{Description, Hearer, Plan, Service};
 use crate::service::{free_tier, hand_keys, recognizer, service};
 use crate::sound::{Ears, Opened};
-use crate::state::{Phase, Reading, Reason, State, Trouble, Waiting};
+use crate::state::{Phase, Reading, Reason, State, Trouble};
 use crate::{lines, sound};
 
 #[derive(Clone)]
@@ -51,14 +52,8 @@ pub enum News {
     Failed(Channel, Arc<Failure>),
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Shown {
-    state: State,
-    changing: bool,
-}
-
 enum Request {
-    Tell(Event, oneshot::Sender<()>),
+    Tell(Event, oneshot::Sender<State>),
     Mute(Mute),
     Measure(bool),
     EarlyUseful(bool),
@@ -69,17 +64,18 @@ enum Request {
 #[derive(Clone)]
 pub struct Switch {
     requests: UnboundedSender<Request>,
-    shown: watch::Receiver<Shown>,
+    shown: watch::Receiver<State>,
 }
 
 impl Switch {
     pub fn start(channel: Channel, tools: Tools, news: UnboundedSender<News>) -> Self {
         let (requests, inbox) = mpsc::unbounded_channel();
-        let (shown, watched) = watch::channel(Shown::default());
+        let (shown, watched) = watch::channel(State::default());
         let (recognition, recognized) = recognition::start(channel, tools.clock);
         let owner = Owner {
             channel,
             machine: Machine::new(channel),
+            callers: Callers::default(),
             plan: None,
             events: VecDeque::new(),
             obtaining: None,
@@ -108,27 +104,20 @@ impl Switch {
         }
     }
 
-    pub async fn set(&self, on: bool) -> State {
-        self.tell(Event::Switch(on)).await;
-        self.when(|shown| shown.state.settled()).await
+    pub fn set(&self, on: bool) -> impl Future<Output = State> + Send + use<> {
+        self.tell(Event::Switch(on))
     }
 
-    pub async fn retry(&self) -> State {
-        self.tell(Event::Retry).await;
-        self.when(|shown| shown.state.settled()).await
+    pub fn retry(&self) -> impl Future<Output = State> + Send + use<> {
+        self.tell(Event::Retry)
     }
 
-    pub async fn adopt(&self, plan: Plan) -> State {
-        self.tell(Event::Planned(Arc::new(plan))).await;
-        self.when(|shown| {
-            let fetching = shown.state.phase == Phase::Starting(Waiting::Model);
-            !shown.changing && (fetching || shown.state.settled())
-        })
-        .await
+    pub fn adopt(&self, plan: Plan) -> impl Future<Output = State> + Send + use<> {
+        self.tell(Event::Planned(Arc::new(plan)))
     }
 
     pub fn state(&self) -> State {
-        self.shown.borrow().state.clone()
+        self.shown.borrow().clone()
     }
 
     pub fn mute(&self, mute: Mute) {
@@ -153,16 +142,14 @@ impl Switch {
         let _ = done.await;
     }
 
-    async fn tell(&self, event: Event) {
-        let (done, taken) = oneshot::channel();
-        self.send(Request::Tell(event, done));
-        let _ = taken.await;
-    }
-
-    async fn when(&self, ready: impl FnMut(&Shown) -> bool) -> State {
-        let mut shown = self.shown.clone();
-        let settled = shown.wait_for(ready).await.map(|shown| shown.state.clone());
-        settled.unwrap_or_else(|_| self.state())
+    fn tell(&self, event: Event) -> impl Future<Output = State> + Send + use<> {
+        let (caller, answer) = oneshot::channel();
+        self.send(Request::Tell(event, caller));
+        let shown = self.shown.clone();
+        async move {
+            let answer = answer.await;
+            answer.unwrap_or_else(|_| shown.borrow().clone())
+        }
     }
 
     fn send(&self, request: Request) {
@@ -189,6 +176,7 @@ struct Voice {
 struct Owner {
     channel: Channel,
     machine: Machine,
+    callers: Callers<oneshot::Sender<State>>,
     plan: Option<Arc<Plan>>,
     events: VecDeque<Event>,
     obtaining: Running<()>,
@@ -206,7 +194,7 @@ struct Owner {
     voice: Option<Voice>,
     measuring: bool,
     meter: Option<AbortHandle>,
-    shown: watch::Sender<Shown>,
+    shown: watch::Sender<State>,
     news: UnboundedSender<News>,
     tools: Tools,
 }
@@ -246,7 +234,7 @@ async fn heard(
     }
 }
 
-async fn changed<T>(watched: Option<&mut watch::Receiver<T>>) {
+pub(crate) async fn changed<T>(watched: Option<&mut watch::Receiver<T>>) {
     let gone = match watched {
         Some(watched) => watched.changed().await.is_err(),
         None => true,
@@ -348,13 +336,15 @@ impl Owner {
 
     fn obey(&mut self, request: Request) {
         match request {
-            Request::Tell(event, done) => {
+            Request::Tell(event, caller) => {
                 if let Event::Planned(plan) = &event {
                     self.plan = Some(plan.clone());
                     self.stop_meter();
                 }
+                let overtaken = self.callers.overtaken(&self.machine, &event);
+                self.callers.join(&self.machine, &event, caller);
                 self.happen(event);
-                let _ = done.send(());
+                self.answer(overtaken);
             }
             Request::Mute(mute) => {
                 self.mute = mute;
@@ -381,6 +371,14 @@ impl Owner {
         }
         self.show();
         self.meter();
+        let answered = self.callers.answered(&self.machine);
+        self.answer(answered);
+    }
+
+    fn answer(&self, callers: Vec<oneshot::Sender<State>>) {
+        for caller in callers {
+            let _ = caller.send(self.shown.borrow().clone());
+        }
     }
 
     fn carry_out(&mut self, effect: Effect) {
@@ -603,7 +601,8 @@ impl Owner {
         };
         let goes_on = self.machine.state().kept;
         lines::failed(self.channel, trouble, plan, goes_on);
-        if trouble.reason != Reason::CleanupFailed {
+        let talked = self.channel == Channel::Own && self.shown.borrow().phase == Phase::On;
+        if talked && !goes_on && trouble.reason == Reason::ProviderFailed {
             self.tell(News::Failed(self.channel, trouble.failure.clone()));
         }
     }
@@ -617,27 +616,12 @@ impl Owner {
             voices: voices.unwrap_or_default(),
             ..self.machine.state()
         };
-        let shown = Shown {
-            state,
-            changing: self.machine.changing(),
-        };
-        let before = self.shown.borrow().state.clone();
-        if before != shown.state {
-            lines::moved(self.channel, &before, &shown.state);
-            for trouble in &shown.state.voices {
-                let known = |known: &VoiceTrouble| known.failure.id == trouble.failure.id;
-                if !before.voices.iter().any(known) {
-                    let failure = Arc::new(trouble.failure.clone());
-                    self.tell(News::Failed(self.channel, failure));
-                }
-            }
-            self.tell(News::State(self.channel, shown.state.clone()));
+        let before = self.shown.borrow().clone();
+        if before != state {
+            lines::moved(self.channel, &before, &state);
+            self.tell(News::State(self.channel, state.clone()));
+            self.shown.send_replace(state);
         }
-        self.shown.send_if_modified(|now| {
-            let differs = *now != shown;
-            *now = shown;
-            differs
-        });
     }
 
     fn meter(&mut self) {

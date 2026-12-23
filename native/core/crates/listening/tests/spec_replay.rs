@@ -1,7 +1,9 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use common::{Hears, failure, plan};
 use puripuly_base::{Channel, Time};
+use puripuly_listening::callers::Callers;
 use puripuly_listening::machine::{Effect, Event, Machine, Standing};
 use puripuly_listening::{Phase, Plan, Source, Waiting};
 use puripuly_recognition::Stop;
@@ -15,6 +17,7 @@ struct Told {
     wanted: bool,
     phase: String,
     orders: Vec<String>,
+    waits: BTreeSet<String>,
 }
 
 struct Switch {
@@ -23,6 +26,8 @@ struct Switch {
     plans: Vec<Arc<Plan>>,
     number: u64,
     orders: Vec<String>,
+    callers: Callers<&'static str>,
+    waits: Vec<&'static str>,
 }
 
 impl State<Switch> for Told {
@@ -41,6 +46,7 @@ impl State<Switch> for Told {
             wanted: state.wanted,
             phase: phase.to_owned(),
             orders: switch.orders.clone(),
+            waits: switch.waits.iter().map(|who| (*who).to_owned()).collect(),
         })
     }
 }
@@ -75,6 +81,24 @@ impl Switch {
             plans,
             number: 0,
             orders: Vec::new(),
+            callers: Callers::default(),
+            waits: Vec::new(),
+        }
+    }
+
+    fn ask(&mut self, who: &'static str, event: Event) {
+        let overtaken = self.callers.overtaken(&self.machine, &event);
+        self.answered(overtaken);
+        self.callers.join(&self.machine, &event, who);
+        self.waits.push(who);
+        self.send(event);
+    }
+
+    fn answered(&mut self, callers: Vec<&'static str>) {
+        for who in callers {
+            let place = self.waits.iter().position(|waits| *waits == who);
+            self.waits
+                .swap_remove(place.expect("nobody is answered twice"));
         }
     }
 
@@ -100,6 +124,8 @@ impl Switch {
             };
             self.orders.push(order.to_owned());
         }
+        let answered = self.callers.answered(&self.machine);
+        self.answered(answered);
     }
 
     fn service(&mut self, standing: Standing, trouble: Option<&str>) {
@@ -114,12 +140,12 @@ impl Switch {
         let answer = |good: bool| if good { Ok(()) } else { Err(failure("trial")) };
         switch!(step {
             init => {},
-            userSwitches(on: bool) => self.send(Event::Switch(on)),
-            switchedOn => self.send(Event::Switch(true)),
-            userRetries => self.send(Event::Retry),
+            userSwitches(on: bool) => self.ask(if on { "on" } else { "off" }, Event::Switch(on)),
+            switchedOn => self.ask("on", Event::Switch(true)),
+            userRetries => self.ask("on", Event::Retry),
             settingsChange(plan: usize) => {
                 let plan = self.plans[plan].clone();
-                self.send(Event::Planned(plan));
+                self.ask("plan", Event::Planned(plan));
             },
             modelArrives(good: bool) => self.send(Event::Obtained(answer(good))),
             goodModel => self.send(Event::Obtained(Ok(()))),

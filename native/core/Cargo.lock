@@ -2134,6 +2134,8 @@ dependencies = [
  "puripuly-translation",
  "puripuly-view",
  "puripuly-vrchat",
+ "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -2178,6 +2180,7 @@ dependencies = [
  "quint-connect",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

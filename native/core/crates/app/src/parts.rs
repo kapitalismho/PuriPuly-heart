@@ -11,8 +11,8 @@ use puripuly_captions::{
     ReadingSpan,
 };
 use puripuly_control::runtime::{
-    Configuration, DictionaryAction, Heard, KeyCheck, ModelAction, Notice, Part, Recognized,
-    Runtime, Submission, Trial,
+    Configuration, Configured, DictionaryAction, Heard, KeyCheck, ModelAction, Notice, Part,
+    Recognized, Runtime, Submission, Trial,
 };
 use puripuly_conversation::Event;
 use puripuly_gemma::{self as gemma, GemmaHandle};
@@ -276,16 +276,23 @@ impl Parts {
         }
     }
 
-    async fn plan(&self, settings: &Settings, channel: Channel) -> Option<Failure> {
+    async fn plan(
+        &self,
+        settings: &Settings,
+        channel: Channel,
+    ) -> impl Future<Output = Option<Failure>> + Send + use<> {
         let switch = self.switch(channel);
-        let before = switch.state();
         let plan = Plan::new(settings, channel, &self.secrets).await;
-        let after = switch.adopt(plan).await;
-        let trouble = after.trouble.filter(|_| before.wanted)?;
-        let known = before
-            .trouble
-            .is_some_and(|before| before.failure.id == trouble.failure.id);
-        (!known).then(|| trouble.failure.as_ref().clone())
+        let before = switch.state();
+        let taken_up = switch.adopt(plan);
+        async move {
+            let after = taken_up.await;
+            let trouble = after.trouble.filter(|_| before.wanted)?;
+            let known = before
+                .trouble
+                .is_some_and(|before| before.failure.id == trouble.failure.id);
+            (after.kept || !known).then(|| trouble.failure.as_ref().clone())
+        }
     }
 
     async fn looked_for_gpus(&self) -> local::Status {
@@ -389,7 +396,7 @@ async fn tell_readings(
 }
 
 impl Runtime for Parts {
-    async fn configure(&self, configuration: Configuration) -> Vec<Failure> {
+    async fn configure(&self, configuration: Configuration) -> Configured {
         let settings = &*configuration.settings;
         self.settings.send_replace(configuration.settings.clone());
         let speaking = convert::speaking(settings, configuration.translating);
@@ -420,7 +427,13 @@ impl Runtime for Parts {
             self.plan(settings, Channel::Own),
             self.plan(settings, Channel::Peer),
         );
-        talk.into_iter().chain(listen).collect()
+        Configured {
+            failures: Vec::new(),
+            taken_up: Box::pin(async {
+                let (talk, listen) = tokio::join!(talk, listen);
+                talk.into_iter().chain(listen).collect()
+            }),
+        }
     }
 
     async fn use_service(&self, service: Option<ServiceConfig>) -> Result<(), Failure> {
@@ -577,7 +590,7 @@ impl Runtime for Parts {
         self.gemma.adapters().await
     }
 
-    async fn prepare_gemma(&self, download: bool) -> Result<(), Failure> {
+    async fn prepare_gemma(&self, download: bool) -> Result<Arc<gemma::Status>, Failure> {
         self.demand.prepare(download).await
     }
 

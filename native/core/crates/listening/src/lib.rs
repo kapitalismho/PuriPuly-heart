@@ -1,3 +1,4 @@
+pub mod callers;
 mod lines;
 pub mod machine;
 mod meter;

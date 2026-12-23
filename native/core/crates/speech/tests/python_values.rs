@@ -164,7 +164,7 @@ fn crc(samples: &[f32]) -> u32 {
 
 fn mute(state: &str, now: Time) -> Mute {
     match state {
-        "muted" => Mute::Muted,
+        "muted" => Mute::Muted { from: now },
         "open" => Mute::Open,
         _ => Mute::Unknown { since: now },
     }

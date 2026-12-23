@@ -27,6 +27,7 @@ module listening {
     earLeft: int,
     orders: List[str],
     phase: str,
+    waits: Set[str],
   }
 
   pure val PLANS = Set(0, 1, 2, 3, 4, 5)
@@ -55,8 +56,8 @@ module listening {
   pure def giveUp(s: Core, admission: bool): Core =
     { ...s.order("report"), failed: true, wanted: s.wanted and EARLY and not(admission) }
 
-  pure def decline(s: Core): Core =
-    if (s.line == NONE) s.giveUp(true) else { ...s.order("report"), refused: s.plan }
+  pure def decline(s: Core, admission: bool): Core =
+    if (s.line == NONE) s.giveUp(admission) else { ...s.order("report"), refused: s.plan }
 
   pure def release(s: Core, how: str): Core =
     { ...s.order(how), line: NONE, ready: false, lineLeft: NONE, leaving: false, earlier: NONE, outage: false }
@@ -85,7 +86,7 @@ module listening {
 
   pure def provide(s: Core): Core =
     if (s.alike()) s
-    else if (service(s.plan) == "keyless") s.decline()
+    else if (service(s.plan) == "keyless") s.decline(false)
     else if (service(s.plan) == "local" and s.here != "local")
       if (s.asked == "local") s else { ...s.leaveModels().order("obtain"), asked: "local" }
     else if (s.line != NONE and recognizes(s.line) and recognizes(s.plan))
@@ -140,7 +141,7 @@ module listening {
     else "sound"
 
   pure def givenUp(s: Core, damaged: bool): Core =
-    if (s.earlier != NONE) { ...s.decline(), earlier: NONE }.serve(s.earlier)
+    if (s.earlier != NONE) { ...s.decline(false), earlier: NONE }.serve(s.earlier)
     else if (damaged and service(s.line) == "local" and not(s.repaired))
       { ...s, repaired: true, here: "", asked: "" }.release("release now")
     else s.giveUp(false)
@@ -148,10 +149,19 @@ module listening {
   pure def STARTS: Set[str] = Set("obtain", "serve", "open", "listen", "change")
   pure def orders(s: Core, what: Set[str]): bool = s.orders.indices().exists(i => what.contains(s.orders[i]))
 
+  pure def answered(s: Core): Core = {
+    val settled = Set("on", "off", "failed").contains(s.phase)
+    val takenUp = not(s.wanted) or s.earlier == NONE and (settled or s.phase == "model")
+    { ...s, waits: s.waits.filter(who => if (who == "plan") not(takenUp) else not(settled)) }
+  }
+
+  pure def switchWaits(s: Core, on: bool): Core =
+    { ...s, waits: if (on) s.waits.exclude(Set("off")).union(Set("on")) else Set("off") }
+
   action happens(after: Core, asks: bool): bool = {
     val settled = after.settle()
     all {
-      c' = { ...settled, phase: settled.told() },
+      c' = { ...settled, phase: settled.told() }.answered(),
       wish' = asks,
       startedAfterStop' = (startedAfterStop or not(asks) and settled.orders(STARTS)),
       twoEars' = (twoEars or after.ear != 0 and settled.orders(Set("listen"))),
@@ -165,6 +175,7 @@ module listening {
       wanted: false, failed: false, plan: 0, refused: NONE, asked: "", here: "", repaired: false,
       line: NONE, ready: false, lineLeft: NONE, earlier: NONE, leaving: false, outage: false,
       opening: 0, openingLeft: NONE, held: 0, ear: 0, earFor: "", earLeft: NONE, orders: [], phase: "off",
+      waits: Set(),
     },
     wish' = false,
     startedAfterStop' = false,
@@ -175,21 +186,21 @@ module listening {
     nondet on = Set(true, false).oneOf()
     val fresh = not(on) or not(c.trying())
     happens({
-      ...c.quiet(), wanted: on,
+      ...c.quiet().switchWaits(on), wanted: on,
       failed: if (fresh) false else c.failed, repaired: if (fresh) false else c.repaired,
     }, on)
   }
 
   action userRetries = all {
     c.failed, c.wanted,
-    happens({ ...c.quiet(), failed: false }, wish),
+    happens({ ...c.quiet(), failed: false, waits: c.waits.union(Set("on")) }, wish),
   }
 
   action settingsChange = {
     nondet plan = PLANS.oneOf()
     happens(
       if (plan == c.plan) c.quiet()
-      else { ...c.quiet(), plan: plan, refused: NONE, repaired: false, failed: c.failed and not(c.wanted) },
+      else { ...c.quiet(), waits: c.waits.union(Set("plan")), plan: plan, refused: NONE, repaired: false, failed: c.failed and not(c.wanted) },
       wish)
   }
 
@@ -199,7 +210,7 @@ module listening {
       c.asked != "",
       happens({
         val s = { ...c.quiet(), asked: "", here: if (good) c.asked else "" }
-        if (good) s else s.decline()
+        if (good) s else s.decline(true)
       }, wish),
     }
   }
@@ -265,7 +276,7 @@ module listening {
     serviceIsReady, serviceHasTrouble, serviceGivesUp, earEnds, timePasses, waited,
   }
 
-  action switchedOn = happens({ ...c.quiet(), wanted: true, failed: if (c.trying()) c.failed else false, repaired: if (c.trying()) c.repaired else false }, true)
+  action switchedOn = happens({ ...c.quiet().switchWaits(true), wanted: true, failed: if (c.trying()) c.failed else false, repaired: if (c.trying()) c.repaired else false }, true)
   action goodModel = all { c.asked != "", happens({ ...c.quiet(), asked: "", here: c.asked }, wish) }
   action goodSound = all { c.opening != 0, happens({ ...c.quiet(), opening: 0, openingLeft: NONE, held: c.opening }, wish) }
   action luckyStep = any { switchedOn, settingsChange, goodModel, goodSound, serviceIsReady, serviceGivesUp, earStops }
@@ -288,11 +299,19 @@ module listening {
     c.ear == 0, c.line == NONE, c.opening == 0, c.held == 0, not(c.leaving),
   }
 
-  val safe = and { laterStopWins, offIsSilent, oneEar, startingEnds, nothingIsLost, restIsRest }
+  val nobodyWaitsInVain = and {
+    not(wish) implies c.waits.subseteq(Set("off")),
+    wish implies not(c.waits.contains("off")),
+    not(c.wanted) and c.ear == 0 implies c.waits == Set(),
+    Set("on", "off", "failed").contains(c.phase) and c.earlier == NONE implies c.waits == Set(),
+  }
+
+  val safe = and { laterStopWins, offIsSilent, oneEar, startingEnds, nothingIsLost, restIsRest, nobodyWaitsInVain }
 
   val keepsTheEarlier = c.phase == "on" and c.refused != NONE
   val movesTheEar = c.phase == "on" and c.opening != 0
   val hearsBeforeReady = c.hearing() and not(c.ready)
+  val waitsForAChange = c.phase == "on" and c.waits == Set("plan")
   val repairsTheModel = c.repaired and c.phase == "on"
 }
 

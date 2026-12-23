@@ -3,7 +3,7 @@ use puripuly_base::speech::{
 };
 use puripuly_base::{Channel, Failure, Time};
 
-use crate::hearing::{Hearing, Hour, Judge, Numbers};
+use crate::hearing::{Hearing, Judge, Numbers};
 use crate::mute::Mute;
 use crate::settings::Settings;
 use crate::silero::Silero;
@@ -27,7 +27,6 @@ impl Replay {
         Self {
             hearing: Hearing::new(
                 channel,
-                Hour::AsHeard,
                 settings,
                 Mute::Open,
                 silero,

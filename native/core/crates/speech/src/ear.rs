@@ -11,13 +11,14 @@ use puripuly_base::{Channel, Clock, Failure, Time};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
 
-use crate::hearing::{Hearing, Hour, Judge, Level, Numbers};
+use crate::hearing::{Hearing, Judge, Level, Numbers};
 use crate::mute::Mute;
 use crate::settings::Settings;
 use crate::silero::Silero;
 use crate::smart_turn::SmartTurn;
 
 const LOOK_MS: u64 = 50;
+const GAP_MS: u64 = 200;
 const QUIET_MS: u64 = 10_000;
 
 #[derive(Clone, Debug, Default)]
@@ -113,7 +114,6 @@ pub fn listen(setup: Setup) -> std::io::Result<(Ear, UnboundedReceiver<Heard>)> 
     let (level, levels) = watch::channel(Level::default());
     let hearing = Hearing::new(
         setup.channel,
-        Hour::Live(setup.clock),
         setup.settings,
         setup.mute,
         setup.silero,
@@ -193,10 +193,10 @@ impl Listener {
                 Ok(()) => {}
                 Err(Stopped) => break None,
             }
-            let within = self
-                .hearing
-                .next_wake()
-                .map_or(LOOK_MS, |wake| wake.since(self.clock.now()).min(LOOK_MS));
+            let within = self.hearing.next_wake().map_or(LOOK_MS, |wake| {
+                let wake = wake.max(self.last_sound.after(GAP_MS));
+                wake.since(self.clock.now()).min(LOOK_MS)
+            });
             let arrival = self.source.next(Duration::from_millis(within));
             let now = self.clock.now();
             match arrival {
@@ -213,7 +213,10 @@ impl Listener {
                 Arrival::Interrupted(interruption) => {
                     self.hearing.interrupted(now, interruption, &mut out);
                 }
-                Arrival::Nothing => self.hearing.wait(now, &mut out),
+                Arrival::Nothing if now >= self.last_sound.after(GAP_MS) => {
+                    self.hearing.wait(now, &mut out);
+                }
+                Arrival::Nothing => {}
                 Arrival::Ended(failure) => break failure,
             }
             self.publish(now);

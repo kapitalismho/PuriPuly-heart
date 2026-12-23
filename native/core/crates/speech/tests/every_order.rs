@@ -41,7 +41,7 @@ impl World {
         cut.begin(rule, Time::ZERO);
         for block in 1..=7 {
             let now = Time(block * BLOCK_MS);
-            for step in cut.on_block(now, now, BLOCK, false) {
+            for step in cut.on_block(now, BLOCK, false) {
                 if let Step::Ask(pause) = step {
                     questions.insert(pause, Time::ZERO);
                 }
@@ -99,7 +99,7 @@ impl World {
             });
             silence.blocks += 1;
         }
-        for step in self.cut.on_block(self.now, self.now, BLOCK, voiced) {
+        for step in self.cut.on_block(self.now, BLOCK, voiced) {
             match step {
                 Step::Ask(pause) => {
                     let Some(silence) = &mut self.silence else {

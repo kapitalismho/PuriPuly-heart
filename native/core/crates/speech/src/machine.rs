@@ -187,7 +187,7 @@ impl Machine {
         }
         self.tape
             .push(block, self.gate.settings().pre_roll() + 2 * BLOCK);
-        for step in self.cut.on_block(now, heard, samples, observed.voiced) {
+        for step in self.cut.on_block(heard, samples, observed.voiced) {
             match step {
                 Step::Ask(pause) => effects.push(Effect::Ask(pause, self.turn.window(WINDOW))),
                 Step::Decided(verdict) => effects.push(Effect::Decided(verdict)),
