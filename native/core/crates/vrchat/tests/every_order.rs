@@ -2,21 +2,23 @@ use std::collections::{HashSet, VecDeque};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use puripuly_base::{Channel, Target, TargetState, Text, Time, Turn, TurnId, TurnPhase};
+use puripuly_base::{Channel, Origin, Target, TargetState, Text, Time, Turn, TurnId, TurnPhase};
 use puripuly_vrchat::machine::{Chatbox, Effect, Event, PAGE_INTERVAL_MS};
 use puripuly_vrchat::{ChatboxSettings, OwnTurn, TypingReason};
 
-const TURNS: [&[&str]; 3] = [
-    &["1a11", "1b11 1c11"],
-    &["2a22 2b22 2c22"],
-    &["3a33", "3b33"],
+const TURNS: [(Origin, &[&str]); 3] = [
+    (Origin::Spoken, &["1a11", "1b11 1c11"]),
+    (Origin::Spoken, &["2a22 2b22"]),
+    (Origin::Typed, &["3a33 3b33"]),
 ];
 const NOTICE: &str = "nnnn mmmm";
 const EVENTS: usize = 6;
-const NEVER_REVISED: [usize; 2] = [0, 2];
+const NEVER_REVISED: [usize; 3] = [0, 2, 3];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Action {
+    Close(usize),
+    Cancel(usize),
     Answer { turn: usize, target: usize },
     Withdraw(usize),
     Notice,
@@ -29,19 +31,43 @@ enum Action {
 struct World {
     chatbox: Chatbox,
     now: Time,
-    answered: [Vec<bool>; 3],
-    withdrawn: Option<usize>,
+    lines: [Line; 3],
     notice: bool,
     submitted: Option<bool>,
     waits: usize,
     late: bool,
     failures: usize,
-    newest: usize,
-    newest_asked: usize,
     last_page: Option<(Time, usize)>,
     in_box: Option<Arc<str>>,
     typing: bool,
-    reported: Vec<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Line {
+    answered: Vec<bool>,
+    closed: bool,
+    gone: Option<Gone>,
+    tried: bool,
+    failed: bool,
+    begun: bool,
+    shown: bool,
+    overtaken: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Gone {
+    Withdrawn,
+    Cancelled,
+}
+
+impl Line {
+    fn complete(&self) -> bool {
+        self.gone.is_none() && self.closed && self.answered.iter().all(|done| *done)
+    }
+
+    fn holds_back(&self) -> bool {
+        self.gone.is_none() && self.closed && !(self.complete() && self.tried)
+    }
 }
 
 fn owner(page: &str) -> usize {
@@ -60,24 +86,29 @@ impl World {
         Self {
             chatbox: Chatbox::new(Arc::new(settings)),
             now: Time::ZERO,
-            answered: TURNS.map(|targets| vec![false; targets.len()]),
-            withdrawn: None,
+            lines: TURNS.map(|(_, targets)| Line {
+                answered: vec![false; targets.len()],
+                closed: false,
+                gone: None,
+                tried: false,
+                failed: false,
+                begun: false,
+                shown: false,
+                overtaken: false,
+            }),
             notice: false,
             submitted: None,
             waits: 0,
             late: false,
             failures: 0,
-            newest: 0,
-            newest_asked: 0,
             last_page: None,
             in_box: None,
             typing: false,
-            reported: Vec::new(),
         }
     }
 
     fn text(&self, turn: usize) -> String {
-        let answered = TURNS[turn - 1].iter().zip(&self.answered[turn - 1]);
+        let answered = TURNS[turn - 1].1.iter().zip(&self.lines[turn - 1].answered);
         answered
             .filter(|(_, answered)| **answered)
             .map(|(text, _)| *text)
@@ -86,7 +117,7 @@ impl World {
     }
 
     fn turn(&self, turn: usize) -> Event {
-        let states = TURNS[turn - 1].iter().zip(&self.answered[turn - 1]);
+        let states = TURNS[turn - 1].1.iter().zip(&self.lines[turn - 1].answered);
         let targets: Vec<Target> = states
             .map(|(text, answered)| Target {
                 language: "en".into(),
@@ -97,21 +128,26 @@ impl World {
                 },
             })
             .collect();
-        let done = self.answered[turn - 1].iter().all(|answered| *answered);
+        let line = &self.lines[turn - 1];
+        let phase = match line.gone {
+            Some(_) => TurnPhase::Cancelled,
+            None if line.complete() => TurnPhase::Complete,
+            None if line.closed => TurnPhase::Closed,
+            None => TurnPhase::Open,
+        };
         let turn = Turn {
             id: TurnId(turn as u64),
+            place: TurnId(turn as u64),
+            after: None,
             channel: Channel::Own,
-            typed: true,
+            origin: TURNS[turn - 1].0,
+            heard: Arc::default(),
             source: Text {
                 text: "source".into(),
                 language: "ko".into(),
             },
             targets,
-            phase: if done {
-                TurnPhase::Complete
-            } else {
-                TurnPhase::Closed
-            },
+            phase,
             started: Time::ZERO,
         };
         Event::Turn(OwnTurn::new(Arc::new(turn)).unwrap())
@@ -119,17 +155,23 @@ impl World {
 
     fn actions(&self) -> Vec<Action> {
         let mut actions = Vec::new();
-        for turn in 1..=TURNS.len() {
-            if self.withdrawn != Some(turn) {
-                actions.extend(
-                    (0..TURNS[turn - 1].len())
-                        .filter(|target| !self.answered[turn - 1][*target])
-                        .map(|target| Action::Answer { turn, target }),
-                );
+        for (turn, line) in (1..).zip(&self.lines) {
+            if line.gone.is_some() {
+                continue;
             }
-        }
-        if self.withdrawn.is_none() {
-            actions.extend((1..=TURNS.len()).map(Action::Withdraw));
+            if !line.closed {
+                actions.push(Action::Close(turn));
+            }
+            if line.closed || TURNS[turn - 1].0 == Origin::Spoken {
+                let missing = (0..line.answered.len()).filter(|target| !line.answered[*target]);
+                actions.extend(missing.map(|target| Action::Answer { turn, target }));
+            }
+            if self.lines.iter().all(|line| line.gone.is_none()) {
+                actions.push(Action::Withdraw(turn));
+                if !line.complete() {
+                    actions.push(Action::Cancel(turn));
+                }
+            }
         }
         if !self.notice {
             actions.push(Action::Notice);
@@ -152,14 +194,25 @@ impl World {
         self.failures += usize::from(fails);
         let mut fails = fails;
         let event = match action {
+            Action::Close(turn) => {
+                let line = &mut self.lines[turn - 1];
+                line.closed = true;
+                line.tried &= !std::mem::take(&mut line.failed);
+                self.turn(turn)
+            }
             Action::Answer { turn, target } => {
-                self.answered[turn - 1][target] = true;
-                self.newest_asked = self.newest_asked.max(turn);
+                self.lines[turn - 1].answered[target] = true;
+                self.lines[turn - 1].tried = false;
+                self.lines[turn - 1].failed = false;
                 self.turn(turn)
             }
             Action::Withdraw(turn) => {
-                self.withdrawn = Some(turn);
+                self.lines[turn - 1].gone = Some(Gone::Withdrawn);
                 Event::Withdrawn(TurnId(turn as u64))
+            }
+            Action::Cancel(turn) => {
+                self.lines[turn - 1].gone = Some(Gone::Cancelled);
+                self.turn(turn)
             }
             Action::Notice => {
                 self.notice = true;
@@ -204,6 +257,8 @@ impl World {
                     self.check(now, &page);
                     if delivered {
                         self.in_box = Some(page);
+                    } else if let Some(line) = owner(&page).checked_sub(1) {
+                        self.lines[line].failed = !self.lines[line].closed;
                     }
                     Event::Sent(delivered)
                 }
@@ -217,7 +272,7 @@ impl World {
                 Effect::Shown(turn) => {
                     let turn = turn.0 as usize;
                     assert_eq!(self.in_box.as_deref().map(owner), Some(turn), "{self:?}");
-                    self.reported.push(turn);
+                    self.lines[turn - 1].shown = true;
                     continue;
                 }
             };
@@ -230,6 +285,7 @@ impl World {
         if let Some((sent, previous)) = self.last_page
             && previous == turn
             && NEVER_REVISED.contains(&turn)
+            && self.failures == 0
         {
             assert!(
                 now.since(sent) >= PAGE_INTERVAL_MS,
@@ -240,38 +296,56 @@ impl World {
         if turn == 0 {
             return;
         }
+        let line = &self.lines[turn - 1];
         assert_ne!(
-            self.withdrawn,
-            Some(turn),
+            line.gone,
+            Some(Gone::Withdrawn),
             "{page:?} was withdrawn: {self:?}"
         );
-        assert!(turn >= self.newest, "{page:?} after a newer line: {self:?}");
+        assert!(!line.overtaken, "{page:?} after a later line: {self:?}");
+        for (other, before) in (1..).zip(&self.lines) {
+            let earlier = other < turn && !self.notice;
+            assert!(
+                line.begun || !earlier || !before.holds_back(),
+                "{page:?} before line {other}: {self:?}"
+            );
+        }
         assert!(
             self.text(turn).contains(page.trim()),
             "{page:?} is an old revision: {self:?}"
         );
-        self.newest = turn;
+        let begins = !line.tried && self.failures == 0;
+        for (other, line) in (1..).zip(&mut self.lines) {
+            line.overtaken |= begins && other != turn && line.tried && line.complete();
+        }
+        self.lines[turn - 1].tried = true;
+        self.lines[turn - 1].begun = true;
     }
 
     fn finish(mut self) {
+        for turn in 1..=TURNS.len() {
+            let line = &mut self.lines[turn - 1];
+            if line.gone.is_none() && !line.complete() {
+                line.gone = Some(Gone::Cancelled);
+                let event = self.turn(turn);
+                self.feed(self.now, event, &mut false);
+            }
+        }
         self.pass(120_000, &mut false);
         assert_eq!(self.chatbox.next_wake(), None, "{self:?}");
         assert!(self.failures > 0 || !self.typing, "{self:?}");
-        let newest = self.newest_asked;
-        if newest > 0 && self.withdrawn != Some(newest) && self.failures == 0 {
-            assert_eq!(self.newest, newest, "{self:?}");
-            assert!(self.reported.contains(&newest), "{self:?}");
-            if !self.notice {
-                let text = self.text(newest);
-                let shown = self.in_box.as_deref().unwrap().trim();
-                assert!(text.ends_with(shown), "{shown:?} is not the end: {self:?}");
-            }
+        for line in &self.lines {
+            assert!(!line.complete() || line.tried, "a line was lost: {self:?}");
+            assert!(
+                !line.complete() || line.shown || self.failures > 0,
+                "a line was not shown: {self:?}"
+            );
         }
     }
 }
 
 #[test]
-fn newest_line_wins_in_every_order_of_six_events() {
+fn every_line_is_shown_in_turn_in_every_order_of_six_events() {
     let mut seen = HashSet::new();
     let mut open = VecDeque::from([(World::new(), 0)]);
     while let Some((world, depth)) = open.pop_front() {

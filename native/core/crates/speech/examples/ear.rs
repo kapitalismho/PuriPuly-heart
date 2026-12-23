@@ -6,7 +6,9 @@ use anyhow::{Context, Result};
 use log::{LevelFilter, Log, Metadata, Record};
 use puripuly_base::speech::{Arrival, Heard, Piece, Position, SoundSource};
 use puripuly_base::{Channel, Clock, Time};
-use puripuly_speech::{Mute, Numbers, Runtime, Settings, Setup, Silero, SmartTurn, listen};
+use puripuly_speech::{
+    Mute, Numbers, Runtime, Settings, Setup, Silero, SmartTurn, Timeline, listen,
+};
 
 const PIECE: usize = 160;
 
@@ -94,6 +96,7 @@ async fn main() -> Result<()> {
         silero,
         smart_turn,
         numbers: Numbers::default(),
+        timeline: Timeline::default(),
         clock,
     })?;
     let mut late = Vec::new();

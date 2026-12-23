@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use puripuly_base::{Channel, Target, TargetState, Text, Time, Turn, TurnId, TurnPhase};
+use puripuly_base::{Channel, Origin, Target, TargetState, Text, Time, Turn, TurnId, TurnPhase};
 use puripuly_vrchat::machine::parameter_packet;
 use puripuly_vrchat::{
     Availability, AvatarState, ChatboxSettings, ConnectionMode, ConnectionSettings, LanguageId,
@@ -106,8 +106,11 @@ async fn manual(vrchat: &Vrchat) -> (VrchatHandle, UnboundedReceiver<VrchatEvent
 fn typed(state: TargetState, phase: TurnPhase) -> OwnTurn {
     let turn = Turn {
         id: TurnId(1),
+        place: TurnId(1),
+        after: None,
         channel: Channel::Own,
-        typed: true,
+        origin: Origin::Typed,
+        heard: Arc::default(),
         source: Text {
             text: "안녕".into(),
             language: "ko".into(),

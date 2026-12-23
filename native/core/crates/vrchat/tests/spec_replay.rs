@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use puripuly_base::{Channel, Target, TargetState, Text, Time, Turn, TurnId, TurnPhase};
+use puripuly_base::{Channel, Origin, Target, TargetState, Text, Time, Turn, TurnId, TurnPhase};
 use puripuly_vrchat::machine::{Chatbox, Effect, Event};
 use puripuly_vrchat::{ChatboxSettings, OwnTurn, TypingReason};
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, switch};
@@ -30,10 +30,16 @@ struct Visible {
     dotted: Vec<Dotted>,
 }
 
+#[derive(Clone, Copy)]
+struct Line {
+    spoken: bool,
+    closed: bool,
+}
+
 struct World {
     chatbox: Chatbox,
     now: Time,
-    spoken: Vec<bool>,
+    lines: Vec<Line>,
     broken: String,
     attempts: usize,
     visible: Visible,
@@ -75,7 +81,7 @@ impl World {
         Self {
             chatbox: Chatbox::new(settings(false, true)),
             now: Time::ZERO,
-            spoken: Vec::new(),
+            lines: Vec::new(),
             broken: String::new(),
             attempts: 0,
             visible: Visible::default(),
@@ -129,8 +135,15 @@ impl World {
     fn turn(&self, id: i64, state: TargetState, phase: TurnPhase) -> Event {
         let turn = Turn {
             id: TurnId(id as u64),
+            place: TurnId(id as u64),
+            after: None,
             channel: Channel::Own,
-            typed: !self.spoken[id as usize - 1],
+            origin: if self.lines[id as usize - 1].spoken {
+                Origin::Spoken
+            } else {
+                Origin::Typed
+            },
+            heard: Arc::default(),
             source: Text {
                 text: page(ORIGINAL + id).into(),
                 language: "ko".into(),
@@ -147,10 +160,10 @@ impl World {
 
     fn translated(&self, id: i64, text: &[i64], last: bool) -> Event {
         let pages: Vec<i64> = text.iter().map(|position| id * 10 + position).collect();
-        let phase = if last {
-            TurnPhase::Complete
-        } else {
-            TurnPhase::Closed
+        let phase = match (last, self.lines[id as usize - 1].closed) {
+            (true, _) => TurnPhase::Complete,
+            (false, true) => TurnPhase::Closed,
+            (false, false) => TurnPhase::Open,
         };
         self.turn(id, TargetState::Ready(self::text(&pages).into()), phase)
     }
@@ -169,14 +182,22 @@ impl Driver for World {
     fn step(&mut self, step: &Step) -> Result {
         switch!(step {
             init => *self = World::new(),
-            lineBegins(spoken: bool) => {
-                self.spoken.push(spoken);
-                let event = self.turn(
-                    self.spoken.len() as i64,
-                    TargetState::Pending,
-                    TurnPhase::Closed,
-                );
+            lineBegins(spoken: bool, open: bool) => {
+                let closed = !(spoken && open);
+                self.lines.push(Line { spoken, closed });
+                let phase = if closed { TurnPhase::Closed } else { TurnPhase::Open };
+                let event = self.turn(self.lines.len() as i64, TargetState::Pending, phase);
                 self.happens("none", event);
+            },
+            lineEnds(id: i64, cancelled: bool, broken: String) => {
+                self.lines[id as usize - 1].closed = true;
+                let (state, phase) = if cancelled {
+                    (TargetState::Cancelled, TurnPhase::Cancelled)
+                } else {
+                    (TargetState::Pending, TurnPhase::Closed)
+                };
+                let event = self.turn(id, state, phase);
+                self.happens(&broken, event);
             },
             translationComes(id: i64, text: Vec<i64>, last: bool, broken: String) => {
                 let event = self.translated(id, &text, last);

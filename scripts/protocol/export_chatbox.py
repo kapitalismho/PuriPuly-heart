@@ -38,6 +38,7 @@ from puripuly_heart.core.chatbox_format import (
 )
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.diagnostics import DIAGNOSTIC_RECORD_ATTRIBUTE
+from puripuly_heart.core.orchestrator.configuration import TranslationRuntimeConfig
 from puripuly_heart.core.osc import control_schema as schema
 from puripuly_heart.core.osc.chatbox_paginator import ChatboxPaginator
 from puripuly_heart.core.osc.control_codec import OscControlCodecError, decode_control_message
@@ -50,6 +51,8 @@ from puripuly_heart.core.osc.receiver import VrcOscReceiver
 from puripuly_heart.core.osc.receiver_contract import VrcMicState
 from puripuly_heart.core.osc.udp_sender import VrchatOscUdpSender
 from puripuly_heart.core.runtime.output import OutputRuntime
+from puripuly_heart.domain.events import SelfTurnPresentation, SelfTurnTargetPresentation
+from puripuly_heart.domain.models import Translation
 
 VALUES = Path(__file__).resolve().parents[2] / "protocol/values"
 WIDTH = 20
@@ -217,7 +220,18 @@ class _Sender:
 
 
 class _Line:
-    def __init__(self, turn: int, source: str, targets: int, settings: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        turn: int,
+        source: str,
+        targets: int,
+        settings: dict[str, Any],
+        *,
+        spoken: bool,
+        closed: bool,
+    ) -> None:
+        self.spoken = spoken
+        self.closed = closed
         self.turn = turn
         self.source = source
         self.settings = settings
@@ -229,11 +243,13 @@ class _Line:
     def state(self) -> dict[str, Any]:
         waiting = any(target["state"] == "pending" for target in self.targets)
         failed = all(target["state"] == "failed" for target in self.targets)
+        phase = "failed" if failed else "complete"
         return {
             "turn": self.turn,
+            "spoken": self.spoken,
             "source": self.source,
             "targets": [dict(target) for target in self.targets],
-            "phase": "closed" if waiting else "failed" if failed else "complete",
+            "phase": "open" if not self.closed else "closed" if waiting else phase,
         }
 
 
@@ -252,7 +268,11 @@ class Player:
         self.lines: dict[int, _Line] = {}
         self.typing: dict[str, float] = {}
 
-    def advance(self, at: int) -> None:
+    async def settle(self) -> None:
+        for _ in range(20):
+            await asyncio.sleep(0)
+
+    async def advance(self, at: int) -> None:
         end = at / 1000
         while True:
             due = [*self.typing.values()]
@@ -266,6 +286,7 @@ class Player:
                 del self.typing[reason]
                 self.output.set_self_chatbox_typing_reason(reason, False)
             self.paginator.process_due()
+            await self.settle()
         self.clock.advance(end - self.clock.now())
 
     async def publish(self, line: _Line, index: int) -> None:
@@ -319,17 +340,59 @@ class Player:
                 target_languages=tuple(("en", "ja")[position] for position, _ in ready),
             )
 
+    async def speak(self, line: _Line) -> None:
+        line.revision += 1
+        targets = tuple(
+            SelfTurnTargetPresentation(
+                language,
+                0,
+                target["state"],
+                Translation(utterance_id=UUID(int=line.turn), translated_text=target["text"])
+                if target["state"] == "ready"
+                else None,
+            )
+            for language, target in zip(("en", "ja"), line.targets, strict=False)
+        )
+        phase = line.state()["phase"]
+        await self.output.publish_self_turn(
+            SelfTurnPresentation(
+                utterance_id=UUID(int=line.turn),
+                turn_generation=0,
+                turn_order=line.turn,
+                revision=line.revision,
+                source_revision=0,
+                source_text=line.source,
+                source_language="ko",
+                source_closed=line.closed,
+                status="active" if phase in ("open", "closed") else phase,
+                targets=targets,
+                created_at=0.0,
+            ),
+            TranslationRuntimeConfig(
+                chatbox_include_source=line.settings["include_source"],
+                chatbox_source_format=line.settings["source_format"],
+                fallback_transcript_only=True,
+            ),
+            is_current=lambda: not line.withdrawn,
+        )
+
     async def play(self, action: dict[str, Any]) -> None:
-        self.advance(action["at"])
+        await self.advance(action["at"])
         match action["do"]:
             case "turn":
                 line = self.lines[action["turn"]]
-                await self.publish(line, action.pop("answered"))
+                answered = action.pop("answered")
+                if line.spoken:
+                    await self.speak(line)
+                else:
+                    await self.publish(line, answered)
             case "submitted":
-                pass
+                if self.lines[action["turn"]].spoken:
+                    await self.speak(self.lines[action["turn"]])
             case "withdrawn":
                 self.lines[action["turn"]].withdrawn = True
                 self.paginator.process_due()
+                await self.output._flush_self_streams()
             case "settings":
                 self.output.activation_notice_enabled = action["notices"]
             case "disclosed":
@@ -343,6 +406,7 @@ class Player:
                 self.output.clear_self_chatbox_typing_reasons()
             case "closed":
                 await self.output.close()
+        await self.settle()
 
     def type(self, reason: str, on: bool) -> None:
         limit = (
@@ -385,6 +449,7 @@ async def timeline(seed: int) -> dict[str, Any]:
     failing = sorted(rng.sample(range(1, 12), rng.choice((0, 0, 1, 3))))
     failing_typing = sorted(rng.sample(range(1, 6), rng.choice((0, 0, 1, 2))))
     player = Player(failing, failing_typing)
+    spoken = seed % 2 == 0
     pending: dict[int, Iterator[int]] = {}
     actions: list[dict[str, Any]] = []
     now = 0
@@ -397,14 +462,28 @@ async def timeline(seed: int) -> dict[str, Any]:
     for _ in range(rng.randrange(6, 16)):
         now += rng.choice((0, 0, 200, 500, 1000, 2500, 3000, 3000, 4000, 9000))
         choice = rng.random()
-        if choice < 0.3 or not player.lines:
+        opened = next((line for line in player.lines.values() if not line.closed), None)
+        if choice < 0.3 and opened is not None and not opened.withdrawn:
+            opened.closed = True
+            await act("turn", **opened.state(), answered=None)
+        elif choice < 0.3 or not player.lines:
             turn = len(player.lines) + 1
-            line = _Line(turn, sentence(rng), rng.choice((1, 1, 2)), dict(player.settings))
+            line = _Line(
+                turn,
+                sentence(rng),
+                rng.choice((1, 1, 2)),
+                dict(player.settings),
+                spoken=spoken,
+                closed=not spoken or rng.random() < 0.6,
+            )
             player.lines[turn] = line
             pending[turn] = answers(rng, line)
             await act("submitted", **line.state())
         elif choice < 0.72 and pending:
-            turn = rng.choice(list(pending))
+            queued = player.paginator._pending_messages or ()
+            if not spoken and any(message.self_turn_key is not None for message in queued):
+                continue
+            turn = rng.choice(list(pending)) if spoken else min(pending)
             answered = next(pending[turn], None)
             if answered is None:
                 del pending[turn]
@@ -670,7 +749,8 @@ class _Game:
         body = json.dumps(payload).encode()
         writer.write(
             f"HTTP/1.1 {status} Answer\r\nContent-Length: {len(body)}\r\n"
-            "Connection: close\r\n\r\n".encode() + body
+            "Connection: close\r\n\r\n".encode()
+            + body
         )
         await writer.drain()
         writer.close()

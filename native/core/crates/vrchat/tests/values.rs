@@ -2,7 +2,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use puripuly_base::{Channel, Target, TargetState, Text, Time, Turn, TurnId, TurnPhase};
+use puripuly_base::{Channel, Origin, Target, TargetState, Text, Time, Turn, TurnId, TurnPhase};
 use puripuly_vrchat::machine::{
     Chatbox, Effect, Event, Incoming, Publisher, chatbox_packet, compose, incoming, pages,
     parameter_packet, respond, retention, slices, stack, typing_packet,
@@ -98,8 +98,15 @@ fn turn(action: &Value) -> OwnTurn {
         .zip(["en", "ja"]);
     let turn = Turn {
         id: TurnId(number(&action["turn"])),
+        place: TurnId(number(&action["turn"])),
+        after: None,
         channel: Channel::Own,
-        typed: true,
+        origin: if action["spoken"].as_bool().unwrap() {
+            Origin::Spoken
+        } else {
+            Origin::Typed
+        },
+        heard: Arc::default(),
         source: Text {
             text: text(&action["source"]).into(),
             language: "ko".into(),
@@ -118,6 +125,7 @@ fn turn(action: &Value) -> OwnTurn {
         phase: match text(&action["phase"]) {
             "complete" => TurnPhase::Complete,
             "failed" => TurnPhase::Failed,
+            "open" => TurnPhase::Open,
             _ => TurnPhase::Closed,
         },
         started: Time::ZERO,

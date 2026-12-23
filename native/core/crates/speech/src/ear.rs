@@ -1,8 +1,12 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 use std::time::Duration;
 
-use puripuly_base::speech::{Arrival, Heard, Interruption, SegmentId, SoundSource};
+use puripuly_base::speech::{
+    Arrival, BLOCK, Heard, Interruption, Position, SegmentId, SoundSource,
+};
 use puripuly_base::{Channel, Clock, Failure, Time};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
@@ -16,6 +20,22 @@ use crate::smart_turn::SmartTurn;
 const LOOK_MS: u64 = 50;
 const QUIET_MS: u64 = 10_000;
 
+#[derive(Clone, Debug, Default)]
+pub struct Timeline(Arc<AtomicU64>);
+
+impl Timeline {
+    fn resume(&self) -> Position {
+        match self.0.load(Ordering::Acquire) {
+            0 => Position(0),
+            reached => Position(reached + BLOCK as u64),
+        }
+    }
+
+    fn reached(&self, position: Position) {
+        self.0.fetch_max(position.0, Ordering::AcqRel);
+    }
+}
+
 pub struct Setup {
     pub channel: Channel,
     pub source: Box<dyn SoundSource>,
@@ -24,6 +44,7 @@ pub struct Setup {
     pub silero: Silero,
     pub smart_turn: Option<SmartTurn>,
     pub numbers: Numbers,
+    pub timeline: Timeline,
     pub clock: Clock,
 }
 
@@ -106,6 +127,8 @@ pub fn listen(setup: Setup) -> std::io::Result<(Ear, UnboundedReceiver<Heard>)> 
         },
         clock: setup.clock,
         source: setup.source,
+        from: setup.timeline.resume(),
+        timeline: setup.timeline,
         hearing,
         requests: inbox,
         heard,
@@ -129,6 +152,8 @@ struct Listener {
     name: &'static str,
     clock: Clock,
     source: Box<dyn SoundSource>,
+    from: Position,
+    timeline: Timeline,
     hearing: Hearing,
     requests: Receiver<Request>,
     heard: UnboundedSender<Heard>,
@@ -160,6 +185,9 @@ impl Listener {
         let mut out = |event| {
             let _ = heard.send(event);
         };
+        if self.from > Position(0) {
+            out(Heard::Interrupted(Interruption::Lost { samples: None }));
+        }
         let ended = loop {
             match self.follow_requests() {
                 Ok(()) => {}
@@ -172,8 +200,11 @@ impl Listener {
             let arrival = self.source.next(Duration::from_millis(within));
             let now = self.clock.now();
             match arrival {
-                Arrival::Sound(piece) => {
+                Arrival::Sound(mut piece) => {
                     self.arrived(now);
+                    piece.at.0 += self.from.0;
+                    let end = piece.at.0 + piece.samples.len() as u64;
+                    self.timeline.reached(Position(end));
                     if let Err(failure) = self.hearing.piece(&piece, &mut out) {
                         break Some(failure);
                     }

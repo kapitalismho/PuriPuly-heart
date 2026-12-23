@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use puripuly_base::{Channel, TargetState, Time, Turn, TurnId};
+use puripuly_base::{Channel, Origin, TargetState, Time, Turn, TurnId, TurnPhase};
 
 use crate::format::{DEFAULT_SOURCE_FORMAT, Retention, compose, retention, stack};
 use crate::wrap::{is_blank, length, pages, slices, trim};
@@ -80,12 +80,44 @@ pub enum Effect {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Offer {
     settings: Arc<ChatboxSettings>,
+    held: Option<Message>,
     text: Option<Arc<str>>,
+    spoken: bool,
+    closed: bool,
+    done: bool,
+    through: bool,
+    failed: bool,
+}
+
+impl Offer {
+    fn new(settings: Arc<ChatboxSettings>, turn: &Turn) -> Self {
+        Self {
+            settings,
+            held: None,
+            text: None,
+            spoken: !turn.typed(),
+            closed: false,
+            done: false,
+            through: false,
+            failed: false,
+        }
+    }
+
+    fn settled(&self) -> bool {
+        self.done && self.through && self.held.is_none()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Coverage {
+    source: Arc<str>,
+    targets: Vec<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Message {
     turn: Option<TurnId>,
+    coverage: Option<Coverage>,
     supersedes: Option<TurnId>,
     finished: bool,
     text: Arc<str>,
@@ -113,6 +145,7 @@ struct Active {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct SentPages {
     turn: Option<TurnId>,
+    coverage: Option<Coverage>,
     pages: Vec<Option<Arc<str>>>,
     last: Option<usize>,
 }
@@ -137,6 +170,7 @@ pub struct Chatbox {
     in_flight: Option<InFlight>,
     typing: BTreeMap<TypingReason, Option<Time>>,
     typing_shown: bool,
+    typing_in_flight: bool,
     closed: bool,
 }
 
@@ -155,6 +189,7 @@ impl Chatbox {
             in_flight: None,
             typing: BTreeMap::new(),
             typing_shown: false,
+            typing_in_flight: false,
             closed: false,
         }
     }
@@ -165,7 +200,7 @@ impl Chatbox {
             return effects;
         }
         match event {
-            Event::Turn(OwnTurn(turn)) => self.turn(now, &turn, &mut effects),
+            Event::Turn(OwnTurn(turn)) => self.turn(&turn),
             Event::Withdrawn(turn) => self.withdraw(now, turn, &mut effects),
             Event::Settings(settings) => self.settings = settings,
             Event::Disclosed(text) if self.settings.notices => {
@@ -179,16 +214,22 @@ impl Chatbox {
             Event::Typing(reason, on) => self.type_for(now, reason, on, &mut effects),
             Event::TypingCleared => self.stop_typing(&mut effects),
             Event::Sent(delivered) => self.sent(now, delivered, &mut effects),
-            Event::TypingSent(true) => self.typing_shown = !self.typing.is_empty(),
-            Event::TypingSent(false) => {}
+            Event::TypingSent(delivered) => {
+                self.typing_in_flight = false;
+                if delivered {
+                    self.typing_shown = !self.typing.is_empty();
+                }
+            }
             Event::Tick => self.tick(now, &mut effects),
             Event::Closed => {
                 self.stop_typing(&mut effects);
                 self.active = None;
                 self.waiting.clear();
+                self.offers.clear();
                 self.closed = true;
             }
         }
+        self.release(now, &mut effects);
         effects
     }
 
@@ -201,26 +242,83 @@ impl Chatbox {
             .min()
     }
 
-    fn turn(&mut self, now: Time, turn: &Turn, effects: &mut Vec<Effect>) {
+    fn turn(&mut self, turn: &Turn) {
         while self.offers.len() >= TURNS_REMEMBERED {
             self.offers.pop_first();
         }
-        let offer = self.offers.entry(turn.id).or_insert_with(|| Offer {
-            settings: Arc::clone(&self.settings),
-            text: None,
-        });
-        let Some(message) = Message::of(turn, &offer.settings, now) else {
-            return;
-        };
-        if offer.text.as_ref() == Some(&message.text) {
-            if message.finished {
-                self.finish(turn.id);
-            }
+        let offer = self
+            .offers
+            .entry(turn.id)
+            .or_insert_with(|| Offer::new(Arc::clone(&self.settings), turn));
+        if offer.settled() {
             return;
         }
-        offer.text = Some(Arc::clone(&message.text));
-        self.offer(now, message, effects);
-        self.type_for(now, TypingReason::Speech, false, effects);
+        offer.closed |= turn.phase != TurnPhase::Open;
+        offer.done = turn.settled();
+        let message = (turn.phase != TurnPhase::Cancelled)
+            .then(|| Message::of(turn, &offer.settings))
+            .flatten();
+        match message {
+            None => {
+                offer.held = None;
+                offer.through |= offer.done;
+            }
+            Some(message) if offer.failed || offer.text.as_ref() != Some(&message.text) => {
+                offer.held = Some(message);
+            }
+            Some(message) => {
+                offer.held = None;
+                if message.finished {
+                    self.finish(turn.id);
+                }
+            }
+        }
+    }
+
+    fn release(&mut self, now: Time, effects: &mut Vec<Effect>) {
+        while self.in_flight.is_none()
+            && !self.typing_in_flight
+            && let Some(turn) = self.next_to_offer()
+            && let Some(offer) = self.offers.get_mut(&turn)
+            && let Some(mut message) = offer.held.take()
+        {
+            message.expires = offer.spoken.then(|| now.after(SPEECH_WAIT_MS));
+            offer.text = Some(Arc::clone(&message.text));
+            offer.through &= !offer.spoken;
+            offer.through |= message.supersedes.is_none();
+            offer.failed = false;
+            self.offer(now, message, effects);
+            self.type_for(now, TypingReason::Speech, false, effects);
+        }
+    }
+
+    fn next_to_offer(&self) -> Option<TurnId> {
+        let unsettled = self.offers.iter().filter(|(_, offer)| !offer.settled());
+        for (turn, offer) in unsettled {
+            let held = offer.held.is_some();
+            if offer.closed || held && Some(*turn) >= self.latest {
+                return held.then_some(*turn);
+            }
+        }
+        None
+    }
+
+    fn through(&mut self, turn: Option<TurnId>) {
+        if let Some(offer) = turn.and_then(|turn| self.offers.get_mut(&turn)) {
+            offer.through = true;
+        }
+    }
+
+    fn take_back(&mut self, message: Message) {
+        if message.turn == self.latest {
+            return;
+        }
+        if let Some(offer) = message.turn.and_then(|turn| self.offers.get_mut(&turn))
+            && !offer.through
+        {
+            offer.text = None;
+            offer.held.get_or_insert(message);
+        }
     }
 
     fn finish(&mut self, turn: TurnId) {
@@ -237,24 +335,30 @@ impl Chatbox {
             self.place(now, message, None, effects);
             return;
         };
-        if self.latest > Some(turn) {
-            return;
-        }
         self.latest = Some(turn);
         let position = self
             .waiting
             .iter()
             .position(|waiting| waiting.supersedes.is_some());
-        self.waiting.retain(|waiting| waiting.supersedes.is_none());
-        if let Some(active) = &self.active
-            && let Some(shown) = active.message.supersedes
+        if let Some(position) = position
+            && let Some(overtaken) = self.waiting.remove(position)
         {
-            if shown != turn && active.message.finished && now >= self.next_page {
+            self.take_back(overtaken);
+        }
+        if let Some(active) = self
+            .active
+            .take_if(|active| active.message.supersedes.is_some())
+        {
+            if active.message.supersedes != Some(turn)
+                && active.message.finished
+                && now >= self.next_page
+            {
+                self.active = Some(active);
                 self.overtaking = Some(message);
                 self.send_page(effects);
                 return;
             }
-            self.active = None;
+            self.take_back(active.message);
         }
         self.place(now, message, position, effects);
     }
@@ -281,6 +385,8 @@ impl Chatbox {
         {
             if message.expires.is_none_or(|expires| now <= expires) {
                 self.start(now, message, effects);
+            } else {
+                self.through(message.turn);
             }
         }
     }
@@ -289,6 +395,7 @@ impl Chatbox {
         let text = trim(&message.text);
         if text.is_empty() {
             self.sent = SentPages::default();
+            self.through(message.turn);
             return;
         }
         let width = self.settings.max_chars.get();
@@ -303,6 +410,10 @@ impl Chatbox {
                 turn: message.supersedes,
                 ..SentPages::default()
             };
+        }
+        if self.sent.coverage != message.coverage {
+            self.sent.pages.clear();
+            self.sent.coverage.clone_from(&message.coverage);
         }
         let count = parts.len();
         let last = parts
@@ -321,6 +432,7 @@ impl Chatbox {
         }
         let Some((first, _)) = pages.front() else {
             self.sent.pages.truncate(count);
+            self.through(message.turn);
             return;
         };
         let at_once = *first == 0 || *first < self.sent.pages.len() || now >= self.next_page;
@@ -386,6 +498,11 @@ impl Chatbox {
 
     fn page_sent(&mut self, now: Time, delivered: bool, effects: &mut Vec<Effect>) {
         self.next_page = now.after(PAGE_INTERVAL_MS);
+        let turn = self.active.as_ref().and_then(|active| active.message.turn);
+        self.through(turn);
+        if !delivered && let Some(offer) = turn.and_then(|turn| self.offers.get_mut(&turn)) {
+            offer.failed = offer.spoken;
+        }
         if let Some(active) = &mut self.active
             && let Some((index, page)) = active.pages.pop_front()
         {
@@ -465,6 +582,7 @@ impl Chatbox {
     fn show_typing(&mut self, was_typing: bool, effects: &mut Vec<Effect>) {
         let typing = !self.typing.is_empty();
         if typing != was_typing || typing != self.typing_shown {
+            self.typing_in_flight = true;
             effects.push(Effect::Typing(typing));
         }
     }
@@ -474,6 +592,7 @@ impl Message {
     fn notice(text: Arc<str>) -> Self {
         Self {
             turn: None,
+            coverage: None,
             supersedes: None,
             finished: true,
             text,
@@ -484,7 +603,7 @@ impl Message {
         }
     }
 
-    fn of(turn: &Turn, settings: &ChatboxSettings, now: Time) -> Option<Self> {
+    fn of(turn: &Turn, settings: &ChatboxSettings) -> Option<Self> {
         let source = &turn.source.text;
         let single = turn.targets.len() < 2;
         let ready: Vec<&Arc<str>> = turn
@@ -518,13 +637,24 @@ impl Message {
             None if untranslated => Arc::clone(source),
             None => return None,
         };
-        let keeps_order = translation.is_some() || !single || !turn.typed;
+        let coverage = (turn.origin == Origin::Spoken).then(|| Coverage {
+            source: Arc::clone(source),
+            targets: turn
+                .targets
+                .iter()
+                .enumerate()
+                .filter(|(_, target)| is_shown(&target.state))
+                .map(|(index, _)| index)
+                .collect(),
+        });
+        let keeps_order = translation.is_some() || !single || !turn.typed();
         Some(Self {
             turn: Some(turn.id),
+            coverage,
             supersedes: keeps_order.then_some(turn.id),
-            finished: turn.typed || turn.settled(),
+            finished: turn.typed() || turn.settled(),
             text,
-            sliced: !single && translation.is_some(),
+            sliced: !turn.typed() || !single && translation.is_some(),
             retention: settings
                 .include_source
                 .then(|| {
@@ -536,8 +666,12 @@ impl Message {
                     )
                 })
                 .flatten(),
-            expires: (!turn.typed).then(|| now.after(SPEECH_WAIT_MS)),
+            expires: None,
             shown: false,
         })
     }
+}
+
+fn is_shown(state: &TargetState) -> bool {
+    matches!(state, TargetState::Ready(text) if !is_blank(text))
 }
