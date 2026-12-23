@@ -3,7 +3,7 @@ use std::fmt::{Display, Formatter};
 use puripuly_base::speech::{Outcome, SpeechId};
 use puripuly_base::{Channel, Failure};
 
-use crate::machine::{Closing, Note, WAITING_MS};
+use crate::machine::{Closing, Note, RELEASED_WITHIN_MS, WAITING_MS};
 
 pub(crate) fn write(channel: Channel, note: &Note) {
     let name = match channel {
@@ -67,6 +67,12 @@ pub(crate) fn write(channel: Channel, note: &Note) {
             failure.category,
             failure.id,
             OrNone(*next_in_ms),
+        ),
+        Note::Unreleased { session, choice } => log::error!(
+            "[Recognition] session_not_released channel={name} provider={} epoch={} \
+             cause=provider_resource_quarantined waited_ms={RELEASED_WITHIN_MS}",
+            choice.recognizer.provider,
+            session.0,
         ),
         Note::Recovered { choice } => log::info!(
             "[Recognition] recovered channel={name} provider={}",

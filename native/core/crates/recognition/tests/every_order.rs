@@ -116,6 +116,10 @@ struct World {
     machine: Machine,
     kinds: [Kind; 2],
     alternates: bool,
+    rests: bool,
+    never_released: Option<u64>,
+    expired: BTreeSet<u64>,
+    units: BTreeSet<SpeechId>,
     left: Budget,
     power: Power,
     sims: BTreeMap<u64, Sim>,
@@ -142,11 +146,11 @@ fn choice(number: u64, kind: Kind) -> Event {
     }))
 }
 
-fn lost() -> News {
+fn lost(rests: bool) -> News {
     News::Lost(Refusal {
         failure: Failure::new("test", "receive", "stt.gone", FailureCategory::Connectivity),
         again: true,
-        rest: None,
+        rest: rests.then_some(Duration::from_secs(30)),
     })
 }
 
@@ -157,6 +161,10 @@ impl World {
             machine: Machine::new(Channel::Own),
             kinds,
             alternates: false,
+            rests: false,
+            never_released: None,
+            expired: BTreeSet::new(),
+            units: BTreeSet::new(),
             left,
             power: Power::On,
             sims: BTreeMap::new(),
@@ -235,7 +243,8 @@ impl World {
             if left.retirings > 0 && sim.ready && !sim.lost && !sim.finish && !sim.close {
                 inputs.push(Input::Retiring(*id));
             }
-            if sim.lost || sim.told_to_close || sim.finish && sim.due.is_empty() {
+            let released = self.never_released != Some(*id);
+            if released && (sim.lost || sim.told_to_close || sim.finish && sim.due.is_empty()) {
                 inputs.push(Input::Release(*id));
             }
         }
@@ -355,7 +364,7 @@ impl World {
             Input::Lose(id) => {
                 self.left.losses -= 1;
                 self.sims.get_mut(&id).unwrap().lost = true;
-                self.news(id, lost());
+                self.news(id, lost(self.rests));
             }
             Input::Retiring(id) => {
                 self.left.retirings -= 1;
@@ -365,6 +374,14 @@ impl World {
                 self.sims.remove(&id);
                 self.news(id, News::Released);
             }
+        }
+        let status = self.machine.status();
+        assert!(self.power == Power::On || !matches!(status.phase, Phase::Resting { .. }));
+        assert_ne!(status.phase, Phase::Failed, "an outage ended the channel");
+        assert!(status.phase != Phase::Ready || status.failure.is_none());
+        if self.power != Power::On && self.sims.is_empty() && self.unclosed.is_empty() {
+            assert_eq!((status.phase, status.failure), (Phase::Off, None));
+            assert_eq!(self.machine.next_wake(), None);
         }
         if let Some(wake) = self.machine.next_wake() {
             assert!(wake > self.now, "a wake-up that never ends after {input:?}");
@@ -401,6 +418,11 @@ impl World {
                 assert!(block.at.0 >= sim.reached, "sound out of order");
                 sim.reached = block.at.0 + 1;
                 assert!(self.sent.insert(block.at.0), "sound sent twice");
+                let of = self.sound_of.get(&block.at.0);
+                assert!(
+                    of.is_none_or(|of| !self.expired.contains(of)),
+                    "sound sent after its segment expired"
+                );
                 let segment = segment.filter(|_| !sim.kind.continuous);
                 let up_to = Position(block.at.0 + 1);
                 self.news(id, News::Sent { segment, up_to });
@@ -506,6 +528,9 @@ impl World {
                 outcome,
                 ..
             } => {
+                if outcome == Outcome::Expired {
+                    self.expired.insert(segment.number);
+                }
                 let (number, ended) = self.unclosed.pop_front().expect("closed twice");
                 assert_eq!(number, segment.number, "closed out of order");
                 assert!(ended || outcome == Outcome::Cancelled, "closed while open");
@@ -521,6 +546,9 @@ impl World {
                     assert!(whole, "sound of segment {number} was lost");
                 }
             }
+            Recognized::Closed { speech, .. } => {
+                assert!(self.units.insert(speech), "two units with one name");
+            }
             _ => {}
         }
     }
@@ -530,8 +558,10 @@ impl World {
         self.left.segments = 0;
         self.left.sounds = 0;
         for _ in 0..300 {
-            let settled =
-                self.unclosed.is_empty() && (self.power == Power::On || self.sims.is_empty());
+            let settled = self.unclosed.is_empty()
+                && (self.power == Power::On
+                    || self.sims.is_empty()
+                    || self.never_released.is_some() && self.machine.status().phase == Phase::Off);
             if settled {
                 if self.power != Power::On {
                     assert_eq!(self.machine.status().phase, Phase::Off);
@@ -703,5 +733,43 @@ fn a_service_that_changes_its_kind_between_sessions_holds_in_every_order() {
         let mut world = World::new(kinds, budget);
         world.alternates = true;
         explore("changing kinds", world);
+    }
+}
+
+#[test]
+fn an_outage_leaves_no_segment_without_a_result_in_any_order() {
+    for (kind, rests, wakes) in [
+        (TURNS, false, 3),
+        (TURNS, true, 3),
+        (CONTINUOUS_ALONE, false, 2),
+    ] {
+        let budget = Budget {
+            sounds: 0,
+            losses: 3,
+            wakes,
+            stops: 1,
+            ..NOTHING
+        };
+        let mut world = World::new([kind, kind], budget);
+        world.rests = rests;
+        explore("outage", world);
+    }
+}
+
+#[test]
+fn a_session_that_is_never_released_holds_nothing_up() {
+    for kinds in [[TURNS, TURNS], [CONTINUOUS_ALONE, TURNS]] {
+        let budget = Budget {
+            sounds: 0,
+            losses: 1,
+            changes: 1,
+            stops: 1,
+            starts: 1,
+            wakes: 2,
+            ..NOTHING
+        };
+        let mut world = World::new(kinds, budget);
+        world.never_released = Some(1);
+        explore("never released", world);
     }
 }

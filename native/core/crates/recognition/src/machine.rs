@@ -25,6 +25,7 @@ const FIRST_PAUSE_MS: u64 = 800;
 const LONGEST_PAUSE_MS: u64 = 1_600;
 const HANDOVER_MS: u64 = 7_000;
 const JOINABLE_BLOCKS: u32 = 3;
+pub const RELEASED_WITHIN_MS: u64 = 30_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionId(pub u64);
@@ -97,6 +98,10 @@ pub enum Note {
     Recovered {
         choice: Arc<Choice>,
     },
+    Unreleased {
+        session: SessionId,
+        choice: Arc<Choice>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -142,6 +147,8 @@ struct Session {
     busy: Vec<SegmentId>,
     useful: bool,
     stage: Stage,
+    gone_by: Option<Time>,
+    overdue: bool,
 }
 
 impl Session {
@@ -179,6 +186,7 @@ struct Trouble {
     choice: Arc<Choice>,
     attempts: u8,
     relief: Relief,
+    exhausted: bool,
     failure: Option<Failure>,
 }
 
@@ -213,6 +221,7 @@ pub struct Machine {
     voiced: bool,
     muted: bool,
     active: Time,
+    reached: Position,
     streamed_to: Position,
     broken: Option<Sent>,
     used: Vec<Used>,
@@ -239,6 +248,7 @@ impl Machine {
             voiced: false,
             muted: false,
             active: Time::ZERO,
+            reached: Position::default(),
             streamed_to: Position::default(),
             broken: None,
             used: Vec::new(),
@@ -292,7 +302,7 @@ impl Machine {
             .filter(|trouble| self.chosen.as_ref() == Some(&trouble.choice));
         let attempts = trouble.map_or(0, |trouble| trouble.attempts);
         let phase = if self.power != Power::On {
-            if self.sessions.is_empty() && self.lines.is_empty() {
+            if self.is_off() {
                 Phase::Off
             } else {
                 Phase::Stopping
@@ -301,15 +311,19 @@ impl Machine {
             match trouble.map(|trouble| &trouble.relief) {
                 Some(Relief::GivenUp) => Phase::Failed,
                 Some(Relief::Rest(until)) => Phase::Resting { until: *until },
-                _ => match self.current() {
+                _ => match self
+                    .current()
+                    .filter(|session| self.chosen.as_ref() == Some(&session.choice))
+                {
                     Some(session) if session.ready.is_some() => Phase::Ready,
                     None if self.wanted().is_none() => Phase::Idle,
-                    _ if attempts > 0 => Phase::Reconnecting,
+                    _ if trouble.is_some() => Phase::Reconnecting,
                     _ => Phase::Connecting,
                 },
             }
         };
         Status {
+            recognizer: self.chosen.as_ref().map(|choice| choice.recognizer.clone()),
             phase,
             attempts,
             failure: trouble.and_then(|trouble| trouble.failure.clone()),
@@ -339,17 +353,20 @@ impl Machine {
         });
         self.lines
             .iter()
-            .filter_map(Line::unresolved)
-            .filter_map(|segment| {
-                if segment.session.is_some() {
-                    segment.due
-                } else {
-                    segment.end.map(|end| end.at.after(WAITING_MS))
-                }
+            .filter_map(|line| match self.waiting(line) {
+                Some(segment) => segment.end.map(|end| end.at.after(WAITING_MS)),
+                None => line.unresolved().and_then(|segment| segment.due),
             })
+            .chain(self.sessions.iter().filter_map(|session| session.gone_by))
             .chain(relief)
             .chain(session)
             .min()
+    }
+
+    fn is_off(&self) -> bool {
+        self.power != Power::On
+            && self.lines.is_empty()
+            && self.sessions.iter().all(|session| session.overdue)
     }
 
     pub fn may_use(&self, choice: &Arc<Choice>) -> bool {
@@ -400,7 +417,7 @@ impl Machine {
             self.streams.clear();
             for index in 0..self.sessions.len() {
                 if !matches!(self.sessions[index].stage, Stage::Closing | Stage::Lost) {
-                    self.close(index, "stopped");
+                    self.close(now, index, "stopped");
                 }
             }
         }
@@ -412,6 +429,7 @@ impl Machine {
         self.make_room();
         self.expire(now);
         self.end_overdue(now);
+        self.end_unreleased(now);
         self.relieve(now);
         self.give(now);
         self.end_streamed();
@@ -439,7 +457,13 @@ impl Machine {
             (_, Some(stream)) => Some(&stream.choice),
             (Some(waiting), None) => Some(waiting),
             (None, None) => self.chosen.as_ref().filter(|choice| {
-                self.power == Power::On && choice.terms.opens_at_start && !self.owes_any()
+                self.power == Power::On
+                    && choice.terms.opens_at_start
+                    && !self.owes_any()
+                    && !self
+                        .trouble
+                        .as_ref()
+                        .is_some_and(|trouble| trouble.choice == **choice && trouble.exhausted)
             }),
         }?;
         Some(choice.clone())
@@ -542,6 +566,15 @@ fn failure(choice: &Choice, operation: &str, cause: &str, category: FailureCateg
     Failure::new("provider.stt", operation, &format!("stt.{cause}"), category)
         .with("provider", choice.recognizer.provider.as_ref())
         .with("recognition_cause", cause)
+}
+
+fn unreleased(choice: &Choice) -> Failure {
+    failure(
+        choice,
+        "close",
+        "provider_resource_quarantined",
+        FailureCategory::Unavailable,
+    )
 }
 
 fn milliseconds(duration: Duration) -> u64 {

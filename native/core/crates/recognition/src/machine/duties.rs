@@ -14,15 +14,26 @@ impl Machine {
         self.streams = streams;
     }
 
+    pub(super) fn waiting<'a>(&self, line: &'a Line) -> Option<&'a Segment> {
+        line.unresolved().filter(|segment| {
+            segment.session.is_none()
+                && segment.end.is_some()
+                && !self.streams.iter().any(|stream| {
+                    stream.choice == line.choice && stream.ordered_within(&segment.unsent_span())
+                })
+        })
+    }
+
     pub(super) fn make_room(&mut self) {
-        let finished = |line: &Line| {
-            line.unresolved()
-                .is_some_and(|segment| segment.session.is_none() && segment.end.is_some())
-        };
-        while self.lines.iter().filter(|line| finished(line)).count() > WAITING_SEGMENTS {
-            let Some(oldest) = self.lines.iter().position(finished) else {
+        loop {
+            let mut waiting =
+                (0..self.lines.len()).filter(|index| self.waiting(&self.lines[*index]).is_some());
+            let Some(oldest) = waiting.next() else {
                 break;
             };
+            if waiting.count() < WAITING_SEGMENTS {
+                break;
+            }
             self.overload(oldest);
         }
         let mut held: usize = self
@@ -33,7 +44,11 @@ impl Machine {
             .map(Segment::waiting_samples)
             .sum();
         while held > HELD_SAMPLES {
-            if let Some(oldest) = self.lines.iter().position(finished) {
+            let oldest = self
+                .lines
+                .iter()
+                .position(|line| self.waiting(line).is_some());
+            if let Some(oldest) = oldest {
                 held -= self.lines[oldest]
                     .unresolved()
                     .map_or(0, Segment::waiting_samples);
@@ -66,39 +81,104 @@ impl Machine {
             }
         }
         for stream in &mut self.streams {
-            if stream.samples() > HELD_SAMPLES {
-                let dropped = stream.drop_oldest(HELD_SAMPLES);
-                stream.push_front(Order::Interrupted(Interruption::Lost {
-                    samples: Some(dropped),
-                }));
-            }
+            stream.drop_oldest(HELD_SAMPLES);
         }
     }
 
     pub(super) fn overload(&mut self, index: usize) {
-        let line = &mut self.lines[index];
         let outcome = match self.channel {
             Channel::Own => Outcome::Failed(failure(
-                &line.choice,
+                &self.lines[index].choice,
                 "transcribe",
                 "recognition_admission_overload",
                 FailureCategory::Unavailable,
             )),
             Channel::Peer => Outcome::Expired,
         };
-        line.close(outcome);
+        self.give_up_on(index, outcome);
     }
 
     pub(super) fn expire(&mut self, now: Time) {
-        for line in &mut self.lines {
-            let expired = line.unresolved().is_some_and(|segment| {
-                segment.session.is_none()
-                    && segment
-                        .end
-                        .is_some_and(|end| end.at.after(WAITING_MS) <= now)
-            });
+        for index in 0..self.lines.len() {
+            let expired = self
+                .waiting(&self.lines[index])
+                .and_then(|segment| segment.end)
+                .is_some_and(|end| end.at.after(WAITING_MS) <= now);
             if expired {
-                line.close(Outcome::Expired);
+                self.give_up_on(index, Outcome::Expired);
+            }
+        }
+    }
+
+    pub(super) fn give_up_on(&mut self, index: usize, outcome: Outcome) {
+        let line = &mut self.lines[index];
+        if let Some(segment) = line.unresolved()
+            && let Some(stream) = self
+                .streams
+                .iter_mut()
+                .find(|stream| stream.choice == line.choice)
+        {
+            stream.drop_segment(segment.id, &segment.unsent_span());
+        }
+        line.close(outcome);
+    }
+
+    pub(super) fn end_unreleased(&mut self, now: Time) {
+        for index in 0..self.sessions.len() {
+            let session = &mut self.sessions[index];
+            if session.gone_by.is_none_or(|gone_by| gone_by > now) {
+                continue;
+            }
+            let (id, choice) = (session.id, session.choice.clone());
+            if session.stage == Stage::Finishing {
+                self.end_units(
+                    id,
+                    &failure(
+                        &choice,
+                        "finalize",
+                        "provider_final_timeout",
+                        FailureCategory::Timeout,
+                    ),
+                );
+                self.close(now, index, "unanswered");
+                continue;
+            }
+            session.gone_by = None;
+            session.overdue = true;
+            self.abandon(id, &choice);
+            self.note(Note::Unreleased {
+                session: id,
+                choice,
+            });
+        }
+    }
+
+    pub(super) fn abandon(&mut self, id: SessionId, choice: &Arc<Choice>) {
+        let failure = unreleased(choice);
+        self.end_units(id, &failure);
+        let Some(stream) = self
+            .streams
+            .iter_mut()
+            .find(|stream| stream.session() == Some(id))
+        else {
+            return;
+        };
+        for line in &mut self.lines {
+            if line.choice == *choice
+                && line
+                    .unresolved()
+                    .is_some_and(|segment| stream.ordered_within(&segment.unsent_span()))
+            {
+                line.fail(failure.clone(), false);
+            }
+        }
+        stream.drop_ordered();
+    }
+
+    pub(super) fn end_units(&mut self, id: SessionId, failure: &Failure) {
+        for line in &mut self.lines {
+            if unit_of(line, id) {
+                line.fail(failure.clone(), false);
             }
         }
     }
@@ -115,7 +195,7 @@ impl Machine {
                 .ready_within
                 .is_some_and(|within| session.opened.after(milliseconds(within)) <= now);
             if late {
-                self.close(index, "readiness_timeout");
+                self.close(now, index, "readiness_timeout");
                 let failure = failure(
                     &choice,
                     "connect",
@@ -157,7 +237,7 @@ impl Machine {
             self.sessions[index].stage = Stage::Stuck;
         }
         if over && self.sessions[index].stage != Stage::Stuck {
-            self.finish(index, "session_age_limit");
+            self.finish(now, index, "session_age_limit");
         }
     }
 
@@ -166,34 +246,38 @@ impl Machine {
             return;
         };
         match trouble.relief {
-            Relief::Pause(until) if until <= now => trouble.relief = Relief::None,
-            Relief::Rest(until) if until <= now => {
-                self.trouble = None;
-                return;
+            Relief::Pause(until) | Relief::Rest(until) if until <= now => {
+                trouble.relief = Relief::None;
+            }
+            Relief::Rest(_) | Relief::GivenUp => {
+                if let Some(cause) = trouble.failure.clone() {
+                    let choice = trouble.choice.clone();
+                    self.fail_waiting(&choice, &cause);
+                }
             }
             _ => {}
         }
-        if !matches!(trouble.relief, Relief::Rest(_) | Relief::GivenUp) {
-            return;
-        }
-        let (choice, cause) = (trouble.choice.clone(), trouble.failure.clone());
+    }
+
+    pub(super) fn fail_waiting(&mut self, choice: &Arc<Choice>, cause: &Failure) {
         for line in &mut self.lines {
-            if line.choice == choice
+            if line.choice == *choice
                 && line
                     .unresolved()
                     .is_some_and(|segment| segment.session.is_none())
             {
-                let mut failed = failure(
-                    &choice,
-                    "connect",
-                    "provider_recovery_exhausted",
-                    FailureCategory::Unavailable,
-                );
-                failed.causes.extend(cause.clone());
-                line.close(Outcome::Failed(failed));
+                line.close(Outcome::Failed(
+                    failure(
+                        choice,
+                        "connect",
+                        "provider_recovery_exhausted",
+                        FailureCategory::Unavailable,
+                    )
+                    .because(cause.clone()),
+                ));
             }
         }
-        self.streams.retain(|stream| stream.choice != choice);
+        self.streams.retain(|stream| stream.choice != *choice);
     }
 
     pub(super) fn give(&mut self, now: Time) {
@@ -337,7 +421,7 @@ impl Machine {
         };
         let Some(manners) = session.manners() else {
             if unwanted {
-                self.close(index, "unwanted");
+                self.close(now, index, "unwanted");
             }
             return;
         };
@@ -363,10 +447,10 @@ impl Machine {
         };
         if session.stage == Stage::Stuck {
             if !owed {
-                self.close(index, "unanswered");
+                self.close(now, index, "unanswered");
             }
         } else {
-            self.finish(index, cause);
+            self.finish(now, index, cause);
         }
     }
 
@@ -374,9 +458,15 @@ impl Machine {
         let Some(choice) = self.wanted() else {
             return;
         };
-        let blocked = self.sessions.iter().any(|session| {
+        let mut blocking = self.sessions.iter().filter(|session| {
             session.current() || !choice.terms.overlapping || !session.choice.terms.overlapping
         });
+        let blocked = blocking.clone().next().is_some();
+        if let Some(session) = blocking.find(|session| session.overdue) {
+            let failure = unreleased(&session.choice);
+            self.refuse_blocked(choice, failure);
+            return;
+        }
         let troubled = self
             .trouble
             .as_ref()
@@ -396,6 +486,8 @@ impl Machine {
             busy: Vec::new(),
             useful: false,
             stage: Stage::Open,
+            gone_by: None,
+            overdue: false,
         });
         if !self.used.iter().any(|used| used.choice == choice) {
             self.used.push(Used {
@@ -405,6 +497,22 @@ impl Machine {
         }
         self.effects.push(Effect::Open(id, choice));
         self.order(id, Order::Wanted { early: self.early });
+    }
+
+    pub(super) fn refuse_blocked(&mut self, choice: Arc<Choice>, failure: Failure) {
+        self.fail_waiting(&choice, &failure);
+        self.trouble_of(choice).failure.get_or_insert(failure);
+    }
+
+    pub(super) fn trouble_of(&mut self, choice: Arc<Choice>) -> &mut Trouble {
+        self.trouble.take_if(|trouble| trouble.choice != choice);
+        self.trouble.get_or_insert(Trouble {
+            choice,
+            attempts: 0,
+            relief: Relief::None,
+            exhausted: false,
+            failure: None,
+        })
     }
 
     pub(super) fn tell(&mut self, now: Time) {
@@ -514,11 +622,18 @@ impl Machine {
             needed
         });
         self.used = used;
+        if self.is_off() {
+            self.trouble = None;
+        }
     }
 
-    pub(super) fn finish(&mut self, index: usize, cause: &'static str) {
+    pub(super) fn finish(&mut self, now: Time, index: usize, cause: &'static str) {
         let session = &mut self.sessions[index];
         session.stage = Stage::Finishing;
+        let final_within = session
+            .manners()
+            .map_or(0, |manners| milliseconds(manners.final_within));
+        session.gone_by = Some(now.after(final_within + RELEASED_WITHIN_MS));
         let (id, choice) = (session.id, session.choice.clone());
         if cause == "idle" {
             self.streams.retain(|stream| stream.choice != choice);
@@ -538,9 +653,10 @@ impl Machine {
         });
     }
 
-    pub(super) fn close(&mut self, index: usize, cause: &'static str) {
+    pub(super) fn close(&mut self, now: Time, index: usize, cause: &'static str) {
         let session = &mut self.sessions[index];
         session.stage = Stage::Closing;
+        session.gone_by = Some(now.after(RELEASED_WITHIN_MS));
         let (id, choice) = (session.id, session.choice.clone());
         self.order(id, Order::Close);
         self.note(Note::Retired {

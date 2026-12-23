@@ -10,7 +10,7 @@ module recognition {
     forced: bool,
   }
 
-  type Session = { id: int, opened: int, ready: bool, stage: str, busy: List[int] }
+  type Session = { id: int, opened: int, ready: bool, stage: str, busy: List[int], goneBy: int, overdue: bool }
   type Closed = { id: int, outcome: str }
 
   type Core = {
@@ -25,6 +25,8 @@ module recognition {
     attempts: int,
     pausedUntil: int,
     gaveUp: bool,
+    trouble: bool,
+    phase: str,
     active: int,
     closed: List[Closed],
     wake: int,
@@ -37,6 +39,8 @@ module recognition {
   pure val IDLE = 600
   pure val LONGEST = 900
   pure val LAST_WORK = 710
+  pure val GONE = 300
+  pure val LAST_ANSWER = 420
 
   var c: Core
   var sentTo: int -> Set[int]
@@ -55,6 +59,10 @@ module recognition {
   pure def unresolved(x: Segment): bool = x.outcome == ""
   pure def waits(x: Segment): bool = x.unresolved() and x.session == 0
   pure def current(s: Session): bool = Set("open", "last", "stuck").contains(s.stage)
+  pure def leave(s: Core, x: Session, stage: str): Session =
+    { ...x, stage: stage, goneBy: s.now + (if (stage == "finishing") LAST_ANSWER else GONE) }
+  pure def isOff(s: Core): bool =
+    s.power != "on" and s.segments == [] and not(s.sessions.has(x => not(x.overdue)))
   pure def owed(s: Core, id: int): bool = s.segments.has(x => x.unresolved() and x.session == id)
   pure def wanted(s: Core): bool = s.segments.has(waits)
 
@@ -64,13 +72,17 @@ module recognition {
 
   pure def failure(x: Segment, why: str): Segment = { ...x, outcome: why }
 
+  pure def failWaiting(s: Core): Core = { ...s, segments: s.segments.each(x =>
+    if (x.waits()) x.failure("provider_recovery_exhausted") else x
+  )}
+
   pure def refuse(s: Core): Core = {
     val attempts = s.attempts + 1
     {
-      ...s,
-      attempts: attempts,
-      gaveUp: attempts == 3,
-      pausedUntil: if (attempts == 1) s.now + 8 else if (attempts == 2) s.now + 16 else Never,
+      ...if (attempts == 3) s.failWaiting() else s,
+      attempts: if (attempts == 3) 0 else attempts,
+      trouble: true,
+      pausedUntil: s.now + (if (attempts == 1) 8 else 16),
     }
   }
 
@@ -78,7 +90,7 @@ module recognition {
     if (not(x.current())) r
     else if (not(x.ready)) {
       if (x.opened + READY > s.now) r
-      else { ...r, sessions: r.sessions.eachSession(y => if (y.id == x.id) { ...y, stage: "closing" } else y) }.refuse()
+      else { ...r, sessions: r.sessions.eachSession(y => if (y.id == x.id) s.leave(y, "closing") else y) }.refuse()
     } else {
       val over = x.opened + LONGEST <= s.now
       pure def late(y: Segment): bool =
@@ -92,15 +104,14 @@ module recognition {
         sessions: r.sessions.eachSession(y =>
           if (y.id != x.id) y
           else if (failing) { ...y, stage: "stuck" }
-          else if (over and y.stage != "stuck") { ...y, stage: "finishing" }
+          else if (over and y.stage != "stuck") s.leave(y, "finishing")
           else y),
       }
     })
 
   pure def relieve(s: Core): Core = {
     val r = if (s.pausedUntil != Never and s.pausedUntil <= s.now) { ...s, pausedUntil: Never } else s
-    if (not(r.gaveUp)) r
-    else { ...r, segments: r.segments.each(x => if (x.waits()) x.failure("provider_recovery_exhausted") else x) }
+    if (r.gaveUp) r.failWaiting() else r
   }
 
   pure def giveOne(s: Core, k: int, i: int): Core = {
@@ -138,19 +149,26 @@ module recognition {
     val owes = s.owed(x.id)
     val idle = s.idleAt() != Never and s.idleAt() <= s.now
     if (not(x.current())) x
-    else if (not(x.ready)) if (unwanted) { ...x, stage: "closing" } else x
+    else if (not(x.ready)) if (unwanted) s.leave(x, "closing") else x
     else if (owes) x
-    else if (x.stage == "stuck") { ...x, stage: "closing" }
-    else if (unwanted or x.stage == "last" or idle) { ...x, stage: "finishing" }
+    else if (x.stage == "stuck") s.leave(x, "closing")
+    else if (unwanted or x.stage == "last" or idle) s.leave(x, "finishing")
     else x
   })}
 
+  pure def unreleased(s: Core): Core = { ...s, sessions: s.sessions.eachSession(x =>
+    if (x.goneBy == Never or x.goneBy > s.now) x
+    else if (x.stage == "finishing") s.leave(x, "closing")
+    else { ...x, goneBy: Never, overdue: true })}
+
   pure def connect(s: Core): Core =
+    if (s.wanted() and s.sessions.has(x => x.overdue)) { ...s.failWaiting(), trouble: true }
+    else
     if (not(s.wanted()) or s.sessions != [] or s.pausedUntil != Never or s.gaveUp) s
     else {
       ...s,
       opened: s.opened + 1,
-      sessions: [{ id: s.opened + 1, opened: s.now, ready: false, stage: "open", busy: [] }],
+      sessions: [{ id: s.opened + 1, opened: s.now, ready: false, stage: "open", busy: [], goneBy: Never, overdue: false }],
     }
 
   pure def tell(s: Core): Core = {
@@ -176,19 +194,35 @@ module recognition {
       else least(Set(x.opened + LONGEST, s.idleAt()))
     })
     val pause = if (s.wanted()) s.pausedUntil else Never
-    least(segments.union(sessions).union(Set(pause)))
+    val gone = s.sessions.indices().map(i => s.sessions[i].goneBy)
+    least(segments.union(sessions).union(gone).union(Set(pause)))
   }
 
+  pure def phaseOf(s: Core): str =
+    if (s.power != "on") if (s.isOff()) "off" else "stopping"
+    else if (s.gaveUp) "failed"
+    else if (s.sessions.has(x => x.current() and x.ready)) "ready"
+    else if (not(s.sessions.has(current)) and not(s.wanted())) "idle"
+    else if (s.trouble or s.attempts > 0) "reconnecting"
+    else "connecting"
+
   pure def advance(s: Core): Core = {
-    val r = s.expire().overdue().relieve().give().retire().connect().tell()
-    { ...r, wake: r.wakeAt() }
+    val r = s.expire().overdue().unreleased().relieve().give().retire().connect().tell()
+    val over = r.isOff()
+    val t = if (over) { ...r, attempts: 0, pausedUntil: Never, gaveUp: false, trouble: false } else r
+    { ...t, wake: t.wakeAt(), phase: t.phaseOf() }
   }
+
+  pure def seriesEnded(old: Core, new: Core): bool = old.attempts == 2 and new.attempts == 0 and new.trouble
 
   pure def reasons(old: Core, new: Core): Set[str] =
     range(old.closed.length(), new.closed.length()).foldl(Set(), (r, i) => r.union(Set(new.closed[i].outcome)))
+      .union(if (old.seriesEnded(new)) Set("series ended") else Set())
+      .union(if (old.trouble and not(new.trouble) and new.sessions.has(x => x.ready)) Set("outage over") else Set())
+      .union(if (new.sessions.has(x => x.overdue)) Set("never released") else Set())
       .union(if (new.gaveUp) Set("gave up") else Set())
       .union(if (new.opened > 1 and new.sessions.has(x => x.ready)) Set("reconnected") else Set())
-      .union(if (new.sessions.has(x => x.stage == "finishing") and new.wake == Never and new.power == "on") Set("idle close") else Set())
+      .union(if (new.sessions.has(x => x.stage == "finishing") and new.segments == [] and new.power == "on") Set("idle close") else Set())
 
   action happens(s: Core): bool = {
     val new = s.advance()
@@ -205,7 +239,7 @@ module recognition {
   action start(most: int): bool = all {
     c' = {
       now: 10, power: "on", most: most, open: 0, begun: 0, opened: 0, segments: [], sessions: [],
-      attempts: 0, pausedUntil: Never, gaveUp: false, active: 10, closed: [], wake: Never,
+      attempts: 0, pausedUntil: Never, gaveUp: false, trouble: false, phase: "idle", active: 10, closed: [], wake: Never,
     },
     sentTo' = 1.to(5).mapBy(_ => Set()),
     answered' = Set(),
@@ -258,7 +292,7 @@ module recognition {
   }
 
   action userStarts: bool =
-    happens({ ...c, power: "on", active: c.now, attempts: 0, pausedUntil: Never, gaveUp: false })
+    happens({ ...c, power: "on", active: c.now, attempts: 0, pausedUntil: Never, gaveUp: false, trouble: false })
 
   action userStops: bool = happens({
     ...c,
@@ -268,10 +302,12 @@ module recognition {
     attempts: 0,
     pausedUntil: Never,
     gaveUp: false,
+    trouble: false,
     segments: c.segments.each(x => {
       ...x, forced: true, outcome: if (x.unresolved() or x.id == c.open) "cancelled" else x.outcome,
     }),
-    sessions: c.sessions.eachSession(x => if (x.stage == "lost") x else { ...x, stage: "closing" }),
+    sessions: c.sessions.eachSession(x =>
+      if (x.stage == "lost" or x.stage == "closing") x else c.leave(x, "closing")),
   })
 
   action lastWordsPass: bool = happens({
@@ -292,6 +328,7 @@ module recognition {
     happens({
       ...c,
       active: if (c.sessions.has(x => x.id == id and x.heeds())) c.now else c.active,
+      trouble: c.trouble and not(c.sessions.has(x => x.id == id and x.heeds())),
       sessions: c.sessions.eachSession(x => if (x.id == id and x.heeds()) { ...x, ready: true } else x),
     })
   }
@@ -344,9 +381,16 @@ module recognition {
     else {
       val planned = c.sessions.has(x => x.id == id and x.stage == "finishing")
       val r = { ...c.lose(id, "gone"),
-        sessions: c.sessions.eachSession(x => if (x.id == id) { ...x, stage: "lost" } else x) }
+        sessions: c.sessions.eachSession(x => if (x.id == id) c.leave(x, "lost") else x) }
       happens(if (planned) r else r.refuse())
     }
+  }
+
+  action serviceRefuses(id: int): bool = all {
+    c.sessions.has(x => x.id == id and Set("open", "last", "stuck").contains(x.stage)),
+    happens({ ...c.lose(id, "gone"),
+      sessions: c.sessions.eachSession(x => if (x.id == id) c.leave(x, "lost") else x),
+      attempts: c.attempts + 1, pausedUntil: Never, gaveUp: true, trouble: true }),
   }
 
   action serviceRetires(id: int): bool = all {
@@ -374,6 +418,7 @@ module recognition {
   action sends = all { c.begun > 0, { nondet id = 1.to(c.begun).oneOf() serviceSends(id) } }
   action answers = all { c.begun > 0, { nondet id = 1.to(c.begun).oneOf() serviceAnswers(id) } }
   action loses = all { c.sessions != [], { nondet id = c.sessions.indices().map(i => c.sessions[i].id).oneOf() serviceIsLost(id) } }
+  action refuses = all { c.sessions != [], { nondet id = c.sessions.indices().map(i => c.sessions[i].id).oneOf() serviceRefuses(id) } }
   action retires = all { c.sessions != [], { nondet id = c.sessions.indices().map(i => c.sessions[i].id).oneOf() serviceRetires(id) } }
   action releases = all { c.sessions != [], { nondet id = c.sessions.indices().map(i => c.sessions[i].id).oneOf() serviceIsReleased(id) } }
   action passes = { nondet tenths = Set(1, 5, 40, 110, 300).oneOf() clockPasses(tenths) }
@@ -381,7 +426,7 @@ module recognition {
   action step = any {
     earBegins, earBegins, earHears, earEnds, earEnds, earBreaks,
     ready, ready, ready, sends, sends, answers, answers, answers, loses, releases, releases, releases, retires,
-    passes, clockWakes, userStops, lastWordsPass, userStarts,
+    passes, clockWakes, refuses, userStops, lastWordsPass, userStarts,
   }
 
   action roughStep = any {
@@ -401,11 +446,15 @@ module recognition {
   val noCloseWhileDue = c.sessions.indices().forall(i =>
     not(c.sessions[i].current()) implies not(c.owed(c.sessions[i].id)))
   val nothingIsStuck = c.segments.has(x => x.ended != Never and x.unresolved()) implies c.wake != Never
+  val outageEnds = and {
+    (not(c.trouble) and c.power == "on") implies not(c.gaveUp),
+    (c.power != "on" and c.sessions == [] and c.segments == []) implies (c.wake == Never and not(c.trouble)),
+  }
   val wakesLater = c.wake == Never or c.wake > c.now
 
   val safe = and {
     oneResultInOrder, nothingForgotten, neverTwice, oneSessionAtOnce,
-    stopsForGood, noCloseWhileDue, nothingIsStuck, wakesLater,
+    stopsForGood, noCloseWhileDue, nothingIsStuck, wakesLater, outageEnds,
   }
 
   observation finals = seen.contains("final")
@@ -416,8 +465,11 @@ module recognition {
   observation finalTimeout = seen.contains("provider_final_timeout")
   observation tooOld = seen.contains("provider_session_lifetime_exceeded")
   observation gaveUp = seen.contains("gave up")
+  observation threeInVain = seen.contains("series ended")
+  observation outageOver = seen.contains("outage over")
   observation failedAtOnce = seen.contains("provider_recovery_exhausted")
   observation reconnected = seen.contains("reconnected")
   observation idleClose = seen.contains("idle close")
+  observation neverReleased = seen.contains("never released")
   observation twoAtOnce = c.sessions.has(x => x.busy.length() == 2)
 }

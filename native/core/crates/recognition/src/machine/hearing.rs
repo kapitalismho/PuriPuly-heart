@@ -51,6 +51,11 @@ impl Machine {
                 ));
             }
             Heard::Sound { segment, block } => {
+                debug_assert!(
+                    block.at >= self.reached,
+                    "positions only rise for the life of a channel"
+                );
+                self.reached = end_of(&block);
                 self.voiced = block.voiced;
                 if block.voiced {
                     self.active = now;

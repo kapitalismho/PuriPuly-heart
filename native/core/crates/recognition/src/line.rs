@@ -54,6 +54,13 @@ impl Segment {
         self.waiting.iter().map(|block| block.samples.len()).sum()
     }
 
+    pub(crate) fn unsent_span(&self) -> Range<Position> {
+        match (self.waiting.front(), self.waiting.back()) {
+            (Some(first), Some(last)) => first.at..end_of(last),
+            _ => Position::default()..Position::default(),
+        }
+    }
+
     pub(crate) fn sent(&mut self, up_to: Position) {
         while self.ordered > 0
             && let Some(block) = self.waiting.front()

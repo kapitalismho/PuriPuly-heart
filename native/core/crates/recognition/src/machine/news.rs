@@ -92,7 +92,8 @@ impl Machine {
                 let finishing = self.sessions[index].stage == Stage::Finishing;
                 let gave_back = self.end_work_of(index, &refusal.failure);
                 self.sessions[index].stage = Stage::Lost;
-                if !finishing || gave_back {
+                self.sessions[index].gone_by = Some(now.after(RELEASED_WITHIN_MS));
+                if !finishing || gave_back && self.current().is_none() {
                     self.refused(now, choice, refusal);
                 }
             }
@@ -122,6 +123,17 @@ impl Machine {
             after_ms,
             resumes: self.sessions.len() > 1 || self.trouble.is_some(),
         });
+        if let Some(trouble) = &mut self.trouble
+            && trouble.choice == self.sessions[index].choice
+        {
+            trouble.failure = None;
+            trouble.exhausted = false;
+            if trouble.attempts == 0 {
+                self.trouble = None;
+                let choice = self.sessions[index].choice.clone();
+                self.note(Note::Recovered { choice });
+            }
+        }
         self.sessions[index].ready = Some((manners, now));
         self.active = self.active.max(now);
     }
@@ -193,7 +205,8 @@ impl Machine {
                 FailureCategory::Unavailable,
             );
             let gave_back = self.end_work_of(index, &failure);
-            if stage != Stage::Closing && (!ready || gave_back && !useful) {
+            let replaced = stage == Stage::Finishing && self.current().is_some();
+            if stage != Stage::Closing && !replaced && (!ready || gave_back && !useful) {
                 self.refused(
                     now,
                     choice,
@@ -242,37 +255,35 @@ impl Machine {
     }
 
     pub(super) fn refused(&mut self, now: Time, choice: Arc<Choice>, refusal: Refusal) {
-        let mut trouble = self
-            .trouble
-            .take()
-            .filter(|trouble| trouble.choice == choice)
-            .unwrap_or(Trouble {
-                choice: choice.clone(),
-                attempts: 0,
-                relief: Relief::None,
-                failure: None,
-            });
+        let never_ready = self.is_continuous(&choice).is_none();
+        let trouble = self.trouble_of(choice.clone());
         trouble.attempts += 1;
-        let next_in_ms = if !refusal.again {
-            None
-        } else if trouble.attempts < ATTEMPTS {
-            Some((FIRST_PAUSE_MS << (trouble.attempts - 1)).min(LONGEST_PAUSE_MS))
-        } else {
-            refusal.rest.map(milliseconds)
-        };
-        trouble.relief = match next_in_ms {
-            None => Relief::GivenUp,
-            Some(pause) if trouble.attempts < ATTEMPTS => Relief::Pause(now.after(pause)),
-            Some(rest) => Relief::Rest(now.after(rest)),
-        };
+        let attempts = trouble.attempts;
+        let last = attempts == ATTEMPTS;
+        let ends = !refusal.again || last && choice.terms.opens_at_start && never_ready;
+        let pause = (FIRST_PAUSE_MS << (attempts - 1)).min(LONGEST_PAUSE_MS);
         trouble.failure = Some(refusal.failure.clone());
+        let next_in_ms = if ends {
+            trouble.relief = Relief::GivenUp;
+            None
+        } else if last && let Some(rest) = refusal.rest {
+            trouble.relief = Relief::Rest(now.after(milliseconds(rest)));
+            Some(milliseconds(rest))
+        } else {
+            trouble.relief = Relief::Pause(now.after(pause));
+            Some(pause)
+        };
+        if ends || last {
+            trouble.exhausted = true;
+            trouble.attempts = if ends { attempts } else { 0 };
+            self.fail_waiting(&choice, &refusal.failure);
+        }
         self.note(Note::Refused {
             choice,
             failure: refusal.failure,
-            attempts: trouble.attempts,
+            attempts,
             next_in_ms,
         });
-        self.trouble = Some(trouble);
     }
 
     pub(super) fn line_for(

@@ -1,7 +1,8 @@
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::Arc;
 
-use puripuly_base::speech::{Block, Position, SegmentId};
+use puripuly_base::speech::{Block, Interruption, Position, SegmentId};
 
 use crate::line::end_of;
 use crate::machine::{Choice, SessionId};
@@ -110,21 +111,63 @@ impl Stream {
         }
     }
 
-    pub(crate) fn drop_oldest(&mut self, most: usize) -> u64 {
+    pub(crate) fn ordered_within(&self, span: &Range<Position>) -> bool {
+        self.items
+            .iter()
+            .take(self.ordered)
+            .any(|item| within(item, span))
+    }
+
+    pub(crate) fn drop_segment(&mut self, segment: SegmentId, span: &Range<Position>) {
+        let mut later = self.items.split_off(self.ordered);
+        let mut dropped = 0;
+        let mut kept = 0;
+        later.retain(|item| {
+            if within(item, span) {
+                dropped += samples(item);
+                return false;
+            }
+            let marks = matches!(
+                item,
+                Order::Begin { segment: of, .. } | Order::End { segment: of, .. } if *of == segment
+            );
+            kept += usize::from(!marks && dropped == 0);
+            !marks
+        });
+        if dropped > 0 && self.ordered + kept > 0 {
+            later.insert(kept, gap(dropped));
+        }
+        self.items.append(&mut later);
+    }
+
+    pub(crate) fn drop_ordered(&mut self) {
+        self.items.drain(..self.ordered);
+        self.give_back();
+    }
+
+    pub(crate) fn drop_oldest(&mut self, most: usize) {
         let mut held = self.samples();
         let mut dropped = 0;
         while held > most
             && let Some(item) = self.items.remove(self.ordered)
         {
             held -= samples(&item);
-            dropped += samples(&item) as u64;
+            dropped += samples(&item);
         }
-        dropped
+        if dropped > 0 {
+            self.items.insert(self.ordered, gap(dropped));
+        }
     }
+}
 
-    pub(crate) fn push_front(&mut self, item: Order) {
-        self.items.insert(self.ordered, item);
-    }
+fn within(item: &Order, span: &Range<Position>) -> bool {
+    matches!(item, Order::Sound { block, .. } if span.contains(&block.at))
+}
+
+fn gap(samples: usize) -> Order {
+    Order::Interrupted(Interruption::Lost {
+        samples: Some(samples as u64),
+    })
 }
 
 fn is_sound(item: &Order) -> bool {

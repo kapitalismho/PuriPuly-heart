@@ -244,6 +244,14 @@ impl Desk {
             .count()
     }
 
+    fn revision_and_phase(&self) -> (Option<u64>, Phase) {
+        let status = self.machine.status();
+        (
+            status.recognizer.map(|recognizer| recognizer.revision),
+            status.phase,
+        )
+    }
+
     fn phase(&self) -> Phase {
         self.machine.status().phase
     }
@@ -257,38 +265,76 @@ fn closed(entries: &[(u64, &str)]) -> Vec<(u64, String)> {
 }
 
 #[test]
-fn three_attempts_then_the_channel_fails_until_it_is_switched_on_again() {
+fn an_outage_fails_what_waits_and_the_next_sentence_tries_again() {
     let mut desk = Desk::new(Channel::Own, Terms::default());
-    let segment = desk.begin();
-    desk.sound(segment, 3);
-    for (session, pause) in [(1, 800), (2, 1_600)] {
+    let exhausted = "stt.provider_recovery_exhausted";
+    for series in 0..2 {
+        let before = desk.opened.len();
+        let segment = desk.begin();
+        desk.wait(1_600);
+        for (attempt, pause) in [(1, 800), (2, 1_600), (3, 1_600)] {
+            let session = (before + attempt) as u64;
+            assert_eq!(desk.opened.len(), before + attempt);
+            desk.news(session, refusal(true, None));
+            desk.news(session, News::Released);
+            assert_eq!(&*desk.machine.status().failure.unwrap().code, "stt.gone");
+            desk.wait(pause - 1);
+            assert_eq!(desk.opened.len(), before + attempt);
+            desk.wait(1);
+        }
+        assert_eq!(desk.phase(), Phase::Idle);
+        desk.end(segment, Boundary::Silence);
+        assert_eq!(desk.closed().len(), series + 1);
+        assert_eq!(desk.closed()[series].1, exhausted);
+        desk.wait(100_000);
+        assert_eq!(desk.opened.len(), before + 3);
+    }
+    let segment = desk.say(3);
+    assert_eq!(desk.phase(), Phase::Reconnecting);
+    desk.news(7, News::Ready(Manners::default()));
+    let status = desk.machine.status();
+    assert_eq!((status.phase, status.failure), (Phase::Ready, None));
+    desk.answer(7, segment, Outcome::Final(words("back")));
+    assert_eq!(desk.closed()[2].1, "back");
+}
+
+#[test]
+fn a_sentence_right_after_an_outage_waits_for_the_pause() {
+    let mut desk = Desk::new(Channel::Own, Terms::default());
+    desk.say(1);
+    for session in 1..=3 {
+        desk.wait(1_600);
         desk.news(session, refusal(true, None));
         desk.news(session, News::Released);
-        assert_eq!(desk.phase(), Phase::Reconnecting);
-        desk.wait(pause - 1);
-        assert_eq!(desk.opened.len(), session as usize);
-        desk.wait(1);
-        assert_eq!(desk.opened.len(), session as usize + 1);
     }
-    desk.news(3, refusal(true, None));
-    desk.news(3, News::Released);
-    assert_eq!(desk.phase(), Phase::Failed);
-    let status = desk.machine.status();
-    assert_eq!(
-        (status.attempts, &*status.failure.unwrap().code),
-        (3, "stt.gone")
-    );
-    desk.end(segment, Boundary::Silence);
-    desk.say(3);
-    let failed = "stt.provider_recovery_exhausted";
-    assert_eq!(desk.closed(), closed(&[(1, failed), (2, failed)]));
-    desk.wait(100_000);
-    assert_eq!(desk.opened.len(), 3);
+    assert_eq!(desk.closed().len(), 1);
+    desk.say(1);
+    assert_eq!((desk.closed().len(), desk.opened.len()), (1, 3));
+    desk.wait(1_600);
+    assert_eq!((desk.closed().len(), desk.opened.len()), (1, 4));
+}
 
-    desk.send(Event::Stop(Stop::Now));
-    desk.send(Event::Start);
-    desk.say(3);
-    assert_eq!(desk.opened.len(), 4);
+#[test]
+fn a_service_that_opens_at_the_start_ends_the_channel_only_if_it_never_was_ready() {
+    let terms = Terms {
+        opens_at_start: true,
+        ..Terms::default()
+    };
+    for (was_ready, phase) in [(false, Phase::Failed), (true, Phase::Idle)] {
+        let mut desk = Desk::new(Channel::Own, terms);
+        if was_ready {
+            desk.news(1, News::Ready(Manners::default()));
+        }
+        for session in 1..=3 {
+            desk.wait(1_600);
+            desk.news(session, refusal(true, None));
+            desk.news(session, News::Released);
+        }
+        desk.wait(100_000);
+        assert_eq!((desk.phase(), desk.opened.len()), (phase, 3));
+        desk.say(1);
+        assert_eq!(desk.opened.len(), if was_ready { 4 } else { 3 });
+    }
 }
 
 #[test]
@@ -320,6 +366,29 @@ fn a_service_may_rest_before_the_next_round() {
     desk.say(1);
     assert_eq!(desk.opened.len(), 4);
     assert_eq!(desk.machine.status().attempts, 0);
+    desk.news(4, News::Ready(Manners::default()));
+    assert_eq!(desk.machine.status().failure, None);
+}
+
+#[test]
+fn nothing_rests_after_a_stop() {
+    for stop in [Stop::Now, Stop::WhenFinished] {
+        let mut desk = Desk::new(Channel::Peer, Terms::default());
+        desk.say(1);
+        for session in 1..=3 {
+            desk.wait(1_600);
+            desk.news(session, refusal(true, Some(Duration::from_secs(30))));
+            desk.news(session, News::Released);
+        }
+        assert!(matches!(desk.phase(), Phase::Resting { .. }));
+        desk.send(Event::Stop(stop));
+        let status = desk.machine.status();
+        assert_eq!((status.phase, status.failure), (Phase::Off, None));
+        assert_eq!(desk.machine.next_wake(), None);
+        desk.send(Event::Start);
+        desk.say(1);
+        assert_eq!(desk.opened.len(), 4);
+    }
 }
 
 #[test]
@@ -715,6 +784,185 @@ fn a_continuous_service_does_not_hear_the_zeros_of_a_mute() {
     }));
     desk.quiet();
     assert_eq!(desk.positions(1), [0, 1, 4, 5]);
+}
+
+#[test]
+fn the_old_service_is_never_reported_as_the_new_one_being_ready() {
+    assert_eq!(Machine::new(Channel::Own).status().recognizer, None);
+    let mut desk = Desk::new(Channel::Own, Terms::default());
+    let first = desk.begin();
+    desk.news(1, News::Ready(Manners::default()));
+    desk.send(choice(2, Terms::default()));
+    assert_eq!(desk.revision_and_phase(), (Some(1), Phase::Ready));
+    desk.end(first, Boundary::Silence);
+    assert_eq!(desk.revision_and_phase(), (Some(2), Phase::Idle));
+    desk.say(1);
+    assert_eq!(desk.revision_and_phase(), (Some(2), Phase::Connecting));
+    desk.answer(1, first, Outcome::Final(words("one")));
+    desk.news(1, News::Released);
+    assert_eq!(desk.revision_and_phase(), (Some(2), Phase::Connecting));
+    desk.news(2, News::Ready(Manners::default()));
+    assert_eq!(desk.revision_and_phase(), (Some(2), Phase::Ready));
+}
+
+#[test]
+fn a_second_run_is_heard_from_its_first_block() {
+    let member = |name: &str| Manners {
+        member: Some(name.into()),
+        ..Manners::default()
+    };
+    for (first, next, changes) in [
+        (continuous(), continuous(), false),
+        (continuous(), continuous(), true),
+        (continuous(), Manners::default(), true),
+        (member("a"), member("a"), false),
+        (member("a"), member("b"), false),
+        (member("a"), Manners::default(), true),
+    ] {
+        let mut desk = Desk::new(Channel::Own, Terms::default());
+        let segment = desk.begin();
+        desk.news(1, News::Ready(first.clone()));
+        desk.sound(segment, 3);
+        desk.end(segment, Boundary::Silence);
+        desk.sent(1, (!first.continuous).then_some(segment));
+        desk.send(Event::Stop(Stop::Now));
+        desk.news(1, News::Released);
+        if changes {
+            desk.send(choice(2, Terms::default()));
+        }
+        desk.send(Event::Start);
+        let from = desk.position / BLOCK;
+        let segment = desk.begin();
+        desk.news(2, News::Ready(next));
+        desk.sound(segment, 1);
+        assert_eq!(desk.positions(2), [from, from + 1, from + 2]);
+    }
+}
+
+#[test]
+#[should_panic(expected = "positions only rise")]
+fn positions_that_start_again_are_a_mistake_of_the_caller() {
+    let mut desk = Desk::new(Channel::Own, Terms::default());
+    desk.say(1);
+    desk.send(Event::Stop(Stop::Now));
+    desk.send(Event::Start);
+    desk.position = 0;
+    desk.say(1);
+}
+
+#[test]
+fn an_expired_segment_is_not_heard_by_the_next_session() {
+    let mut desk = Desk::new(Channel::Peer, overlapping());
+    let first = desk.begin();
+    desk.news(1, News::Ready(continuous()));
+    desk.sent(1, None);
+    desk.news(1, refusal(true, None));
+    desk.news(1, News::Released);
+    desk.sound(first, 2);
+    desk.end(first, Boundary::Silence);
+    desk.wait(8_000);
+    desk.say(1);
+    desk.wait(4_000);
+    assert_eq!(desk.closed(), closed(&[(1, "expired")]));
+    desk.news(2, News::Ready(continuous()));
+    assert_eq!(desk.positions(2), [4, 5, 6]);
+    desk.sent(2, None);
+    assert_eq!(desk.closed(), closed(&[(1, "expired"), (2, "streamed")]));
+}
+
+#[test]
+fn units_of_two_sessions_have_different_names() {
+    let mut desk = Desk::new(Channel::Peer, overlapping());
+    for session in 1..=2 {
+        desk.begin();
+        desk.news(session, News::Ready(continuous()));
+        desk.news(
+            session,
+            News::Closed {
+                speech: Speech::Unit(1),
+                outcome: Outcome::Final(words("one")),
+                joined: Vec::new(),
+            },
+        );
+        desk.news(session, refusal(true, None));
+        desk.news(session, News::Released);
+        desk.wait(1_600);
+    }
+    let units: Vec<_> = desk
+        .said
+        .iter()
+        .filter_map(|said| match said {
+            Recognized::Closed {
+                speech: unit @ SpeechId::Unit { .. },
+                ..
+            } => Some(*unit),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(units.len(), 2);
+    assert_ne!(units[0], units[1]);
+}
+
+#[test]
+fn a_session_that_is_never_released_is_reported_and_holds_nothing_up() {
+    let mut desk = Desk::new(Channel::Own, Terms::default());
+    let segment = desk.say(1);
+    desk.news(1, News::Ready(Manners::default()));
+    desk.answer(1, segment, Outcome::Final(words("one")));
+    desk.send(choice(2, Terms::default()));
+    assert_eq!(desk.count(1, &Order::Finish), 1);
+    desk.wait(41_999);
+    assert_eq!(desk.count(1, &Order::Close), 0);
+    desk.wait(1);
+    assert_eq!(desk.count(1, &Order::Close), 1);
+    desk.wait(20_000);
+    desk.say(1);
+    assert_eq!(desk.phase(), Phase::Connecting);
+    desk.wait(9_999);
+    assert_eq!(desk.closed().len(), 1);
+    desk.wait(1);
+    let status = desk.machine.status();
+    assert_eq!(
+        &*status.failure.unwrap().code,
+        "stt.provider_resource_quarantined"
+    );
+    let failed = "stt.provider_recovery_exhausted";
+    assert_eq!(desk.closed()[1], (2, failed.to_owned()));
+    desk.say(1);
+    assert_eq!(desk.closed()[2], (3, failed.to_owned()));
+    assert_eq!(desk.opened, [(1, 1)]);
+
+    desk.send(Event::Stop(Stop::Now));
+    assert_eq!((desk.phase(), desk.machine.next_wake()), (Phase::Off, None));
+    desk.send(Event::Start);
+    desk.news(1, News::Released);
+    desk.say(1);
+    desk.news(2, News::Ready(Manners::default()));
+    let status = desk.machine.status();
+    assert_eq!((status.phase, status.failure), (Phase::Ready, None));
+}
+
+#[test]
+fn an_unreleased_session_shows_before_anyone_speaks_if_the_next_opens_at_the_start() {
+    let terms = Terms {
+        opens_at_start: true,
+        ..Terms::default()
+    };
+    let mut desk = Desk::new(Channel::Own, terms);
+    desk.news(1, refusal(true, None));
+    assert_eq!(desk.machine.status().attempts, 1);
+    desk.send(choice(2, terms));
+    desk.wait(29_999);
+    assert_eq!(desk.machine.status().failure, None);
+    desk.wait(1);
+    let status = desk.machine.status();
+    assert_eq!(status.phase, Phase::Reconnecting);
+    assert_eq!(
+        &*status.failure.unwrap().code,
+        "stt.provider_resource_quarantined"
+    );
+    desk.news(1, News::Released);
+    assert_eq!(desk.opened, [(1, 1), (2, 2)]);
 }
 
 #[test]

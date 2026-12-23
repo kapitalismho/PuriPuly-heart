@@ -118,7 +118,7 @@ impl Owner {
         mut arriving: UnboundedReceiver<(SessionId, News)>,
     ) {
         let mut open = true;
-        while open || !self.sessions.is_empty() {
+        while open || self.machine.status().phase != Phase::Off {
             let wake = self.machine.next_wake().map(|at| self.clock.instant(at));
             let alarm = async {
                 match wake {

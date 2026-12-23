@@ -8,7 +8,7 @@ use puripuly_base::speech::{
 };
 use puripuly_base::{Channel, Failure, FailureCategory, Time};
 use puripuly_recognition::machine::{Choice, Effect, Event, Machine, SessionId, Stop};
-use puripuly_recognition::{Manners, News, Order, Refusal, Speech, Terms};
+use puripuly_recognition::{Manners, News, Order, Phase, Refusal, Speech, Terms};
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, switch};
 use serde::{Deserialize, Deserializer};
 
@@ -33,6 +33,8 @@ struct Visible {
     begun: i64,
     opened: i64,
     attempts: i64,
+    trouble: bool,
+    phase: String,
     sessions: Vec<Session>,
     closed: Vec<Closed>,
     wake: i64,
@@ -61,10 +63,23 @@ struct World {
 
 impl State<World> for Visible {
     fn from_driver(world: &World) -> Result<Self> {
+        let status = world.machine.status();
         Ok(Self {
             begun: world.begun,
             opened: world.opened,
-            attempts: world.machine.status().attempts.into(),
+            attempts: status.attempts.into(),
+            trouble: status.failure.is_some(),
+            phase: match status.phase {
+                Phase::Off => "off",
+                Phase::Idle => "idle",
+                Phase::Connecting => "connecting",
+                Phase::Ready => "ready",
+                Phase::Reconnecting => "reconnecting",
+                Phase::Resting { .. } => "resting",
+                Phase::Failed => "failed",
+                Phase::Stopping => "stopping",
+            }
+            .to_owned(),
             sessions: world.sessions.clone(),
             closed: world.closed.clone(),
             wake: world
@@ -262,7 +277,7 @@ impl World {
         );
     }
 
-    fn lose(&mut self, id: i64) {
+    fn lose(&mut self, id: i64, again: bool) {
         let session = self.session(id);
         if session.stage != "closing" {
             session.stage = "lost".to_owned();
@@ -271,7 +286,7 @@ impl World {
             id,
             News::Lost(Refusal {
                 failure: Failure::new("test", "receive", "stt.gone", FailureCategory::Connectivity),
-                again: true,
+                again,
                 rest: None,
             }),
         );
@@ -311,7 +326,8 @@ impl Driver for World {
             ready(id: i64) => self.ready(id),
             sends(id: i64) => self.sent(id),
             answers(id: i64) => self.answer(id),
-            loses(id: i64) => self.lose(id),
+            loses(id: i64) => self.lose(id, true),
+            refuses(id: i64) => self.lose(id, false),
             retires(id: i64) => self.news(id, News::Retiring),
             releases(id: i64) => self.release(id),
             passes(tenths: u64) => self.pass(tenths),
