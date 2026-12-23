@@ -76,6 +76,7 @@ final class CoreLink {
   Socket? _socket;
   Socket? _joining;
   LaunchReport? _endpoint;
+  Future<bool>? _ended;
   LinkPhase _phase = LinkPhase.starting;
   LinkFailure? failure;
   Set<Feed> _feeds = {Feed.conversation, Feed.chat};
@@ -112,6 +113,9 @@ final class CoreLink {
       }
       if (report.protocol != protocolVersion) {
         return _fail(const LinkFailure('incompatible'));
+      }
+      if (report.state == LaunchReportState.running) {
+        _ended = null;
       }
       _endpoint = report;
       if (await _connect()) {
@@ -196,13 +200,12 @@ final class CoreLink {
           },
           onError: (_) {},
         );
-    unawaited(
-      core.exitCode.then((_) {
-        if (identical(_core, core)) {
-          _core = null;
-        }
-      }),
-    );
+    _ended = core.exitCode.then((_) {
+      if (identical(_core, core)) {
+        _core = null;
+      }
+      return false;
+    });
     return first.future.timeout(
       _answerFor,
       onTimeout: () {
@@ -322,7 +325,7 @@ final class CoreLink {
     _enter(LinkPhase.reconnecting);
     final deadline = DateTime.now().add(_reconnectFor);
     while (!_closing && DateTime.now().isBefore(deadline)) {
-      if (await _connect()) {
+      if (await Future.any([_connect(), ?_ended])) {
         return;
       }
       if (_core == null) {

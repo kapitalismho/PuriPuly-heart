@@ -120,6 +120,9 @@ class UiInputRuntimeAdapter:
         self._sync_connection_readiness()
         return result
 
+    def translation_start_failure(self) -> str | None:
+        return self.translation.start_failure
+
     async def set_stt_enabled(self, enabled: bool) -> object:
         result = await self.self_capture.set_enabled(enabled)
         self._sync_connection_readiness()

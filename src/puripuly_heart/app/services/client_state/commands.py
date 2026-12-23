@@ -298,11 +298,7 @@ class ClientCommands:
                 )
             if (rejected := self._key_rejected("translation.selection")) is not None:
                 return rejected
-        receipt = await self._run(call, "translation.set", call.arguments)
-        outcome = outcome_from_receipt(receipt)
-        if outcome.status not in _NOT_APPLIED and outcome.status != "degraded":
-            return outcome
-        return self._explained(outcome, self._service.blocked_by("translation.selection"))
+        return outcome_from_receipt(await self._run(call, "translation.set", call.arguments))
 
     async def _typing(self, call: Call) -> Outcome:
         self._application.set_manual_input_activity(call.arguments["active"])

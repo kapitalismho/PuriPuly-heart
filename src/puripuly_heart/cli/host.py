@@ -329,11 +329,11 @@ async def run_headless(
 def _cause(exc: BaseException) -> str:
     if not isinstance(exc, CanonicalSettingsPersistenceError):
         return "failed"
-    return (
-        "settings_damaged"
-        if exc.status in {"parse_failed", "migration_failed"}
-        else "settings_locked"
-    )
+    return {
+        "read_failed": "settings_unreadable",
+        "parse_failed": "settings_damaged",
+        "migration_failed": "settings_damaged",
+    }.get(exc.status, "settings_locked")
 
 
 def _announce(state: str, **values: object) -> None:

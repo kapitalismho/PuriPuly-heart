@@ -13,9 +13,7 @@ final class Items<T> extends ChangeNotifier {
   final _byId = <String, T>{};
   List<String> _order = [];
 
-  int get length => _order.length;
   List<String> get ids => _order;
-  T operator [](int index) => _byId[_order[index]]!;
   T? find(String id) => _byId[id];
   Iterable<T> get values => _order.map((id) => _byId[id]!);
 
@@ -246,8 +244,6 @@ final class SettingsModel extends ChangeNotifier {
   }
 }
 
-typedef Saved = ({Map<String, Object?> settings, List<PresetSlot> presets});
-
 final class CoreState {
   CoreState({
     required List<String> command,
@@ -260,7 +256,7 @@ final class CoreState {
       settings: settingsFile,
       onState: _receive,
       onLevels: (value) => levels.value = value,
-      onPhase: (value) => phase.value = value,
+      onPhase: _enter,
       onStopped: onStopped,
       onNoise: (text) => journal.write('[core] $text'),
     );
@@ -306,7 +302,6 @@ final class CoreState {
   final catalog = ValueNotifier(Catalog(Platform.localeName));
   final conversation = Items<ConversationEntry>();
   final chatMessages = Items<ChatMessage>();
-  final operations = Items<Operation>();
   late final SettingsModel settings = SettingsModel(
     (changes) => link.run('settings.apply', {
       'changes': changes,
@@ -349,8 +344,17 @@ final class CoreState {
     );
   }
 
-  Saved snapshot() =>
-      (settings: settings.saved, presets: presets.value?.slots ?? const []);
+  void _enter(LinkPhase value) {
+    if (value == LinkPhase.starting || value == LinkPhase.failed) {
+      dashboard.value = null;
+      notices.value = const [];
+      live.value = null;
+      captions.value = null;
+      voiceControl.value = null;
+      directLink.value = null;
+    }
+    phase.value = value;
+  }
 
   void _receive(Map<String, Object?> json) {
     final update = StateUpdate.fromJson(json);
@@ -394,14 +398,6 @@ final class CoreState {
     }
     if (update.collections.chatMessages case final value?) {
       chatMessages.update(
-        reset: value.reset,
-        drop: value.drop,
-        put: {for (final item in value.put) item.id: item},
-        order: value.order,
-      );
-    }
-    if (update.collections.operations case final value?) {
-      operations.update(
         reset: value.reset,
         drop: value.drop,
         put: {for (final item in value.put) item.id: item},

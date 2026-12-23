@@ -139,10 +139,10 @@ class _VoiceScreenState extends State<VoiceScreen>
     final voice = _app.core.voiceControl.value;
     final result = voice?.result;
     setState(() {
-      if (!_on || voice == null) {
+      if (!_on) {
         return;
       }
-      if (voice.phase != VoiceControlStatePhase.idle) {
+      if (voice != null && voice.phase != VoiceControlStatePhase.idle) {
         _liveTimer?.cancel();
         _phase = _Phase.listening;
       } else if (result != null && result.id != _seen) {
@@ -153,6 +153,7 @@ class _VoiceScreenState extends State<VoiceScreen>
           setState(() => _phase = _Phase.kept);
         });
       } else if (_phase == _Phase.listening || result == null) {
+        _liveTimer?.cancel();
         _phase = _resting(voice);
       }
       _seen = result?.id;

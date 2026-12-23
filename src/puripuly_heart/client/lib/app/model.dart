@@ -94,6 +94,7 @@ final class AppModel {
     final told = text(switch (failure?.reason) {
       'settings_damaged' => 'core.failed.settings_damaged',
       'settings_locked' => 'core.failed.settings_locked',
+      'settings_unreadable' => 'core.failed.settings_unreadable',
       'missing' => 'core.failed.missing',
       _ => 'core.failed',
     });
@@ -414,14 +415,14 @@ final class AppModel {
     );
   }
 
-  Future<void> undo() {
+  Future<bool> undo() {
     final view = nav.view;
     return _alone(
       () => _revert(edits.takeUndo(view, facts()), (edit) => edit.before),
     );
   }
 
-  Future<void> redo() {
+  Future<bool> redo() {
     final view = nav.view;
     return _alone(
       () => _revert(edits.takeRedo(view, facts()), (edit) => edit.after),
@@ -430,9 +431,9 @@ final class AppModel {
 
   final reverted = ValueNotifier<Reversal?>(null);
 
-  Future<void> _revert(Edit? edit, Facts Function(Edit edit) wanted) async {
+  Future<bool> _revert(Edit? edit, Facts Function(Edit edit) wanted) async {
     if (edit == null) {
-      return;
+      return false;
     }
     final facts = wanted(edit);
     reverted.value = Reversal(
@@ -462,6 +463,7 @@ final class AppModel {
         report(await done);
       }
     }
+    return true;
   }
 
   PresetSlot? slot(int number) => core.presets.value?.slots
@@ -895,7 +897,14 @@ final class AppModel {
   }
 
   void _phase() {
-    if (core.phase.value == LinkPhase.starting && core.app.value != null) {
+    final starting = core.phase.value == LinkPhase.starting;
+    if (core.app.value == null ||
+        !starting && core.phase.value != LinkPhase.failed) {
+      return;
+    }
+    echo.value = null;
+    trouble.value = null;
+    if (starting) {
       _navigated = 0;
       _told.clear();
       say('core.restarting', tone: ToastTone.warn);

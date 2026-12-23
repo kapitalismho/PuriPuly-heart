@@ -11,6 +11,7 @@ final class AppKeys {
   AppKeys(this.app);
 
   final AppModel app;
+  EditableTextState? _unwritten;
 
   void attach() {
     FocusManager.instance.addEarlyKeyEventHandler(_key);
@@ -114,13 +115,14 @@ final class AppKeys {
       if (number != null) {
         return () => app.presetKey(number);
       }
-      return switch (_letter(event)) {
-        LogicalKeyboardKey.keyZ when !writing => shift ? _redo : _undo,
-        LogicalKeyboardKey.keyY when !writing => _redo,
-        LogicalKeyboardKey.keyY => () => Actions.maybeInvoke(
-          field!.context,
-          const RedoTextIntent(SelectionChangedCause.keyboard),
-        ),
+      final letter = _letter(event);
+      if (letter == LogicalKeyboardKey.keyZ && writing && !shift) {
+        _unwritten = field;
+      }
+      return switch (letter) {
+        LogicalKeyboardKey.keyZ when !writing =>
+          shift ? () => _redo(field) : _undo,
+        LogicalKeyboardKey.keyY => () => _redo(field),
         LogicalKeyboardKey.comma => () {
           if (nav.top?.page.required ?? false) {
             nav.back();
@@ -171,15 +173,22 @@ final class AppKeys {
     return null;
   }
 
-  void _undo() {
-    if (!(app.nav.top?.page.once ?? false)) {
-      app.undo();
+  bool get _once => app.nav.top?.page.once ?? false;
+
+  Future<void> _undo() async {
+    if (!_once && await app.undo()) {
+      _unwritten = null;
     }
   }
 
-  void _redo() {
-    if (!(app.nav.top?.page.once ?? false)) {
-      app.redo();
+  Future<void> _redo(EditableTextState? field) async {
+    final typing = field?.widget.undoController;
+    final typed =
+        field != null &&
+        (field.textEditingValue.text.isNotEmpty ||
+            field == _unwritten && typing!.value.canRedo);
+    if (typed || _once || !await app.redo()) {
+      typing?.redo();
     }
   }
 

@@ -481,8 +481,6 @@ void AppWindow::HandleCall(
     Retire();
   } else if (name == "show") {
     ::ShowWindow(window_, SW_SHOWNOACTIVATE);
-  } else if (name == "activate") {
-    Activate();
   } else if (name == "title" && text != nullptr) {
     ::SetWindowTextW(window_, Utf16FromUtf8(*text).c_str());
   } else if (name == "destroy") {

@@ -315,6 +315,7 @@
   "core.failed": "Couldn't start. Please restart the app",
   "core.failed.settings_damaged": "The settings file is damaged, so the app couldn't start",
   "core.failed.settings_locked": "The settings file can't be saved, so the app couldn't start",
+  "core.failed.settings_unreadable": "The settings file can't be read, so the app couldn't start",
   "core.failed.missing": "A required file is missing. Please reinstall the app",
   "core.logs": "Open the log folder",
   "error.api_key_invalid": "API key is invalid",

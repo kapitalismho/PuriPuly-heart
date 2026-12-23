@@ -1,5 +1,3 @@
-import 'package:flutter/foundation.dart';
-
 import 'nav.dart';
 
 typedef Facts = Map<String, Object?>;
@@ -38,9 +36,6 @@ final class EditHistory {
 
   final _undo = <Edit>[];
   final _redo = <Edit>[];
-
-  @visibleForTesting
-  int get length => _undo.length;
 
   static List<String> _changed(Facts before, Facts after) => [
     for (final key in after.keys)

@@ -1,17 +1,22 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from puripuly_heart.app.ports.canonical_settings_persistence import (
+    CanonicalSettingsPersistenceError,
+)
 from puripuly_heart.app.services.application_shutdown import (
     ApplicationShutdownCoordinator,
     application_shutdown_callback,
 )
-from puripuly_heart.cli.host import HostedApplication
+from puripuly_heart.cli.host import HostedApplication, run_headless
+from puripuly_heart.core import windows_process_ownership
 from puripuly_heart.core.lifecycle import SHUTDOWN_PHASE_OWNER_DRAIN_CANCEL
 
 
@@ -265,3 +270,24 @@ async def test_startup_failure_survives_endpoint_and_lease_cleanup_failures(cont
     assert diagnostics.causes[-1].causes[-1].fields["exception_class"] == "RuntimeError"
     assert "private" not in repr(diagnostics)
     host.lease.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("damaged", "reason"), [(False, "settings_unreadable"), (True, "settings_damaged")]
+)
+async def test_window_is_told_whether_settings_are_unreadable_or_damaged(
+    tmp_path, monkeypatch, capsys, damaged, reason
+):
+    monkeypatch.setattr(windows_process_ownership, "retain_current_process_job", lambda: None)
+    settings = tmp_path / "settings.json"
+    if damaged:
+        settings.write_text("{", encoding="utf-8")
+    else:
+        settings.mkdir()
+
+    with pytest.raises(CanonicalSettingsPersistenceError):
+        await run_headless(settings, attended=True)
+
+    announced = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert (announced["state"], announced["reason"]) == ("failed", reason)

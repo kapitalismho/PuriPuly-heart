@@ -21,7 +21,6 @@ final class NativeWindow {
   Future<void> minimize() => _channel.invokeMethod('minimize');
   Future<void> retire() => _channel.invokeMethod('retire');
   Future<void> show() => _channel.invokeMethod('show');
-  Future<void> activate() => _channel.invokeMethod('activate');
   Future<void> destroy() => _channel.invokeMethod('destroy');
   Future<void> title(String text) => _channel.invokeMethod('title', text);
   Future<bool> open(String target) async =>

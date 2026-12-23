@@ -315,6 +315,7 @@
   "core.failed": "起動できませんでした。アプリを再起動してください",
   "core.failed.settings_damaged": "設定ファイルが破損しているため起動できませんでした",
   "core.failed.settings_locked": "設定ファイルに保存できないため起動できませんでした",
+  "core.failed.settings_unreadable": "設定ファイルを読み込めないため起動できませんでした",
   "core.failed.missing": "必要なファイルがありません。アプリを再インストールしてください",
   "core.logs": "ログフォルダーを開く",
   "error.api_key_invalid": "APIキーが無効です",

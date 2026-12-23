@@ -3218,15 +3218,29 @@ class ApplicationControlOwner:
                     "translation_enabled": state.translation_enabled,
                     "runtime_ready": state.translation_runtime_ready,
                 }
-            if enabled and app.dashboard_managed_auth_prompt_kind() not in ("none", ""):
+            effective = {
+                "translation_enabled": state.translation_enabled,
+                "runtime_ready": state.translation_runtime_ready,
+            }
+            failure = app.translation_start_failure()
+            if failure is None:
+                return {"status": "degraded", **effective}
+            if app.dashboard_managed_auth_action() == "prompt":
                 return {
                     "status": "action_required",
                     "action": app.dashboard_managed_auth_prompt_kind(),
                 }
+            if failure != "translation_unavailable":
+                return {"status": "degraded", "reason": failure, **effective}
+            reasons = (
+                await self.preset_readiness.inspect(
+                    (self.settings.require_committed(),), resources=frozenset({"Translation"})
+                )
+            )[0]
             return {
-                "status": "degraded",
-                "translation_enabled": state.translation_enabled,
-                "runtime_ready": state.translation_runtime_ready,
+                "status": "action_required" if reasons else "failed",
+                "error": {"code": failure, **reason_fields(reasons)},
+                **effective,
             }
         if command == "text.submit":
             text = args["text"]

@@ -54,7 +54,6 @@ def _owner(
     runtime_values: list[bool] | None = None,
     dashboard_values: list[bool] | None = None,
     messages: list[tuple[str, dict[str, object]]] | None = None,
-    qq_calls: list[str] | None = None,
     logs: list[tuple[str, str]] | None = None,
     founder_calls: list[str] | None = None,
     clears: list[str] | None = None,
@@ -68,7 +67,6 @@ def _owner(
     runtime_sink_values = runtime_values if runtime_values is not None else []
     dashboard_sink_values = dashboard_values if dashboard_values is not None else []
     message_values = messages if messages is not None else []
-    qq_values = qq_calls if qq_calls is not None else []
     log_values = logs if logs is not None else []
     founder_values = founder_calls if founder_calls is not None else []
     clear_values = clears if clears is not None else []
@@ -113,7 +111,6 @@ def _owner(
         clear_context=lambda: clear_values.append("clear"),
         warmup=warmup,
         message_sink=lambda key, values: message_values.append((key, dict(values))),
-        qq_dialog_sink=lambda: qq_values.append("show"),
         result_sink=lambda _result: None,
         log_basic=lambda message: log_values.append(("basic", message)),
         log_diagnostic=lambda message: log_values.append(("detailed", message)),
@@ -477,28 +474,21 @@ async def test_noninteractive_enable_preserves_action_required_without_gui_or_us
     state_box = [_state(managed_selected=True, managed_release_service_available=True)]
     policies: list[bool] = []
     usage_refreshes: list[str] = []
-    qq_calls: list[str] = []
 
     async def prepare(allow_authorization: bool) -> ManagedTranslationPreparation:
         policies.append(allow_authorization)
-        return ManagedTranslationPreparation(
-            ready=False,
-            message_key="qq_managed_auth.required",
-            show_qq_dialog=True,
-        )
+        return ManagedTranslationPreparation(ready=False)
 
     owner = _owner(
         state_box,
         prepare=prepare,
         usage_refreshes=usage_refreshes,
-        qq_calls=qq_calls,
     )
 
     assert await owner.set_enabled(True, allow_authorization=False) is False
     assert policies == [False]
     assert state_box[0].translation_enabled is False
     assert usage_refreshes == []
-    assert qq_calls == []
 
 
 @pytest.mark.asyncio
@@ -531,7 +521,7 @@ async def test_newer_disable_fences_stale_managed_prepare_result() -> None:
 
 
 @pytest.mark.asyncio
-async def test_managed_failure_refreshes_usage_and_routes_qq_without_message() -> None:
+async def test_managed_failure_without_message_refreshes_usage_and_stays_off() -> None:
     state_box = [
         _state(
             managed_selected=True,
@@ -544,22 +534,18 @@ async def test_managed_failure_refreshes_usage_and_routes_qq_without_message() -
     runtime_values: list[bool] = []
     dashboard_values: list[bool] = []
     messages: list[tuple[str, dict[str, object]]] = []
-    qq_calls: list[str] = []
     logs: list[tuple[str, str]] = []
     owner = _owner(
         state_box,
         preparation=ManagedTranslationPreparation(
             ready=False,
-            message_key="qq_managed_auth.required",
             diagnostics_text="operation=prepare code=required",
-            show_qq_dialog=True,
         ),
         pending=pending,
         usage_refreshes=refreshes,
         runtime_values=runtime_values,
         dashboard_values=dashboard_values,
         messages=messages,
-        qq_calls=qq_calls,
         logs=logs,
     )
 
@@ -570,7 +556,6 @@ async def test_managed_failure_refreshes_usage_and_routes_qq_without_message() -
     assert runtime_values == [False]
     assert dashboard_values == [False]
     assert messages == []
-    assert qq_calls == ["show"]
     assert logs[-1] == (
         "error",
         "[ManagedAuth] operation=prepare code=required",

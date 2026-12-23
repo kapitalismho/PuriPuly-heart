@@ -131,11 +131,16 @@ class _AnchoredListState extends State<AnchoredList> {
     final ids = widget.ids;
     final split = _split;
     final padding = widget.padding;
-    Widget list(int count, int Function(int index) at) => SliverList.builder(
+    int upward(int index) => split - 1 - index;
+    Widget list(
+      int count,
+      int Function(int index) at,
+      int Function(int place) child,
+    ) => SliverList.builder(
       key: ValueKey(_anchor),
       itemCount: count,
       findChildIndexCallback: (key) {
-        final index = at(ids.lastIndexOf((key as ValueKey<String>).value));
+        final index = child(ids.lastIndexOf((key as ValueKey<String>).value));
         return index >= 0 && index < count ? index : null;
       },
       itemBuilder: (context, index) {
@@ -163,12 +168,16 @@ class _AnchoredListState extends State<AnchoredList> {
             SliverPadding(
               key: _newer,
               padding: sides,
-              sliver: list(ids.length - split, (index) => split + index),
+              sliver: list(
+                ids.length - split,
+                (index) => split + index,
+                (place) => place - split,
+              ),
             ),
             SliverPadding(
               key: _older,
               padding: sides.copyWith(top: padding.top),
-              sliver: list(split, (index) => split - 1 - index),
+              sliver: list(split, upward, upward),
             ),
           ],
         ),

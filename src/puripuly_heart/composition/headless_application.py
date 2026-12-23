@@ -285,10 +285,6 @@ class HeadlessApplicationPresentation:
     def on_desktop_overlay_state_changed(self, *args: Any, **kwargs: Any) -> None:
         self._remember("desktop_overlay_state", (args, kwargs))
 
-    def show_qq_managed_auth_dialog(self) -> bool:
-        self._remember("auth_action_required", "qq_browser_authorization")
-        return False
-
     def show_founder_letter_dialog(self) -> bool:
         return False
 

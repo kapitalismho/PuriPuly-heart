@@ -168,6 +168,7 @@ DOMAIN_CODES = (
             "settings_rollback_failed",
             "settings_commit_notification_failed",
             "settings_failure_notification_failed",
+            "settings_read_failed",
             "settings_parse_failed",
             "settings_migration_failed",
             "settings_backup_failed",

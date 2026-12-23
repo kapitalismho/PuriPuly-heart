@@ -96,13 +96,11 @@ class PowerTile extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([
         app.core.dashboard,
-        app.core.phase,
         app.core.catalog,
         app.wanted,
       ]),
       builder: (context, _) {
-        final failed = app.core.phase.value == LinkPhase.failed;
-        final state = look(failed ? null : app.core.dashboard.value, power);
+        final state = look(app.core.dashboard.value, power);
         final wanted = app.wanted.value[power];
         final on = wanted ?? state.on;
         final starting = wanted == true || (wanted == null && state.starting);
@@ -324,8 +322,7 @@ class _DisplayState extends State<Display> {
     final trouble = app.trouble.value;
     final live = app.core.live.value;
     final turn = live?.turn;
-    final failed = app.core.phase.value == LinkPhase.failed;
-    final state = failed ? null : app.core.dashboard.value;
+    final state = app.core.dashboard.value;
     final pressing = state == null ? null : _pressing(state);
     _weigh(
       pressing == null ? null : text.message(pressing),
@@ -372,7 +369,11 @@ class _DisplayState extends State<Display> {
       }
     }
     return _status(switch (state) {
-      null => text(failed ? 'display.disconnected' : 'core.starting'),
+      null => text(
+        app.core.phase.value == LinkPhase.failed
+            ? 'display.disconnected'
+            : 'core.starting',
+      ),
       _ when pressing != null => text.message(pressing),
       _
           when state.talk.state == CaptureTileState.warning &&

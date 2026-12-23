@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 class SettingsPersistenceStatus(str, Enum):
     SUCCESS = "success"
+    READ_FAILED = "read_failed"
     PARSE_FAILED = "parse_failed"
     MIGRATION_FAILED = "migration_failed"
     BACKUP_FAILED = "backup_failed"
@@ -112,9 +113,12 @@ def load_vnext_settings(
 ) -> VNextSettingsLoadResult:
     try:
         original_bytes = path.read_bytes()
+    except OSError as exc:
+        return _failed_load(_error(SettingsPersistenceStatus.READ_FAILED, exc))
+    try:
         source_text = original_bytes.decode("utf-8")
         raw = json.loads(source_text)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+    except ValueError as exc:
         return _failed_load(_error(SettingsPersistenceStatus.PARSE_FAILED, exc))
     if not isinstance(raw, dict):
         return _failed_load(

@@ -633,7 +633,6 @@ class Entry extends StatelessWidget {
     this.readOnly = false,
     this.color,
     this.cursor,
-    this.undo,
   });
 
   final TextEditingController controller;
@@ -655,7 +654,6 @@ class Entry extends StatelessWidget {
   final bool readOnly;
   final Color? color;
   final Color? cursor;
-  final UndoHistoryController? undo;
 
   @override
   Widget build(BuildContext context) => _EntryField(entry: this);
@@ -677,6 +675,7 @@ class _EntryFieldState extends State<_EntryField>
   FocusNode? _own;
   late final _gestures = TextSelectionGestureDetectorBuilder(delegate: this);
   final _scroll = ScrollController();
+  final _undo = UndoHistoryController();
 
   FocusNode get _focus => widget.entry.focusNode ?? (_own ??= FocusNode());
 
@@ -690,6 +689,7 @@ class _EntryFieldState extends State<_EntryField>
   void dispose() {
     _own?.dispose();
     _scroll.dispose();
+    _undo.dispose();
     super.dispose();
   }
 
@@ -709,7 +709,7 @@ class _EntryFieldState extends State<_EntryField>
         key: editableTextKey,
         controller: entry.controller,
         focusNode: _focus,
-        undoController: entry.undo,
+        undoController: _undo,
         scrollController: _scroll,
         style: style,
         strutStyle: strut,
@@ -929,6 +929,7 @@ class _LabelFieldState extends State<LabelField> {
                   ),
                 ),
               Positioned(
+                key: const ValueKey('entry'),
                 left: 30,
                 right: 20,
                 top: 46,

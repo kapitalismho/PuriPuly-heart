@@ -315,6 +315,7 @@
   "core.failed": "시작하지 못했어요. 앱을 다시 실행해 주세요",
   "core.failed.settings_damaged": "설정 파일이 손상되어 시작하지 못했어요",
   "core.failed.settings_locked": "설정 파일에 저장할 수 없어서 시작하지 못했어요",
+  "core.failed.settings_unreadable": "설정 파일을 읽을 수 없어서 시작하지 못했어요",
   "core.failed.missing": "설치 파일이 없어요. 앱을 다시 설치해 주세요",
   "core.logs": "로그 폴더 열기",
   "error.api_key_invalid": "API 키가 유효하지 않아요",

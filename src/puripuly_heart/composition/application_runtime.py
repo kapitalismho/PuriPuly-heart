@@ -2372,7 +2372,6 @@ def compose_application_runtime(
             is_error=True,
             **dict(values),
         ),
-        qq_dialog_sink=presentation.show_qq_managed_auth_dialog,
         founder_dialog=presentation.show_founder_letter_dialog,
         failure_route=maybe_show_founder_letter,
         log_basic=log_basic,

@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -16,19 +17,27 @@ from puripuly_heart.app.services.application_control import ApplicationControlOw
 from puripuly_heart.app.services.audio_levels import AudioLevelMeters
 from puripuly_heart.app.services.chatgpt_account import ChatGptAccountOwner
 from puripuly_heart.app.services.client_state import service as client_service
+from puripuly_heart.app.services.managed.managed_usage import ManagedUsageMetadataResult
 from puripuly_heart.app.services.provider.provider_credential_verification import (
     ProviderCredentialVerificationInteractionOwner,
 )
+from puripuly_heart.app.services.translation_enable import ManagedTranslationPreparation
+from puripuly_heart.app.wiring.wiring_managed_account import ManagedUsageRuntimeAdapter
+from puripuly_heart.app.wiring.wiring_managed_auth_factory import ManagedTranslationRuntimeAdapter
+from puripuly_heart.app.wiring.wiring_secrets_factory import create_secret_store
 from puripuly_heart.cli import session as client_session
 from puripuly_heart.cli.host import HostedApplication
 from puripuly_heart.composition.client_presentation import ClientPresentation
 from puripuly_heart.composition.headless_application import compose_headless_application
+from puripuly_heart.config.settings_vnext.facade import load_vnext_settings, save_vnext_settings
 from puripuly_heart.core.asr_worker import ASRWorkerDevice
 from puripuly_heart.core.control_instance import acquire
+from puripuly_heart.core.openrouter.openrouter_metadata import OpenRouterKeyMetadata
 from puripuly_heart.core.telemetry import HttpAppActiveDayTelemetryClient
 from puripuly_heart.protocol.schema import validate
 from scripts.protocol.client import CoreClient, ProtocolFailure
 from tests.app.test_application_control_contract import isolated_settings
+from tests.app.test_voice_decision_routes import managed
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows control instance lease")
 
@@ -37,7 +46,7 @@ SECRET = "sk-synthetic-private-0123456789"
 
 
 @asynccontextmanager
-async def running_core(tmp_path, monkeypatch, *, attended=False):
+async def running_core(tmp_path, monkeypatch, *, attended=False, prepare=None):
     monkeypatch.setenv("PURIPULY_HEART_SECRETS_PASSPHRASE", "isolated-test-passphrase")
     monkeypatch.setattr(
         client_service,
@@ -56,6 +65,8 @@ async def running_core(tmp_path, monkeypatch, *, attended=False):
     monkeypatch.setattr(client_service.ClientService, "_after_launch", nothing)
     config = tmp_path / "settings.json"
     isolated_settings(config)
+    if prepare is not None:
+        prepare(config)
     presentation = ClientPresentation()
     with acquire(config) as lease:
         host = HostedApplication(
@@ -236,6 +247,114 @@ async def test_talk_asks_again_for_a_rejected_key_but_not_for_one_never_checked(
             choices = client.sections["choices"]["fields"]["recognition.self"]["options"]
             choice = next(option for option in choices if option["value"] == "deepgram")
             assert choice["needs"] == needed
+
+
+def with_translation(**values):
+    def prepare(config):
+        settings = load_vnext_settings(config).settings
+        translation = replace(settings.intent.translation, **values)
+        settings = replace(settings, intent=replace(settings.intent, translation=translation))
+        assert save_vnext_settings(config, settings).ok
+
+    return prepare
+
+
+def signed_in_to_the_managed_connection(config):
+    with_translation(
+        model="gemma4_26b_31b", connection="managed", openrouter_selected_source="managed"
+    )(config)
+    connection, secrets = managed("discord")
+    settings = load_vnext_settings(config).settings
+    settings = replace(settings, state=replace(settings.state, managed_connection=connection))
+    assert save_vnext_settings(config, settings).ok
+    store = create_secret_store(settings.intent.secrets, config_path=config)
+    for key, value in secrets.items():
+        store.set(key, value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("selection", "reason", "needs"),
+    [
+        (
+            {"model": "gpt_6_luna", "connection": "official_byok"},
+            "availability.credential_missing",
+            {"kind": "credential", "id": "openai_api_key"},
+        ),
+        (
+            {
+                "model": "custom_http",
+                "connection": "custom_http",
+                "http_extension_id": "removed",
+            },
+            "availability.extension_missing",
+            {"kind": "extension", "id": "removed"},
+        ),
+    ],
+)
+async def test_translation_that_cannot_start_names_what_the_selected_model_lacks(
+    tmp_path, monkeypatch, selection, reason, needs
+):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    async with running_core(tmp_path, monkeypatch, prepare=with_translation(**selection)) as host:
+        async with CoreClient(endpoint(host)) as client:
+            refused = (await client.command("translation.set", enabled=True))["operation"]
+            assert refused["status"] == "action_required"
+            assert refused["message"]["id"] == reason
+            assert refused["needs"] == needs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("connection", "account"), [("managed", "discord"), ("managed_china", "qq")]
+)
+async def test_translation_asks_to_sign_in_while_the_managed_connection_has_no_account(
+    tmp_path, monkeypatch, connection, account
+):
+    prepare = with_translation(
+        model="deepseek_v4_flash_41", connection=connection, openrouter_selected_source="managed"
+    )
+    async with running_core(tmp_path, monkeypatch, prepare=prepare) as host:
+        async with CoreClient(endpoint(host)) as client:
+            refused = (await client.command("translation.set", enabled=True))["operation"]
+            assert refused["status"] == "action_required"
+            assert refused["needs"] == {"kind": "account", "id": account}
+            control = host.clients.control
+            accepted = await control.submit("translation.set", {"enabled": True}, request_id="cli")
+            receipt = await control.wait(accepted["operation_id"])
+            assert (receipt["status"], receipt["action"]) == ("action_required", account)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exhausted", [True, False])
+async def test_failed_managed_start_never_asks_a_signed_in_user_to_sign_in(
+    tmp_path, monkeypatch, exhausted
+):
+    async def usage(_adapter):
+        return ManagedUsageMetadataResult(
+            key_available=True,
+            metadata=OpenRouterKeyMetadata(
+                limit_usd=1, remaining_usd=0 if exhausted else 1, usage_usd=1 if exhausted else 0
+            ),
+        )
+
+    async def refused(_adapter, allow_authorization=True):
+        return ManagedTranslationPreparation(ready=False, message_key="discord_auth.error.retry")
+
+    monkeypatch.setattr(ManagedUsageRuntimeAdapter, "fetch_metadata", usage)
+    monkeypatch.setattr(ManagedTranslationRuntimeAdapter, "prepare", refused)
+    prepare = signed_in_to_the_managed_connection
+    async with running_core(tmp_path, monkeypatch, prepare=prepare) as host:
+        async with CoreClient(endpoint(host)) as client:
+            result = (await client.command("translation.set", enabled=True))["operation"]
+            assert result["needs"] is None
+            assert client.sections["dashboard"]["translation"]["on"] is False
+            assert client.sections["launch"]["founder_letter"] is exhausted
+            assert result["code"] == (
+                "managed_trial_exhausted" if exhausted else "discord_auth.error.retry"
+            )
+            told = [alert["message"]["id"] for alert in client.sections["alerts"]]
+            assert told == ([] if exhausted else ["discord_auth.error.retry"])
 
 
 @pytest.mark.asyncio

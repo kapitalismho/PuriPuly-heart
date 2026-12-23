@@ -748,6 +748,7 @@ _BOUNDARIES = (
             "settings_restore",
             "temporary_cleanup",
             "load",
+            "read_failed",
             "parse_failed",
             "migration_failed",
             "backup_failed",

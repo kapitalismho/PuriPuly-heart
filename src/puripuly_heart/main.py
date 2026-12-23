@@ -181,6 +181,7 @@ def _installer_preference_failure_category(status: object) -> str:
     value = getattr(status, "value", status)
     category = str(value).rsplit(".", maxsplit=1)[-1].lower()
     if category in {
+        "read_failed",
         "parse_failed",
         "migration_failed",
         "backup_failed",

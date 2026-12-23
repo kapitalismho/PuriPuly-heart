@@ -779,7 +779,7 @@ async def test_ready_preset_reconciles_retained_on_without_enabling_capture_or_a
     )
     assert selected["status"] == "degraded"
     failed_enable = await operation(app, "translation.set", {"enabled": True}, "retain-on")
-    assert failed_enable["status"] == "action_required"
+    assert failed_enable["status"] == "failed"
     assert not app.state().translation_enabled
     before = (await app.control().query("capture.channels", {}))["channels"]
     consent = app.compatibility_settings().state.peer_translation

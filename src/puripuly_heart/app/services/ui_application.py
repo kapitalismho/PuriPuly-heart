@@ -625,6 +625,9 @@ class UiApplicationBoundary:
         await self._publish_osc_state()
         return result
 
+    def translation_start_failure(self) -> str | None:
+        return self._input_runtime.translation_start_failure()
+
     async def set_stt_enabled(self, enabled: bool) -> object:
         await self._yield_audio_test_capture("self", enabled)
         result = await self._input_runtime.set_stt_enabled(enabled)

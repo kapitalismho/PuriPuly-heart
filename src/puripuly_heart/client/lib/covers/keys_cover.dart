@@ -461,7 +461,7 @@ class _KeySheetState extends State<_KeySheet> {
     if (!mounted || check != _check) {
       return;
     }
-    if (!close) {
+    if (!close || _again && _typed.text.isNotEmpty) {
       setState(() => _work = KeyWork.idle);
     } else if (CoverScope.isOpen(context)) {
       app.nav.close(page: widget.page, wash: widget.page.warn);

@@ -108,7 +108,6 @@ class RuntimeHarness:
             warmup=self.warmup,
             teardown=self.teardown,
             message_sink=lambda *_args: None,
-            qq_dialog_sink=lambda: None,
             result_sink=lambda _value: None,
             log_basic=lambda _message: None,
             log_diagnostic=lambda _message: None,
