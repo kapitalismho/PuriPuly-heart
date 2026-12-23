@@ -22,7 +22,14 @@ double fittedSize(
     textAlign: align,
   );
   painter
-    ..text = span(from)
+    ..text = lines == 1
+        ? span(from)
+        : TextSpan(
+            children: [
+              span(from),
+              const TextSpan(text: '\n'),
+            ],
+          )
     ..layout();
   final wide = lines == 1 ? painter.width - 1 : painter.minIntrinsicWidth;
   final widest = wide <= maxWidth

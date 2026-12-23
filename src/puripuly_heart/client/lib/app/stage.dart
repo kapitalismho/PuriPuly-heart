@@ -63,7 +63,6 @@ class _BoardState extends State<Board> {
     final nav = context.app.nav;
     return EnterScope(
       animate: _enters,
-      fromPress: _grows,
       child: ListenableBuilder(
         listenable: nav,
         builder: (context, _) => Stack(
@@ -74,6 +73,7 @@ class _BoardState extends State<Board> {
                 key: ValueKey(panel.id),
                 spec: panel,
                 shown: nav.page,
+                enter: _enters,
                 grow: _grows,
               ),
           ],
@@ -96,11 +96,13 @@ class _PanelView extends StatefulWidget {
     super.key,
     required this.spec,
     required this.shown,
+    required this.enter,
     required this.grow,
   });
 
   final PanelSpec spec;
   final int shown;
+  final bool enter;
   final bool grow;
 
   @override
@@ -192,7 +194,11 @@ class _PanelViewState extends State<_PanelView>
   Widget build(BuildContext context) {
     final spec = widget.spec;
     final growing = _from.size != _to.size;
-    Widget body = RepaintBoundary(child: spec.child);
+    Widget body = EnterScope(
+      animate: widget.enter,
+      fromPress: widget.grow,
+      child: RepaintBoundary(child: spec.child),
+    );
     if (spec.page != null) {
       body = AnimatedBuilder(
         animation: _motion,
@@ -219,9 +225,8 @@ class _PanelViewState extends State<_PanelView>
         final full =
             changing && !_sprouting && !(spec.live && _from.width == _to.width);
         Widget view = OverflowBox(
-          alignment: _sprouting ? Alignment.topCenter : Alignment.center,
-          minWidth: changing ? _to.width : null,
-          maxWidth: changing ? _to.width : null,
+          minWidth: full ? _to.width : null,
+          maxWidth: full ? _to.width : null,
           minHeight: full ? _to.height : null,
           maxHeight: full ? _to.height : null,
           child: child,

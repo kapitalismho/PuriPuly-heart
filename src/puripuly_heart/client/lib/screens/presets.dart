@@ -148,8 +148,8 @@ class _ColumnState extends State<_Column> {
           Positioned(
             left: 26,
             right: 84,
-            top: 24,
-            child: FitText(presetName(text, entry), size: 28, height: 1.3),
+            top: 26,
+            child: FitText(presetName(text, entry), size: 28),
           ),
           if (state != null)
             Positioned(

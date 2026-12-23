@@ -237,12 +237,12 @@ class _RenderEnter extends RenderProxyBox {
       super.paint(context, offset);
       return;
     }
+    final from = _from ??= _start();
     final elapsed = clock.value - start;
     if (elapsed <= 0) {
       return;
     }
     final progress = curve.transform((elapsed / length).clamp(0, 1));
-    final from = _from ??= _start();
     layer = context.pushOpacity(
       offset + from * (1 - progress),
       (progress.clamp(0, 1) * 255).round(),

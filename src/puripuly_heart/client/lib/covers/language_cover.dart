@@ -183,11 +183,16 @@ class _LanguageSheetState extends State<_LanguageSheet> {
             alignment: Alignment.centerLeft,
             child: Row(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
               children: [
-                Glyph(
-                  row == 0 ? Icons$.mic : Icons$.headset,
-                  size: 40,
-                  color: tones.label,
+                Transform.translate(
+                  offset: const Offset(0, 5),
+                  child: Glyph(
+                    row == 0 ? Icons$.mic : Icons$.headset,
+                    size: 40,
+                    color: tones.label,
+                  ),
                 ),
                 const SizedBox(width: 18),
                 ...side(row * 2),

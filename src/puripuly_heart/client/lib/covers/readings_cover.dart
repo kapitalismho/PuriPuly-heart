@@ -102,7 +102,7 @@ class _ReadingKey extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Slab(
-    kind: keyKind(context, depth: 16, strong: true),
+    kind: keyKind(context, depth: 16, strong: true, calm: true),
     height: 640,
     on: on,
     onTap: onTap,
@@ -149,7 +149,12 @@ class _ReadingKey extends StatelessWidget {
             ),
           ),
           if (note.isNotEmpty)
-            FitText(note, size: 26, color: on ? null : Tones.of(context).label),
+            FitText(
+              note,
+              size: 26,
+              height: 1.12,
+              color: on ? null : Tones.of(context).label,
+            ),
         ],
       ),
     ),

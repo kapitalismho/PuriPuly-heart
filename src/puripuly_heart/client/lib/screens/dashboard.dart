@@ -34,13 +34,12 @@ class DashboardScreen extends StatelessWidget {
         for (final (index, power) in Power.values.indexed)
           PanelSpec(
             id: power.name,
-            box:
-                quarters[switch (power) {
-                  Power.talk => 0,
-                  Power.listen => 1,
-                  Power.translation => 2,
-                  Power.captions => 3,
-                }],
+            box: switch (power) {
+              Power.talk => quarters[0],
+              Power.listen => _LinkBehind.box,
+              Power.translation => quarters[2],
+              Power.captions => quarters[3],
+            },
             child: PowerTile(Power.values[index]),
           ),
         PanelSpec(
@@ -172,6 +171,8 @@ class _WarnShakeState extends State<_WarnShake> {
 class _LinkBehind extends StatefulWidget {
   const _LinkBehind({required this.linked, required this.child});
 
+  static const box = Rect.fromLTWH(252, 0, 240, 339);
+
   final bool linked;
   final Widget child;
 
@@ -182,6 +183,7 @@ class _LinkBehind extends StatefulWidget {
 class _LinkBehindState extends State<_LinkBehind> {
   static const _peek = 72.0;
   static const _tuck = 32.0;
+  static const _foot = 16.0;
 
   bool _hover = false;
 
@@ -200,7 +202,7 @@ class _LinkBehindState extends State<_LinkBehind> {
               left: 12,
               right: 12,
               bottom: 0,
-              height: _peek + _tuck - 16,
+              height: _peek + _tuck,
               child: AnimatedOpacity(
                 duration: Time.hover,
                 curve: Curve$.out,
@@ -232,7 +234,7 @@ class _LinkBehindState extends State<_LinkBehind> {
             left: 0,
             right: 0,
             top: 0,
-            bottom: shown ? _peek : 0,
+            bottom: _foot + (shown ? _peek : 0),
             child: widget.child,
           ),
         ],
@@ -415,9 +417,9 @@ class _DisplayState extends State<Display> {
       children: [
         Positioned(
           left: 40,
-          right: 40,
-          top: 30,
-          height: 204,
+          right: 32,
+          top: 32,
+          height: 206,
           child: ListenableBuilder(
             listenable: Listenable.merge([
               app.core.dashboard,
@@ -451,7 +453,7 @@ class _DisplayState extends State<Display> {
                 shown.text,
                 size: 48,
                 cap: shown.translated ? _cap : null,
-                height: 1.36,
+                height: 1.43,
                 language: shown.language,
                 marked: shown.translated,
                 color: shown.source ? tones.label : tones.on,
@@ -459,6 +461,9 @@ class _DisplayState extends State<Display> {
               );
               return Rise(
                 key: key,
+                by: 7,
+                duration: const Duration(milliseconds: 260),
+                curve: Curve$.cubic,
                 child: action?.label == null
                     ? Align(
                         alignment: Alignment.topLeft,
@@ -477,6 +482,7 @@ class _DisplayState extends State<Display> {
                               onTap: () => app.actOn(action.id),
                             ),
                           ),
+                          const SizedBox(height: 4),
                         ],
                       ),
               );

@@ -358,6 +358,7 @@ class _OverlayScreenState extends State<OverlayScreen> {
               right: 28,
               bottom: 30,
               child: EnterScope(
+                fromPress: app.nav.fold == null,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,

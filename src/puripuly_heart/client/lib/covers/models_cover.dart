@@ -77,30 +77,34 @@ class _ModelsSheetState extends State<_ModelsSheet> {
       fit: StackFit.expand,
       children: [
         SheetTop(
-          child: Row(
-            spacing: 48,
-            children: [
-              Flexible(
-                child: FitText(
-                  text('settings.model_assets'),
-                  size: 44,
-                  height: 1.3,
-                ),
-              ),
-              Expanded(
-                child: ValueListenableBuilder(
-                  valueListenable: app.core.models,
-                  builder: (context, models, _) => FitText(
-                    _message(app, models),
-                    size: 22,
-                    lines: 2,
-                    height: 1.25,
-                    align: TextAlign.right,
-                    color: Tones.of(context).primary,
+          child: ValueListenableBuilder(
+            valueListenable: app.core.models,
+            builder: (context, models, _) {
+              final message = _message(app, models);
+              return Row(
+                spacing: 48,
+                children: [
+                  Flexible(
+                    child: FitText(
+                      text('settings.model_assets'),
+                      size: 44,
+                      height: 1.3,
+                    ),
                   ),
-                ),
-              ),
-            ],
+                  if (message.isNotEmpty)
+                    Expanded(
+                      child: FitText(
+                        message,
+                        size: 22,
+                        lines: 2,
+                        height: 1.25,
+                        align: TextAlign.right,
+                        color: Tones.of(context).primary,
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
         SheetBody(

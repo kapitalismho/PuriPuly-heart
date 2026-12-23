@@ -162,6 +162,7 @@ class KeyCap extends StatelessWidget {
         depth: depth ?? size.depth,
         tone: tone,
         strong: strong,
+        calm: size == KeySize.middle,
       ),
       on: on,
       held: held,
@@ -1172,7 +1173,7 @@ class FlatWord extends StatelessWidget {
   Widget build(BuildContext context) => WordButton(
     onTap: onTap,
     ink: ink,
-    hoverInk: ink,
+    hoverInk: ink?.withValues(alpha: 1),
     label: label,
     builder: (context, hover, down) => FitText(label, size: size, align: align),
   );

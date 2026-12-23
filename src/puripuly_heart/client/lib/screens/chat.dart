@@ -1326,7 +1326,7 @@ class _Record extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
           child: Text(
             entry.time,
-            style: base.copyWith(fontSize: 16, height: 1.2, color: tones.label),
+            style: base.copyWith(fontSize: 16, color: tones.label),
           ),
         ),
       ],

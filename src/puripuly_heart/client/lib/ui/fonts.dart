@@ -130,10 +130,14 @@ String keepWords(String text) {
   if (_kana.hasMatch(whole)) {
     return _join(whole, _joinsJapanese);
   }
-  return whole;
+  return whole.replaceAllMapped(
+    _shortBracket,
+    (match) => _join(match[0]!, (_, _, _) => true),
+  );
 }
 
 final _loneEnd = RegExp(r' (?=\S$)');
+final _shortBracket = RegExp(r'（[^（）\s]{1,6}）');
 
 String _join(String text, bool Function(int before, int rune, int run) joins) {
   final joined = StringBuffer();

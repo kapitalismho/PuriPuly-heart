@@ -118,7 +118,11 @@ class _PhotoScreenState extends State<PhotoScreen> {
               color: Tones.of(context).surface,
               child: _swaps == 0
                   ? stage
-                  : EnterScope(key: ValueKey(_swaps), child: stage),
+                  : EnterScope(
+                      key: ValueKey(_swaps),
+                      fromPress: false,
+                      child: stage,
+                    ),
             ),
           ],
         );

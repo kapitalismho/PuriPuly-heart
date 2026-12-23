@@ -504,12 +504,15 @@ final class AppModel {
 
   bool resting(PresetSlot slot) => slot.running && !core.settings.holding;
 
-  int? _nextPreset;
+  final nextPreset = ValueNotifier<int?>(null);
   Future<bool>? _applying;
 
   Future<bool> applyPreset(int number) {
-    _nextPreset = number;
-    return _applying ??= _applyPresets().whenComplete(() => _applying = null);
+    nextPreset.value = number;
+    return _applying ??= _applyPresets().whenComplete(() {
+      _applying = null;
+      nextPreset.value = null;
+    });
   }
 
   Future<bool> createPreset(int number) async {
@@ -532,21 +535,21 @@ final class AppModel {
   }
 
   Future<bool> _applyPresets() async {
-    var done = false;
     await settleChoices();
-    for (var number = _nextPreset; number != null; number = _nextPreset) {
-      final chosen = number;
-      _nextPreset = null;
-      done = await recorded(
+    while (true) {
+      final number = nextPreset.value!;
+      final done = await recorded(
         () => core.run(
           PresetsApplyCommand(
-            slot: chosen,
-            slotRevision: slot(chosen)!.revision,
+            slot: number,
+            slotRevision: slot(number)!.revision,
           ),
         ),
       );
+      if (nextPreset.value == number) {
+        return done;
+      }
     }
-    return done;
   }
 
   Future<void> power(Power power, {required bool on, bool? accept}) async {

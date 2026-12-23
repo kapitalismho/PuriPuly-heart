@@ -99,7 +99,8 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
 
   late final AppModel _app = context.app;
   PresetsState? get _presets => _app.core.presets.value;
-  int get _at => _visiting ?? _presets?.activeSlot ?? 1;
+  int get _at =>
+      _visiting ?? _app.nextPreset.value ?? _presets?.activeSlot ?? 1;
 
   @override
   void initState() {
@@ -246,6 +247,7 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
       _app.core.settings,
       _app.core.catalog,
       _app.core.choices,
+      _app.nextPreset,
     ]),
     builder: (context, _) => _build(context),
   );
@@ -485,7 +487,7 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
       offset: Offset(0, shown ? (second ? 13 / 306 : 7 / 320) : 0),
       child: AnimatedOpacity(
         duration: shown ? Time.hover : const Duration(milliseconds: 150),
-        opacity: shown ? 1 : 0,
+        opacity: shown ? (second ? .9 : 1) : 0,
         child: Pressable(
           focusable: false,
           onTap: () => _go(second ? -1 : 1, Offset(0, second ? 1 : -1)),
@@ -566,7 +568,7 @@ class _Plus extends StatelessWidget {
           scale: down ? .97 : (hover ? 1.08 : 1),
           child: InkFade(
             color: hover ? tones.primary : tones.label,
-            child: const Glyph(Icons$.add, size: 62),
+            child: const Glyph(Icons$.plus, size: 62),
           ),
         ),
       ),
@@ -1060,13 +1062,17 @@ class SwapKey extends StatelessWidget {
         onTap: onTap,
         radius: 12,
         label: context.app.text('dashboard.swap_languages'),
-        builder: (context, hover, down) => Center(
-          child: AnimatedOpacity(
-            duration: const Duration(milliseconds: 150),
-            opacity: hover ? 1 : (ink == null ? .6 : .5),
-            child: InkFade(
-              color: hover ? tones.primary : ink ?? tones.label,
-              child: DrawnIcon(Drawn.arrow, size: size),
+        builder: (context, hover, down) => OverflowBox(
+          alignment: Alignment.centerLeft,
+          maxWidth: math.max(width, size),
+          child: Center(
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 150),
+              opacity: hover ? 1 : (ink == null ? .6 : .5),
+              child: InkFade(
+                color: hover ? tones.primary : ink ?? tones.label,
+                child: DrawnIcon(Drawn.arrow, size: size),
+              ),
             ),
           ),
         ),
