@@ -25,7 +25,6 @@ tokio.workspace = true
 url = "2"
 
 [dev-dependencies]
-puripuly-models.workspace = true
 anyhow.workspace = true
 quint-connect = "=0.1.2"
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
