@@ -111,6 +111,10 @@ final class SettingsModel extends ChangeNotifier {
     withheld = state.withheld.toSet();
     _saved = values;
     notifyListeners();
+    review();
+  }
+
+  void review() {
     if (holding) {
       unawaited(_look());
     }
@@ -157,9 +161,7 @@ final class SettingsModel extends ChangeNotifier {
         }
       }
       notifyListeners();
-      if (holding) {
-        unawaited(_look());
-      }
+      review();
     }
     return reply;
   }
@@ -369,6 +371,8 @@ final class CoreState {
         catalog.value = Catalog(locale);
       }
       _keep();
+    } else if (sections.choices != null) {
+      settings.review();
     }
     _put(dashboard, sections.dashboard);
     _put(notices, sections.notices);

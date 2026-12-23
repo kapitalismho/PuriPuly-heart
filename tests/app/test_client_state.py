@@ -626,6 +626,24 @@ async def test_placement_command_outliving_its_client_leaves_no_placement_behind
 
 
 @pytest.mark.asyncio
+async def test_quick_changes_from_one_client_are_all_kept(tmp_path, monkeypatch):
+    changes = {"languages.target": "ja", "languages.source": "en", "overlay.background_alpha": 0.5}
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            replies = await asyncio.gather(
+                *(
+                    client.command(
+                        "settings.apply", revision=client.revision, changes={field: value}
+                    )
+                    for field, value in changes.items()
+                )
+            )
+            assert [reply["operation"]["status"] for reply in replies] == ["applied"] * 3
+            values = client.sections["settings"]["values"]
+            assert {field: values[field] for field in changes} == changes
+
+
+@pytest.mark.asyncio
 async def test_change_based_on_an_outdated_revision_is_refused(tmp_path, monkeypatch):
     async with running_core(tmp_path, monkeypatch) as host:
         async with CoreClient(endpoint(host)) as first, CoreClient(endpoint(host)) as second:
