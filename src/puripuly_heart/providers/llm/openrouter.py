@@ -383,7 +383,9 @@ class HttpxOpenRouterClient:
 
         async with self._client_lock:
             if self._client is None:
-                self._client = network_clients.external_async_client(timeout=self.timeout)
+                self._client = network_clients.external_async_client(
+                    timeout=self.timeout, limits=network_clients.KEEPALIVE_LIMITS
+                )
             return self._client
 
     def _build_request_body(
