@@ -1,0 +1,8222 @@
+{
+ "models": [
+  {
+   "provider": "local_cpu_auto",
+   "language": "en",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "en",
+   "auto": "en"
+  },
+  {
+   "provider": "local_cpu_auto",
+   "language": "en-US",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "en",
+   "auto": "en"
+  },
+  {
+   "provider": "local_cpu_auto",
+   "language": "ja",
+   "model": "kanaria-v1.0-ja-q8",
+   "manual": "ja",
+   "auto": null
+  },
+  {
+   "provider": "local_cpu_auto",
+   "language": "JA",
+   "model": "kanaria-v1.0-ja-q8",
+   "manual": "ja",
+   "auto": null
+  },
+  {
+   "provider": "local_cpu_auto",
+   "language": "ko",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "ko",
+   "auto": "ko"
+  },
+  {
+   "provider": "local_cpu_auto",
+   "language": "zh",
+   "model": "fun-asr-nano-2512-q8-0-transcribe-cpu",
+   "manual": "zh",
+   "auto": null
+  },
+  {
+   "provider": "local_cpu_auto",
+   "language": "zh-CN",
+   "model": "fun-asr-nano-2512-q8-0-transcribe-cpu",
+   "manual": "zh",
+   "auto": null
+  },
+  {
+   "provider": "local_cpu_auto",
+   "language": "zh_TW",
+   "model": "fun-asr-nano-2512-q8-0-transcribe-cpu",
+   "manual": null,
+   "auto": null
+  },
+  {
+   "provider": "local_cpu_auto",
+   "language": " zh-TW ",
+   "model": "fun-asr-nano-2512-q8-0-transcribe-cpu",
+   "manual": "zh",
+   "auto": null
+  },
+  {
+   "provider": "local_cpu_auto",
+   "language": "ru",
+   "model": "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
+   "manual": null,
+   "auto": null
+  },
+  {
+   "provider": "local_cpu_auto",
+   "language": "vi",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "vi",
+   "auto": "vi"
+  },
+  {
+   "provider": "local_cpu_auto",
+   "language": "th",
+   "model": null
+  },
+  {
+   "provider": "local_cpu_auto",
+   "language": "pt-BR",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "pt",
+   "auto": "pt"
+  },
+  {
+   "provider": "local_cpu_auto",
+   "language": "",
+   "model": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": "en",
+   "model": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": "en-US",
+   "model": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": "ja",
+   "model": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": "JA",
+   "model": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": "ko",
+   "model": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": "zh",
+   "model": "fun-asr-nano-2512-q8-0-transcribe-cpu",
+   "manual": "zh",
+   "auto": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": "zh-CN",
+   "model": "fun-asr-nano-2512-q8-0-transcribe-cpu",
+   "manual": "zh",
+   "auto": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": "zh_TW",
+   "model": "fun-asr-nano-2512-q8-0-transcribe-cpu",
+   "manual": null,
+   "auto": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": " zh-TW ",
+   "model": "fun-asr-nano-2512-q8-0-transcribe-cpu",
+   "manual": "zh",
+   "auto": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": "ru",
+   "model": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": "vi",
+   "model": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": "th",
+   "model": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": "pt-BR",
+   "model": null
+  },
+  {
+   "provider": "local_fun_asr_nano",
+   "language": "",
+   "model": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": "en",
+   "model": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": "en-US",
+   "model": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": "ja",
+   "model": "kanaria-v1.0-ja-q8",
+   "manual": "ja",
+   "auto": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": "JA",
+   "model": "kanaria-v1.0-ja-q8",
+   "manual": "ja",
+   "auto": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": "ko",
+   "model": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": "zh",
+   "model": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": "zh-CN",
+   "model": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": "zh_TW",
+   "model": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": " zh-TW ",
+   "model": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": "ru",
+   "model": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": "vi",
+   "model": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": "th",
+   "model": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": "pt-BR",
+   "model": null
+  },
+  {
+   "provider": "local_kanaria_ja",
+   "language": "",
+   "model": null
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": "en",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "en",
+   "auto": "en"
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": "en-US",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "en",
+   "auto": "en"
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": "ja",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "ja",
+   "auto": "ja"
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": "JA",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "ja",
+   "auto": "ja"
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": "ko",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "ko",
+   "auto": "ko"
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": "zh",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "zh",
+   "auto": "zh"
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": "zh-CN",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "zh",
+   "auto": "zh"
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": "zh_TW",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "zh",
+   "auto": "zh"
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": " zh-TW ",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "zh",
+   "auto": "zh"
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": "ru",
+   "model": null
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": "vi",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "vi",
+   "auto": "vi"
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": "th",
+   "model": null
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": "pt-BR",
+   "model": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+   "manual": "pt",
+   "auto": "pt"
+  },
+  {
+   "provider": "local_cohere_nano",
+   "language": "",
+   "model": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": "en",
+   "model": "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
+   "manual": null,
+   "auto": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": "en-US",
+   "model": "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
+   "manual": null,
+   "auto": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": "ja",
+   "model": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": "JA",
+   "model": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": "ko",
+   "model": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": "zh",
+   "model": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": "zh-CN",
+   "model": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": "zh_TW",
+   "model": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": " zh-TW ",
+   "model": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": "ru",
+   "model": "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
+   "manual": null,
+   "auto": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": "vi",
+   "model": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": "th",
+   "model": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": "pt-BR",
+   "model": null
+  },
+  {
+   "provider": "local_gigaam",
+   "language": "",
+   "model": null
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": "en",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": "en",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": "en-US",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": "en",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": "ja",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": "ja",
+   "manual_joins": [
+    false,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": "JA",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": "ja",
+   "manual_joins": [
+    false,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": "ko",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": "ko",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": "zh",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": "zh",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": "zh-CN",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": "zh",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": "zh_TW",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": null,
+   "manual_joins": [
+    false,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": " zh-TW ",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": "zh",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": "ru",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": null,
+   "manual_joins": [
+    false,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": "vi",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": null,
+   "manual_joins": [
+    false,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": "th",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": null,
+   "manual_joins": [
+    false,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": "pt-BR",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": null,
+   "manual_joins": [
+    false,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_qwen_gpu",
+   "language": "",
+   "model": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+   "manual": null,
+   "manual_joins": [
+    false,
+    false
+   ],
+   "auto": null,
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": "en",
+   "model": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+   "manual": "en",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": "en",
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": "en-US",
+   "model": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+   "manual": "en",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": "en",
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": "ja",
+   "model": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+   "manual": "ja",
+   "manual_joins": [
+    false,
+    false
+   ],
+   "auto": "ja",
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": "JA",
+   "model": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+   "manual": "ja",
+   "manual_joins": [
+    false,
+    false
+   ],
+   "auto": "ja",
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": "ko",
+   "model": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+   "manual": "ko",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": "ko",
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": "zh",
+   "model": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+   "manual": "zh",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": "zh",
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": "zh-CN",
+   "model": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+   "manual": "zh",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": "zh",
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": "zh_TW",
+   "model": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+   "manual": "zh",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": "zh",
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": " zh-TW ",
+   "model": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+   "manual": "zh",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": "zh",
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": "ru",
+   "model": null
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": "vi",
+   "model": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+   "manual": "vi",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": "vi",
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": "th",
+   "model": null
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": "pt-BR",
+   "model": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+   "manual": "pt",
+   "manual_joins": [
+    true,
+    false
+   ],
+   "auto": "pt",
+   "auto_joins": [
+    false,
+    false
+   ]
+  },
+  {
+   "provider": "local_cohere_gpu",
+   "language": "",
+   "model": null
+  }
+ ],
+ "readings": [
+  {
+   "word": "カナリア",
+   "readings": [
+    "かなりあ"
+   ]
+  },
+  {
+   "word": "ｶﾅﾘｱ",
+   "readings": [
+    "かなりあ"
+   ]
+  },
+  {
+   "word": "ヴァーチャル",
+   "readings": [
+    "ゔぁーちゃる"
+   ]
+  },
+  {
+   "word": "ヷヸヹヺ",
+   "readings": [
+    "わ゙ゐ゙ゑ゙を゙"
+   ]
+  },
+  {
+   "word": "ヽヾ",
+   "readings": [
+    "ゝゞ"
+   ]
+  },
+  {
+   "word": "ゝゞ",
+   "readings": [
+    "ゝゞ"
+   ]
+  },
+  {
+   "word": "ひらがなー",
+   "readings": [
+    "ひらがなー"
+   ]
+  },
+  {
+   "word": "がぎぐ",
+   "readings": [
+    "がぎぐ"
+   ]
+  },
+  {
+   "word": "が",
+   "readings": [
+    "が"
+   ]
+  },
+  {
+   "word": "ゟ",
+   "readings": [
+    "より"
+   ]
+  },
+  {
+   "word": "・",
+   "readings": []
+  },
+  {
+   "word": "漢字",
+   "readings": []
+  },
+  {
+   "word": "ABC",
+   "readings": []
+  },
+  {
+   "word": "カナa",
+   "readings": []
+  },
+  {
+   "word": "ヶヵ",
+   "readings": [
+    "ゖゕ"
+   ]
+  },
+  {
+   "word": " ア",
+   "readings": []
+  },
+  {
+   "word": "",
+   "readings": []
+  }
+ ],
+ "invented": [
+  {
+   "text": "leşme",
+   "known": true
+  },
+  {
+   "text": "acia",
+   "known": true
+  },
+  {
+   "text": " acia ",
+   "known": true
+  },
+  {
+   "text": "Acia",
+   "known": false
+  },
+  {
+   "text": "acia.",
+   "known": false
+  },
+  {
+   "text": "leşme acia",
+   "known": false
+  },
+  {
+   "text": "",
+   "known": false
+  }
+ ],
+ "cards": [
+  {
+   "name": "NVIDIA GeForce RTX 4070",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4070",
+   "driver": "32.0.15.7657",
+   "runs": true
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4070",
+   "driver": "32.0.15.7656",
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4070",
+   "driver": "31.0.15.9999",
+   "runs": true
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4070",
+   "driver": "31.0.14.9999",
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4070",
+   "driver": "32.0.16.1",
+   "runs": true
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4070",
+   "driver": "32.0.25.7657",
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4070",
+   "driver": "32.0.15.76570",
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4070",
+   "driver": "32.0.15",
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4070",
+   "driver": "32.0.15.x",
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4070",
+   "driver": "a.0.15.7657",
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 2060",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 2060",
+   "driver": "32.0.15.7657",
+   "runs": true
+  },
+  {
+   "name": "NVIDIA GeForce RTX 2050 Laptop GPU",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 2050 Laptop GPU",
+   "driver": "32.0.15.7657",
+   "runs": true
+  },
+  {
+   "name": "nvidia geforce rtx 3080 ti laptop gpu",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "nvidia geforce rtx 3080 ti laptop gpu",
+   "driver": "32.0.15.7657",
+   "runs": true
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4070 Ti SUPER",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4070 Ti SUPER",
+   "driver": "32.0.15.7657",
+   "runs": true
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4080 SUPER",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4080 SUPER",
+   "driver": "32.0.15.7657",
+   "runs": true
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4080 SUPER Ti",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4080 SUPER Ti",
+   "driver": "32.0.15.7657",
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 5090",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 5090",
+   "driver": "32.0.15.7657",
+   "runs": true
+  },
+  {
+   "name": "NVIDIA GeForce RTX 6090",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 6090",
+   "driver": "32.0.15.7657",
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4040",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 4040",
+   "driver": "32.0.15.7657",
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 40700",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce RTX 40700",
+   "driver": "32.0.15.7657",
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce GTX 1080",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "NVIDIA GeForce GTX 1080",
+   "driver": "32.0.15.7657",
+   "runs": false
+  },
+  {
+   "name": "NVIDIA RTX A4000",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "NVIDIA RTX A4000",
+   "driver": "32.0.15.7657",
+   "runs": false
+  },
+  {
+   "name": "AMD Radeon RX 7900 XTX",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": "AMD Radeon RX 7900 XTX",
+   "driver": "32.0.15.7657",
+   "runs": false
+  },
+  {
+   "name": " NVIDIA GeForce RTX 4070",
+   "driver": null,
+   "runs": false
+  },
+  {
+   "name": " NVIDIA GeForce RTX 4070",
+   "driver": "32.0.15.7657",
+   "runs": false
+  }
+ ],
+ "targets": [
+  {
+   "gpus": [],
+   "device": "auto",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [],
+   "device": "a",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [],
+   "device": "b",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [],
+   "device": "z",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [],
+   "device": "vulkan:auto",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [],
+   "device": "vulkan:b",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "AMD Radeon RX 7900 XTX",
+     "runs": false
+    }
+   ],
+   "device": "auto",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "AMD Radeon RX 7900 XTX",
+     "runs": false
+    }
+   ],
+   "device": "a",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "AMD Radeon RX 7900 XTX",
+     "runs": false
+    }
+   ],
+   "device": "b",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "AMD Radeon RX 7900 XTX",
+     "runs": false
+    }
+   ],
+   "device": "z",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "AMD Radeon RX 7900 XTX",
+     "runs": false
+    }
+   ],
+   "device": "vulkan:auto",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "AMD Radeon RX 7900 XTX",
+     "runs": false
+    }
+   ],
+   "device": "vulkan:b",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "auto",
+   "target": "a",
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "a",
+   "target": "a",
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "b",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "z",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "vulkan:auto",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "vulkan:b",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": false
+    }
+   ],
+   "device": "auto",
+   "target": null,
+   "reason": "unsupported_device_or_driver"
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": false
+    }
+   ],
+   "device": "a",
+   "target": null,
+   "reason": "unsupported_device_or_driver"
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": false
+    }
+   ],
+   "device": "b",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": false
+    }
+   ],
+   "device": "z",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": false
+    }
+   ],
+   "device": "vulkan:auto",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": false
+    }
+   ],
+   "device": "vulkan:b",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "AMD Radeon RX 7900 XTX",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "auto",
+   "target": "b",
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "AMD Radeon RX 7900 XTX",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "a",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "AMD Radeon RX 7900 XTX",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "b",
+   "target": "b",
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "AMD Radeon RX 7900 XTX",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "z",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "AMD Radeon RX 7900 XTX",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "vulkan:auto",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "AMD Radeon RX 7900 XTX",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "vulkan:b",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "b",
+     "description": " NVIDIA GEFORCE RTX 4070 ",
+     "runs": true
+    }
+   ],
+   "device": "auto",
+   "target": null,
+   "reason": "ambiguous_device"
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "b",
+     "description": " NVIDIA GEFORCE RTX 4070 ",
+     "runs": true
+    }
+   ],
+   "device": "a",
+   "target": null,
+   "reason": "ambiguous_device"
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "b",
+     "description": " NVIDIA GEFORCE RTX 4070 ",
+     "runs": true
+    }
+   ],
+   "device": "b",
+   "target": null,
+   "reason": "ambiguous_device"
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "b",
+     "description": " NVIDIA GEFORCE RTX 4070 ",
+     "runs": true
+    }
+   ],
+   "device": "z",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "b",
+     "description": " NVIDIA GEFORCE RTX 4070 ",
+     "runs": true
+    }
+   ],
+   "device": "vulkan:auto",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "b",
+     "description": " NVIDIA GEFORCE RTX 4070 ",
+     "runs": true
+    }
+   ],
+   "device": "vulkan:b",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "c",
+     "description": "NVIDIA GeForce RTX 3060",
+     "runs": true
+    }
+   ],
+   "device": "auto",
+   "target": "c",
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "c",
+     "description": "NVIDIA GeForce RTX 3060",
+     "runs": true
+    }
+   ],
+   "device": "a",
+   "target": null,
+   "reason": "ambiguous_device"
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "c",
+     "description": "NVIDIA GeForce RTX 3060",
+     "runs": true
+    }
+   ],
+   "device": "b",
+   "target": null,
+   "reason": "ambiguous_device"
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "c",
+     "description": "NVIDIA GeForce RTX 3060",
+     "runs": true
+    }
+   ],
+   "device": "z",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "c",
+     "description": "NVIDIA GeForce RTX 3060",
+     "runs": true
+    }
+   ],
+   "device": "vulkan:auto",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    },
+    {
+     "id": "c",
+     "description": "NVIDIA GeForce RTX 3060",
+     "runs": true
+    }
+   ],
+   "device": "vulkan:b",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce GTX 1080",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "auto",
+   "target": "b",
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce GTX 1080",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "a",
+   "target": null,
+   "reason": "unsupported_device_or_driver"
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce GTX 1080",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "b",
+   "target": "b",
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce GTX 1080",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "z",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce GTX 1080",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "vulkan:auto",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce GTX 1080",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": true
+    }
+   ],
+   "device": "vulkan:b",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce GTX 1080",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": false
+    }
+   ],
+   "device": "auto",
+   "target": null,
+   "reason": "unsupported_device_or_driver"
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce GTX 1080",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": false
+    }
+   ],
+   "device": "a",
+   "target": null,
+   "reason": "unsupported_device_or_driver"
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce GTX 1080",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": false
+    }
+   ],
+   "device": "b",
+   "target": null,
+   "reason": "unsupported_device_or_driver"
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce GTX 1080",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": false
+    }
+   ],
+   "device": "z",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce GTX 1080",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": false
+    }
+   ],
+   "device": "vulkan:auto",
+   "target": null,
+   "reason": null
+  },
+  {
+   "gpus": [
+    {
+     "id": "a",
+     "description": "NVIDIA GeForce GTX 1080",
+     "runs": false
+    },
+    {
+     "id": "b",
+     "description": "NVIDIA GeForce RTX 4070",
+     "runs": false
+    }
+   ],
+   "device": "vulkan:b",
+   "target": null,
+   "reason": null
+  }
+ ],
+ "pauses": [
+  {
+   "hangover_ms": 250,
+   "runs": [
+    4,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 250,
+   "runs": [
+    15,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 250,
+   "runs": [
+    16,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 250,
+   "runs": [
+    40,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 250,
+   "runs": [
+    243,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 250,
+   "runs": [
+    244,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 250,
+   "runs": [
+    245,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 300,
+   "runs": [
+    4,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 300,
+   "runs": [
+    15,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 300,
+   "runs": [
+    16,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 300,
+   "runs": [
+    40,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 300,
+   "runs": [
+    243,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 300,
+   "runs": [
+    244,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 300,
+   "runs": [
+    245,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 384,
+   "runs": [
+    4,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 384,
+   "runs": [
+    15,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 384,
+   "runs": [
+    16,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 384,
+   "runs": [
+    40,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 384,
+   "runs": [
+    243,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 384,
+   "runs": [
+    244,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 384,
+   "runs": [
+    245,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    4,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    15,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    16,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    40,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     45,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    243,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     248,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    244,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     249,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    245,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 416,
+   "runs": [
+    4,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 416,
+   "runs": [
+    15,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 416,
+   "runs": [
+    16,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 416,
+   "runs": [
+    40,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     45,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 416,
+   "runs": [
+    243,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     248,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 416,
+   "runs": [
+    244,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     249,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 416,
+   "runs": [
+    245,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    4,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    15,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    16,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    40,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     45,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    243,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     248,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    244,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     249,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    245,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 640,
+   "runs": [
+    4,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 640,
+   "runs": [
+    15,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 640,
+   "runs": [
+    16,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     448
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 640,
+   "runs": [
+    40,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     45,
+     448
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 640,
+   "runs": [
+    243,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     248,
+     448
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 640,
+   "runs": [
+    244,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     249,
+     448
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 640,
+   "runs": [
+    245,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 1000,
+   "runs": [
+    4,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 1000,
+   "runs": [
+    15,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 1000,
+   "runs": [
+    16,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     832
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 1000,
+   "runs": [
+    40,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     45,
+     832
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 1000,
+   "runs": [
+    243,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     248,
+     832
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 1000,
+   "runs": [
+    244,
+    14,
+    0
+   ],
+   "fired": [
+    [
+     249,
+     832
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 1000,
+   "runs": [
+    245,
+    14,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    40,
+    2,
+    40,
+    5,
+    17,
+    6,
+    0
+   ],
+   "fired": [
+    [
+     109,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    40,
+    6,
+    40,
+    8,
+    40,
+    11,
+    17,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     45,
+     608
+    ],
+    [
+     91,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    17,
+    8,
+    15,
+    5,
+    10,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     22,
+     224
+    ],
+    [
+     60,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    15,
+    5,
+    16,
+    5,
+    16,
+    8,
+    0
+   ],
+   "fired": [
+    [
+     62,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    16,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    10,
+    2,
+    40,
+    8,
+    40,
+    5,
+    0
+   ],
+   "fired": [
+    [
+     57,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    10,
+    11,
+    40,
+    11,
+    40,
+    11,
+    3,
+    5,
+    16,
+    6,
+    0
+   ],
+   "fired": [
+    [
+     66,
+     320
+    ],
+    [
+     117,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    15,
+    5,
+    40,
+    2,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    40,
+    11,
+    40,
+    5,
+    10,
+    5,
+    0
+   ],
+   "fired": [
+    [
+     45,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    10,
+    11,
+    40,
+    5,
+    16,
+    6,
+    0
+   ],
+   "fired": [
+    [
+     87,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    3,
+    6,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    15,
+    2,
+    15,
+    11,
+    17,
+    2,
+    0
+   ],
+   "fired": [
+    [
+     37,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    40,
+    6,
+    40,
+    2,
+    15,
+    5,
+    16,
+    5,
+    0
+   ],
+   "fired": [
+    [
+     45,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    10,
+    2,
+    15,
+    6,
+    3,
+    6,
+    17,
+    6,
+    0
+   ],
+   "fired": [
+    [
+     32,
+     608
+    ],
+    [
+     64,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    10,
+    2,
+    3,
+    8,
+    40,
+    8,
+    15,
+    2,
+    0
+   ],
+   "fired": [
+    [
+     68,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    16,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    10,
+    2,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    16,
+    8,
+    10,
+    2,
+    17,
+    8,
+    16,
+    8,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     224
+    ],
+    [
+     58,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    15,
+    6,
+    17,
+    5,
+    40,
+    5,
+    40,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     133,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    3,
+    5,
+    3,
+    5,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    17,
+    5,
+    10,
+    5,
+    10,
+    8,
+    16,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     52,
+     320
+    ],
+    [
+     76,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    40,
+    6,
+    17,
+    5,
+    0
+   ],
+   "fired": [
+    [
+     45,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    17,
+    5,
+    15,
+    2,
+    17,
+    5,
+    17,
+    8,
+    0
+   ],
+   "fired": [
+    [
+     83,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    16,
+    11,
+    10,
+    5,
+    16,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     224
+    ],
+    [
+     63,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    40,
+    5,
+    40,
+    6,
+    17,
+    8,
+    10,
+    2,
+    0
+   ],
+   "fired": [
+    [
+     90,
+     608
+    ],
+    [
+     113,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    15,
+    5,
+    10,
+    5,
+    3,
+    2,
+    17,
+    5,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    16,
+    5,
+    15,
+    8,
+    3,
+    6,
+    17,
+    6,
+    40,
+    2,
+    0
+   ],
+   "fired": [
+    [
+     41,
+     224
+    ],
+    [
+     75,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    15,
+    8,
+    10,
+    8,
+    17,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     38,
+     608
+    ],
+    [
+     63,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    17,
+    8,
+    3,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     22,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    17,
+    2,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    15,
+    2,
+    3,
+    11,
+    40,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     25,
+     224
+    ],
+    [
+     76,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    10,
+    11,
+    10,
+    6,
+    3,
+    5,
+    40,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     36,
+     224
+    ],
+    [
+     90,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    16,
+    2,
+    15,
+    6,
+    3,
+    5,
+    40,
+    5,
+    40,
+    8,
+    0
+   ],
+   "fired": [
+    [
+     38,
+     224
+    ],
+    [
+     137,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    40,
+    11,
+    16,
+    8,
+    0
+   ],
+   "fired": [
+    [
+     45,
+     320
+    ],
+    [
+     72,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    15,
+    5,
+    17,
+    8,
+    40,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     42,
+     608
+    ],
+    [
+     90,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    17,
+    2,
+    10,
+    2,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    16,
+    6,
+    17,
+    8,
+    3,
+    8,
+    10,
+    8,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     608
+    ],
+    [
+     44,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    16,
+    2,
+    15,
+    5,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    16,
+    8,
+    10,
+    5,
+    3,
+    2,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    10,
+    2,
+    40,
+    6,
+    3,
+    8,
+    3,
+    5,
+    3,
+    8,
+    0
+   ],
+   "fired": [
+    [
+     57,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    16,
+    6,
+    10,
+    5,
+    10,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     224
+    ],
+    [
+     52,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    3,
+    11,
+    10,
+    8,
+    16,
+    5,
+    10,
+    2,
+    0
+   ],
+   "fired": [
+    [
+     29,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    16,
+    5,
+    10,
+    6,
+    40,
+    5,
+    3,
+    8,
+    0
+   ],
+   "fired": [
+    [
+     36,
+     320
+    ],
+    [
+     90,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    17,
+    2,
+    3,
+    8,
+    15,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     27,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    16,
+    8,
+    40,
+    2,
+    17,
+    8,
+    15,
+    6,
+    3,
+    5,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     320
+    ],
+    [
+     88,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    3,
+    5,
+    16,
+    5,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    17,
+    8,
+    10,
+    6,
+    17,
+    2,
+    10,
+    8,
+    0
+   ],
+   "fired": [
+    [
+     22,
+     608
+    ],
+    [
+     75,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    40,
+    6,
+    17,
+    6,
+    0
+   ],
+   "fired": [
+    [
+     45,
+     320
+    ],
+    [
+     68,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    17,
+    8,
+    0
+   ],
+   "fired": [
+    [
+     22,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    15,
+    2,
+    17,
+    8,
+    3,
+    6,
+    16,
+    6,
+    0
+   ],
+   "fired": [
+    [
+     39,
+     608
+    ],
+    [
+     72,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    15,
+    8,
+    3,
+    6,
+    3,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     31,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    15,
+    2,
+    3,
+    8,
+    40,
+    6,
+    0
+   ],
+   "fired": [
+    [
+     25,
+     224
+    ],
+    [
+     73,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    17,
+    8,
+    16,
+    11,
+    15,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     22,
+     320
+    ],
+    [
+     46,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    3,
+    6,
+    10,
+    6,
+    16,
+    5,
+    0
+   ],
+   "fired": [
+    [
+     24,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    40,
+    8,
+    40,
+    6,
+    0
+   ],
+   "fired": [
+    [
+     45,
+     320
+    ],
+    [
+     93,
+     320
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    15,
+    11,
+    3,
+    11,
+    3,
+    11,
+    0
+   ],
+   "fired": [
+    [
+     34,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 400,
+   "runs": [
+    17,
+    8,
+    16,
+    2,
+    15,
+    8,
+    3,
+    8,
+    10,
+    5,
+    0
+   ],
+   "fired": [
+    [
+     22,
+     224
+    ],
+    [
+     63,
+     224
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 500,
+   "runs": [
+    15,
+    5,
+    0
+   ],
+   "fired": []
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    16,
+    11,
+    3,
+    5,
+    10,
+    2,
+    10,
+    2,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     608
+    ]
+   ]
+  },
+  {
+   "hangover_ms": 800,
+   "runs": [
+    16,
+    8,
+    0
+   ],
+   "fired": [
+    [
+     21,
+     608
+    ]
+   ]
+  }
+ ],
+ "joins": [
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 9
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      2,
+      3
+     ],
+     "joined": [
+      2,
+      3
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 12
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 1
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 9
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      4,
+      5
+     ],
+     "joined": [
+      4,
+      5
+     ],
+     "decoded_seconds": 11
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2,
+      3
+     ],
+     "joined": [
+      2,
+      3
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 9
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      3
+     ],
+     "joined": [
+      3
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 6
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [
+      1,
+      2,
+      3
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 6
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [
+      1,
+      2,
+      3
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      3
+     ],
+     "joined": [
+      3
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      2,
+      3
+     ],
+     "joined": [
+      2,
+      3
+     ],
+     "decoded_seconds": 9
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      2,
+      3,
+      4
+     ],
+     "joined": [
+      2,
+      3,
+      4
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 1
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 2
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      3
+     ],
+     "joined": [
+      3
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      3,
+      4
+     ],
+     "joined": [
+      3,
+      4
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 9
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [
+      1,
+      2,
+      3
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "decoded_seconds": 9
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      2,
+      3
+     ],
+     "joined": [
+      2,
+      3
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      3
+     ],
+     "joined": [
+      3
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 10
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [
+      1,
+      2,
+      3
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [
+      1,
+      2,
+      3
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 8
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      3
+     ],
+     "joined": [
+      3
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      3,
+      4
+     ],
+     "joined": [
+      3,
+      4
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      3
+     ],
+     "joined": [
+      3
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 4
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      3
+     ],
+     "joined": [
+      3
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      3,
+      4
+     ],
+     "joined": [
+      3,
+      4
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      3,
+      4,
+      5
+     ],
+     "joined": [
+      3,
+      4,
+      5
+     ],
+     "decoded_seconds": 10
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 9
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      4,
+      5
+     ],
+     "joined": [
+      4,
+      5
+     ],
+     "decoded_seconds": 12
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 1
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [
+      1,
+      2,
+      3
+     ],
+     "decoded_seconds": 9
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [
+      1,
+      2,
+      3
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      4,
+      5
+     ],
+     "joined": [
+      4,
+      5
+     ],
+     "decoded_seconds": 12
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      4,
+      5
+     ],
+     "joined": [
+      4,
+      5
+     ],
+     "decoded_seconds": 11
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      3
+     ],
+     "joined": [
+      3
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      3,
+      4
+     ],
+     "joined": [
+      3,
+      4
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      3
+     ],
+     "joined": [
+      3
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      3,
+      4
+     ],
+     "joined": [
+      3,
+      4
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 9
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      2,
+      3
+     ],
+     "joined": [
+      2,
+      3
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      3
+     ],
+     "joined": [
+      3
+     ],
+     "decoded_seconds": 9
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 9
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [
+      1,
+      2,
+      3
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 6
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [
+      1,
+      2,
+      3
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 9
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      2,
+      3
+     ],
+     "joined": [
+      2,
+      3
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 1
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [
+      1,
+      2,
+      3
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 1
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 6
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      4,
+      5
+     ],
+     "joined": [
+      4,
+      5
+     ],
+     "decoded_seconds": 11
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 10
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 9
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      4,
+      5
+     ],
+     "joined": [
+      4,
+      5
+     ],
+     "decoded_seconds": 12
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      3
+     ],
+     "joined": [
+      3
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      3,
+      4
+     ],
+     "joined": [
+      3,
+      4
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      3
+     ],
+     "joined": [
+      3
+     ],
+     "decoded_seconds": 4
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 2
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      3
+     ],
+     "joined": [
+      3
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      3,
+      4
+     ],
+     "joined": [
+      3,
+      4
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 11
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 9
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 12
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      2
+     ],
+     "joined": [
+      2
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      5
+     ],
+     "joined": [
+      5
+     ],
+     "decoded_seconds": 3
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      4,
+      5
+     ],
+     "joined": [
+      4,
+      5
+     ],
+     "decoded_seconds": 12
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 2,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 5,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      4,
+      5
+     ],
+     "joined": [
+      4,
+      5
+     ],
+     "decoded_seconds": 10
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 10
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 2
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 8
+    },
+    {
+     "seconds": 5,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [],
+     "decoded_seconds": 5
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2,
+      3
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 7,
+     "earlier": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "joined": [],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     "joined": [],
+     "decoded_seconds": 2
+    }
+   ]
+  },
+  {
+   "steps": [
+    {
+     "seconds": 3,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 3,
+     "earlier": [
+      1
+     ],
+     "joined": [
+      1
+     ],
+     "decoded_seconds": 6
+    },
+    {
+     "seconds": 1,
+     "earlier": [
+      1,
+      2
+     ],
+     "joined": [
+      1,
+      2
+     ],
+     "decoded_seconds": 7
+    },
+    {
+     "seconds": 1,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 1
+    },
+    {
+     "seconds": 2,
+     "earlier": [
+      4
+     ],
+     "joined": [
+      4
+     ],
+     "decoded_seconds": 3
+    },
+    {
+     "seconds": 7,
+     "earlier": [],
+     "joined": [],
+     "decoded_seconds": 7
+    }
+   ]
+  }
+ ]
+}

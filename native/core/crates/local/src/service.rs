@@ -1,0 +1,378 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use puripuly_base::speech::{Outcome, Recognizer};
+use puripuly_base::{Channel, Clock, Failure, FailureCategory};
+use puripuly_recognition::{Manners, News, Order, Refusal, Service, Session, Speech, Terms};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::watch;
+
+use crate::catalog::{self, Model, Place};
+use crate::desk::{Event as DeskEvent, Setup, TenantId, Trouble};
+use crate::owner::{DeskHandle, Status, Told, Work};
+use crate::packages::Packages;
+use crate::seat::{Attempt, Effect, End, Event, Seat, Task};
+use crate::worker::Programs;
+
+const FINAL_WITHIN: Duration = Duration::from_secs(45);
+const AUTOMATIC: &str = "local_cpu_auto";
+
+#[derive(Clone)]
+pub struct Local {
+    gpu: DeskHandle,
+    own: DeskHandle,
+    peer: DeskHandle,
+    packages: Arc<dyn Packages>,
+    tenants: Arc<AtomicU64>,
+    clock: Clock,
+}
+
+pub fn start(packages: Arc<dyn Packages>, programs: Programs, clock: Clock) -> Local {
+    let desk = |place, channel| {
+        DeskHandle::start(place, channel, packages.clone(), programs.clone(), clock)
+    };
+    Local {
+        gpu: desk(Place::Gpu, None),
+        own: desk(Place::Cpu, Some(Channel::Own)),
+        peer: desk(Place::Cpu, Some(Channel::Peer)),
+        tenants: Arc::default(),
+        packages,
+        clock,
+    }
+}
+
+impl Local {
+    pub fn service(&self, provider: &str, device: &str, words: Vec<Arc<str>>) -> Arc<dyn Service> {
+        Arc::new(LocalService {
+            local: self.clone(),
+            provider: provider.into(),
+            device: device.into(),
+            words: words.into(),
+        })
+    }
+
+    pub fn gpu(&self) -> watch::Receiver<Status> {
+        self.gpu.status()
+    }
+
+    pub fn processor(&self, channel: Channel) -> watch::Receiver<Status> {
+        self.desk(Place::Cpu, channel).status()
+    }
+
+    pub fn look_for_gpus(&self) {
+        self.gpu.tell(DeskEvent::Look);
+    }
+
+    pub async fn release(&self, model: Model) -> bool {
+        match model.place() {
+            Place::Gpu => self.gpu.release(model).await,
+            Place::Cpu => {
+                let (own, peer) = tokio::join!(self.own.release(model), self.peer.release(model));
+                own && peer
+            }
+        }
+    }
+
+    fn desk(&self, place: Place, channel: Channel) -> &DeskHandle {
+        match (place, channel) {
+            (Place::Gpu, _) => &self.gpu,
+            (Place::Cpu, Channel::Own) => &self.own,
+            (Place::Cpu, Channel::Peer) => &self.peer,
+        }
+    }
+}
+
+struct LocalService {
+    local: Local,
+    provider: Arc<str>,
+    device: Arc<str>,
+    words: Arc<[Arc<str>]>,
+}
+
+impl Service for LocalService {
+    fn provider(&self) -> &str {
+        &self.provider
+    }
+
+    fn terms(&self, _channel: Channel) -> Terms {
+        Terms {
+            ready_within: None,
+            opens_at_start: true,
+            overlapping: false,
+        }
+    }
+
+    fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, _clock: Clock) -> Session {
+        let (language, _) = catalog::source(&recognizer.source);
+        let model = Model::chosen(&self.provider, language);
+        let automatic = &*self.provider == AUTOMATIC;
+        let local = self.local.clone();
+        let device = self.device.clone();
+        let words = self.words.clone();
+        let provider = self.provider.clone();
+        Session::start(move |orders, news| async move {
+            let trouble = match model {
+                None => "unsupported_source_language",
+                Some(_) if automatic && !local.has_all_for_the_processor().await => "model_missing",
+                Some(model) => {
+                    let setup = Setup {
+                        model,
+                        device: match model.place() {
+                            Place::Gpu => device,
+                            Place::Cpu => "cpu".into(),
+                        },
+                        words: if model == Model::Kanaria {
+                            words
+                        } else {
+                            [].into()
+                        },
+                    };
+                    let sitting = Sitting {
+                        desk: local.desk(model.place(), channel).clone(),
+                        tenant: local.tenants.fetch_add(1, Ordering::Relaxed),
+                        task: Task::new(model, channel, &recognizer.source),
+                        clock: local.clock,
+                        news,
+                        totals: Totals::default(),
+                        provider,
+                    };
+                    sitting.run(setup, orders).await;
+                    return;
+                }
+            };
+            let _ = news.send(News::Lost(refusal(&Trouble::new(trouble))));
+        })
+    }
+
+    fn left(&self, channel: Channel, returning: bool) {
+        if !returning {
+            self.local.desk(Place::Cpu, channel).tell(DeskEvent::Unload);
+        }
+    }
+}
+
+impl Local {
+    async fn has_all_for_the_processor(&self) -> bool {
+        for model in Model::ALL {
+            if model.place() == Place::Cpu && self.packages.installed(model).await.is_none() {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+struct Sitting {
+    desk: DeskHandle,
+    tenant: TenantId,
+    task: Task,
+    clock: Clock,
+    news: UnboundedSender<News>,
+    totals: Totals,
+    provider: Arc<str>,
+}
+
+impl Sitting {
+    async fn run(mut self, setup: Setup, mut orders: UnboundedReceiver<Order>) {
+        let mut told = self.desk.open(self.tenant, setup);
+        let mut seat = Seat::new(self.tenant, self.task.clone());
+        loop {
+            let event = tokio::select! {
+                order = orders.recv(), if !seat.left() => {
+                    Event::Order(order.unwrap_or(Order::Close))
+                }
+                told = told.recv() => match told {
+                    Some(Told::Opened) => {
+                        self.say(News::Ready(Manners {
+                            member: None,
+                            continuous: false,
+                            at_once: 2,
+                            longest_session: None,
+                            closes_when_idle: None,
+                            final_within: FINAL_WITHIN,
+                        }));
+                        continue;
+                    }
+                    Some(Told::Answer(job, answer)) => Event::Answer(job, answer),
+                    Some(Told::Refused(trouble)) => {
+                        self.say(News::Lost(refusal(&trouble)));
+                        break;
+                    }
+                    Some(Told::Evicted(trouble)) => {
+                        self.act(&mut seat, Event::Evicted(trouble.clone()));
+                        self.say(News::Lost(refusal(&trouble)));
+                        break;
+                    }
+                    Some(Told::Gone) | None => break,
+                },
+            };
+            self.act(&mut seat, event);
+        }
+        self.totals.log(&self.provider, self.task.channel);
+    }
+
+    fn act(&mut self, seat: &mut Seat, event: Event) {
+        for effect in seat.on_event(self.clock.now(), event) {
+            match effect {
+                Effect::Submit {
+                    job,
+                    sound,
+                    expires,
+                    preview,
+                } => {
+                    let work = Work {
+                        channel: self.task.channel,
+                        language: self.task.hint.clone(),
+                        sound,
+                    };
+                    self.desk.submit(job, work, expires, preview);
+                }
+                Effect::Withdraw(job) => self.desk.tell(DeskEvent::Withdraw(job)),
+                Effect::Leave { at_once } => self.desk.tell(DeskEvent::Leave {
+                    tenant: self.tenant,
+                    at_once,
+                }),
+                Effect::Guess {
+                    segment,
+                    transcript,
+                    early,
+                } => self.say(News::Guess {
+                    speech: Speech::Segment(segment),
+                    transcript,
+                    settled: 0,
+                    early,
+                }),
+                Effect::Closed {
+                    segment,
+                    end,
+                    joined,
+                } => self.say(News::Closed {
+                    speech: Speech::Segment(segment),
+                    outcome: outcome(end),
+                    joined,
+                }),
+                Effect::Decoded(attempt) => {
+                    attempt_line(self.task.channel, &attempt);
+                    self.totals.add(&attempt);
+                }
+            }
+        }
+    }
+
+    fn say(&self, news: News) {
+        let _ = self.news.send(news);
+    }
+}
+
+#[derive(Default)]
+struct Totals {
+    count: u32,
+    audio_ms: f64,
+    decode_ms: f64,
+    shares: f64,
+}
+
+impl Totals {
+    fn add(&mut self, attempt: &Attempt) {
+        if attempt.result != "failure" && attempt.audio_ms > 0.0 {
+            self.count += 1;
+            self.audio_ms += attempt.audio_ms;
+            self.decode_ms += attempt.decode_ms as f64;
+            self.shares += attempt.decode_ms as f64 / attempt.audio_ms;
+        }
+    }
+
+    fn log(&self, provider: &str, channel: Channel) {
+        if self.count > 0 {
+            log::info!(
+                "[STT][{provider}][{}] Session summary: utterances={} total_audio_ms={:.1} total_inference_ms={:.1} weighted_total_rtf={:.3} mean_rtf={:.3}",
+                if channel == Channel::Own {
+                    "self"
+                } else {
+                    "peer"
+                },
+                self.count,
+                self.audio_ms,
+                self.decode_ms,
+                self.decode_ms / self.audio_ms,
+                self.shares / f64::from(self.count),
+            );
+        }
+    }
+}
+
+fn attempt_line(channel: Channel, attempt: &Attempt) {
+    let label = if channel == Channel::Own {
+        "Self"
+    } else {
+        "Peer"
+    };
+    let line = format!(
+        "[{label} · Recognition] · Audio {:.2} s · Decode {:.2} s · RTF {:.3} · Result {} · Queue {:.2} s",
+        attempt.audio_ms / 1000.0,
+        attempt.decode_ms as f64 / 1000.0,
+        attempt.decode_ms as f64 / attempt.audio_ms.max(1.0),
+        attempt.result,
+        attempt.queue_ms as f64 / 1000.0,
+    );
+    if attempt.result == "failure" {
+        log::warn!("{line}");
+    } else {
+        log::info!("{line}");
+    }
+}
+
+fn outcome(end: End) -> Outcome {
+    match end {
+        End::Final(transcript) => Outcome::Final(transcript),
+        End::Empty => Outcome::Empty,
+        End::Suppressed => Outcome::Suppressed,
+        End::Expired => Outcome::Expired,
+        End::Failed(trouble) => {
+            let (code, category) = if &*trouble.code == "local_decode_timeout" {
+                ("local_decode_timeout", FailureCategory::Timeout)
+            } else {
+                ("local_decode_failed", FailureCategory::Provider)
+            };
+            Outcome::Failed(described(
+                Failure::new("asr_worker", "transcribe", code, category),
+                &trouble,
+            ))
+        }
+    }
+}
+
+fn refusal(trouble: &Trouble) -> Refusal {
+    let category = match &*trouble.code {
+        "unsupported_source_language" | "model_change_requires_quiesce" => {
+            FailureCategory::Configuration
+        }
+        "worker_start_timeout" | "local_decode_timeout" => FailureCategory::Timeout,
+        "model_missing" | "worker_executable_missing" | "device_unavailable" => {
+            FailureCategory::Unavailable
+        }
+        _ => FailureCategory::Provider,
+    };
+    Refusal {
+        failure: described(
+            Failure::new("asr_worker", "process_lifecycle", &trouble.code, category),
+            trouble,
+        ),
+        again: false,
+        rest: None,
+    }
+}
+
+fn described(failure: Failure, trouble: &Trouble) -> Failure {
+    let mut failure = failure.with("native_classification", &*trouble.code);
+    if let Some((reason, status)) = &trouble.native {
+        failure = failure
+            .with("native_reason", &**reason)
+            .with("native_status", *status);
+    }
+    match trouble.exit {
+        Some(exit) => failure.with("exit_code", exit),
+        None => failure,
+    }
+}

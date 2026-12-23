@@ -1,7 +1,8 @@
 mod engine;
+mod pipe;
 pub mod protocol;
 
-use engine::{ASREngine, EngineError, TranscriptionFailure};
+use engine::{read_wav, ASREngine, EngineError, TranscriptionFailure};
 use protocol::{LaunchManifest, Request, WorkerMode, CONTRACT_VERSION};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -59,6 +60,9 @@ pub async fn run_cli(args: &[String]) -> i32 {
             })
         );
         return 0;
+    }
+    if args.len() == 2 && args[1] == "--pipe" {
+        return tokio::task::spawn_blocking(pipe::run).await.unwrap_or(12);
     }
     if args.len() != 3 || args[1] != "--config" {
         return 2;
@@ -466,18 +470,20 @@ fn spawn_transcription(
     let handle = tokio::task::spawn_blocking(move || {
         let mut engine = engine.lock().unwrap_or_else(|error| error.into_inner());
         let backend = engine.backend();
-        let payload = engine
-            .transcribe(&channel, &audio_path, language_hint, &task_token, |audio_seconds| {
-                let _ = outgoing.send(event(
-                    &session_id,
-                    "transcribe_started",
-                    Some(&task_request_id),
-                    json!({
-                        "channel": channel,
-                        "backend": backend,
-                        "audio_seconds": audio_seconds,
-                    }),
-                ));
+        let payload = read_wav(&audio_path)
+            .and_then(|samples| {
+                engine.transcribe(&channel, &samples, language_hint, &task_token, |audio_seconds| {
+                    let _ = outgoing.send(event(
+                        &session_id,
+                        "transcribe_started",
+                        Some(&task_request_id),
+                        json!({
+                            "channel": channel,
+                            "backend": backend,
+                            "audio_seconds": audio_seconds,
+                        }),
+                    ));
+                })
             })
             .map(|result| json!({"channel": channel, "backend": backend, "transcription": result}))
             .map_err(|failure| transcription_operation_failure(&channel, backend, failure));

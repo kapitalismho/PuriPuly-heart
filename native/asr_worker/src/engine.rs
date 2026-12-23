@@ -319,7 +319,7 @@ impl ASREngine {
     pub fn transcribe<F>(
         &mut self,
         channel: &str,
-        audio_path: &Path,
+        samples: &[f32],
         language_hint: Option<String>,
         cancel_token: &CancelToken,
         on_decode_started: F,
@@ -327,12 +327,6 @@ impl ASREngine {
     where
         F: FnOnce(f64),
     {
-        let samples = read_wav(audio_path).map_err(|error| TranscriptionFailure {
-            error,
-            audio_seconds: None,
-            decode_seconds: 0.0,
-            attempt_started: false,
-        })?;
         let audio_seconds = samples.len() as f64 / 16_000.0;
         if audio_seconds <= 0.0 {
             return Err(TranscriptionFailure {
@@ -367,7 +361,7 @@ impl ASREngine {
         }
         let decoded = execute_started_decode(audio_seconds, on_decode_started, || {
             session
-                .run(&samples, &run_options)
+                .run(samples, &run_options)
                 .map_err(map_decode_error)
         })?;
         if cancel_token.is_cancelled() {
@@ -426,7 +420,16 @@ where
     })
 }
 
-fn read_wav(path: &Path) -> Result<Vec<f32>, EngineError> {
+pub fn read_wav(path: &Path) -> Result<Vec<f32>, TranscriptionFailure> {
+    wav_samples(path).map_err(|error| TranscriptionFailure {
+        error,
+        audio_seconds: None,
+        decode_seconds: 0.0,
+        attempt_started: false,
+    })
+}
+
+fn wav_samples(path: &Path) -> Result<Vec<f32>, EngineError> {
     let mut reader = hound::WavReader::open(path).map_err(|_| EngineError::AudioInvalid)?;
     let spec = reader.spec();
     if spec.channels != 1 || spec.sample_rate != 16_000 {
@@ -618,9 +621,10 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{execute_started_decode, retry_discovery, EngineError, ASREngine, VulkanDevice};
+    use super::{
+        execute_started_decode, read_wav, retry_discovery, ASREngine, EngineError, VulkanDevice,
+    };
     use std::cell::Cell;
-    use std::path::Path;
     use std::time::Duration;
     use transcribe_cpp::CancelToken;
 
@@ -704,9 +708,15 @@ mod tests {
             (&valid, "channel_rejected", Some(1.0 / 16_000.0)),
         ] {
             let started = Cell::new(false);
-            let failure = ASREngine::default()
-                .transcribe("self", Path::new(path), None, &CancelToken::new(), |_| {
-                    started.set(true)
+            let failure = read_wav(path)
+                .and_then(|samples| {
+                    ASREngine::default().transcribe(
+                        "self",
+                        &samples,
+                        None,
+                        &CancelToken::new(),
+                        |_| started.set(true),
+                    )
                 })
                 .expect_err("pre-run input must fail without a loaded session");
             assert!(!started.get());
