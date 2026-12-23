@@ -172,6 +172,7 @@ class STTProviderTurnTerminal:
     observed_at: float | None = None
     reading_detected_language: str = ""
     continued_segment_ids: tuple[UUID, ...] = ()
+    from_preview: bool = False
 
     def __post_init__(self) -> None:
         if self.outcome in {"final", "empty", "suppressed", "cancelled"}:
@@ -428,6 +429,7 @@ class STTLocalPreviewSession(Protocol):
     def request_preview(
         self, identity: STTProviderTurnIdentity, *, budget_ms: int, attempt: int = 1
     ) -> None: ...
+    def confirm_preview(self, identity: STTProviderTurnIdentity, *, attempt: int) -> None: ...
 
 
 @runtime_checkable

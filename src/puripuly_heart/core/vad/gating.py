@@ -29,6 +29,7 @@ class SpeechStart:
     pre_roll_capture: tuple[AudioCaptureSpan, ...] = ()
     chunk_capture: tuple[AudioCaptureSpan, ...] = ()
     genuine_onset: bool = True
+    speech_probability: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +40,7 @@ class SpeechChunk:
     chunk_capture: tuple[AudioCaptureSpan, ...] = ()
     speech_observed: bool = True
     ends_segment: bool = False
+    speech_probability: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +80,7 @@ class VadGating:
     _pending_start_id: UUID | None
     _pending_start_pre_roll: np.ndarray | None
     _pending_start_pre_roll_capture: tuple[AudioCaptureSpan, ...]
-    _pending_start_prob: float | None
+    _pending_start_probs: list[float]
     _pending_start_chunks: list[np.ndarray]
     _pending_start_capture: list[tuple[AudioCaptureSpan, ...]]
     _pending_debounce_reached: bool
@@ -157,7 +159,7 @@ class VadGating:
         self._pending_start_id = None
         self._pending_start_pre_roll = None
         self._pending_start_pre_roll_capture = ()
-        self._pending_start_prob = None
+        self._pending_start_probs = []
         self._pending_start_chunks = []
         self._pending_debounce_reached = False
         self._pending_start_capture = []
@@ -366,6 +368,7 @@ class VadGating:
                 chunk_capture=capture,
                 speech_observed=self._last_observation_was_speech,
                 ends_segment=seal,
+                speech_probability=prob,
             )
         )  # type: ignore[arg-type]
         if seal:
@@ -410,11 +413,12 @@ class VadGating:
                 self._pending_start_pre_roll,
                 self._pending_start_pre_roll_capture,
             )
-            self._pending_start_prob = prob
+            self._pending_start_probs = [prob]
             self._pending_start_chunks = [chunk.copy()]
             self._pending_start_capture = [capture]
             self._pending_debounce_reached = self.start_debounce_chunks <= 1
         else:
+            self._pending_start_probs.append(prob)
             self._pending_start_chunks.append(chunk.copy())
             self._pending_start_capture.append(capture)
 
@@ -439,6 +443,7 @@ class VadGating:
         if pre_roll is None:
             pre_roll = np.empty((0,), dtype=np.float32)
         pre_roll_capture = self._pending_start_pre_roll_capture
+        buffered_probs = self._pending_start_probs
         buffered_chunks = self._pending_start_chunks
         buffered_capture = self._pending_start_capture
         self._speech_sample_count = sum(int(buffered.size) for buffered in buffered_chunks)
@@ -452,6 +457,7 @@ class VadGating:
                 chunk=buffered_chunks[0],
                 pre_roll_capture=pre_roll_capture,
                 chunk_capture=buffered_capture[0],
+                speech_probability=buffered_probs[0],
             )
         ]
         events.extend(
@@ -459,6 +465,7 @@ class VadGating:
                 utterance_id,
                 chunk=buffered_chunks[index],
                 chunk_capture=buffered_capture[index],
+                speech_probability=buffered_probs[index],
             )
             for index in range(1, len(buffered_chunks))
         )
@@ -475,7 +482,7 @@ class VadGating:
         self._pending_start_id = None
         self._pending_start_pre_roll = None
         self._pending_start_pre_roll_capture = ()
-        self._pending_start_prob = None
+        self._pending_start_probs = []
         self._pending_start_chunks = []
         self._pending_start_capture = []
         self._pending_debounce_reached = False
@@ -506,6 +513,7 @@ class VadGating:
                 pre_roll_capture=pre_roll_capture,
                 chunk_capture=capture,
                 genuine_onset=False,
+                speech_probability=prob,
             )
         ]
 

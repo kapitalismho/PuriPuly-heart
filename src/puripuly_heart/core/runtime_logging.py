@@ -434,6 +434,7 @@ _RECOGNITION_METADATA_INTEGER_KEYS = frozenset(
         "ttl_ms",
         "failure_retryable",
         "recovery_pending",
+        "from_preview",
         "context_only",
         "observed_audio_ms",
         "threshold_hits",
