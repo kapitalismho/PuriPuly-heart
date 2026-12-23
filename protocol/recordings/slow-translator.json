@@ -182,6 +182,12 @@
         }
       ],
       []
-    ]
+    ],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "on",
+      "captions": "on"
+    }
   }
 }

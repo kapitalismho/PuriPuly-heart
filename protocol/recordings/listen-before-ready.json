@@ -1,0 +1,310 @@
+{
+  "about": "Listen is switched on again; what is said before the new connection to recognition is ready is heard too.",
+  "loopback": [
+    "en-hello",
+    5.5,
+    "en-world"
+  ],
+  "recognition_opens_after": 4,
+  "translations": {
+    "hello it is nice to meet you": "안녕, 만나서 반가워.",
+    "let us visit another world together": "같이 다른 월드에 가자."
+  },
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "ko",
+          "languages.target": "en",
+          "languages.peer_source": "en",
+          "languages.peer_target": "ko",
+          "translation.selection": "local_llm",
+          "local_llm.base_url": "$services",
+          "local_llm.model": "stand-in",
+          "recognition.self": "soniox",
+          "recognition.peer": "soniox",
+          "stt.custom.endpoint": "$services",
+          "stt.custom.model": "stand-in",
+          "overlay.mode": "desktop"
+        }
+      }
+    },
+    {
+      "command": "translation.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "overlay.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "capture.set",
+      "arguments": {
+        "channel": "peer",
+        "enabled": true,
+        "accept_terms": true
+      }
+    },
+    {
+      "conversation": 1
+    },
+    {
+      "command": "capture.set",
+      "arguments": {
+        "channel": "peer",
+        "enabled": false
+      }
+    },
+    {
+      "command": "capture.set",
+      "arguments": {
+        "channel": "peer",
+        "enabled": true,
+        "accept_terms": true
+      }
+    },
+    {
+      "conversation": 2
+    },
+    {
+      "quiet": 3
+    },
+    {
+      "command": "capture.set",
+      "arguments": {
+        "channel": "peer",
+        "enabled": false
+      }
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "translation.set",
+        "status": "applied"
+      },
+      {
+        "command": "overlay.set",
+        "status": "applied"
+      },
+      {
+        "command": "capture.set",
+        "status": "applied"
+      },
+      {
+        "command": "capture.set",
+        "status": "applied"
+      },
+      {
+        "command": "capture.set",
+        "status": "applied"
+      },
+      {
+        "command": "capture.set",
+        "status": "applied"
+      }
+    ],
+    "requests": [
+      "<input>\nhello it is nice to meet you\n</input>",
+      "<input>\nlet us visit another world together\n</input>"
+    ],
+    "conversation": [
+      {
+        "channel": "peer",
+        "origin": null,
+        "source": [
+          {
+            "text": "hello it is nice to meet you",
+            "language": "en"
+          }
+        ],
+        "translations": [
+          {
+            "text": "안녕, 만나서 반가워.",
+            "language": "ko"
+          }
+        ],
+        "failed": false
+      },
+      {
+        "channel": "peer",
+        "origin": null,
+        "source": [
+          {
+            "text": "let us visit another world together",
+            "language": "en"
+          }
+        ],
+        "translations": [
+          {
+            "text": "같이 다른 월드에 가자.",
+            "language": "ko"
+          }
+        ],
+        "failed": false
+      }
+    ],
+    "alerts": [],
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false,
+        true,
+        false,
+        true,
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0,
+        7
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0,
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        8
+      ],
+      "/chatbox/input": [
+        [
+          "Peer translation is on.\nAudio around me may be captured.",
+          true,
+          false
+        ]
+      ]
+    },
+    "scenes": [
+      [],
+      [
+        {
+          "channel": "peer",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "안녕, 만나서 반가워.",
+              "language": "ko"
+            },
+            {
+              "text": "hello it is nice to meet you",
+              "language": "en"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "channel": "peer",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "안녕, 만나서 반가워.",
+              "language": "ko"
+            },
+            {
+              "text": "hello it is nice to meet you",
+              "language": "en"
+            }
+          ]
+        },
+        {
+          "channel": "peer",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "같이 다른 월드에 가자.",
+              "language": "ko"
+            },
+            {
+              "text": "let us visit another world together",
+              "language": "en"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "channel": "peer",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "같이 다른 월드에 가자.",
+              "language": "ko"
+            },
+            {
+              "text": "let us visit another world together",
+              "language": "en"
+            }
+          ]
+        }
+      ]
+    ],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "on",
+      "captions": "on"
+    },
+    "heard": {
+      "peer": [
+        {
+          "en-hello": "whole"
+        },
+        {
+          "en-world": "whole"
+        }
+      ]
+    }
+  }
+}

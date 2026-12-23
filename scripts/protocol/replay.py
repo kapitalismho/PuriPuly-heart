@@ -7,24 +7,47 @@ python scripts/protocol/replay.py --record           keep what this core does as
 
 A recording names fixed text or recorded speech, what the stand-in recognition and translation
 services answer, the commands a client sends, and what must come out: command results, the
-translation requests with their context, the conversation, OSC messages and caption scenes.
+translation requests with their context, the conversation, OSC messages, caption scenes, the
+switches of the dashboard, and which sentences reached recognition, whole or in part.
+
+"microphone" and "loopback" are a WAV file, or a list of sentences from sound/ and pauses in
+seconds. "microphone_script" and "loopback_script" say what happens to the device, see
+stand_in_core.py. "heard" says how recognition behaves, see stand_in_services.py, and
+"recognition_opens_after" how many seconds a connection to it takes.
 
 A translation is a text, a text for each language, or {"text": ...} or {"error": status}, both
-with "after": seconds. The steps:
+with "after": seconds or a condition. The steps:
 
 {"command": name, "arguments": {...}}  "client" names who sends it, "wait": false sends the next
                                        step at once, "based_on" names a remembered revision
 {"remember": name}                     keep the settings revision every client sees now
-{"asked": count}                       wait for this many translation requests
-{"conversation": count}                wait for this many finished lines
 {"quiet": seconds}                     wait until nothing has come out for this long
+{"wait": seconds}                      let the recorded sound go on
+{"muted": true or false}               VRChat reports its microphone switch
+{"look": switch}                       write down what this switch of the dashboard shows now
+{"kill": "speech worker"}              end the process that recognizes speech in the middle of its
+                                       next work
 {"kill": "core"}                       end the core without warning and start it again
 {"kill": "window"}                     vanish without a farewell; nothing the core sends afterwards
                                        is compared, only that all its processes end
 
+Any other step is a condition to wait for, all of its parts together:
+
+{"asked": count}                       this many translation requests
+{"conversation": count}                this many finished lines
+{"hearing": sentence, "word": word}    recognition received this word, or any of the sentence
+{"heard": count}                       recognition finished this many segments
+{"shown": text}                        a caption scene contained this text
+{"talk": state}, {"listen": state}     the switch is off, starting, on or warning
+
 "clients" lists the clients, the first being the window; at the end each must hold the same state,
 and "disagrees" names the sections that differ. "settings" lists settings whose final
-values are compared, or "presets" for the slots.
+values are compared, or "presets" for the slots. "needs" names an installed speech model; without
+it the recording is skipped.
+
+Where the two cores differ on purpose, and only there, "differs" names the "core" it is about, says
+why in "because", and holds what this core "plays" instead of parts of the recording and the parts
+of the outcome that are "expected" of it instead.
 
 A core under test is run as COMMAND --config FILE run-headless --attended, prints a LaunchReport,
 speaks the client protocol, and honours the variables described in stand_in_core.py. One that talks
@@ -38,15 +61,14 @@ import argparse
 import asyncio
 import contextlib
 import difflib
-import http.server
 import json
 import os
 import shlex
+import shutil
 import socket
 import struct
 import sys
 import tempfile
-import threading
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -54,105 +76,30 @@ from typing import Any
 
 import psutil
 from client import CoreClient, LaunchedCore, ProtocolFailure
+from stand_in_services import LIMIT_SECONDS, Condition, Services, Sound
 
 ROOT = Path(__file__).resolve().parents[2]
 RECORDINGS = ROOT / "protocol/recordings"
 REVISED = ("settings.apply", "languages.swap", "prompt.reset")
 SLOT_REVISED = ("presets.apply", "presets.save", "presets.clear", "presets.rename")
 QUIET_SECONDS = 1.2
-LIMIT_SECONDS = 40.0
-TRANSLATION_SECONDS = 0.5
 KILLED_SECONDS = 5.0
 ABANDONED_SECONDS = 5.0
 ABANDONED_ON_PORT_SECONDS = 45.0
 SETTINGS = RECORDINGS / "profile/settings.json"
+MODELS = Path(os.environ.get("LOCALAPPDATA", ""), "puripuly-heart/models")
+SPEECH_WORKERS = ("PuriPulyHeartASRWorker.exe", "PuriPulyHeartKanariaASRWorker.exe")
+COPIED_BYTES = 1_000_000
+WORKING_SECONDS = 0.04
+RESTING_SECONDS = 1.0
+MUTE_ADDRESS = "/avatar/parameters/MuteSelf"
+SWITCHES = ("talk", "listen", "translation", "captions")
 RENDERER = [
     sys._base_executable,
     "-I",
     "-S",
     str(Path(__file__).resolve().with_name("stand_in_renderer.py")),
 ]
-
-
-class Services:
-    """Recognition and translation over HTTP, answering only what the recording says.
-
-    A line translated into several languages is answered one language after another.
-    """
-
-    def __init__(self, heard: list[str], translations: Mapping[str, Any]) -> None:
-        remaining = list(heard)
-        asked: list[str] = []
-        self.asked = asked
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *_args: object) -> None:
-                pass
-
-            def answer(self, status: int, value: object) -> None:
-                body = json.dumps(value, ensure_ascii=False).encode("utf-8")
-                self.send_response(status)
-                self.send_header("content-type", "application/json")
-                self.send_header("content-length", str(len(body)))
-                with contextlib.suppress(ConnectionError):
-                    self.end_headers()
-                    self.wfile.write(body)
-
-            def do_GET(self) -> None:
-                self.answer(200, {"object": "list", "data": [{"id": "stand-in"}]})
-
-            def do_POST(self) -> None:
-                body = self.rfile.read(int(self.headers.get("content-length", 0)))
-                if self.path.endswith("/transcriptions"):
-                    self.answer(200, {"text": remaining.pop(0) if remaining else ""})
-                    return
-                request = json.loads(body)
-                asked.append(request["messages"][-1]["content"])
-                answer = translate(request)
-                time.sleep(answer["after"])
-                if "error" in answer:
-                    self.answer(answer["error"], {"error": {"message": "stand-in failure"}})
-                    return
-                self.answer(
-                    200,
-                    {
-                        "id": "stand-in",
-                        "object": "chat.completion",
-                        "model": "stand-in",
-                        "choices": [
-                            {
-                                "index": 0,
-                                "message": {"role": "assistant", "content": answer["text"]},
-                                "finish_reason": "stop",
-                            }
-                        ],
-                        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-                    },
-                )
-
-        def translate(request: Mapping[str, Any]) -> dict[str, Any]:
-            asked = request["messages"][-1]["content"]
-            known = max(translations, key=asked.rfind, default="")
-            answer = (translations[known] if known and known in asked else None) or {"error": 500}
-            turn = 1
-            if isinstance(answer, dict) and not answer.keys() & {"text", "error"}:
-                wording = json.dumps(request["messages"], ensure_ascii=False)
-                answer, turn = next(
-                    (text, turn)
-                    for turn, (language, text) in enumerate(answer.items(), 1)
-                    if language in wording
-                )
-            if isinstance(answer, str):
-                answer = {"text": answer}
-            return {"after": TRANSLATION_SECONDS * turn, **answer}
-
-        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self._server.server_port}/v1"
-        threading.Thread(target=self._server.serve_forever, daemon=True).start()
-
-    def close(self) -> None:
-        self._server.shutdown()
-        self._server.server_close()
 
 
 def _osc_text(data: bytes, position: int) -> tuple[str, int]:
@@ -176,6 +123,13 @@ def osc_message(data: bytes) -> tuple[str, list[Any]]:
         else:
             raise ValueError(f"unexpected OSC argument type {tag}")
     return address, values
+
+
+def osc_switch(address: str, on: bool) -> bytes:
+    def padded(text: str) -> bytes:
+        return text.encode() + b"\0" * (4 - len(text) % 4)
+
+    return padded(address) + padded(",T" if on else ",F")
 
 
 class Outputs:
@@ -217,6 +171,13 @@ class Outputs:
             if not shown or shown[-1] != scene:
                 shown.append(scene)
         return shown
+
+    def shown(self, text: str) -> bool:
+        lines = (line for scene in self.scenes() for block in scene for line in block["lines"])
+        return any(text in line["text"] for line in lines)
+
+    def tell(self, port: int, message: bytes) -> None:
+        self._socket.sendto(message, ("127.0.0.1", port))
 
     def close(self) -> None:
         self._socket.close()
@@ -272,7 +233,7 @@ async def until(condition: Callable[[], bool], what: str) -> None:
     try:
         async with asyncio.timeout(LIMIT_SECONDS):
             while not condition():
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(0.02)
     except TimeoutError:
         raise TimeoutError(f"the core never reached: {what}") from None
 
@@ -280,6 +241,23 @@ async def until(condition: Callable[[], bool], what: str) -> None:
 def processes(pid: int) -> list[psutil.Process]:
     first = psutil.Process(pid)
     return [first, *first.children(recursive=True)]
+
+
+def speech_workers(pid: int) -> list[psutil.Process]:
+    return [process for process in processes(pid)[1:] if process.name() in SPEECH_WORKERS]
+
+
+def worked(process: psutil.Process) -> float:
+    times = process.cpu_times()
+    return times.user + times.system
+
+
+def lend_model(name: str, profile: Path) -> None:
+    models = profile / "AppData/Local/puripuly-heart/models" / name
+    models.mkdir(parents=True)
+    for file in (MODELS / name).iterdir():
+        lend = shutil.copyfile if file.stat().st_size < COPIED_BYTES else os.link
+        lend(file, models / file.name)
 
 
 async def ended(family: list[psutil.Process], seconds: float) -> list[str]:
@@ -294,30 +272,48 @@ async def ended(family: list[psutil.Process], seconds: float) -> list[str]:
 class Play:
     def __init__(self, recording: Mapping[str, Any], core: list[str], directory: Path) -> None:
         self._recording = recording
-        self._services = Services(recording.get("heard", []), recording.get("translations", {}))
         self._outputs = Outputs(directory / "scenes.jsonl")
-        config = directory / "settings.json"
+        self._receive_port = free_port()
+        self._config = directory / "settings.json"
+        self._environment = isolated_environment(directory / "profile")
+        self._environment["PURIPULY_STAND_IN_SCENES"] = str(directory / "scenes.jsonl")
+        self._environment["PURIPULY_STAND_IN_RENDERER"] = json.dumps(RENDERER)
+        self._environment["SONIOX_API_KEY"] = "stand-in"
+        sounds = []
+        for device, channel in (("microphone", "self"), ("loopback", "peer")):
+            played = recording.get(device, "")
+            if isinstance(played, list):
+                sounds.append(Sound(channel, played))
+                sounds[-1].save(directory / f"{device}.wav")
+                played = directory / f"{device}.wav"
+            name = f"PURIPULY_STAND_IN_{device.upper()}"
+            self._environment[name] = str(ROOT / played) if played else ""
+            self._environment[f"{name}_SCRIPT"] = recording.get(f"{device}_script", "")
+        if model := recording.get("needs"):
+            lend_model(model, directory / "profile")
+        self._services = Services(
+            recording.get("heard", {}),
+            recording.get("translations", {}),
+            sounds,
+            self._met,
+            recording.get("recognition_opens_after", 0.0),
+        )
+        self._command = [*core, "--config", str(self._config), "run-headless", "--attended"]
+        self._launched: LaunchedCore | None = None
+        self._clients: dict[str, CoreClient] = {}
+        self._remembered: dict[str, dict[str, int]] = {}
+        self._results: list[dict[str, Any] | asyncio.Task[dict[str, Any]]] = []
+
+    def _write_settings(self) -> None:
         settings = json.loads(SETTINGS.read_text(encoding="utf-8"))
         settings["intent"]["osc"].update(
             connection_mode="manual",
             port=self._outputs.port,
             send_port=self._outputs.port,
-            receive_port=free_port(),
+            receive_port=self._receive_port,
         )
-        config.write_text(json.dumps(settings), encoding="utf-8")
-        self._environment = isolated_environment(directory / "profile")
-        self._environment["PURIPULY_STAND_IN_SCENES"] = str(directory / "scenes.jsonl")
-        self._environment["PURIPULY_STAND_IN_RENDERER"] = json.dumps(RENDERER)
-        for sound in ("microphone", "loopback"):
-            path = recording.get(sound)
-            self._environment[f"PURIPULY_STAND_IN_{sound.upper()}"] = (
-                str(ROOT / path) if path else ""
-            )
-        self._command = [*core, "--config", str(config), "run-headless", "--attended"]
-        self._launched: LaunchedCore | None = None
-        self._clients: dict[str, CoreClient] = {}
-        self._remembered: dict[str, dict[str, int]] = {}
-        self._results: list[dict[str, Any] | asyncio.Task[dict[str, Any]]] = []
+        settings["intent"]["stt"]["soniox"]["endpoint"] = self._services.soniox
+        self._config.write_text(json.dumps(settings), encoding="utf-8")
 
     @property
     def _app(self) -> CoreClient:
@@ -325,17 +321,20 @@ class Play:
 
     async def run(self) -> dict[str, Any]:
         try:
-            await self._start()
-            for step in self._recording["steps"]:
-                if step.get("kill") == "window":
-                    return await self._kill_window()
-                await self._step(step)
-            await self._quiet(QUIET_SECONDS)
-            return await self._outcome()
+            async with self._services:
+                self._write_settings()
+                try:
+                    await self._start()
+                    for step in self._recording["steps"]:
+                        if step.get("kill") == "window":
+                            return await self._kill_window()
+                        await self._step(step)
+                    await self._quiet(QUIET_SECONDS)
+                    return await self._outcome()
+                finally:
+                    await self._stop()
         finally:
-            await self._stop()
             self._outputs.close()
-            self._services.close()
 
     async def _start(self) -> None:
         launched = LaunchedCore(self._command, env=self._environment)
@@ -367,27 +366,53 @@ class Play:
             self._remembered[step["remember"]] = {
                 name: client.revision for name, client in self._clients.items()
             }
-        elif "asked" in step:
-            await until(
-                lambda: len(self._services.asked) >= step["asked"],
-                f"{step['asked']} translation requests",
-            )
-        elif "conversation" in step:
-            await until(
-                lambda: self._settled_entries() >= step["conversation"],
-                f"{step['conversation']} finished conversation entries",
-            )
         elif "quiet" in step:
             await self._quiet(step["quiet"])
-        else:
+        elif step.keys() == {"wait"}:
+            await asyncio.sleep(step["wait"])
+        elif "muted" in step:
+            self._outputs.tell(self._receive_port, osc_switch(MUTE_ADDRESS, step["muted"]))
+        elif "look" in step:
+            switch = self._app.sections["dashboard"][step["look"]]
+            self._results.append({"switch": step["look"], "shows": shown_switch(switch)})
+        elif step.get("kill") == "speech worker":
+            await self._kill_worker()
+        elif step.get("kill") == "core":
             await self._kill_core()
+        else:
+            await until(lambda: self._met(step), json.dumps(step, ensure_ascii=False))
+
+    def _met(self, condition: Condition) -> bool:
+        return all(self._holds(name, wanted, condition) for name, wanted in condition.items())
+
+    def _holds(self, name: str, wanted: Any, condition: Condition) -> bool:
+        match name:
+            case "asked":
+                return len(self._services.asked) >= wanted
+            case "heard":
+                return self._services.finished >= wanted
+            case "conversation":
+                return self._settled_entries() >= wanted
+            case "shown":
+                return self._outputs.shown(wanted)
+            case "hearing":
+                words = [word for hearing in self._services.hearings for word in hearing.words()]
+                text = condition.get("word")
+                return any(word.sentence == wanted and text in (None, word.text) for word in words)
+            case "word":
+                return True
+            case "talk" | "listen":
+                return self._app.sections["dashboard"][name]["state"] == wanted
+        raise ValueError(f"unknown condition {name}")
 
     async def _run_command(self, step: Mapping[str, Any]) -> dict[str, Any]:
         sender = step.get("client")
         client = self._clients[sender] if sender else self._app
         name = step["command"]
         arguments = json.loads(
-            json.dumps(step.get("arguments", {})).replace("$services", self._services.url)
+            json.dumps(step.get("arguments", {}))
+            .replace("$services", self._services.url)
+            .replace("$recognition", self._services.recognition)
         )
         if name in SLOT_REVISED:
             slots = client.sections["presets"]["slots"]
@@ -420,6 +445,21 @@ class Play:
         shown = ("slot", "alias", "revision", "state", "active", "values")
         presets = [{name: slot[name] for name in shown} for slot in slots]
         return {**sections["settings"]["values"], "presets": presets}
+
+    async def _kill_worker(self) -> None:
+        pid = self._launched.process.pid
+        await until(lambda: bool(speech_workers(pid)), "a speech worker")
+        [worker] = speech_workers(pid)
+        loaded = worked(worker)
+        rest_since = time.monotonic()
+        while time.monotonic() - rest_since < RESTING_SECONDS:
+            await asyncio.sleep(0.05)
+            if worked(worker) - loaded >= WORKING_SECONDS:
+                loaded, rest_since = worked(worker), time.monotonic()
+        await until(lambda: worked(worker) - loaded >= WORKING_SECONDS, "work for that worker")
+        worker.suspend()
+        worker.kill()
+        self._results.append({"killed": "speech worker"})
 
     async def _kill_core(self) -> None:
         family = processes(self._launched.process.pid)
@@ -478,7 +518,13 @@ class Play:
             "alerts": [alert["message"]["id"] for alert in app.sections["alerts"]],
             "osc": self._outputs.osc(),
             "scenes": self._outputs.scenes(),
+            "dashboard": {name: shown_switch(app.sections["dashboard"][name]) for name in SWITCHES},
+            **({"heard": heard} if (heard := self._services.summary()) else {}),
         }
+
+
+def shown_switch(switch: Mapping[str, Any]) -> str:
+    return " ".join(filter(None, (switch["state"], switch["code"])))
 
 
 def outcome(answer: Mapping[str, Any]) -> dict[str, Any]:
@@ -497,18 +543,29 @@ def pretty(value: object) -> str:
 
 async def replay(path: Path, core: list[str], *, record: bool) -> bool:
     recording = json.loads(path.read_text(encoding="utf-8"))
+    if (model := recording.get("needs")) and not (MODELS / model).is_dir():
+        print(f"skipped  {path.stem}: the speech model {model} is not installed")
+        return True
+    name = "python" if Path(core[0]).stem.startswith("python") else "rust"
+    differs = recording.get("differs", {})
+    if differs.get("core") != name:
+        differs = {}
     with tempfile.TemporaryDirectory(prefix="replay-", ignore_cleanup_errors=True) as directory:
         try:
-            actual = await Play(recording, core, Path(directory)).run()
+            played = {**recording, **differs.get("plays", {})}
+            actual = await Play(played, core, Path(directory)).run()
         except Exception as exc:
             print(f"differs  {path.stem}: {type(exc).__name__}: {exc}")
             return False
+    own = differs.get("expected", {})
     if record:
-        recording["expected"] = actual
+        shared = {part: recording["expected"][part] for part in own}
+        own.update({part: actual[part] for part in own})
+        recording["expected"] = {**actual, **shared}
         path.write_text(pretty(recording), encoding="utf-8", newline="\n")
         print(f"recorded {path.stem}")
         return True
-    expected = recording["expected"]
+    expected = {**recording["expected"], **own}
     if actual == expected:
         print(f"same     {path.stem}")
         return True
@@ -524,9 +581,15 @@ async def replay(path: Path, core: list[str], *, record: bool) -> bool:
     return False
 
 
-async def replay_all(names: list[str], core: list[str], *, record: bool) -> bool:
+async def replay_all(names: list[str], core: list[str], *, record: bool, jobs: int) -> bool:
     paths = [RECORDINGS / f"{name}.json" for name in names] or sorted(RECORDINGS.glob("*.json"))
-    return all([await replay(path, core, record=record) for path in paths])
+    turn = asyncio.Semaphore(jobs)
+
+    async def in_turn(path: Path) -> bool:
+        async with turn:
+            return await replay(path, core, record=record)
+
+    return all(await asyncio.gather(*map(in_turn, paths)))
 
 
 def main() -> int:
@@ -536,13 +599,14 @@ def main() -> int:
     parser.add_argument("names", nargs="*")
     parser.add_argument("--core", help="command that starts the core under test")
     parser.add_argument("--record", action="store_true")
+    parser.add_argument("--jobs", type=int, default=4, help="how many play at once")
     args = parser.parse_args()
     core = (
         [part.strip('"') for part in shlex.split(args.core, posix=os.name != "nt")]
         if args.core
         else [sys.executable, str(Path(__file__).with_name("stand_in_core.py"))]
     )
-    return 0 if asyncio.run(replay_all(args.names, core, record=args.record)) else 1
+    return 0 if asyncio.run(replay_all(args.names, core, record=args.record, jobs=args.jobs)) else 1
 
 
 if __name__ == "__main__":

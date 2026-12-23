@@ -1,0 +1,414 @@
+{
+  "about": "A custom server breaks the connection in mid-sentence; that sentence is lost, Talk stays on, and the next one is recognized over a new connection.",
+  "microphone": [
+    "ko-long",
+    2,
+    "ko-thanks"
+  ],
+  "heard": {
+    "ko-long": {
+      "drop": "친구들이랑"
+    }
+  },
+  "translations": {
+    "도와줘서 정말 고마워요": "Thank you so much for helping."
+  },
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "ko",
+          "languages.target": "en",
+          "languages.peer_source": "en",
+          "languages.peer_target": "ko",
+          "translation.selection": "local_llm",
+          "local_llm.base_url": "$services",
+          "local_llm.model": "stand-in",
+          "recognition.self": "custom_realtime",
+          "recognition.peer": "custom_offline",
+          "stt.custom.endpoint": "$recognition",
+          "stt.custom.model": "stand-in",
+          "overlay.mode": "desktop"
+        }
+      }
+    },
+    {
+      "command": "translation.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "overlay.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "capture.set",
+      "arguments": {
+        "channel": "self",
+        "enabled": true
+      }
+    },
+    {
+      "conversation": 1
+    },
+    {
+      "look": "talk"
+    },
+    {
+      "command": "capture.set",
+      "arguments": {
+        "channel": "self",
+        "enabled": false
+      }
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "translation.set",
+        "status": "applied"
+      },
+      {
+        "command": "overlay.set",
+        "status": "applied"
+      },
+      {
+        "command": "capture.set",
+        "status": "applied"
+      },
+      {
+        "switch": "talk",
+        "shows": "on"
+      },
+      {
+        "command": "capture.set",
+        "status": "applied"
+      }
+    ],
+    "requests": [
+      "<input>\n도와줘서 정말 고마워요\n</input>"
+    ],
+    "conversation": [
+      {
+        "channel": "self",
+        "origin": {
+          "id": "source.mic",
+          "values": {}
+        },
+        "source": [
+          {
+            "text": "도와줘서 정말 고마워요",
+            "language": "ko"
+          }
+        ],
+        "translations": [
+          {
+            "text": "Thank you so much for helping.",
+            "language": "en"
+          }
+        ],
+        "failed": false
+      }
+    ],
+    "alerts": [],
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0,
+        9
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false,
+        true,
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        8
+      ],
+      "/chatbox/input": [
+        [
+          "PuriPuly ON!",
+          true,
+          false
+        ],
+        [
+          "Thank you so much for helping.",
+          true,
+          false
+        ]
+      ],
+      "/chatbox/typing": [
+        true,
+        false,
+        true,
+        false
+      ]
+    },
+    "scenes": [
+      [],
+      [
+        {
+          "channel": "self",
+          "variant": "active_self",
+          "lines": [
+            {
+              "text": "도와줘서 정말 고마워요",
+              "language": "ko"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "도와줘서 정말 고마워요",
+              "language": "ko"
+            },
+            {
+              "text": "Thank you so much for helping.",
+              "language": "en"
+            }
+          ]
+        }
+      ]
+    ],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "on",
+      "captions": "on"
+    },
+    "heard": {
+      "self": [
+        {
+          "ko-long": "beginning"
+        },
+        {
+          "ko-thanks": "whole"
+        }
+      ]
+    }
+  },
+  "differs": {
+    "core": "python",
+    "because": "Python gives up Talk with a warning until the user starts it again.",
+    "plays": {
+      "steps": [
+        {
+          "command": "settings.apply",
+          "arguments": {
+            "changes": {
+              "languages.source": "ko",
+              "languages.target": "en",
+              "languages.peer_source": "en",
+              "languages.peer_target": "ko",
+              "translation.selection": "local_llm",
+              "local_llm.base_url": "$services",
+              "local_llm.model": "stand-in",
+              "recognition.self": "custom_realtime",
+              "recognition.peer": "custom_offline",
+              "stt.custom.endpoint": "$recognition",
+              "stt.custom.model": "stand-in",
+              "overlay.mode": "desktop"
+            }
+          }
+        },
+        {
+          "command": "translation.set",
+          "arguments": {
+            "enabled": true
+          }
+        },
+        {
+          "command": "overlay.set",
+          "arguments": {
+            "enabled": true
+          }
+        },
+        {
+          "command": "capture.set",
+          "arguments": {
+            "channel": "self",
+            "enabled": true
+          }
+        },
+        {
+          "talk": "warning"
+        },
+        {
+          "look": "talk"
+        },
+        {
+          "command": "capture.set",
+          "arguments": {
+            "channel": "self",
+            "enabled": false
+          }
+        }
+      ]
+    },
+    "expected": {
+      "results": [
+        {
+          "command": "settings.apply",
+          "status": "applied"
+        },
+        {
+          "command": "translation.set",
+          "status": "applied"
+        },
+        {
+          "command": "overlay.set",
+          "status": "applied"
+        },
+        {
+          "command": "capture.set",
+          "status": "applied"
+        },
+        {
+          "switch": "talk",
+          "shows": "warning provider_failed"
+        },
+        {
+          "command": "capture.set",
+          "status": "applied"
+        }
+      ],
+      "requests": [],
+      "conversation": [],
+      "alerts": [
+        "stt.failure"
+      ],
+      "osc": {
+        "/avatar/parameters/PuriPuly_Captions": [
+          false,
+          true
+        ],
+        "/avatar/parameters/PuriPuly_ChatboxSource": [
+          false
+        ],
+        "/avatar/parameters/PuriPuly_Listen": [
+          false
+        ],
+        "/avatar/parameters/PuriPuly_MuteSync": [
+          false
+        ],
+        "/avatar/parameters/PuriPuly_PeerASR": [
+          0,
+          8
+        ],
+        "/avatar/parameters/PuriPuly_PeerAuto": [
+          false
+        ],
+        "/avatar/parameters/PuriPuly_PeerDstLang": [
+          17
+        ],
+        "/avatar/parameters/PuriPuly_PeerSrcLang": [
+          7
+        ],
+        "/avatar/parameters/PuriPuly_Preset": [
+          0,
+          1,
+          0
+        ],
+        "/avatar/parameters/PuriPuly_SelfASR": [
+          0,
+          9
+        ],
+        "/avatar/parameters/PuriPuly_SelfDstLang": [
+          7
+        ],
+        "/avatar/parameters/PuriPuly_SelfDstLang2": [
+          255
+        ],
+        "/avatar/parameters/PuriPuly_SelfSrcLang": [
+          17
+        ],
+        "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+          255
+        ],
+        "/avatar/parameters/PuriPuly_Talk": [
+          false,
+          true,
+          false
+        ],
+        "/avatar/parameters/PuriPuly_Trans": [
+          false,
+          true
+        ],
+        "/avatar/parameters/PuriPuly_Translator": [
+          0,
+          8
+        ]
+      },
+      "scenes": [
+        []
+      ],
+      "heard": {
+        "self": [
+          {
+            "ko-long": "beginning"
+          }
+        ]
+      }
+    }
+  }
+}

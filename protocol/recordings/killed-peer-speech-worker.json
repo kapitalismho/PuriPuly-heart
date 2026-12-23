@@ -1,0 +1,333 @@
+{
+  "about": "The process that recognizes other people's speech is killed during its work.",
+  "needs": "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
+  "loopback": [
+    8,
+    "en-hello",
+    3,
+    "en-world"
+  ],
+  "translations": {
+    "visit another world": "같이 다른 월드에 가자."
+  },
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "ko",
+          "languages.target": "en",
+          "languages.peer_source": "en",
+          "languages.peer_target": "ko",
+          "translation.selection": "local_llm",
+          "local_llm.base_url": "$services",
+          "local_llm.model": "stand-in",
+          "recognition.self": "custom_offline",
+          "recognition.peer": "local_gigaam",
+          "stt.custom.endpoint": "$services",
+          "stt.custom.model": "stand-in",
+          "overlay.mode": "desktop"
+        }
+      }
+    },
+    {
+      "command": "translation.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "overlay.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "capture.set",
+      "arguments": {
+        "channel": "peer",
+        "enabled": true,
+        "accept_terms": true
+      }
+    },
+    {
+      "kill": "speech worker"
+    },
+    {
+      "wait": 7
+    },
+    {
+      "look": "listen"
+    },
+    {
+      "command": "capture.set",
+      "arguments": {
+        "channel": "peer",
+        "enabled": false
+      }
+    }
+  ],
+  "differs": {
+    "core": "python",
+    "because": "Python gives up Listen with a warning when the process for recognizing other people's speech ends once; it should be started again.",
+    "expected": {
+      "results": [
+        {
+          "command": "settings.apply",
+          "status": "applied"
+        },
+        {
+          "command": "translation.set",
+          "status": "applied"
+        },
+        {
+          "command": "overlay.set",
+          "status": "applied"
+        },
+        {
+          "command": "capture.set",
+          "status": "applied"
+        },
+        {
+          "killed": "speech worker"
+        },
+        {
+          "switch": "listen",
+          "shows": "warning runtime_unavailable"
+        },
+        {
+          "command": "capture.set",
+          "status": "applied"
+        }
+      ],
+      "requests": [],
+      "conversation": [],
+      "osc": {
+        "/avatar/parameters/PuriPuly_Captions": [
+          false,
+          true
+        ],
+        "/avatar/parameters/PuriPuly_ChatboxSource": [
+          false
+        ],
+        "/avatar/parameters/PuriPuly_Listen": [
+          false,
+          true,
+          false
+        ],
+        "/avatar/parameters/PuriPuly_MuteSync": [
+          false
+        ],
+        "/avatar/parameters/PuriPuly_PeerASR": [
+          0,
+          17
+        ],
+        "/avatar/parameters/PuriPuly_PeerAuto": [
+          false
+        ],
+        "/avatar/parameters/PuriPuly_PeerDstLang": [
+          17
+        ],
+        "/avatar/parameters/PuriPuly_PeerSrcLang": [
+          7
+        ],
+        "/avatar/parameters/PuriPuly_Preset": [
+          0,
+          1,
+          0
+        ],
+        "/avatar/parameters/PuriPuly_SelfASR": [
+          0,
+          8
+        ],
+        "/avatar/parameters/PuriPuly_SelfDstLang": [
+          7
+        ],
+        "/avatar/parameters/PuriPuly_SelfDstLang2": [
+          255
+        ],
+        "/avatar/parameters/PuriPuly_SelfSrcLang": [
+          17
+        ],
+        "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+          255
+        ],
+        "/avatar/parameters/PuriPuly_Talk": [
+          false
+        ],
+        "/avatar/parameters/PuriPuly_Trans": [
+          false,
+          true
+        ],
+        "/avatar/parameters/PuriPuly_Translator": [
+          0,
+          8
+        ],
+        "/chatbox/input": [
+          [
+            "Peer translation is on.\nAudio around me may be captured.",
+            true,
+            false
+          ]
+        ]
+      },
+      "scenes": [
+        []
+      ],
+      "dashboard": {
+        "talk": "off",
+        "listen": "off",
+        "translation": "on",
+        "captions": "on"
+      }
+    }
+  },
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "translation.set",
+        "status": "applied"
+      },
+      {
+        "command": "overlay.set",
+        "status": "applied"
+      },
+      {
+        "command": "capture.set",
+        "status": "applied"
+      },
+      {
+        "killed": "speech worker"
+      },
+      {
+        "switch": "listen",
+        "shows": "on"
+      },
+      {
+        "command": "capture.set",
+        "status": "applied"
+      }
+    ],
+    "requests": [
+      "<input>\nLet us visit another world together.\n</input>"
+    ],
+    "conversation": [
+      {
+        "channel": "peer",
+        "origin": null,
+        "source": [
+          {
+            "text": "Let us visit another world together.",
+            "language": "en"
+          }
+        ],
+        "translations": [
+          {
+            "text": "같이 다른 월드에 가자.",
+            "language": "ko"
+          }
+        ],
+        "failed": false
+      }
+    ],
+    "alerts": [],
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false,
+        true,
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0,
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        8
+      ],
+      "/chatbox/input": [
+        [
+          "Peer translation is on.\nAudio around me may be captured.",
+          true,
+          false
+        ]
+      ]
+    },
+    "scenes": [
+      [],
+      [
+        {
+          "channel": "peer",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "같이 다른 월드에 가자.",
+              "language": "ko"
+            },
+            {
+              "text": "Let us visit another world together.",
+              "language": "en"
+            }
+          ]
+        }
+      ]
+    ],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "on",
+      "captions": "on"
+    }
+  }
+}

@@ -227,6 +227,12 @@
         8
       ]
     },
-    "scenes": []
+    "scenes": [],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "off",
+      "captions": "off"
+    }
   }
 }
