@@ -597,6 +597,8 @@ function RmShutdown(Session, Flags: DWORD; Progress: NativeUInt): DWORD;
   external 'RmShutdown@rstrtmgr.dll stdcall uninstallonly';
 function RmEndSession(Session: DWORD): DWORD;
   external 'RmEndSession@rstrtmgr.dll stdcall uninstallonly';
+function GetTickCount64(): Int64;
+  external 'GetTickCount64@kernel32.dll stdcall uninstallonly';
 
 procedure FindInstalledExecutables(Folder: String; var Files: TArrayOfString);
 var
@@ -620,33 +622,52 @@ begin
   end;
 end;
 
-function CloseProcessesUsing(Files: TArrayOfString): Boolean;
+function CloseProgram(FileName: String): Boolean;
 var
+  Files: TArrayOfString;
   Session, Needed, Count, RebootReasons: DWORD;
 begin
   Result := False;
   if RmStartSession(Session, 0, StringOfChar(' ', 33)) = 0 then begin
-    if RmRegisterResources(Session, GetArrayLength(Files), Files, 0, 0, 0, 0) = 0 then begin
+    SetArrayLength(Files, 1);
+    Files[0] := FileName;
+    if RmRegisterResources(Session, 1, Files, 0, 0, 0, 0) = 0 then begin
       Count := 0;
       Result := (RmGetList(Session, Needed, Count, 0, RebootReasons) = 0) and (Needed = 0);
       if not Result then
-        Log(Format('Closing %d running programs: %d', [Needed, RmShutdown(Session, 1, 0)]));
+        Log(Format('Closing %s: %d', [FileName, RmShutdown(Session, 1, 0)]));
     end;
     RmEndSession(Session);
   end;
 end;
 
+function CloseInstalledPrograms(Files: TArrayOfString): Boolean;
+var
+  Started: Int64;
+  Index: Integer;
+begin
+  Started := GetTickCount64();
+  repeat
+    Result := True;
+    for Index := 0 to GetArrayLength(Files) - 1 do
+      if not CloseProgram(Files[Index]) then
+        Result := False;
+    if not Result then
+      Sleep(250);
+  until Result or (GetTickCount64() - Started > 10000);
+end;
+
 procedure StopInstalledApplication();
 var
   Files: TArrayOfString;
-  Attempt: Integer;
 begin
   FindInstalledExecutables(ExpandConstant('{app}'), Files);
-  for Attempt := 1 to 50 do begin
-    if CloseProcessesUsing(Files) then
-      exit;
-    Sleep(100);
-  end;
+  while not CloseInstalledPrograms(Files) do
+    if SuppressibleMsgBox(
+      FmtMessage(SetupMessage(msgUninstallAppRunningError), ['{#MyAppName}']),
+      mbError, MB_OKCANCEL, IDCANCEL
+    ) <> IDOK then
+      Abort();
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
