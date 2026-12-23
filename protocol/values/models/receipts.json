@@ -1,0 +1,638 @@
+{
+  "written": [
+    [
+      "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+      "huggingface",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"\n}"
+    ],
+    [
+      "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+      "hf_mirror",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"selected_source\": \"hf_mirror\",\n  \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"\n}"
+    ],
+    [
+      "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
+      "huggingface",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"442d9ac7b0e71f6db48ad8021600a51bf48509c8\"\n}"
+    ],
+    [
+      "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
+      "hf_mirror",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu\",\n  \"selected_source\": \"hf_mirror\",\n  \"selected_revision\": \"442d9ac7b0e71f6db48ad8021600a51bf48509c8\"\n}"
+    ],
+    [
+      "fun-asr-nano-2512-q8-0-transcribe-cpu",
+      "huggingface",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"fun-asr-nano-2512-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"fun-asr-nano-2512-q8-0-transcribe-cpu\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"3f66330195d91d51e9a70703bd21e570bdb19d75\"\n}"
+    ],
+    [
+      "fun-asr-nano-2512-q8-0-transcribe-cpu",
+      "hf_mirror",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"fun-asr-nano-2512-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"fun-asr-nano-2512-q8-0-transcribe-cpu\",\n  \"selected_source\": \"hf_mirror\",\n  \"selected_revision\": \"3f66330195d91d51e9a70703bd21e570bdb19d75\"\n}"
+    ],
+    [
+      "kanaria-v1.0-ja-q8",
+      "huggingface",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"kanaria-v1.0-ja-q8\",\n  \"engine\": \"kanaria-parapper-ort\",\n  \"install_dirname\": \"kanaria-v1.0-ja-q8\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"ead5e7489283b69b7d3ee5657c41695cadeacaa4\"\n}"
+    ],
+    [
+      "kanaria-v1.0-ja-q8",
+      "hf_mirror",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"kanaria-v1.0-ja-q8\",\n  \"engine\": \"kanaria-parapper-ort\",\n  \"install_dirname\": \"kanaria-v1.0-ja-q8\",\n  \"selected_source\": \"hf_mirror\",\n  \"selected_revision\": \"ead5e7489283b69b7d3ee5657c41695cadeacaa4\"\n}"
+    ],
+    [
+      "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+      "huggingface",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"qwen3-asr-1.7b-q6-k-transcribe-vulkan\",\n  \"engine\": \"transcribe.cpp-vulkan\",\n  \"install_dirname\": \"qwen3-asr-1.7b-q6-k-transcribe-vulkan\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"92282af1610a2db19d66f2bef1e260f5deca782d\"\n}"
+    ],
+    [
+      "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+      "hf_mirror",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"qwen3-asr-1.7b-q6-k-transcribe-vulkan\",\n  \"engine\": \"transcribe.cpp-vulkan\",\n  \"install_dirname\": \"qwen3-asr-1.7b-q6-k-transcribe-vulkan\",\n  \"selected_source\": \"hf_mirror\",\n  \"selected_revision\": \"92282af1610a2db19d66f2bef1e260f5deca782d\"\n}"
+    ],
+    [
+      "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+      "huggingface",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"cohere-transcribe-2.0-q6-k-transcribe-vulkan\",\n  \"engine\": \"transcribe.cpp-vulkan\",\n  \"install_dirname\": \"cohere-transcribe-2.0-q6-k-transcribe-vulkan\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"c5ee570b152bafdede71a08da15a10526d889209\"\n}"
+    ],
+    [
+      "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+      "hf_mirror",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"cohere-transcribe-2.0-q6-k-transcribe-vulkan\",\n  \"engine\": \"transcribe.cpp-vulkan\",\n  \"install_dirname\": \"cohere-transcribe-2.0-q6-k-transcribe-vulkan\",\n  \"selected_source\": \"hf_mirror\",\n  \"selected_revision\": \"c5ee570b152bafdede71a08da15a10526d889209\"\n}"
+    ],
+    [
+      "gemma-4-e4b-it-qat-ud-q4-k-xl",
+      "huggingface",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\",\n  \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\",\n  \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\",\n  \"upstream_repo_id\": \"google/gemma-4-E4B-it\",\n  \"license\": \"Apache-2.0\",\n  \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\",\n  \"files\": [\n    \"gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf\",\n    \"mtp-gemma-4-E4B-it.gguf\"\n  ]\n}"
+    ],
+    [
+      "gemma-4-e4b-it-qat-ud-q4-k-xl",
+      "hf_mirror",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\",\n  \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\",\n  \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\",\n  \"upstream_repo_id\": \"google/gemma-4-E4B-it\",\n  \"license\": \"Apache-2.0\",\n  \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\",\n  \"files\": [\n    \"gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf\",\n    \"mtp-gemma-4-E4B-it.gguf\"\n  ]\n}"
+    ],
+    [
+      "gemma-4-26b-a4b-it-qat-ud-q4-k-xl",
+      "huggingface",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gemma-4-26b-a4b-it-qat-ud-q4-k-xl\",\n  \"repo_id\": \"unsloth/gemma-4-26B-A4B-it-qat-GGUF\",\n  \"revision\": \"7b92b5b28818151e8669af2e45e88d6086f490dd\",\n  \"upstream_repo_id\": \"google/gemma-4-26B-A4B-it\",\n  \"license\": \"Apache-2.0\",\n  \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\",\n  \"files\": [\n    \"gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf\"\n  ]\n}"
+    ],
+    [
+      "gemma-4-26b-a4b-it-qat-ud-q4-k-xl",
+      "hf_mirror",
+      "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gemma-4-26b-a4b-it-qat-ud-q4-k-xl\",\n  \"repo_id\": \"unsloth/gemma-4-26B-A4B-it-qat-GGUF\",\n  \"revision\": \"7b92b5b28818151e8669af2e45e88d6086f490dd\",\n  \"upstream_repo_id\": \"google/gemma-4-26B-A4B-it\",\n  \"license\": \"Apache-2.0\",\n  \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\",\n  \"files\": [\n    \"gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf\"\n  ]\n}"
+    ]
+  ],
+  "content": {
+    "main.bin": "main file",
+    "more/second.txt": "second"
+  },
+  "folders": [
+    {
+      "kind": "speech",
+      "name": "as written",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"\n}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "ready"
+    },
+    {
+      "kind": "speech",
+      "name": "after a byte order mark",
+      "receipt": "﻿{\"manifest_version\": 1, \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"engine\": \"transcribe.cpp-cpu\", \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"selected_source\": \"huggingface\", \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "ready"
+    },
+    {
+      "kind": "speech",
+      "name": "another version",
+      "receipt": "{\"manifest_version\": 2, \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"engine\": \"transcribe.cpp-cpu\", \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"selected_source\": \"huggingface\", \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "another model",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"another\", \"engine\": \"transcribe.cpp-cpu\", \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"selected_source\": \"huggingface\", \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "not JSON",
+      "receipt": "{\"manifest_version\": 1",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "not an object",
+      "receipt": "[1]",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "empty",
+      "receipt": "",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "none",
+      "receipt": null,
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "missing"
+    },
+    {
+      "kind": "speech",
+      "name": "without manifest_version",
+      "receipt": "{\"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"engine\": \"transcribe.cpp-cpu\", \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"selected_source\": \"huggingface\", \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "without model_id",
+      "receipt": "{\"manifest_version\": 1, \"engine\": \"transcribe.cpp-cpu\", \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"selected_source\": \"huggingface\", \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "without engine",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"selected_source\": \"huggingface\", \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "without install_dirname",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"engine\": \"transcribe.cpp-cpu\", \"selected_source\": \"huggingface\", \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "without selected_source",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"engine\": \"transcribe.cpp-cpu\", \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "without selected_revision",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"engine\": \"transcribe.cpp-cpu\", \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"selected_source\": \"huggingface\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "another engine",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"engine\": \"another\", \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"selected_source\": \"huggingface\", \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "another folder",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"engine\": \"transcribe.cpp-cpu\", \"install_dirname\": \"another\", \"selected_source\": \"huggingface\", \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "from the mirror",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"engine\": \"transcribe.cpp-cpu\", \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"selected_source\": \"hf_mirror\", \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "ready"
+    },
+    {
+      "kind": "speech",
+      "name": "from an unknown source",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"engine\": \"transcribe.cpp-cpu\", \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"selected_source\": \"modelscope\", \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "an old revision",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"engine\": \"transcribe.cpp-cpu\", \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\", \"selected_source\": \"huggingface\", \"selected_revision\": \"0000000000000000000000000000000000000000\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "a file is missing",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"\n}",
+      "files": {
+        "main.bin": "main file"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "a file is short",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"\n}",
+      "files": {
+        "main.bin": "main fil",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "a file is long",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"\n}",
+      "files": {
+        "main.bin": "main file ",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "a file is damaged",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"\n}",
+      "files": {
+        "main.bin": "Main file",
+        "more/second.txt": "second"
+      },
+      "state": "ready"
+    },
+    {
+      "kind": "speech",
+      "name": "a file is a folder",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"\n}",
+      "files": {
+        "main.bin": null,
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "there are more files",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"\n}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second",
+        "mine.txt": "mine"
+      },
+      "state": "ready"
+    },
+    {
+      "kind": "speech",
+      "name": "only the receipt",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"engine\": \"transcribe.cpp-cpu\",\n  \"install_dirname\": \"cohere-transcribe-2.0-nano-q8-0-transcribe-cpu\",\n  \"selected_source\": \"huggingface\",\n  \"selected_revision\": \"e964315c3683c5c767418452ccce0819f455ac11\"\n}",
+      "files": {},
+      "state": "invalid"
+    },
+    {
+      "kind": "speech",
+      "name": "nothing",
+      "receipt": null,
+      "files": {},
+      "state": "missing"
+    },
+    {
+      "kind": "translation",
+      "name": "as written",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\",\n  \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\",\n  \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\",\n  \"upstream_repo_id\": \"google/gemma-4-E4B-it\",\n  \"license\": \"Apache-2.0\",\n  \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\",\n  \"files\": [\n    \"main.bin\",\n    \"more/second.txt\"\n  ]\n}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "ready"
+    },
+    {
+      "kind": "translation",
+      "name": "after a byte order mark",
+      "receipt": "﻿{\"manifest_version\": 1, \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license\": \"Apache-2.0\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\", \"files\": [\"main.bin\", \"more/second.txt\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "ready"
+    },
+    {
+      "kind": "translation",
+      "name": "another version",
+      "receipt": "{\"manifest_version\": 2, \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license\": \"Apache-2.0\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\", \"files\": [\"main.bin\", \"more/second.txt\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "another model",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"another\", \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license\": \"Apache-2.0\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\", \"files\": [\"main.bin\", \"more/second.txt\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "not JSON",
+      "receipt": "{\"manifest_version\": 1",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "not an object",
+      "receipt": "[1]",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "empty",
+      "receipt": "",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "none",
+      "receipt": null,
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "missing"
+    },
+    {
+      "kind": "translation",
+      "name": "without manifest_version",
+      "receipt": "{\"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license\": \"Apache-2.0\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\", \"files\": [\"main.bin\", \"more/second.txt\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "without model_id",
+      "receipt": "{\"manifest_version\": 1, \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license\": \"Apache-2.0\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\", \"files\": [\"main.bin\", \"more/second.txt\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "without repo_id",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license\": \"Apache-2.0\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\", \"files\": [\"main.bin\", \"more/second.txt\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "without revision",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license\": \"Apache-2.0\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\", \"files\": [\"main.bin\", \"more/second.txt\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "without upstream_repo_id",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"license\": \"Apache-2.0\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\", \"files\": [\"main.bin\", \"more/second.txt\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "ready"
+    },
+    {
+      "kind": "translation",
+      "name": "without license",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\", \"files\": [\"main.bin\", \"more/second.txt\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "ready"
+    },
+    {
+      "kind": "translation",
+      "name": "without license_url",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license\": \"Apache-2.0\", \"files\": [\"main.bin\", \"more/second.txt\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "ready"
+    },
+    {
+      "kind": "translation",
+      "name": "without files",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license\": \"Apache-2.0\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\"}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "another repository",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"repo_id\": \"another/repo\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license\": \"Apache-2.0\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\", \"files\": [\"main.bin\", \"more/second.txt\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "an old revision",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"revision\": \"0000000000000000000000000000000000000000\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license\": \"Apache-2.0\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\", \"files\": [\"main.bin\", \"more/second.txt\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "another licence",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"upstream_repo_id\": \"\", \"license\": \"MIT\", \"license_url\": \"\", \"files\": [\"main.bin\", \"more/second.txt\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "ready"
+    },
+    {
+      "kind": "translation",
+      "name": "files in another order",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license\": \"Apache-2.0\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\", \"files\": [\"more/second.txt\", \"main.bin\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "a file less",
+      "receipt": "{\"manifest_version\": 1, \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\", \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\", \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\", \"upstream_repo_id\": \"google/gemma-4-E4B-it\", \"license\": \"Apache-2.0\", \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\", \"files\": [\"main.bin\"]}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "a file is missing",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\",\n  \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\",\n  \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\",\n  \"upstream_repo_id\": \"google/gemma-4-E4B-it\",\n  \"license\": \"Apache-2.0\",\n  \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\",\n  \"files\": [\n    \"main.bin\",\n    \"more/second.txt\"\n  ]\n}",
+      "files": {
+        "main.bin": "main file"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "a file is short",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\",\n  \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\",\n  \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\",\n  \"upstream_repo_id\": \"google/gemma-4-E4B-it\",\n  \"license\": \"Apache-2.0\",\n  \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\",\n  \"files\": [\n    \"main.bin\",\n    \"more/second.txt\"\n  ]\n}",
+      "files": {
+        "main.bin": "main fil",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "a file is long",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\",\n  \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\",\n  \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\",\n  \"upstream_repo_id\": \"google/gemma-4-E4B-it\",\n  \"license\": \"Apache-2.0\",\n  \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\",\n  \"files\": [\n    \"main.bin\",\n    \"more/second.txt\"\n  ]\n}",
+      "files": {
+        "main.bin": "main file ",
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "a file is damaged",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\",\n  \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\",\n  \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\",\n  \"upstream_repo_id\": \"google/gemma-4-E4B-it\",\n  \"license\": \"Apache-2.0\",\n  \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\",\n  \"files\": [\n    \"main.bin\",\n    \"more/second.txt\"\n  ]\n}",
+      "files": {
+        "main.bin": "Main file",
+        "more/second.txt": "second"
+      },
+      "state": "ready"
+    },
+    {
+      "kind": "translation",
+      "name": "a file is a folder",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\",\n  \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\",\n  \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\",\n  \"upstream_repo_id\": \"google/gemma-4-E4B-it\",\n  \"license\": \"Apache-2.0\",\n  \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\",\n  \"files\": [\n    \"main.bin\",\n    \"more/second.txt\"\n  ]\n}",
+      "files": {
+        "main.bin": null,
+        "more/second.txt": "second"
+      },
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "there are more files",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\",\n  \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\",\n  \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\",\n  \"upstream_repo_id\": \"google/gemma-4-E4B-it\",\n  \"license\": \"Apache-2.0\",\n  \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\",\n  \"files\": [\n    \"main.bin\",\n    \"more/second.txt\"\n  ]\n}",
+      "files": {
+        "main.bin": "main file",
+        "more/second.txt": "second",
+        "mine.txt": "mine"
+      },
+      "state": "ready"
+    },
+    {
+      "kind": "translation",
+      "name": "only the receipt",
+      "receipt": "{\n  \"manifest_version\": 1,\n  \"model_id\": \"gemma-4-e4b-it-qat-ud-q4-k-xl\",\n  \"repo_id\": \"unsloth/gemma-4-E4B-it-qat-GGUF\",\n  \"revision\": \"8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265\",\n  \"upstream_repo_id\": \"google/gemma-4-E4B-it\",\n  \"license\": \"Apache-2.0\",\n  \"license_url\": \"https://www.apache.org/licenses/LICENSE-2.0\",\n  \"files\": [\n    \"main.bin\",\n    \"more/second.txt\"\n  ]\n}",
+      "files": {},
+      "state": "invalid"
+    },
+    {
+      "kind": "translation",
+      "name": "nothing",
+      "receipt": null,
+      "files": {},
+      "state": "missing"
+    }
+  ]
+}
