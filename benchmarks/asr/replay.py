@@ -1,80 +1,31 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import re
-import time
 from collections import Counter
-from contextlib import AsyncExitStack
-from uuid import uuid4
 
 import numpy as np
-from adapters import record_native, record_native_error, seal, turn_request
+from adapters import gpu_events, record_core, record_worker
+from core import join_text
 from score import percentiles, units
-
-from puripuly_heart.app.wiring.wiring_stt_factory import (
-    build_self_capture_session_config_from_vnext,
-)
-from puripuly_heart.config.resolved import vad_exit_threshold
-from puripuly_heart.config.runtime_resolution import (
-    PEER_STT_DEFAULT_VAD_HANGOVER_MS,
-    PEER_STT_DEFAULT_VAD_PRE_ROLL_MS,
-    PEER_STT_DEFAULT_VAD_SPEECH_THRESHOLD,
-)
-from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
-from puripuly_heart.core.audio.format import AudioCaptureSpan
-from puripuly_heart.core.audio.listen_delivery import ListenDeliveryController
-from puripuly_heart.core.audio.ownership import AudioSegmentSettingsSnapshot, PeerAudioSegmentLedger
-from puripuly_heart.core.audio.smart_turn import (
-    SMART_TURN_INPUT_REVISION,
-    SmartTurnInferenceOwner,
-    smart_turn_language_profile,
-)
-from puripuly_heart.core.orchestrator.self_translation_channel import SelfTranslationChannelOwner
-from puripuly_heart.core.stt.backend import STTProviderTurnTerminal
-from puripuly_heart.core.vad.gating import (
-    SpeechChunk,
-    SpeechEnd,
-    SpeechStart,
-    VadGating,
-    create_peer_vad_gating,
-)
-from puripuly_heart.core.vad.silero import SileroVadOnnx
 
 SENTENCE_END = "。．.？?！!"
 BOUNDARY_WINDOW_UNITS = 3
 LEAKAGE_MATCH_RATIO = 0.5
 SELF_PATHS = (
-    "Self: production VadGating with the Self capture policy resolved from default settings "
-    "(build_self_capture_session_config_from_vnext; see vad_policy), the backend's scoped "
-    "session and decode queue, and "
-    "SelfTranslationChannelOwner._merge_text for joining consecutive segments. Not exercised: "
-    "capture-owner ingress/retention, Self merge-buffer resume timers, translation and display."
+    "Self: the app's core plays the PCM at 1x through Talk's cutting (see vad_policy), its "
+    "recognition queue and the recognizer; segments are joined here only for reading and "
+    "scoring. Not exercised: opening a microphone, mute, translation and display."
 )
 PEER_PATHS = (
-    "Peer: production create_peer_vad_gating (Peer default onset/hangover/pre-roll, external "
-    "delivery boundaries, 300 ms hard-rollover overlap), PeerAudioSegmentLedger and "
-    "ListenDeliveryController (4 s/5 s pause steps, 6 s hard deadline with rollover, SmartTurn "
-    "probe/complete/incomplete windows at the production threshold), the same scoped session "
-    "path, and the Self merge helper for joining. The mixed two-speaker window is paced through "
-    "one Peer channel: not independent loopback capture, Peer caption assembly or translation."
+    "Peer: the app's core plays the PCM at 1x through Listen's cutting (4 s/5 s pause steps, 6 s "
+    "deadline with 300 ms repeated, SmartTurn at the production threshold), its recognition "
+    "queue and the recognizer; segments are joined here only for scoring. The mixed two-speaker "
+    "window is one Peer channel: not loopback capture, captions or translation."
 )
-
-
-def self_vad_policy():
-    config = build_self_capture_session_config_from_vnext(AppSettingsVNext())
-    return {
-        "ring_buffer_ms": config.ring_buffer_ms,
-        "speech_threshold": config.vad_speech_threshold,
-        "continuation_threshold": vad_exit_threshold(config.vad_speech_threshold),
-        "hangover_ms": config.vad_hangover_ms,
-        "basis": "build_self_capture_session_config_from_vnext(AppSettingsVNext()) and "
-        "vad_exit_threshold, as SelfCaptureVadAdapter applies them",
-    }
-
-
-def merge_parts(parts):
-    return SelfTranslationChannelOwner._merge_text(SelfTranslationChannelOwner, parts)
+# How long a pause lasts at least when SmartTurn heard that the speaker would go on.
+CONTINUED_PAUSE_MS = 800
+PAUSE_TOLERANCE_S = 0.064
 
 
 def reference_units(text):
@@ -267,8 +218,8 @@ def partner_leakage(partner_turns, self_turns, rows, channel, language):
             key=lambda row: row["source_start_s"],
         )
         partner_only = [row for row in covering if not any(overlap_s(row, *span) for span in spans)]
-        text = merge_parts([row["text"] for row in covering if row["status"] == "final"])
-        own = merge_parts(
+        text = join_text([row["text"] for row in covering if row["status"] == "final"])
+        own = join_text(
             [
                 t["reference"]
                 for t in self_turns
@@ -296,7 +247,7 @@ def partner_leakage(partner_turns, self_turns, rows, channel, language):
                 "speaker_id": turn.get("speaker_id"),
                 "covering_segments": [row["id"] for row in covering],
                 "partner_only_segments": [row["id"] for row in partner_only],
-                "partner_only_text": merge_parts([row["text"] for row in nonempty_partner_only]),
+                "partner_only_text": join_text([row["text"] for row in nonempty_partner_only]),
                 "unexplained_units": len(unexplained),
                 "reference_units": len(reference),
                 "matched_reference_units": matched,
@@ -323,45 +274,6 @@ def partner_leakage(partner_turns, self_turns, rows, channel, language):
         ),
         "turns": turns,
     }
-
-
-def observe_cpu_queue(session, observed, segments):
-    coordinator = session._decode_coordinator
-    generation = getattr(observed, "activation_generation", 0)
-
-    def wrap(handler, kind):
-        async def handle(item):
-            nonlocal generation
-            identity = session._scoped_job_identities.get(item.job.sequence)
-            if identity is not None:
-                row = segments[identity.provider_turn_id]
-                row.update(
-                    decode_ms=getattr(item, "inference_ms", None), queue_wait_ms=item.queue_wait_ms
-                )
-                verified = getattr(observed, "validated_runtime", None)
-                if verified is not None:
-                    row["activation_generation"] = observed.activation_generation
-                    if generation != observed.activation_generation:
-                        row["reload_validated_runtime"] = verified
-                        generation = observed.activation_generation
-                if kind == "completion" and observed.last_native is not None:
-                    record_native(row, observed.last_native)
-                elif kind == "failure" and hasattr(item.error, "fields"):
-                    record_native_error(row, item.error)
-                elif (
-                    verified is not None
-                    and kind == "failure"
-                    and isinstance(item.error, TimeoutError)
-                ):
-                    row["isolated_worker_timeout"] = True
-            await handler(item)
-
-        return handle
-
-    coordinator.on_completion = wrap(coordinator.on_completion, "completion")
-    coordinator.on_failure = wrap(coordinator.on_failure, "failure")
-    coordinator.on_expired = wrap(coordinator.on_expired, "expiry")
-    return coordinator
 
 
 def source_coverage(turns, rows, channels):
@@ -396,409 +308,150 @@ def source_coverage(turns, rows, channels):
     return coverage
 
 
-async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("self",)):
-    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
-    peer = channels == ("peer",)
-    engine = SileroVadOnnx(root / "src/puripuly_heart/data/vad/silero_vad.onnx")
+def delivery_decision(segment):
+    if segment["seal_reason"] != "delivery_pause":
+        return segment["seal_reason"]
+    if segment["smart_turn"]:
+        decision = segment["smart_turn"][-1]
+        paused_s = segment["ended_s"] - segment["silence_ms"] / 1000
+        same_pause = decision["wall_s"] >= paused_s - PAUSE_TOLERANCE_S
+        long_enough = segment["silence_ms"] >= CONTINUED_PAUSE_MS
+        if same_pause and (decision["decision"] != "continue" or long_enough):
+            return f"smart_turn_{decision['decision']}"
+    return "non_smart_turn_pause"
+
+
+def segment_status(segment):
+    failure = segment.get("failure") or {}
+    if failure.get("fields", {}).get("native_reason") == "output_truncated":
+        return "truncated"
+    if failure.get("category") == "timeout" or segment.get("record", {}).get("timeout"):
+        return "timeout"
+    return "dropped" if segment["outcome"] in ("open", "cancelled") else segment["outcome"]
+
+
+def replay_row(adapter, run, segment, turns, peer):
+    key = f"{segment['channel']}-{segment['number']}"
+    status = segment_status(segment)
+    row = {
+        "id": key,
+        "channel": segment["channel"],
+        "source_start_s": segment["start_s"],
+        "source_end_s": segment["end_s"],
+        "status": status,
+        "text": adapter.shown_text(segment["text"]),
+        "raw_text": None,
+        "detected_language": None,
+        "configured_language": adapter.language_hint,
+    }
+    if segment["end_s"] is None:
+        row["failure_reason"] = (run.failure or {}).get("code") or "no terminal"
+        return row
+    row.update(enqueue_s=segment["ended_s"], seal_reason=segment["seal_reason"])
     if peer:
-        policy = {
-            "ring_buffer_ms": PEER_STT_DEFAULT_VAD_PRE_ROLL_MS,
-            "speech_threshold": PEER_STT_DEFAULT_VAD_SPEECH_THRESHOLD,
-            "continuation_threshold": vad_exit_threshold(PEER_STT_DEFAULT_VAD_SPEECH_THRESHOLD),
-            "hangover_ms": PEER_STT_DEFAULT_VAD_HANGOVER_MS,
-            "basis": "create_peer_vad_gating with the PEER_STT_DEFAULT_* settings",
-        }
-        gate = create_peer_vad_gating(
-            engine,
-            sample_rate_hz=16000,
-            ring_buffer_ms=PEER_STT_DEFAULT_VAD_PRE_ROLL_MS,
-            speech_threshold=PEER_STT_DEFAULT_VAD_SPEECH_THRESHOLD,
-            hangover_ms=PEER_STT_DEFAULT_VAD_HANGOVER_MS,
+        row.update(
+            delivery_pause_s=segment["silence_ms"] / 1000,
+            delivery_decision=delivery_decision(segment),
+            smart_turn_incomplete=segment["unfinished"],
+            genuine_onset=segment["onset"],
         )
-    else:
-        policy = self_vad_policy()
-        gate = VadGating(
-            engine,
-            sample_rate_hz=16000,
-            ring_buffer_ms=policy["ring_buffer_ms"],
-            speech_threshold=policy["speech_threshold"],
-            continuation_threshold=policy["continuation_threshold"],
-            hangover_ms=policy["hangover_ms"],
+        if segment["smart_turn"]:
+            row["smart_turn_decisions"] = segment["smart_turn"]
+    overlapping = [
+        turn
+        for turn in turns
+        if turn["offset_s"] < segment["end_s"]
+        and turn["offset_s"] + turn["duration_s"] > segment["start_s"]
+    ]
+    ends = [
+        turn["speech_end_s"]
+        for turn in overlapping
+        if turn.get("speech_end_s") is not None
+        and segment["start_s"] <= turn["speech_end_s"] <= segment["end_s"]
+    ]
+    row["estimated_speech_end_s"] = max(ends, default=None)
+    row["source_turn_ids"] = [turn["id"] for turn in overlapping]
+    row["endpoint_ms"] = (segment["ended_s"] - max(ends)) * 1000 if ends else None
+    if record := segment.get("record"):
+        row.update(
+            decode_ms=(record["finished_s"] - record["started_s"]) * 1000,
+            queue_wait_ms=(record["started_s"] - record["arrived_s"]) * 1000,
+            activation_generation=record["activation_generation"],
         )
-    delivery = smart_turn = None
-    seal_details = {}
-    smart_turn_events = []
-    smart_turn_start = smart_turn_state = None
-    frontier = 0.0
-    segments = {}
-    epochs = {channel: f"benchmark-{uuid4().hex}" for channel in channels}
-    sessions = {}
-    active = {}
-    timeline = []
-    counts = Counter(
-        delivered=0,
-        failed=0,
-        expired=0,
-        dropped=0,
-        replaced=0,
-        merged=0,
-        empty=0,
-        suppressed=0,
-        truncated=0,
-        timeout=0,
+        if "reload_validated_runtime" in record:
+            row["reload_validated_runtime"] = record["reload_validated_runtime"]
+        if "result" in record:
+            record_worker(row, record["result"])
+        if record.get("timeout"):
+            row["isolated_worker_timeout"] = True
+    elif segment["decodes"]:
+        decode = segment["decodes"][-1]
+        row.update(decode_ms=decode["decode_ms"], queue_wait_ms=decode["queue_ms"])
+        record_core(row, segment)
+    if segment["outcome"] == "open":
+        row["failure_reason"] = (run.failure or {}).get("code") or "no terminal"
+        return row
+    row.update(
+        app_outcome=segment["outcome"],
+        failure_reason=(segment["failure"] or {}).get("code"),
+        producer_final_s=segment["closed_s"],
+        consumer_final_s=segment["received_s"],
+        final_consumer_queue_ms=(segment["received_s"] - segment["closed_s"]) * 1000,
+        speech_end_to_consumer_ms=(segment["received_s"] - max(ends)) * 1000 if ends else None,
     )
-    final_queue = asyncio.Queue()
-    terminal_count = 0
-    stopped = None
-    retired = False
-    max_pending = 0
-    payload_sequence = 0
-    coord = None
-    adapter.gpu_events.clear()
+    return row
 
-    def pending():
-        if adapter.gpu:
-            return adapter.runtime.pending_count + int(adapter.runtime._active_work is not None)
-        return coord.pending_jobs
 
-    def observe_dispatch(channel):
-        nonlocal max_pending
-        depth = pending()
-        max_pending = max(max_pending, depth)
+def queue_timeline(run):
+    """How many cut segments wait for their text, at every change."""
+    changes = []
+    for segment in run.segments:
+        if segment["end_s"] is None:
+            continue
+        length = (segment["end_s"] - segment["start_s"]) * 1000
+        changes.append((segment["ended_s"], 1, length, segment))
+        if "closed_s" in segment:
+            changes.append((segment["closed_s"], -1, -length, segment))
+            if segment["decodes"]:
+                started = segment["closed_s"] - segment["decodes"][-1]["decode_ms"] / 1000
+                changes.append((started, 0, 0.0, segment))
+    timeline, pending, buffered = [], 0, 0.0
+    for at, change, length, segment in sorted(changes, key=lambda item: item[:3]):
+        pending += change
+        buffered += length
         timeline.append(
             {
-                "observation": "worker_dispatch",
-                "channel": channel,
-                "wall_s": time.perf_counter() - origin,
-                "pending": depth,
+                "observation": ("worker_dispatch", "segment_cut", "text_told")[change],
+                "channel": segment["channel"],
+                "source_s": segment["end_s"],
+                "wall_s": at,
+                "pending": pending,
+                "buffered_audio_ms": max(0.0, buffered),
             }
         )
+    return timeline
 
-    async def receive(session):
-        async for event in session.turn_events():
-            if isinstance(event, STTProviderTurnTerminal):
-                final_queue.put_nowait((event, time.perf_counter() - origin))
 
-    async def consume():
-        nonlocal terminal_count, stopped, retired
-        while True:
-            event, producer_at = await final_queue.get()
-            now = time.perf_counter() - origin
-            row = segments[event.identity.provider_turn_id]
-            status = event.outcome
-            if row.get("native_error", {}).get("native_reason") == "output_truncated":
-                status = "truncated"
-            elif event.failure_reason == "local_decode_timeout" or row.get(
-                "isolated_worker_timeout"
-            ):
-                status = "timeout"
-            elif event.failure_reason in ("pending_capacity", "GpuASRDecodeDropped"):
-                status = "dropped"
-            row.update(
-                status=status,
-                app_outcome=event.outcome,
-                text=event.text,
-                failure_reason=event.failure_reason,
-                producer_final_s=producer_at,
-                consumer_final_s=now,
-                final_consumer_queue_ms=(now - producer_at) * 1000,
-            )
-            counts["delivered" if status == "final" else status] += 1
-            if event.epoch_disposition == "retire":
-                retired = True
-                stopped = (
-                    stopped or f"{row['channel']} provider epoch retired: {event.failure_reason}"
-                )
-            terminal_count += 1
-            end = row.get("estimated_speech_end_s")
-            row["speech_end_to_consumer_ms"] = (now - end) * 1000 if end is not None else None
-            final_queue.task_done()
-
-    async def send(chunk):
-        nonlocal payload_sequence
-        payload_sequence += 1
-        payload = (np.clip(chunk, -1, 1) * 32767).astype("<i2").tobytes()
-        for channel, identity in active.items():
-            await sessions[channel].send_turn_audio(
-                identity,
-                payload,
-                payload_sequence=payload_sequence,
-                source_ranges=(),
-                context_only=False,
-            )
-
-    async def process(events, source_end):
-        nonlocal payload_sequence, max_pending
-        for event in events:
-            if isinstance(event, SpeechStart):
-                start = max(0, source_end - (len(event.pre_roll) + len(event.chunk)) / 16000)
-                for channel in channels:
-                    request = turn_request(
-                        channel,
-                        adapter.provider,
-                        manifest["language"],
-                        epochs[channel],
-                        len(segments) + 1,
-                        event.utterance_id,
-                    )
-                    key = request.identity.provider_turn_id
-                    segments[key] = {
-                        "id": key,
-                        "channel": channel,
-                        "source_start_s": start,
-                        "source_end_s": None,
-                        "status": "open",
-                        "text": "",
-                        "raw_text": None,
-                        "detected_language": None,
-                        "configured_language": adapter.backend.language_hint,
-                    }
-                    await sessions[channel].begin_turn(request)
-                    active[channel] = request.identity
-                payload_sequence = 0
-                if event.pre_roll.size:
-                    await send(event.pre_roll)
-                await send(event.chunk)
-            elif isinstance(event, SpeechChunk):
-                await send(event.chunk)
-            elif isinstance(event, SpeechEnd):
-                for channel, identity in active.items():
-                    row = segments[identity.provider_turn_id]
-                    row.update(
-                        source_end_s=source_end,
-                        enqueue_s=time.perf_counter() - origin,
-                        seal_reason=event.reason,
-                        **seal_details.pop(event.utterance_id, {}),
-                    )
-                    overlapping = [
-                        t
-                        for t in manifest["turns"]
-                        if t["offset_s"] < source_end
-                        and t["offset_s"] + t["duration_s"] > row["source_start_s"]
-                    ]
-                    ends = [
-                        t["speech_end_s"]
-                        for t in overlapping
-                        if t.get("speech_end_s") is not None
-                        and row["source_start_s"] <= t["speech_end_s"] <= source_end
-                    ]
-                    row["estimated_speech_end_s"] = max(ends, default=None)
-                    row["source_turn_ids"] = [t["id"] for t in overlapping]
-                    row["endpoint_ms"] = (row["enqueue_s"] - max(ends)) * 1000 if ends else None
-                    await seal(
-                        sessions[channel], identity, row, event.reason, event.trailing_silence_ms
-                    )
-                active.clear()
-                await asyncio.sleep(0)
-                max_pending = max(max_pending, pending())
-
-    def observe_smart_turn_decision(message):
-        segment_id = active["peer"].provider_turn_id
-        reason = "model"
-        if message.endswith("Continue speaking."):
-            decision = "continue"
-        elif message.endswith("Turn complete."):
-            decision = "complete"
-        elif "Decision unavailable (" in message:
-            decision = "fallback"
-            reason = message.partition("(")[2].removesuffix(").")
-        else:
-            return
-        observation = {
-            "source_s": frontier,
-            "wall_s": time.perf_counter() - origin,
-            "segment_id": segment_id,
-            "decision": decision,
-            "reason": reason,
-            "availability": smart_turn.snapshot.availability,
-            "speech_resumed_source_s": None,
-        }
-        smart_turn_events.append(observation)
-        segments[segment_id].setdefault("smart_turn_decisions", []).append(observation)
-
-    async def emit_owned(owned):
-        event = owned.event
-        if isinstance(event, SpeechEnd):
-            pause = owned.segment.delivery_pause_s
-            path = event.reason
-            decisions = segments[active["peer"].provider_turn_id].get("smart_turn_decisions", [])
-            if event.reason == "delivery_pause":
-                path = "non_smart_turn_pause"
-                if decisions and pause is not None:
-                    decision = decisions[-1]
-                    extension_s = pause - delivery.SMART_COMPLETE_MS / 1000
-                    reached_threshold = (
-                        decision["decision"] != "continue"
-                        or pause >= delivery.SMART_INCOMPLETE_MS / 1000
-                    )
-                    same_pause = abs(frontier - decision["source_s"] - extension_s) < 1e-6
-                    if reached_threshold and same_pause:
-                        path = f"smart_turn_{decision['decision']}"
-            seal_details[event.utterance_id] = {
-                "delivery_pause_s": pause,
-                "delivery_decision": path,
-                "smart_turn_incomplete": owned.segment.smart_turn_incomplete,
-                "genuine_onset": owned.segment.genuine_onset,
-            }
-        await process([event], frontier)
-
-    async def feed(chunk, offset):
-        if not peer:
-            await process(gate.process_chunk(chunk), frontier)
-            return
-        capture = (
-            AudioCaptureSpan(
-                capture_epoch=1,
-                callback_sequence=offset // 512,
-                source_sample_rate_hz=16000,
-                source_start_sample=offset,
-                source_end_sample=offset + 512,
-                source_start_monotonic_s=offset / 16000,
-                source_end_monotonic_s=(offset + 512) / 16000,
-                normalized_sample_rate_hz=16000,
-                normalized_start_sample=offset,
-                normalized_end_sample=offset + 512,
-            ),
-        )
-        async with delivery.capture_frame_lock:
-            events = gate.process_owned_chunk(chunk, capture)
-            speech = gate.last_observation_was_speech
-            for event in events:
-                await delivery.handle_vad_event(event)
-        if speech and smart_turn_events and "peer" in active:
-            observation = smart_turn_events[-1]
-            if (
-                observation["decision"] == "continue"
-                and observation["speech_resumed_source_s"] is None
-                and observation["segment_id"] == active["peer"].provider_turn_id
-            ):
-                observation["speech_resumed_source_s"] = offset / 16000
-        await delivery.observe_acoustic_chunk(speech_observed=speech, capture=capture)
-
-    async with AsyncExitStack() as stack:
-        for channel in channels:
-            session = sessions[channel] = await adapter.session(channel, epochs[channel])
-            stack.push_async_callback(session.close)
-        if not adapter.gpu:
-            coord = observe_cpu_queue(sessions[channels[0]], adapter.observed, segments)
-        origin = time.perf_counter()
-        if peer:
-            smart_turn = SmartTurnInferenceOwner(clock=lambda: time.perf_counter() - origin)
-            stack.push_async_callback(smart_turn.close)
-            smart_turn.request_prepare()
-            prepare_deadline = time.perf_counter() + 30
-            while (
-                smart_turn.snapshot.availability == "loading"
-                and time.perf_counter() < prepare_deadline
-            ):
-                await asyncio.sleep(0.05)
-            smart_turn_start = smart_turn.snapshot.availability
-            profile, threshold = smart_turn_language_profile("manual", manifest["language"])
-            settings = AudioSegmentSettingsSnapshot(
-                provider_id=adapter.provider,
-                provider_signature=(adapter.provider,),
-                runtime_signature=(adapter.provider,),
-                source_mode="manual",
-                source_language=manifest["language"],
-                expected_languages=(manifest["language"],),
-                target_sample_rate_hz=16000,
-                vad_speech_threshold=PEER_STT_DEFAULT_VAD_SPEECH_THRESHOLD,
-                vad_hangover_ms=PEER_STT_DEFAULT_VAD_HANGOVER_MS,
-                vad_pre_roll_ms=PEER_STT_DEFAULT_VAD_PRE_ROLL_MS,
-                vad_exit_threshold=gate.continuation_threshold,
-                delivery_profile_effective=profile,
-                delivery_availability=smart_turn.snapshot.availability,
-                delivery_threshold=threshold,
-                delivery_input_revision=SMART_TURN_INPUT_REVISION if profile == "on" else None,
-            )
-            origin = time.perf_counter()
-            delivery = ListenDeliveryController(
-                vad=gate,
-                ledger=PeerAudioSegmentLedger(activation_generation=1, settings=settings),
-                emit=emit_owned,
-                monotonic_clock=lambda: time.perf_counter() - origin,
-                smart_turn_owner=smart_turn,
-                activity_log=observe_smart_turn_decision,
-            )
-            stack.push_async_callback(delivery.close)
-        origin = time.perf_counter()
-        if adapter.gpu:
-            adapter.observed.on_dispatch = observe_dispatch
-            stack.callback(setattr, adapter.observed, "on_dispatch", None)
-        tasks = [asyncio.create_task(receive(session)) for session in sessions.values()]
-        tasks.append(asyncio.create_task(consume()))
-        try:
-            admitted_end = 0.0
-            for offset in range(0, len(samples), 512):
-                source_end = min(len(samples), offset + 512) / 16000
-                await asyncio.sleep(max(0, origin + source_end - time.perf_counter()))
-                if stopped:
-                    break
-                chunk = samples[offset : offset + 512]
-                if chunk.size < 512:
-                    chunk = np.pad(chunk, (0, 512 - chunk.size))
-                frontier = source_end
-                await feed(chunk, offset)
-                admitted_end = source_end
-                depth = pending()
-                max_pending = max(max_pending, depth)
-                if offset % (512 * 16) == 0:
-                    timeline.append(
-                        {
-                            "source_s": source_end,
-                            "wall_s": time.perf_counter() - origin,
-                            "pending": depth,
-                            "buffered_audio_ms": coord.buffered_audio_ms if coord else None,
-                        }
-                    )
-                if counts["failed"] >= 3 or (not adapter.gpu and depth > 12):
-                    stopped = "three failures" if counts["failed"] >= 3 else "pending backlog >12"
-                    break
-            if not retired:
-                final_event = gate.seal_active(reason="source_eof")
-                if final_event is not None and peer:
-                    await delivery.handle_vad_event(final_event)
-                elif final_event is not None:
-                    await process([final_event], admitted_end)
-            ingress_end = time.perf_counter() - origin
-            pending_at_ingress_end = pending()
-            sealed_awaiting_terminal = len(segments) - len(active) - terminal_count
-            drain_deadline = time.perf_counter() + 45
-            isolated = getattr(adapter.observed, "validated_runtime", None) is not None
-            while (
-                terminal_count < len(segments) - len(active)
-                and time.perf_counter() < drain_deadline
-                and not (isolated and retired)
-            ):
-                await asyncio.sleep(0.05)
-            if terminal_count < len(segments) - len(active):
-                stopped = stopped or "45s drain bound"
-                if not isolated:
-                    client = getattr(adapter.backend, "_recognizer", None)
-                    if hasattr(client, "force_close"):
-                        await client.force_close()
-            if isolated and stopped:
-                for session in sessions.values():
-                    await session.close()
-                await asyncio.sleep(0)
-            await final_queue.join()
-            total_wall = time.perf_counter() - origin
-            pending_after_drain = pending()
-            for row in segments.values():
-                if row["status"] == "open":
-                    row["status"] = "dropped"
-                    row["failure_reason"] = stopped or "no terminal"
-                    counts["dropped"] += 1
-            if smart_turn is not None:
-                smart_turn_state = smart_turn.snapshot
-        finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-
-    rows = list(segments.values())
+async def replay(adapter, manifest, pcm, variant, output):
+    channels = adapter.channels
+    peer = channels == ("peer",)
+    run = await adapter.listen(pcm)
+    rows = [replay_row(adapter, run, segment, manifest["turns"], peer) for segment in run.segments]
+    kinds = "delivered failed expired dropped replaced merged empty suppressed truncated timeout"
+    counts = Counter(dict.fromkeys(kinds.split(), 0))
+    counts.update("delivered" if row["status"] == "final" else row["status"] for row in rows)
+    timeline = queue_timeline(run)
+    ingress_end = max(
+        [manifest["duration_s"], *(s["ended_s"] for s in run.segments if s["end_s"] is not None)]
+    )
+    waiting = sum(
+        s["end_s"] is not None and s.get("closed_s", ingress_end) >= ingress_end
+        for s in run.segments
+    )
+    stopped = (run.failure or {}).get("code")
+    smart_turn = Counter(decision["reason"] for decision in run.smart_turn)
     turns = source_coverage(manifest["turns"], rows, channels)
-    attempts = adapter.gpu_events
+    attempts = gpu_events(run) if adapter.gpu else []
     waits = [e["gpu_queue_wait_seconds"] * 1000 for e in attempts if e["kind"] == "decode_timing"]
     native_ms = [
         e["decode_seconds"] * 1000
@@ -815,7 +468,7 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
     single_speaker = "partner_turns" in manifest
     return {
         "segmentation": "peer-delivery" if peer else "self-vad",
-        "vad_policy": policy,
+        "vad_policy": adapter.rules()["peer" if peer else "self"],
         "window": {
             "replay_window_id": manifest["replay_window_id"],
             "kind": (
@@ -843,38 +496,40 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
         "boundary_cases": cases,
         "smart_turn": (
             {
-                "availability": smart_turn_state.availability,
-                "availability_at_ingress_start": smart_turn_start,
-                "decisions": smart_turn_events,
-                "inference_count": smart_turn_state.inference_count,
-                "busy_skip_count": smart_turn_state.busy_skip_count,
-                "late_count": smart_turn_state.late_count,
-                "last_error": smart_turn_state.last_error,
+                "availability": "ready" if smart_turn["model"] else None,
+                "decisions": run.smart_turn,
+                "inference_count": smart_turn["model"],
+                "busy_skip_count": smart_turn["busy"],
+                "late_count": smart_turn["late"],
+                "last_error": next(
+                    (
+                        decision["reason"]
+                        for decision in reversed(run.smart_turn)
+                        if decision["decision"] == "fallback"
+                    ),
+                    None,
+                ),
             }
-            if smart_turn_state is not None
+            if peer
             else None
         ),
         "language": manifest["language"],
         "variant": variant,
         "duration_s": manifest["duration_s"],
         "channels": channels,
-        "admitted_source_end_s": admitted_end,
+        "admitted_source_end_s": manifest["duration_s"],
         "ingress_wall_s": ingress_end,
-        "total_wall_s": total_wall,
+        "total_wall_s": run.total_s,
         "counts": dict(counts),
         "segments": len(rows),
         "counts_by_channel": {
             c: dict(Counter(r["status"] for r in rows if r["channel"] == c)) for c in channels
         },
-        (
-            "sampled_peak_pending_including_active_lower_bound"
-            if adapter.gpu
-            else "max_pending_including_active"
-        ): max_pending,
-        "sealed_awaiting_terminal_at_ingress_end": sealed_awaiting_terminal,
-        "pending_at_ingress_end": pending_at_ingress_end,
-        "pending_after_drain": pending_after_drain,
-        "recovery_after_ingress_s": total_wall - ingress_end,
+        "max_pending_including_active": max((item["pending"] for item in timeline), default=0),
+        "sealed_awaiting_terminal_at_ingress_end": waiting,
+        "pending_at_ingress_end": waiting,
+        "pending_after_drain": sum(s["outcome"] == "open" for s in run.segments),
+        "recovery_after_ingress_s": run.total_s - ingress_end,
         "stop_reason": stopped,
         "segment_speech_end_to_consumer_ms": percentiles(
             [r.get("speech_end_to_consumer_ms") for r in rows if r["status"] == "final"]
@@ -895,21 +550,14 @@ async def replay(adapter, manifest, pcm, root, variant, output, *, channels=("se
         "queue_timeline": timeline,
         "gpu_queue_events": list(attempts),
         "boundary": (
-            (
-                "1x PCM -> production Peer Silero gate, SmartTurn and deadline delivery -> "
-                if peer
-                else "1x PCM -> production Self Silero gate -> "
-            )
-            + "scoped sessions -> terminal event -> benchmark consumer. "
-            "Shared GPU queue has 12s speech-end TTL and eight pending slots per channel; CPU FIFO pending TTL 12s. "
-            "GPU queue_wait_ms measures enqueue to dequeue for decode_timing events; decode_ms is native for GPU, "
-            "app decode for CPU. GPU depth snapshots sample ingress and worker dispatch, not every enqueue; "
-            "the sampled peak is a lower bound. A sealed turn can still be awaiting submission at ingress end. "
-            "Per-event failures/expiry retained. Bypasses capture-owner ingress/retention. "
-            "Not GUI, translation, network or displayed-caption timing."
+            "1x PCM -> the core's Self or Peer cutting -> its recognition queue and recognizer -> "
+            "text told by the core -> benchmark reader. decode_ms is the worker's own time for GPU, "
+            "from dispatch to answer for CPU; queue_wait_ms is from hand-over to dispatch. The "
+            "timeline holds every change of the number of segments without text. Per-event "
+            "failures/expiry retained. Not GUI, translation, network or displayed-caption timing."
         ),
         "contention": (
-            "Same gated PCM and seal mirrored to Self then Peer (synthetic simultaneous load, not two independent microphones)."
+            "Same PCM heard by Talk and Listen at once, each cut by its own rules (synthetic simultaneous load, not two independent microphones)."
             if len(channels) > 1
             else None
         ),
