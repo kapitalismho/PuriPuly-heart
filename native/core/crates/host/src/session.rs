@@ -116,7 +116,7 @@ impl Client {
         self.shared.wake.notify_one();
     }
 
-    pub(crate) fn level(&self, channel: Channel, level: &Level) {
+    pub fn level(&self, channel: Channel, level: &Level) {
         let mut outbox = self.outbox();
         let feed = match channel {
             Channel::Own => Feed::LevelsSelf,

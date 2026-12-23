@@ -7,9 +7,7 @@ use std::time::Duration;
 
 use puripuly_base::{Clock, Failure, FailureCategory, paths};
 use puripuly_messages::request::{Method, RequestError, Subscription};
-use puripuly_messages::{
-    Channel, ClosingReason, CommandMessage, Feed, LaunchReport, Level, Map, to_line,
-};
+use puripuly_messages::{ClosingReason, CommandMessage, LaunchReport, Map, to_line};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -304,19 +302,6 @@ impl Host {
 
     pub fn state(&self) -> &State {
         &self.inner.state
-    }
-
-    pub fn level(&self, channel: Channel, level: &Level) {
-        for client in self.inner.clients().iter() {
-            client.level(channel, level);
-        }
-    }
-
-    pub fn watched(&self, feed: Feed) -> bool {
-        self.inner
-            .clients()
-            .iter()
-            .any(|client| client.watches(feed))
     }
 
     pub fn stop_accepting(&self) {

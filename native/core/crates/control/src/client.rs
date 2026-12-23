@@ -9,6 +9,7 @@ use puripuly_messages::{
     PreviewResult, RefusalCode, RefusalError, Refused, RevealResult, Scalar,
     SettingsApplyArguments, SettingsChanges,
 };
+use puripuly_models::Package;
 use puripuly_secrets::Secret;
 use puripuly_settings::{Settings, default_prompt};
 use puripuly_view::inspect_availability;
@@ -19,12 +20,13 @@ use crate::edits::{self, Snapshot};
 use crate::operations::{Name, Refusal, Submitted};
 use crate::runtime::Runtime;
 use crate::schedule::{Author, Base, Lane, SessionId};
-use crate::{service, work};
+use crate::{machines, service, sound, work};
 
 const FAILED: &str = "operation.failed";
 const CHAT_UNAVAILABLE: &str = "agent_chat.unavailable";
 const LINK_UNAVAILABLE: &str = "direct_link.error";
 const LOCAL_RECOGNITION: &str = "local_cpu_auto";
+const TRANSFERS: [&str; 2] = ["models.download", "models.import"];
 
 fn refusal(code: RefusalCode) -> RefusalError {
     RefusalError { code, detail: None }
@@ -117,8 +119,8 @@ impl<R: Runtime> Shared<R> {
             {
                 None => Some(RefusalCode::NotRunning),
                 Some(record) if record.answer.is_some() => Some(RefusalCode::NotRunning),
-                Some(record) if record.command == "models.download" => {
-                    self.runtime.cancel_dictionary();
+                Some(record) if TRANSFERS.contains(&record.command.as_str()) => {
+                    self.cancel_transfer(record.subject.as_deref());
                     None
                 }
                 Some(_) => Some(RefusalCode::NotCancellable),
@@ -133,6 +135,20 @@ impl<R: Runtime> Shared<R> {
         });
     }
 
+    fn cancel_transfer(self: &Arc<Self>, model: Option<&str>) {
+        match model.and_then(Package::from_id) {
+            Some(package) => {
+                let shared = self.clone();
+                self.spawn(async move {
+                    shared.runtime.cancel_model(package).await;
+                });
+            }
+            None => {
+                self.runtime.cancel_dictionary();
+            }
+        }
+    }
+
     fn client_plan(
         self: &Arc<Self>,
         core: &Core<R>,
@@ -144,7 +160,13 @@ impl<R: Runtime> Shared<R> {
             Command::CaptureSet(given) => {
                 let (channel, on) = (side(given.channel), given.enabled);
                 let terms = given.accept_terms.unwrap_or(false);
-                let plan = work::capture(channel, on, terms, true);
+                let plan = sound::capture(channel, on, terms, true);
+                if channel == Channel::Own {
+                    return plan.telling(move |answer, core| {
+                        core.sound.tried_talk = on;
+                        explained(answer, channel, core)
+                    });
+                }
                 plan.telling(move |answer, core| explained(answer, channel, core))
             }
             Command::TranslationSet(given) => work::translate(given.enabled, true),
@@ -262,14 +284,15 @@ impl<R: Runtime> Shared<R> {
                 }
                 answer
             }),
-            Command::ModelsRefresh => Plan::act(Lane::Free, |shared: Arc<Self>| {
+            Command::ModelsRefresh => Plan::act(Lane::Free, |shared: Arc<Self>| async move {
                 shared.runtime.check_dictionary();
-                std::future::ready(Ok(Answer::applied()))
+                shared.runtime.check_models().await;
+                Ok(Answer::applied())
             })
             .quiet(),
             Command::GemmaCancel => work::run_command(Catalog::CancelGemma),
             Command::GpuDiscover => work::run_command(Catalog::DiscoverGpus),
-            Command::GpuAct(_) => unavailable(Area::Gpu).quiet(),
+            Command::GpuAct(given) => machines::act_on_gpu(given.action),
             Command::CredentialsSet(given) => {
                 let value = given.value.trim();
                 if !core.declares(&given.credential) {
@@ -316,7 +339,7 @@ impl<R: Runtime> Shared<R> {
             Command::ExtensionsReload => work::reload_extensions(),
             Command::PhotoTestCoordinates => work::run_command(Catalog::TestPhotoCoordinates),
             Command::AudioRetry => work::run_command(Catalog::RetryAudio),
-            Command::AudioRefreshDevices => unavailable(Area::Sound).quiet(),
+            Command::AudioRefreshDevices => sound::refresh_devices(),
             Command::OscRetry => work::rediscover(),
             Command::DirectLinkStart(_)
             | Command::DirectLinkStop
@@ -372,7 +395,7 @@ impl<R: Runtime> Shared<R> {
     }
 }
 
-fn preview<R>(core: &mut Core<R>, changes: SettingsChanges, slot: Option<u8>) -> Answer {
+fn preview<R: Runtime>(core: &mut Core<R>, changes: SettingsChanges, slot: Option<u8>) -> Answer {
     let held = core.held();
     let base = edits::preset_base(held.settings, slot);
     let candidate: Settings = match edits::planned(&held, &base, changes, None) {
@@ -405,7 +428,7 @@ fn rejected<R: Runtime>(code: &str) -> Plan<R> {
     Plan::answer(Answer::rejected(code, FAILED))
 }
 
-fn explained<R>(mut answer: Answer, channel: Channel, core: &mut Core<R>) -> Answer {
+fn explained<R: Runtime>(mut answer: Answer, channel: Channel, core: &mut Core<R>) -> Answer {
     let shown = &answer.shown;
     let not_applied = matches!(
         shown.status,

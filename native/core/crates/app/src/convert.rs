@@ -1,13 +1,17 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+use puripuly_audio::microphone::Choice;
+use puripuly_base::{Channel, Text};
 use puripuly_captions as captions;
 use puripuly_conversation as conversation;
 use puripuly_readings as readings;
-use puripuly_settings::{OscMode, OverlayTarget, Settings, normalize_prompt_override};
+use puripuly_settings::{
+    OscMode, OverlayTarget, PeerSourceMode, Settings, SttProvider, normalize_prompt_override,
+};
+use puripuly_translation as translation;
 use puripuly_vrchat as vrchat;
-
-use crate::turns::Speaking;
+use tokio::sync::Semaphore;
 
 pub fn captions(settings: &Settings, translating: bool) -> captions::Settings {
     let overlay = &settings.intent.overlay;
@@ -79,6 +83,47 @@ pub fn connection(settings: &Settings) -> vrchat::ConnectionSettings {
     }
 }
 
+pub fn microphone(settings: &Settings) -> Choice {
+    let audio = &settings.intent.audio;
+    Choice::saved(&audio.input_host_api, &audio.input_device)
+}
+
+pub fn gemma_request(settings: &Settings, channel: Channel) -> translation::Request {
+    let languages = &settings.intent.languages;
+    let (source, target) = match channel {
+        Channel::Own => (
+            languages.source_language.as_str(),
+            languages.target_language.as_str(),
+        ),
+        Channel::Peer => (
+            languages.effective_peer_source(),
+            languages.effective_peer_target(),
+        ),
+    };
+    translation::Request {
+        channel,
+        kind: translation::Kind::Final,
+        neighbours: translation::Neighbours::default(),
+        source: Text {
+            text: "".into(),
+            language: source.into(),
+        },
+        target_language: target.into(),
+        context: Vec::new(),
+        prompt: prompt(settings),
+        participants: None,
+    }
+}
+
+fn prompt(settings: &Settings) -> Option<Arc<str>> {
+    let prompts = &settings.intent.prompts;
+    prompts
+        .system_prompt_override
+        .as_deref()
+        .and_then(normalize_prompt_override)
+        .map(Arc::from)
+}
+
 pub fn readings(settings: &Settings) -> readings::Languages {
     let wanted = &settings.intent.readings;
     readings::Languages {
@@ -88,25 +133,38 @@ pub fn readings(settings: &Settings) -> readings::Languages {
     }
 }
 
-pub fn speaking(settings: &Settings, translating: bool) -> Speaking {
-    let languages = &settings.intent.languages;
+pub fn speaking(settings: &Settings, translating: bool) -> conversation::Settings {
+    let intent = &settings.intent;
+    let languages = &intent.languages;
     let second = Some(&languages.secondary_target_language)
         .filter(|language| !language.is_empty() && **language != languages.target_language);
-    Speaking {
-        languages: conversation::Languages {
+    let stt = &intent.stt;
+    let concurrency = intent.translation.concurrency_limit.max(1);
+    conversation::Settings {
+        own: conversation::Languages {
             source: languages.source_language.as_str().into(),
+            detected: !settings.effective_secondary_source_language().is_empty(),
             targets: std::iter::once(&languages.target_language)
                 .chain(second)
                 .map(|language| Arc::from(language.as_str()))
                 .collect(),
         },
+        peer: conversation::Languages {
+            source: languages.effective_peer_source().into(),
+            detected: languages.peer_source_mode == PeerSourceMode::Auto,
+            targets: vec![languages.effective_peer_target().into()],
+        },
+        peer_speakers: match intent.peer_stt.provider {
+            SttProvider::Soniox => stt.soniox.enable_speaker_diarization,
+            SttProvider::ElevenlabsScribe => stt.elevenlabs_scribe.enable_speaker_diarization,
+            _ => false,
+        },
         translating,
-        prompt: settings
-            .intent
-            .prompts
-            .system_prompt_override
-            .as_deref()
-            .and_then(normalize_prompt_override)
-            .map(Arc::from),
+        concurrency: usize::try_from(concurrency).map_or(Semaphore::MAX_PERMITS, |limit| {
+            limit.min(Semaphore::MAX_PERMITS)
+        }),
+        prompt: prompt(settings),
+        captions: false,
+        caption_scale_percent: (intent.overlay.calibration.text_scale * 100.0).round() as u16,
     }
 }

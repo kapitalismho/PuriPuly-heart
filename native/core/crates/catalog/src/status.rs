@@ -1,18 +1,18 @@
-use puripuly_base::Channel;
 use puripuly_messages::{Message, UnavailableReason};
 use puripuly_settings::{CaptureTarget, OverlayTarget, PhotoRoute, PresetSlot, Settings};
 use puripuly_view::{
-    CaptionsLifecycle, Devices, Keys, LoopbackName, LoopbackTarget, ModelPurpose, ModelState,
-    PhotoStatus, Stored, TranslationStatus, loopback_options, loopback_value, photo_availability,
-    render,
+    CaptionsLifecycle, Devices, Keys, LoopbackName, LoopbackTarget, ModelState, PhotoStatus,
+    Stored, TranslationStatus, loopback_options, loopback_value, photo_availability, render,
 };
 use serde_json::{Map, Value, json};
 
 use crate::diagnostics::Diagnostic;
 use crate::fields::{actual_host_api, loopback_outputs};
+use crate::local::{GemmaState, GpuState, ModelFailures, model_asset, recognition_models};
 use crate::names::secret_names;
 use crate::privacy::{private_presence, redact};
 use crate::receipt::explain;
+use crate::sound::{AudioTest, CaptureStatus, channels};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Base<'a> {
@@ -93,14 +93,16 @@ impl Base<'_> {
     pub fn app_status(
         self,
         settings: &Settings,
+        captures: Option<(&CaptureStatus, &CaptureStatus)>,
+        test: &AudioTest,
         translation: TranslationStatus,
         host_pid: u32,
         stopping: bool,
     ) -> Value {
         self.answer(json!({
             "host_pid": host_pid,
-            "channels": channels(settings),
-            "audio_test": audio_test(),
+            "channels": channels(settings, captures),
+            "audio_test": test.brief(),
             "translation_enabled": translation.on,
             "translation_runtime_ready": translation.ready,
             "text_translation_runtime_ready": translation.ready,
@@ -114,8 +116,12 @@ impl Base<'_> {
         }))
     }
 
-    pub fn capture_channels(self, settings: &Settings) -> Value {
-        self.answer(json!({ "channels": channels(settings) }))
+    pub fn capture_channels(
+        self,
+        settings: &Settings,
+        captures: Option<(&CaptureStatus, &CaptureStatus)>,
+    ) -> Value {
+        self.answer(json!({ "channels": channels(settings, captures) }))
     }
 
     pub fn audio_devices(self, settings: &Settings, devices: Option<&Devices>) -> Value {
@@ -133,15 +139,28 @@ impl Base<'_> {
         self.answer(audio_targets(settings, programs))
     }
 
-    pub fn gpu_status(self) -> Value {
-        self.answer(json!({ "state": null, "runtime": null }))
+    pub fn gpu_status(self, gpu: Option<&GpuState>) -> Value {
+        self.answer(json!({
+            "state": gpu.map(GpuState::state_json),
+            "runtime": gpu.map(GpuState::runtime_json),
+        }))
     }
 
-    pub fn models_status(self, models: &[ModelState]) -> Value {
+    pub fn models_status(
+        self,
+        models: &[ModelState],
+        gemma: Option<&GemmaState>,
+        failures: &ModelFailures,
+    ) -> Value {
+        let state = (!models.is_empty()).then(|| recognition_models(models, failures));
+        let assets: Vec<Value> = models
+            .iter()
+            .map(|model| model_asset(model, failures))
+            .collect();
         self.answer(json!({
-            "state": null,
-            "gemma": null,
-            "assets": models.iter().map(model_asset).collect::<Vec<_>>(),
+            "state": state,
+            "gemma": gemma.map(GemmaState::to_json),
+            "assets": assets,
         }))
     }
 
@@ -403,64 +422,6 @@ impl OverlayOutput {
     }
 }
 
-fn channels(settings: &Settings) -> Value {
-    json!({
-        "self": capture_channel(settings, Channel::Own),
-        "peer": capture_channel(settings, Channel::Peer),
-    })
-}
-
-pub(crate) fn capture_channel(settings: &Settings, channel: Channel) -> Value {
-    let intent = &settings.intent;
-    let (provider, route) = match channel {
-        Channel::Own => (&intent.stt.provider, intent.translation.self_voice_route),
-        Channel::Peer => (
-            &intent.peer_stt.provider,
-            intent.translation.peer_voice_route,
-        ),
-    };
-    let direct = settings.uses_direct_voice(channel);
-    let mut status = json!({
-        "selected_provider": if direct { route.as_str() } else { provider.as_str() },
-        "runtime_provider": null,
-        "capture_attached_provider": null,
-        "desired_active": false,
-        "effective_active": false,
-        "pending_handoff": false,
-        "failure_reason": null,
-        "provider_status": null,
-        "capture": null,
-        "provider": null,
-    });
-    if direct {
-        status["credential_status"] = "unknown".into();
-        status["credential_available"] = Value::Null;
-        status["voice_channel_active"] = false.into();
-        status["voice_target_failures"] = json!([]);
-    }
-    status
-}
-
-pub(crate) fn audio_test() -> Value {
-    let channel = json!({
-        "state": "off",
-        "failure_reason": null,
-        "failure_type": null,
-        "device": {},
-        "meter_level": 0.0,
-        "speech_probability": 0.0,
-        "speech_detected": false,
-        "speech_threshold": null,
-    });
-    json!({
-        "state": "off",
-        "desired_active": false,
-        "effective_active": false,
-        "channels": { "self": channel, "peer": channel },
-        "restore_capture": [],
-    })
-}
-
 fn audio_targets<'a>(
     settings: &Settings,
     targets: impl Iterator<Item = &'a LoopbackTarget>,
@@ -537,26 +498,4 @@ pub(crate) fn audio_devices(settings: &Settings, devices: Option<&Devices>) -> M
             selected.as_str().into(),
         ),
     ])
-}
-
-fn model_asset(model: &ModelState) -> Value {
-    let asset = &model.asset;
-    json!({
-        "model_id": asset.id,
-        "name": asset.name,
-        "purpose": match asset.purpose {
-            ModelPurpose::Recognition => "asr",
-            ModelPurpose::Translation => "translation",
-            ModelPurpose::Reading => "reading",
-        },
-        "size_bytes": asset.size_bytes,
-        "status": model.status.as_str(),
-        "progress_percent": model.progress_percent,
-        "failure_code": model.failure,
-        "importable": asset.importable,
-        "required_files": asset.required_files,
-        "failure_diagnostics": null,
-        "recovery_diagnostics": [],
-        "secondary_diagnostics": [],
-    })
 }

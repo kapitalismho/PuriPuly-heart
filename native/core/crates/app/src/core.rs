@@ -71,7 +71,7 @@ async fn serve(config: HostConfig) -> i32 {
         settings: Arc::new(settings.clone()),
         translating: false,
     };
-    let (parts, notices) = Parts::start(&configuration, failures.clone(), claim.log());
+    let (parts, notices) = Parts::start(&configuration, &secrets, failures.clone(), claim.log());
     let extensions = extension::default_directory();
     let opening = Opening::of(&claim, settings, first_run, secrets, extensions);
     let control = Control::start(opening, parts).await;

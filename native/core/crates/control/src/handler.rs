@@ -33,6 +33,7 @@ impl<R: Runtime> Control<R> {
             if let Some(place) = place {
                 let (session, _) = core.sessions.remove(place);
                 core.end_placement(session);
+                self.shared.measure_wanted(core);
             }
         });
     }
@@ -45,11 +46,12 @@ impl<R: Runtime> Handler for Control<R> {
 
     fn notify(&self, event: HostEvent) {
         match event {
-            HostEvent::Joined(client) => {
+            HostEvent::Joined(client) | HostEvent::FeedsChanged(client) => {
                 self.session(&client);
+                self.shared.change(|core| self.shared.measure_wanted(core));
             }
             HostEvent::Left(client) => self.left(&client),
-            HostEvent::FeedsChanged(_) | HostEvent::StopListening => {}
+            HostEvent::StopListening => self.shared.stop_listening(),
             HostEvent::Command { client, command } => {
                 let session = self.session(&client);
                 self.shared

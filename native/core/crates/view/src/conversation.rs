@@ -101,6 +101,7 @@ pub struct LiveSpeech {
 
 #[derive(Clone, Debug)]
 struct Shown {
+    place: TurnId,
     id: TurnId,
     turn: Option<LiveTurn>,
 }
@@ -108,10 +109,12 @@ struct Shown {
 impl LiveSpeech {
     pub fn show(&mut self, turn: &Turn, direct_voice: bool) -> bool {
         let shown = self.shown(turn.channel);
-        if shown.as_ref().is_some_and(|shown| shown.id > turn.id) {
+        let newer = |shown: &Shown| (shown.place, shown.id) > (turn.place, turn.id);
+        if shown.as_ref().is_some_and(newer) {
             return false;
         }
         *shown = Some(Shown {
+            place: turn.place,
             id: turn.id,
             turn: Some(live_turn(turn, direct_voice)),
         });
@@ -196,8 +199,11 @@ mod tests {
     fn turn(id: u64, targets: Vec<TargetState>, phase: TurnPhase) -> Turn {
         Turn {
             id: TurnId(id),
+            place: TurnId(id),
+            after: None,
             channel: Channel::Own,
-            typed: false,
+            origin: puripuly_base::Origin::Spoken,
+            heard: std::sync::Arc::default(),
             source: Text {
                 text: "hello".into(),
                 language: "en".into(),
@@ -332,5 +338,15 @@ mod tests {
         assert!(live.withdraw(Channel::Own, TurnId(2)));
         assert!(!live.show(&turn(1, Vec::new(), TurnPhase::Complete), false));
         assert_eq!(live.section().own, None);
+    }
+
+    #[test]
+    fn a_line_split_from_an_older_one_does_not_replace_the_newer_line() {
+        let mut live = LiveSpeech::default();
+        live.show(&turn(2, Vec::new(), TurnPhase::Open), false);
+        let mut split = turn(3, Vec::new(), TurnPhase::Open);
+        split.place = TurnId(1);
+        assert!(!live.show(&split, false));
+        assert_eq!(live.section().own.unwrap().id.as_deref(), Some("2"));
     }
 }

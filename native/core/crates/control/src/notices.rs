@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use puripuly_base::{Channel, Failure, Turn, TurnId};
+use puripuly_base::{Channel, Failure, Origin, Turn, TurnId};
 use puripuly_captions::Report;
 use puripuly_catalog::{Diagnostic, Event as Happened, turn_identity};
 use puripuly_host::Circumstances;
@@ -10,11 +10,14 @@ use puripuly_view::failure_message;
 
 use crate::core::{Core, Plan, Shared};
 use crate::edits;
-use crate::publish::models;
 use crate::runtime::{Notice, Runtime};
 
 impl<R: Runtime> Shared<R> {
     pub fn heard(self: &Arc<Self>, notice: Notice) {
+        if let Notice::Level(channel, reading) = &notice {
+            self.measured(*channel, reading);
+            return;
+        }
         self.change(|core| match notice {
             Notice::Captions(status) => core.captions = status,
             Notice::CaptionsReport(report) => core.captions_reported(report),
@@ -22,11 +25,29 @@ impl<R: Runtime> Shared<R> {
             Notice::OscDisabled(disabled) => core.osc_disabled = disabled,
             Notice::Dictionary(state) => {
                 core.operations
-                    .progress("models.download", state.status.percent());
-                core.evidence_mut().models = models(&state);
+                    .progress(puripuly_readings::DICTIONARY_ID, state.status.percent());
                 core.dictionary = state;
+                core.list_models();
             }
             Notice::ReadingsChanged => core.redraw = true,
+            Notice::Listening(channel, state) => {
+                let kept = state.kept;
+                if *core.sound.of(channel) != state {
+                    core.sound.set(channel, state);
+                    core.events.publish(Happened::Capture { channel });
+                }
+                if kept {
+                    core.put_back_replaced();
+                }
+            }
+            Notice::Level(..) => {}
+            Notice::Microphone(state) => core.sound.microphone_moved(&self.failures, state),
+            Notice::Loopback(captured) => core.sound.pc_sound_moved(&self.failures, captured),
+            Notice::Microphones(listing) => core.list_microphones(listing),
+            Notice::Models(snapshot) => core.models_moved(snapshot),
+            Notice::Processor(channel, status) => core.machines.moved(channel, status),
+            Notice::Gpu(status) => core.gpus_moved(status),
+            Notice::Gemma(status) => core.gemma_moved(&self.failures, status),
             Notice::Turn(turn) => self.turn_moved(core, &turn),
             Notice::Withdrawn(turn) => core.withdraw(turn),
             Notice::ChatboxSent(turn) => core.events.publish(Happened::ChatboxSent { turn }),
@@ -42,12 +63,14 @@ impl<R: Runtime> Shared<R> {
 
     fn turn_moved(&self, core: &mut Core<R>, turn: &Turn) {
         core.events.publish_turn(turn);
-        if !turn.typed {
-            let direct = core.settings.uses_direct_voice(turn.channel);
-            core.live.show(turn, direct);
+        if !turn.typed() {
+            core.live.show(turn, turn.origin == Origin::Direct);
         }
         let before = core.history.entries().len();
         if core.history.apply(self.clock.now(), turn) {
+            let newest = core.history.entries().back().map(|entry| entry.id);
+            let inserted = !core.times.contains_key(&turn.id) && newest != Some(turn.id);
+            core.redraw |= inserted;
             core.times
                 .entry(turn.id)
                 .or_insert_with(crate::start::time_of_day);
@@ -115,6 +138,7 @@ impl<R: Runtime> Core<R> {
             Report::Calibrated(draft) => Plan::change(move |held| {
                 edits::edit_settings(held, |settings| edits::place(settings, &draft))
             }),
+            Report::Seen(..) => return,
         };
         self.submit_own("settings.apply", plan);
     }

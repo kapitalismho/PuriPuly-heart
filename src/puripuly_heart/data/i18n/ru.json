@@ -129,6 +129,8 @@
   "audio_test.device.default_fallback": "Выбранное устройство вывода не найдено, используется устройство по умолчанию.",
   "audio_test.error.input_route_unavailable": "Выбранный микрофон не найден. Проверьте настройки микрофона и Host API.",
   "audio_test.error.self_source_open_failed": "Не удалось открыть микрофон. Попробуйте сменить Host API на Auto или MME.",
+  "audio_test.error.microphone_open_failed": "Не удалось открыть {device}, хотя были испробованы все способы. Выберите другой микрофон.",
+  "audio_test.error.microphone_access_denied": "Windows не разрешает доступ к {device}. Разрешите доступ к микрофону в параметрах конфиденциальности Windows или выберите другой микрофон.",
   "audio_test.error.peer_source_open_failed": "Не удалось открыть звук выбранного устройства вывода или приложения. Проверьте цель захвата и повторите попытку.",
   "audio_test.error.no_audio_frames": "С микрофона не поступает звук.",
   "audio_test.error.target_unavailable": "Выбранное устройство вывода или приложение не найдено. Проверьте цель захвата и повторите попытку.",

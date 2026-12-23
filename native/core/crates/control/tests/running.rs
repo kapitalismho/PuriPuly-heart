@@ -4,14 +4,23 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
+use puripuly_audio::program::Program;
+use puripuly_audio::{loopback, microphone};
+use puripuly_base::speech::LanguageRun;
 use puripuly_base::{
-    Channel, Failure, FailureCategory, Target, TargetState, Text, Time, Turn, TurnId, TurnPhase,
+    Channel, Failure, FailureCategory, Origin, Target, TargetState, Text, Time, Turn, TurnId,
+    TurnPhase,
 };
 use puripuly_captions as captions;
 use puripuly_control::{
-    Configuration, Control, DictionaryAction, LineSubmission, Notice, Opening, Part, Runtime,
+    Configuration, Control, DictionaryAction, Heard, KeyCheck, LineSubmission, ModelAction, Notice,
+    Opening, Part, Recognized, Runtime, Trial,
 };
+use puripuly_gemma as gemma;
 use puripuly_host::{Claim, Host, HostConfig, Launch};
+use puripuly_listening as listening;
+use puripuly_local as local;
+use puripuly_models::Package;
 use puripuly_readings as readings;
 use puripuly_secrets::{Backend, Secret, SecretStore};
 use puripuly_settings::Settings;
@@ -46,6 +55,12 @@ struct Fake {
     dictionary_open: watch::Sender<bool>,
     lines: Mutex<Vec<oneshot::Sender<()>>>,
     service: Mutex<Option<translation::ServiceConfig>>,
+    capture_open: watch::Sender<bool>,
+    troubles: Mutex<Vec<(Channel, listening::Trouble)>>,
+    trial: Mutex<Trial>,
+    gpus: Mutex<local::Status>,
+    model_open: watch::Sender<bool>,
+    model_failure: Mutex<Option<Failure>>,
 }
 
 #[derive(Clone)]
@@ -62,6 +77,19 @@ impl Runner {
             dictionary_open: watch::channel(true).0,
             lines: Mutex::default(),
             service: Mutex::default(),
+            capture_open: watch::channel(true).0,
+            troubles: Mutex::default(),
+            trial: Mutex::default(),
+            gpus: Mutex::new(local::Status {
+                stage: local::Stage::Empty,
+                model: None,
+                gpus: Some(Arc::from([])),
+                backend: None,
+                device: None,
+                failure: None,
+            }),
+            model_open: watch::channel(true).0,
+            model_failure: Mutex::default(),
         }))
     }
 
@@ -138,11 +166,7 @@ impl Runtime for Runner {
         Ok(translation::Answer { text: "ok".into() })
     }
 
-    async fn verify(
-        &self,
-        _: translation::KeyCheck,
-        _: translation::Secret,
-    ) -> Result<(), Failure> {
+    async fn verify(&self, _: KeyCheck, _: translation::Secret) -> Result<(), Failure> {
         self.note("verify");
         if *self.0.key_works.lock().unwrap() {
             return Ok(());
@@ -167,6 +191,114 @@ impl Runtime for Runner {
 
     fn composing(&self, active: bool) {
         self.note(format!("composing {active}"));
+    }
+
+    async fn capture(&self, channel: Channel, on: bool) -> listening::State {
+        self.note(format!("capture {channel:?} {on}"));
+        if on {
+            let mut open = self.0.capture_open.subscribe();
+            let _ = open.wait_for(|open| *open).await;
+        }
+        let troubles = self.0.troubles.lock().unwrap();
+        let trouble = troubles
+            .iter()
+            .find(|(troubled, _)| *troubled == channel && on)
+            .map(|(_, trouble)| trouble.clone());
+        listening::State {
+            wanted: on,
+            phase: match (on, &trouble) {
+                (false, _) => listening::Phase::Off,
+                (true, None) => listening::Phase::On,
+                (true, Some(_)) => listening::Phase::Failed,
+            },
+            trouble,
+            ..listening::State::default()
+        }
+    }
+
+    async fn retry_capture(&self) -> listening::State {
+        self.capture(Channel::Peer, true).await
+    }
+
+    fn measure(&self, channel: Channel, on: bool) {
+        self.note(format!("measure {channel:?} {on}"));
+    }
+
+    async fn try_microphone(&self, choice: microphone::Choice, _: Duration) -> Trial {
+        self.note(format!(
+            "try {} {} {}",
+            choice.host_api, choice.device, choice.fallback
+        ));
+        self.0.trial.lock().unwrap().clone()
+    }
+
+    async fn probe_recognition(
+        &self,
+        _: Channel,
+        sound: Arc<[f32]>,
+        rate: u32,
+    ) -> Result<Recognized, Failure> {
+        Ok(Recognized {
+            provider: "deepgram".into(),
+            samples: sound.len(),
+            rate,
+            text_found: Ok(true),
+        })
+    }
+
+    async fn outputs(&self) -> Result<Vec<String>, Failure> {
+        Ok(vec!["Speakers".to_owned()])
+    }
+
+    async fn programs(&self) -> Vec<Program> {
+        Vec::new()
+    }
+
+    async fn model(&self, package: Package, action: ModelAction) -> Result<(), Failure> {
+        self.note(format!("model {} {action:?}", package.id()));
+        let mut open = self.0.model_open.subscribe();
+        let _ = open.wait_for(|open| *open).await;
+        self.0
+            .model_failure
+            .lock()
+            .unwrap()
+            .clone()
+            .map_or(Ok(()), Err)
+    }
+
+    async fn cancel_model(&self, package: Package) -> bool {
+        self.note(format!("cancel {}", package.id()));
+        let running = !*self.0.model_open.borrow();
+        if running {
+            *self.0.model_failure.lock().unwrap() = Some(failure("cancelled"));
+            self.0.model_open.send_replace(true);
+        }
+        running
+    }
+
+    async fn check_models(&self) {}
+
+    async fn look_for_gpus(&self) -> local::Status {
+        self.note("look for gpus");
+        self.0.gpus.lock().unwrap().clone()
+    }
+
+    async fn restart_gpu(&self) -> local::Status {
+        self.note("restart gpu");
+        self.0.gpus.lock().unwrap().clone()
+    }
+
+    async fn gemma_adapters(&self) -> Vec<gemma::Adapter> {
+        Vec::new()
+    }
+
+    async fn prepare_gemma(&self, download: bool) -> Result<(), Failure> {
+        self.note(format!("prepare gemma {download}"));
+        Ok(())
+    }
+
+    async fn cancel_gemma(&self) -> bool {
+        false
     }
 
     async fn show_captions(&self, on: bool) -> captions::Status {
@@ -207,7 +339,7 @@ impl Runtime for Runner {
         })
     }
 
-    fn annotate(&self, _: &Arc<str>, _: &str) -> readings::Answer {
+    fn annotate(&self, _: &Arc<str>, _: &str, _: &[LanguageRun]) -> readings::Answer {
         readings::Answer::Unreadable
     }
 
@@ -1000,8 +1132,8 @@ const CLIENT_ANSWERS: [&str; 58] = [
     "models.cancel rejected no_active_download",
     "models.refresh applied -",
     "gemma.cancel rejected no_active_preparation",
-    "gpu.discover rejected unavailable",
-    "gpu.act rejected unavailable",
+    "gpu.discover action_required -",
+    "gpu.act applied -",
     "credentials.set applied -",
     "credentials.clear degraded -",
     "credentials.verify rejected credential_missing",
@@ -1014,7 +1146,7 @@ const CLIENT_ANSWERS: [&str; 58] = [
     "photo.test_coordinates rejected unavailable",
     "photo.refresh applied -",
     "audio.retry rejected no_faulted_process_capture",
-    "audio.refresh_devices rejected unavailable",
+    "audio.refresh_devices applied -",
     "osc.retry applied -",
     "direct_link.start rejected unavailable",
     "direct_link.stop rejected unavailable",
@@ -1107,23 +1239,23 @@ async fn every_request_command_and_query_ends() {
 const REQUEST_ANSWERS: [&str; 39] = [
     "accounts.managed.refresh rejected unavailable",
     "app.stop applied -",
-    "audio.diagnose rejected unavailable",
+    "audio.diagnose action_required -",
     "audio.retry rejected no_faulted_process_capture",
     "audio.target.set rejected invalid_arguments",
     "audio.test applied -",
     "auth.login rejected unavailable",
     "auth.logout rejected unavailable",
-    "capture.set rejected unavailable",
+    "capture.set applied -",
     "gemma.cancel rejected no_active_preparation",
-    "gemma.prepare rejected unavailable",
-    "gpu.discover rejected unavailable",
+    "gemma.prepare applied -",
+    "gpu.discover action_required -",
     "models.cancel rejected no_active_download",
     "models.delete applied -",
     "models.download applied -",
     "models.import failed unknown_model",
-    "models.install rejected unavailable",
-    "models.prepare rejected unavailable",
-    "models.retry rejected unavailable",
+    "models.install applied -",
+    "models.prepare applied -",
+    "models.retry applied -",
     "osc.discovery.retry applied -",
     "overlay.calibrate applied -",
     "overlay.lock action_required desktop_overlay_unavailable",
@@ -1135,7 +1267,7 @@ const REQUEST_ANSWERS: [&str; 39] = [
     "presets.rename applied -",
     "presets.save applied -",
     "provider.apply noop -",
-    "recognition.probe rejected unavailable",
+    "recognition.probe applied -",
     "secrets.delete degraded -",
     "secrets.set applied -",
     "secrets.verify applied Verification successful",
@@ -1149,8 +1281,11 @@ const REQUEST_ANSWERS: [&str; 39] = [
 fn turn(id: u64, text: &str, state: TargetState, phase: TurnPhase) -> Notice {
     Notice::Turn(Arc::new(Turn {
         id: TurnId(id),
+        place: TurnId(id),
+        after: None,
         channel: Channel::Own,
-        typed: true,
+        origin: Origin::Typed,
+        heard: Default::default(),
         source: Text {
             text: text.into(),
             language: "ko".into(),
@@ -1231,11 +1366,13 @@ async fn closing_answers_running_work_and_closes_owners_in_order() {
     assert_eq!(
         core.runner.calls()[1..],
         [
+            "close listening",
             "close typing",
             "close captions",
             "close readings",
             "close conversation",
             "close translation",
+            "close models",
             "close vrchat",
         ]
     );
@@ -1280,8 +1417,11 @@ async fn a_line_given_up_keeps_what_was_shown() {
     let line = |id, typed, states: &[TargetState], phase| {
         Notice::Turn(Arc::new(Turn {
             id: TurnId(id),
+            place: TurnId(id),
+            after: None,
             channel: Channel::Own,
-            typed,
+            origin: if typed { Origin::Typed } else { Origin::Spoken },
+            heard: Default::default(),
             source: Text {
                 text: "안녕".into(),
                 language: "ko".into(),
@@ -1545,4 +1685,423 @@ async fn a_placement_belongs_to_nobody_once_it_is_applied() {
     drop(first);
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(core.runner.calls(), Vec::<String>::new());
+}
+
+fn capture(channel: &str, enabled: bool) -> Value {
+    json!({ "channel": channel, "enabled": enabled })
+}
+
+impl Window {
+    async fn both(&mut self, ids: [&str; 2]) -> [Value; 2] {
+        let mut ended = BTreeMap::new();
+        while ids.iter().any(|id| !ended.contains_key(*id)) {
+            let message = self.read().await;
+            if message["type"] == "finished" {
+                let id = message["id"].as_str().unwrap().to_owned();
+                ended.insert(id, message["operation"].clone());
+            }
+        }
+        ids.map(|id| ended[id].clone())
+    }
+
+    async fn until_tile(&mut self, tile: &str, state: &str) {
+        while self.sections["dashboard"][tile]["state"] != state {
+            self.read().await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_capture_that_starts_holds_nothing_up_and_a_stop_withdraws_it() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    core.runner.0.capture_open.send_replace(false);
+    let on = window
+        .send("capture.set", capture("self", true), None)
+        .await;
+    core.runner.until_called("capture Own true").await;
+    window.until_tile("talk", "starting").await;
+    let changed = window
+        .run(
+            "settings.apply",
+            changes("overlay.translation.enabled", false),
+        )
+        .await;
+    assert_eq!(changed["operation"]["status"], "applied");
+    assert_eq!(window.sections["dashboard"]["talk"]["state"], "starting");
+    let off = window
+        .send("capture.set", capture("self", false), None)
+        .await;
+    let ended = window.both([&on, &off]).await;
+    assert_eq!(ended[0]["status"], "cancelled");
+    assert_eq!(ended[1]["status"], "applied");
+    assert_eq!(window.sections["dashboard"]["talk"]["state"], "off");
+    let calls = core.runner.calls();
+    let captures: Vec<_> = calls
+        .iter()
+        .filter(|call| call.starts_with("capture"))
+        .collect();
+    assert_eq!(captures, ["capture Own true", "capture Own false"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_capture_that_fails_to_start_is_not_shown_as_starting() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let trouble = listening::Trouble {
+        reason: listening::Reason::SourceOpenFailed,
+        failure: Arc::new(failure("refused")),
+    };
+    *core.runner.0.troubles.lock().unwrap() = vec![(Channel::Own, trouble)];
+    let done = window.run("capture.set", capture("self", true)).await;
+    assert_eq!(done["operation"]["status"], "degraded");
+    let talk = &window.sections["dashboard"]["talk"];
+    assert_eq!(
+        (&talk["on"], &talk["state"]),
+        (&json!(true), &json!("warning"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hearing_others_begins_only_with_consent_that_was_saved() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let with_terms = json!({ "channel": "peer", "enabled": true, "accept_terms": true });
+    let asked = core.submit("capture.set", capture("peer", true), "a").await;
+    assert_eq!(asked["action"], "accept_peer_translation_terms");
+    core.refuse_saving(true);
+    let lost = core.submit("capture.set", with_terms.clone(), "b").await;
+    core.refuse_saving(false);
+    assert_eq!(lost["status"], "persistence_failed");
+    assert_eq!(lost["consent_accepted"], false);
+    assert!(
+        !core
+            .runner
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("capture"))
+    );
+    let done = core.submit("capture.set", with_terms, "c").await;
+    assert_eq!(done["status"], "applied", "{done}");
+    assert_eq!(
+        done["transaction"]["status"],
+        "settings_commit_success_runtime_applied"
+    );
+    assert_eq!(
+        core.saved()["state"]["peer_translation"]["eula_accepted"],
+        true
+    );
+    assert_eq!(done["channel"]["effective_active"], true);
+}
+
+fn local(provider: puripuly_settings::SttProvider, gpu: &str) -> Settings {
+    let mut settings = openrouter();
+    settings.intent.stt.provider = provider;
+    settings.intent.stt.gpu_device_id = gpu.to_owned();
+    settings
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recognizer_that_cannot_run_gives_way_to_the_old_one_with_its_gpu() {
+    let old = local(puripuly_settings::SttProvider::LocalQwenGpu, "Vulkan0");
+    let core = Core::start(old, Some(KEY)).await;
+    let mut window = core.window().await;
+    window.run("capture.set", capture("self", true)).await;
+    let new = json!({ "changes": {
+        "stt.provider": "local_cohere_gpu",
+        "stt.gpu_device_id": "Vulkan1",
+    } });
+    let gpus = ["Vulkan0", "Vulkan1"].map(|id| local::Gpu {
+        id: id.into(),
+        name: id.into(),
+        description: "Example GPU".into(),
+        runs_cuda: false,
+    });
+    let status = local::Status {
+        gpus: Some(Arc::from(gpus)),
+        ..core.runner.0.gpus.lock().unwrap().clone()
+    };
+    core.control.notice(Notice::Gpu(status));
+    let changed = core.submit("settings.apply", new, "new").await;
+    assert_eq!(changed["status"], "applied", "{changed}");
+    core.submit(
+        "settings.apply",
+        changes("overlay.translation.enabled", false),
+        "other",
+    )
+    .await;
+    assert_eq!(core.saved()["intent"]["stt"]["gpu_device_id"], "Vulkan1");
+    let kept = listening::State {
+        wanted: true,
+        phase: listening::Phase::On,
+        kept: true,
+        ..listening::State::default()
+    };
+    core.control
+        .notice(Notice::Listening(Channel::Own, kept.clone()));
+    for _ in 0..400 {
+        if core.saved()["intent"]["stt"]["provider"] == "local_qwen_gpu" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let saved = core.saved();
+    assert_eq!(saved["intent"]["stt"]["provider"], "local_qwen_gpu");
+    assert_eq!(saved["intent"]["stt"]["gpu_device_id"], "Vulkan0");
+    assert_eq!(saved["intent"]["overlay"]["show_translation"], false);
+
+    let shows = |shown: bool| changes("overlay.translation.enabled", shown);
+    core.submit("settings.apply", shows(true), "between").await;
+    core.control.notice(Notice::Listening(Channel::Own, kept));
+    core.submit("settings.apply", shows(false), "last").await;
+    let saved = core.saved();
+    assert_eq!(saved["intent"]["stt"]["provider"], "local_qwen_gpu");
+}
+
+fn heard(level: f64) -> listening::Reading {
+    listening::Reading {
+        level,
+        probability: 0.9,
+        threshold: 0.5,
+        speech: true,
+        failure: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_audio_test_pauses_talk_and_brings_it_back() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    core.submit("capture.set", capture("self", true), "talk")
+        .await;
+    core.runner.calls();
+    let test = |enabled: bool| json!({ "enabled": enabled });
+    let asked = core.submit("audio.test", test(true), "on");
+    let hears = async {
+        core.runner.until_called("measure Own true").await;
+        core.runner.until_called("measure Peer true").await;
+        core.control
+            .notice(Notice::Loopback(loopback::Captured::Output {
+                name: "Speakers".to_owned(),
+                fallback: true,
+            }));
+        core.control
+            .notice(Notice::Level(Channel::Own, heard(0.25)));
+        core.control
+            .notice(Notice::Level(Channel::Peer, heard(0.5)));
+    };
+    let (started, ()) = tokio::join!(asked, hears);
+    assert_eq!(started["status"], "applied", "{started}");
+    let told = &started["audio_test"];
+    assert_eq!(told["channels"]["peer"]["meter_level"], 0.5);
+    assert_eq!(told["restore_capture"], json!(["self"]));
+    let speakers = json!({
+        "kind": "output_device", "name": "Speakers", "default_fallback": true,
+    });
+    assert_eq!(told["channels"]["peer"]["device"], speakers);
+    assert_eq!(core.runner.calls()[0], "capture Own false");
+
+    let stopped = core.submit("audio.test", test(false), "off").await;
+    assert_eq!(stopped["audio_test"]["state"], "off");
+    core.runner.until_called("capture Own true").await;
+    let calls = core.runner.calls();
+    assert!(calls.contains(&"measure Own false".to_owned()), "{calls:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turning_talk_on_ends_an_audio_test_that_still_waits() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let asked = core.submit("audio.test", json!({ "enabled": true }), "on");
+    let talks = async {
+        core.runner.until_called("measure Own true").await;
+        core.submit("audio.test", json!({ "enabled": false }), "off")
+            .await;
+        core.submit("capture.set", capture("self", true), "talk")
+            .await
+    };
+    let (test, talk) = tokio::join!(asked, talks);
+    assert_eq!(test["status"], "cancelled", "{test}");
+    assert_eq!(talk["status"], "applied", "{talk}");
+}
+
+fn microphones(names: &[&str]) -> Notice {
+    let endpoints = names
+        .iter()
+        .map(|name| microphone::Endpoint {
+            id: (*name).into(),
+            name: (*name).into(),
+            label: (*name).into(),
+            adapter: "Adapter".into(),
+            own: None,
+        })
+        .collect::<Vec<_>>();
+    Notice::Microphones(Arc::new(microphone::Listing {
+        default: endpoints.first().map(|endpoint| endpoint.id.clone()),
+        endpoints,
+        ..microphone::Listing::default()
+    }))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_microphone_check_tries_every_microphone_and_brings_talk_back() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    core.control.notice(microphones(&["Desk", "Headset"]));
+    core.submit("capture.set", capture("self", true), "talk")
+        .await;
+    core.runner.calls();
+    *core.runner.0.trial.lock().unwrap() = Trial {
+        microphone: microphone::State {
+            stage: microphone::Stage::Open,
+            device: Some(microphone::Found {
+                id: "Headset".into(),
+                name: "Headset".into(),
+                own: None,
+            }),
+            way: Some(microphone::Way::Mme),
+            ..microphone::State::default()
+        },
+        opened: true,
+        frames: 3,
+        samples: vec![Heard {
+            level: 0.5,
+            probability: 0.9,
+            speech: true,
+        }],
+    };
+    let done = core.submit("audio.diagnose", json!({}), "check").await;
+    assert_eq!(done["status"], "applied", "{done}");
+    let diagnosis = &done["diagnosis"];
+    assert_eq!(diagnosis["restoration"]["self"], "restored");
+    assert_eq!(diagnosis["selection_basis"], "speech");
+    assert_eq!(diagnosis["candidates"][0]["current_route"], true);
+    assert_eq!(diagnosis["candidates"][0]["device"]["way"], "mme");
+    let calls = core.runner.calls();
+    assert_eq!(calls.first().unwrap(), "capture Own false");
+    assert_eq!(calls.last().unwrap(), "capture Own true");
+    let tried: Vec<_> = calls
+        .iter()
+        .filter(|call| call.starts_with("try"))
+        .collect();
+    assert!(tried[0].ends_with("true"), "{tried:?}");
+    assert!(tried[1..].iter().all(|call| call.ends_with("false")));
+    assert!(tried.iter().any(|call| call.contains("Headset")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_is_cancelled_by_the_name_of_its_model() {
+    let core = Core::start(Settings::default(), None).await;
+    core.runner.0.model_open.send_replace(false);
+    let model = json!({ "model_id": Package::Kanaria.id() });
+    let download = core.submit("models.download", model.clone(), "get");
+    let cancel = async {
+        core.runner
+            .until_called(&format!("model {} Download(None)", Package::Kanaria.id()))
+            .await;
+        core.submit("models.cancel", model.clone(), "stop").await
+    };
+    let (download, cancel) = tokio::join!(download, cancel);
+    assert_eq!(download["status"], "cancelled", "{download}");
+    assert_eq!(cancel["status"], "cancelled", "{cancel}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_microphone_no_way_can_open_is_named_with_what_to_do() {
+    let core = Core::start(Settings::default(), None).await;
+    let mut window = core.window().await;
+    window
+        .say(json!({ "type": "watch", "feeds": ["levels.self"] }))
+        .await;
+    core.runner.until_called("measure Own true").await;
+    let failed = |cause: Failure| {
+        let mut failure = failure("capture.self.source_open_failed");
+        failure.causes = vec![cause];
+        Arc::new(failure)
+    };
+    let refused = || failure("open").with("outcome", "refused");
+    let denied = || refused().with("windows_code", "0x80070005");
+    for (cause, message) in [
+        (refused(), "audio_test.error.microphone_open_failed"),
+        (denied(), "audio_test.error.microphone_access_denied"),
+    ] {
+        let failure = failed(cause);
+        core.control.notice(Notice::Microphone(microphone::State {
+            stage: microphone::Stage::Failed,
+            attempts: vec![microphone::Attempt {
+                device: microphone::Found {
+                    id: "Desk".into(),
+                    name: "Desk".into(),
+                    own: None,
+                },
+                way: microphone::Way::Wasapi,
+                format: None,
+                outcome: microphone::Outcome::Silent,
+                after_ms: 5,
+            }],
+            failure: Some(failure.clone()),
+            ..microphone::State::default()
+        }));
+        let reading = listening::Reading {
+            failure: Some(failure),
+            ..listening::Reading::default()
+        };
+        core.control.notice(Notice::Level(Channel::Own, reading));
+        let told = loop {
+            let read = window.read().await;
+            if read["type"] == "levels" && read["channels"]["self"]["failure"]["id"] == message {
+                break read["channels"]["self"]["failure"].clone();
+            }
+        };
+        assert_eq!(told["values"]["device"], "Desk", "{told}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gpu_that_broke_is_shown_and_starts_again_only_when_asked() {
+    let settings = local(puripuly_settings::SttProvider::LocalQwenGpu, "auto");
+    let core = Core::start(settings, Some(KEY)).await;
+    let mut window = core.window().await;
+    let again = json!({ "action": "restart" });
+    core.control.notice(Notice::Gemma(Arc::new(gemma::Status {
+        stage: gemma::Stage::Ready,
+        selection: Some(gemma::Selection::gpu(gemma::Model::E4b, "gpu:1")),
+        route: Some(gemma::Route::Cpu),
+        reason: Some(gemma::Reason::StartFailed(gemma::Route::Vulkan)),
+        ..gemma::Status::default()
+    })));
+    let gpu = local::Gpu {
+        id: "Vulkan0".into(),
+        name: "Vulkan0".into(),
+        description: "Example GPU".into(),
+        runs_cuda: false,
+    };
+    let healthy = local::Status {
+        gpus: Some(Arc::from([gpu])),
+        ..core.runner.0.gpus.lock().unwrap().clone()
+    };
+    *core.runner.0.gpus.lock().unwrap() = healthy.clone();
+    window
+        .run("gpu.act", json!({ "action": "rediscover" }))
+        .await;
+    window.run("gpu.act", again.clone()).await;
+    core.control.notice(Notice::Gpu(local::Status {
+        failure: Some(local::Trouble::new("load_failed")),
+        ..healthy
+    }));
+    let shown = |window: &Window| {
+        let notices = window.sections["notices"].as_array().unwrap().clone();
+        notices.into_iter().find(|notice| notice["id"] == "gpu")
+    };
+    while shown(&window).is_none_or(|notice| notice["action"].is_null()) {
+        window.read().await;
+    }
+    let notice = shown(&window).unwrap();
+    assert_eq!(notice["action"]["id"], "restart");
+    let calls = core.runner.calls();
+    assert!(!calls.contains(&"restart gpu".to_owned()), "{calls:?}");
+    window.run("gpu.act", again).await;
+    assert_eq!(core.runner.calls(), ["restart gpu"]);
+    assert_eq!(shown(&window), None);
+    let alerts = window.sections["alerts"].to_string();
+    assert!(
+        alerts.contains("dashboard.managed_gemma_notice.fallback"),
+        "{alerts}"
+    );
 }

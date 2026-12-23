@@ -7,12 +7,13 @@ use puripuly_settings::{
     OverlayTarget, PeerSourceMode, PhotoCoordinates, PhotoRoute, QwenRegion, RealtimeProfile,
     Settings, SttProvider, TranslationModel, VoiceRoute, WASAPI_COMPATIBILITY,
 };
-use puripuly_view::{Devices, Gpu, LOCALES, LoopbackTarget, loopback_value};
+use puripuly_view::{Devices, Gpu, LOCALES, LoopbackTarget, ModelState, loopback_value};
 use serde_json::{Map, Value, json};
 
 use crate::fields::{
     CLOUD_FREE_TIER, FIELDS, FREE_FORM, Kind, MAX_VOCABULARY_TERMS, WASAPI, actual_host_api, names,
 };
+use crate::local::{GpuState, recognition_choices};
 use crate::names::{accepted, secret_names};
 use crate::status::{Base, audio_devices};
 
@@ -34,6 +35,8 @@ pub struct Offered<'a> {
     pub extension_ids: &'a [&'a str],
     pub extension_secrets: &'a [&'a str],
     pub extension_errors: usize,
+    pub models: &'a [ModelState],
+    pub gpu: Option<&'a GpuState>,
 }
 
 pub fn settings_choices(base: Base<'_>, settings: &Settings, offered: Offered<'_>) -> Value {
@@ -93,6 +96,9 @@ pub fn settings_choices(base: Base<'_>, settings: &Settings, offered: Offered<'_
         "background_alpha",
     ];
     let targets = &audio["capture_targets"];
+    let recognition_models = recognition_choices(offered.models);
+    let looked = offered.gpu.is_some_and(|gpu| gpu.looked);
+    let look_failure = offered.gpu.and_then(|gpu| gpu.look_failure);
     base.answer(json!({
         "fields": names(),
         "field_types": field_types,
@@ -110,7 +116,7 @@ pub fn settings_choices(base: Base<'_>, settings: &Settings, offered: Offered<'_
             "secrets.names":
                 secret_names(offered.extension_secrets.iter().copied()).collect::<Vec<_>>(),
             "audio.target.options": targets,
-            "models.install.ids": [],
+            "models.install.ids": recognition_models,
         },
         "free_form_fields": FREE_FORM,
         "choices": choices,
@@ -135,11 +141,15 @@ pub fn settings_choices(base: Base<'_>, settings: &Settings, offered: Offered<'_
         "gpu": {
             "backends": BACKENDS,
             "devices": choices["stt.gpu_device_id"],
-            "discovery": { "attempted": false, "failed": false, "state": null },
+            "discovery": {
+                "attempted": looked,
+                "failed": look_failure.is_some(),
+                "state": look_failure,
+            },
         },
         "models": {
-            "local_asr": [],
-            "local_asr_owner_available": false,
+            "local_asr": recognition_models,
+            "local_asr_owner_available": !offered.models.is_empty(),
             "stt": {
                 "deepgram": ["nova-3"],
                 "gemini_transcribe": [GEMINI_TRANSCRIBE_MODEL],
@@ -167,8 +177,8 @@ pub fn settings_choices(base: Base<'_>, settings: &Settings, offered: Offered<'_
         "osc_modes": OscMode::ALL,
         "hardware_status": {
             "audio_errors": audio["errors"],
-            "gpu_discovery_attempted": false,
-            "gpu_discovery_failed": false,
+            "gpu_discovery_attempted": looked,
+            "gpu_discovery_failed": look_failure.is_some(),
             "extension_load_error_count": offered.extension_errors,
         },
     }))

@@ -40,7 +40,7 @@ pub use plan::{Plan, Rejection, connected, plan_settings};
 pub use presets::{preset_problems, presets_section};
 pub use project::{Projection, project_settings, recognition_choice, translation_choice};
 pub use readiness::{Check, Scope};
-pub use recognition::{required_models, supports};
+pub use recognition::{GPU_PROVIDERS, is_local, required_models, supports};
 pub use sections::*;
 pub use status::*;
 pub use text::{LOCALES, known, render, resolve_locale, template};

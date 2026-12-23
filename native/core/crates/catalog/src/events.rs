@@ -302,7 +302,7 @@ impl EventLog {
 }
 
 fn spoken(turn: &Turn) -> bool {
-    !turn.typed && turn.channel == Channel::Own
+    !turn.typed() && turn.channel == Channel::Own
 }
 
 fn project(entry: &Map<String, Value>, subscription: &Subscription) -> Option<Map<String, Value>> {

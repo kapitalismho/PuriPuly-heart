@@ -24,7 +24,7 @@ pub(crate) fn earlier(name: &str) -> Option<&'static str> {
     matches!(name, ALIBABA_BEIJING | ALIBABA_SINGAPORE).then_some(ALIBABA)
 }
 
-pub(crate) fn environment(name: &str) -> &'static [&'static str] {
+pub fn environment(name: &str) -> &'static [&'static str] {
     match name {
         OPENROUTER => &["OPENROUTER_API_KEY"],
         OPENAI => &["OPENAI_API_KEY"],

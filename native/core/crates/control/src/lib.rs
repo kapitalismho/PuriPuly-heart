@@ -3,6 +3,7 @@ mod client;
 mod core;
 mod edits;
 mod handler;
+mod machines;
 mod notices;
 mod operations;
 mod publish;
@@ -10,10 +11,12 @@ mod requests;
 pub mod runtime;
 pub mod schedule;
 mod service;
+mod sound;
 mod start;
 mod work;
 
 pub use runtime::{
-    Configuration, DictionaryAction, Notice, Part, Runtime, Submission as LineSubmission,
+    Configuration, DictionaryAction, Heard, KeyCheck, ModelAction, Notice, Part, Recognized,
+    Runtime, Submission as LineSubmission, Trial,
 };
 pub use start::{Control, Opening};

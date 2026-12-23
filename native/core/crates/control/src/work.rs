@@ -8,6 +8,7 @@ use puripuly_catalog::{
     Area, Base as Place, Command, Diagnostic, Outcome, OverlayOutput, Status, TargetProbe,
 };
 use puripuly_messages::{Message, Need, NeedKind, UnavailableReason, Verification};
+use puripuly_models::Package;
 use puripuly_secrets::Secret;
 use puripuly_settings::{Connection, OverlaySize, Settings, VerifiedProvider};
 use puripuly_translation::extension::Extensions;
@@ -19,10 +20,12 @@ use serde_json::{Value, json};
 use crate::answer::Answer;
 use crate::core::{Core, Done, Edited, Plan, Shared, Then};
 use crate::edits;
-use crate::publish::{dictionary_model, lifecycle, overlay_target};
-use crate::runtime::{Configuration, DictionaryAction, Runtime, Submission};
+use crate::machines;
+use crate::publish::{lifecycle, overlay_target};
+use crate::runtime::{Configuration, DictionaryAction, ModelAction, Runtime, Submission};
 use crate::schedule::{Lane, Resource, SessionId};
 use crate::service::{self, Account};
+use crate::sound;
 
 const LINE_SETTLES_WITHIN: Duration = Duration::from_secs(10);
 const FAILED: &str = "operation.failed";
@@ -36,80 +39,6 @@ pub(crate) fn stop<R: Runtime>() -> Plan<R> {
         shared.stop_asked.send_replace(true);
         Ok(Outcome::stopping().into())
     })
-}
-
-pub(crate) fn without_owner<R: Runtime>(command: Command) -> Plan<R> {
-    let lane = match &command {
-        Command::SetCapture {
-            channel, enabled, ..
-        } => capture_lane(*channel, *enabled),
-        Command::TestAudio { enabled: false }
-        | Command::CancelInstall { .. }
-        | Command::CancelDownload { .. }
-        | Command::DownloadModel { .. }
-        | Command::ImportModel { .. }
-        | Command::DeleteModel { .. }
-        | Command::ProbeRecognition { .. }
-        | Command::TestPhotoCoordinates
-        | Command::CancelGemma => Lane::Free,
-        _ => Lane::Ordered,
-    };
-    Plan::act(lane, move |shared: Arc<Shared<R>>| async move {
-        let settings = shared.look(|core| core.settings.clone());
-        let outcome = puripuly_catalog::without_owner(&command, &settings)
-            .unwrap_or_else(|| Outcome::unavailable(Area::Sound));
-        Ok(outcome.into())
-    })
-}
-
-fn capture_lane(channel: Channel, on: bool) -> Lane {
-    let resource = match channel {
-        Channel::Own => Resource::Talk,
-        Channel::Peer => Resource::Listen,
-    };
-    Lane::Switch { resource, on }
-}
-
-pub(crate) fn capture<R: Runtime>(
-    channel: Channel,
-    enabled: bool,
-    accept_terms: bool,
-    by_person: bool,
-) -> Plan<R> {
-    let command = Command::SetCapture {
-        channel,
-        enabled,
-        accept_terms,
-    };
-    if !enabled {
-        return without_owner(command);
-    }
-    let unavailable = || Answer::from(Outcome::unavailable(Area::Sound));
-    Plan::change(move |held| {
-        let blocked = held
-            .survey
-            .blocked
-            .recognition_blocks(held.settings, channel);
-        if by_person && let Some(answer) = key_rejected(blocked, &held.evidence.keys) {
-            return Edited::Answer(answer);
-        }
-        if channel == Channel::Own || held.settings.state.peer_translation.eula_accepted {
-            return Edited::Answer(unavailable());
-        }
-        if !accept_terms {
-            return Edited::Answer(Outcome::accept_peer_terms().into());
-        }
-        let mut settings = held.settings.clone();
-        settings.state.peer_translation.eula_accepted = true;
-        Edited::shaped(settings, move |answer| {
-            if answer.saved() {
-                unavailable().with("consent_accepted", true)
-            } else {
-                answer.with("consent_accepted", false)
-            }
-        })
-    })
-    .on(capture_lane(channel, true))
 }
 
 pub(crate) fn voice_input<R: Runtime>(
@@ -179,7 +108,7 @@ pub(crate) fn translate<R: Runtime>(on: bool, by_person: bool) -> Plan<R> {
     })
 }
 
-fn sign_in_needed<R>(core: &mut Core<R>) -> Option<Answer> {
+fn sign_in_needed<R: Runtime>(core: &mut Core<R>) -> Option<Answer> {
     let needed = |message: Message, id: &str| {
         Answer::refused(Status::ActionRequired, "sign_in_required", message)
             .needing(NeedKind::Account, id)
@@ -323,31 +252,15 @@ pub(crate) fn calibrate<R: Runtime>(edit: CalibrationEdit, session: Option<Sessi
 pub(crate) fn dictionary<R: Runtime>(action: DictionaryAction) -> Plan<R> {
     Plan::act(Lane::Free, move |shared: Arc<Shared<R>>| async move {
         let result = shared.runtime.dictionary(action).await;
-        let asset = shared.dictionary_asset();
-        match result {
-            Ok(()) => Ok(Answer::applied().with("asset", asset)),
-            Err(failure) if failure.code == "cancelled" => {
-                let outcome = Outcome::new(Status::Cancelled)
-                    .with("error", json!({ "code": "cancelled" }))
-                    .with("asset", asset);
-                Ok(outcome.into())
-            }
-            Err(failure) => {
-                let recorded = Diagnostic(shared.failures.report(&failure));
-                Ok(Answer::failed(&recorded, model_failure(&failure.code)).with("asset", asset))
-            }
-        }
+        Ok(shared.transferred(puripuly_readings::DICTIONARY_ID, result))
     })
+    .about(puripuly_readings::DICTIONARY_ID)
 }
 
 pub(crate) fn cancel_dictionary<R: Runtime>(model: String) -> Plan<R> {
     Plan::act(Lane::Free, move |shared: Arc<Shared<R>>| async move {
-        let outcome = if shared.runtime.cancel_dictionary() {
-            Outcome::new(Status::Cancelled).with("reason", Value::Null)
-        } else {
-            Outcome::new(Status::Rejected).with("reason", "no_active_download")
-        };
-        Ok(outcome.with("model_id", model).into())
+        let done = shared.runtime.cancel_dictionary();
+        Ok(Outcome::download_called_off(&model, done).into())
     })
 }
 
@@ -362,12 +275,6 @@ pub(crate) fn refused_model<R: Runtime>(code: &'static str) -> Plan<R> {
 
 pub(crate) fn is_dictionary(model: &str) -> bool {
     model == puripuly_readings::DICTIONARY_ID
-}
-
-pub(crate) fn is_local(model: &str) -> bool {
-    puripuly_view::LOCAL_MODELS
-        .iter()
-        .any(|known| known.id == model)
 }
 
 pub(crate) fn set_key<R: Runtime>(name: String, value: Option<Secret>, verify: bool) -> Plan<R> {
@@ -606,16 +513,6 @@ impl<R: Runtime> Shared<R> {
         }
     }
 
-    fn dictionary_asset(&self) -> Value {
-        let model = self.look(|core| dictionary_model(&core.dictionary));
-        let mut status = Place {
-            instance: "",
-            revision: 0,
-        }
-        .models_status(&[model]);
-        status["assets"][0].take()
-    }
-
     async fn probe_target(&self, source: &str, target: &str) -> TargetProbe {
         let Some(request) = Request::probe(source, target) else {
             return TargetProbe::Unavailable {
@@ -742,11 +639,15 @@ pub(crate) fn run_command<R: Runtime>(command: Command) -> Plan<R> {
             channel,
             enabled,
             accept_terms,
-        } => capture(channel, enabled, accept_terms, false),
+        } => sound::capture(channel, enabled, accept_terms, false),
         Command::SetVoiceInput { enabled, hand } => voice_input(enabled, hand),
         Command::SetTranslation { enabled } => translate(enabled, false),
         Command::ProbeTranslation { channel } => probe(channel),
         Command::SubmitText { text } => say(text),
+        Command::TestAudio { enabled } => sound::test_sound(enabled),
+        Command::DiagnoseAudio => sound::diagnose(),
+        Command::RetryAudio => sound::retry_capture(),
+        Command::ProbeRecognition { channel } => sound::probe_recognition(channel),
         Command::SetAudioTarget { value } => Plan::change(move |held| {
             let targets = &held.evidence.devices.loopback;
             match puripuly_catalog::audio_target_change(&value, held.settings, targets) {
@@ -800,25 +701,37 @@ pub(crate) fn run_command<R: Runtime>(command: Command) -> Plan<R> {
         Command::ImportModel { model_id, .. } if is_dictionary(&model_id) => {
             refused_model("unsupported_source")
         }
-        Command::CancelDownload { model_id } if !is_local(&model_id) => {
-            if is_dictionary(&model_id) {
-                cancel_dictionary(model_id)
-            } else {
-                Plan::answer(
-                    Outcome::new(Status::Rejected)
-                        .with("model_id", model_id)
-                        .with("reason", "no_active_download")
-                        .into(),
-                )
+        Command::CancelDownload { model_id } if is_dictionary(&model_id) => {
+            cancel_dictionary(model_id)
+        }
+        Command::CancelDownload { model_id } => match Package::from_id(&model_id) {
+            Some(package) => machines::cancel_model(package),
+            None => Plan::answer(Outcome::download_called_off(&model_id, false).into()),
+        },
+        Command::DownloadModel { model_id, source } => match Package::from_id(&model_id) {
+            Some(package) => {
+                machines::model(package, ModelAction::Download(machines::source(source)))
             }
-        }
-        Command::DownloadModel { model_id, .. }
-        | Command::ImportModel { model_id, .. }
-        | Command::DeleteModel { model_id }
-            if !is_local(&model_id) =>
-        {
-            refused_model("unknown_model")
-        }
+            None => refused_model("unknown_model"),
+        },
+        Command::ImportModel {
+            model_id,
+            directory,
+        } => match Package::from_id(&model_id) {
+            Some(package) => machines::import(package, directory),
+            None => refused_model("unknown_model"),
+        },
+        Command::DeleteModel { model_id } => match Package::from_id(&model_id) {
+            Some(package) => machines::model(package, ModelAction::Delete),
+            None => refused_model("unknown_model"),
+        },
+        Command::InstallModels { backend, model_ids } => machines::install(backend, model_ids),
+        Command::PrepareModels { .. } => machines::prepare(),
+        Command::CancelInstall { backend } => machines::cancel_install(backend),
+        Command::RetryModels => machines::retry_gpu(),
+        Command::DiscoverGpus => machines::discover_gpus(),
+        Command::PrepareGemma => machines::prepare_gemma(),
+        Command::CancelGemma => machines::cancel_gemma(),
         Command::SetSecret { name, value } => {
             let value = Some(value.trim()).filter(|value| !value.is_empty());
             set_key(
@@ -835,7 +748,10 @@ pub(crate) fn run_command<R: Runtime>(command: Command) -> Plan<R> {
         Command::ResetOverlayPosition => recentre_captions(),
         Command::Calibrate(calibrate_as) => calibrate(calibration_edit(calibrate_as), None),
         Command::RetryOscDiscovery => rediscover(),
-        command => without_owner(command),
+        Command::LogIn(_) | Command::LogOut { .. } | Command::RefreshManagedAccount => {
+            Plan::answer(Outcome::unavailable(Area::Accounts).into())
+        }
+        Command::TestPhotoCoordinates => Plan::answer(Outcome::unavailable(Area::Photo).into()),
     }
 }
 

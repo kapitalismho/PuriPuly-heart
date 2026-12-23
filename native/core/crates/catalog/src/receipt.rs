@@ -1,12 +1,9 @@
 use puripuly_base::{Channel, TurnId};
 use puripuly_messages::UnavailableReason;
-use puripuly_settings::Settings;
-use puripuly_view::LOCAL_MODELS;
 use serde_json::{Map, Value, json};
 
-use crate::arguments::{Command, InvalidArguments};
+use crate::arguments::InvalidArguments;
 use crate::diagnostics::Diagnostic;
-use crate::status::capture_channel;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -49,9 +46,6 @@ pub enum Commit<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Area {
-    Sound,
-    LocalModels,
-    Gpu,
     Accounts,
     Photo,
     VoiceInput,
@@ -109,9 +103,6 @@ impl Status {
 impl Area {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Sound => "sound",
-            Self::LocalModels => "local_models",
-            Self::Gpu => "gpu",
             Self::Accounts => "accounts",
             Self::Photo => "photo",
             Self::VoiceInput => "voice_input",
@@ -561,54 +552,4 @@ pub(crate) fn explain(reasons: &[UnavailableReason]) -> Map<String, Value> {
         );
     }
     explained
-}
-
-fn local_model(id: &str) -> bool {
-    LOCAL_MODELS.iter().any(|model| model.id == id)
-}
-
-pub fn without_owner(command: &Command, settings: &Settings) -> Option<Outcome> {
-    let refused = |reason: &str| Outcome::new(Status::Rejected).with("reason", reason);
-    Some(match command {
-        Command::SetCapture {
-            channel,
-            enabled: false,
-            ..
-        } => Outcome::new(Status::Applied).with("channel", capture_channel(settings, *channel)),
-        Command::TestAudio { enabled: false } => {
-            Outcome::new(Status::Applied).with("audio_test", crate::status::audio_test())
-        }
-        Command::RetryAudio => refused("no_faulted_process_capture"),
-        Command::CancelInstall { backend } => Outcome::new(Status::Rejected)
-            .with("backend", backend.as_str())
-            .with("reason", "no_active_install"),
-        Command::CancelDownload { model_id } if local_model(model_id) => {
-            Outcome::new(Status::Rejected)
-                .with("model_id", model_id.as_str())
-                .with("reason", "no_active_download")
-        }
-        Command::DownloadModel { model_id, .. }
-        | Command::ImportModel { model_id, .. }
-        | Command::DeleteModel { model_id }
-            if local_model(model_id) =>
-        {
-            Outcome::unavailable(Area::LocalModels)
-        }
-        Command::CancelGemma => refused("no_active_preparation"),
-        Command::SetCapture { .. }
-        | Command::ProbeRecognition { .. }
-        | Command::TestAudio { .. }
-        | Command::DiagnoseAudio => Outcome::unavailable(Area::Sound),
-        Command::InstallModels { .. }
-        | Command::PrepareModels { .. }
-        | Command::RetryModels
-        | Command::PrepareGemma => Outcome::unavailable(Area::LocalModels),
-        Command::DiscoverGpus => Outcome::unavailable(Area::Gpu),
-        Command::LogIn(_) | Command::LogOut { .. } | Command::RefreshManagedAccount => {
-            Outcome::unavailable(Area::Accounts)
-        }
-        Command::TestPhotoCoordinates => Outcome::unavailable(Area::Photo),
-        Command::SetVoiceInput { enabled: true, .. } => Outcome::unavailable(Area::VoiceInput),
-        _ => return None,
-    })
 }

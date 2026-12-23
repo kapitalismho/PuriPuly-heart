@@ -1,19 +1,23 @@
 use std::sync::Arc;
 
+use puripuly_base::speech::LanguageRun;
 use puripuly_base::{Channel, Text, TurnId};
 use puripuly_captions as captions;
+use puripuly_listening::Phase;
 use puripuly_messages as messages;
 use puripuly_messages::{
     AppPhase, AppState, ChatGptAccount, ConversationEntry, ExtensionProblem, NavigationState,
     ReadingSpan, VoicePhase,
 };
+use puripuly_models::{Package, Snapshot, Status as Kept};
 use puripuly_readings as readings;
 use puripuly_settings::{OscMode, OverlayTarget, Settings, SttProvider};
 use puripuly_translation::extension::Extensions;
 use puripuly_view::{
     AccountsStatus, CaptionsLifecycle, CaptionsStatus, DashboardStatus, ExtensionsStatus,
-    ManagedStatus, ModelState, ModelStatus, NoticeStatus, Origin, OscAvailability, OscStatus,
-    Passage, PhotoStatus, Starting, TranslationStatus, VoiceStatus,
+    ListenStatus, ManagedStatus, ModelState, ModelStatus, NoticeStatus, Origin, OscAvailability,
+    OscStatus, Passage, PhotoStatus, Starting, TalkPhase, TalkStatus, TranslationStatus,
+    VoiceStatus,
 };
 use puripuly_vrchat as vrchat;
 
@@ -21,6 +25,7 @@ use crate::core::{Core, Shared, Survey};
 use crate::runtime::Runtime;
 use crate::schedule::Resource;
 use crate::service::Account;
+use crate::sound;
 
 pub(crate) struct Shown {
     survey: Arc<Survey>,
@@ -136,12 +141,13 @@ impl<R: Runtime> Shared<R> {
         let captions = captions_status(&core.captions);
         let dashboard = DashboardStatus {
             starting: Starting {
-                talk: false,
-                listen: false,
+                talk: core.starts(Channel::Own),
+                listen: core.starts(Channel::Peer),
                 translation: core.schedule.starting(Resource::Translation),
             },
+            talk: core.talk(),
+            listen: core.listen(),
             translation: core.translation(),
-            ..DashboardStatus::default()
         };
         state.set(puripuly_view::dashboard_section(
             &settings,
@@ -151,6 +157,9 @@ impl<R: Runtime> Shared<R> {
             &survey.blocked,
         ));
         let notices = NoticeStatus {
+            recognition: core.recognition_notice(),
+            gpu: core.machines.gpu_notice(&settings),
+            gemma: core.machines.gemma_notice(),
             vrchat_osc_disabled: core.osc_disabled,
             ..NoticeStatus::default()
         };
@@ -169,7 +178,8 @@ impl<R: Runtime> Shared<R> {
         if core.operations.moved() {
             state.replace(core.operations.shown());
         }
-        let avatar = avatar(&settings, core.translating, core.captions.wanted);
+        let captures = (core.sound.told_talk, core.sound.listen.wanted);
+        let avatar = avatar(&settings, captures, core.translating, core.captions.wanted);
         if core.avatar != avatar {
             core.avatar.clone_from(&avatar);
             if let Some(avatar) = avatar {
@@ -220,26 +230,26 @@ impl<R: Runtime> Shared<R> {
         puripuly_view::conversation_entry(puripuly_view::Entry {
             id: entry.id,
             channel: entry.channel,
-            origin: if entry.typed {
+            origin: if entry.origin == puripuly_base::Origin::Typed {
                 Origin::Typed
             } else {
                 Origin::Microphone
             },
             time: core.times.get(&entry.id).map_or("", String::as_str),
             active: entry.active,
-            source: self.passage(&entry.source, entry.readable),
+            source: self.passage(&entry.source, &entry.heard, entry.readable),
             translations: entry
                 .translations
                 .iter()
-                .map(|text| self.passage(text, true))
+                .map(|text| self.passage(text, &[], true))
                 .collect(),
             failed: entry.failed,
         })
     }
 
-    fn passage<'a>(&self, text: &'a Text, readable: bool) -> Passage<'a> {
+    fn passage<'a>(&self, text: &'a Text, heard: &[LanguageRun], readable: bool) -> Passage<'a> {
         let (read, readings) = if readable {
-            match self.runtime.annotate(&text.text, &text.language) {
+            match self.runtime.annotate(&text.text, &text.language, heard) {
                 readings::Answer::Unreadable => (false, None),
                 readings::Answer::Later => (true, None),
                 readings::Answer::Now(annotation) => (true, Some(spans(&annotation))),
@@ -255,7 +265,35 @@ impl<R: Runtime> Shared<R> {
     }
 }
 
-impl<R> Core<R> {
+impl<R: Runtime> Core<R> {
+    fn talk(&self) -> TalkStatus {
+        let state = &self.sound.talk;
+        TalkStatus {
+            wanted: state.wanted,
+            active: state.phase == Phase::On,
+            tried: self.sound.tried_talk,
+            failure: state.trouble.as_ref().map(|trouble| trouble.code()),
+            phase: match state.phase {
+                Phase::Stopping => TalkPhase::Stopping,
+                Phase::Failed => TalkPhase::Failed,
+                _ => TalkPhase::Settled,
+            },
+        }
+    }
+
+    fn listen(&self) -> ListenStatus {
+        let state = &self.sound.listen;
+        let trouble = state.trouble.as_ref();
+        ListenStatus {
+            wanted: state.wanted,
+            active: state.phase == Phase::On,
+            starting: self.starts(Channel::Peer),
+            warning: trouble
+                .filter(|_| sound::listens_to_program(&self.settings))
+                .map(|trouble| trouble.code()),
+        }
+    }
+
     pub fn runs(&self, wanted: &Settings) -> bool {
         self.running
             .as_ref()
@@ -400,6 +438,7 @@ fn osc_status(status: &vrchat::Status) -> OscStatus {
 
 pub(crate) fn avatar(
     settings: &Settings,
+    (talk, listen): (bool, bool),
     translation: bool,
     captions: bool,
 ) -> Option<vrchat::AvatarState> {
@@ -416,8 +455,8 @@ pub(crate) fn avatar(
         })
     };
     Some(vrchat::AvatarState {
-        talk: false,
-        listen: false,
+        talk,
+        listen,
         translation,
         captions,
         peer_source_auto: languages.peer_source_mode.as_str() == "auto",
@@ -464,14 +503,32 @@ pub(crate) fn dictionary_model(state: &readings::DictionaryState) -> ModelState 
     }
 }
 
-pub(crate) fn models(dictionary: &readings::DictionaryState) -> Vec<ModelState> {
+pub(crate) fn models(
+    dictionary: &readings::DictionaryState,
+    snapshot: &Snapshot,
+) -> Vec<ModelState> {
     puripuly_view::LOCAL_MODELS
         .iter()
-        .map(|asset| ModelState {
-            asset: *asset,
-            status: ModelStatus::Unchecked,
-            progress_percent: None,
-            failure: None,
+        .map(|asset| {
+            let state = Package::from_id(asset.id)
+                .map(|package| snapshot.of(package))
+                .unwrap_or_default();
+            let (status, progress_percent) = match state.status {
+                Kept::Unchecked => (ModelStatus::Unchecked, None),
+                Kept::Missing => (ModelStatus::Missing, None),
+                Kept::Invalid => (ModelStatus::Invalid, None),
+                Kept::Installed => (ModelStatus::Installed, None),
+                Kept::Downloading { percent } => (ModelStatus::Downloading, Some(percent)),
+                Kept::Importing { percent } => (ModelStatus::Importing, Some(percent)),
+                Kept::Preparing => (ModelStatus::Downloading, Some(100)),
+                Kept::Deleting => (ModelStatus::Deleting, None),
+            };
+            ModelState {
+                asset: *asset,
+                status,
+                progress_percent,
+                failure: state.failure.as_ref().map(|failure| failure.code.clone()),
+            }
         })
         .chain([dictionary_model(dictionary)])
         .collect()

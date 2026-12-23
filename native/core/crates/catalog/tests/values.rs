@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use puripuly_base::{Channel, Target, TargetState, Text, Time, Turn};
+use puripuly_base::{Channel, Origin, Target, TargetState, Text, Time, Turn};
 use puripuly_base::{TurnId, TurnPhase};
 use puripuly_catalog::*;
 use puripuly_messages::request::Subscription;
@@ -204,9 +204,9 @@ fn a_core_without_an_area_answers_as_the_python_core_without_its_owner() {
         let answer = match Query::parse(name, empty.clone()).unwrap() {
             Query::AccountsStatus => base.accounts_status(),
             Query::AuthStatus => base.auth_status(&chosen),
-            Query::CaptureChannels | Query::ProvidersStatus => base.capture_channels(&chosen),
-            Query::GpuStatus => base.gpu_status(),
-            Query::ModelsStatus => base.models_status(&[]),
+            Query::CaptureChannels | Query::ProvidersStatus => base.capture_channels(&chosen, None),
+            Query::GpuStatus => base.gpu_status(None),
+            Query::ModelsStatus => base.models_status(&[], None, &ModelFailures::new()),
             Query::PhotoStatus { .. } => base.photo_status(&chosen, &photo),
             Query::VoiceInputStatus => base.voice_input_status(&chosen),
             other => panic!("{other:?}"),
@@ -224,7 +224,7 @@ fn a_core_without_an_area_answers_as_the_python_core_without_its_owner() {
     direct.intent.translation.self_voice_route = route;
     direct.intent.translation.peer_voice_route = route;
     assert_exact(
-        &base.capture_channels(&direct),
+        &base.capture_channels(&direct, None),
         &values["direct_voice"],
         "direct voice",
     );
@@ -259,9 +259,21 @@ fn a_running_session_is_answered_as_the_python_core_answered_it() {
     let offered = Offered {
         devices: Some(&devices),
         targets: &targets,
+        models: &models(),
         ..Offered::default()
     };
     let models = models();
+    let off = CaptureStatus::default();
+    let captures = Some((&off, &off));
+    let idle_gemma = GemmaState {
+        state: "idle",
+        ..GemmaState::default()
+    };
+    let idle_gpu = GpuState {
+        phase: "inactive",
+        origin: "settings",
+        ..GpuState::default()
+    };
     let mut compared = BTreeMap::<String, usize>::new();
 
     for step in values["steps"].as_array().unwrap() {
@@ -297,9 +309,17 @@ fn a_running_session_is_answered_as_the_python_core_answered_it() {
                 };
                 match query {
                     Query::CurrentSettings => base.current_settings(&current),
-                    Query::SettingsChoices => {
-                        without_local_models(&mut expected);
-                        settings_choices(base, &current, offered)
+                    Query::SettingsChoices => settings_choices(base, &current, offered),
+                    Query::CaptureChannels => {
+                        for channel in ["self", "peer"] {
+                            narrowed_capture(&mut expected["channels"][channel]);
+                        }
+                        base.capture_channels(&current, captures)
+                    }
+                    Query::GpuStatus => {
+                        let actual = base.gpu_status(Some(&idle_gpu));
+                        narrowed(&mut expected["runtime"], &actual["runtime"]);
+                        actual
                     }
                     Query::AudioDevices => base.audio_devices(&current, Some(&devices)),
                     Query::AudioTarget => base.audio_target(&current, &targets),
@@ -314,9 +334,10 @@ fn a_running_session_is_answered_as_the_python_core_answered_it() {
                         base.osc_status((Some(19000), Some(19001)), reported)
                     }
                     Query::ModelsStatus => {
-                        expected["state"] = Value::Null;
-                        expected["gemma"] = Value::Null;
-                        base.models_status(&models)
+                        let actual =
+                            base.models_status(&models, Some(&idle_gemma), &ModelFailures::new());
+                        narrowed(&mut expected["state"], &actual["state"]);
+                        actual
                     }
                     Query::PhotoStatus { .. } => {
                         let status = PhotoStatus {
@@ -330,6 +351,8 @@ fn a_running_session_is_answered_as_the_python_core_answered_it() {
                     Query::AppStatus => {
                         let actual = base.app_status(
                             &current,
+                            captures,
+                            &AudioTest::default(),
                             TranslationStatus {
                                 ready: true,
                                 ..TranslationStatus::default()
@@ -339,7 +362,7 @@ fn a_running_session_is_answered_as_the_python_core_answered_it() {
                         );
                         expected["host_pid"] = 1.into();
                         for channel in ["self", "peer"] {
-                            without_capture(&mut expected["channels"][channel]);
+                            narrowed_capture(&mut expected["channels"][channel]);
                         }
                         expected["scene_observation"]["observation_succeeded"] = Value::Null;
                         expected["scene_observation"]["process_present"] = Value::Null;
@@ -366,12 +389,12 @@ fn a_running_session_is_answered_as_the_python_core_answered_it() {
                         Ok(Command::SetCapture { enabled: true, .. }) => {
                             Outcome::accept_peer_terms()
                         }
-                        Ok(command @ Command::SetCapture { .. }) => {
-                            let outcome = without_owner(&command, &current).unwrap();
-                            without_capture(&mut expected["channel"]);
-                            outcome
+                        Ok(Command::SetCapture { channel, .. }) => {
+                            narrowed_capture(&mut expected["channel"]);
+                            Outcome::capture(&current, channel, &off, None)
                         }
-                        Ok(command) => without_owner(&command, &current).unwrap(),
+                        Ok(Command::RetryAudio) => Outcome::nothing_to_retry(),
+                        Ok(command) => panic!("{command:?}"),
                     }
                 };
                 receipt(revision, outcome)
@@ -435,15 +458,9 @@ fn a_running_session_is_answered_as_the_python_core_answered_it() {
                 receipt(revision, outcome)
             }
             ["models", "cancel"] => {
-                let command = Command::CancelInstall {
-                    backend: Backend::Gpu,
-                };
-                receipt(revision, without_owner(&command, &current).unwrap())
+                receipt(revision, Outcome::install_called_off(Backend::Gpu, false))
             }
-            ["gemma", "cancel"] => receipt(
-                revision,
-                without_owner(&Command::CancelGemma, &current).unwrap(),
-            ),
+            ["gemma", "cancel"] => receipt(revision, Outcome::gemma_called_off(false)),
             ["overlay", "lock", _] | ["overlay", "reset-position"] => {
                 receipt(revision, Outcome::desktop_overlay_unavailable())
             }
@@ -482,7 +499,7 @@ fn a_running_session_is_answered_as_the_python_core_answered_it() {
             ("models".into(), 1),
             ("overlay".into(), 3),
             ("presets".into(), 9),
-            ("query".into(), 20),
+            ("query".into(), 22),
         ])
     );
 }
@@ -509,24 +526,46 @@ fn models() -> Vec<ModelState> {
         .chain([dictionary])
         .map(|asset| ModelState {
             asset,
-            status: ModelStatus::Missing,
+            status: if model_backend(asset.id) == Backend::Gpu {
+                ModelStatus::Unchecked
+            } else {
+                ModelStatus::Missing
+            },
             progress_percent: None,
             failure: None,
         })
         .collect()
 }
 
-fn without_capture(channel: &mut Value) {
-    for name in ["runtime_provider", "provider_status", "capture", "provider"] {
-        assert!(channel.get(name).is_some(), "{name}");
-        channel[name] = Value::Null;
-    }
+fn narrowed(expected: &mut Value, actual: &Value) {
+    let known = actual.as_object().unwrap();
+    expected
+        .as_object_mut()
+        .unwrap()
+        .retain(|name, _| known.contains_key(name));
 }
 
-fn without_local_models(expected: &mut Value) {
-    expected["command_choices"]["models.install.ids"] = json!([]);
-    expected["models"]["local_asr"] = json!([]);
-    expected["models"]["local_asr_owner_available"] = false.into();
+fn narrowed_capture(channel: &mut Value) {
+    channel["runtime_provider"] = Value::Null;
+    channel["provider_status"] = "detached".into();
+    channel["provider"] = Value::Null;
+    let capture = channel["capture"].as_object_mut().unwrap();
+    capture.retain(|name, _| {
+        [
+            "state",
+            "desired_active",
+            "effective_active",
+            "failure_reason",
+            "has_source",
+            "failure_diagnostics",
+            "target_reason",
+            "retry_available",
+        ]
+        .contains(&name.as_str())
+    });
+    capture.insert("provider_status".into(), "detached".into());
+    capture.insert("provider_id".into(), Value::Null);
+    capture.insert("device".into(), Value::Null);
 }
 
 fn unavailable(slot: &Value) -> PresetState {
@@ -544,8 +583,11 @@ fn turn(phase: TurnPhase, targets: &[TargetState]) -> Turn {
     let language: Arc<str> = "en".into();
     Turn {
         id: TurnId(1),
+        place: TurnId(1),
+        after: None,
         channel: Channel::Own,
-        typed: false,
+        origin: Origin::Spoken,
+        heard: Arc::default(),
         source: Text {
             text: "typed".into(),
             language: "ko".into(),
@@ -648,7 +690,7 @@ fn a_typed_line_is_announced_as_in_the_recorded_session() {
     expected["sequence"] = 1.into();
     expected["utterance_id"] = turn_identity(TurnId(1)).into();
     let mut typed = turn(TurnPhase::Closed, &[TargetState::SourceOnly]);
-    typed.typed = true;
+    typed.origin = Origin::Typed;
     typed.source.text = "A typed line".into();
     let mut log = EventLog::new(INSTANCE);
     log.publish_turn(&typed);
@@ -791,53 +833,6 @@ fn a_failed_operation_and_its_log_entry_lead_to_the_same_record() {
 }
 
 #[test]
-fn work_of_a_later_area_is_refused_and_settings_work_is_not() {
-    let settings = Settings::default();
-    let area = |name: &str, arguments: Value| {
-        let command = Command::parse(name, object(&arguments)).unwrap();
-        without_owner(&command, &settings).map(|outcome| receipt(1, outcome))
-    };
-    for (name, arguments, expected) in [
-        (
-            "capture.set",
-            json!({ "channel": "self", "enabled": true }),
-            "sound",
-        ),
-        ("audio.test", json!({ "enabled": true }), "sound"),
-        ("models.install", json!({}), "local_models"),
-        (
-            "models.delete",
-            json!({ "model_id": LOCAL_MODELS[0].id }),
-            "local_models",
-        ),
-        ("gpu.discover", json!({}), "gpu"),
-        ("auth.login", json!({ "provider": "chatgpt" }), "accounts"),
-        ("photo.test_coordinates", json!({}), "photo"),
-        ("voice_input.set", json!({ "enabled": true }), "voice_input"),
-    ] {
-        let refused = area(name, arguments).unwrap();
-        assert_eq!(refused["status"], "rejected", "{name}");
-        assert_eq!(refused["terminal"], true, "{name}");
-        assert_eq!(
-            refused["error"],
-            json!({ "code": "unavailable", "area": expected }),
-            "{name}"
-        );
-    }
-    for (name, arguments) in [
-        ("text.submit", json!({ "text": "line" })),
-        (
-            "models.download",
-            json!({ "model_id": "unidic-lite-1.0.8" }),
-        ),
-        ("audio.target.set", json!({ "value": "device:" })),
-        ("voice_input.set", json!({ "enabled": false })),
-    ] {
-        assert!(area(name, arguments).is_none(), "{name}");
-    }
-}
-
-#[test]
 fn a_line_with_nothing_to_translate_is_refused_under_its_own_name() {
     let refused = receipt(1, Outcome::text_refused(TurnId(7)));
     let expected = json!({
@@ -873,4 +868,395 @@ fn a_blocked_translation_names_what_is_missing() {
             }],
         })
     );
+}
+
+fn narrowed_deeply(expected: &mut Value, actual: &Value) {
+    match (expected, actual) {
+        (Value::Object(expected), Value::Object(actual)) => {
+            expected.retain(|name, _| actual.contains_key(name));
+            for (name, value) in expected {
+                narrowed_deeply(value, &actual[name]);
+            }
+        }
+        (Value::Array(expected), Value::Array(actual)) => {
+            for (expected, actual) in expected.iter_mut().zip(actual) {
+                narrowed_deeply(expected, actual);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn without_failures(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            fields.remove("failure_category");
+            fields.remove("diagnostic_id");
+            for (name, value) in fields {
+                if ["diagnostics", "failure_diagnostics"].contains(&name.as_str()) {
+                    *value = (!value.is_null()).into();
+                } else {
+                    without_failures(value);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(without_failures),
+        _ => {}
+    }
+}
+
+const NOT_TOLD: &[&str] = &[
+    "admission_reason",
+    "capture_target",
+    "cleanup_debt",
+    "closed",
+    "device_type",
+    "effective_delivery_profile",
+    "effective_language",
+    "effective_vad_hangover_ms",
+    "generation",
+    "has_loop_task",
+    "has_vad",
+    "language",
+    "memory_free_bytes",
+    "memory_total_bytes",
+    "registry_index",
+    "requested_delivery_profile",
+    "requested_language",
+    "requested_vad_hangover_ms",
+    "resolved_target",
+    "runtime_signature",
+    "smart_turn_availability",
+    "source_open_diagnostics",
+    "source_open_recovered",
+    "target_status",
+];
+
+fn assert_told(outcome: Outcome, expected: &Value, added: &[&str], context: &str) {
+    let mut actual = receipt(1, outcome);
+    let mut expected = expected.clone();
+    let known = expected.as_object().unwrap();
+    actual
+        .as_object_mut()
+        .unwrap()
+        .retain(|name, _| known.contains_key(name));
+    without_failures(&mut actual);
+    without_failures(&mut expected);
+    let mut both = actual.clone();
+    narrowed_deeply(&mut both, &expected);
+    let only_in = |one: &Value, other: &Value| -> BTreeSet<String> {
+        let known = names_of(other);
+        let names = names_of(one).into_iter();
+        names.filter(|name| !known.contains(name)).collect()
+    };
+    let known = |names: &BTreeSet<String>, known: &[&str]| {
+        names.iter().all(|name| known.contains(&name.as_str()))
+    };
+    let (extra, missing) = (only_in(&actual, &expected), only_in(&expected, &actual));
+    assert!(known(&extra, added), "{context}: {extra:?}");
+    assert!(known(&missing, NOT_TOLD), "{context}: {missing:?}");
+    narrowed_deeply(&mut expected, &actual);
+    assert_exact(&both, &expected, context);
+}
+
+fn names_of(value: &Value) -> Vec<String> {
+    match value {
+        Value::Object(fields) => fields
+            .iter()
+            .flat_map(|(name, value)| std::iter::once(name.clone()).chain(names_of(value)))
+            .collect(),
+        Value::Array(items) => items.iter().flat_map(names_of).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn some_failure() -> Diagnostic {
+    Diagnostic(object(
+        &json!({ "code": "code", "category": "unknown", "diagnostic_id": "one" }),
+    ))
+}
+
+fn list(value: &Value) -> &Vec<Value> {
+    value.as_array().unwrap()
+}
+
+fn channel_of(value: &Value) -> Channel {
+    if value == "self" {
+        Channel::Own
+    } else {
+        Channel::Peer
+    }
+}
+
+#[test]
+fn an_audio_test_is_answered_as_python_answers_it() {
+    let tested = |state: &Value, reason| {
+        let state = match state.as_str().unwrap() {
+            "off" => TestState::Off,
+            "pending" => TestState::Pending,
+            "ready" => TestState::Ready,
+            "failed" => TestState::Failed,
+            _ => TestState::Stopping,
+        };
+        let (ready, failed) = (state == TestState::Ready, state == TestState::Failed);
+        TestedChannel {
+            state,
+            failure_reason: failed.then_some(reason),
+            failure: failed.then(some_failure),
+            device: None,
+            level: if ready { 0.25 } else { 0.0 },
+            probability: if ready { 0.75 } else { 0.0 },
+            speech: ready,
+            threshold: (state != TestState::Off).then_some(0.5),
+        }
+    };
+    let cases = values("sound.json");
+    for case in list(&cases["tests"]) {
+        let test = AudioTest {
+            own: tested(&case["self"], "no_audio_frames"),
+            peer: tested(&case["peer"], "target_unavailable"),
+            restore: Vec::new(),
+        };
+        let context = format!("{} {}", case["self"], case["peer"]);
+        assert_told(
+            Outcome::audio_test_started(&test),
+            &case["answer"],
+            &[],
+            &context,
+        );
+    }
+}
+
+#[test]
+fn the_microphone_check_tries_the_same_routes_in_the_same_order() {
+    let found: Vec<(&str, &str)> = vec![
+        ("MME", "Microphone (USB)"),
+        ("MME", "Steam Streaming Microphone"),
+        ("Windows WASAPI", "Virtual Desktop Audio"),
+        ("Windows WASAPI", "Headset (Example)"),
+        ("Windows WASAPI", "Steam Streaming Microphone"),
+        ("Windows DirectSound", "Headset (Example)"),
+        ("Windows WASAPI", "PICO Streaming Virtual Audio"),
+    ];
+    let cases = values("sound.json");
+    for case in list(&cases["candidates"]) {
+        let text = |name: &str| case[name].as_str().unwrap();
+        let current = case["current"].as_u64().map(|index| index as usize);
+        let listed = found
+            .iter()
+            .enumerate()
+            .map(|(index, (host_api, device))| Candidate {
+                host_api: (*host_api).into(),
+                device: (*device).into(),
+                index,
+                current: current == Some(index),
+            })
+            .collect();
+        let chosen: Vec<_> = candidates(listed, text("host_api"), text("device"))
+            .iter()
+            .map(|candidate| candidate.index)
+            .collect();
+        assert_eq!(json!(chosen), case["chosen"], "{case}");
+    }
+}
+
+#[test]
+fn the_microphone_check_is_answered_as_python_answers_it() {
+    let sample = |level, probability| TriedSample {
+        level,
+        probability,
+        speech: probability >= 0.5,
+    };
+    let (quiet, loud, spoken) = (sample(0.0005, 0.1), sample(0.3, 0.2), sample(0.4, 0.9));
+    let cases = values("sound.json");
+    for case in list(&cases["diagnoses"]) {
+        let current = case["current"].as_u64().map(|index| index as usize);
+        let tried: Vec<Tried> = list(&case["tried"])
+            .iter()
+            .enumerate()
+            .map(|(index, route)| {
+                let (opened, samples) = match route.as_str().unwrap() {
+                    "refused" => (false, vec![]),
+                    "opened" => (true, vec![]),
+                    "quiet" => (true, vec![quiet, quiet]),
+                    "loud" => (true, vec![quiet, loud]),
+                    _ => (true, vec![quiet, loud, spoken]),
+                };
+                let refused = route == "refused";
+                Tried {
+                    opened,
+                    frames: samples.len() as u32,
+                    threshold: (!samples.is_empty()).then_some(0.5),
+                    samples,
+                    failure_code: refused.then_some("source_open_failed"),
+                    failure: refused.then(some_failure),
+                    ..Tried::new(Candidate {
+                        host_api: "MME".into(),
+                        device: format!("Microphone {index}"),
+                        index,
+                        current: current == Some(index),
+                    })
+                }
+            })
+            .collect();
+        let ended = |channel: &str| {
+            if !list(&case["running"]).contains(&channel.into()) {
+                Restoration::NotNeeded
+            } else if case["restores"] == true {
+                Restoration::Restored
+            } else {
+                Restoration::Failed
+            }
+        };
+        let diagnosis = Diagnosis {
+            host_api: "MME".into(),
+            device: "Microphone 0".into(),
+            failure_code: match current {
+                _ if tried.is_empty() => Some("no_input_candidates"),
+                None => Some("input_route_unavailable"),
+                Some(_) => None,
+            },
+            tried,
+            own: ended("self"),
+            peer: ended("peer"),
+            cancelled: false,
+        };
+        let context = case["tried"].to_string();
+        assert_told(
+            Outcome::from(&diagnosis),
+            &case["answer"],
+            &["device"],
+            &context,
+        );
+    }
+}
+
+#[test]
+fn a_recognition_probe_is_answered_as_python_answers_it() {
+    let cases = values("sound.json");
+    for case in list(&cases["probes"]) {
+        let mut chosen = settings(&values("privacy.json")["settings"]);
+        chosen.intent.stt.provider = serde_json::from_value(case["provider"].clone()).unwrap();
+        chosen.intent.languages.source_language = "ko".into();
+        let heard = |result| RecognitionProbe::Heard {
+            provider: "deepgram".into(),
+            samples: 19_110,
+            rate: 16_000,
+            result,
+        };
+        let probe = match case["name"].as_str().unwrap() {
+            "nothing" => heard(Probed::Empty(some_failure())),
+            "broken" => RecognitionProbe::Failed(some_failure()),
+            "cancelled" => RecognitionProbe::Cancelled,
+            _ => heard(Probed::Succeeded),
+        };
+        let revision = |index: usize| case["revisions"][index].as_u64().unwrap();
+        let outcome =
+            Outcome::recognition_probe(&chosen, Channel::Own, (revision(0), revision(1)), probe);
+        let mut expected = case["answer"].clone();
+        for generation in ["captured_generation", "current_generation"] {
+            expected[generation] = Value::Null;
+        }
+        assert_told(outcome, &expected, &[], &case["name"].to_string());
+    }
+}
+
+#[test]
+fn a_capture_is_answered_as_python_answers_it() {
+    let chosen = settings(&values("privacy.json")["settings"]);
+    let cases = values("sound.json");
+    for case in list(&cases["captures"]) {
+        let channel = channel_of(&case["channel"]);
+        let state = match case["state"].as_str().unwrap() {
+            "stopped" => CaptureState::Stopped,
+            "running" => CaptureState::Running,
+            _ => CaptureState::Faulted,
+        };
+        let text = |name: &str| case[name].as_str().map(str::to_owned);
+        let status = CaptureStatus {
+            state,
+            wanted: state != CaptureState::Stopped,
+            provider: case["answer"]["channel"]["runtime_provider"]
+                .as_str()
+                .map(str::to_owned),
+            provider_failed: case["reason"] == "provider_failed",
+            failure_reason: text("reason"),
+            target_reason: text("target_reason"),
+            can_retry: !case["target_reason"].is_null(),
+            ..CaptureStatus::default()
+        };
+        let action =
+            (!case["target_reason"].is_null()).then_some("select_available_capture_target");
+        let outcome = Outcome::capture(&chosen, channel, &status, action);
+        let mut expected = case["answer"].clone();
+        expected["channel"]["provider"] = Value::Null;
+        assert_told(outcome, &expected, &["device"], &case.to_string());
+    }
+}
+
+#[test]
+fn a_search_for_gpus_is_answered_as_python_answers_it() {
+    let cases = values("sound.json");
+    for case in list(&cases["gpus"]) {
+        let name = case["name"].as_str().unwrap();
+        let (state, failure) = match name {
+            "found" => ("not_installed", None),
+            "none" => ("unsupported", Some("unsupported")),
+            _ => ("discovery_failed", Some("discovery_failed")),
+        };
+        let gpu = GpuFound {
+            id: "Vulkan0".into(),
+            name: "Vulkan0".into(),
+            description: "Example GPU".into(),
+        };
+        let found = GpuState {
+            state: Some(state),
+            devices: (name == "found").then_some(gpu).into_iter().collect(),
+            looked: true,
+            look_failure: failure,
+            origin: "settings",
+            ..GpuState::default()
+        };
+        assert_told(
+            Outcome::gpus_looked_for(&found),
+            &case["gpu.discover"],
+            &[],
+            name,
+        );
+        assert_told(
+            Outcome::gpu_retried(&found),
+            &case["models.retry"],
+            &[],
+            name,
+        );
+    }
+}
+
+#[test]
+fn an_installation_is_answered_as_python_answers_it() {
+    let cases = values("sound.json");
+    for case in list(&cases["installs"]) {
+        let cancelled = case["cancelled"] == true;
+        let names = |list: &Value| !list.as_array().unwrap().is_empty();
+        let code = if cancelled { "cancelled" } else { "disk_full" };
+        let result = Installed {
+            installed: names(&case["installed"])
+                .then_some("local_kanaria")
+                .into_iter()
+                .collect(),
+            failed: names(&case["failed"])
+                .then(|| ("local_kanaria", code.to_owned()))
+                .into_iter()
+                .collect(),
+            cancelled,
+            failures: Vec::new(),
+        };
+        let context = case.to_string();
+        assert_told(
+            Outcome::installed(result, Value::Null),
+            &case["answer"],
+            &[],
+            &context,
+        );
+    }
 }

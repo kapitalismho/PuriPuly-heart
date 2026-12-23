@@ -129,6 +129,8 @@
   "audio_test.device.default_fallback": "未找到所选输出设备，正在使用默认设备",
   "audio_test.error.input_route_unavailable": "未找到所选麦克风，请检查麦克风和应用音频接口设置",
   "audio_test.error.self_source_open_failed": "无法打开麦克风，请尝试将应用音频接口改为自动或 MME",
+  "audio_test.error.microphone_open_failed": "已尝试所有方式，仍无法打开 {device}，请选择其他麦克风",
+  "audio_test.error.microphone_access_denied": "Windows 不允许访问 {device}，请在 Windows 隐私设置中允许访问麦克风，或选择其他麦克风",
   "audio_test.error.peer_source_open_failed": "无法打开所选输出设备或应用的音频，请检查捕获目标后重试",
   "audio_test.error.no_audio_frames": "麦克风没有声音输入",
   "audio_test.error.target_unavailable": "未找到所选输出设备或应用，请检查捕获目标后重试",

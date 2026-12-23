@@ -17,6 +17,7 @@ pub enum Resource {
     Talk,
     Listen,
     Translation,
+    AudioTest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -314,18 +315,9 @@ impl Schedule {
 
     fn stop_wanted(&mut self, id: OpId, resource: Resource, effects: &mut Vec<Effect>) {
         let start = Lane::Switch { resource, on: true };
-        let superseded: Vec<OpId> = self
-            .waiting
-            .iter()
-            .copied()
-            .filter(|op| self.ops[op].lane == start)
-            .collect();
-        for op in superseded {
-            self.withdraw(op, Verdict::Cancelled, effects);
-        }
         let overtaken = self.holder.filter(|holder| self.ops[holder].lane == start);
-        if let Some(start) = overtaken {
-            self.withdraw(start, Verdict::Cancelled, effects);
+        for op in self.of_lane(start) {
+            self.withdraw(op, Verdict::Cancelled, effects);
         }
         if resource != Resource::Translation {
             self.waiting_aside.push_back(id);
@@ -339,6 +331,37 @@ impl Schedule {
         } else {
             self.waiting.push_back(id);
         }
+    }
+
+    fn of_lane(&self, lane: Lane) -> Vec<OpId> {
+        self.ops
+            .iter()
+            .filter(|(_, op)| op.lane == lane)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    fn start_still_runs(&self, stop: OpId) -> bool {
+        let Lane::Switch { resource, .. } = self.ops[&stop].lane else {
+            return false;
+        };
+        let start = Lane::Switch { resource, on: true };
+        self.ops
+            .values()
+            .any(|op| op.lane == start && op.stop.is_some())
+    }
+
+    fn stop_still_waits(&self, start: OpId) -> bool {
+        let Lane::Switch { resource, on: true } = self.ops[&start].lane else {
+            return false;
+        };
+        let stop = Lane::Switch {
+            resource,
+            on: false,
+        };
+        self.waiting_aside
+            .iter()
+            .any(|waiting| self.ops[waiting].lane == stop)
     }
 
     fn withdraw(&mut self, id: OpId, verdict: Verdict, effects: &mut Vec<Effect>) {
@@ -365,11 +388,20 @@ impl Schedule {
             let passable = self
                 .holder
                 .is_none_or(|holder| self.ops[&holder].lane == Lane::Line);
-            if passable && let Some(next) = self.waiting_aside.pop_front() {
+            let ready = self
+                .waiting_aside
+                .iter()
+                .position(|stop| !self.start_still_runs(*stop));
+            if passable
+                && let Some(place) = ready
+                && let Some(next) = self.waiting_aside.remove(place)
+            {
                 self.aside = self.begin(next, effects).then_some(next);
             } else if self.holder.is_none()
-                && let Some(next) = self.waiting.pop_front()
+                && let Some(next) = self.waiting.front().copied()
+                && !self.stop_still_waits(next)
             {
+                self.waiting.pop_front();
                 self.holder = self.begin(next, effects).then_some(next);
             } else {
                 break;

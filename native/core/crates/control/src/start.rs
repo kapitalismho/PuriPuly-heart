@@ -79,7 +79,7 @@ impl<R: Runtime> Control<R> {
             state,
             failures,
         } = opening;
-        if let Some(avatar) = avatar(&settings, false, false) {
+        if let Some(avatar) = avatar(&settings, (false, false), false, false) {
             runtime.show_avatar(avatar);
         }
         let directory = extensions_directory.clone();
@@ -128,6 +128,8 @@ impl<R: Runtime> Control<R> {
             shared.failures.report(&failure);
         }
         shared.publish_first();
+        let looking = shared.clone();
+        shared.spawn(async move { looking.look_for_devices().await });
         shared.spawn(shared.clone().keep_published());
         Self { shared }
     }
@@ -160,7 +162,7 @@ async fn inspect(
 ) -> Evidence {
     let mut evidence = Evidence {
         extensions: Some(edits::extensions(&extensions.loaded)),
-        models: models(&Default::default()),
+        models: models(&Default::default(), &Default::default()),
         ..Evidence::default()
     };
     let names = stored_names().map(str::to_owned).chain(

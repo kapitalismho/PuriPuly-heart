@@ -9,6 +9,8 @@ changes.json    what settings.apply does to the settings
 privacy.json    settings.current for settings that hold private values
 events.json     what each kind of subscriber receives
 absent.json     what queries answer while nothing of that area is running
+sound.json      what captures, the audio test, the microphone check, the recognition probe,
+                the GPU search and an installation answer
 """
 
 from __future__ import annotations
@@ -976,6 +978,421 @@ def events() -> dict[str, Any]:
     }
 
 
+TEST_STATES = ("off", "pending", "ready", "failed", "stopping")
+VR_MICROPHONES = (
+    ("MME", "Microphone (USB)"),
+    ("MME", "Steam Streaming Microphone"),
+    ("Windows WASAPI", "Virtual Desktop Audio"),
+    ("Windows WASAPI", "Headset (Example)"),
+    ("Windows WASAPI", "Steam Streaming Microphone"),
+    ("Windows DirectSound", "Headset (Example)"),
+    ("Windows WASAPI", "PICO Streaming Virtual Audio"),
+)
+
+
+def tested_channel(state: str, reason: str) -> Any:
+    from puripuly_heart.app.services import audio_test
+
+    source = object() if state == "ready" else None
+    session = audio_test._ChannelSession(
+        runtime=SimpleNamespace(source=source, has_resources=source is not None)
+    )
+    session.speech_threshold = None if state == "off" else 0.5
+    if state == "failed":
+        audio_test.AudioTestSessionOwner._fail_session(session, reason, None)
+    else:
+        session.state = state
+    if state == "ready":
+        session.meter_level, session.speech_probability = 0.25, 0.75
+        session.speech_detected = True
+    return session
+
+
+def audio_tests() -> Iterator[dict[str, Any]]:
+    from puripuly_heart.app.services.audio_test import AudioTestSessionOwner
+
+    async def yes(**_options: object) -> bool:
+        return True
+
+    for own in TEST_STATES:
+        for peer in TEST_STATES:
+            tester = AudioTestSessionOwner(None, None, None, None)
+            tester._sessions.update(
+                self=tested_channel(own, "no_audio_frames"),
+                peer=tested_channel(peer, "target_unavailable"),
+            )
+
+            async def ready(states: tuple[str, str] = (own, peer)) -> bool:
+                return states == ("ready", "ready")
+
+            owner = absent_owner(base_settings())
+            application = owner.application
+            application.start_audio_test = yes
+            application.wait_audio_test_ready = ready
+            application.audio_test_snapshot = lambda tester=tester: tester.snapshot
+            application.audio_test_start_revision = lambda: 0
+            owner._operations["one"] = SimpleNamespace(audio_test_revision=0)
+            answer = asyncio.run(
+                owner._dispatch("audio.test", {"enabled": True}, operation_id="one")
+            )
+            yield {"self": own, "peer": peer, "answer": normalized(answer, {})}
+
+
+def candidate_cases() -> Iterator[dict[str, Any]]:
+    from puripuly_heart.app.services import application_audio_devices as found
+    from puripuly_heart.core.audio import source
+
+    names = list(dict.fromkeys(api for api, _name in VR_MICROPHONES))
+    devices = [
+        {"name": name, "hostapi": names.index(api), "max_input_channels": 1}
+        for api, name in VR_MICROPHONES
+    ]
+    found.import_sounddevice = lambda: SimpleNamespace(
+        query_hostapis=lambda: [{"name": name} for name in names],
+        query_devices=lambda: devices,
+        default=SimpleNamespace(device=(0, 0)),
+    )
+    for host_api, device, current in (
+        ("", "", 0),
+        ("MME", "Steam Streaming Microphone", 1),
+        ("Windows WASAPI", "Headset (Example)", 3),
+        ("Windows WASAPI (Compatibility Mode)", "headset (example)", None),
+        ("", "Virtual Desktop Audio", 2),
+        ("Windows WASAPI", "Gone", None),
+    ):
+        source.observe_microphone_test_route = lambda current=current, **_options: SimpleNamespace(
+            resolved_device_idx=current, should_attempt_open=current is not None
+        )
+        chosen = found.enumerate_microphone_diagnostic_candidates(
+            input_host_api=host_api, input_device=device, max_candidates=4
+        )
+        yield {
+            "host_api": host_api,
+            "device": device,
+            "current": current,
+            "chosen": [candidate.device_index for candidate in chosen],
+        }
+
+
+def diagnosis_cases() -> Iterator[dict[str, Any]]:
+    from puripuly_heart.app.ports.audio_test import AudioDiagnosticCandidate, AudioTestCaptureState
+    from puripuly_heart.app.services import audio_test
+    from puripuly_heart.core.audio.audio_test_vad import AudioTestVadSample
+
+    def sample(level: float, probability: float) -> Any:
+        return AudioTestVadSample(
+            level=level, probability=probability, speech=probability >= 0.5, threshold=0.5
+        )
+
+    quiet, loud, spoken = sample(0.0005, 0.1), sample(0.3, 0.2), sample(0.4, 0.9)
+    routes = {
+        "refused": (False, 0, (), "source_open_failed"),
+        "opened": (True, 0, (), None),
+        "quiet": (True, 2, (quiet, quiet), None),
+        "loud": (True, 2, (quiet, loud), None),
+        "spoken": (True, 3, (quiet, loud, spoken), None),
+    }
+
+    class Capture:
+        async def capture(self, request: Any, *, runtime: Any) -> None:
+            opened, frames, samples, failure = routes[request.opener]
+            if opened:
+                request.opened_callback(request.generation, {}, ())
+            for index in range(frames):
+                request.frame_callback(request.generation, samples[index : index + 1])
+            if failure is not None:
+                request.failure_callback(request.generation, failure, None, None)
+
+    class Captures:
+        def __init__(self, running: tuple[str, ...], breaks: bool) -> None:
+            self.running, self.breaks = set(running), breaks
+
+        def state(self, channel: str) -> Any:
+            on = channel in self.running
+            return AudioTestCaptureState(enabled=on, busy=on, source_open=on)
+
+        async def set_enabled(self, channel: str, enabled: bool) -> None:
+            if enabled and self.breaks:
+                raise RuntimeError("not restored")
+            (self.running.add if enabled else self.running.discard)(channel)
+
+    probe = SimpleNamespace(reconfigure=lambda _settings: None, process=lambda samples: samples)
+    for tried, current, running, breaks in (
+        ((), 0, (), False),
+        (("spoken",), 0, (), False),
+        (("refused", "quiet", "spoken", "loud"), 0, ("self",), False),
+        (("refused", "refused"), 0, ("self", "peer"), False),
+        (("quiet", "loud"), None, ("peer",), True),
+        (("opened", "refused"), 0, (), False),
+    ):
+        owner = audio_test.AudioTestSessionOwner(
+            Capture(),
+            None,
+            lambda _channel: SimpleNamespace(speech_threshold=0.5),
+            Captures(running, breaks),
+        )
+        candidates = tuple(
+            AudioDiagnosticCandidate("MME", f"Microphone {index}", index, 1, index == current)
+            for index in range(len(tried))
+        )
+        answer = asyncio.run(
+            owner.diagnose(
+                candidates=candidates,
+                plan_factory=lambda candidate, tried=tried: audio_test.AudioTestChannelPlan(
+                    opener=tried[candidate.device_index], probe_factory=lambda _settings: probe
+                ),
+                input_host_api="MME",
+                input_device="Microphone 0",
+            )
+        )
+        for item in answer["diagnosis"]["candidates"]:
+            item["elapsed_ms"] = 0
+        yield {
+            "tried": list(tried),
+            "current": current,
+            "running": list(running),
+            "restores": not breaks,
+            "answer": normalized(answer, {}),
+        }
+
+
+def probe_cases() -> Iterator[dict[str, Any]]:
+    from contextlib import asynccontextmanager
+
+    from puripuly_heart.app.services import recognition_probe
+    from puripuly_heart.app.services.application_control import _json
+    from puripuly_heart.core.stt.recognition_probe import RecognitionProbeOutcome
+
+    class Engine:
+        is_live = True
+        probe_sessions: tuple[()] = ()
+        probe_session_factory = object()
+        scoped_settings_scope = "scope"
+
+        def __init__(self, provider: str) -> None:
+            self.probe_settings = SimpleNamespace(
+                source_language="ko",
+                source_mode="manual",
+                provider_id=provider,
+                target_sample_rate_hz=16000,
+            )
+
+        def watchdog_resolver(self, _settings: object) -> None:
+            return None
+
+    recognition_probe.ScopedRecognitionEngine = Engine
+    heard = RecognitionProbeOutcome("succeeded", None, "authoritative_turn_final", "deepgram", None)
+    for name, provider, result, revisions in (
+        ("heard", "deepgram", heard, (3, 3)),
+        ("nothing", "deepgram", replace(heard, result="empty", final_event=None), (3, 3)),
+        ("broken", "deepgram", RuntimeError("broken"), (3, 3)),
+        ("outdated", "deepgram", heard, (3, 4)),
+        ("free", "rolling_free", heard, (3, 3)),
+        ("cancelled", "deepgram", asyncio.CancelledError(), (3, 3)),
+    ):
+
+        async def recognize(*_arguments: object, result: Any = result) -> Any:
+            if isinstance(result, BaseException):
+                raise result
+            return result
+
+        recognition_probe.recognize_probe_audio = recognize
+        engine = Engine(provider)
+
+        @asynccontextmanager
+        async def isolated(*_arguments: object, engine: Engine = engine) -> Any:
+            yield engine, 1
+
+        handle = SimpleNamespace(
+            generation=1, current_provider_generation=lambda engine=engine: (engine, 1)
+        )
+        runtime = SimpleNamespace(
+            recognition_probe_handle=lambda _channel, handle=handle: handle,
+            isolated_recognition_provider=isolated,
+        )
+        seen = iter(revisions)
+        answer = asyncio.run(
+            recognition_probe.run_recognition_probe(
+                lambda runtime=runtime: runtime,
+                "self",
+                None,
+                lambda seen=seen: next(seen),
+            )
+        )
+        yield {
+            "name": name,
+            "provider": provider,
+            "revisions": list(revisions),
+            "answer": normalized(_json(answer), {}),
+        }
+
+
+def capture_cases() -> Iterator[dict[str, Any]]:
+    from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
+        ProviderRuntimeChannelSnapshot,
+    )
+    from puripuly_heart.core.peer_capture import PeerCaptureSessionSnapshot
+    from puripuly_heart.core.self_capture import SelfCaptureSessionSnapshot
+
+    async def nothing(*_arguments: object, **_options: object) -> None:
+        return None
+
+    settings = base_settings()
+    blank = {
+        "generation": 1,
+        "runtime_signature": None,
+        "admission_reason": None,
+        "has_vad": False,
+        "has_loop_task": False,
+        "cleanup_debt": 0,
+        "closed": False,
+    }
+    target = {
+        "target_status": None,
+        "capture_target": None,
+        "resolved_target": None,
+        "language": None,
+    }
+    for channel in ("self", "peer"):
+        for state, provider_status, on, reason, unavailable in (
+            ("stopped", "detached", False, None, None),
+            ("running", "ready", True, None, None),
+            ("faulted", "failed", True, "provider_failed", None),
+            ("faulted", "detached", True, "source_open_failed", None),
+            ("faulted", "detached", True, "target_unavailable", "process_missing"),
+        ):
+            if unavailable is not None and channel == "self":
+                continue
+            running = state == "running"
+            stt = settings.intent.stt if channel == "self" else settings.intent.peer_stt
+            provider = stt.provider
+            values = {
+                **blank,
+                "state": state,
+                "provider_status": provider_status,
+                "desired_active": on,
+                "effective_active": running,
+                "provider_id": provider if running else None,
+                "failure_reason": reason,
+                "has_source": running,
+            }
+            if channel == "peer":
+                snapshot: object = PeerCaptureSessionSnapshot(
+                    **values,
+                    **target,
+                    target_reason=unavailable,
+                    retry_available=unavailable is not None,
+                )
+            else:
+                snapshot = SelfCaptureSessionSnapshot(**values)
+            owner = absent_owner(settings)
+            capture = SimpleNamespace(snapshot=snapshot)
+            attached = ProviderRuntimeChannelSnapshot(
+                channel, provider, None, "active", 1, False, True
+            )
+            owner.pipeline.local_asr_runtime = SimpleNamespace(
+                snapshot=SimpleNamespace(channels=(attached,) if running else ())
+            )
+            if channel == "self":
+                owner.pipeline.self_capture = capture
+            else:
+                owner.pipeline.current = SimpleNamespace(peer_capture=capture)
+            owner.application.set_stt_enabled = nothing
+            owner.application.set_peer_translation_enabled = nothing
+            owner.application.state = lambda: SimpleNamespace(peer_translation_eula_accepted=True)
+            answer = asyncio.run(
+                owner._dispatch(
+                    "capture.set", {"channel": channel, "enabled": on}, operation_id="one"
+                )
+            )
+            yield {
+                "channel": channel,
+                "state": state,
+                "reason": reason,
+                "target_reason": unavailable,
+                "answer": normalized(answer, {}),
+            }
+
+
+def gpu_cases() -> Iterator[dict[str, Any]]:
+    from puripuly_heart.app.services.gpu_runtime_interaction import GpuRuntimeInteractionSnapshot
+    from puripuly_heart.core.asr_worker import ASRWorkerDevice
+
+    async def nothing() -> None:
+        return None
+
+    device = ASRWorkerDevice("Vulkan0", 0, "Vulkan0", "Example GPU", "gpu", 1024, 512)
+    for name, ui_state, devices, failure in (
+        ("found", "not_installed", (device,), None),
+        ("none", "unsupported", (), "unsupported"),
+        ("failed", "discovery_failed", (), "discovery_failed"),
+    ):
+        snapshot = GpuRuntimeInteractionSnapshot(
+            ui_state=ui_state,
+            devices=devices,
+            discovery_attempted=True,
+            discovery_failed=failure is not None,
+            discovery_failure_state=failure,
+            discovery_origin="settings",
+            pending_channels=frozenset(),
+        )
+        owner = absent_owner(base_settings())
+        owner.gpu = lambda snapshot=snapshot: SimpleNamespace(
+            snapshot=snapshot, retry_activation=nothing
+        )
+        owner.application.ensure_gpu_device_discovery = nothing
+        yield {
+            "name": name,
+            **{
+                command: normalized(
+                    asyncio.run(owner._dispatch(command, {}, operation_id="one")), {}
+                )
+                for command in ("gpu.discover", "models.retry")
+            },
+        }
+
+
+def install_cases() -> Iterator[dict[str, Any]]:
+    from puripuly_heart.app.services.application_control import ApplicationControlOwner, _json
+    from puripuly_heart.core.local_asr.local_asr_provisioning import LocalASRInstallResult
+
+    for installed, failed, cancelled in (
+        (("local_kanaria",), (), False),
+        ((), ("local_kanaria",), False),
+        ((), ("local_kanaria",), True),
+    ):
+
+        async def result(
+            installed: tuple[str, ...] = installed,
+            failed: tuple[str, ...] = failed,
+            cancelled: bool = cancelled,
+        ) -> Any:
+            codes = ("cancelled" if cancelled else "disk_full",) if failed else ()
+            return LocalASRInstallResult(None, installed, failed, cancelled, None, codes)
+
+        async def answer(result: Any = result) -> object:
+            return await ApplicationControlOwner._install_result(asyncio.create_task(result()))
+
+        yield {
+            "installed": list(installed),
+            "failed": list(failed),
+            "cancelled": cancelled,
+            "answer": normalized(_json(asyncio.run(answer())), {}),
+        }
+
+
+def sound() -> dict[str, Any]:
+    return {
+        "tests": list(audio_tests()),
+        "candidates": list(candidate_cases()),
+        "diagnoses": list(diagnosis_cases()),
+        "probes": list(probe_cases()),
+        "captures": list(capture_cases()),
+        "gpus": list(gpu_cases()),
+        "installs": list(install_cases()),
+    }
+
+
 EXPORTS = {
     "live": live,
     "arguments": arguments,
@@ -983,6 +1400,7 @@ EXPORTS = {
     "privacy": privacy,
     "events": events,
     "absent": absent,
+    "sound": sound,
 }
 
 

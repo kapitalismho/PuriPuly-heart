@@ -25,6 +25,7 @@ pub(crate) struct Record {
     pub id: String,
     pub name: Name,
     pub command: String,
+    pub subject: Option<String>,
     pub quiet: bool,
     pub cancellable: bool,
     pub answer: Option<Answer>,
@@ -57,6 +58,7 @@ pub(crate) enum Refusal {
 pub(crate) struct Request<'a> {
     pub name: Name,
     pub command: &'a str,
+    pub subject: Option<String>,
     pub quiet: bool,
     pub cancellable: bool,
     pub input: &'a str,
@@ -121,6 +123,7 @@ impl Operations {
         let Request {
             name,
             command,
+            subject,
             quiet,
             cancellable,
             input,
@@ -150,6 +153,7 @@ impl Operations {
             id: uuid::Uuid::new_v4().to_string(),
             name,
             command: command.to_owned(),
+            subject,
             quiet,
             cancellable,
             answer: None,
@@ -203,9 +207,9 @@ impl Operations {
         Some(finished)
     }
 
-    pub fn progress(&mut self, command: &str, percent: Option<u8>) {
+    pub fn progress(&mut self, subject: &str, percent: Option<u8>) {
         for record in self.records.values_mut() {
-            if record.command == command && record.answer.is_none() {
+            if record.subject.as_deref() == Some(subject) && record.answer.is_none() {
                 self.moved |= record.progress != percent;
                 record.progress = percent;
             }
@@ -275,6 +279,7 @@ mod tests {
         operations.submit(Request {
             name: Name::Client(id.to_owned()),
             command: "typing.set",
+            subject: None,
             quiet: true,
             cancellable: false,
             input,

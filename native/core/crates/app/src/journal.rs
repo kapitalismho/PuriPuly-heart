@@ -85,7 +85,7 @@ impl Journal {
     }
 
     fn write(&self, turn: &Turn, spoken: Spoken<'_>, ending: Option<Ending>) {
-        let origin = match (turn.typed, turn.channel) {
+        let origin = match (turn.typed(), turn.channel) {
             (true, _) => "Manual",
             (false, Channel::Own) => "Mic",
             (false, Channel::Peer) => "Listen",

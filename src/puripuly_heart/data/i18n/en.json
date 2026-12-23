@@ -129,6 +129,8 @@
   "audio_test.device.default_fallback": "The selected output device wasn’t found, so the default device is being used.",
   "audio_test.error.input_route_unavailable": "The selected microphone wasn’t found. Check the microphone and Host API settings.",
   "audio_test.error.self_source_open_failed": "Couldn’t open the microphone. Try changing Host API to Auto or MME.",
+  "audio_test.error.microphone_open_failed": "Couldn’t open {device}, although every way to open it was tried. Choose another microphone.",
+  "audio_test.error.microphone_access_denied": "Windows didn’t allow access to {device}. Allow microphone access in the Windows privacy settings, or choose another microphone.",
   "audio_test.error.peer_source_open_failed": "Couldn’t open the selected output device or app audio. Check the capture target and try again.",
   "audio_test.error.no_audio_frames": "No sound is coming from the microphone.",
   "audio_test.error.target_unavailable": "The selected output device or app wasn’t found. Check the capture target and try again.",

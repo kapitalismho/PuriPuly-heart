@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use puripuly_base::{Failure, FailureCategory};
+use puripuly_gemma::{Model, Selection};
 use puripuly_secrets::{Secret, SecretStore, names};
 use puripuly_settings::{
     CheckOutcome, Connection, EndpointMode, Evidence, OPENAI_GPT_6_LUNA, QwenRegion, Settings,
@@ -89,6 +90,9 @@ pub(crate) fn same_service(before: &Settings, after: &Settings) -> bool {
                 && old.qwen.endpoint(region) == new.qwen.endpoint(region)
         }
         TranslationModel::LocalLlm => before.intent.local_llm == after.intent.local_llm,
+        TranslationModel::ManagedGemma | TranslationModel::ManagedGemma26b => {
+            old.gpu_device_id == new.gpu_device_id
+        }
         TranslationModel::CustomHttp => old.http_extension_id == new.http_extension_id,
         _ => true,
     };
@@ -129,6 +133,14 @@ pub(crate) async fn resolve(
     let account = Account::of(&translation.connection);
     match (&translation.model, &translation.connection) {
         (TranslationModel::IndexTranslate35b, _) => Ok(ServiceConfig::IndexTranslate),
+        (TranslationModel::ManagedGemma, Connection::Gpu) => Ok(ServiceConfig::Gemma(
+            Selection::gpu(Model::E4b, &translation.gpu_device_id),
+        )),
+        (TranslationModel::ManagedGemma, _) => Ok(ServiceConfig::Gemma(Selection::cpu())),
+        (TranslationModel::ManagedGemma26b, _) => Ok(ServiceConfig::Gemma(Selection::gpu(
+            Model::Moe26b,
+            &translation.gpu_device_id,
+        ))),
         (TranslationModel::Gemma4, Connection::Managed) => {
             managed(settings, secrets, Account::Discord, OpenRouterModel::Gemma).await
         }
@@ -337,22 +349,26 @@ pub(crate) fn qwen_region(provider: VerifiedProvider) -> Option<QwenRegion> {
     }
 }
 
-pub(crate) fn key_check(settings: &Settings, provider: VerifiedProvider) -> Option<KeyCheck> {
-    match provider {
-        VerifiedProvider::Openrouter => Some(KeyCheck::OpenRouter),
-        VerifiedProvider::Openai => Some(KeyCheck::OpenAi),
-        VerifiedProvider::Deepseek => Some(KeyCheck::DeepSeek),
-        VerifiedProvider::AlibabaBeijing | VerifiedProvider::AlibabaSingapore => {
-            Some(KeyCheck::Qwen {
-                base_url: qwen_base_url(settings, qwen_region(provider)?)?,
-                model: settings.intent.translation.qwen.llm_model.clone(),
-            })
-        }
-        VerifiedProvider::Deepgram
-        | VerifiedProvider::Gemini
-        | VerifiedProvider::ElevenlabsScribe
-        | VerifiedProvider::Soniox => None,
-    }
+pub(crate) fn key_check(
+    settings: &Settings,
+    provider: VerifiedProvider,
+) -> Option<crate::runtime::KeyCheck> {
+    use crate::runtime::KeyCheck::Recognition;
+    use puripuly_services::KeyCheck as Service;
+    let check = match provider {
+        VerifiedProvider::Openrouter => KeyCheck::OpenRouter,
+        VerifiedProvider::Openai => KeyCheck::OpenAi,
+        VerifiedProvider::Deepseek => KeyCheck::DeepSeek,
+        VerifiedProvider::AlibabaBeijing | VerifiedProvider::AlibabaSingapore => KeyCheck::Qwen {
+            base_url: qwen_base_url(settings, qwen_region(provider)?)?,
+            model: settings.intent.translation.qwen.llm_model.clone(),
+        },
+        VerifiedProvider::Deepgram => return Some(Recognition(Service::Deepgram)),
+        VerifiedProvider::Gemini => return Some(Recognition(Service::Gemini)),
+        VerifiedProvider::ElevenlabsScribe => return Some(Recognition(Service::Scribe)),
+        VerifiedProvider::Soniox => return Some(Recognition(Service::Soniox)),
+    };
+    Some(crate::runtime::KeyCheck::Translation(check))
 }
 
 pub(crate) fn proof(

@@ -36,6 +36,10 @@ puripuly-recognition = { path = "crates/recognition" }
 puripuly-services = { path = "crates/services" }
 puripuly-models = { path = "crates/models" }
 puripuly-local = { path = "crates/local" }
+puripuly-direct = { path = "crates/direct" }
+puripuly-listening = { path = "crates/listening" }
+puripuly-recognize = { path = "crates/recognize" }
+puripuly-gemma = { path = "crates/gemma" }
 anyhow = "1"
 log = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["deflate", "gzip", "rustls-no-provider", "socks"] }

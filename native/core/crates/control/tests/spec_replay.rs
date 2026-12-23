@@ -113,6 +113,13 @@ impl World {
             "on" => (translation(true), Work::Run),
             "off" => (translation(false), Work::Run),
             "locale" => (Lane::Aside, change(false, true, false)),
+            "listen" => (
+                Lane::Switch {
+                    resource: Resource::Listen,
+                    on: true,
+                },
+                change(false, true, true),
+            ),
             "hush" => (
                 Lane::Switch {
                     resource: Resource::Listen,

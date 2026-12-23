@@ -1,7 +1,11 @@
 mod command_line;
 mod convert;
 mod core;
+mod demand;
+mod greetings;
+mod hearing;
 mod journal;
+mod mute;
 mod parts;
 mod turns;
 
@@ -42,6 +46,8 @@ enum Command {
         #[arg(long, hide = true)]
         attended: bool,
     },
+    #[command(about = "Turn WAV files into segments and text")]
+    Recognize(Box<puripuly_recognize::Arguments>),
 }
 
 fn main() -> ExitCode {
@@ -62,6 +68,7 @@ fn main() -> ExitCode {
             ready_file,
             ..HostConfig::default()
         }),
+        Some(Command::Recognize(arguments)) => puripuly_recognize::run(*arguments),
         None => {
             let _ = Arguments::command().print_help();
             return USAGE.into();

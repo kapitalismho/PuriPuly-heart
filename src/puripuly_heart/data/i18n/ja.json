@@ -129,6 +129,8 @@
   "audio_test.device.default_fallback": "選択した出力デバイスが見つからないため、既定のデバイスを使用しています",
   "audio_test.error.input_route_unavailable": "選択したマイクが見つかりません。マイクとホストAPIの設定を確認してください",
   "audio_test.error.self_source_open_failed": "マイクを開けませんでした。ホストAPIを自動選択またはMMEに変更してみてください",
+  "audio_test.error.microphone_open_failed": "すべての方法を試しましたが、{device}を開けませんでした。別のマイクを選択してください",
+  "audio_test.error.microphone_access_denied": "Windowsが{device}へのアクセスを許可していません。Windowsのプライバシー設定でマイクへのアクセスを許可するか、別のマイクを選択してください",
   "audio_test.error.peer_source_open_failed": "選択した出力デバイスまたはアプリの音声を開けませんでした。キャプチャ対象を確認して、もう一度お試しください",
   "audio_test.error.no_audio_frames": "マイクから音声が入力されていません",
   "audio_test.error.target_unavailable": "選択した出力デバイスまたはアプリが見つかりません。キャプチャ対象を確認して、もう一度お試しください",

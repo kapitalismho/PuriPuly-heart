@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use puripuly_base::Channel;
 use puripuly_catalog::{
     Base as Place, Command, Offered, Outcome, PresetState, Query, capabilities, diagnostics_health,
 };
@@ -52,6 +53,9 @@ impl<R: Runtime> Shared<R> {
             }
             Method::Query { name, values } => {
                 let query = Query::parse(&name, values).map_err(|_| invalid())?;
+                if lists_devices(&query) {
+                    self.look_for_devices().await;
+                }
                 self.query(query)
             }
             Method::Submit {
@@ -59,7 +63,12 @@ impl<R: Runtime> Shared<R> {
                 values,
                 request_id,
                 expected_revision,
-            } => self.submit_request(&name, values, request_id, expected_revision),
+            } => {
+                if name == "audio.target.set" {
+                    self.look_for_devices().await;
+                }
+                self.submit_request(&name, values, request_id, expected_revision)
+            }
             Method::Operation { operation_id } => {
                 let op = self.operation(&operation_id)?;
                 self.receipt(op)
@@ -180,20 +189,26 @@ impl<R: Runtime> Shared<R> {
             let settings = core.settings.clone();
             let evidence = core.evidence.clone();
             let targets = &evidence.devices.loopback;
+            let captures =
+                [Channel::Own, Channel::Peer].map(|channel| self.capture_status(core, channel));
+            let captures = Some((&captures[0], &captures[1]));
+            let gpu = core.machines.gpu_answer(&settings, &core.sound);
             Ok(object(match query {
                 Query::AccountsStatus => place.accounts_status(),
                 Query::AppStatus => place.app_status(
                     &settings,
+                    captures,
+                    &core.sound.tested(),
                     core.translation(),
                     std::process::id(),
                     core.schedule.frozen() || *self.stop_asked.borrow(),
                 ),
-                Query::AudioDevices => place.audio_devices(&settings, None),
+                Query::AudioDevices => place.audio_devices(&settings, Some(&evidence.devices)),
                 Query::AudioProcesses => place.audio_processes(&settings, targets),
                 Query::AudioTarget => place.audio_target(&settings, targets),
                 Query::AuthStatus => place.auth_status(&settings),
                 Query::CaptureChannels | Query::ProvidersStatus => {
-                    place.capture_channels(&settings)
+                    place.capture_channels(&settings, captures)
                 }
                 Query::PeerTranslationConsent => place.peer_translation_consent(&settings),
                 Query::DiagnosticsHealth => {
@@ -202,8 +217,12 @@ impl<R: Runtime> Shared<R> {
                 Query::DiagnosticsHistory(given) => {
                     return self.failures.history(&given);
                 }
-                Query::GpuStatus => place.gpu_status(),
-                Query::ModelsStatus => place.models_status(&evidence.models),
+                Query::GpuStatus => place.gpu_status(Some(&gpu)),
+                Query::ModelsStatus => place.models_status(
+                    &evidence.models,
+                    Some(&core.machines.gemma_answer(&self.failures)),
+                    &core.machines.model_failures(&self.failures),
+                ),
                 Query::OscStatus => place.osc_status(core.vrchat.ports(), core.vrchat.output()),
                 Query::OverlayStatus => {
                     let output = self.overlay_output(&core.captions);
@@ -242,11 +261,13 @@ impl<R: Runtime> Shared<R> {
                         place,
                         &settings,
                         Offered {
-                            devices: None,
+                            devices: Some(&evidence.devices),
                             targets,
                             extension_ids: &ids,
                             extension_secrets: &extension_secrets(&evidence),
                             extension_errors: core.extensions.refused.len(),
+                            models: &evidence.models,
+                            gpu: Some(&gpu),
                         },
                     )
                 }
@@ -286,7 +307,14 @@ impl<R: Runtime> Shared<R> {
     }
 }
 
-fn undeclared<R>(command: &Command, core: &Core<R>) -> bool {
+fn lists_devices(query: &Query) -> bool {
+    matches!(
+        query,
+        Query::AudioDevices | Query::AudioProcesses | Query::AudioTarget | Query::SettingsChoices
+    )
+}
+
+fn undeclared<R: Runtime>(command: &Command, core: &Core<R>) -> bool {
     match command {
         Command::SetSecret { name, .. }
         | Command::DeleteSecret { name }

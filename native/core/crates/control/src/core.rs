@@ -18,12 +18,13 @@ use puripuly_translation::ServiceConfig;
 use puripuly_translation::extension::Extensions;
 use puripuly_view::{
     AlertLog, Availability, Evidence, KeyCheck, LiveSpeech, ManagedKey, NoticeOrder, Stored,
-    loopback_options, project_settings,
+    project_settings,
 };
 use puripuly_vrchat as vrchat;
 use tokio::sync::{Notify, watch};
 
 use crate::answer::Answer;
+use crate::machines::{self, Machines};
 use crate::operations::{Ended, Name, Operations, Refusal, Request, Submitted};
 use crate::publish::Shown;
 use crate::runtime::{Configuration, Part, Runtime};
@@ -32,6 +33,7 @@ use crate::schedule::{
     Verdict, Work,
 };
 use crate::service::{self, Account};
+use crate::sound::Sound;
 use crate::work::Managed;
 
 const SETTLED_BY: Duration = Duration::from_secs(30);
@@ -66,6 +68,7 @@ pub(crate) enum Then {
     Nothing,
     Recentre,
     ApplyPlacement,
+    KeepPutBack,
 }
 
 pub(crate) struct Plan<R> {
@@ -77,6 +80,7 @@ pub(crate) struct Plan<R> {
     pub now: Option<Now<R>>,
     pub tell: Option<Tell<R>>,
     pub then: Then,
+    pub about: Option<String>,
     pub quiet: bool,
     pub cancellable: bool,
 }
@@ -134,6 +138,9 @@ pub(crate) struct Core<R> {
     pub vrchat: vrchat::Status,
     pub osc_disabled: bool,
     pub dictionary: DictionaryState,
+    pub sound: Sound,
+    pub machines: Machines,
+    replaced: Option<Replaced>,
     pub alerts: AlertLog,
     pub notices: NoticeOrder,
     pub launch: LaunchState,
@@ -153,6 +160,11 @@ pub(crate) struct Core<R> {
     announced: u64,
 }
 
+struct Replaced {
+    before: Arc<Settings>,
+    after: Arc<Settings>,
+}
+
 pub(crate) struct Shared<R> {
     pub runtime: R,
     pub instance: String,
@@ -168,6 +180,7 @@ pub(crate) struct Shared<R> {
     core: Mutex<Core<R>>,
     pub changed: Notify,
     idle: watch::Sender<bool>,
+    pub waits_for_test: watch::Sender<bool>,
     pub happened: watch::Sender<u64>,
     pub stop_asked: watch::Sender<bool>,
 }
@@ -198,6 +211,7 @@ impl<R> Plan<R> {
             now: None,
             tell: None,
             then: Then::Nothing,
+            about: None,
             quiet: false,
             cancellable: false,
         }
@@ -274,6 +288,11 @@ impl<R> Plan<R> {
         self
     }
 
+    pub fn about(mut self, subject: &str) -> Self {
+        self.about = Some(subject.to_owned());
+        self
+    }
+
     pub fn quiet(mut self) -> Self {
         self.quiet = true;
         self
@@ -336,7 +355,7 @@ impl Step {
     }
 }
 
-impl<R> Core<R> {
+impl<R: Runtime> Core<R> {
     fn feed(&mut self, event: Event) {
         self.effects.extend(self.schedule.on_event(event));
     }
@@ -349,9 +368,11 @@ impl<R> Core<R> {
         author: Author,
         plan: Plan<R>,
     ) -> Result<Submitted, Refusal> {
+        let work = plan.work();
         let request = Request {
             name,
             command,
+            subject: plan.about,
             quiet: plan.quiet,
             cancellable: plan.cancellable,
             input,
@@ -366,7 +387,7 @@ impl<R> Core<R> {
             lane: plan.lane,
             base: plan.base,
             author,
-            work: plan.work(),
+            work,
         };
         let job = Job {
             key: plan.key,
@@ -446,10 +467,11 @@ impl<R> Core<R> {
             self.evidence_mut().accounts.managed = ready;
         }
         let target = &settings.intent.desktop_audio.capture_target;
-        if *target != self.settings.intent.desktop_audio.capture_target {
-            self.evidence_mut().devices.loopback = loopback_options(&[], &[], target);
-        }
+        let moved = *target != self.settings.intent.desktop_audio.capture_target;
         self.settings = settings;
+        if moved {
+            self.list_loopback();
+        }
     }
 
     pub fn held(&mut self) -> Held<'_> {
@@ -467,12 +489,6 @@ impl<R> Core<R> {
 
 impl<R: Runtime> Shared<R> {
     pub fn new(begin: Begin, runtime: R) -> Arc<Self> {
-        let mut evidence = begin.evidence;
-        evidence.devices.loopback = loopback_options(
-            &[],
-            &[],
-            &begin.settings.intent.desktop_audio.capture_target,
-        );
         let launch = LaunchState {
             first_run: begin.first_run,
             founder_letter: false,
@@ -480,7 +496,7 @@ impl<R: Runtime> Shared<R> {
             star_prompt: false,
         };
         let schedule = Schedule::default();
-        let core = Core {
+        let mut core = Core {
             announced: schedule.revision(),
             schedule,
             operations: Operations::default(),
@@ -491,12 +507,15 @@ impl<R: Runtime> Shared<R> {
             running: None,
             translating: false,
             service: None,
-            evidence: Arc::new(evidence),
+            evidence: Arc::new(begin.evidence),
             extensions: Arc::new(begin.extensions),
             captions: captions::Status::default(),
             vrchat: vrchat::Status::default(),
             osc_disabled: false,
             dictionary: DictionaryState::default(),
+            sound: Sound::default(),
+            machines: Machines::default(),
+            replaced: None,
             alerts: AlertLog::default(),
             notices: NoticeOrder::default(),
             launch,
@@ -514,6 +533,7 @@ impl<R: Runtime> Shared<R> {
             shown: None,
             avatar: None,
         };
+        core.list_loopback();
         Arc::new(Self {
             runtime,
             instance: begin.instance,
@@ -529,6 +549,7 @@ impl<R: Runtime> Shared<R> {
             core: Mutex::new(core),
             changed: Notify::new(),
             idle: watch::channel(true).0,
+            waits_for_test: watch::channel(false).0,
             happened: watch::channel(0).0,
             stop_asked: watch::channel(false).0,
         })
@@ -558,6 +579,10 @@ impl<R: Runtime> Shared<R> {
         self.idle.send_if_modified(|idle| {
             let now = core.schedule.idle();
             std::mem::replace(idle, now) != now
+        });
+        self.waits_for_test.send_if_modified(|waits| {
+            let now = core.sound.waits_for_test();
+            std::mem::replace(waits, now) != now
         });
         let sequence = core.events.sequence();
         self.happened
@@ -782,6 +807,12 @@ impl<R: Runtime> Shared<R> {
         let failure = match write.await {
             Ok(Ok(())) => {
                 let visible = project_settings(&before) != project_settings(&settings);
+                self.look(|core| {
+                    let job = core.jobs.get(&op);
+                    if job.is_some_and(|job| job.then != Then::KeepPutBack) {
+                        core.remember_replaced(&before, &settings);
+                    }
+                });
                 return (Save::Done { visible }, Some(settings));
             }
             Ok(Err(error)) => error.failure(),
@@ -796,23 +827,32 @@ impl<R: Runtime> Shared<R> {
     }
 
     async fn activate_for(self: &Arc<Self>, op: OpId) -> Event {
-        let Some((then, renew)) = self.look(|core| {
+        let Some((then, renew, current)) = self.look(|core| {
             let job = core.jobs.get(&op)?;
             let renew = job
                 .checking
                 .as_ref()
                 .is_some_and(|name| service::uses_key(&core.settings, &core.extensions, name));
-            Some((job.then, renew))
+            let current = core.running.as_ref().is_some_and(|running| {
+                Arc::ptr_eq(running, &core.settings)
+                    && job.checking.is_none()
+                    && job.then == Then::Nothing
+            });
+            Some((job.then, renew, current))
         }) else {
             return Event::Ended {
                 op,
                 end: End::Failed,
             };
         };
+        if current {
+            let end = End::Completed;
+            return Event::Ended { op, end };
+        }
         let work = async {
             let failures = self.activate(renew).await;
             match then {
-                Then::Nothing => {}
+                Then::Nothing | Then::KeepPutBack => {}
                 Then::Recentre => self.runtime.recentre_captions().await,
                 Then::ApplyPlacement => {
                     let edit = captions::CalibrationEdit::Apply;
@@ -850,6 +890,15 @@ impl<R: Runtime> Shared<R> {
             )
         });
         let starts = before.is_none();
+        if let Some(before) = &before {
+            let target = |settings: &Settings| settings.intent.desktop_audio.capture_target.clone();
+            if target(before) != target(&settings) {
+                self.end_test(None);
+            }
+        }
+        let gpus_moved = before
+            .as_ref()
+            .is_none_or(|before| machines::moves_gpus(before, &settings));
         let mut failures = Vec::new();
         if renew || before.is_none_or(|before| !service::same_service(&before, &settings)) {
             failures.extend(self.renew_service(&settings).await.err());
@@ -866,6 +915,9 @@ impl<R: Runtime> Shared<R> {
             core.running = failures.is_empty().then(|| settings.clone());
             core.configured = Some(settings);
         });
+        if gpus_moved {
+            self.look_for_gpus_if_needed(if starts { "startup" } else { "settings" });
+        }
         failures
     }
 
@@ -969,6 +1021,13 @@ impl<R: Runtime> Shared<R> {
             Some(tell) => tell(answer, core),
             None => answer,
         };
+        let applied = answer.outcome.status == Status::Applied && request.is_some();
+        let answer = if applied && ["settings.apply", "provider.apply"].contains(&command.as_str())
+        {
+            self.observed(core, answer)
+        } else {
+            answer
+        };
         let secret = answer.shown.result.is_some() && command == "credentials.reveal";
         let result = answer.shown.result.clone();
         if !quiet || saved.is_some() {
@@ -1008,6 +1067,20 @@ impl<R: Runtime> Shared<R> {
         }
     }
 
+    fn observed(&self, core: &Core<R>, answer: Answer) -> Answer {
+        let captures =
+            [Channel::Own, Channel::Peer].map(|channel| self.capture_status(core, channel));
+        let [own, peer] = &captures;
+        match puripuly_catalog::ineffective(&core.settings, (own, peer)) {
+            Some(observation) => {
+                let mut answer = answer.with("runtime_observation", observation);
+                answer.outcome.status = Status::Degraded;
+                answer
+            }
+            None => answer,
+        }
+    }
+
     fn broken(&self, command: &str) -> Answer {
         let recorded = Diagnostic(self.failures.report(&internal(command)));
         Answer::failed(&recorded, Message::new("operation.failed"))
@@ -1040,6 +1113,57 @@ impl<R: Runtime> Shared<R> {
             }
         }
         self.publish();
+    }
+}
+
+impl<R: Runtime> Core<R> {
+    fn remember_replaced(&mut self, before: &Arc<Settings>, after: &Arc<Settings>) {
+        let moved = [Channel::Own, Channel::Peer].into_iter().any(|channel| {
+            self.sound.of(channel).wanted
+                && machines::moves_local_recognition(before, after, channel)
+        });
+        if moved {
+            self.replaced = Some(Replaced {
+                before: before.clone(),
+                after: after.clone(),
+            });
+        }
+    }
+
+    pub fn put_back_replaced(&mut self) {
+        let Some(Replaced { before, after }) = self.replaced.take() else {
+            return;
+        };
+        let plan = Plan::change(move |held| {
+            let mut current = held.settings.to_json();
+            put_back(&mut current, &after.to_json(), &before.to_json());
+            let serde_json::Value::Object(current) = current else {
+                unreachable!("settings are an object")
+            };
+            match Settings::from_json(&current) {
+                Ok(settings) if settings != *held.settings => Edited::save(settings),
+                _ => Edited::Answer(Answer::noop()),
+            }
+        })
+        .then(Then::KeepPutBack);
+        self.submit_own("settings.apply", plan);
+    }
+}
+
+fn put_back(
+    current: &mut serde_json::Value,
+    after: &serde_json::Value,
+    before: &serde_json::Value,
+) {
+    use serde_json::Value::Object;
+    if let (Object(current), Object(after), Object(before)) = (&mut *current, after, before) {
+        for (name, value) in current {
+            if let (Some(after), Some(before)) = (after.get(name), before.get(name)) {
+                put_back(value, after, before);
+            }
+        }
+    } else if after != before && current == after {
+        current.clone_from(before);
     }
 }
 
