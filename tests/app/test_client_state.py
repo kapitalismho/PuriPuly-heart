@@ -644,6 +644,19 @@ async def test_quick_changes_from_one_client_are_all_kept(tmp_path, monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_command_result_does_not_wait_for_the_next_state_update(tmp_path, monkeypatch):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            monkeypatch.setattr(client_session, "STATE_INTERVAL", 5)
+            for language in ("ja", "de"):
+                changed = await asyncio.wait_for(
+                    client.change(**{"languages.target": language}), timeout=2
+                )
+                assert changed["operation"]["status"] == "applied"
+                assert client.sections["settings"]["values"]["languages.target"] == language
+
+
+@pytest.mark.asyncio
 async def test_change_based_on_an_outdated_revision_is_refused(tmp_path, monkeypatch):
     async with running_core(tmp_path, monkeypatch) as host:
         async with CoreClient(endpoint(host)) as first, CoreClient(endpoint(host)) as second:
