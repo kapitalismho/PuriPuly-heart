@@ -187,6 +187,45 @@ async def test_dictionary_download_falls_back_across_sources_in_locale_order(
 
 
 @pytest.mark.asyncio
+async def test_shared_dictionary_can_be_reused_and_replaced_without_changing_other_links(
+    tmp_path, monkeypatch
+):
+    body, spec = _archive()
+    monkeypatch.setattr(model_assets, "UNIDIC_LITE", spec)
+    requests = []
+
+    def send(request):
+        requests.append(request.url)
+        return httpx.Response(200, content=body)
+
+    monkeypatch.setattr(
+        network_clients,
+        "external_client",
+        lambda **kw: httpx.Client(transport=httpx.MockTransport(send), **kw),
+    )
+    app = ModelAssetsApplication(lambda: None, lambda: None, lambda: "en", model_root=tmp_path)
+    directory = japanese_dictionary_dir(tmp_path)
+    directory.mkdir()
+    shared = tmp_path / "shared.dic"
+    shared.write_bytes(b"synthetic dictionary")
+    installed = directory / "sys.dic"
+    installed.hardlink_to(shared)
+    (directory / "mecabrc").write_bytes(b"synthetic configuration")
+
+    await app.refresh()
+    assert app.verified_reading_dictionary_dir() == directory
+    assert (await app.ensure_reading_dictionary()).status == "installed"
+    assert not requests
+    shared.write_bytes(b"corrupt")
+    await app.refresh()
+    assert app.verified_reading_dictionary_dir() is None
+    assert (await app.download(READING_DICTIONARY_ID)).status == "installed"
+    assert installed.read_bytes() == b"synthetic dictionary"
+    assert not installed.samefile(shared)
+    assert shared.read_bytes() == b"corrupt"
+
+
+@pytest.mark.asyncio
 async def test_dictionary_download_reports_last_source_failure(tmp_path, monkeypatch):
     body, spec = _archive()
     spec = dataclasses.replace(spec, mirrors=("https://mirror.invalid/data.tar.gz",))
