@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
+import numpy as np
 import pytest
 
 import puripuly_heart.app.adapters.asr_worker_process as asr_worker_process_module
@@ -19,7 +20,11 @@ from puripuly_heart.app.ports.asr_worker import (
 )
 from puripuly_heart.core.diagnostics import DIAGNOSTIC_RECORD_ATTRIBUTE
 from puripuly_heart.core.local_asr.local_stt_assets import LOCAL_QWEN_GPU_MODEL_ID
-from puripuly_heart.core.runtime.gpu_asr import GpuASRRuntimeState, SharedGpuASRRuntime
+from puripuly_heart.core.runtime.gpu_asr import (
+    GpuASRDecodeDropped,
+    GpuASRRuntimeState,
+    SharedGpuASRRuntime,
+)
 from puripuly_heart.providers.stt.local_gpu import LocalGpuSTTBackend
 
 FAKE_WORKER = Path(__file__).parents[1] / "fixtures" / "fake_asr_worker.py"
@@ -278,6 +283,63 @@ async def test_close_forces_process_termination_after_cooperative_timeout(
     await asyncio.wait_for(client.close(), timeout=2.0)
 
     assert client.returncode is not None
+
+
+async def test_gpu_recognizes_again_after_a_decode_that_never_returns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_ASR_WORKER_IGNORE_SHUTDOWN", "1")
+    runtime = SharedGpuASRRuntime(process_factory=_factory(decode_timeout_s=0.3))
+    loop = asyncio.get_running_loop()
+    speech = np.zeros(1600, dtype=np.float32)
+    try:
+        await runtime.activate_channel(
+            "self",
+            owner=object(),
+            model_path=tmp_path / "model.gguf",
+            model_id=LOCAL_QWEN_GPU_MODEL_ID,
+            device_id="vulkan:0",
+        )
+        stuck_pid = runtime.worker_pid
+        stuck = asyncio.create_task(runtime.submit("self", speech, speech_end_at=loop.time()))
+        await asyncio.sleep(0.1)
+        monkeypatch.setenv("FAKE_ASR_WORKER_STARTED_SUCCESS", "1")
+        with pytest.raises(GpuASRDecodeDropped, match="decode_timeout"):
+            await asyncio.wait_for(stuck, timeout=2)
+
+        result = await asyncio.wait_for(
+            runtime.submit("self", speech, speech_end_at=loop.time()), timeout=5
+        )
+
+        assert result.text == "fixture"
+        assert runtime.worker_pid != stuck_pid
+        assert runtime.state == GpuASRRuntimeState.READY
+    finally:
+        await asyncio.wait_for(runtime.close(), timeout=5)
+
+
+async def test_closing_a_worker_stuck_in_a_decode_ends_at_the_decode_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_ASR_WORKER_IGNORE_SHUTDOWN", "1")
+    client = await _factory(decode_timeout_s=0.8, cooperative_shutdown_s=0.05).start(
+        mode="persistent"
+    )
+    await client.next_event()
+    decode = asyncio.create_task(
+        client.transcribe(request_id="stuck", channel="self", audio_path=tmp_path / "audio.wav")
+    )
+    assert (await client.next_event()).name == "transcribe_started"
+
+    closing = asyncio.create_task(client.close())
+    await asyncio.sleep(0.3)
+    assert not closing.done()
+    await asyncio.wait_for(closing, timeout=2)
+
+    with pytest.raises(ASRWorkerClosedError):
+        await decode
+    assert client.returncode is not None
+    assert client.is_closed
 
 
 @pytest.mark.parametrize("during_close", [False, True])

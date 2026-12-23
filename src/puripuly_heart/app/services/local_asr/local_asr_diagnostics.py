@@ -51,6 +51,7 @@ _FAILURE_CAUSE_LABELS = {
     "activation_failed": "activation failed",
     "channel_cancel_timeout": "channel cancellation timeout",
     "decode_failure": "decode failure",
+    "decode_timeout": "decode timeout",
     "heartbeat_timeout": "heartbeat timeout",
     "saved_device_missing": "saved device missing",
     "unclassified": "unknown error",

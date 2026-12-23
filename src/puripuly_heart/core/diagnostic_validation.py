@@ -253,6 +253,7 @@ _STT_STARTUP_FAILURE_CODES: Final = frozenset(
         "backend_failure",
         "channel_cancel_timeout",
         "decode_failure",
+        "decode_timeout",
         "device_change_requires_quiesce",
         "device_unavailable",
         "download_failed",

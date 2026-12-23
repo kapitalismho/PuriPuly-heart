@@ -63,6 +63,7 @@ class DefaultASRWorkerProcessFactory(ASRWorkerProcessFactoryPort):
     command_prefix: tuple[str, ...] = ()
     startup_timeout_s: float = 10.0
     request_timeout_s: float = 300.0
+    decode_timeout_s: float = 30.0
     heartbeat_interval_ms: int = 500
     heartbeat_timeout_s: float = 3.0
     cooperative_shutdown_s: float = 2.0
@@ -294,6 +295,7 @@ class DefaultASRWorkerProcessFactory(ASRWorkerProcessFactoryPort):
             session_id=session_id,
             temporary_directory=temporary_directory,
             request_timeout_s=self.request_timeout_s,
+            decode_timeout_s=self.decode_timeout_s,
             heartbeat_timeout_s=self.heartbeat_timeout_s,
             cooperative_shutdown_s=self.cooperative_shutdown_s,
             terminate_grace_s=self.terminate_grace_s,
@@ -427,6 +429,7 @@ class _DefaultASRWorkerClient(ASRWorkerClientPort):
     session_id: str
     temporary_directory: tempfile.TemporaryDirectory[str]
     request_timeout_s: float
+    decode_timeout_s: float
     heartbeat_timeout_s: float
     cooperative_shutdown_s: float
     terminate_grace_s: float
@@ -434,7 +437,7 @@ class _DefaultASRWorkerClient(ASRWorkerClientPort):
     _pending: dict[str, asyncio.Future[dict[str, object]]] = field(
         init=False, default_factory=dict, repr=False
     )
-    _transcriptions: set[str] = field(init=False, default_factory=set, repr=False)
+    _transcriptions: dict[str, float] = field(init=False, default_factory=dict, repr=False)
     _events: asyncio.Queue[ASRWorkerEvent | None] = field(init=False, repr=False)
     _write_lock: asyncio.Lock = field(init=False, repr=False)
     _close_lock: asyncio.Lock = field(init=False, repr=False)
@@ -664,17 +667,19 @@ class _DefaultASRWorkerClient(ASRWorkerClientPort):
                                 )
                             except ASRWorkerClosedError:
                                 pass
-                            if self._transcriptions:
-                                await self.process.wait()
-                            else:
-                                try:
-                                    await asyncio.wait_for(
-                                        self.process.wait(), timeout=self.cooperative_shutdown_s
-                                    )
-                                except TimeoutError:
-                                    await _terminate_process(
-                                        self.process, terminate_grace_s=self.terminate_grace_s
-                                    )
+                            now = asyncio.get_running_loop().time()
+                            grace = max(
+                                (
+                                    self.cooperative_shutdown_s,
+                                    *(deadline - now for deadline in self._transcriptions.values()),
+                                )
+                            )
+                            try:
+                                await asyncio.wait_for(self.process.wait(), timeout=grace)
+                            except TimeoutError:
+                                await _terminate_process(
+                                    self.process, terminate_grace_s=self.terminate_grace_s
+                                )
                     except Exception as exc:
                         failures.append(
                             _asr_cleanup_failure(
@@ -778,11 +783,11 @@ class _DefaultASRWorkerClient(ASRWorkerClientPort):
         resolved_request_id = request_id or uuid4().hex
         if resolved_request_id in self._pending:
             raise ValueError("ASR worker request_id is already active")
-        future: asyncio.Future[dict[str, object]] = asyncio.get_running_loop().create_future()
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future[dict[str, object]] = loop.create_future()
         self._pending[resolved_request_id] = future
-        native_request = request_type in {"activate", "transcribe"}
         if request_type == "transcribe":
-            self._transcriptions.add(resolved_request_id)
+            self._transcriptions[resolved_request_id] = loop.time() + self.decode_timeout_s
         try:
             await self._send(
                 {
@@ -793,9 +798,17 @@ class _DefaultASRWorkerClient(ASRWorkerClientPort):
             )
             if on_request_sent is not None:
                 on_request_sent()
-            if native_request:
+            if request_type == "activate":
                 return await future
-            return await asyncio.wait_for(future, timeout=self.request_timeout_s)
+            if request_type != "transcribe":
+                return await asyncio.wait_for(future, timeout=self.request_timeout_s)
+            try:
+                return await asyncio.wait_for(future, timeout=self.decode_timeout_s)
+            except TimeoutError:
+                error = ASRWorkerClosedError("worker decode timed out", code="decode_timeout")
+                self._log_failure_stderr(failure_code=error.code)
+                self._record_terminal_failure(error)
+                raise ASRWorkerRequestError(error.code, attempt_started=True) from error
         finally:
             self._pending.pop(resolved_request_id, None)
 
@@ -877,7 +890,7 @@ class _DefaultASRWorkerClient(ASRWorkerClientPort):
         request_id = payload.get("request_id")
         if not isinstance(request_id, str):
             return
-        self._transcriptions.discard(request_id)
+        self._transcriptions.pop(request_id, None)
         future = self._pending.get(request_id)
         if future is None or future.done():
             return

@@ -499,6 +499,31 @@ async def test_handled_native_cpu_outcomes_close_cleanly_and_allow_replacement(
     assert not asyncio.all_tasks() - existing_tasks
 
 
+async def test_cpu_recognizes_again_after_a_decode_that_never_returns(tmp_path: Path, monkeypatch):
+    for name in tuple(os.environ):
+        if name.startswith("FAKE_ASR_WORKER_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("FAKE_ASR_WORKER_IGNORE_SHUTDOWN", "1")
+    factory = DefaultASRWorkerProcessFactory(
+        executable_path=Path(__file__).parents[1] / "fixtures" / "fake_asr_worker.py",
+        command_prefix=(sys.executable,),
+        heartbeat_timeout_s=5,
+        decode_timeout_s=0.3,
+        cooperative_shutdown_s=0.05,
+    )
+    provider = backend(tmp_path, "self", factory, monkeypatch)
+    speech = np.ones(160, dtype=np.float32)
+    try:
+        with pytest.raises(ASRWorkerRequestError, match="decode_timeout"):
+            await asyncio.wait_for(provider.decode_f32(speech), timeout=5)
+        stuck_pid = provider.worker_pid
+        monkeypatch.setenv("FAKE_ASR_WORKER_STARTED_SUCCESS", "1")
+        assert await asyncio.wait_for(provider.decode_f32(speech), timeout=5) == "fixture"
+        assert provider.worker_pid != stuck_pid
+    finally:
+        await asyncio.wait_for(provider.close(), timeout=5)
+
+
 async def test_handled_native_cpu_activation_failure_is_not_replayed_during_close(
     tmp_path: Path, monkeypatch
 ):

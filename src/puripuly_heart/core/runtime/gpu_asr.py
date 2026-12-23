@@ -1350,7 +1350,7 @@ class SharedGpuASRRuntime:
                         and isinstance(exc, ASRWorkerRequestError)
                         and exc.attempt_started
                         and (
-                            exc.code == "decode_failure"
+                            exc.code in {"decode_failure", "decode_timeout"}
                             or (
                                 self._backend.casefold().startswith("cuda")
                                 and exc.code in {"backend_failure", "out_of_memory"}
