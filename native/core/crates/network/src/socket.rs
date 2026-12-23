@@ -108,9 +108,9 @@ impl Sender {
         Ok(self.0.send(Message::Ping(Bytes::new())).await?)
     }
 
-    pub async fn close(&mut self) -> Result<(), SocketError> {
+    pub async fn close(&mut self, code: u16) -> Result<(), SocketError> {
         let message = Message::Close {
-            code: CloseCode::Normal,
+            code: CloseCode::from(code),
             reason: String::new(),
         };
         self.0.send(message).await?;

@@ -11,6 +11,15 @@ workspace = true
 [dependencies]
 puripuly-base.workspace = true
 log.workspace = true
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-28"] }
+realfft = "3.5"
+tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
+anyhow.workspace = true
+crc32fast = "1"
+hound = "3.5"
+quint-connect = "=0.1.2"
+serde.workspace = true
 serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }

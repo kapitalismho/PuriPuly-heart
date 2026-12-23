@@ -66,6 +66,8 @@ pub enum Heard {
     Began {
         segment: SegmentId,
         onset: bool,
+        ends_after_ms: u64,
+        from: Position,
         lead: Vec<Block>,
     },
     Sound {
@@ -76,6 +78,7 @@ pub enum Heard {
         segment: SegmentId,
         boundary: Boundary,
         silence_ms: u64,
+        unfinished: bool,
         at: Time,
     },
     Interrupted(Interruption),
@@ -97,7 +100,11 @@ pub struct Recognizer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SpeechId {
     Segment(SegmentId),
-    Unit { channel: Channel, number: u64 },
+    Unit {
+        channel: Channel,
+        stream: u64,
+        number: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -138,6 +145,7 @@ pub enum Outcome {
     Failed(Failure),
     Expired,
     Cancelled,
+    Streamed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,6 +173,7 @@ pub enum Recognized {
         at: Time,
         boundary: Boundary,
         silence_ms: u64,
+        unfinished: bool,
         length_ms: u64,
     },
     Guess {
@@ -173,6 +182,10 @@ pub enum Recognized {
         transcript: Transcript,
         settled: usize,
         early: bool,
+        at: Time,
+    },
+    Frozen {
+        speech: SpeechId,
         at: Time,
     },
     Closed {

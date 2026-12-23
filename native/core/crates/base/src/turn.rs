@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub use puripuly_messages::Channel;
 
 use crate::Time;
+use crate::speech::{LanguageRun, Speaker};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct TurnId(pub u64);
@@ -41,12 +42,22 @@ pub struct Target {
     pub state: TargetState,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Origin {
+    Typed,
+    Spoken,
+    Direct,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Turn {
     pub id: TurnId,
+    pub place: TurnId,
+    pub after: Option<TurnId>,
     pub channel: Channel,
-    pub typed: bool,
+    pub origin: Origin,
     pub source: Text,
+    pub heard: Arc<[LanguageRun]>,
     pub targets: Vec<Target>,
     pub phase: TurnPhase,
     pub started: Time,
@@ -61,7 +72,31 @@ pub struct ContextEntry {
     pub at: Time,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Voice {
+    Undivided,
+    Unclear,
+    Known { speaker: Speaker, color: Option<u8> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Piece {
+    pub id: TurnId,
+    pub place: TurnId,
+    pub source: Text,
+    pub heard: Arc<[LanguageRun]>,
+    pub target: Arc<str>,
+    pub translation: Option<Arc<str>>,
+    pub preview: bool,
+    pub absorbs: Vec<TurnId>,
+    pub voice: Voice,
+}
+
 impl Turn {
+    pub fn typed(&self) -> bool {
+        self.origin == Origin::Typed
+    }
+
     pub fn settled(&self) -> bool {
         !matches!(self.phase, TurnPhase::Open | TurnPhase::Closed)
     }
