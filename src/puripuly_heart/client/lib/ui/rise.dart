@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import 'covered.dart';
 import 'tokens.dart';
 
 class Rise extends StatefulWidget {
@@ -30,7 +31,7 @@ class _RiseState extends State<Rise> with SingleTickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    if (widget.animate) {
+    if (widget.animate && !covered.value) {
       _motion = AnimationController(
         vsync: this,
         duration: widget.delay + widget.duration,

@@ -35,6 +35,7 @@ from puripuly_heart.config.settings_vnext.preset_projection import (
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationModel
 from puripuly_heart.core.language import get_stt_compatibility_warning
+from puripuly_heart.core.storage.secrets import forget_observed_secrets
 from puripuly_heart.core.stt.custom import bump_custom_stt_secret_generation
 
 if TYPE_CHECKING:
@@ -272,6 +273,7 @@ class ClientCommands:
     async def _translation(self, call: Call) -> Outcome:
         application = self._application
         if call.arguments["enabled"]:
+            forget_observed_secrets()
             if application.chatgpt_sign_in_required():
                 return Outcome(
                     "action_required",
@@ -638,6 +640,7 @@ class ClientCommands:
                 code="in_progress",
                 message=message("dashboard.managed_auth_pending"),
             )
+        forget_observed_secrets()
         login: dict[str, Any] = {"provider": provider}
         if provider == "qq":
             identity = str(arguments.get("qq_identity") or "").strip()

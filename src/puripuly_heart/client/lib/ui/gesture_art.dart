@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import 'covered.dart';
 import 'icons.dart';
 import 'tokens.dart';
 
@@ -362,7 +363,7 @@ class VoiceBars extends StatefulWidget {
 }
 
 class _VoiceBarsState extends State<VoiceBars> with TickerProviderStateMixin {
-  late final _clock = AnimationController(
+  late final _clock = EndlessMotion(
     vsync: this,
     duration: Duration(milliseconds: 310 * widget.levels.length),
   );
@@ -376,7 +377,7 @@ class _VoiceBarsState extends State<VoiceBars> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     if (!widget.resting) {
-      _clock.repeat();
+      _clock.play();
     }
   }
 
@@ -385,11 +386,11 @@ class _VoiceBarsState extends State<VoiceBars> with TickerProviderStateMixin {
     super.didUpdateWidget(old);
     if (widget.resting != old.resting) {
       if (widget.resting) {
-        _clock.stop();
+        _clock.rest();
         _calm.forward();
       } else {
         _calm.reverse();
-        _clock.repeat();
+        _clock.play();
       }
     }
   }

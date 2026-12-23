@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import 'caption_fade.dart';
+
 const _entryMs = 105.0;
 const _expiryMs = 140.0;
 
@@ -205,7 +207,7 @@ class _CaptionColumnState extends State<CaptionColumn>
           left: 0,
           right: 0,
           height: widget.cardHeight,
-          child: Opacity(opacity: opacity, child: widget.cards[i]),
+          child: CaptionFade(opacity: opacity, child: widget.cards[i]),
         ),
       );
     }
