@@ -30,6 +30,8 @@ from puripuly_heart.app.services.osc.state_publisher import (
 )
 from puripuly_heart.app.services.settings.settings_application import osc_control_presentation_state
 from puripuly_heart.config.provider_values import STTProviderName
+from puripuly_heart.config.settings_vnext.preset_projection import snapshot_preset
+from puripuly_heart.config.settings_vnext.preset_schema import PresetSettings, PresetSlot
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 
 
@@ -141,6 +143,52 @@ class BlockingDashboardApplication:
         self.started.set()
         await self.gate.wait()
         self.completed = True
+
+
+class FakePresetControl:
+    def __init__(self, statuses: list[str] | None = None) -> None:
+        self.statuses = list(statuses or ["applied"])
+        self.submits: list[tuple[str, dict[str, object], str]] = []
+        self.waits: list[str] = []
+
+    async def submit(
+        self,
+        command: str,
+        arguments: dict[str, object],
+        *,
+        request_id: str,
+    ) -> dict[str, object]:
+        self.submits.append((command, arguments, request_id))
+        return {"operation_id": f"preset-op-{len(self.submits)}"}
+
+    async def wait(
+        self,
+        operation_id: str,
+        timeout: float | None = None,
+    ) -> dict[str, object]:
+        self.waits.append(operation_id)
+        status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+        return {"operation_id": operation_id, "status": status, "terminal": True}
+
+
+class FakePresetApplication:
+    def __init__(self, control: object) -> None:
+        self._control = control
+
+    def control(self) -> object:
+        return self._control
+
+
+def _with_presets(settings: AppSettingsVNext, *, active_slot: int | None) -> AppSettingsVNext:
+    configuration = snapshot_preset(settings)
+    slots = tuple(PresetSlot(slot, configuration=configuration) for slot in (1, 2, 3))
+    return replace(
+        settings,
+        intent=replace(
+            settings.intent,
+            presets=PresetSettings(slots=slots, active_slot=active_slot),
+        ),
+    )
 
 
 @dataclass
@@ -920,7 +968,6 @@ async def test_normalized_asr_rejection_projects_the_committed_canonical_state()
     assert current[0].intent.stt.provider == STTProviderName.LOCAL_CPU_AUTO.value
     assert len(projected) == 1
     assert projected[0].changed_control == "PuriPuly_SelfASR"
-    assert projected[0].self_asr_setting == STTProviderName.LOCAL_CPU_AUTO.value
     await integration.close()
 
 
@@ -1638,6 +1685,7 @@ async def test_invalid_control_republishes_full_canonical_state() -> None:
             "PuriPuly_PeerASR",
             "PuriPuly_Translator",
             "PuriPuly_SelfSrcLang2",
+            "PuriPuly_Preset",
         )
     }
     await integration.close()
@@ -2242,5 +2290,248 @@ async def test_explicit_discovery_timeout_preserves_pending_mdns_add() -> None:
             while integration.output_snapshot()["destination_source"] != "discovered":
                 await asyncio.sleep(0.01)
         assert sender.destinations[-1] == ("127.0.0.1", 19000)
+    finally:
+        await integration.close()
+
+
+@pytest.mark.asyncio
+async def test_preset_control_dispatches_slots_through_application_control() -> None:
+    control = FakePresetControl()
+    integration = _integration(
+        AppSettingsVNext(),
+        FakeReceiverOwner(),
+        FakeSender(),
+        FakeService(None),
+        application=FakePresetApplication(control),
+    )
+    await integration.configure_connection(mode="manual", send_port=9020, receive_port=9021)
+    try:
+        integration._peer_comparison.pop("PuriPuly_Preset", None)
+        ignored = await integration.router.dispatch_packet(
+            "/avatar/parameters/PuriPuly_Preset",
+            0,
+        )
+        assert ignored.applied is True
+        assert ignored.error is None
+        assert control.submits == []
+        for slot in (1, 2, 3):
+            result = await integration.router.dispatch_packet(
+                "/avatar/parameters/PuriPuly_Preset",
+                slot,
+            )
+            assert result.applied is True
+
+        assert [(command, arguments) for command, arguments, _id in control.submits] == [
+            ("presets.apply", {"selector": 1}),
+            ("presets.apply", {"selector": 2}),
+            ("presets.apply", {"selector": 3}),
+        ]
+        request_ids = [request_id for _command, _arguments, request_id in control.submits]
+        assert len(set(request_ids)) == 3
+        assert all(request_id.startswith("osc-preset-") for request_id in request_ids)
+        assert control.waits == ["preset-op-1", "preset-op-2", "preset-op-3"]
+    finally:
+        await integration.close()
+
+
+@pytest.mark.asyncio
+async def test_preset_control_rejects_out_of_range_and_republishes_full_state() -> None:
+    receiver_owner = FakeReceiverOwner()
+    sender = FakeSender()
+    control = FakePresetControl()
+    integration = _integration(
+        AppSettingsVNext(),
+        receiver_owner,
+        sender,
+        FakeService(None),
+        application=FakePresetApplication(control),
+    )
+    await integration.configure_connection(mode="manual", send_port=9020, receive_port=9021)
+    try:
+        sender.messages.clear()
+        control_handler = receiver_owner.packet_handlers["control_packet_handler"]
+        assert callable(control_handler)
+
+        assert control_handler("/avatar/parameters/PuriPuly_Preset", (4,)) is False
+
+        assert control.submits == []
+        assert len(sender.messages) == len(OSC_PARAMETER_DEFINITIONS)
+        assert ("/avatar/parameters/PuriPuly_Preset", 0) in sender.messages
+    finally:
+        await integration.close()
+
+
+@pytest.mark.asyncio
+async def test_preset_control_absorbs_active_matching_slot_and_corrects_zero() -> None:
+    settings = _with_presets(AppSettingsVNext(), active_slot=1)
+    sender = FakeSender()
+    control = FakePresetControl()
+    integration = _integration(
+        settings,
+        FakeReceiverOwner(),
+        sender,
+        FakeService(None),
+        application=FakePresetApplication(control),
+        state_provider=lambda: state_from_settings(settings),
+    )
+    await integration.configure_connection(mode="manual", send_port=9020, receive_port=9021)
+    try:
+        sender.messages.clear()
+        integration._peer_comparison.pop("PuriPuly_Preset", None)
+
+        result = await integration.router.dispatch_packet(
+            "/avatar/parameters/PuriPuly_Preset",
+            1,
+        )
+
+        assert result.applied is True
+        assert control.submits == []
+        assert sender.messages == []
+
+        zero = await integration.router.dispatch_packet(
+            "/avatar/parameters/PuriPuly_Preset",
+            0,
+        )
+
+        assert zero.applied is True
+        assert control.submits == []
+        assert sender.messages == [("/avatar/parameters/PuriPuly_Preset", 1)]
+    finally:
+        await integration.close()
+
+
+@pytest.mark.asyncio
+async def test_preset_control_rejection_publishes_active_correction() -> None:
+    settings = _with_presets(AppSettingsVNext(), active_slot=1)
+    sender = FakeSender()
+    control = FakePresetControl(["rejected"])
+    integration = _integration(
+        settings,
+        FakeReceiverOwner(),
+        sender,
+        FakeService(None),
+        application=FakePresetApplication(control),
+        state_provider=lambda: state_from_settings(settings),
+    )
+    await integration.configure_connection(mode="manual", send_port=9020, receive_port=9021)
+    try:
+        sender.messages.clear()
+
+        result = await integration.router.dispatch_packet(
+            "/avatar/parameters/PuriPuly_Preset",
+            2,
+        )
+
+        assert result.applied is False
+        assert result.error == "application_rejected"
+        assert [(command, arguments) for command, arguments, _id in control.submits] == [
+            ("presets.apply", {"selector": 2})
+        ]
+        assert control.waits == ["preset-op-1"]
+        assert sender.messages == [("/avatar/parameters/PuriPuly_Preset", 1)]
+    finally:
+        await integration.close()
+
+
+def test_osc_publisher_reports_the_shared_language_when_the_other_person_uses_mine() -> None:
+    base = AppSettingsVNext()
+    settings = replace(
+        base,
+        intent=replace(
+            base.intent,
+            languages=replace(
+                base.intent.languages,
+                source_language="ko",
+                target_language="ja",
+                peer_source_language="",
+                peer_target_language="",
+            ),
+        ),
+    )
+
+    state = state_from_settings(settings)
+    values = OscStatePublisher.values_for_state(state)
+    shown = osc_control_presentation_state(
+        settings, canonical_state=state, changed_control="PuriPuly_SelfSrcLang"
+    )
+
+    assert values["PuriPuly_PeerSrcLang"] == values["PuriPuly_SelfSrcLang"]
+    assert values["PuriPuly_PeerDstLang"] == values["PuriPuly_SelfDstLang"]
+    assert (shown.peer_source_language, shown.peer_target_language) == ("", "")
+
+
+def test_osc_publisher_reports_active_preset_only_while_matching() -> None:
+    base = AppSettingsVNext()
+    matching = _with_presets(base, active_slot=2)
+    state = state_from_settings(matching)
+
+    assert state.active_preset == 2
+    assert OscStatePublisher.values_for_state(state)["PuriPuly_Preset"] == 2
+
+    modified = replace(
+        matching,
+        intent=replace(
+            matching.intent,
+            languages=replace(matching.intent.languages, target_language="fr"),
+        ),
+    )
+    assert state_from_settings(modified).active_preset == 0
+
+    inactive = replace(
+        matching,
+        intent=replace(
+            matching.intent,
+            presets=replace(matching.intent.presets, active_slot=None),
+        ),
+    )
+    assert state_from_settings(inactive).active_preset == 0
+
+    empty_slots = replace(
+        base,
+        intent=replace(
+            base.intent,
+            presets=PresetSettings(
+                slots=tuple(PresetSlot(slot) for slot in (1, 2, 3)),
+                active_slot=2,
+            ),
+        ),
+    )
+    assert state_from_settings(empty_slots).active_preset == 0
+
+
+@pytest.mark.asyncio
+async def test_preset_publication_follows_committed_settings_changes() -> None:
+    matching = _with_presets(AppSettingsVNext(), active_slot=2)
+    modified = replace(
+        matching,
+        intent=replace(
+            matching.intent,
+            languages=replace(matching.intent.languages, target_language="fr"),
+        ),
+    )
+    current = [matching]
+    sender = FakeSender()
+    integration = _integration(
+        matching,
+        FakeReceiverOwner(),
+        sender,
+        FakeService(None),
+        state_provider=lambda: state_from_settings(current[0]),
+    )
+    await integration.configure_connection(mode="manual", send_port=9020, receive_port=9021)
+    try:
+        assert ("/avatar/parameters/PuriPuly_Preset", 2) in sender.messages
+        sender.messages.clear()
+
+        current[0] = modified
+        integration.publish_delta()
+
+        assert ("/avatar/parameters/PuriPuly_Preset", 0) in sender.messages
+        sender.messages.clear()
+
+        current[0] = matching
+        integration.publish_delta()
+
+        assert ("/avatar/parameters/PuriPuly_Preset", 2) in sender.messages
     finally:
         await integration.close()

@@ -223,10 +223,10 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 <details>
 <summary><h3>OpenRouter</h3></summary>
 
-1. 请按下方截图所示设置红色圆圈内的选项。
+1. 打开**设置 > 翻译**，按下方截图所示设置红色圆圈内的选项。
    ![step0](../images/openrouter/0.png)
 
-2. 在应用中点击红色圆圈内的按钮。
+2. 向下滚动，在**API密钥**中打开 **OpenRouter**，然后点击红色圆圈内的按钮。
    ![step1](../images/openrouter/1.png)
 
 3. 在 OpenRouter 中登录。
@@ -244,7 +244,7 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 <details>
 <summary><h3>点击 Authorize 后仍未完成认证</h3></summary>
 
-可以按下方步骤创建 API 密钥并粘贴到 OpenRouter API Key 输入框，以跳过浏览器授权。点击输入框外即可保存并验证，无需再次点击认证按钮。
+可以按下方步骤创建 API 密钥，并粘贴到**设置 > 翻译 > API密钥 > OpenRouter**，以跳过浏览器授权。粘贴后会立即保存并验证，无需再次点击认证按钮。
 
 网络、代理、TLS 证书或服务错误并不代表密钥无效。应用会区分故障类型，并自动记录不含密钥或授权码的安全诊断信息。支持 SOCKS5 代理，Windows 原生版会保留显式配置的 CA 证书设置。应用不会关闭证书验证，也不会在代理不可用时自动绕过代理。
 
@@ -254,7 +254,7 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 7. 点击 Create 按钮。
    ![step7](../images/openrouter/7.png)
 
-8. 点击按钮复制 API 密钥，然后粘贴到翻译器的 API 标签中。
+8. 点击按钮复制 API 密钥，然后粘贴到**设置 > 翻译 > API密钥 > OpenRouter**。
    ![step8](../images/openrouter/8.png)
 
 </details>
@@ -264,7 +264,7 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 <details>
 <summary><h3>DeepSeek</h3></summary>
 
-1. 请按下方截图所示设置红色圆圈内的选项。
+1. 打开**设置 > 翻译**，按下方截图所示设置红色圆圈内的选项。
    ![step0](../images/deepseek/0.png)
 
 2. 访问 [DeepSeek 官网](https://www.deepseek.com/en/) 并点击 **Access API** 按钮。
@@ -276,7 +276,7 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 4. 切换到 API Keys 标签后，点击 **Create new API Keys**。
    ![step3](../images/deepseek/3.png)
 
-5. 点击按钮复制 API 密钥后，粘贴到翻译器的 API 标签中。
+5. 点击按钮复制 API 密钥后，粘贴到**设置 > 翻译 > API密钥 > DeepSeek**。
    ![step4](../images/deepseek/4.png)
 
 6. 切换到 Top Up 标签，按需充值预付金。
@@ -287,13 +287,13 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 <details>
 <summary><h3>Cloud Free Tier ASR (Gemini, Deepgram, ElevenLabs)</h3></summary>
 
-1. 请按下方截图所示设置两项 ASR 选项。
+1. 打开**设置 > 翻译**，按下方截图所示设置两项 ASR 选项。
    ![step1](../images/ASR_freetier/1.png)
 
-2. （可选）选择您希望使用的 ASR 提供商。
+2. （可选）打开**API密钥**，点击上方的**自动选择（云免费档）**，选择您希望使用的 ASR 提供商。
    ![step2](../images/ASR_freetier/2.png)
 
-3. 参考下方指南申请 API 密钥后，填入 API 密钥输入框中。
+3. 参考下方指南申请 API 密钥后，粘贴到**API密钥**中。
 
 <details>
 <summary><h3>Gemini</h3></summary>
@@ -463,10 +463,12 @@ uv sync --locked --extra dev --python 3.14.10
 
 ### GUI
 
-首次从源码启动 GUI 时，请先[构建 Windows 开发客户端](../verification.md#shared-entrypoints-and-evidence)。标准 Flet 客户端不包含本应用的滚动控件。构建完成后，如果只修改了 Python 代码，使用下面的命令重新启动即可。
+GUI 还需要 [Flutter](https://docs.flutter.dev/get-started) **3.50.4**。窗口会使用仓库 `.venv` 中的 Python 启动核心程序。详情请参阅[验证指南](../verification.md#shared-entrypoints-and-evidence)。
 
 ```powershell
-uv run python -m puripuly_heart.main run-gui
+Push-Location src/puripuly_heart/client
+flutter run -d windows
+Pop-Location
 ```
 
 ### CLI

@@ -13,6 +13,8 @@ from time import monotonic
 
 from puripuly_heart import __version__
 from puripuly_heart.app.ports.agent_chat import (
+    IDLE_RESET,
+    MANUAL_RESET,
     AgentChatSnapshot,
     AgentContextMode,
     AgentDecisionEntry,
@@ -29,6 +31,7 @@ from puripuly_heart.app.ports.agent_chat import (
     AgentTurnResult,
 )
 from puripuly_heart.app.ports.application_control import ApplicationControl
+from puripuly_heart.app.ports.client_messages import Message, message
 from puripuly_heart.app.services.agent_chat.context import AgentActivity, collect_agent_context
 from puripuly_heart.app.services.agent_chat.conversation import AgentConversation
 from puripuly_heart.app.services.agent_chat.execution import (
@@ -313,7 +316,9 @@ class AgentChatOwner:
         else:
             confirmation = self._report_confirmation(ticket)
             self._record_support_report(f"[app notice] support_report sent ticket={ticket}")
-            self._conversation.display("assistant", confirmation)
+            self._conversation.display(
+                "assistant", confirmation, message=message("agent_chat.report.sent", ticket=ticket)
+            )
             report.bundle = None
             report.diagnostics = None
             report.status = "sent"
@@ -908,12 +913,16 @@ class AgentChatOwner:
         while self._pending_notices:
             self._append_notice(self._pending_notices.popleft())
         self._tools.cancel_confirmation()
-        self._finish("cancelled", "Puri stopped its next actions. Already applied settings remain.")
+        self._finish(
+            "cancelled",
+            "Puri stopped its next actions. Already applied settings remain.",
+            notice=message("agent_chat.stopped"),
+        )
         self._publish("idle")
 
     def new_conversation(self) -> None:
         if not self._closed:
-            self._reset_conversation("새 대화로 시작했어요")
+            self._reset_conversation(MANUAL_RESET)
 
     def _reset_conversation(self, separator: str) -> None:
         self._interrupt()
@@ -970,7 +979,7 @@ class AgentChatOwner:
             self.cancel()
             return AgentTurnResult("cancelled", self._messages[-1].text, tuple(self._results))
         if contains_known_secret_pattern(text):
-            result = self._finish("rejected", self._localize("agent_chat.key_blocked"))
+            result = self._finish("rejected", message("agent_chat.key_blocked"))
             self._publish(self._phase)
             return result
         self._allowance_exhausted = False
@@ -979,7 +988,7 @@ class AgentChatOwner:
             and self._last_activity is not None
             and self._clock() - self._last_activity >= 1800
         ):
-            self._reset_conversation("30분이 지나 새 대화로 시작했어요")
+            self._reset_conversation(IDLE_RESET)
         self._interrupt()
         self._last_activity = self._clock()
         self._prompt_turn_id = secrets.token_hex(16)
@@ -1204,7 +1213,7 @@ class AgentChatOwner:
                     self._append_user(text)
                 return self._finish(
                     "service_unavailable",
-                    self._localize("agent_chat.service_allowance_exhausted"),
+                    message("agent_chat.service_allowance_exhausted"),
                 )
             if self._prompt_requests >= 15 or self._clock() - self._prompt_started >= 86400:
                 raise AgentServiceError("service_turn_exhausted")
@@ -1354,18 +1363,18 @@ class AgentChatOwner:
                     or not self._valid_calls(function_calls)
                 ):
                     self._presentation = None
-                    return self._finish("interrupted", self._localize("agent_chat.interrupted"))
+                    return self._finish("interrupted", message("agent_chat.interrupted"))
                 if function_calls and self._prompt_requests >= 15:
                     raise AgentServiceError("service_turn_exhausted")
                 reply = self._response_text(output)
                 if not function_calls and not reply:
                     self._presentation = None
-                    return self._finish("interrupted", self._localize("agent_chat.interrupted"))
+                    return self._finish("interrupted", message("agent_chat.interrupted"))
                 presentation.complete(reply)
                 if decision.route == "out_of_scope":
                     if function_calls:
                         self._presentation = None
-                        return self._finish("interrupted", self._localize("agent_chat.interrupted"))
+                        return self._finish("interrupted", message("agent_chat.interrupted"))
                     self._conversation.append({"role": "assistant", "content": reply})
                     first_useful_seconds = self._clock() - started
                     return self._finish("completed", reply, model_answer=True)
@@ -1378,13 +1387,13 @@ class AgentChatOwner:
                             self._record_result(
                                 call, None, {"status": "not_executed", "code": "social_turn"}
                             )
-                        return self._finish("interrupted", self._localize("agent_chat.interrupted"))
+                        return self._finish("interrupted", message("agent_chat.interrupted"))
                     if len(function_calls) > 4 or calls + len(function_calls) > 10:
                         for call in function_calls:
                             self._record_result(
                                 call, None, {"status": "rejected", "code": "tool_limit"}
                             )
-                        return self._finish("interrupted", self._localize("agent_chat.tool_limit"))
+                        return self._finish("interrupted", message("agent_chat.tool_limit"))
                     parsed = [(call, self._arguments(call)) for call in function_calls]
                     calls += len(function_calls)
                     actions = app_actions() if any(args is not None for _, args in parsed) else ()
@@ -1442,6 +1451,7 @@ class AgentChatOwner:
                             "cancelled",
                             "interrupted",
                             "degraded",
+                            "partial",
                             "persistence_failed",
                             "not_executed",
                         }:
@@ -1473,14 +1483,14 @@ class AgentChatOwner:
                 self._prompt_requests = 15
             return self._finish(
                 "service_unavailable",
-                self._localize(f"agent_chat.{service_error.code}"),
+                message(f"agent_chat.{service_error.code}"),
                 diagnostics=self._turn_failure(service_error, code="agent_service_failed"),
             )
         except AgentTransportError as exc:
             self._require_current(generation)
             if self._pending_user is not None:
                 self._append_user(self._pending_user)
-            message = {
+            failure = {
                 "edge_challenge": "edge_challenge",
                 "unexpected_html": "unexpected_response",
                 "unexpected_http_status": "unexpected_response",
@@ -1492,7 +1502,7 @@ class AgentChatOwner:
             }.get(exc.code, "connection_failed")
             return self._finish(
                 "failed",
-                self._localize(f"agent_chat.{message}"),
+                message(f"agent_chat.{failure}"),
                 diagnostics=self._turn_failure(exc, code="agent_transport_failed"),
             )
         finally:
@@ -1744,12 +1754,17 @@ class AgentChatOwner:
     def _finish(
         self,
         status: str,
-        text: str,
+        text: str | Message,
         *,
+        notice: Message | None = None,
         model_answer: bool = False,
         diagnostics: ErrorDiagnostics | None = None,
     ) -> AgentTurnResult:
-        index = self._conversation.display("assistant" if model_answer else "notice", text)
+        if isinstance(text, Message):
+            notice, text = text, self._localize(text.id)
+        index = self._conversation.display(
+            "assistant" if model_answer else "notice", text, message=notice
+        )
         if model_answer:
             response_index = (
                 self._presentation.snapshot.response_index

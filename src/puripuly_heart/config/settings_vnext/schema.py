@@ -816,6 +816,11 @@ class ClipboardIntent:
 
 
 @dataclass(frozen=True, slots=True)
+class PeerSharingIntent:
+    enabled: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class IntegratedContextIntent:
     enabled: bool = True
 
@@ -874,6 +879,29 @@ class ReadingsIntent:
     mandarin_pinyin: bool = False
 
 
+VOICE_INPUT_HANDS = ("left", "right")
+VOICE_INPUT_SOUND_VOLUMES = tuple(range(0, 101, 10))
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceInputIntent:
+    enabled: bool = False
+    hand: str = "left"
+    sound_volume: int = 70
+    sound_muted: bool = False
+    haptics: bool = False
+    guide_seen: bool = False
+
+    def __post_init__(self) -> None:
+        for name in ("enabled", "sound_muted", "haptics", "guide_seen"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"voice input {name} must be a boolean")
+        if self.hand not in VOICE_INPUT_HANDS:
+            raise ValueError("voice input hand must be left or right")
+        if type(self.sound_volume) is not int or self.sound_volume not in VOICE_INPUT_SOUND_VOLUMES:
+            raise ValueError("voice input sound volume must be 0..100 in steps of 10")
+
+
 @dataclass(frozen=True, slots=True)
 class UserIntentSettings:
     translation: TranslationIntent = field(default_factory=TranslationIntent)
@@ -889,11 +917,13 @@ class UserIntentSettings:
     secrets: SecretsIntent = field(default_factory=SecretsIntent)
     ui: UiIntent = field(default_factory=UiIntent)
     clipboard: ClipboardIntent = field(default_factory=ClipboardIntent)
+    peer_sharing: PeerSharingIntent = field(default_factory=PeerSharingIntent)
     integrated_context: IntegratedContextIntent = field(default_factory=IntegratedContextIntent)
     telemetry: TelemetryIntent = field(default_factory=TelemetryIntent)
     prompts: PromptIntent = field(default_factory=PromptIntent)
     photo: PhotoIntent = field(default_factory=PhotoIntent)
     presets: PresetSettings = field(default_factory=PresetSettings)
+    voice_input: VoiceInputIntent = field(default_factory=VoiceInputIntent)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1075,6 +1105,11 @@ class PeerTranslationState:
 
 
 @dataclass(frozen=True, slots=True)
+class PeerSharingState:
+    notice_version: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class IntegratedContextState:
     bootstrapped: bool = False
 
@@ -1106,6 +1141,7 @@ class PersistedOperationalState:
     managed_connection: ManagedConnectionState = field(default_factory=ManagedConnectionState)
     github_star_prompt: GithubStarPromptState = field(default_factory=GithubStarPromptState)
     peer_translation: PeerTranslationState = field(default_factory=PeerTranslationState)
+    peer_sharing: PeerSharingState = field(default_factory=PeerSharingState)
     integrated_context: IntegratedContextState = field(default_factory=IntegratedContextState)
     main_input_hint: MainInputHintState = field(default_factory=MainInputHintState)
     telemetry: TelemetryOperationalState = field(default_factory=TelemetryOperationalState)
@@ -1227,6 +1263,8 @@ __all__ = [
     "OscIntent",
     "OverlayIntent",
     "PeerSTTIntent",
+    "PeerSharingIntent",
+    "PeerSharingState",
     "PeerTranslationState",
     "PersistedOperationalState",
     "ProcessCaptureTargetIntent",

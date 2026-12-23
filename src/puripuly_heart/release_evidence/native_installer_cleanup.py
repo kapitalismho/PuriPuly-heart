@@ -144,7 +144,7 @@ def _packaging_obsolete_files(
             dependency_test = (
                 len(parts) >= 4
                 and parts[0] == "site-packages"
-                and parts[1] in {"numpy", "scipy"}
+                and parts[1] == "numpy"
                 and "tests" in parts[2:-1]
             )
             if not dependency_test:

@@ -12,6 +12,11 @@ import janus
 import numpy as np
 
 from puripuly_heart.core.audio.format import AudioFrameF32
+from puripuly_heart.core.audio.native_audio import (
+    close_loopback_manager,
+    native_audio_lock,
+    open_loopback_manager,
+)
 from puripuly_heart.core.audio.source import (
     AudioSourceOpenFailure,
     CaptureProgressionSnapshot,
@@ -98,7 +103,7 @@ class DesktopLoopbackAudioSource:
         pyaudio = _import_pyaudiowpatch()
         self._queue = janus.Queue(maxsize=self.max_queue_frames)
 
-        manager = pyaudio.PyAudio()
+        manager = open_loopback_manager(pyaudio)
         self._manager = manager
         try:
             devices = _enumerate_loopback_devices(manager)
@@ -169,17 +174,18 @@ class DesktopLoopbackAudioSource:
                         return (None, continue_flag)
                 return (None, continue_flag)
 
-            stream = manager.open(
-                format=float32_format,
-                channels=resolved.channels,
-                rate=resolved.sample_rate_hz,
-                input=True,
-                input_device_index=resolved.index,
-                frames_per_buffer=self.frames_per_buffer,
-                stream_callback=_callback,
-            )
-            self._stream = stream
-            stream.start_stream()
+            with native_audio_lock:
+                stream = manager.open(
+                    format=float32_format,
+                    channels=resolved.channels,
+                    rate=resolved.sample_rate_hz,
+                    input=True,
+                    input_device_index=resolved.index,
+                    frames_per_buffer=self.frames_per_buffer,
+                    stream_callback=_callback,
+                )
+                self._stream = stream
+                stream.start_stream()
         except Exception as exc:
             try:
                 self._close_native_resources()
@@ -289,11 +295,13 @@ class DesktopLoopbackAudioSource:
         stream = self._stream
         if stream is not None:
             try:
-                stream.stop_stream()
+                with native_audio_lock:
+                    stream.stop_stream()
             except Exception as exc:
                 failures.append(exc)
             try:
-                stream.close()
+                with native_audio_lock:
+                    stream.close()
             except Exception as exc:
                 failures.append(exc)
             else:
@@ -301,7 +309,7 @@ class DesktopLoopbackAudioSource:
         manager = self._manager
         if manager is not None:
             try:
-                manager.terminate()
+                close_loopback_manager(manager)
             except Exception as exc:
                 failures.append(exc)
             else:

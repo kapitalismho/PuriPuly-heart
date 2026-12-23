@@ -7,12 +7,11 @@ import logging
 import os
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from puripuly_heart.app.language_selection import LanguageSelectionChange
 from puripuly_heart.app.ports.agent_chat import AgentChatPort
 from puripuly_heart.app.ports.application_control import ApplicationControl
 from puripuly_heart.app.ports.application_runtime_logging import (
@@ -34,23 +33,16 @@ from puripuly_heart.app.ports.settings_secrets import (
     SettingsSecretsPort,
 )
 from puripuly_heart.app.ports.settings_view import (
-    AlibabaConnectionApplyResult,
-    AlibabaConnectionDraftSnapshot,
-    GeneralSettingsSnapshot,
-    ImmediateSettingsIntent,
-    LoopbackCaptureSettingsIntent,
     OpenRouterPkceTarget,
     OverlaySettingsSnapshot,
     PhotoStatusSnapshot,
-    PromptApplyIntent,
     ProviderApplyIntent,
     SettingsApplyOutcome,
-    TelemetrySettingsIntent,
+    TranslationSelectionEdit,
 )
 from puripuly_heart.app.ports.ui_application import UiApplicationState
 from puripuly_heart.app.ports.ui_application_intents import (
     UiAudioTestRuntimePort,
-    UiDiagnosticsRuntimePort,
     UiEngagementRuntimePort,
     UiInputRuntimePort,
     UiManagedRuntimePort,
@@ -62,7 +54,6 @@ from puripuly_heart.app.ports.ui_application_intents import (
 from puripuly_heart.app.ports.ui_application_state import UiApplicationStatePort
 from puripuly_heart.app.ports.ui_models import (
     GpuNoticeAction,
-    ManagedGemmaNoticeAction,
     OverlayPeerPresentationState,
 )
 from puripuly_heart.app.services.application_runtime_shutdown import (
@@ -71,18 +62,28 @@ from puripuly_heart.app.services.application_runtime_shutdown import (
 from puripuly_heart.app.services.application_shutdown import (
     ApplicationShutdownCallback,
     ApplicationShutdownCoordinator,
-    ApplicationShutdownDiagnostic,
-    ApplicationShutdownStallDiagnostic,
     application_shutdown_callback,
 )
 from puripuly_heart.app.services.application_startup import ApplicationStartupOwner
+from puripuly_heart.app.services.audio_levels import AudioLevelMeters
+from puripuly_heart.app.services.preset_presentation import (
+    PresetPresentation,
+)
+from puripuly_heart.app.services.settings.settings_application import (
+    translation_selection_snapshot,
+)
 from puripuly_heart.app.services.settings.settings_transaction_result import (
     SettingsTransactionResultOwner,
 )
-from puripuly_heart.config.alibaba_connection import AlibabaEndpointMode, AlibabaRegion
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
-from puripuly_heart.config.translation_values import provider_llm_for_translation
-from puripuly_heart.config.voice_routing import uses_direct_voice
+from puripuly_heart.config.translation_values import (
+    TranslationConnection,
+    TranslationModel,
+    provider_llm_for_translation,
+)
+from puripuly_heart.config.voice_routing import (
+    uses_direct_voice,
+)
 from puripuly_heart.core.diagnostics import emit_failure, safe_exception_fields
 from puripuly_heart.core.http_extensions import LoadedHttpExtension
 from puripuly_heart.core.lifecycle import (
@@ -98,10 +99,10 @@ from puripuly_heart.core.messages import (
 )
 from puripuly_heart.core.orchestrator.self_translation_channel import TextSubmissionAdmission
 from puripuly_heart.core.runtime.github_star_prompt import GithubStarPromptRuntime
-from puripuly_heart.core.runtime.oauth import OAuthRuntime
 from puripuly_heart.core.updater import check_for_update
 
 if TYPE_CHECKING:
+    from puripuly_heart.app.ports.peer_sharing import PeerSharingActions
     from puripuly_heart.app.services.application_control import ApplicationControlOwner
 
 
@@ -111,38 +112,21 @@ UI_APPLICATION_USER_INTENT_METHODS = frozenset(
         "apply_loopback_capture_option",
         "apply_overlay_calibration",
         "apply_providers",
-        "apply_alibaba_connection_draft",
         "apply_settings",
-        "apply_settings_intent",
-        "apply_settings_change",
-        "apply_prompt_intent",
         "apply_provider_intent",
-        "apply_telemetry_enabled",
         "begin_overlay_calibration",
-        "begin_alibaba_connection_draft",
-        "cancel_alibaba_connection_draft",
-        "cancel_discord_managed_auth",
         "cancel_overlay_calibration",
-        "capture_settings_view_change",
         "check_for_update",
-        "clear_debug_audio_fault_profiles",
         "clear_managed_auth_pending_state",
         "clear_provider_verification",
         "connect_openrouter_via_pkce",
-        "cycle_debug_capture_fault_profile",
-        "cycle_debug_stt_fault_profile",
-        "toggle_debug_photo_limited",
         "ensure_gpu_device_discovery",
         "handle_gpu_notice_action",
-        "handle_managed_gemma_notice_action",
-        "install_selected_gpu_model_if_needed",
         "download_model_asset",
         "import_model_asset",
         "cancel_model_asset",
         "delete_model_asset",
         "refresh_model_assets",
-        "edit_alibaba_connection_draft",
-        "on_dashboard_language_change",
         "persist_api_key_verification",
         "persist_github_star_prompt_clicked",
         "persist_github_star_prompt_eligible_launch",
@@ -151,8 +135,6 @@ UI_APPLICATION_USER_INTENT_METHODS = frozenset(
         "prepare_runtime_after_launch",
         "record_app_active_day",
         "refresh_openrouter_usage_after_launch",
-        "reopen_discord_managed_auth_browser",
-        "reopen_openrouter_pkce_authorization_url",
         "reset_desktop_overlay_position",
         "retry_peer_process_capture",
         "schedule_github_star_prompt_translation_success_observed",
@@ -167,13 +149,11 @@ UI_APPLICATION_USER_INTENT_METHODS = frozenset(
         "start",
         "start_discord_managed_auth_from_dialog",
         "start_github_star_prompt",
-        "start_managed_auth_task",
         "start_audio_test",
         "diagnose_audio",
         "start_qq_managed_auth_from_dialog",
         "stop_audio_test",
         "submit_text",
-        "verify_alibaba_connection_draft",
         "verify_api_key",
     }
 )
@@ -184,14 +164,7 @@ _ORDERED_INTENTS = frozenset(
         "apply_loopback_capture_option",
         "apply_providers",
         "apply_settings",
-        "apply_alibaba_connection_draft",
-        "apply_settings_intent",
-        "apply_settings_change",
-        "apply_prompt_intent",
-        "edit_alibaba_connection_draft",
         "apply_provider_intent",
-        "apply_telemetry_enabled",
-        "on_dashboard_language_change",
         "set_stt_enabled",
         "set_peer_translation_enabled",
         "set_translation_enabled",
@@ -310,7 +283,6 @@ class UiApplicationBoundary:
         overlay: UiOverlayRuntimePort,
         managed: UiManagedRuntimePort,
         engagement: UiEngagementRuntimePort,
-        diagnostics: UiDiagnosticsRuntimePort,
         state: UiApplicationStatePort,
         runtime_shutdown: ApplicationRuntimeShutdownPort,
         runtime_logging: ApplicationRuntimeLoggingPort,
@@ -322,6 +294,7 @@ class UiApplicationBoundary:
         photo_policy_changed: Callable[[], Awaitable[None]] | None = None,
         http_extension_registry: object | None = None,
         scene_observation_provider: Callable[[], dict[str, object] | None] | None = None,
+        peer_sharing: PeerSharingActions | None = None,
         runtime_control_authority: Callable[[str, asyncio.Task | None], bool | None] | None = None,
         runtime_control_activity: Callable[[], tuple[tuple[str, bool], ...]] | None = None,
         settings_results: SettingsTransactionResultOwner | None = None,
@@ -338,7 +311,6 @@ class UiApplicationBoundary:
         self._overlay = overlay
         self._managed = managed
         self._engagement = engagement
-        self._diagnostics = diagnostics
         self._runtime_logging = runtime_logging
         self._settings_secrets = settings_secrets
         self._http_extension_registry = http_extension_registry
@@ -350,6 +322,7 @@ class UiApplicationBoundary:
         self._photo_coordinate_tester = photo_coordinate_tester
         self._photo_policy_changed = photo_policy_changed
         self._scene_observation_provider = scene_observation_provider
+        self._peer_sharing = peer_sharing
         self._runtime_control_authority = runtime_control_authority
         self._runtime_control_activity = runtime_control_activity
         self._translation_selection_intent = 0
@@ -358,7 +331,6 @@ class UiApplicationBoundary:
         self._github_star_prompt_runtime = GithubStarPromptRuntime(
             diagnostics_sink=self._github_star_prompt_runtime_diagnostics_sink,
         )
-        self._managed_auth_runtime = OAuthRuntime()
         self._registered_application_shutdown_callbacks: list[ApplicationShutdownCallback] = []
         self._owned_application_shutdown_callbacks = (
             *self._boundary_application_shutdown_callbacks(),
@@ -367,7 +339,7 @@ class UiApplicationBoundary:
         self._application_lifecycle: ApplicationShutdownCoordinator | None = None
         self._control: ApplicationControlOwner | None = None
         self._agent_chat: AgentChatPort | None = None
-        self._presentation_close: Callable[[], Awaitable[None]] | None = None
+        self._audio_levels: AudioLevelMeters | None = None
 
     def _boundary_application_shutdown_callbacks(
         self,
@@ -397,17 +369,7 @@ class UiApplicationBoundary:
                 callback_name="close",
                 callback=self.close_github_star_prompt_runtime,
             ),
-            application_shutdown_callback(
-                phase=SHUTDOWN_PHASE_STOP_EXTERNAL_PRODUCERS,
-                owner_name="OAuthRuntime",
-                callback_name="close",
-                callback=self.close_managed_auth_tasks,
-            ),
         )
-
-    @property
-    def diagnostic_instance_id(self) -> str | None:
-        return self.control().instance_id
 
     def control(self) -> ApplicationControl:
         if self._control is None:
@@ -417,11 +379,20 @@ class UiApplicationBoundary:
     def attach_control(self, control: ApplicationControlOwner) -> None:
         self._control = control
 
+    def peer_sharing(self) -> PeerSharingActions | None:
+        return self._peer_sharing
+
     def agent_chat(self) -> AgentChatPort | None:
         return self._agent_chat
 
     def attach_agent_chat(self, owner: AgentChatPort) -> None:
         self._agent_chat = owner
+
+    def audio_levels(self) -> AudioLevelMeters | None:
+        return self._audio_levels
+
+    def attach_audio_levels(self, meters: AudioLevelMeters) -> None:
+        self._audio_levels = meters
 
     def osc_pending_controls(self) -> tuple[tuple[str, bool], ...]:
         pending = []
@@ -436,17 +407,6 @@ class UiApplicationBoundary:
         if self._runtime_control_activity is not None:
             pending.extend(self._runtime_control_activity())
         return tuple(pending)
-
-    def bind_presentation_close(self, callback: Callable[[], Awaitable[None]]) -> None:
-        if self._presentation_close is not None:
-            raise RuntimeError("presentation close is already bound")
-        self._presentation_close = callback
-
-    async def close_presentation(self) -> None:
-        callback = self._presentation_close
-        if callback is None:
-            raise RuntimeError("GUI presentation close is unavailable")
-        await callback()
 
     def http_extension_registry(self) -> object | None:
         return self._http_extension_registry
@@ -497,10 +457,6 @@ class UiApplicationBoundary:
     def compatibility_settings(self) -> AppSettingsVNext | None:
         return self._state_owner.compatibility_settings()
 
-    @property
-    def overlay_calibration(self) -> object | None:
-        return self._state_owner.overlay_calibration()
-
     def _freeze_startup(self) -> None:
         self._startup_closed = True
         task = self._startup_task
@@ -536,6 +492,8 @@ class UiApplicationBoundary:
             task = asyncio.create_task(self._startup.start(), name="application-startup")
             self._startup_task = task
             await task
+            if self._control is not None:
+                await self._control.start_preferences()
         except BaseException as exc:
             cancelled = isinstance(exc, asyncio.CancelledError)
             primary = getattr(exc, "diagnostics", None)
@@ -552,6 +510,7 @@ class UiApplicationBoundary:
                     retry_after_ms=None,
                     fields={"phase": phase, **safe_exception_fields(exc)},
                 )
+            exc.failure_diagnostics = primary
             self._emit_startup_diagnostic(
                 ApplicationStartupDiagnostic(
                     outcome="cancelled" if cancelled else "failed",
@@ -600,11 +559,6 @@ class UiApplicationBoundary:
             self._application_lifecycle = lifecycle
         return lifecycle
 
-    def capture_application_shutdown_stall_diagnostic(
-        self,
-    ) -> ApplicationShutdownStallDiagnostic:
-        return self.application_lifecycle().capture_stall_diagnostic()
-
     def register_application_shutdown_callbacks(
         self,
         callbacks: Sequence[ApplicationShutdownCallback],
@@ -647,12 +601,6 @@ class UiApplicationBoundary:
                 disposition="degraded",
             )
 
-    def emit_application_shutdown_diagnostic(
-        self,
-        diagnostic: ApplicationShutdownDiagnostic,
-    ) -> Awaitable[None] | None:
-        return self._runtime_shutdown.emit_application_shutdown_diagnostic(diagnostic)
-
     def log_basic(self, message: str, *, level: int = logging.INFO) -> None:
         self._runtime_logging.emit_basic(message, level=level)
 
@@ -678,15 +626,22 @@ class UiApplicationBoundary:
         await self._publish_osc_state()
         return result
 
+    def translation_start_failure(self) -> str | None:
+        return self._input_runtime.translation_start_failure()
+
     async def set_stt_enabled(self, enabled: bool) -> object:
         await self._yield_audio_test_capture("self", enabled)
         result = await self._input_runtime.set_stt_enabled(enabled)
         await self._publish_osc_state()
         return result
 
-    async def set_peer_translation_enabled(self, enabled: bool) -> object:
+    async def set_peer_translation_enabled(
+        self, enabled: bool, *, enable_captions: bool = True
+    ) -> object:
         await self._yield_audio_test_capture("peer", enabled)
-        result = await self._peer_capture.set_peer_translation_enabled(enabled)
+        result = await self._peer_capture.set_peer_translation_enabled(
+            enabled, enable_captions=enable_captions
+        )
         await self._publish_osc_state()
         return result
 
@@ -707,42 +662,14 @@ class UiApplicationBoundary:
     def list_loopback_process_options(self) -> object:
         return self._peer_capture.list_loopback_process_options()
 
-    def list_loopback_device_options(self) -> object:
-        return self._peer_capture.list_loopback_device_options()
-
     def current_loopback_capture_option_value(self) -> object:
         return self._peer_capture.current_loopback_capture_option_value()
 
     def loopback_capture_summary(self) -> object:
         return self._peer_capture.loopback_capture_summary()
 
-    async def on_dashboard_language_change(self, change: LanguageSelectionChange) -> None:
-        await self._settings.on_dashboard_language_change(change)
-
-    def capture_settings_view_change(self, settings: AppSettingsVNext) -> object:
-        return self._settings.capture_settings_view_change(settings)
-
-    def merge_settings_view_change_with_current(self, captured: object) -> AppSettingsVNext:
-        return self._settings.merge_settings_view_change_with_current(captured)
-
-    def refresh_settings_projection(
-        self,
-        *,
-        preserve_custom_vocab_draft: bool = False,
-    ) -> bool:
-        return bool(
-            self._settings.refresh_settings_projection(
-                preserve_custom_vocab_draft=preserve_custom_vocab_draft,
-            )
-        )
-
     def refresh_settings_after_openrouter_pkce_success(self) -> bool:
         return bool(self._settings.refresh_settings_after_openrouter_pkce_success())
-
-    def merge_settings_tab_apply_with_current_languages(
-        self, settings: AppSettingsVNext
-    ) -> AppSettingsVNext:
-        return self._settings.merge_settings_tab_apply_with_current_languages(settings)
 
     async def apply_settings(
         self,
@@ -807,9 +734,6 @@ class UiApplicationBoundary:
                 )
         await self._publish_osc_state()
         return result
-
-    async def install_selected_gpu_model_if_needed(self) -> None:
-        await self._provider.install_selected_gpu_model_if_needed()
 
     async def ensure_gpu_device_discovery(self) -> None:
         await self._provider.ensure_gpu_device_discovery()
@@ -880,18 +804,13 @@ class UiApplicationBoundary:
     def dashboard_managed_auth_action(self) -> str:
         if uses_direct_voice(self.compatibility_settings(), "self"):
             return "continue"
-        if self._managed_auth_runtime.external_task_names:
-            return "in_progress"
         return str(self._managed.dashboard_managed_auth_action())
 
     def dashboard_managed_auth_prompt_kind(self) -> str:
         return str(self._managed.dashboard_managed_auth_prompt_kind())
 
     def managed_account_snapshot(self) -> dict:
-        snapshot = self._managed.managed_account_snapshot()
-        if self._managed_auth_runtime.external_task_names:
-            snapshot["in_progress"] = True
-        return snapshot
+        return self._managed.managed_account_snapshot()
 
     async def refresh_managed_account_usage(self) -> dict:
         return await self._managed.refresh_managed_account_usage()
@@ -905,69 +824,6 @@ class UiApplicationBoundary:
 
     def managed_auth_last_message_key(self) -> str | None:
         return self._managed.managed_auth_last_message_key()
-
-    async def apply_telemetry_enabled(self, enabled: bool) -> Any | None:
-        return await self._settings.apply_telemetry_enabled(enabled)
-
-    async def apply_settings_intent(self, intent: ImmediateSettingsIntent) -> object:
-        result = await self._settings.apply_settings_intent(intent)
-        await self._publish_osc_state()
-        return result
-
-    async def apply_settings_change(self, intent: object | None) -> SettingsApplyOutcome:
-        with self._settings_results.capture() as scope:
-            try:
-                if intent is None:
-                    raw = await self._settings.retry_settings_runtime()
-                elif isinstance(intent, ProviderApplyIntent):
-                    settings = self._settings.materialize_provider_intent(intent)
-                    self.log_basic(
-                        "[Settings] provider_apply_requested "
-                        f"self={settings.intent.stt.provider} peer={settings.intent.peer_stt.provider}"
-                    )
-                    raw = await self._provider.apply_providers(settings)
-                elif isinstance(intent, PromptApplyIntent):
-                    raw = await self._settings.apply_prompt_intent(intent)
-                elif isinstance(intent, LoopbackCaptureSettingsIntent):
-                    raw = await self._peer_capture.apply_loopback_capture_option(intent.value)
-                elif isinstance(intent, TelemetrySettingsIntent):
-                    raw = await self._settings.apply_telemetry_enabled(intent.enabled)
-                elif isinstance(intent, LanguageSelectionChange):
-                    raw = await self._settings.on_dashboard_language_change(intent)
-                else:
-                    raw = await self._settings.apply_settings_intent(intent)
-            except Exception as exc:
-                emit_failure(
-                    logging.getLogger(__name__),
-                    ErrorDiagnostics(
-                        component="gui_settings_apply",
-                        operation="apply_settings_change",
-                        code="settings_apply_exception",
-                        category="transaction",
-                        visibility="basic",
-                        content_policy="metadata_only",
-                        status_code=None,
-                        retry_after_ms=None,
-                        fields=safe_exception_fields(exc),
-                    ),
-                )
-                raw = False
-            result = scope.current
-        await self._publish_osc_state()
-        if scope.reverted:
-            return SettingsApplyOutcome(
-                saved=False, applied=False, transaction=result, reverted=True
-            )
-        if result is None:
-            return SettingsApplyOutcome(
-                saved=True if raw is True or intent is None else None,
-                applied=raw is True,
-            )
-        return SettingsApplyOutcome(
-            saved=result.status.startswith("settings_commit_success_"),
-            applied=result.status == "settings_commit_success_runtime_applied",
-            transaction=result,
-        )
 
     def preset_runtime_converged(self, candidate: AppSettingsVNext) -> bool:
         return self._settings.preset_runtime_converged(candidate)
@@ -986,10 +842,20 @@ class UiApplicationBoundary:
             transaction=result,
         )
 
-    async def apply_prompt_intent(self, intent: PromptApplyIntent) -> object:
-        result = await self._settings.apply_prompt_intent(intent)
-        await self._publish_osc_state()
-        return result
+    def preset_presentation(self) -> PresetPresentation | None:
+        return self._control.preset_presentation.current if self._control is not None else None
+
+    def invalidate_preset_presentation(self) -> None:
+        if self._control is not None:
+            self._control.preset_presentation.invalidate()
+
+    def latest_voice_receipt(self) -> dict | None:
+        return self._control.latest_voice_receipt() if self._control is not None else None
+
+    def voice_transcript(self, session: str, epoch: int, turn: int) -> str | None:
+        if self._control is None:
+            return None
+        return self._control.voice_transcript(session, epoch, turn)
 
     async def apply_provider_intent(self, intent: ProviderApplyIntent) -> object:
         settings = self._settings.materialize_provider_intent(intent)
@@ -1004,14 +870,9 @@ class UiApplicationBoundary:
     def settings_overlay_snapshot(self) -> OverlaySettingsSnapshot | None:
         return self._settings.overlay_snapshot()
 
-    def settings_general_snapshot(self) -> GeneralSettingsSnapshot | None:
-        return self._settings.general_snapshot()
-
     async def accept_peer_translation_eula_and_enable(self) -> object:
         settings = self.compatibility_settings()
         if settings is not None:
-            from dataclasses import replace
-
             settings = replace(
                 settings,
                 state=replace(
@@ -1031,22 +892,22 @@ class UiApplicationBoundary:
     async def connect_openrouter_via_pkce(
         self,
         *,
-        target: OpenRouterPkceTarget,
+        target: OpenRouterPkceTarget | None,
         launch_source: str,
         open_browser: bool = True,
         authorization_url_sink: Callable[[str], None] | None = None,
     ) -> bool:
-        return bool(
-            await self._provider.connect_openrouter_via_pkce(
-                target=target,
-                launch_source=launch_source,
-                open_browser=open_browser,
-                authorization_url_sink=authorization_url_sink,
+        try:
+            return bool(
+                await self._provider.connect_openrouter_via_pkce(
+                    target=target,
+                    launch_source=launch_source,
+                    open_browser=open_browser,
+                    authorization_url_sink=authorization_url_sink,
+                )
             )
-        )
-
-    def reopen_openrouter_pkce_authorization_url(self) -> None:
-        self._provider.reopen_openrouter_pkce_authorization_url()
+        finally:
+            self.invalidate_preset_presentation()
 
     def chatgpt_account_snapshot(self) -> ChatGptAccountSnapshot:
         return self._provider.chatgpt_account_snapshot()
@@ -1057,36 +918,25 @@ class UiApplicationBoundary:
         open_browser: bool = True,
         authorization_url_sink: Callable[[str], None] | None = None,
     ) -> ChatGptConnectResult:
-        result = await self._provider.connect_chatgpt(
-            open_browser=open_browser,
-            authorization_url_sink=authorization_url_sink,
-        )
+        try:
+            result = await self._provider.connect_chatgpt(
+                open_browser=open_browser,
+                authorization_url_sink=authorization_url_sink,
+            )
+        finally:
+            self.invalidate_preset_presentation()
         await self._publish_osc_state()
         return result
-
-    def reopen_chatgpt_authorization_url(self) -> bool:
-        return bool(self._provider.reopen_chatgpt_authorization_url())
 
     def cancel_chatgpt_sign_in(self) -> None:
         self._provider.cancel_chatgpt_sign_in()
 
     def chatgpt_sign_in_required(self, *, snapshot: ChatGptAccountSnapshot | None = None) -> bool:
-        return not uses_direct_voice(self.compatibility_settings(), "self") and bool(
+        return bool(
             self._provider.chatgpt_sign_in_required(snapshot=snapshot)
-        )
+        ) and not uses_direct_voice(self.compatibility_settings(), "self")
 
     async def select_chatgpt_translation(self) -> object:
-        from dataclasses import replace
-
-        from puripuly_heart.app.ports.settings_view import TranslationSelectionEdit
-        from puripuly_heart.app.services.settings.settings_application import (
-            translation_selection_snapshot,
-        )
-        from puripuly_heart.config.translation_values import (
-            TranslationConnection,
-            TranslationModel,
-        )
-
         settings = self.compatibility_settings()
         if settings is None:
             return None
@@ -1123,57 +973,15 @@ class UiApplicationBoundary:
             translation = settings.intent.translation
             if provider_llm_for_translation(translation.model, translation.connection) == "chatgpt":
                 await self.set_translation_enabled(False)
-        result = await self._provider.sign_out_chatgpt()
+        try:
+            result = await self._provider.sign_out_chatgpt()
+        finally:
+            self.invalidate_preset_presentation()
         await self._publish_osc_state()
         return result
 
     def build_managed_openrouter_byok_target(self) -> OpenRouterPkceTarget | None:
         return self._provider.build_managed_openrouter_byok_target()
-
-    async def begin_alibaba_connection_draft(self) -> AlibabaConnectionDraftSnapshot:
-        return await self._provider.begin_alibaba_connection_draft()
-
-    async def alibaba_connection_draft(self) -> AlibabaConnectionDraftSnapshot:
-        return await self._provider.alibaba_connection_draft()
-
-    async def alibaba_active_connection(self) -> AlibabaConnectionDraftSnapshot:
-        return await self._provider.alibaba_active_connection()
-
-    async def edit_alibaba_connection_draft(
-        self,
-        *,
-        token: str,
-        region: AlibabaRegion | None = None,
-        endpoint_mode: AlibabaEndpointMode | None = None,
-        api_host: str | None = None,
-    ) -> AlibabaConnectionDraftSnapshot:
-        return await self._provider.edit_alibaba_connection_draft(
-            token=token,
-            region=region,
-            endpoint_mode=endpoint_mode,
-            api_host=api_host,
-        )
-
-    async def verify_alibaba_connection_draft(
-        self,
-        *,
-        token: str,
-        capability: Literal["asr", "translation", "both"],
-        api_key: str | None = None,
-    ) -> AlibabaConnectionDraftSnapshot:
-        return await self._provider.verify_alibaba_connection_draft(
-            token=token,
-            capability=capability,
-            api_key=api_key,
-        )
-
-    async def apply_alibaba_connection_draft(self, *, token: str) -> AlibabaConnectionApplyResult:
-        result = await self._provider.apply_alibaba_connection_draft(token=token)
-        await self._publish_osc_state()
-        return result
-
-    def cancel_alibaba_connection_draft(self, *, token: str) -> None:
-        self._provider.cancel_alibaba_connection_draft(token=token)
 
     async def verify_api_key(
         self, provider: str, key: str
@@ -1251,37 +1059,32 @@ class UiApplicationBoundary:
                     ),
                 )
             self._settings_results.set(transaction)
+            self.invalidate_preset_presentation()
             return True
-        return bool(await self._provider.persist_provider_secret_change(key, value))
+        changed = bool(await self._provider.persist_provider_secret_change(key, value))
+        self.invalidate_preset_presentation()
+        return changed
 
     def clear_provider_verification(self, provider: str) -> None:
         self._provider.clear_provider_verification(provider)
 
     async def start_qq_managed_auth_from_dialog(self, **kwargs: Any) -> object:
-        return await self._managed.start_qq_managed_auth_from_dialog(**kwargs)
+        try:
+            return await self._managed.start_qq_managed_auth_from_dialog(**kwargs)
+        finally:
+            self.invalidate_preset_presentation()
 
     async def start_discord_managed_auth_from_dialog(self, **kwargs: Any) -> object:
-        return await self._managed.start_discord_managed_auth_from_dialog(**kwargs)
+        try:
+            return await self._managed.start_discord_managed_auth_from_dialog(**kwargs)
+        finally:
+            self.invalidate_preset_presentation()
 
     async def logout_local_managed(self, provider: str) -> dict[str, object]:
-        return await self._managed.logout_local_managed(provider)
-
-    def reopen_discord_managed_auth_browser(self) -> object:
-        return None
-
-    def supports_discord_managed_auth_reopen(self) -> bool:
-        return False
-
-    def cancel_discord_managed_auth(self) -> object:
-        return None
-
-    def translation_enable_succeeded(self, result: object) -> bool:
-        if result is False:
-            return False
-        state = self.state()
-        if state.translation_runtime_ready is not None:
-            return bool(state.translation_runtime_ready and state.translation_enabled)
-        return result is True
+        try:
+            return await self._managed.logout_local_managed(provider)
+        finally:
+            self.invalidate_preset_presentation()
 
     def clear_managed_auth_pending_state(self) -> None:
         self._managed.clear_managed_auth_pending_state()
@@ -1293,7 +1096,11 @@ class UiApplicationBoundary:
         self._engagement.schedule_github_star_prompt_translation_success_observed()
 
     async def record_app_active_day(self, active_date_utc: str) -> object:
-        return await self._engagement.record_app_active_day(active_date_utc)
+        control = self._control
+        return await self._engagement.record_app_active_day(
+            active_date_utc,
+            ordered=control.run_ordered_ui_mutation if control is not None else None,
+        )
 
     def should_show_github_star_prompt(self) -> bool:
         return bool(self._engagement.should_show_github_star_prompt())
@@ -1324,43 +1131,6 @@ class UiApplicationBoundary:
 
     async def close_github_star_prompt_runtime(self) -> None:
         await self._github_star_prompt_runtime.close()
-
-    def start_managed_auth_task(
-        self,
-        *,
-        task_runner: Callable[[Callable[[], Awaitable[Any]]], object],
-        task_factory: Callable[[], Awaitable[Any]],
-        task_name: str,
-        generation: int,
-    ) -> object:
-        if self.dashboard_managed_auth_action() == "in_progress":
-            raise RuntimeError("Managed authentication is already in progress")
-        return self._managed_auth_runtime.start_external_task(
-            task_runner=task_runner,
-            task_factory=task_factory,
-            task_name=task_name,
-            generation=generation,
-        )
-
-    def clear_managed_auth_task(self, task_name: str) -> None:
-        self._managed_auth_runtime.clear_external_task(task_name)
-
-    def cancel_managed_auth_task(
-        self,
-        handle: object | None,
-        *,
-        task_name: str,
-    ) -> None:
-        self._managed_auth_runtime.cancel_external_task(handle, task_name=task_name)
-
-    def managed_auth_task_names(self) -> tuple[str, ...]:
-        return self._managed_auth_runtime.external_task_names
-
-    def managed_auth_tasks_open(self) -> bool:
-        return not self._managed_auth_runtime.is_closed
-
-    async def close_managed_auth_tasks(self) -> None:
-        await self._managed_auth_runtime.close()
 
     def _github_star_prompt_runtime_diagnostics_sink(
         self,
@@ -1395,26 +1165,8 @@ class UiApplicationBoundary:
     async def persist_github_star_prompt_clicked(self) -> None:
         await self._engagement.persist_github_star_prompt_clicked()
 
-    def cycle_debug_capture_fault_profile(self) -> str:
-        return str(self._diagnostics.cycle_debug_capture_fault_profile())
-
-    def cycle_debug_stt_fault_profile(self) -> str:
-        return str(self._diagnostics.cycle_debug_stt_fault_profile())
-
-    def clear_debug_audio_fault_profiles(self) -> None:
-        self._diagnostics.clear_debug_audio_fault_profiles()
-
-    def toggle_debug_photo_limited(self) -> bool:
-        return bool(self._diagnostics.toggle_debug_photo_limited())
-
     def handle_gpu_notice_action(self, action: GpuNoticeAction) -> object:
         return self._provider.handle_gpu_notice_action(action)
-
-    async def handle_managed_gemma_notice_action(
-        self,
-        action: ManagedGemmaNoticeAction,
-    ) -> object:
-        return await self._provider.handle_managed_gemma_notice_action(action)
 
     def model_asset_entries(self) -> tuple[object, ...]:
         return self._provider.model_asset_entries()
@@ -1423,16 +1175,25 @@ class UiApplicationBoundary:
         return await self._provider.refresh_model_assets()
 
     async def download_model_asset(self, model_id: str, *, source: str | None = None) -> object:
-        return await self._provider.download_model_asset(model_id, source=source)
+        try:
+            return await self._provider.download_model_asset(model_id, source=source)
+        finally:
+            self.invalidate_preset_presentation()
 
     async def import_model_asset(self, model_id: str, directory: Path) -> object:
-        return await self._provider.import_model_asset(model_id, directory)
+        try:
+            return await self._provider.import_model_asset(model_id, directory)
+        finally:
+            self.invalidate_preset_presentation()
 
     async def cancel_model_asset(self, model_id: str) -> bool:
         return await self._provider.cancel_model_asset(model_id)
 
     async def delete_model_asset(self, model_id: str) -> object:
-        return await self._provider.delete_model_asset(model_id)
+        try:
+            return await self._provider.delete_model_asset(model_id)
+        finally:
+            self.invalidate_preset_presentation()
 
 
 for _intent_method_name in UI_APPLICATION_USER_INTENT_METHODS:

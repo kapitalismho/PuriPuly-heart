@@ -66,7 +66,6 @@ PeerApplicationEffectiveSink = Callable[[bool, bool], None]
 PeerApplicationLogSink = Callable[[str], object]
 PeerApplicationSupersededSink = Callable[[], None]
 PeerApplicationLifecycleTraceSink = Callable[[str, dict[str, object]], None]
-PeerApplicationTranslationDemandSink = Callable[[], Awaitable[None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +102,7 @@ class PeerApplicationOwner:
         default=None,
         repr=False,
     )
-    translation_demand_sink: PeerApplicationTranslationDemandSink | None = field(
+    translation_demand_sink: PeerApplicationEffect | None = field(
         default=None,
         repr=False,
     )
@@ -316,7 +315,9 @@ class PeerApplicationOwner:
         current = state or self.state_provider()
         enabled = self.effective_enabled(current)
         if enabled:
-            self._activation_starting = False
+            if self._activation_starting:
+                self._activation_starting = False
+                self.sync_local_notice()
             if self._effective_trace_generation != self._activation_generation:
                 self._effective_trace_generation = self._activation_generation
                 sink = self.lifecycle_trace_sink
@@ -424,9 +425,9 @@ class PeerApplicationOwner:
         runtime = self._runtime
         return pending + (runtime.pending_mutations() if runtime is not None else ())
 
-    async def set_enabled(self, enabled: bool) -> None:
+    async def set_enabled(self, enabled: bool, *, enable_captions: bool = True) -> None:
         try:
-            await self._set_enabled(enabled)
+            await self._set_enabled(enabled, enable_captions=enable_captions)
         finally:
             self._mutation_observations.pop(asyncio.current_task(), None)
             try:
@@ -435,7 +436,7 @@ class PeerApplicationOwner:
                 if self.mutation_settled is not None:
                     self.mutation_settled()
 
-    async def _set_enabled(self, enabled: bool) -> None:
+    async def _set_enabled(self, enabled: bool, *, enable_captions: bool) -> None:
         state = self.state_provider()
         if not state.settings_available or self._ingress_stopped or state.ingress_frozen:
             return
@@ -450,8 +451,6 @@ class PeerApplicationOwner:
             self.disable_intent()
             self.sync_effective_flags()
             self.presentation_changed()
-            if not direct_voice:
-                await self._notify_translation_demand()
             return
         if enabled and direct_voice and not state.peer_provider_available:
             credential = (
@@ -467,7 +466,7 @@ class PeerApplicationOwner:
                     else "[PeerCapture] Gemini Live Translate requires a Gemini API key."
                 )
                 return
-        if enabled and not state.overlay_intent_enabled:
+        if enabled and enable_captions and not state.overlay_intent_enabled:
             self.overlay_intent_sink(True)
         self.peer_intent_sink(enabled)
         self._last_intent_enabled = enabled
@@ -476,7 +475,7 @@ class PeerApplicationOwner:
             eula_accepted=state.eula_accepted,
         )
         self._activation_starting = enabled
-        if enabled:
+        if enabled and enable_captions:
             current = self.state_provider()
             if current.overlay_state not in {"starting", "recovering", "connected"}:
                 await self.begin_overlay_start()
@@ -484,7 +483,7 @@ class PeerApplicationOwner:
                     return
         self.presentation_changed()
         if not direct_voice:
-            await self._notify_translation_demand()
+            self._notify_translation_demand()
         ready = enabled and direct_voice
         if enabled and not direct_voice:
             current = self.state_provider()
@@ -544,26 +543,30 @@ class PeerApplicationOwner:
         current = self.state_provider()
         if not enabled:
             await self.refresh_dependencies(stop_mode="release")
-        elif current.overlay_state == "connected" and (not prepare_local or prepared):
+        elif (not enable_captions or current.overlay_state == "connected") and (
+            not prepare_local or prepared
+        ):
             await self.refresh_dependencies()
         elif current.overlay_state in {"starting", "recovering"} and not prepare_local:
             await self.refresh_dependencies()
         if generation != self._activation_generation:
             return
         self.sync_effective_flags()
+        self.sync_local_notice()
         if enabled:
             self.disclosure_sink()
         self.presentation_changed()
 
-    async def _notify_translation_demand(self) -> None:
+    def _notify_translation_demand(self) -> None:
         sink = self.translation_demand_sink
         if sink is None:
             return
-        await sink()
+        sink()
 
     def disable_intent(self) -> None:
         if self.state_provider().settings_available:
             self.peer_intent_sink(False)
+            self._notify_translation_demand()
         self._last_intent_enabled = False
         self._last_activation_requested = False
         self._activation_starting = False
@@ -830,6 +833,7 @@ class PeerApplicationOwner:
             self._process_warning_reason = self.warning_reason_for_diagnostic(diagnostic)
         self._activation_starting = False
         self.sync_effective_flags()
+        self.sync_local_notice()
         self.presentation_changed()
 
     @staticmethod

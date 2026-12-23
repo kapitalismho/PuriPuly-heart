@@ -14,6 +14,7 @@ class AudioCaptureDiscontinuity:
     kind: CaptureDiscontinuityKind
     observed_at_monotonic_s: float
     lost_source_samples: int | None = None
+    command_pause: bool = False
 
     def __post_init__(self) -> None:
         if self.kind == "known_loss":

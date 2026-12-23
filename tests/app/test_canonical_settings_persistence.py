@@ -1034,7 +1034,7 @@ def test_load_failure_survives_unavailable_logging_sink(tmp_path, monkeypatch):
     monkeypatch.setattr(compat.logger, "log", fail_sink)
     result = compat.load_vnext_settings(tmp_path / "settings.json")
 
-    assert result.status == compat.SettingsPersistenceStatus.PARSE_FAILED
+    assert result.status == compat.SettingsPersistenceStatus.READ_FAILED
     assert result.error.diagnostics.fields["exception_class"] == "PermissionError"
     assert result.error.diagnostics.fields["errno"] == 13
     assert "synthetic" not in str(result.error)

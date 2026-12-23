@@ -6,12 +6,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimePort,
     LocalASRProviderRuntimeSnapshot,
     ProviderRuntimeBuildRequest,
     ProviderRuntimeChannel,
     ProviderRuntimeGpuRecoveryRequest,
+    ProviderRuntimeGpuSnapshot,
     ProviderRuntimeRecoveryChannel,
     ProviderRuntimeRecoveryQuiesce,
     ProviderRuntimeTerminalFailureSink,
@@ -35,6 +37,62 @@ GpuProviderRecoveryAppliedHandler = Callable[
     Awaitable[None],
 ]
 GpuProviderRecoveryFailureHandler = Callable[[], None]
+
+
+@dataclass(frozen=True, slots=True)
+class GpuCaptureSelection:
+    channels: frozenset[ProviderRuntimeChannel] = frozenset()
+    model: str | None = None
+    device: str | None = None
+
+    @classmethod
+    def active(cls, gpu: ProviderRuntimeGpuSnapshot) -> GpuCaptureSelection:
+        return cls(gpu.active_channels, gpu.configured_model_id, gpu.configured_device_id)
+
+    @classmethod
+    def requested(cls, settings: AppSettingsVNext, talk: bool, listen: bool) -> GpuCaptureSelection:
+        models: dict[ProviderRuntimeChannel, str] = {}
+        if talk and (model := LOCAL_GPU_MODEL_BY_PROVIDER.get(settings.intent.stt.provider)):
+            models["self"] = model
+        if listen and (model := LOCAL_GPU_MODEL_BY_PROVIDER.get(settings.intent.peer_stt.provider)):
+            models["peer"] = model
+        unique = set(models.values())
+        return cls(
+            frozenset(models),
+            next(iter(unique)) if len(unique) == 1 else None,
+            settings.intent.stt.gpu_device_id,
+        )
+
+    def after_capture(
+        self, channel: ProviderRuntimeChannel, settings: AppSettingsVNext, enabled: bool
+    ) -> GpuCaptureSelection:
+        provider = settings.intent.stt if channel == "self" else settings.intent.peer_stt
+        if enabled and (model := LOCAL_GPU_MODEL_BY_PROVIDER.get(provider.provider)):
+            return GpuCaptureSelection(
+                self.channels | {channel}, model, settings.intent.stt.gpu_device_id
+            )
+        if channel in self.channels:
+            return GpuCaptureSelection(self.channels - {channel}, self.model, self.device)
+        return self
+
+    def needs_restart(
+        self,
+        requested: GpuCaptureSelection,
+        talk: bool,
+        listen: bool,
+        *,
+        include_device: bool = True,
+    ) -> bool:
+        return bool(
+            self.channels
+            and requested.model is not None
+            and (talk or "self" not in self.channels)
+            and (listen or "peer" not in self.channels)
+            and (
+                (self.model is not None and self.model != requested.model)
+                or (include_device and self.device is not None and self.device != requested.device)
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,7 +236,7 @@ class GpuProviderRecoveryOwner:
                     )
                 for item in sorted(
                     prepared,
-                    key=lambda candidate: (0 if candidate.plan.request.channel == "peer" else 1),
+                    key=lambda candidate: 0 if candidate.plan.request.channel == "peer" else 1,
                 ):
                     await item.plan.adopt(item.failure_handler)
                 await execution.on_applied(channels)
@@ -305,6 +363,7 @@ def _target_readiness_diagnostics(
 
 
 __all__ = [
+    "GpuCaptureSelection",
     "GpuProviderRecoveryAbort",
     "GpuProviderRecoveryAdopt",
     "GpuProviderRecoveryAppliedHandler",

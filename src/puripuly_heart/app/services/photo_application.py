@@ -125,10 +125,6 @@ class PhotoApplicationOwner:
                 )
         return await load_prepared_photo(result, directory=directory)
 
-    def toggle_debug_limited(self) -> bool:
-        self.lifecycle.debug_limited = not self.lifecycle.debug_limited
-        return self.lifecycle.debug_limited
-
     def _interaction(self) -> dict | None:
         if self._wrist_calibration_path is None:
             return None

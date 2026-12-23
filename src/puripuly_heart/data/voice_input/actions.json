@@ -7,14 +7,16 @@
   ],
   "actions": [
     { "name": "/actions/voice/in/trigger", "type": "boolean" },
-    { "name": "/actions/voice/in/grip", "type": "boolean" }
+    { "name": "/actions/voice/in/grip", "type": "boolean" },
+    { "name": "/actions/voice/out/haptic", "type": "vibration", "requirement": "optional" }
   ],
   "localization": [
     {
       "language_tag": "en_us",
       "/actions/voice": "Voice Control",
       "/actions/voice/in/trigger": "Trigger",
-      "/actions/voice/in/grip": "Grip"
+      "/actions/voice/in/grip": "Grip",
+      "/actions/voice/out/haptic": "Haptic Feedback"
     }
   ]
 }

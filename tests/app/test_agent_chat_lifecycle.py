@@ -1228,10 +1228,10 @@ async def test_pending_task_keeps_initiating_call_evidence_and_notice_under_trim
 async def test_actual_verification_callback_preserves_typed_namespace_without_inferring_prose(
     typed,
 ):
-    from puripuly_heart.core.openrouter.authentication import OpenRouterAuthenticationError
-    from puripuly_heart.ui.components.settings.api_key_verification_controller import (
+    from puripuly_heart.app.services.api_key_verification import (
         ApiKeyVerificationController,
     )
+    from puripuly_heart.core.openrouter.authentication import OpenRouterAuthenticationError
 
     transport = Responses(
         answer("Open the secure API field."), answer("Verification result received.")
@@ -1263,8 +1263,6 @@ async def test_actual_verification_callback_preserves_typed_namespace_without_in
             await owner.send("Help verify OpenRouter", diagnostic_id="synthetic-setup")
         ).status == "completed"
         await watch(owner, "openrouter")
-        controller.force_status("success")
-        assert len(transport.requests) == 1
         controller.notify_edit()
         controller.handle_blur(synthetic_key)
         await controller.run_pending()

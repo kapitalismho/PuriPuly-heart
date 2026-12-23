@@ -51,6 +51,7 @@ from tests.providers.offline_backend import OfflineBackendStub
         "disable_after_request",
         "brief_resume",
         "continuous",
+        "decay",
     ],
 )
 async def test_self_pause_translation_requires_confirmed_audio(case, tmp_path, monkeypatch):
@@ -137,7 +138,7 @@ async def test_self_pause_translation_requires_confirmed_audio(case, tmp_path, m
     async def deliver(event):
         await owner.handle_vad_event(ledger.observe_vad_event(event, now_monotonic_s=clock.now()))
 
-    async def feed(samples, speech):
+    async def feed(samples, speech, *, ends_segment=False):
         nonlocal position, sequence
         ranges = (span(sequence, position, position + samples),)
         block = np.full(samples, 0.1 if speech else 0, dtype=np.float32)
@@ -145,7 +146,9 @@ async def test_self_pause_translation_requires_confirmed_audio(case, tmp_path, m
         if not sequence:
             await deliver(SpeechStart(uid, np.empty(0, np.float32), block, chunk_capture=ranges))
         else:
-            await deliver(SpeechChunk(uid, block, ranges, speech_observed=speech))
+            await deliver(
+                SpeechChunk(uid, block, ranges, speech_observed=speech, ends_segment=ends_segment)
+            )
         sequence += 1
         position += samples
 
@@ -168,9 +171,9 @@ async def test_self_pause_translation_requires_confirmed_audio(case, tmp_path, m
             await feed(2560, False)
             await turn_loop()
             assert not sizes and not llm.calls
-        await feed(512, False)
+        await feed(512, False, ends_segment=case == "decay")
         pause_size = position
-        skipped = case in {"disabled", "continuous", "over_budget", "uncancellable"}
+        skipped = case in {"disabled", "continuous", "over_budget", "uncancellable", "decay"}
         previews = [] if skipped else [pause_size]
         if case in {"stale", "skipped_first"}:
             await asyncio.wait_for(first_decode.wait(), 1)
@@ -206,8 +209,13 @@ async def test_self_pause_translation_requires_confirmed_audio(case, tmp_path, m
                 await feed(8000, True)
                 await feed(3072, False)
                 await turn_loop()
-        await feed(4928 if case == "long_budget" else 3328, False)
-        await deliver(SpeechEnd(uid, trailing_silence_ms=config.vad_hangover_ms))
+        if case == "decay":
+            await turn_loop()
+            assert not sizes and not llm.calls
+            await deliver(SpeechEnd(uid, trailing_silence_ms=192, reason="decay"))
+        else:
+            await feed(4928 if case == "long_budget" else 3328, False)
+            await deliver(SpeechEnd(uid, trailing_silence_ms=config.vad_hangover_ms))
         await asyncio.wait_for(final_started.wait(), 1)
         assert not sender.sent
         assert sizes == previews + [position]

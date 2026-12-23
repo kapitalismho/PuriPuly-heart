@@ -7,6 +7,7 @@ from typing import Literal, Protocol
 from uuid import UUID
 
 from puripuly_heart.core.messages import ErrorDiagnostics
+from puripuly_heart.core.runtime.direct_voice_capture import DIRECT_VOICE_PROVIDER_ID
 
 
 class PeerCaptureSessionState(str, Enum):
@@ -140,6 +141,27 @@ class PeerCaptureSessionConfig:
     warmup: bool = True
     endpoint_language: PeerCaptureLanguageFacts | None = None
     gpu_device_id: str = "auto"
+
+    def invalidates_provider(self, previous: PeerCaptureSessionConfig | None) -> bool:
+        return (
+            previous is not None
+            and previous.provider_id == "qwen_audio"
+            and previous.runtime_signature != self.runtime_signature
+        )
+
+    def retains_source(self, previous: PeerCaptureSessionConfig | None) -> bool:
+        return (
+            previous is not None
+            and not self.invalidates_provider(previous)
+            and (
+                previous.runtime_signature == self.runtime_signature
+                or (
+                    self.provider_id != DIRECT_VOICE_PROVIDER_ID
+                    and previous.provider_id != DIRECT_VOICE_PROVIDER_ID
+                    and previous.capture_signature == self.capture_signature
+                )
+            )
+        )
 
     @property
     def backend(self) -> object | None:

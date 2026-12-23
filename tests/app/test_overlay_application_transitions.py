@@ -9,6 +9,9 @@ from uuid import uuid4
 
 import pytest
 
+from puripuly_heart.app.overlay_peer_contract import (
+    build_overlay_peer_consumer_contract_from_state,
+)
 from puripuly_heart.app.ports.ui_models import OverlayPeerPresentationState
 from puripuly_heart.app.services.overlay import overlay_application as overlay_app_module
 from puripuly_heart.app.services.overlay.overlay_application import (
@@ -39,10 +42,8 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureSessionSnapshot,
     PeerCaptureSessionState,
 )
+from puripuly_heart.core.runtime.overlay import OverlayRuntimeHandle
 from puripuly_heart.domain.models import Transcript
-from puripuly_heart.ui.overlay_peer_contract import (
-    build_overlay_peer_consumer_contract_from_state,
-)
 from tests.app.test_overlay_process_manager import FakeOverlayManagedProcess
 
 
@@ -328,6 +329,81 @@ class PeerOverlayHarness:
         assert self.fallback_notices == (
             [True, False] if expected_notices is None else expected_notices
         )
+
+
+class _PrivateNoticeBridge:
+    def __init__(self, *, desktop_runtime_controls_enabled: bool = False) -> None:
+        self.desktop_runtime_controls_enabled = desktop_runtime_controls_enabled
+        self.shown: list[tuple[str, float]] = []
+        self.cleared = 0
+
+    def show_private_notice(self, text: str, *, ttl_s: float) -> None:
+        self.shown.append((text, ttl_s))
+
+    def clear_private_notice(self) -> None:
+        self.cleared += 1
+
+
+def test_overlay_owner_forwards_private_notices_only_to_running_steamvr_renderer() -> None:
+    owner = make_owner(Recorder())
+    bridge = _PrivateNoticeBridge()
+    runtime = OverlayRuntimeHandle()
+    runtime.attach_bridge(bridge)
+    runtime.attach_process_manager(SimpleNamespace(selected_target="steamvr", state="connected"))
+    owner.runtime = runtime
+    owner.active_target = "steamvr"
+    owner.state = "connected"
+
+    assert owner.private_notice_available() is True
+    owner.show_private_notice("Captions ON", ttl_s=1.25)
+    owner.clear_private_notice()
+    assert bridge.shown == [("Captions ON", 1.25)]
+    assert bridge.cleared == 1
+
+    owner.active_target = "desktop"
+    assert owner.private_notice_available() is False
+    owner.show_private_notice("desktop", ttl_s=1.0)
+    owner.clear_private_notice()
+    assert bridge.shown == [("Captions ON", 1.25)]
+    assert bridge.cleared == 1
+
+    owner.active_target = "steamvr"
+    runtime.attach_process_manager(SimpleNamespace(selected_target="desktop", state="connected"))
+    assert owner.private_notice_available() is False
+    owner.show_private_notice("mismatch", ttl_s=1.0)
+    assert len(bridge.shown) == 1
+
+    runtime.attach_process_manager(SimpleNamespace(selected_target="steamvr", state="starting"))
+    assert owner.private_notice_available() is False
+    owner.show_private_notice("starting", ttl_s=1.0)
+    assert len(bridge.shown) == 1
+
+    runtime.attach_process_manager(SimpleNamespace(selected_target="steamvr", state="connected"))
+    owner.state = "starting"
+    assert owner.private_notice_available() is False
+    owner.show_private_notice("not connected", ttl_s=1.0)
+    assert len(bridge.shown) == 1
+
+    owner.state = "connected"
+    runtime._closing = True
+    assert owner.private_notice_available() is False
+    owner.show_private_notice("closing", ttl_s=1.0)
+    assert len(bridge.shown) == 1
+    runtime._closing = False
+
+    desktop_bridge = _PrivateNoticeBridge(desktop_runtime_controls_enabled=True)
+    runtime.attach_bridge(desktop_bridge)
+    assert owner.private_notice_available() is False
+    owner.show_private_notice("desktop bridge", ttl_s=1.0)
+    owner.clear_private_notice()
+    assert desktop_bridge.shown == []
+    assert desktop_bridge.cleared == 0
+
+    owner.runtime = None
+    assert owner.private_notice_available() is False
+    owner.show_private_notice("no runtime", ttl_s=1.0)
+    owner.clear_private_notice()
+    assert owner.private_notice_available() is False
 
 
 def test_overlay_shutdown_failure_reasons_remain_distinct_for_application_consumers() -> None:
@@ -638,7 +714,7 @@ async def test_overlay_selects_target_from_one_snapshot_per_enable(
             assert first["fallback_active"] is True
             desktop_launch = (
                 "desktop",
-                overlay_app_module.DesktopFletOverlayRunner,
+                overlay_app_module.DesktopOverlayRunner,
                 "steamvr_not_running",
             )
             expected = (

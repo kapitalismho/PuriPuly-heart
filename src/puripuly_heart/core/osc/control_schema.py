@@ -49,6 +49,7 @@ INTEGER_CONTROLS: Final[Mapping[str, str]] = MappingProxyType(
         "PuriPuly_PeerASR": "peer_stt.provider",
         "PuriPuly_Translator": "translation.selection",
         "PuriPuly_SelfSrcLang2": "languages.secondary_source_language",
+        "PuriPuly_Preset": "presets.active_slot",
     }
 )
 
@@ -163,6 +164,7 @@ SECONDARY_LANGUAGE_NONE_ID: Final = 255
 SECONDARY_LANGUAGE_IDS: Final[Mapping[int, str]] = MappingProxyType(
     {**LANGUAGE_IDS, SECONDARY_LANGUAGE_NONE_ID: ""}
 )
+PRESET_IDS: Final[Mapping[int, str]] = MappingProxyType({0: "", 1: "1", 2: "2", 3: "3"})
 ASR_ID_BY_PROVIDER: Final[Mapping[str, int]] = MappingProxyType(
     {
         **{value: identifier for identifier, value in ASR_IDS.items()},
@@ -202,6 +204,7 @@ OSC_INTEGER_REGISTRIES: Final[Mapping[str, Mapping[int, str]]] = MappingProxyTyp
         "PuriPuly_PeerASR": ASR_IDS,
         "PuriPuly_Translator": TRANSLATION_MODEL_IDS,
         "PuriPuly_SelfSrcLang2": SECONDARY_LANGUAGE_IDS,
+        "PuriPuly_Preset": PRESET_IDS,
     }
 )
 
@@ -252,6 +255,7 @@ __all__ = [
     "OSC_PARAMETER_ADDRESS_PREFIX",
     "OSC_PARAMETER_DEFINITIONS",
     "OSC_PARAMETER_PREFIX",
+    "PRESET_IDS",
     "SECONDARY_LANGUAGE_IDS",
     "SECONDARY_LANGUAGE_ID_BY_CODE",
     "SECONDARY_LANGUAGE_NONE_ID",

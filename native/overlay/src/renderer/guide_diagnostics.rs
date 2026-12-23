@@ -132,6 +132,7 @@ impl WindowsCaptionRenderer {
                 true,
                 RenderDiagnostics::default(),
                 None,
+                None,
                 |w, b| {
                     if !std::ptr::eq(b, block) {
                         return w.draw_turn(policy, b, prepared, None);

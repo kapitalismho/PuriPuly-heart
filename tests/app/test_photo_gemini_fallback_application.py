@@ -8,7 +8,7 @@ from puripuly_heart.app.ports.settings_view import (
     PhotoGeminiFallbackSettingsIntent,
     PhotoStatusSnapshot,
 )
-from puripuly_heart.app.services.application_control import _photo_availability
+from puripuly_heart.app.services.application_control import photo_availability
 from puripuly_heart.app.services.settings.settings_application import (
     general_settings_snapshot,
     materialize_immediate_settings_intent,
@@ -52,9 +52,12 @@ def test_photo_status_snapshot_exposes_helium_remaining() -> None:
 async def test_photo_gemini_fallback_persists_through_settings_application(tmp_path) -> None:
     app, settings = persistent_application(tmp_path, FakeRuntimeEffects([]))
 
-    result = await app.apply_settings_change(PhotoGeminiFallbackSettingsIntent("flash-lite"))
+    await app.apply_settings(
+        materialize_immediate_settings_intent(
+            settings.require_committed(), PhotoGeminiFallbackSettingsIntent("flash-lite")
+        )
+    )
 
-    assert result.saved
     assert settings.require_committed().intent.photo.gemini_fallback == "flash-lite"
     assert load_vnext_settings(settings.path).settings.intent.photo.gemini_fallback == "flash-lite"
     assert (
@@ -88,7 +91,7 @@ def test_gemini_availability_dims_only_when_helium_and_managed_are_exhausted(
         allowance=25 if managed is not None else None,
         helium_remaining=helium,
     )
-    result = _photo_availability(photo, status)
+    result = photo_availability(photo, status)
     assert result["availability"] == expected
     assert result["helium_remaining"] == helium
     assert result["gemini_fallback"] == fallback

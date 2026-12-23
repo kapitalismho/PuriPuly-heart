@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 
+from puripuly_heart.app.ports.client_messages import Message, UnavailableReason
 from puripuly_heart.app.ports.runtime_apply import RuntimeApplyRequest
 from puripuly_heart.app.ports.settings_runtime_effects import SettingsRuntimeState
 from puripuly_heart.core.diagnostics import safe_exception_fields
@@ -112,10 +113,13 @@ class ProviderRuntimeConvergenceError(RuntimeError):
 
 class PresetHttpExtensionChanged(ProviderRuntimeConvergenceError):
     code = "preset_http_extension_changed"
-    reason = "Translation: the saved HTTP extension changed; restore it or replace this preset."
+    reason = UnavailableReason(
+        Message("availability.preset_extension_changed"),
+        "Translation: the saved HTTP extension changed; restore it or replace this preset.",
+    )
 
     def __init__(self) -> None:
-        super().__init__(self.reason, code=self.code)
+        super().__init__(self.reason.text, code=self.code)
 
 
 class _ProviderRuntimeApplyFailures(RuntimeError):

@@ -335,11 +335,7 @@ def test_owned_finite_labels_survive_projection(component, operation, code, stag
     "code",
     [
         "window_reveal_lost",
-        "window_observation_failed",
-        "window_visibility_unstable",
         "window_bounds_failed",
-        "window_native_ready_failed",
-        "window_identity_failed",
     ],
 )
 def test_native_window_causes_survive_common_projection(code):

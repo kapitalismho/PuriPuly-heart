@@ -1,6 +1,8 @@
 pub mod gesture;
+pub mod haptic;
 
 use gesture::{temple_distance_m, Hand};
+use haptic::HapticPulse;
 pub use openvr_sys as vr;
 use std::ffi::{c_char, CStr, CString};
 use std::io;
@@ -236,6 +238,7 @@ pub struct Input<'a> {
     pub set: vr::VRActiveActionSet_t,
     pub trigger: u64,
     pub grip: u64,
+    pub haptic: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,9 +282,20 @@ impl<'a> Input<'a> {
         };
         let trigger = input_handle!(api, GetActionHandle, c"/actions/voice/in/trigger");
         let grip = input_handle!(api, GetActionHandle, c"/actions/voice/in/grip");
-        let input = Self { api, set, trigger, grip };
+        let haptic = input_handle!(api, GetActionHandle, c"/actions/voice/out/haptic");
+        let input = Self { api, set, trigger, grip, haptic };
         diagnostics.resolved(&input);
         Ok(input)
+    }
+
+    pub fn trigger_haptic(&self, pulse: HapticPulse) -> NativeResult<()> {
+        let error = call!(self.api, TriggerHapticVibrationAction, self.haptic, 0.0,
+            pulse.duration.as_secs_f32(), pulse.frequency_hz, pulse.amplitude,
+            self.set.ulRestrictedToDevice);
+        if error != 0 {
+            return Err(input_fault(error, "TriggerHapticVibrationAction"));
+        }
+        Ok(())
     }
 
     pub fn update(&mut self, controller: u32) -> NativeResult<(Digital, Digital)> {
@@ -456,6 +470,7 @@ mod tests {
                 b"/actions/voice" => 1,
                 b"/actions/voice/in/trigger" => 2,
                 b"/actions/voice/in/grip" => 3,
+                b"/actions/voice/out/haptic" => 6,
                 b"/user/hand/left" => 4,
                 b"/user/hand/right" => 5,
                 _ => return vr::EVRInputError_VRInputError_NameNotFound,
@@ -489,5 +504,56 @@ mod tests {
             assert_eq!(input.update(selected).unwrap(), (Digital::Down, Digital::Down));
             assert_eq!(input.update(other).unwrap(), (Digital::OriginUnknown, Digital::OriginUnknown));
         }
+    }
+
+    #[test]
+    fn haptic_trigger_uses_the_resolved_action_and_selected_hand_source() {
+        use std::sync::Mutex as StdMutex;
+        static CALLS: StdMutex<Vec<(u64, f32, f32, f32, f32, u64)>> = StdMutex::new(Vec::new());
+        unsafe extern "C" fn handle(path: *mut c_char, result: *mut u64) -> vr::EVRInputError {
+            *result = match CStr::from_ptr(path).to_bytes() {
+                b"/actions/voice" => 1,
+                b"/actions/voice/in/trigger" => 2,
+                b"/actions/voice/in/grip" => 3,
+                b"/actions/voice/out/haptic" => 6,
+                b"/user/hand/left" => 4,
+                b"/user/hand/right" => 5,
+                _ => return vr::EVRInputError_VRInputError_NameNotFound,
+            };
+            0
+        }
+        unsafe extern "C" fn trigger(
+            action: u64, start: f32, duration: f32, frequency: f32, amplitude: f32, source: u64,
+        ) -> vr::EVRInputError {
+            if action == 0 {
+                return vr::EVRInputError_VRInputError_InvalidHandle;
+            }
+            CALLS.lock().unwrap().push((action, start, duration, frequency, amplitude, source));
+            0
+        }
+        let api = vr::VR_IVRInput_FnTable {
+            GetActionSetHandle: Some(handle),
+            GetActionHandle: Some(handle),
+            GetInputSourceHandle: Some(handle),
+            TriggerHapticVibrationAction: Some(trigger),
+            ..Default::default()
+        };
+        CALLS.lock().unwrap().clear();
+        for (hand, source) in [(Hand::Left, 4), (Hand::Right, 5)] {
+            let input = Input::resolve(&api, hand, &mut ()).unwrap();
+            input.trigger_haptic(HapticPulse::SOFT).unwrap();
+            let expected = (
+                6,
+                0.0,
+                HapticPulse::SOFT.duration.as_secs_f32(),
+                HapticPulse::SOFT.frequency_hz,
+                HapticPulse::SOFT.amplitude,
+                source,
+            );
+            assert_eq!(CALLS.lock().unwrap().pop(), Some(expected));
+        }
+        let mut input = Input::resolve(&api, Hand::Left, &mut ()).unwrap();
+        input.haptic = 0;
+        assert!(matches!(input.trigger_haptic(HapticPulse::SOFT), Err(Fault::Fatal(_))));
     }
 }

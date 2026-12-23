@@ -85,24 +85,6 @@ def validated_native_url(value: str, region: AlibabaRegion) -> str:
         raise ValueError("Invalid Alibaba native endpoint") from None
 
 
-def validated_websocket_url(value: str, region: AlibabaRegion) -> str:
-    try:
-        parsed = urlsplit(value)
-        if (
-            parsed.scheme != "wss"
-            or parsed.path != "/api-ws/v1/inference"
-            or parsed.query
-            or parsed.fragment
-        ):
-            raise ValueError
-        if parsed.netloc == _SHARED_HOSTS[region]:
-            return f"wss://{_SHARED_HOSTS[region]}/api-ws/v1/inference"
-        host = normalize_api_host(parsed.netloc, region)
-        return f"wss://{host}/api-ws/v1/inference"
-    except ValueError, KeyError:
-        raise ValueError("Invalid Alibaba WebSocket endpoint") from None
-
-
 @dataclass(frozen=True, slots=True)
 class AlibabaRegionalSettings:
     endpoint_mode: AlibabaEndpointMode = "legacy_shared"

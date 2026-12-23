@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
 from puripuly_heart.app.ports.capture_vad_runtime import (
@@ -11,9 +12,9 @@ from puripuly_heart.app.ports.capture_vad_runtime import (
 from puripuly_heart.app.ports.provider_channel_runtime import ProviderChannelResetPort
 from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
-from puripuly_heart.core.audio.diagnostics import AudioFaultProfile, FaultInjectingAudioSource
 from puripuly_heart.core.audio.gate import VrcMicAudioGate
-from puripuly_heart.core.audio.source import AudioSource
+from puripuly_heart.core.audio.levels import AudioLevelTap
+from puripuly_heart.core.audio.source import AudioSourceOpenFailure
 from puripuly_heart.core.clock import Clock
 from puripuly_heart.core.diagnostic_validation import (
     stt_startup_failure_code,
@@ -24,11 +25,13 @@ from puripuly_heart.core.local_asr.local_asr_provider_runtime import (
     LocalASRProviderRuntimePort,
     ProviderRuntimeBuildRequest,
 )
+from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.peer_capture import (
     PeerCaptureAdmission,
     PeerCaptureDiagnostic,
     PeerCaptureSessionConfig,
     PeerCaptureSessionSnapshot,
+    PeerCaptureTargetResolverPort,
 )
 from puripuly_heart.core.runtime.direct_voice_capture import (
     DIRECT_VOICE_PROVIDER_ID,
@@ -86,20 +89,7 @@ def _safe_capture_id(value: str | None, *, allow_admission: bool = False) -> str
 
 @dataclass(frozen=True, slots=True)
 class CaptureDiagnosticsAdapter:
-    debug_allowed: Callable[[], bool]
-    capture_fault_profile: Callable[[], str]
-    log_diagnostic: Callable[[str], None]
     log_basic: Callable[[str], None]
-
-    def wrap_source(self, source: AudioSource) -> AudioSource:
-        return FaultInjectingAudioSource(
-            source=source,
-            fault_profile_provider=lambda: (
-                self.capture_fault_profile()
-                if self.debug_allowed()
-                else AudioFaultProfile.NONE.value
-            ),
-        )
 
     def self_capture(self, diagnostic: SelfCaptureDiagnostic) -> None:
         if (
@@ -137,12 +127,15 @@ class CaptureOwnerFactory:
     clock: Clock
     log_basic: Callable[[str], None]
     log_diagnostic: Callable[[str], None]
-    source_wrapper: Callable[[AudioSource], AudioSource]
     self_state_sink: Callable[[SelfCaptureSessionSnapshot], None]
     self_diagnostic_sink: Callable[[SelfCaptureDiagnostic], None]
     peer_state_sink: Callable[[PeerCaptureSessionSnapshot], None]
     peer_diagnostic_sink: Callable[[PeerCaptureDiagnostic], None]
     local_asr_diagnostic_sink: Callable[[object], None]
+    peer_target_resolver: PeerCaptureTargetResolverPort | None = None
+    level_taps: Mapping[str, AudioLevelTap] = field(
+        default_factory=lambda: {"self": AudioLevelTap(), "peer": AudioLevelTap()}
+    )
     microphone: SharedMicrophone = field(init=False)
 
     def __post_init__(self) -> None:
@@ -150,10 +143,8 @@ class CaptureOwnerFactory:
             self,
             "microphone",
             SharedMicrophone(
-                create_self_capture_source_adapter(
-                    log_diagnostic=self.log_diagnostic,
-                    wrap_source=self.source_wrapper,
-                )
+                create_self_capture_source_adapter(log_diagnostic=self.log_diagnostic),
+                opening=self.level_taps["self"].opening_device,
             ),
         )
 
@@ -172,7 +163,7 @@ class CaptureOwnerFactory:
             admission=self.self_admission,
             provider_request_factory=self.self_provider_request,
             source_factory=self.microphone,
-            vad_factory=create_self_capture_vad_adapter(),
+            vad_factory=create_self_capture_vad_adapter(self.level_taps["self"]),
             run_audio_loop=create_self_capture_audio_loop_adapter(
                 audio_gate_provider=lambda: audio_gate,
                 log_basic=self.log_basic,
@@ -193,6 +184,31 @@ class CaptureOwnerFactory:
         *,
         get_direct_voice: DirectVoiceCaptureFactory[PeerCaptureSessionConfig] | None = None,
     ) -> PeerCaptureSessionOwner:
+        open_source = create_peer_capture_source_adapter(log_diagnostic=self.log_diagnostic)
+
+        async def open_peer_source(config: PeerCaptureSessionConfig, target: object) -> object:
+            source: object | None = None
+
+            def open_device() -> object:
+                nonlocal source
+                try:
+                    source = open_source(config, target)
+                except AudioSourceOpenFailure as exc:
+                    source = exc.source
+                    raise
+                return source
+
+            async with self.level_taps["peer"].opening_device():
+                try:
+                    return await run_owned_thread_call(open_device)
+                except asyncio.CancelledError:
+                    if source is not None:
+                        try:
+                            await source.close()
+                        except Exception as exc:
+                            raise AudioSourceOpenFailure(source, exc) from exc
+                    raise
+
         return compose_peer_capture_session_owner(
             provider_runtime=provider_runtime,
             channel_reset=channel_reset,
@@ -202,14 +218,12 @@ class CaptureOwnerFactory:
                 ),
                 ensure_local_ready=self.admit_peer_local,
             ),
-            target_resolver=create_peer_capture_target_resolver_adapter(),
+            target_resolver=self.peer_target_resolver
+            or create_peer_capture_target_resolver_adapter(),
             clock=self.clock,
             provider_request_factory=self.peer_provider_request,
-            source_factory=create_peer_capture_source_adapter(
-                log_diagnostic=self.log_diagnostic,
-                wrap_source=self.source_wrapper,
-            ),
-            vad_factory=create_peer_capture_vad_adapter(),
+            source_factory=open_peer_source,
+            vad_factory=create_peer_capture_vad_adapter(self.level_taps["peer"]),
             run_audio_loop=create_peer_capture_audio_loop_adapter(
                 log_basic=self.log_basic,
             ),

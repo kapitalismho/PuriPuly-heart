@@ -69,6 +69,20 @@ from tests.core.runtime.test_peer_capture_session import FakeTargetResolver
 from tests.core.runtime.test_self_capture_session import LoopHarness, RecordingSource
 
 
+class _CommandSettings:
+    def __init__(self, harness):
+        self._harness = harness
+
+    @property
+    def canonical(self):
+        return self._harness.settings.canonical
+
+    committed_settings = canonical
+
+    def observe_commits(self, callback):
+        pass
+
+
 def _peer_command_owners(
     peer_provider,
     language,
@@ -195,9 +209,7 @@ def _peer_command_owners(
             retry_peer_process_capture=peer_app.retry_process_capture,
             set_peer_translation_enabled=peer_app.set_enabled,
         ),
-        settings=SimpleNamespace(
-            committed_settings=harness.settings.canonical, observe_commits=lambda callback: None
-        ),
+        settings=_CommandSettings(harness),
         pipeline=SimpleNamespace(
             self_capture=self_capture,
             local_asr_runtime=runtime,

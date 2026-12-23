@@ -108,7 +108,6 @@ class RuntimeHarness:
             warmup=self.warmup,
             teardown=self.teardown,
             message_sink=lambda *_args: None,
-            qq_dialog_sink=lambda: None,
             result_sink=lambda _value: None,
             log_basic=lambda _message: None,
             log_diagnostic=lambda _message: None,
@@ -196,7 +195,7 @@ class RuntimeHarness:
     async def set_stt_enabled(self, enabled):
         return self.set_runtime_bool("PuriPuly_Talk", "self_capture", enabled)
 
-    async def set_peer_translation_enabled(self, enabled):
+    async def set_peer_translation_enabled(self, enabled, *, enable_captions=True):
         return self.set_runtime_bool("PuriPuly_Listen", "peer_capture", enabled)
 
     async def set_overlay_enabled(self, enabled):

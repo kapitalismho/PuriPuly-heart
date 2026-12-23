@@ -144,7 +144,7 @@ def _isolated_user_data_dirs(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _restore_global_logging_and_locale():
-    from puripuly_heart.ui.i18n import get_locale, set_locale
+    from puripuly_heart.core.i18n import get_locale, set_locale
 
     loggers = [logging.getLogger(name or None) for name in _GLOBAL_LOGGER_NAMES]
     handlers = [tuple(logger.handlers) for logger in loggers]

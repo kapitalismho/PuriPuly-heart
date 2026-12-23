@@ -11,7 +11,7 @@ use tokio_tungstenite::{
 };
 
 use crate::manifest::{OverlayManifest, EXPECTED_CONTRACT_VERSION};
-use crate::state::OverlayPresentationSnapshot;
+use crate::state::{OverlayPresentationSnapshot, OverlayPrivateNotice};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum OverlayBridgeEvent {
@@ -26,6 +26,7 @@ pub struct HealthChallenge {
 #[derive(Debug, Clone, PartialEq)]
 pub enum BridgeIncoming {
     Snapshot(OverlayPresentationSnapshot),
+    PrivateNotice(OverlayPrivateNotice),
     Heartbeat,
     Event(OverlayBridgeEvent),
     HealthChallenge(HealthChallenge),
@@ -195,6 +196,11 @@ impl BridgeClient {
                 }))
             }
 
+            "private_notice" => {
+                let notice = serde_json::from_value(Value::Object(map))
+                    .map_err(|error| BridgeError::Protocol(error.to_string()))?;
+                Ok(BridgeIncoming::PrivateNotice(notice))
+            }
             "heartbeat" => Ok(BridgeIncoming::Heartbeat),
             "auth_error" => Err(BridgeError::Auth("bridge rejected session token".into())),
             "shutdown" => Ok(BridgeIncoming::Event(OverlayBridgeEvent::Shutdown)),
@@ -271,6 +277,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn private_notice_message_decodes_with_revision_text_and_lifetime() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            ws.send(Message::Text(
+                json!({
+                    "type": "private_notice",
+                    "revision": 3,
+                    "text": "Captions on",
+                    "ttl_ms": 1200
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .unwrap();
+        });
+        let (stream, _) = connect_async(format!("ws://{address}")).await.unwrap();
+        let mut client = BridgeClient {
+            stream,
+            overlay_instance_id: "test-overlay".into(),
+            runtime_generation: 1,
+        };
+        assert_eq!(
+            client.next_message().await.unwrap(),
+            BridgeIncoming::PrivateNotice(OverlayPrivateNotice {
+                revision: 3,
+                text: Some("Captions on".into()),
+                ttl_ms: 1200,
+            })
+        );
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn read_side_errors_map_to_disconnected_or_protocol() {
         fn io(kind: ErrorKind) -> tokio_tungstenite::tungstenite::Error {
             tokio_tungstenite::tungstenite::Error::Io(std::io::Error::new(kind, "probe"))
@@ -309,6 +352,7 @@ mod tests {
             Message::Text("{\"type\":\"unsupported_probe\"}".into()),
             Message::Text("{\"type\":\"validity_challenge\"}".into()),
             Message::Text("{\"type\":\"validity_response\"}".into()),
+            Message::Text("{\"type\":\"private_notice\",\"revision\":\"bad\",\"ttl_ms\":5}".into()),
             Message::Binary(vec![1, 2, 3].into()),
             Message::Text("not json".into()),
         ] {

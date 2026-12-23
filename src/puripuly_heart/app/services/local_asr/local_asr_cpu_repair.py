@@ -155,15 +155,11 @@ class LocalASRCpuRepairOwner:
         if provider is None:
             return False
         if request.channel == "self":
+            self._emit(LocalASRCpuRepairEffectType.DISABLE_SELF_INTENT)
             self.retain_pending(
                 "self",
-                activation_generation=(
-                    request.activation_generation
-                    if request.activation_generation is not None
-                    else state.self_activation_generation
-                ),
+                activation_generation=self.state_provider().self_activation_generation,
             )
-            self._emit(LocalASRCpuRepairEffectType.DISABLE_SELF_INTENT)
         else:
             self.retain_pending("peer")
         affected_model_ids = request.model_ids

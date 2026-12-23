@@ -262,7 +262,7 @@ class OverlayGenerationStartOwner:
                 "selected_target": request.target,
                 "vr_compatibility_mode": request.vr_compatibility_mode is True,
                 "fallback_reason": request.fallback_reason,
-                "geometry_authority": "flet" if request.desktop else "native",
+                "geometry_authority": "client" if request.desktop else "native",
                 "graceful_shutdown_request": bridge.broadcast_shutdown,
                 "defer_startup_cleanup": not request.desktop,
             }

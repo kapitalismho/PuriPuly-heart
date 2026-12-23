@@ -31,6 +31,35 @@ from puripuly_heart.config.translation_values import (
 from puripuly_heart.config.voice_routing import with_self_voice_route
 
 
+def test_preset_carries_second_self_source_and_legacy_slot_keeps_the_current_one() -> None:
+    base = AppSettingsVNext()
+    with_second = replace(
+        base,
+        intent=replace(
+            base.intent,
+            languages=replace(base.intent.languages, secondary_source_language="ja"),
+        ),
+    )
+    configured = snapshot_preset(with_second)
+    legacy = snapshot_preset(base)
+    del legacy["languages"]["secondary_source_language"]
+    raw = to_dict(base)
+    slots = raw["intent"]["presets"]["slots"]
+    slots[0].update(configuration=configured, revision=1)
+    slots[1].update(configuration=legacy, revision=1)
+    first, second, _ = from_dict(raw).intent.presets.slots
+
+    assert not first.invalid_configuration and not second.invalid_configuration
+    assert materialize_preset(base, first.configuration).intent.languages == (
+        with_second.intent.languages
+    )
+    assert preset_matches(with_second, first.configuration)
+    assert not preset_matches(base, first.configuration)
+    kept = materialize_preset(with_second, second.configuration)
+    assert kept.intent.languages.secondary_source_language == "ja"
+    assert preset_matches(with_second, second.configuration)
+
+
 @pytest.mark.parametrize(("version", "hangover"), [(60, 400), (61, 500)])
 def test_previous_settings_migrate_to_empty_stable_slots_once(tmp_path, version, hangover) -> None:
     path = tmp_path / "settings.json"

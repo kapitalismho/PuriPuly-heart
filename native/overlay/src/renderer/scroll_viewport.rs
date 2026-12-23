@@ -276,6 +276,7 @@ impl WindowsCaptionRenderer {
             texture: TextureHandle::D3D11(self.back().0.clone()),
             output: None,
             shift: 0.,
+            has_private_notice: false,
             data: FrameData::Direct(FrameInfo {
                 width: WIDTH,
                 height: g.height,
@@ -297,6 +298,8 @@ impl WindowsCaptionRenderer {
         source: &ScrollSource,
         shifts: [f64; 2],
         opacity: [f32; 2],
+        policy: &CaptionLayoutPolicy,
+        private_notice: Option<&str>,
     ) -> Result<TextureHandle, CaptionRenderError> {
         let split =
             source.turn_ink(1).is_some() && (shifts[0] != shifts[1] || opacity[0] != opacity[1]);
@@ -312,70 +315,84 @@ impl WindowsCaptionRenderer {
         }
         let g = self.viewport.geometry.expect("prepared viewport geometry");
         self.ensure_viewport_back(g)?;
+        let private_notice_visual = private_notice
+            .map(|text| self.private_notice_visual(policy, text))
+            .transpose()?;
         let (texture, target) = self.back();
-        if !source.canonical_exception() {
+        if !source.canonical_exception() || private_notice_visual.is_some() {
             let dc = &self.d2d_context;
             unsafe {
                 dc.SetTarget(target);
                 dc.SetDpi(96., 96.);
                 dc.BeginDraw();
-                dc.Clear(Some(&D2D1_COLOR_F::default()));
-                if let Some(source_top) = source.column_source_top() {
-                    let column = source.column_ink();
-                    for i in 0..=usize::from(split) {
-                        let (top, bottom) = if split {
-                            source.turn_ink(i).unwrap()
-                        } else {
-                            column
-                        };
-                        let y = top as f64 + shifts[i];
-                        if y >= g.height as f64
-                            || bottom as f64 + shifts[i] <= 0.
-                            || opacity[i] == 0.
-                        {
-                            continue;
-                        }
-                        let source_top = source_top as i32 + top - column.0;
-                        let height = (bottom - top) as f32;
-                        let (left, right) = match &self.viewport.mode {
-                            Mode::Caption { horizontal_ink, .. } if !near_sampler_tie(shifts[i], g) => {
-                                if !split && source.turn_ink(1).is_some() {
-                                    let [a, b] = horizontal_ink;
-                                    (a.0.min(b.0), a.1.max(b.1))
-                                } else {
-                                    horizontal_ink[i]
-                                }
+                if !source.canonical_exception() {
+                    dc.Clear(Some(&D2D1_COLOR_F::default()));
+                    if let Some(source_top) = source.column_source_top() {
+                        let column = source.column_ink();
+                        for i in 0..=usize::from(split) {
+                            let (top, bottom) = if split {
+                                source.turn_ink(i).unwrap()
+                            } else {
+                                column
+                            };
+                            let y = top as f64 + shifts[i];
+                            if y >= g.height as f64
+                                || bottom as f64 + shifts[i] <= 0.
+                                || opacity[i] == 0.
+                            {
+                                continue;
                             }
-                            _ => (0., WIDTH as f32),
-                        };
-                        if left >= right {
-                            continue;
+                            let source_top = source_top as i32 + top - column.0;
+                            let height = (bottom - top) as f32;
+                            let (left, right) = match &self.viewport.mode {
+                                Mode::Caption { horizontal_ink, .. }
+                                    if !near_sampler_tie(shifts[i], g) =>
+                                {
+                                    if !split && source.turn_ink(1).is_some() {
+                                        let [a, b] = horizontal_ink;
+                                        (a.0.min(b.0), a.1.max(b.1))
+                                    } else {
+                                        horizontal_ink[i]
+                                    }
+                                }
+                                _ => (0., WIDTH as f32),
+                            };
+                            if left >= right {
+                                continue;
+                            }
+                            let dst = D2D_RECT_F {
+                                left,
+                                top: y as f32,
+                                right,
+                                bottom: (y + f64::from(height)) as f32,
+                            };
+                            let src = D2D_RECT_F {
+                                left,
+                                top: source_top as f32,
+                                right,
+                                bottom: source_top as f32 + height,
+                            };
+                            dc.DrawBitmap(
+                                &self.viewport.column.as_ref().unwrap().1,
+                                Some(&dst),
+                                opacity[i],
+                                D2D1_INTERPOLATION_MODE_LINEAR,
+                                Some(&src),
+                                None,
+                            );
                         }
-                        let dst = D2D_RECT_F {
-                            left,
-                            top: y as f32,
-                            right,
-                            bottom: (y + f64::from(height)) as f32,
-                        };
-                        let src = D2D_RECT_F {
-                            left,
-                            top: source_top as f32,
-                            right,
-                            bottom: source_top as f32 + height,
-                        };
-                        dc.DrawBitmap(
-                            &self.viewport.column.as_ref().unwrap().1,
-                            Some(&dst),
-                            opacity[i],
-                            D2D1_INTERPOLATION_MODE_LINEAR,
-                            Some(&src),
-                            None,
-                        );
+                    }
+                    if let Some(band) = source.layout().speaker_divider {
+                        dc.SetDpi(96. * SCALE, 96. * SCALE);
+                        self.draw_speaker_divider(band);
                     }
                 }
-                if let Some(band) = source.layout().speaker_divider {
+                if let Some(private_notice_visual) = private_notice_visual.as_ref() {
                     dc.SetDpi(96. * SCALE, 96. * SCALE);
-                    self.draw_speaker_divider(band);
+                    self.draw_private_notice(
+                        private_notice_visual,
+                        source.layout().surface_height_px as f32,
+                    );
                 }
                 let end = dc.EndDraw(None, None);
                 dc.SetDpi(96., 96.);

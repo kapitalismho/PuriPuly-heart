@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast
+from typing import Protocol, cast
 from weakref import ReferenceType, ref
 
 from puripuly_heart.app.ports.managed_gemma_translation import (
@@ -14,6 +14,7 @@ from puripuly_heart.app.ports.translation_runtime_configuration import (
     TranslationRuntimeSettingsValues,
 )
 from puripuly_heart.app.services.canonical_settings_persistence import SettingsOwner
+from puripuly_heart.app.services.gpu_provider_recovery import GpuCaptureSelection
 from puripuly_heart.app.services.managed_gemma_translation import ManagedGemmaTranslationOwner
 from puripuly_heart.app.services.peer_application import PeerApplicationOwner, PeerApplicationState
 from puripuly_heart.app.services.provider.provider_runtime_apply import (
@@ -39,7 +40,6 @@ from puripuly_heart.config.voice_routing import uses_direct_voice
 from puripuly_heart.core.chatgpt.session import ChatGptAccessTokenPort
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry, LoadedHttpExtension
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import LocalASRProviderRuntimePort
-from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_GPU_MODEL_BY_PROVIDER
 from puripuly_heart.core.observability import ProviderObservationPort
 from puripuly_heart.core.orchestrator.configuration import (
     TranslationRuntimeConfigurationPort,
@@ -424,6 +424,10 @@ class ProviderRuntimeEffects:
             self.failure_sink("STT backend not available")
 
 
+class EnsureSelectedTranslation(Protocol):
+    def __call__(self, authorize: Callable[[], None] | None = None) -> Awaitable[bool]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderRuntimeComponents:
     runtime: ProviderRuntimeOwner
@@ -434,7 +438,7 @@ class ProviderRuntimeComponents:
     capture_signatures_before_canonical_mutation: Callable[[], None]
     translation_provider_bound: Callable[[AppSettingsVNext], bool]
     translation_provider_ready: Callable[[AppSettingsVNext], bool]
-    ensure_selected_translation: Callable[[], Awaitable[bool]]
+    ensure_selected_translation: EnsureSelectedTranslation
 
 
 def compose_provider_runtime(
@@ -540,31 +544,11 @@ def compose_provider_runtime(
         owner = self_capture_provider()
         self_desired = owner is not None and owner.snapshot.desired_active
         peer_desired = peer().desired_active(peer_state(current))
-        if preset and (
-            ("self" in gpu.active_channels and not self_desired)
-            or ("peer" in gpu.active_channels and not peer_desired)
-        ):
-            return False
-        self_model = (
-            LOCAL_GPU_MODEL_BY_PROVIDER.get(current.intent.stt.provider)
-            if self_desired or "self" in gpu.active_channels
-            else None
-        )
-        peer_model = (
-            LOCAL_GPU_MODEL_BY_PROVIDER.get(current.intent.peer_stt.provider)
-            if peer_desired or "peer" in gpu.active_channels
-            else None
-        )
-        if self_model and peer_model and self_model != peer_model:
-            return False
-        requested_model = self_model or peer_model
-        return requested_model is not None and (
-            (gpu.configured_model_id is not None and gpu.configured_model_id != requested_model)
-            or (
-                preset
-                and gpu.configured_device_id is not None
-                and gpu.configured_device_id != current.intent.stt.gpu_device_id
-            )
+        talk = self_desired or (not preset and "self" in gpu.active_channels)
+        listen = peer_desired or (not preset and "peer" in gpu.active_channels)
+        requested = GpuCaptureSelection.requested(current, talk, listen)
+        return GpuCaptureSelection.active(gpu).needs_restart(
+            requested, talk, listen, include_device=preset
         )
 
     def settings_gpu_restart_required(current: object, next_value: object) -> bool:
@@ -644,6 +628,7 @@ def compose_provider_runtime(
         *,
         require_current: bool = False,
         http_extension: LoadedHttpExtension | None = None,
+        authorize: Callable[[], None] | None = None,
     ) -> LlmProviderRebuildContext | None:
         runtime = llm_runtime_provider()
         if current is None or runtime is None:
@@ -652,6 +637,8 @@ def compose_provider_runtime(
         expected = llm_signature(canonical, http_extension=http_extension)
 
         def require_current_binding() -> None:
+            if authorize is not None:
+                authorize()
             if http_extension is not None and not preset_extension_current(http_extension):
                 raise PresetHttpExtensionChanged
             if require_current:
@@ -673,7 +660,7 @@ def compose_provider_runtime(
 
             try:
                 require_current_binding()
-                if http_extension is None:
+                if http_extension is None and authorize is None:
                     handed_off = True
                     previous = await runtime.replace_provider(provider, start=False)
                 else:
@@ -842,14 +829,16 @@ def compose_provider_runtime(
         retry_sink=signature_state.mark_llm_retry,
     )
 
-    async def ensure_selected_translation() -> bool:
+    async def ensure_selected_translation(authorize: Callable[[], None] | None = None) -> bool:
+        if authorize is not None:
+            authorize()
         current = settings.committed_settings
         if current is None:
             return False
         if translation_provider_matches(current):
             return True
         await llm_rebuild.rebuild_with_context(
-            llm_context(current, require_current=True), refresh_usage=False
+            llm_context(current, require_current=True, authorize=authorize), refresh_usage=False
         )
         current = settings.committed_settings
         return current is not None and translation_provider_matches(current)

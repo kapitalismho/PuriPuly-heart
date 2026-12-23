@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import logging
 import queue
+import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Callable
@@ -132,6 +133,9 @@ class ProcTapProcessAudioCaptureFactory:
     ) -> ProcessAudioCapturePort:
         if not self.platform_availability().available:
             raise ProcessAudioCaptureUnavailableError("process capture platform is unavailable")
+        from puripuly_heart.core.audio import proctap_converter
+
+        sys.modules.setdefault("proctap.backends.converter", proctap_converter)
         module = importlib.import_module("proctap")
         capture_type = getattr(module, "ProcessAudioCapture")
         capture = _ProcTapProcessAudioCapture(capture_type(pid, on_data=on_data))

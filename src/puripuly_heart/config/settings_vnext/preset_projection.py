@@ -17,6 +17,7 @@ _FIELDS = {
         "source_language": None,
         "target_language": None,
         "secondary_target_language": None,
+        "secondary_source_language": None,
         "peer_source_language": None,
         "peer_target_language": None,
         "peer_source_mode": None,
@@ -88,6 +89,7 @@ _LATER_FIELD_DEFAULTS = {
     "peer_voice_route": ASR_LLM_VOICE_ROUTE,
 }
 _OPTION_FIELDS = {"extra", "extra_body"}
+_LEGACY_OPTIONAL_FIELDS = {"secondary_source_language"}
 _URL_FIELDS = {"endpoint", "base_url"}
 _SECRET_MARKERS = (
     "apikey",
@@ -193,9 +195,15 @@ def contains_private_provider_options(value: object) -> bool:
     return isinstance(value, str) and contains_private_transport_value(value)
 
 
+def _absent(snapshot, key: str) -> bool:
+    return isinstance(snapshot, Mapping) and key in _LEGACY_OPTIONAL_FIELDS and key not in snapshot
+
+
 def _project(value, fields) -> dict[str, object]:
     projected = {}
     for key, nested in fields.items():
+        if _absent(value, key):
+            continue
         if not isinstance(value, Mapping):
             item = getattr(value, key)
         elif key in _LATER_FIELD_DEFAULTS:
@@ -237,6 +245,8 @@ def _matches(current, snapshot, fields) -> bool:
     if current is snapshot:
         return True
     for key, nested in fields.items():
+        if _absent(snapshot, key):
+            continue
         old = getattr(current, key)
         saved = snapshot[key] if isinstance(snapshot, Mapping) else getattr(snapshot, key)
         if old != saved if nested is None else not _matches(old, saved, nested):
@@ -247,6 +257,8 @@ def _matches(current, snapshot, fields) -> bool:
 def _replace(current, snapshot, fields):
     changed = {}
     for key, nested in fields.items():
+        if _absent(snapshot, key):
+            continue
         old, saved = getattr(current, key), snapshot[key]
         if nested is not None:
             candidate = _replace(old, saved, nested)

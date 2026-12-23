@@ -5,6 +5,7 @@ import logging
 import threading
 from collections import deque
 from collections.abc import Awaitable, Callable
+from contextvars import Context, copy_context
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -87,6 +88,14 @@ class ManagedGemmaActivation:
     release: Callable[[], Awaitable[None]]
 
 
+@dataclass(frozen=True, slots=True)
+class _TranslationDemand:
+    key: tuple
+    is_current: Callable[[], bool]
+    synchronize: Callable[[], Awaitable[None]]
+    context: Context
+
+
 class ManagedGemmaTranslationOwner:
     def __init__(
         self,
@@ -110,6 +119,10 @@ class ManagedGemmaTranslationOwner:
         self._generation = 0
         self._cancel_event: threading.Event | None = None
         self._prepare_task: asyncio.Task[ManagedGemmaReadiness] | None = None
+        self._prepare_caller: asyncio.Task | None = None
+        self._demand: _TranslationDemand | None = None
+        self._demand_task: asyncio.Task[None] | None = None
+        self._optional_generation: int | None = None
         self._asset_task: asyncio.Task[InstalledGemmaManifest] | None = None
         self._asset_cancel_event: threading.Event | None = None
         self._asset_model_id: str | None = None
@@ -246,6 +259,7 @@ class ManagedGemmaTranslationOwner:
         *,
         existing_only: bool = False,
     ) -> ManagedGemmaActivation:
+        self._admit_model_operation()
         backend = selection.backend
         identity = current_diagnostic_operation()
         if self._asset_task is not None:
@@ -259,15 +273,18 @@ class ManagedGemmaTranslationOwner:
                 raise GemmaProvisioningError(
                     "Another model task is active", failure_code="task_busy"
                 )
+            self._admit_model_operation()
             self._generation += 1
             generation = self._generation
+            optional = asyncio.current_task() is self._demand_task
+            self._optional_generation = generation if optional else None
             cancel_event = threading.Event()
             self._cancel_event = cancel_event
             self._selected_model_id = selection.model_id
             self._publish("checking", backend=backend, progress_percent=None)
 
             def on_status(update: GemmaProvisioningUpdate) -> None:
-                if generation != self._generation:
+                if generation != self._generation or cancel_event.is_set():
                     return
                 state = "downloading" if update.state == "downloading" else "preparing"
                 self._publish(
@@ -304,10 +321,12 @@ class ManagedGemmaTranslationOwner:
                 name=f"prepare-{generation}",
             )
             self._prepare_task = task
+            self._prepare_caller = asyncio.current_task()
             try:
                 readiness = await task
             except asyncio.CancelledError as exc:
                 if asyncio.current_task() is not None and asyncio.current_task().cancelling():
+                    self._publish("cancelled", backend=backend, progress_percent=None)
                     raise
                 history = getattr(exc, "secondary_diagnostics", ())
                 self._publish(
@@ -339,9 +358,10 @@ class ManagedGemmaTranslationOwner:
             finally:
                 if self._prepare_task is task:
                     self._prepare_task = None
+                    self._prepare_caller = None
                 if self._cancel_event is cancel_event:
                     self._cancel_event = None
-            if generation != self._generation or self._closed:
+            if generation != self._generation or self._closed or cancel_event.is_set():
                 await self._runtime.release()
                 raise GemmaProvisioningCancelled("Gemma model activation was superseded")
             self._active_generation = generation
@@ -521,22 +541,80 @@ class ManagedGemmaTranslationOwner:
     def schedule_demand_sync(
         self,
         *,
-        desired: bool,
-        selection: ManagedGemmaTranslationSelection | None = None,
+        key: tuple,
+        is_current: Callable[[], bool],
+        synchronize: Callable[[], Awaitable[None]],
     ) -> None:
+        if self._closed or (self._demand is not None and self._demand.key == key):
+            return
+        self.retire_demand_sync()
+        self._demand = _TranslationDemand(key, is_current, synchronize, copy_context())
+        if self._demand_task is None:
+            self._start_demand()
+
+    def _start_demand(self) -> None:
+        demand = self._demand
+        if demand is None or not demand.is_current() or self._closed:
+            self._demand = None
+            return
+
         async def run() -> None:
-            if self._closed:
-                return
-            if desired:
-                if selection is None:
-                    return
-                await self.prepare(selection)
-                return
+            self.require_current_demand()
+            await demand.synchronize()
+
+        task = demand.context.run(start_lifecycle_task, self._task_scope, run(), name="demand-sync")
+        self._demand_task = task
+
+        def settled(_: asyncio.Task) -> None:
+            self._demand_task = None
+            if self._demand is demand:
+                self._demand = None
+            else:
+                self._start_demand()
+
+        task.add_done_callback(settled)
+
+    def require_current_demand(self) -> None:
+        task = self._demand_task
+        if (
+            task is None
+            or task is not asyncio.current_task()
+            or task.cancelling()
+            or self._closed
+            or self._demand is None
+            or not self._demand.is_current()
+        ):
+            raise asyncio.CancelledError
+
+    def retire_obsolete_demand(self) -> None:
+        if self._demand is not None and not self._demand.is_current():
+            self.retire_demand_sync()
+
+    def retire_demand_sync(self) -> None:
+        self._demand = None
+        task = self._demand_task
+        if task is not None and not task.done() and not task.cancelling():
+            if self._prepare_caller is task and self._cancel_event is not None:
+                self._cancel_event.set()
+            task.cancel()
+
+    def _admit_model_operation(self) -> None:
+        if asyncio.current_task() is self._demand_task:
+            self.require_current_demand()
+        else:
+            self.retire_demand_sync()
+
+    async def release_optional_demand(self) -> None:
+        self.require_current_demand()
+        if self._prepare_task is None and self._generation in (
+            self._active_generation,
+            self._optional_generation,
+        ):
             await self.deactivate(linger=True)
 
-        start_lifecycle_task(self._task_scope, run(), name="demand-sync")
-
     async def deactivate(self, *, linger: bool = False) -> None:
+        self._admit_model_operation()
+        self._optional_generation = None
         self._generation += 1
         self._active_generation = None
         task = self._prepare_task
@@ -562,6 +640,7 @@ class ManagedGemmaTranslationOwner:
             await self._runtime.close()
             return
         self._closed = True
+        self.retire_demand_sync()
         self._generation += 1
         self._active_generation = None
         self.cancel()

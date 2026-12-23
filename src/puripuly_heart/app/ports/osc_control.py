@@ -26,6 +26,7 @@ from puripuly_heart.core.osc.control_schema import (
     OSC_PARAMETER_ADDRESS_PREFIX,
     OSC_PARAMETER_DEFINITIONS,
     OSC_PARAMETER_PREFIX,
+    PRESET_IDS,
     SECONDARY_LANGUAGE_ID_BY_CODE,
     SECONDARY_LANGUAGE_IDS,
     SECONDARY_LANGUAGE_NONE_ID,
@@ -94,6 +95,8 @@ class OscControlApplicationPort(Protocol):
 
     async def set_chatbox_source(self, enabled: bool) -> object: ...
 
+    async def apply_preset(self, slot: int) -> object: ...
+
 
 __all__ = [
     "ASR_IDS",
@@ -111,6 +114,7 @@ __all__ = [
     "OSC_PARAMETER_ADDRESS_PREFIX",
     "OSC_PARAMETER_DEFINITIONS",
     "OSC_PARAMETER_PREFIX",
+    "PRESET_IDS",
     "SECONDARY_LANGUAGE_IDS",
     "SECONDARY_LANGUAGE_ID_BY_CODE",
     "SECONDARY_LANGUAGE_NONE_ID",

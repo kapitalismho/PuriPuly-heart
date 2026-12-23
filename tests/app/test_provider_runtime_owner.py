@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +20,13 @@ from puripuly_heart.app.services.translation_enable import (
     TranslationEnableOwner,
     TranslationEnableState,
 )
+from puripuly_heart.app.wiring.wiring_provider_runtime_policy import build_llm_provider_signature
+from puripuly_heart.app.wiring.wiring_stt_factory import (
+    build_peer_stt_provider_signature_from_vnext,
+    build_self_stt_provider_signature_from_vnext,
+)
+from puripuly_heart.config.alibaba_connection import AlibabaRegionalSettings
+from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.runtime.provider_handle import ProviderRuntimeHandle
 
@@ -513,7 +520,6 @@ async def test_managed_provider_rebuild_enables_replacement_while_byok_llm_close
         clear_context=lambda: context_clears.append("clear"),
         warmup=lambda: _record_async([], "warmup"),
         message_sink=lambda _key, _values: None,
-        qq_dialog_sink=lambda: None,
         result_sink=lambda _result: None,
         log_basic=lambda _message: None,
         log_diagnostic=lambda _message: None,
@@ -620,3 +626,93 @@ async def test_llm_replace_failure_invalidates_identity_before_propagating() -> 
     assert failure.value is original
     assert signatures == ["previous-profile", "retry-required"]
     assert messages == []
+
+
+@pytest.mark.asyncio
+async def test_runtime_plan_replaces_only_affected_qwen_clients() -> None:
+    initial = AppSettingsVNext()
+    previous = replace(
+        initial,
+        intent=replace(
+            initial.intent,
+            translation=replace(
+                initial.intent.translation, model="qwen38_flash", connection="official_byok"
+            ),
+            stt=replace(initial.intent.stt, provider="qwen_audio"),
+            peer_stt=replace(initial.intent.peer_stt, provider="qwen_audio"),
+        ),
+    )
+    qwen = previous.intent.translation.qwen
+    regional = AlibabaRegionalSettings(
+        "workspace_dedicated", "work-123.cn-beijing.maas.aliyuncs.com", 1
+    )
+    next_settings = replace(
+        previous,
+        intent=replace(
+            previous.intent,
+            translation=replace(
+                previous.intent.translation,
+                qwen=replace(qwen, beijing=regional),
+            ),
+        ),
+    )
+    events = []
+
+    async def record(value):
+        events.append(value)
+
+    self_signature = build_self_stt_provider_signature_from_vnext
+    peer_signature = build_peer_stt_provider_signature_from_vnext
+    llm_signature = build_llm_provider_signature
+    owner = ProviderRuntimeOwner(
+        state_provider=lambda _: ProviderRuntimeState(True, True, True, True, True, True),
+        common_effect=lambda _: events.append("settings"),
+        rebuild_llm=lambda _settings: record("llm"),
+        recover_gpu=lambda _settings, _plan: record("gpu"),
+        refresh_peer=lambda _settings: record("peer"),
+        refresh_self_stt=lambda _settings: record("self"),
+        signature_sink=lambda _: events.append("signatures"),
+        current_settings_provider=lambda: previous,
+        signature_cache_provider=lambda: (
+            self_signature(previous),
+            peer_signature(previous),
+            llm_signature(previous),
+        ),
+        self_signature_builder=self_signature,
+        peer_signature_builder=lambda settings, _: peer_signature(settings),
+        llm_signature_builder=llm_signature,
+        gpu_restart_decision=lambda _previous, _next: False,
+    )
+    plan = owner.build_plan(next_settings, force_rebuild_llm=False)
+    assert plan.should_rebuild_llm and plan.should_refresh_self_stt and plan.should_refresh_peer
+    await owner.apply(next_settings, plan)
+    assert events == ["settings", "llm", "peer", "self", "signatures"]
+
+    unaffected = replace(
+        previous,
+        intent=replace(
+            previous.intent,
+            translation=initial.intent.translation,
+            stt=initial.intent.stt,
+            peer_stt=initial.intent.peer_stt,
+        ),
+    )
+    changed_unselected = replace(
+        unaffected,
+        intent=replace(
+            unaffected.intent,
+            translation=replace(
+                unaffected.intent.translation, qwen=replace(qwen, beijing=regional)
+            ),
+        ),
+    )
+    owner.current_settings_provider = lambda: unaffected
+    owner.signature_cache_provider = lambda: (
+        self_signature(unaffected),
+        peer_signature(unaffected),
+        llm_signature(unaffected),
+    )
+    idle_plan = owner.build_plan(changed_unselected, force_rebuild_llm=False)
+    assert not idle_plan.should_rebuild_llm
+    assert not idle_plan.should_refresh_self_stt
+    assert not idle_plan.should_refresh_peer

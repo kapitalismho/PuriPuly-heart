@@ -378,7 +378,6 @@ def compose_managed_account(
     dashboard_sink: Callable[[bool], None],
     starting_sink: Callable[[bool], None] | None = None,
     message_sink: Callable[[str, Mapping[str, object]], None],
-    qq_dialog_sink: Callable[[], None],
     founder_dialog: Callable[[], bool],
     failure_route: Callable[[str], None],
     log_basic: Callable[[str], None],
@@ -388,7 +387,7 @@ def compose_managed_account(
     diagnostic_warning_sink: Callable[[str, BaseException | None], None],
     runtime_state_changed: Callable[[], None] | None = None,
     managed_gemma: ManagedGemmaTranslationOwner | None = None,
-    sync_local_translation_demand: Callable[[], Awaitable[None]] | None = None,
+    sync_local_translation_demand: Callable[[bool], Awaitable[None]] | None = None,
     installation_auth: InstallationAuth | None = None,
     direct_voice_state: Callable[[], tuple[bool, bool]] | None = None,
     sync_direct_voice: Callable[[], Awaitable[None]] | None = None,
@@ -482,7 +481,7 @@ def compose_managed_account(
             and managed_gemma is not None
         ):
             if sync_local_translation_demand is not None:
-                await sync_local_translation_demand()
+                await sync_local_translation_demand(True)
             else:
                 await managed_gemma.prepare(managed_gemma_selection(current))
             return
@@ -490,7 +489,7 @@ def compose_managed_account(
 
     async def teardown_translation() -> None:
         if sync_local_translation_demand is not None:
-            await sync_local_translation_demand()
+            await sync_local_translation_demand(False)
             return
         if managed_gemma is not None:
             await managed_gemma.deactivate(linger=True)
@@ -531,7 +530,6 @@ def compose_managed_account(
         clear_context=runtime.clear_context,
         warmup=warmup_translation,
         message_sink=message_sink,
-        qq_dialog_sink=qq_dialog_sink,
         result_sink=results.set,
         log_basic=log_basic,
         log_diagnostic=log_diagnostic,

@@ -72,6 +72,10 @@ class FakeApplication:
     async def set_chatbox_source(self, enabled: bool) -> object:
         self.calls.append(("chatbox_source", enabled))
 
+    async def apply_preset(self, slot: int) -> object:
+        self.calls.append(("preset", slot))
+        return None
+
 
 class RejectingApplication(FakeApplication):
     def __init__(self, result: object) -> None:
@@ -718,6 +722,48 @@ async def test_router_rechecks_generation_after_outbound_publication() -> None:
     assert result.error == "router_disabled"
     assert projected == []
     await router.close()
+
+
+@pytest.mark.asyncio
+async def test_router_routes_preset_selector_and_ignores_zero() -> None:
+    application = FakeApplication()
+    router = OscControlRouter(application)
+    try:
+        for slot in (1, 2, 3):
+            result = await router.dispatch_packet(
+                "/avatar/parameters/PuriPuly_Preset",
+                slot,
+            )
+            assert result.applied is True
+        ignored = await router.dispatch_packet("/avatar/parameters/PuriPuly_Preset", 0)
+
+        assert ignored.applied is True
+        assert ignored.error is None
+        assert application.calls == [("preset", 1), ("preset", 2), ("preset", 3)]
+    finally:
+        await router.close()
+
+
+@pytest.mark.asyncio
+async def test_router_rejects_out_of_range_preset_and_corrects_full_state() -> None:
+    application = FakeApplication()
+    full_republishes = 0
+
+    def republish_full() -> None:
+        nonlocal full_republishes
+        full_republishes += 1
+
+    router = OscControlRouter(
+        application,
+        canonical_state_full_republisher=republish_full,
+    )
+    try:
+        assert router.handle_packet("/avatar/parameters/PuriPuly_Preset", 4) is False
+
+        assert full_republishes == 1
+        assert application.calls == []
+    finally:
+        await router.close()
 
 
 @pytest.mark.asyncio

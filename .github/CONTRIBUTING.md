@@ -11,11 +11,11 @@ Start with [Development](../README.md#development) for setup and run commands. U
 
 ## PR verification
 
-The [PR workflow](workflows/pr-ci.yml) owns check commands, tool versions, and test selections. New tests must belong to a declared selection. Use `--locked` for verification; do not regenerate `uv.lock` during checks.
+The [PR workflow](workflows/pr-ci.yml) owns check commands, tool versions, and test selections. The [Flutter client workflow](workflows/flutter-client.yml) does the same for [`src/puripuly_heart/client/`](../src/puripuly_heart/client/): run `flutter analyze` and `flutter test` there with the pinned Flutter version. New tests must belong to a declared selection. Use `--locked` for verification; do not regenerate `uv.lock` during checks.
 
 Test observable behavior with isolated state. External integrations require their own setup. Synthetic checks do not establish real device, model, or installed-product behavior; report what actually ran and any verification gaps.
 
-Maintained repository tools are tracked under [`scripts/ci/`](../scripts/ci/) and [`scripts/release/`](../scripts/release/); reusable ASR benchmarks live under [`benchmarks/asr/`](../benchmarks/asr/README.md). These tool directories do not need ignore-rule allowlists. Put new disposable or personal scripts in ignored `scripts/local/` or `.tmp/`, never credentials in maintained tools. Existing root-level personal scripts remain individually ignored until their ownership is resolved. See the [workspace cleanup record](../docs/workspace-cleanup.md) for preservation boundaries and retired experiment commands.
+Maintained repository tools are tracked under [`scripts/ci/`](../scripts/ci/) and [`scripts/release/`](../scripts/release/); reusable ASR benchmarks live under [`benchmarks/asr/`](../benchmarks/asr/README.md). These tool directories do not need ignore-rule allowlists. Put new disposable or personal scripts in ignored `scripts/local/` or `.tmp/`, never credentials in maintained tools. Existing root-level personal scripts remain individually ignored until their ownership is resolved.
 
 Cloud services are sibling projects at [`services/broker/`](../services/broker/README.md) and [`services/agent-relay/`](../services/agent-relay/README.md), outside the Python package. The development-only [`benchmarks/chatbot/`](../benchmarks/chatbot/README.md) owns chatbot measurements. Follow the service guides when preserving ignored Wrangler state and regenerating workspace dependency links after a checkout layout change.
 
@@ -24,6 +24,16 @@ Application-owned translation templates, target-language rules, and language-pai
 Native upgrade cleanup removes old `app/prompts/` defaults only when their size and hash match the packaged resources. Modified or unrecognized old files and root user `prompts/` are preserved; retained files are not implicit runtime fallbacks.
 
 The [HTTP extension guide](../docs/http-extensions/index.md), [schema](../docs/http-extensions/http-extension.schema.json), and [example](../docs/http-extensions/examples/mymemory.json) are grouped under `docs/http-extensions/`. The native build copies that example to the unchanged installed `examples/http_extensions/` location. User extension discovery stays in the user's `http_extensions` directory.
+
+## Client protocol
+
+[`client.schema.json`](../src/puripuly_heart/data/protocol/client.schema.json) defines everything a client can see and do. The Python and Dart types are generated from it; do not edit them. After changing the schema, regenerate both and commit them together:
+
+```powershell
+uv run --locked --extra dev python scripts/protocol/generate.py
+```
+
+A test fails when either file is out of date. Raise `x-protocol` when an existing client could no longer work with the change. Run the [reference recordings](../docs/verification.md#clients) after changing core behavior, and record again only when the new behavior is intended.
 
 ## Native ASR worker builds
 
@@ -48,7 +58,7 @@ The script verifies the pinned ONNX Runtime archive and places `PuriPulyHeartKan
 
 ## Releases
 
-1. Synchronize versions in `pyproject.toml`, `src/puripuly_heart/__init__.py`, `installer/application-identity.iss`, `native/overlay/Cargo.toml`, `native/asr_worker/Cargo.toml`, and `native/kanaria_asr_worker/Cargo.toml`.
+1. Synchronize versions in `pyproject.toml`, `src/puripuly_heart/__init__.py`, `installer/application-identity.iss`, `native/overlay/Cargo.toml`, `native/voice_input/Cargo.toml`, `native/asr_worker/Cargo.toml`, and `native/kanaria_asr_worker/Cargo.toml`.
 2. Create and push a `vMAJOR.MINOR.PATCH` tag for that commit. Pushing the tag does not start a build.
 3. In GitHub Actions, open [Native Release](workflows/release-native.yml) and open the **Run workflow** menu. Choose `dev` in the **Branch** dropdown, enter the existing release tag in the `tag` field, and click **Run workflow**. The workflow builds the verified tag commit, not the tip of `dev`, and attaches the Windows installer to a draft release.
 4. After the workflow succeeds, review the draft and publish it separately. Never move a published release tag; ship fixes under a new version.

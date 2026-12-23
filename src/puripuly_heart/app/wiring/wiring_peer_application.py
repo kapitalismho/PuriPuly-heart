@@ -72,7 +72,7 @@ def compose_peer_application(
     log_basic: Callable[..., object],
     log_diagnostic: Callable[..., object],
     stop_audio_test: Callable[[], Awaitable[None]],
-    translation_demand_sink: Callable[[], Awaitable[None]] | None = None,
+    translation_demand_sink: Callable[[], None] | None = None,
     mutation_settled: Callable[[], None] | None = None,
     transaction_result_sink: Callable[[TransactionResult], None] | None = None,
     direct_voice_ready: Callable[[], bool] | None = None,

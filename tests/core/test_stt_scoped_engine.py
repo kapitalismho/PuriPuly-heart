@@ -986,6 +986,25 @@ def test_initial_context_is_retained_but_later_prefix_is_not_replayed() -> None:
     assert not mapping.covers((span(7, 0, 2),))
 
 
+def test_command_gap_never_counts_as_transmitted_audio_or_replays_on_overlap():
+    from puripuly_heart.core.audio.format import AudioCaptureDiscontinuity
+    from puripuly_heart.core.stt.stream_input import STTStreamInputMap
+
+    mapping = STTStreamInputMap()
+    _, first = mapping.prepare(b"aabb", (span(1, 0, 2),))
+    mapping.commit(first)
+    gap = AudioCaptureDiscontinuity("unknown_loss", 1.0, command_pause=True)
+    resumed = replace(span(3, 8, 10), discontinuity_before=gap)
+    payload, write = mapping.prepare(b"ccdd", (resumed,))
+    assert payload == b"ccdd"
+    mapping.commit(write)
+    assert mapping.sent_samples == 4 and mapping.covers((resumed,))
+    assert not mapping.covers((span(2, 2, 8),))
+    assert mapping.prepare(b"xxyyccdd", (span(4, 6, 10),)) == (b"", None)
+    with pytest.raises(ValueError, match="discontinuity"):
+        mapping.prepare(b"ee", (span(5, 11, 12),))
+
+
 def test_stream_source_history_does_not_expire_continuous_input_at_two_minutes() -> None:
     from puripuly_heart.core.stt.stream_input import STTStreamInputMap
 
@@ -4220,6 +4239,7 @@ async def test_queued_capture_discontinuity_retires_stream_after_successor_arriv
     )
     runtime = SimpleNamespace(
         segment_ledger=ledger,
+        source_capture=None,
         _current_stream_capture_epoch=None,
         is_current_generation=lambda generation: generation == 3,
     )
@@ -6317,6 +6337,7 @@ async def test_capture_dispatch_accounts_for_context_and_releases_it(
     ledger = PeerAudioSegmentLedger(activation_generation=3, settings=settings("gemini_transcribe"))
     runtime = SimpleNamespace(
         segment_ledger=ledger,
+        source_capture=None,
         _current_stream_capture_epoch=None,
         is_current_generation=lambda generation: generation == 3,
     )
@@ -6419,6 +6440,7 @@ async def test_successful_resume_context_does_not_admit_newly_stale_onset(
     engine.bind_event_sink(emitted.append)
     runtime = SimpleNamespace(
         segment_ledger=ledger,
+        source_capture=None,
         _current_stream_capture_epoch=None,
         is_current_generation=lambda generation: generation == 3,
     )

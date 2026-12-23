@@ -118,7 +118,7 @@ jobs:
           uv-version: ${{ env.UV_VERSION }}
           sync-args: --extra build
 
-      - name: Prepare pinned native inputs and Flet cache
+      - name: Prepare pinned native inputs
         shell: pwsh
         run: |
           ./scripts/ci/prepare-native-release-inputs.ps1 `
@@ -259,7 +259,6 @@ jobs:
           ./scripts/ci/build-native-release-artifacts.ps1 `
             -ToolPython (Join-Path $PWD ".venv/Scripts/python.exe") `
             -PinnedInputRoot $env:NATIVE_INPUT_ROOT `
-            -PythonEmbedArchive (Join-Path $env:NATIVE_INPUT_ROOT "python-$env:PYTHON_VERSION-embed-amd64.zip") `
             -SoxrBuildEnvironment (Join-Path $PWD ".venv") `
             -BuildRoot $env:NATIVE_BUILD_ROOT `
             -OutputDir $env:NATIVE_OUTPUT_ROOT `

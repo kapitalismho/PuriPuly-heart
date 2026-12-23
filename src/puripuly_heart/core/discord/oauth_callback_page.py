@@ -23,7 +23,7 @@ OAUTH_CALLBACK_FONT_FAMILIES = {
 
 def resolve_oauth_callback_locale(locale: str | None) -> str:
     try:
-        from puripuly_heart.ui.i18n import get_locale, resolve_locale
+        from puripuly_heart.core.i18n import get_locale, resolve_locale
 
         return resolve_locale(locale if locale is not None else get_locale())
     except Exception:
@@ -32,7 +32,7 @@ def resolve_oauth_callback_locale(locale: str | None) -> str:
 
 def _callback_completion_line(locale: str, key: str, fallback: str) -> str:
     try:
-        from puripuly_heart.ui.i18n import t_for_locale
+        from puripuly_heart.core.i18n import t_for_locale
 
         return t_for_locale(locale, key, default=fallback)
     except Exception:

@@ -1,14 +1,9 @@
 from __future__ import annotations
 
-import copy
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 
-from puripuly_heart.app.ports._settings_values import freeze_settings_values
 from puripuly_heart.app.ports.settings_view import (
-    GeneralSettingsSnapshot,
-    OverlaySettingsSnapshot,
     PromptSettingsSnapshot,
     ProviderSettingsSnapshot,
 )
@@ -22,7 +17,6 @@ from .settings_mutation_legacy import (
     ORDER24_UI_PROMPT_CLIPBOARD_STATE_SETTINGS_PATHS,
     _canonical_settings_dict,
     _SettingsPathSnapshot,
-    apply_settings_path_patch,
     build_overlay_osc_output_settings_path_patch,
     build_stt_language_audio_settings_path_patch,
     build_ui_prompt_clipboard_state_settings_path_patch,
@@ -32,24 +26,11 @@ from .settings_mutation_legacy import (
 )
 
 
-@dataclass(frozen=True, slots=True)
-class SettingsViewSettingsChange:
-    values_by_path: Mapping[str, object]
-    pending_settings: AppSettingsVNext
-    can_rebase: bool
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "values_by_path", freeze_settings_values(self.values_by_path))
-        object.__setattr__(self, "pending_settings", copy.deepcopy(self.pending_settings))
-
-
 @dataclass(slots=True)
 class SettingsProjectionOwner:
     presentation: UiPresentationPort
-    config_path: Path
     current_settings: Callable[[], AppSettingsVNext | None]
     failure_sink: Callable[[SettingsRenderResult], None] | None = None
-    last_render_result: SettingsRenderResult | None = field(init=False, default=None)
     _order22_baseline: _SettingsPathSnapshot | None = field(
         init=False,
         default=None,
@@ -106,54 +87,19 @@ class SettingsProjectionOwner:
             data, paths=ORDER24_UI_PROMPT_CLIPBOARD_STATE_SETTINGS_PATHS
         )
 
-    def capture(self, pending_settings: AppSettingsVNext) -> SettingsViewSettingsChange:
-        baselines = (
-            self._order22_baseline,
-            self._order23_baseline,
-            self._order24_baseline,
-        )
-        if any(baseline is None for baseline in baselines):
-            return SettingsViewSettingsChange(
-                values_by_path={},
-                pending_settings=pending_settings,
-                can_rebase=False,
-            )
-
-        data = _canonical_settings_dict(pending_settings)
-        values_by_path: dict[str, object] = {}
-        for baseline in baselines:
-            if baseline is not None:
-                baseline.update_patch(data, values_by_path)
-        return SettingsViewSettingsChange(
-            values_by_path=values_by_path,
-            pending_settings=pending_settings,
-            can_rebase=True,
-        )
-
-    def merge_with_current(self, change: SettingsViewSettingsChange) -> AppSettingsVNext:
-        settings = self.current_settings()
-        if not change.can_rebase or settings is None:
-            return copy.deepcopy(change.pending_settings)
-        return apply_settings_path_patch(settings, change.values_by_path)
-
-    def render_surfaces(
+    def render(
         self,
-        *,
-        provider: ProviderSettingsSnapshot,
-        general: GeneralSettingsSnapshot,
-        prompt: PromptSettingsSnapshot,
-        overlay: OverlaySettingsSnapshot,
-        compatibility_settings: AppSettingsVNext,
-        preserve_custom_vocab_draft: bool = False,
+        settings: AppSettingsVNext,
     ) -> SettingsRenderResult:
+        from .settings_application import settings_view_surface_snapshots
+
+        provider, general, prompt, overlay = settings_view_surface_snapshots(settings)
         try:
             result = self.presentation.render_settings(
                 provider=provider,
                 general=general,
                 prompt=prompt,
                 overlay=overlay,
-                config_path=self.config_path,
-                preserve_custom_vocab_draft=preserve_custom_vocab_draft,
             )
         except Exception as exc:
             return self._render_result(
@@ -167,26 +113,8 @@ class SettingsProjectionOwner:
                     ),
                 )
             )
-        self.remember_all(compatibility_settings)
+        self.remember_all(settings)
         return self._render_result(result)
-
-    def render(
-        self,
-        settings: AppSettingsVNext,
-        *,
-        preserve_custom_vocab_draft: bool = False,
-    ) -> SettingsRenderResult:
-        from .settings_application import settings_view_surface_snapshots
-
-        provider, general, prompt, overlay = settings_view_surface_snapshots(settings)
-        return self.render_surfaces(
-            provider=provider,
-            general=general,
-            prompt=prompt,
-            overlay=overlay,
-            compatibility_settings=settings,
-            preserve_custom_vocab_draft=preserve_custom_vocab_draft,
-        )
 
     def refresh_after_openrouter_pkce_success(
         self,
@@ -199,7 +127,6 @@ class SettingsProjectionOwner:
             result = self.presentation.refresh_settings_after_openrouter_pkce_success(
                 provider=provider,
                 prompt=prompt,
-                config_path=self.config_path,
             )
         except Exception as exc:
             return self._render_result(
@@ -217,7 +144,6 @@ class SettingsProjectionOwner:
         return self._render_result(result)
 
     def _render_result(self, result: SettingsRenderResult) -> SettingsRenderResult:
-        self.last_render_result = result
         if self.failure_sink is not None:
             self.failure_sink(result)
         return result

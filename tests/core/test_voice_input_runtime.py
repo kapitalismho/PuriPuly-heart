@@ -51,6 +51,10 @@ if mode == 'initial-backlog':
     args.actions.with_suffix('.complete').touch()
 for command in sys.stdin:
     data = json.loads(command)
+    if data.get('type') == 'haptic':
+        with args.actions.with_suffix('.haptics').open('a', encoding='utf-8') as log:
+            log.write(command)
+        continue
     if 'raw' in data:
         sys.stdout.write(data['raw'])
         sys.stdout.flush()
@@ -152,6 +156,37 @@ async def rig(monkeypatch, tmp_path: Path):
                 child.kill()
                 await asyncio.wait_for(child.wait(), timeout=2)
                 pytest.fail("voice input child survived runtime shutdown")
+
+
+async def test_pulse_writes_one_haptic_command_per_cue_to_running_worker(rig, tmp_path):
+    await rig.runtime.configure(enabled=True, hand="right")
+    for cue in ("ready", "applied", "check"):
+        assert rig.runtime.pulse(cue) is None
+    log = tmp_path / "actions.haptics"
+    async with asyncio.timeout(3):
+        while not log.exists() or len(log.read_text(encoding="utf-8").splitlines()) < 3:
+            await asyncio.sleep(0.005)
+    assert log.read_text(encoding="utf-8").splitlines() == [
+        '{"type":"haptic","cue":"ready"}',
+        '{"type":"haptic","cue":"applied"}',
+        '{"type":"haptic","cue":"check"}',
+    ]
+    assert rig.children[0].returncode is None
+
+
+async def test_pulse_is_noop_without_running_worker(rig, monkeypatch):
+    calls = []
+    monkeypatch.setattr(transport, "send_haptic", lambda child, cue: calls.append((child, cue)))
+    runtime = rig.runtime
+    runtime.pulse("ready")
+    await runtime.configure(enabled=True)
+    runtime.pulse("applied")
+    assert [(child is rig.children[0], cue) for child, cue in calls] == [(True, "applied")]
+    with pytest.raises(ValueError, match="invalid haptic cue"):
+        runtime.pulse("other")
+    await runtime.configure(enabled=False)
+    runtime.pulse("check")
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize("warm_microphone", [False, True])

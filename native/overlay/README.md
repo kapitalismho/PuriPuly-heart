@@ -1,6 +1,6 @@
 # Native Overlay
 
-One Windows executable serves SteamVR captions and photo translation. [Desktop captions](../../docs/architecture.md#captions-and-reading-aids) use Flet and Flutter. For **caption text or expiry**, start at the [presenter](../../src/puripuly_heart/core/overlay/presenter.py); for **incorrect motion or stale VR pixels**, start at the [native runtime](src/runtime.rs).
+One Windows executable serves SteamVR captions and photo translation. The Flutter app draws [desktop captions](../../docs/architecture.md#captions-and-reading-aids). For **caption text or expiry**, start at the [presenter](../../src/puripuly_heart/core/overlay/presenter.py); for **incorrect motion or stale VR pixels**, start at the [native runtime](src/runtime.rs).
 
 ## Compatibility Boundary
 

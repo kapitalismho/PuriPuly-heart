@@ -68,6 +68,7 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureTargetStatus,
     PeerCaptureTerminalFailureHandler,
 )
+from puripuly_heart.core.peer_sharing.recovery import PeerRecoveryAudio
 from puripuly_heart.core.runtime.direct_voice_capture import (
     DIRECT_VOICE_PROVIDER_ID,
     DirectVoiceCapture,
@@ -250,6 +251,10 @@ class _GenerationGuardedVadSink:
         self._stream_drop_pending = False
         self.failure_diagnostics: ErrorDiagnostics | None = None
         self._started_segment_ids: set[UUID] = set()
+
+    @property
+    def sharing_audio(self) -> PeerRecoveryAudio:
+        return self.runtime.sharing_audio
 
     async def handle_owned_vad_event(self, event: object) -> None:
         await self._submit(event)
@@ -794,10 +799,67 @@ class PeerCaptureSessionOwner:
         self._publication_generations: set[int] = set()
         self._publication_generation_activated: Callable[[int], None] | None = None
         self._publication_generation_retired: Callable[[int], None] | None = None
+        self.sharing_audio = PeerRecoveryAudio()
+        self.sharing_state_changed: Callable[[], None] | None = None
+        self._sharing_requested = False
+        self._room_cut_generation: int | None = None
+
+    @property
+    def sharing_generation(self) -> int | None:
+        if (
+            not self._closed
+            and self._desired_active
+            and self._state is PeerCaptureSessionState.RUNNING
+            and self._generation in self._publication_generations
+            and self._loop_task is not None
+            and not self._loop_task.done()
+        ):
+            return self._generation
+        return None
+
+    def set_sharing_route(self, direct: bool) -> None:
+        self._sharing_requested = direct
+        self.sharing_audio.route(direct and self.sharing_generation is not None)
+
+    def cutoff_sharing_room(self) -> int | None:
+        self.sharing_audio.room_cutoff(self.clock.now())
+        previous = self._generation
+        published = tuple(self._publication_generations)
+        for generation in published:
+            self._retire_publication_generation(generation)
+        if previous not in published:
+            return max(published, default=previous - 1)
+        self._room_cut_generation = previous
+        self._rotate_room_generation_if_ready()
+        return previous
+
+    def _rotate_room_generation_if_ready(self) -> None:
+        if (
+            self._room_cut_generation != self._generation
+            or self._state is not PeerCaptureSessionState.RUNNING
+        ):
+            return
+        self._room_cut_generation = None
+        self._current_stream_capture_epoch = None
+        self._generation += 1
+        self._rebind_capture_generation(self._generation)
+        self._activate_publication_generation(self._generation)
 
     @property
     def state(self) -> PeerChannelRuntimeState:
         return self._state
+
+    @property
+    def running_config(self) -> PeerCaptureSessionConfig | None:
+        if self._desired_active and self._state is PeerCaptureSessionState.RUNNING:
+            return self._config
+        return None
+
+    async def target_problem(self, config: PeerCaptureSessionConfig) -> str | None:
+        resolution = await self._target_resolver.resolve(config.capture_target)
+        if resolution.status is PeerCaptureTargetStatus.RESOLVED and resolution.target is not None:
+            return None
+        return resolution.reason or "capture_target_unavailable"
 
     def _provider_build_request(
         self,
@@ -1104,11 +1166,7 @@ class PeerCaptureSessionOwner:
         async with self._lock:
             if self._closed:
                 raise RuntimeError("PeerCaptureSessionOwner is closed")
-            invalidate_qwen = (
-                self._config is not None
-                and self._config.provider_id == "qwen_audio"
-                and self._config.runtime_signature != config.runtime_signature
-            )
+            invalidate_qwen = config.invalidates_provider(self._config)
             restart = restart or invalidate_qwen
             direct_selected = config.provider_id == DIRECT_VOICE_PROVIDER_ID
             was_direct = (
@@ -1122,8 +1180,7 @@ class PeerCaptureSessionOwner:
                     self._smart_turn_owner.request_prepare()
             if (
                 enabled
-                and self._desired_active
-                and self._state is PeerCaptureSessionState.RUNNING
+                and self.running_config is not None
                 and not restart
                 and self._signature == config.runtime_signature
             ):
@@ -1131,16 +1188,7 @@ class PeerCaptureSessionOwner:
                 self._rebind_capture_generation(self._generation)
                 self._notify_state_changed()
                 return self.snapshot
-            current_config = self._config
-            if (
-                enabled
-                and self._desired_active
-                and self._state is PeerCaptureSessionState.RUNNING
-                and not restart
-                and not direct_selected
-                and current_config is not None
-                and current_config.capture_signature == config.capture_signature
-            ):
+            if enabled and not restart and config.retains_source(self.running_config):
                 transition_only = True
                 generation = self._generation
                 setup_to_cancel = self._provider_setup_task
@@ -1250,11 +1298,7 @@ class PeerCaptureSessionOwner:
             ):
                 return self.snapshot
             direct_selected = config.provider_id == DIRECT_VOICE_PROVIDER_ID
-            invalidate_qwen = (
-                self._config is not None
-                and self._config.provider_id == "qwen_audio"
-                and self._config.runtime_signature != config.runtime_signature
-            )
+            invalidate_qwen = config.invalidates_provider(self._config)
             generation = self._advance_generation()
             provider_operation = current_diagnostic_operation()
             self._generation_operation = (generation, provider_operation)
@@ -2862,6 +2906,15 @@ class PeerCaptureSessionOwner:
             pass
 
     def _notify_state_changed(self) -> None:
+        if self._room_cut_generation is not None:
+            self._rotate_room_generation_if_ready()
+        if self._sharing_requested or self.sharing_audio.recovering:
+            running = self.sharing_generation is not None
+            if not running:
+                self.sharing_audio.discard()
+            self.sharing_audio.route(self._sharing_requested and running)
+        if self.sharing_state_changed is not None:
+            self.sharing_state_changed()
         if self._state_changed is not None:
             self._state_changed(self.snapshot)
         self._maybe_log_smart_turn_state()

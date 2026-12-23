@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from puripuly_heart.app.overlay_peer_contract import build_overlay_peer_consumer_contract
 from puripuly_heart.app.services.peer_application import (
     PeerApplicationOwner,
     PeerApplicationState,
@@ -20,7 +21,6 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureSessionState,
     PeerCaptureTargetStatus,
 )
-from puripuly_heart.ui.overlay_peer_contract import build_overlay_peer_consumer_contract
 
 
 def test_peer_capture_signature_excludes_next_segment_endpoint_policy() -> None:
@@ -233,7 +233,7 @@ class Harness:
             translation_demand_sink=self._notify_translation_demand,
         )
 
-    async def _notify_translation_demand(self) -> None:
+    def _notify_translation_demand(self) -> None:
         self.events.append("demand")
         self.translation_demands.append(self.settings.ui.peer_translation_enabled)
 
@@ -342,6 +342,39 @@ async def test_overlay_off_keeps_listen_capture_desired_and_effective() -> None:
 
 
 @pytest.mark.asyncio
+async def test_scoped_peer_enable_starts_capture_without_caption_intent_or_renderer() -> None:
+    harness = Harness(overlay_state="off")
+    harness.settings.ui.peer_translation_eula_accepted = True
+    owner = harness.owner()
+    runtime = Runtime(effective_active=False)
+    owner.bind_runtime(runtime)
+
+    await owner.set_enabled(True, enable_captions=False)
+
+    assert owner.effective_enabled() and harness.translation_demands == [True]
+    assert not harness.settings.ui.overlay_enabled and "overlay_start" not in harness.events
+    assert [desired for _, desired, _ in runtime.policy_calls] == [True]
+
+
+@pytest.mark.asyncio
+async def test_loading_notice_ends_once_local_listening_starts() -> None:
+    harness = Harness()
+    harness.settings.ui.peer_translation_eula_accepted = True
+    harness.settings.provider.peer_stt = STTProviderName.LOCAL_CPU_AUTO
+    owner = harness.owner()
+    loading: list[bool] = []
+    owner.sync_local_notice = lambda: loading.append(
+        owner.activation_starting or owner.model_loading
+    )
+    owner.bind_runtime(Runtime(effective_active=False))
+
+    await owner.set_enabled(True)
+
+    assert owner.effective_enabled()
+    assert True in loading and loading[-1] is False
+
+
+@pytest.mark.asyncio
 async def test_peer_owner_notifies_translation_demand_before_local_ready() -> None:
     harness = Harness(
         readiness_entered=asyncio.Event(),
@@ -379,33 +412,6 @@ async def test_peer_enable_starts_overlay_before_waiting_for_local_ready() -> No
     assert harness.events.index("demand") < harness.events.index(("ready", 1))
 
     harness.readiness_release.set()
-    await enabling
-
-
-@pytest.mark.asyncio
-async def test_peer_enable_starts_overlay_before_waiting_for_translation_demand() -> None:
-    harness = Harness(overlay_state="off")
-    harness.settings.ui.peer_translation_eula_accepted = True
-    demand_entered = asyncio.Event()
-    demand_release = asyncio.Event()
-
-    async def slow_demand() -> None:
-        harness.events.append("demand")
-        harness.translation_demands.append(harness.settings.ui.peer_translation_enabled)
-        demand_entered.set()
-        await demand_release.wait()
-
-    harness._notify_translation_demand = slow_demand
-    owner = harness.owner()
-
-    enabling = asyncio.create_task(owner.set_enabled(True))
-    await demand_entered.wait()
-
-    assert harness.settings.ui.overlay_enabled is True
-    assert "overlay_start" in harness.events
-    assert harness.events.index("overlay_start") < harness.events.index("demand")
-
-    demand_release.set()
     await enabling
 
 

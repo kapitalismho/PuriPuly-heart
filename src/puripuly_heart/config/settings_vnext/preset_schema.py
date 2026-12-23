@@ -77,6 +77,17 @@ class PresetSettings:
     slots: tuple[PresetSlot, ...] = field(
         default_factory=lambda: tuple(PresetSlot(number) for number in PRESET_SLOTS)
     )
+    active_slot: int | None = None
+    seeded: bool = False
+
+    def __post_init__(self) -> None:
+        if self.active_slot is not None and self.active_slot not in PRESET_SLOTS:
+            object.__setattr__(self, "active_slot", None)
+        if not isinstance(self.seeded, bool):
+            raise ValueError("preset seeded must be a boolean")
+
+    def slot(self, number: int) -> PresetSlot:
+        return next(entry for entry in self.slots if entry.slot == number)
 
     def resolve(self, selector: int | str) -> PresetSlot | None:
         if isinstance(selector, int):
@@ -93,7 +104,7 @@ class PresetSettings:
             None,
         )
 
-    def update(self, slot: PresetSlot) -> PresetSettings:
+    def update(self, slot: PresetSlot, *, activate: bool = False) -> PresetSettings:
         revision = max(entry.revision for entry in self.slots) + 1
         return replace(
             self,
@@ -101,4 +112,8 @@ class PresetSettings:
                 replace(slot, revision=revision) if entry.slot == slot.slot else entry
                 for entry in self.slots
             ),
+            active_slot=slot.slot if activate else self.active_slot,
         )
+
+    def activate(self, slot: int | None) -> PresetSettings:
+        return self if self.active_slot == slot else replace(self, active_slot=slot)

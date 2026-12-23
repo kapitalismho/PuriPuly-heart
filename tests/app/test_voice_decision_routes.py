@@ -14,18 +14,15 @@ from puripuly_heart.config.settings_vnext.schema import (
     ProviderVerificationEntry,
     SecretsIntent,
 )
-from puripuly_heart.core.llm.provider import SemaphoreLLMProvider
 from puripuly_heart.core.managed_credential import (
     ManagedCredentialBinding,
     credential_binding_secret,
     managed_key_secret,
 )
-from puripuly_heart.core.openrouter_routing import OpenRouterProviderRouting
-from puripuly_heart.core.runtime.provider_handle import ProviderRuntimeHandle
-from puripuly_heart.core.translation_backend import LlmTranslationBackend
 from puripuly_heart.core.voice_input.decision import DecisionUnavailable
 from puripuly_heart.providers import decision
-from puripuly_heart.providers.llm.openrouter import OpenRouterLLMProvider
+
+REQUEST = "Could you paint me a picture of my current status please"
 
 
 def profile(*, connection="public_api", verified_key=None, state=None):
@@ -99,11 +96,7 @@ def test_bound_managed_key_and_attribution_do_not_depend_on_active_translation(
     connection = ("managed_china" if source == "qq" else "managed") if active else "public_api"
     s = profile(connection=connection, state=state)
     adapter = wiring._openrouter(s, wiring._Reader(values.get))
-    assert (
-        isinstance(adapter, decision.DeciderDecisions)
-        and adapter.api_key == "test-" + source
-        and adapter.user == "attribution"
-    )
+    assert adapter.api_key == "test-" + source and adapter.user == "attribution"
     values["openrouter_managed_user_installation_id"] = "other-install"
     assert wiring._openrouter(s, wiring._Reader(values.get)).user is None
 
@@ -197,170 +190,73 @@ async def test_discovery_with_no_connections_does_not_initialize_disposable_stor
     owner = wiring.compose_decisions(
         settings=lambda: s,
         config_path=tmp_path / "settings.json",
-        active_runtime=lambda _: None,
         observe=lambda _: None,
     )
-    result = await owner.interpret("What settings are active?")
-    assert (
-        result.status == "unavailable" and result.reason == "connect_verified_gemini_or_openrouter"
-    )
-    assert list(tmp_path.iterdir()) == []
+    result = await owner.interpret(REQUEST)
     await owner.close()
+    assert result.status == "unavailable" and result.reason == "connect_voice_classifier"
+    assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize(
-    "active,wrong_route,changed,rejected,expected",
-    [
-        (True, False, False, False, "accepted"),
-        (True, False, False, True, "rejected"),
-        (False, False, False, False, "unavailable"),
-        (True, True, False, False, "unavailable"),
-        (True, False, True, False, "unavailable"),
-        (True, False, "outer", False, "unavailable"),
-        (True, False, "permit_owner", False, "unavailable"),
-    ],
-)
-async def test_only_current_attached_kt_pair_qualifies_after_decider_failure(
-    monkeypatch, tmp_path, active, wrong_route, changed, rejected, expected
-):
-    s = profile(connection="openrouter_korea", verified_key="test-key")
-    read = {"openrouter_api_key": "test-key"}.get
-    monkeypatch.setattr(wiring, "read_secret_snapshot", lambda *_a, **_k: read)
-    provider = OpenRouterLLMProvider(
-        api_key="test-key",
-        model=decision.KT_MODEL,
-        provider_routing=(
-            OpenRouterProviderRouting.DEFAULT
-            if wrong_route
-            else OpenRouterProviderRouting.GEMMA4_31B_KOREA
-        ),
-    )
-    wrapper = SemaphoreLLMProvider(provider, asyncio.Semaphore(1), "openrouter", decision.KT_MODEL)
-    backend = LlmTranslationBackend(wrapper)
-    runtime = ProviderRuntimeHandle(name="controlled-translation", provider=backend)
-    calls = []
-
-    async def handle(request):
-        nonlocal active
-        data = json.loads(request.content)
-        calls.append(request.url.path)
-        if request.url.path == "/api/alpha/decisions":
-            return httpx.Response(429)
-        assert data["model"] == decision.KT_MODEL and data["provider"] == {
-            "only": ["kt"],
-            "require_parameters": True,
-            "allow_fallbacks": False,
-        }
-        assert data["response_format"]["json_schema"]["strict"] is True
-        if changed == "outer":
-            runtime.attach_provider_reference(LlmTranslationBackend(wrapper))
-        elif changed == "permit_owner":
-            backend.provider = SemaphoreLLMProvider(provider, asyncio.Semaphore(1))
-        elif changed:
-            active = False
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {
-                            "content": json.dumps(
-                                {
-                                    "blocks": (
-                                        []
-                                        if rejected
-                                        else [
-                                            [{"intent": "toggle_listen", "argument": False}],
-                                            [{"intent": "status", "argument": None}],
-                                        ]
-                                    )
-                                }
-                            )
-                        },
-                    }
-                ]
-            },
-        )
+def compose(monkeypatch, tmp_path, settings, values, handle, *, before_dispatch=None):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(wiring, "read_secret_snapshot", lambda *_a, **_k: values.get)
 
     async def client():
+        if before_dispatch:
+            before_dispatch()
         return httpx.AsyncClient(transport=httpx.MockTransport(handle))
 
     monkeypatch.setattr(decision, "open_client", client)
-    owner = wiring.compose_decisions(
-        settings=lambda: s,
-        config_path=tmp_path / "s.json",
-        active_runtime=lambda _: runtime if active else None,
+    return wiring.compose_decisions(
+        settings=settings,
+        config_path=tmp_path / "fixture.json",
         observe=lambda _: None,
     )
-    result = await owner.interpret("聞き取りを止めて、それから状態を教えて")
-    assert result.status == expected
-    if expected in ("accepted", "rejected") or changed:
-        assert result.route == "active_kt_gemma" and calls == [
-            "/api/alpha/decisions",
-            "/api/v1/chat/completions",
-        ]
-    else:
-        assert calls == ["/api/alpha/decisions"]
-    assert (runtime.provider is backend) == (changed != "outer")
-    assert runtime.generation == 0
-    await owner.close()
+
+
+def reply(request, *, apply=True):
+    questions = json.loads(request.content)["questions"]
+    choices = {k: next(iter(q["criteria"])) for k, q in questions.items()}
+    if apply:
+        choices.update(scope="apply", status="yes")
+    return {
+        "model": decision.DECIDER_MODEL,
+        "provider": "Perplexity",
+        "usage": {"cost": 0},
+        "answers": {k: {"type": "choice", "choice": v} for k, v in choices.items()},
+    }
 
 
 @pytest.mark.parametrize("source", ["byok", "discord", "qq"])
 async def test_completed_account_reaches_pinned_decisions_without_issuance(
     tmp_path, monkeypatch, source
 ):
-    state, values = managed(source if source != "byok" else "discord")
-    s = profile(state=state)
     if source == "byok":
         s = profile(verified_key="test-byok")
         values = {"openrouter_api_key": "test-byok"}
-    monkeypatch.setattr(wiring, "read_secret_snapshot", lambda *_a, **_k: values.get)
+    else:
+        state, values = managed(source)
+        s = profile(state=state)
     calls = []
 
-    async def handle(request):
-        body = json.loads(request.content)
-        calls.append((request.url.path, body.get("user"), request.headers["Authorization"]))
-        answers = (
-            {"scope": "complete", "n": "1", "first": "status", "last": "status"}
-            if "scope" in body["questions"]
-            else {"audit": "clear"}
-        )
-        return httpx.Response(
-            200,
-            json={
-                "model": decision.DECIDER_MODEL,
-                "provider": "Perplexity",
-                "usage": {"cost": 0},
-                "answers": {k: {"type": "choice", "choice": v} for k, v in answers.items()},
-            },
-        )
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(200, json=reply(request))
 
-    async def client():
-        return httpx.AsyncClient(transport=httpx.MockTransport(handle))
-
-    monkeypatch.setattr(decision, "open_client", client)
-    owner = wiring.compose_decisions(
-        settings=lambda: s,
-        config_path=tmp_path / "fixture.json",
-        active_runtime=lambda _: None,
-        observe=lambda _: None,
-    )
-    result = await owner.interpret("Tell me my current status.")
+    owner = compose(monkeypatch, tmp_path, lambda: s, values, handle)
+    result = await owner.interpret(REQUEST)
     await owner.close()
-    assert result.status == "accepted" and result.plan.blocks[0][0].intent == "status"
-    assert (
-        calls
-        == [
-            (
-                "/api/alpha/decisions",
-                None if source == "byok" else "attribution",
-                "Bearer test-" + source,
-            )
-        ]
-        * 2
-    )
+    assert result.status == "accepted" and result.route == "openrouter_decider"
+    assert [goal.intent for goal in result.settings.goals] == ["status"]
+    (request,) = calls
+    assert request.method == "POST" and str(request.url) == decision.DECIDER_ENDPOINT
+    assert request.headers["Authorization"] == "Bearer test-" + source
+    body = json.loads(request.content)
+    assert body["model"] == "perplexity/pplx-decider-v1.3:free"
+    assert body["provider"] == {"only": ["perplexity"], "allow_fallbacks": False}
+    assert body.get("user") == (None if source == "byok" else "attribution")
+    assert REQUEST in body["state"] and "test-" + source not in body["state"]
 
 
 @pytest.mark.parametrize("source", ["qq", "discord"])
@@ -405,141 +301,309 @@ def test_source_scoped_pending_matters_for_selected_and_ambiguous_accounts(sourc
 
 
 @pytest.mark.parametrize(
-    ("stored", "env", "verified", "expected"),
+    ("failure", "reason"),
     [
-        ({"google_api_key": "retired"}, None, "retired", None),
-        ({"google_api_key": "retired"}, "bound-env", "bound-env", "bound-env"),
-        (
-            {"gemini_transcribe_api_key": "compat", "google_api_key": "retired"},
-            None,
-            "compat",
-            "compat",
-        ),
+        (401, "check_classifier_access"),
+        (402, "free_route_unavailable"),
+        (404, "free_route_unavailable"),
+        (410, "free_route_unavailable"),
+        (429, "temporary_provider_failure"),
+        (503, "temporary_provider_failure"),
+        ("timeout", "temporary_provider_failure"),
+        ("refusal", None),
     ],
 )
-def test_gemini_connects_only_with_supported_read_only_credential_sources(
-    monkeypatch, stored, env, verified, expected
+async def test_route_failure_or_refusal_never_retries_and_next_turn_can_recover(
+    monkeypatch, tmp_path, failure, reason
 ):
-    if env:
-        monkeypatch.setenv("GEMINI_API_KEY", env)
-    else:
-        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    s = profile()
+    s = profile(connection="openrouter_korea", verified_key="verified")
+    values = {"openrouter_api_key": "verified"}
+    calls = []
+
+    def handle(request):
+        calls.append(str(request.url))
+        if len(calls) == 1:
+            if failure == "timeout":
+                raise httpx.ReadTimeout("private transport details")
+            if failure == "refusal":
+                return httpx.Response(200, json=reply(request, apply=False))
+            return httpx.Response(failure, text="private error details")
+        return httpx.Response(200, json=reply(request))
+
+    owner = compose(monkeypatch, tmp_path, lambda: s, values, handle)
+    try:
+        first = await owner.interpret(REQUEST)
+        assert first.settings is None and calls == [decision.DECIDER_ENDPOINT]
+        if failure == "refusal":
+            assert first.status == "rejected"
+        else:
+            assert first.status == "unavailable" and first.reason == reason
+        fresh = await owner.interpret(REQUEST)
+        assert fresh.status == "accepted" and calls == [decision.DECIDER_ENDPOINT] * 2
+    finally:
+        await owner.close()
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"model": "perplexity/pplx-decider-v1.3"}, "classifier_model_unverified"),
+        ({"model": None}, "classifier_model_unverified"),
+        ({"provider": "Other"}, "classifier_provider_unverified"),
+        ({"provider": None}, "classifier_provider_unverified"),
+        ({"usage": None}, "classifier_cost_unverified"),
+        ({"usage": {}}, "classifier_cost_unverified"),
+        ({"usage": {"cost": "0"}}, "classifier_cost_unverified"),
+        ({"usage": {"cost": False}}, "classifier_cost_unverified"),
+        ({"usage": {"cost": 0.01}}, "classifier_cost_nonzero"),
+        ({"usage": {"cost": "underflow"}}, "classifier_cost_nonzero"),
+    ],
+)
+async def test_unverified_route_discards_actionable_answers(monkeypatch, tmp_path, change, reason):
+    s = profile(verified_key="verified")
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        content = json.dumps(reply(request) | change).replace('"underflow"', "1e-400")
+        return httpx.Response(200, content=content)
+
+    owner = compose(monkeypatch, tmp_path, lambda: s, {"openrouter_api_key": "verified"}, handle)
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert result.status == "unavailable" and result.reason == reason
+    assert result.settings is None and len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("extra", "answer_keys"),
+        ("missing", "answer_keys"),
+        ("wrong_type", "no_choice"),
+        ("unknown", "unknown_choice"),
+        ("duplicate", "duplicate_field"),
+        ("invalid_number", "invalid_json"),
+    ],
+)
+async def test_malformed_batch_is_not_a_partial_command(monkeypatch, tmp_path, fault, reason):
+    s = profile(verified_key="verified")
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        data = reply(request)
+        answers = data["answers"]
+        if fault == "extra":
+            answers["extra"] = answers["status"]
+        elif fault == "missing":
+            del answers["status"]
+        elif fault == "wrong_type":
+            answers["status"]["type"] = "text"
+        elif fault == "unknown":
+            answers["status"]["choice"] = "not-a-choice"
+        elif fault == "duplicate":
+            content = json.dumps(data).replace('"answers":', '"answers": {}, "answers":')
+            return httpx.Response(200, content=content)
+        elif fault == "invalid_number":
+            data["usage"]["input_tokens"] = float("nan")
+            return httpx.Response(200, content=json.dumps(data))
+        return httpx.Response(200, json=data)
+
+    owner = compose(monkeypatch, tmp_path, lambda: s, {"openrouter_api_key": "verified"}, handle)
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert result.status == "rejected" and result.reason == reason
+    assert result.settings is None and len(calls) == 1
+
+
+@pytest.mark.parametrize("stage", ["pre_dispatch", "in_flight"])
+@pytest.mark.parametrize("change", ["settings", "key", "source", "attribution", "receipt"])
+async def test_changed_identity_blocks_stale_dispatch_and_acceptance(
+    monkeypatch, tmp_path, stage, change
+):
+    current = profile()
+    values = {managed_key_secret("discord"): "test-original"}
+    if change in {"attribution", "receipt"}:
+        state, values = managed("discord")
+        current = profile(state=state)
+    calls = []
+
+    def replace_identity():
+        nonlocal current
+        if change == "settings":
+            current = profile(connection="openrouter_korea", verified_key="test-new")
+            values["openrouter_api_key"] = "test-new"
+        elif change == "key":
+            values[managed_key_secret("discord")] = "test-new"
+        elif change == "source":
+            values[managed_key_secret("qq")] = values.pop(managed_key_secret("discord"))
+        elif change == "receipt":
+            del values[credential_binding_secret("discord")]
+        else:
+            values["openrouter_managed_user_id"] = "changed"
+
+    def handle(request):
+        calls.append(request.headers["Authorization"])
+        if stage == "in_flight":
+            replace_identity()
+        return httpx.Response(200, json=reply(request))
+
+    owner = compose(
+        monkeypatch,
+        tmp_path,
+        lambda: current,
+        values,
+        handle,
+        before_dispatch=replace_identity if stage == "pre_dispatch" else None,
+    )
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert result.status == "unavailable" and result.settings is None
+    assert result.reason == ("settings_changed" if change == "settings" else "credential_changed")
+    original = "test-discord" if change in {"attribution", "receipt"} else "test-original"
+    assert calls == ([] if stage == "pre_dispatch" else ["Bearer " + original])
+
+
+GEMINI_KEY = "test-gemini"
+
+
+def with_gemini(settings, key=GEMINI_KEY):
     entry = ProviderVerificationEntry(
         status="verified",
         provider="gemini",
         secret_key="gemini_api_key",
-        secret_fingerprint="sha256:" + hashlib.sha256(verified.encode()).hexdigest(),
+        secret_fingerprint="sha256:" + hashlib.sha256(key.encode()).hexdigest(),
         verifier_context={"flow": "key_probe"},
     )
-    s = replace(
-        s,
-        state=replace(
-            s.state, provider_verification=replace(s.state.provider_verification, gemini=entry)
-        ),
-    )
-
-    def read(key):
-        assert key != "google_api_key"
-        return stored.get(key)
-
-    adapter = wiring._gemini(s, wiring._Reader(read))
-    assert (adapter.api_key if adapter is not None else None) == expected
+    verification = replace(settings.state.provider_verification, gemini=entry)
+    return replace(settings, state=replace(settings.state, provider_verification=verification))
 
 
-@pytest.mark.parametrize("old_source", ["managed", "byok"])
-async def test_new_account_cannot_receive_earlier_transcript_after_transient_failure(
-    monkeypatch, tmp_path, old_source
-):
-    if old_source == "managed":
-        state, values = managed("discord")
-        current = profile(connection="managed", state=state)
-        key_a = "test-discord"
-    else:
-        key_a = "synthetic-A"
-        current = profile(connection="openrouter_korea", verified_key=key_a)
-        values = {"openrouter_api_key": key_a}
-    key_b = "synthetic-B"
-    profile_b = profile(connection="openrouter_korea", verified_key=key_b)
-    provider = OpenRouterLLMProvider(
-        api_key=key_b,
-        model=decision.KT_MODEL,
-        provider_routing=OpenRouterProviderRouting.GEMMA4_31B_KOREA,
-    )
-    wrapper = SemaphoreLLMProvider(provider, asyncio.Semaphore(1), "openrouter", decision.KT_MODEL)
-    handle_b = ProviderRuntimeHandle(
-        name="active-new-account", provider=LlmTranslationBackend(wrapper)
-    )
-    monkeypatch.setattr(wiring, "read_secret_snapshot", lambda *_a, **_k: values.get)
+def gemini_reply(request, *, scope="apply", confidence=0.99):
+    answers = reply(request)["answers"]
+    answers["scope"] = {"type": "choice", "choice": scope, "confidence": confidence}
+    return {"answers": answers, "usage": {"total_input_tokens": 2900, "total_output_tokens": 0}}
+
+
+async def test_gemini_alone_interprets_without_an_openrouter_account(tmp_path, monkeypatch):
+    s = with_gemini(profile())
     calls = []
 
-    async def handle(req):
-        nonlocal current
-        data = json.loads(req.content)
-        key = req.headers["authorization"].removeprefix("Bearer ")
-        transcript = data.get("state") or data["messages"][-1]["content"]
-        calls.append(
-            (req.url.path, key, "old-speaker" if "old-speaker" in transcript else "fresh-speaker")
-        )
-        if req.url.path == "/api/alpha/decisions":
-            current = profile_b
-            values["openrouter_api_key"] = key_b
-            return httpx.Response(503)
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {
-                            "content": json.dumps(
-                                {"blocks": [[{"intent": "status", "argument": None}]]}
-                            )
-                        },
-                    }
-                ]
-            },
-        )
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(200, json=gemini_reply(request))
 
-    release = asyncio.Event()
+    owner = compose(monkeypatch, tmp_path, lambda: s, {"gemini_api_key": GEMINI_KEY}, handle)
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert result.status == "accepted" and result.route == "gemini_decision"
+    assert [goal.intent for goal in result.settings.goals] == ["status"]
+    (request,) = calls
+    assert str(request.url) == "https://generativelanguage.googleapis.com/v1beta/decisions"
+    assert request.headers["x-goog-api-key"] == GEMINI_KEY
+    assert "Authorization" not in request.headers
+    body = json.loads(request.content)
+    assert body.keys() == {"model", "input", "questions"}
+    assert body["model"] == "gemini-decision-2" and REQUEST in body["input"]
 
-    class HoldChatClose(httpx.MockTransport):
-        async def handle_async_request(self, request):
-            self.chat = request.url.path == "/api/v1/chat/completions"
-            return await super().handle_async_request(request)
 
-        async def aclose(self):
-            if getattr(self, "chat", False):
-                await release.wait()
-            await super().aclose()
+@pytest.mark.parametrize("failure", [401, 402, 404, 429, 503, "timeout", "paid"])
+async def test_unavailable_decider_falls_back_to_gemini(monkeypatch, tmp_path, failure):
+    s = with_gemini(profile(verified_key="verified"))
+    values = {"openrouter_api_key": "verified", "gemini_api_key": GEMINI_KEY}
+    calls = []
 
-    async def client():
-        return httpx.AsyncClient(transport=HoldChatClose(handle))
+    def handle(request):
+        calls.append(request.url.host)
+        if request.url.host != "openrouter.ai":
+            return httpx.Response(200, json=gemini_reply(request))
+        if failure == "timeout":
+            raise httpx.ReadTimeout("private transport details")
+        if failure == "paid":
+            return httpx.Response(200, json=reply(request) | {"usage": {"cost": 0.01}})
+        return httpx.Response(failure, text="private error details")
 
-    monkeypatch.setattr(decision, "open_client", client)
-    owner = wiring.compose_decisions(
-        settings=lambda: current,
-        config_path=tmp_path / "unused.json",
-        active_runtime=lambda s: handle_b if s is profile_b else None,
-        observe=lambda _: None,
+    owner = compose(monkeypatch, tmp_path, lambda: s, values, handle)
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert result.status == "accepted" and result.route == "gemini_decision"
+    assert calls == ["openrouter.ai", "generativelanguage.googleapis.com"]
+
+
+async def test_stalled_decider_leaves_time_for_gemini(monkeypatch, tmp_path):
+    s = with_gemini(profile(verified_key="verified"))
+    values = {"openrouter_api_key": "verified", "gemini_api_key": GEMINI_KEY}
+    monkeypatch.setattr(wiring, "_DECIDER_LIMIT_BEFORE_GEMINI", 0.2)
+
+    async def handle(request):
+        if request.url.host == "openrouter.ai":
+            await asyncio.Event().wait()
+        return httpx.Response(200, json=gemini_reply(request))
+
+    owner = compose(monkeypatch, tmp_path, lambda: s, values, handle)
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert result.status == "accepted" and result.route == "gemini_decision"
+
+
+@pytest.mark.parametrize("answer", ["refusal", "malformed"])
+async def test_decider_rejection_is_not_retried_with_gemini(monkeypatch, tmp_path, answer):
+    s = with_gemini(profile(verified_key="verified"))
+    values = {"openrouter_api_key": "verified", "gemini_api_key": GEMINI_KEY}
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.host)
+        data = reply(request, apply=False)
+        if answer == "malformed":
+            del data["answers"]["status"]
+        return httpx.Response(200, json=data)
+
+    owner = compose(monkeypatch, tmp_path, lambda: s, values, handle)
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert result.status == "rejected" and result.settings is None
+    assert calls == ["openrouter.ai"]
+
+
+@pytest.mark.parametrize("stored", ["replaced", None])
+async def test_gemini_requires_the_verified_key(monkeypatch, tmp_path, stored):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    s = with_gemini(profile())
+    calls = []
+    owner = compose(
+        monkeypatch, tmp_path, lambda: s, {"gemini_api_key": stored}, lambda r: calls.append(r)
     )
-    try:
-        old = await owner.interpret("Report status for old-speaker")
-        assert old.status == "unavailable" and old.plan is None
-        assert calls == [("/api/alpha/decisions", key_a, "old-speaker")]
-        fresh = await owner.interpret("Report status for fresh-speaker")
-        assert fresh.status == "accepted" and fresh.route == "active_kt_gemma"
-        assert calls[1:] == [
-            ("/api/alpha/decisions", key_b, "fresh-speaker"),
-            ("/api/v1/chat/completions", key_b, "fresh-speaker"),
-        ]
-        assert wrapper.semaphore.locked()
-        drain = asyncio.create_task(owner.close())
-        await asyncio.sleep(0)
-        assert not drain.done() and wrapper.semaphore.locked()
-        release.set()
-        await asyncio.wait_for(drain, 0.5)
-        assert not wrapper.semaphore.locked()
-    finally:
-        release.set()
-        await owner.close()
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert result.status == "unavailable" and result.reason == "connect_voice_classifier"
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("response", "status", "reason"),
+    [
+        ({"scope": "apply", "confidence": 0.51}, "rejected", "uncertain_scope"),
+        ({"scope": "apply", "confidence": None}, "rejected", "no_confidence"),
+        ({"scope": "conditional"}, "rejected", "conditional"),
+        ((400, "safety"), "rejected", "provider_refusal"),
+        ((400, "invalid_argument"), "unavailable", "check_classifier_access"),
+        ((403, "permission_denied"), "unavailable", "check_classifier_access"),
+        ((429, "too_many_requests"), "unavailable", "temporary_provider_failure"),
+    ],
+)
+async def test_gemini_failure_never_produces_settings(
+    monkeypatch, tmp_path, response, status, reason
+):
+    s = with_gemini(profile())
+
+    def handle(request):
+        if isinstance(response, dict):
+            return httpx.Response(200, json=gemini_reply(request, **response))
+        return httpx.Response(response[0], json={"error": {"code": response[1], "message": "x"}})
+
+    owner = compose(monkeypatch, tmp_path, lambda: s, {"gemini_api_key": GEMINI_KEY}, handle)
+    result = await owner.interpret(REQUEST)
+    await owner.close()
+    assert (result.status, result.reason, result.settings) == (status, reason, None)

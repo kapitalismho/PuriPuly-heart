@@ -1145,6 +1145,13 @@ def default_main_log_file(*, log_dir: Path | None = None) -> Path:
     return resolved_log_dir / MAIN_LOG_FILENAME
 
 
+_main_log_directory: Path | None = None
+
+
+def main_log_directory() -> Path:
+    return _main_log_directory or user_config_dir()
+
+
 def _main_log_backup_namer(default_name: str) -> str:
     backup_path = Path(default_name)
     if backup_path.name == f"{MAIN_LOG_FILENAME}.1":
@@ -1157,8 +1164,10 @@ def configure_main_logging(
     root_logger: logging.Logger | None = None,
     log_dir: Path | None = None,
 ) -> RuntimeLoggingSinks:
+    global _main_log_directory
     target_logger = root_logger or logging.getLogger()
     log_file = default_main_log_file(log_dir=log_dir)
+    _main_log_directory = log_file.parent
 
     stream_handler = _find_main_stream_handler(target_logger)
     if stream_handler is None:

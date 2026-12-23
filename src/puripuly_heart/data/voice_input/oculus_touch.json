@@ -4,6 +4,16 @@
   "description": "Digital Trigger and Grip on either Touch controller",
   "bindings": {
     "/actions/voice": {
+      "haptics": [
+        {
+          "path": "/user/hand/left/output/haptic",
+          "output": "/actions/voice/out/haptic"
+        },
+        {
+          "path": "/user/hand/right/output/haptic",
+          "output": "/actions/voice/out/haptic"
+        }
+      ],
       "sources": [
         {
           "path": "/user/hand/left/input/trigger",

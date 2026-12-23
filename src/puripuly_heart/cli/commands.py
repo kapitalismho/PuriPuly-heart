@@ -19,6 +19,7 @@ from puripuly_heart.cli.transport import ControlTransportError, follow, request
 EXIT_CODES = {
     "applied": 0,
     "noop": 0,
+    "partial": 4,
     "degraded": 4,
     "rejected": 4,
     "persistence_failed": 4,
@@ -232,7 +233,7 @@ def _status_code(result: dict[str, Any], *, waiting: bool) -> int:
     if not terminal:
         if status == "action_required":
             return EXIT_CODES[status]
-        return 0 if not waiting and status in ("accepted", "running") else 7
+        return 0 if not waiting and status in ("accepted", "running", "pending") else 7
     if status in EXIT_CODES:
         return EXIT_CODES[status]
     raise ControlTransportError("malformed_response", "Terminal operation has invalid status")
@@ -252,16 +253,13 @@ async def _start_background(path: Path, timeout: float) -> int:
     ready = Path(filename)
     ready.unlink()
     service_args = ["run-headless", "--config", str(path), "--ready-file", str(ready)]
-    module = "product_bootstrap" if layout.host_kind == "native" else "puripuly_heart.main"
-    argv = [str(layout.python_executable), "-m", module, *service_args]
+    argv = [*layout.host_command, *service_args]
     options: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,
         "close_fds": True,
     }
-    if layout.host_kind == "native":
-        options["env"] = layout.python_child_environment()
     if sys.platform == "win32":
         options["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     else:

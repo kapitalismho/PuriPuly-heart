@@ -37,7 +37,7 @@ from puripuly_heart.core.overlay.diagnostics import OverlayDiagnosticsRecorder
 from puripuly_heart.core.overlay.presenter import OverlayPresenter
 from puripuly_heart.core.overlay.process import (
     DefaultOverlayProcessRunner,
-    DesktopFletOverlayRunner,
+    DesktopOverlayRunner,
     OverlayProcessManager,
     OverlayProcessRunner,
 )
@@ -98,11 +98,7 @@ OVERLAY_FAILURE_REASONS = frozenset(
         "unsupported_binary",
         "termination_unconfirmed",
         "window_reveal_lost",
-        "window_visibility_unstable",
-        "window_identity_failed",
-        "window_observation_failed",
         "window_bounds_failed",
-        "window_native_ready_failed",
         "runtime_control_invalid",
         "runtime_crashed",
         "shutdown_not_acknowledged",
@@ -110,16 +106,6 @@ OVERLAY_FAILURE_REASONS = frozenset(
         "shutdown_forced",
         "shutdown_cleanup_failed",
         "unknown",
-    }
-)
-DESKTOP_STARTUP_RECOVERABLE_REASONS = frozenset(
-    {
-        "window_reveal_lost",
-        "window_visibility_unstable",
-        "window_observation_failed",
-        "window_bounds_failed",
-        "window_native_ready_failed",
-        "window_identity_failed",
     }
 )
 DESKTOP_STARTUP_RECOVERY_MAX_ATTEMPTS = 1
@@ -726,6 +712,54 @@ class OverlayApplicationOwner:
             return None
         return cast(OverlayBridge | None, runtime.current_bridge_for_runtime_command())
 
+    def _private_notice_bridge(self) -> OverlayBridge | None:
+        if self._ingress_stopped or self._shutting_down:
+            return None
+        if self._active_target != OVERLAY_TARGET_STEAMVR or self._state != "connected":
+            return None
+        runtime = self._runtime
+        if runtime is None or runtime.is_closing or runtime.is_closed:
+            return None
+        manager = runtime.process_manager
+        if manager is not None:
+            selected_target = getattr(manager, "selected_target", None)
+            if selected_target is not None and selected_target != OVERLAY_TARGET_STEAMVR:
+                return None
+            if getattr(manager, "state", "connected") != "connected":
+                return None
+        bridge = self.current_bridge()
+        if bridge is None or getattr(bridge, "desktop_runtime_controls_enabled", False):
+            return None
+        availability = getattr(bridge, "private_notice_available", None)
+        if callable(availability):
+            try:
+                if not availability():
+                    return None
+            except Exception:
+                return None
+        return bridge
+
+    def private_notice_available(self) -> bool:
+        return self._private_notice_bridge() is not None
+
+    def show_private_notice(self, text: str, *, ttl_s: float) -> None:
+        bridge = self._private_notice_bridge()
+        if bridge is None:
+            return
+        try:
+            bridge.show_private_notice(text, ttl_s=ttl_s)
+        except Exception:
+            return
+
+    def clear_private_notice(self) -> None:
+        bridge = self._private_notice_bridge()
+        if bridge is None:
+            return
+        try:
+            bridge.clear_private_notice()
+        except Exception:
+            return
+
     def previous_target_for_apply(self) -> str:
         if self.runtime_is_active() and self._active_target is not None:
             return self._active_target
@@ -1201,7 +1235,7 @@ class OverlayApplicationOwner:
         task_factory: object | None,
     ) -> OverlayProcessRunner:
         runner_cls = (
-            DesktopFletOverlayRunner
+            DesktopOverlayRunner
             if target == OVERLAY_TARGET_DESKTOP
             else DefaultOverlayProcessRunner
         )
@@ -1356,8 +1390,6 @@ class OverlayApplicationOwner:
         if manager is None or getattr(manager, "state", None) != "failed":
             return None, None, None, None
         reason = self.normalize_failure_reason(getattr(manager, "failure_reason", failure_reason))
-        if reason not in DESKTOP_STARTUP_RECOVERABLE_REASONS:
-            return None, None, None, None
         if not bool(getattr(manager, "startup_recovery_eligible", False)):
             return None, None, None, None
         raw_evidence = getattr(manager, "startup_failure_evidence", None)
@@ -1947,7 +1979,6 @@ class OverlayApplicationOwner:
 
 
 __all__ = [
-    "DESKTOP_STARTUP_RECOVERABLE_REASONS",
     "DESKTOP_STARTUP_RECOVERY_MAX_ATTEMPTS",
     "OVERLAY_FAILURE_REASONS",
     "OVERLAY_SHUTDOWN_GRACE_S",

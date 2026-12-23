@@ -5,6 +5,9 @@ from typing import Any, cast
 
 import pytest
 
+from puripuly_heart.app.overlay_peer_contract import (
+    build_overlay_peer_consumer_contract_from_state,
+)
 from puripuly_heart.app.ports.ui_models import OverlayPeerPresentationState
 from puripuly_heart.app.services.overlay import overlay_application as overlay_app_module
 from puripuly_heart.app.services.overlay.overlay_application import (
@@ -19,9 +22,6 @@ from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.config.resolved import ResolvedOverlayConfig
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.runtime.overlay import OverlayRuntimeHandle
-from puripuly_heart.ui.overlay_peer_contract import (
-    build_overlay_peer_consumer_contract_from_state,
-)
 
 
 async def _noop_async() -> None:
@@ -74,19 +74,6 @@ def _evidence(
         "failure_reason": reason,
         "startup_phase": "bounds_confirmed",
         "canonical_bounds": (593, 864, 1344, 336),
-        "observed_bounds": (593, 864, 1344, 336),
-        "bounds_drift": False,
-        "title_confirmed": True,
-        "visible_confirmed": False,
-        "bounds_confirmed": True,
-        "win32_error": None,
-        "port_reason": "visible_bounds_not_retained",
-        "hwnd": 12345,
-        "owner_pid": 10572,
-        "hwnd_owner_pid": 10572,
-        "pid_file_pid": 10572,
-        "endpoint_identity": "page",
-        "endpoint_matches": True,
         "desktop_target": desktop_target,
         "target": "desktop",
     }
@@ -294,8 +281,8 @@ async def test_terminal_repeat_after_replacement_failure() -> None:
     assert harness.transition_calls == 1
 
     manager_b = RecoveryManager(
-        evidence=_evidence("window_visibility_unstable"),
-        failure_reason="window_visibility_unstable",
+        evidence=_evidence("window_bounds_failed"),
+        failure_reason="window_bounds_failed",
         instance_id="overlay-B",
     )
     runtime_b = harness.owner.runtime
@@ -303,15 +290,15 @@ async def test_terminal_repeat_after_replacement_failure() -> None:
     assert runtime_b.overlay_instance_id == "overlay-B"
     runtime_b.attach_process_manager(cast(Any, manager_b))
 
-    await harness.owner.handle_start_failure("window_visibility_unstable")
+    await harness.owner.handle_start_failure("window_bounds_failed")
 
     assert harness.owner.state == "failed"
-    assert harness.owner.failure_reason == "window_visibility_unstable"
+    assert harness.owner.failure_reason == "window_bounds_failed"
     assert harness.transition_calls == 1
     last = harness.owner.last_startup_recovery
     assert last is not None
     assert last["failed_overlay_instance_id"] == "overlay-A"
-    assert last["terminal_reason"] == "window_visibility_unstable"
+    assert last["terminal_reason"] == "window_bounds_failed"
 
 
 async def test_recovery_never_reprobes_steamvr_and_preserves_fallback(monkeypatch) -> None:
@@ -678,41 +665,6 @@ async def test_direct_postconnect_refresh_failure_preserves_terminal_semantics(
     )
 
 
-@pytest.mark.parametrize(
-    "reason",
-    [
-        "window_reveal_lost",
-        "window_visibility_unstable",
-        "window_observation_failed",
-        "window_bounds_failed",
-        "window_native_ready_failed",
-        "window_identity_failed",
-    ],
-)
-async def test_broadened_window_failures_recover_with_proven_cleanup(
-    reason: str,
-) -> None:
-    harness = Harness()
-    harness.install_transition_stub()
-    manager = RecoveryManager(
-        failure_reason=reason,
-        eligible=True,
-        evidence=_evidence(reason),
-        instance_id="overlay-A",
-        cleanup_complete=True,
-    )
-    harness.attach_failed_manager(manager, "overlay-A")
-
-    await harness.owner.handle_start_failure(reason)
-
-    assert harness.owner.state == "recovering"
-    await harness.await_recovery_replacement()
-    assert harness.transition_calls == 1
-    assert harness.owner.startup_recovery is not None
-    assert harness.owner.startup_recovery["failure_reason"] == reason
-    assert harness.owner.startup_recovery["failed_overlay_instance_id"] == "overlay-A"
-
-
 @pytest.mark.parametrize("evidence", [None, {}, {"failure_reason": "window_reveal_lost"}])
 async def test_sparse_evidence_still_recovers_when_sibling_approves(
     evidence: dict[str, object] | None,
@@ -759,7 +711,7 @@ async def test_first_visible_stops_spinner_before_connected() -> None:
     assert contract.overlay.effective_enabled is False
     assert contract.desktop_first_visible is True
 
-    from puripuly_heart.ui.dashboard.capture import capture_presentation_from_contract
+    from puripuly_heart.app.overlay_peer_contract import capture_presentation_from_contract
 
     presentation = capture_presentation_from_contract(contract)
     assert presentation.overlay.enabled is True
@@ -787,7 +739,7 @@ async def test_starting_without_first_visible_keeps_spinner() -> None:
 
     contract = build_overlay_peer_consumer_contract_from_state(state)
 
-    from puripuly_heart.ui.dashboard.capture import capture_presentation_from_contract
+    from puripuly_heart.app.overlay_peer_contract import capture_presentation_from_contract
 
     presentation = capture_presentation_from_contract(contract)
     assert presentation.overlay.starting is True
@@ -817,7 +769,7 @@ async def test_recovery_resets_first_visible_for_replacement_spinner() -> None:
     assert state is not None
     assert state.desktop_first_visible is False
 
-    from puripuly_heart.ui.dashboard.capture import capture_presentation_from_contract
+    from puripuly_heart.app.overlay_peer_contract import capture_presentation_from_contract
 
     contract = build_overlay_peer_consumer_contract_from_state(state)
     presentation = capture_presentation_from_contract(contract)

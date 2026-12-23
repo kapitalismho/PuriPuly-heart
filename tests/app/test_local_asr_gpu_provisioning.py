@@ -156,50 +156,6 @@ def _owner(
 
 
 @pytest.mark.asyncio
-async def test_selected_install_skips_unselected_active_and_ready_states() -> None:
-    state_box = [
-        LocalASRGpuProvisioningState(
-            selected_model_ids=(),
-            locale="ko",
-        )
-    ]
-    unselected = RecordingProvisioning(_snapshot("missing"))
-    assert await _owner(unselected, state_box).install_selected_model_if_needed() is False
-    assert unselected.inspect_calls == []
-
-    state_box[0] = replace(state_box[0], selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,))
-    active = RecordingProvisioning(_snapshot("missing", activity=True))
-    assert await _owner(active, state_box).install_selected_model_if_needed() is False
-    assert active.inspect_calls == []
-
-    ready = RecordingProvisioning(_snapshot("ready"))
-    assert await _owner(ready, state_box).install_selected_model_if_needed() is False
-    assert ready.inspect_calls == [(True, False)]
-    assert ready.requests == []
-
-
-@pytest.mark.asyncio
-async def test_selected_install_rechecks_provider_after_explicit_inspection() -> None:
-    state_box = [
-        LocalASRGpuProvisioningState(
-            selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
-            locale="ja",
-        )
-    ]
-    provisioning = RecordingProvisioning(
-        _snapshot("missing"),
-        inspect_hook=lambda: state_box.__setitem__(
-            0,
-            replace(state_box[0], selected_model_ids=()),
-        ),
-    )
-
-    assert await _owner(provisioning, state_box).install_selected_model_if_needed() is False
-    assert provisioning.inspect_calls == [(True, False)]
-    assert provisioning.requests == []
-
-
-@pytest.mark.asyncio
 async def test_request_install_starts_background_activation_origin() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
@@ -240,7 +196,7 @@ async def test_request_install_starts_background_activation_origin() -> None:
 
 
 @pytest.mark.asyncio
-async def test_selected_install_forwards_exact_request_and_terminal_effects() -> None:
+async def test_install_forwards_exact_request_and_terminal_effects() -> None:
     state_box = [
         LocalASRGpuProvisioningState(
             selected_model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
@@ -250,35 +206,27 @@ async def test_selected_install_forwards_exact_request_and_terminal_effects() ->
     provisioning = RecordingProvisioning(_snapshot("missing"))
     effects: list[LocalASRGpuProvisioningEffect] = []
 
-    assert (
-        await _owner(
-            provisioning,
-            state_box,
-            effects=effects,
-        ).install_selected_model_if_needed()
-        is True
-    )
+    await _owner(provisioning, state_box, effects=effects).install_or_repair()
 
-    assert provisioning.inspect_calls == [(True, False)]
     assert provisioning.requests == [
         LocalASRInstallRequest(
             backend="gpu",
             model_ids=(LOCAL_QWEN_GPU_MODEL_ID,),
             locale="en",
-            origin="settings_exit",
+            origin="manual",
             explicit_gpu_intent=True,
         )
     ]
     assert effects == [
         LocalASRGpuProvisioningEffect(
             state="installing",
-            origin="settings_exit",
+            origin="manual",
             progress_percent=0,
             publish_notice=True,
         ),
         LocalASRGpuProvisioningEffect(
             state="installed",
-            origin="settings_exit",
+            origin="manual",
         ),
     ]
 

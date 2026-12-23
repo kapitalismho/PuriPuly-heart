@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 
 from puripuly_heart.app.ports.osc_control import OscControlApplicationPort
 from puripuly_heart.config.provider_values import normalize_stt_provider
+from puripuly_heart.config.settings_vnext.preset_schema import PRESET_SLOTS
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import (
     TranslationModel,
     default_translation_connection,
     supported_translation_connections,
 )
+
+from .state_publisher import active_preset_slot
 
 SettingsProvider = Callable[[], AppSettingsVNext | None]
 SettingsApply = Callable[[AppSettingsVNext], Awaitable[object]]
@@ -40,6 +43,7 @@ class SettingsBackedOscControlApplication(OscControlApplicationPort):
     set_translation_command: ApplicationCall | None = None
     set_captions_command: ApplicationCall | None = None
     apply_mutation: SettingsMutationApply | None = None
+    preset_apply_command: ApplicationCall | None = None
 
     async def set_self_capture(self, enabled: bool) -> object:
         return await self._call_runtime(
@@ -210,6 +214,21 @@ class SettingsBackedOscControlApplication(OscControlApplicationPort):
                 ),
             )
         )
+
+    async def apply_preset(self, slot: int) -> object:
+        if slot == 0:
+            return True
+        if slot not in PRESET_SLOTS:
+            return OscControlApplyResult(applied=False, canonical_state_changed=False)
+        current = self.settings_provider()
+        if current is not None and active_preset_slot(current) == slot:
+            return True
+        if self.preset_apply_command is None:
+            raise RuntimeError("OSC preset application command is not wired: presets.apply")
+        receipt = await self.preset_apply_command(slot)
+        if _preset_apply_succeeded(receipt):
+            return True
+        return OscControlApplyResult(applied=False, canonical_state_changed=False)
 
     async def _call_runtime(
         self,
@@ -390,6 +409,14 @@ def _nested_attribute(value: object, path: str) -> object | None:
 
 def _enum_value_for_compare(value: object) -> object:
     return getattr(value, "value", value)
+
+
+def _preset_apply_succeeded(result: object) -> bool:
+    if result is True:
+        return True
+    if isinstance(result, Mapping):
+        return result.get("status") in {"applied", "noop"}
+    return getattr(result, "applied", None) is True
 
 
 __all__ = ["OscControlApplyResult", "SettingsBackedOscControlApplication"]

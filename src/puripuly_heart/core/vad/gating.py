@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import uuid
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
@@ -37,6 +38,7 @@ class SpeechChunk:
 
     chunk_capture: tuple[AudioCaptureSpan, ...] = ()
     speech_observed: bool = True
+    ends_segment: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +70,7 @@ class VadGating:
     start_debounce_chunks: int
     start_commit_chunks: int
     external_delivery_boundaries: bool
+    sharing_segments: Callable[[], bool] | None
     _ring: RingBufferF32
     _in_speech: bool
     _utterance_id: UUID | None
@@ -137,6 +140,7 @@ class VadGating:
         self.start_debounce_chunks = start_debounce_chunks
         self.start_commit_chunks = start_commit_chunks
         self.external_delivery_boundaries = external_delivery_boundaries
+        self.sharing_segments = None
 
         chunk_ms = (self.chunk_samples / self.sample_rate_hz) * 1000.0
         self.hangover_chunks = int(math.ceil(hangover_ms / chunk_ms)) if hangover_ms > 0 else 0
@@ -339,33 +343,37 @@ class VadGating:
             self._append_ring(chunk, capture)
             return events
 
+        self._speech_sample_count += int(chunk.size)
+        self._silence_run = 0 if self._last_observation_was_speech else self._silence_run + 1
+        reason: SpeechBoundaryReason = "silence"
+        seal = False
+        if self._silence_run and not self.external_delivery_boundaries:
+            seal = self._silence_run >= self.hangover_chunks
+            if (
+                not seal
+                and self._speech_sample_count > 4 * self.sample_rate_hz
+                and self._silence_run * self.chunk_samples * 1000 >= 192 * self.sample_rate_hz
+                and self.sharing_segments is not None
+                and self.sharing_segments()
+            ):
+                reason = "decay"
+                seal = True
+
         events.append(
             SpeechChunk(
                 self._utterance_id,
                 chunk=chunk.copy(),
                 chunk_capture=capture,
                 speech_observed=self._last_observation_was_speech,
+                ends_segment=seal,
             )
         )  # type: ignore[arg-type]
-        self._speech_sample_count += int(chunk.size)
-
-        if self._last_observation_was_speech:
-            self._silence_run = 0
-            self._append_ring(chunk, capture)
-            return events
-
-        self._silence_run += 1
-        trailing_silence_ms = self._trailing_silence_ms()
-        if self.external_delivery_boundaries:
-            self._append_ring(chunk, capture)
-            return events
-        elif self._silence_run >= self.hangover_chunks:
-
+        if seal:
             events.append(
                 SpeechEnd(
                     self._utterance_id,
-                    trailing_silence_ms=trailing_silence_ms,
-                    reason="silence",
+                    trailing_silence_ms=self._trailing_silence_ms(),
+                    reason=reason,
                 )
             )  # type: ignore[arg-type]
             self._reset_active_segment()

@@ -3,11 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, TypeAlias
 
-from puripuly_heart.config.alibaba_connection import (
-    AlibabaConnection,
-    AlibabaEndpointMode,
-    AlibabaRegion,
-)
 from puripuly_heart.config.provider_values import (
     LLMProviderName,
     OpenRouterCredentialSource,
@@ -33,54 +28,6 @@ class SettingsApplyOutcome:
     saved: bool | None
     applied: bool
     transaction: TransactionResult | None = None
-    reverted: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class LoopbackCaptureSettingsIntent:
-    value: str
-
-
-@dataclass(frozen=True, slots=True)
-class TelemetrySettingsIntent:
-    enabled: bool
-
-
-@dataclass(frozen=True, slots=True)
-class AlibabaCapabilityEvidence:
-    capability: Literal["asr", "translation"]
-    model: str
-    state: Literal["incomplete", "unverified", "checking", "verified", "failed", "invalidated"]
-    failure_kind: str | None = None
-    credential_revision: str | None = None
-    credential_saved: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class AlibabaConnectionDraftSnapshot:
-    token: str
-    scope: Literal["draft", "active"]
-    active_region: AlibabaRegion
-    region: AlibabaRegion
-    endpoint_mode: AlibabaEndpointMode
-    api_host: str
-    key_present: bool
-    connection: AlibabaConnection | None
-    asr: AlibabaCapabilityEvidence
-    translation: AlibabaCapabilityEvidence
-    affected_consumers: tuple[str, ...]
-    recommended_endpoint_mode: AlibabaEndpointMode = "workspace_dedicated"
-    shared_domain_maintenance_not_shutdown: bool = True
-    api_host_source: Literal["workspace_management"] = "workspace_management"
-    workspace_region_key_match_required: bool = True
-    verification_may_consume_usage: bool = True
-
-
-@dataclass(frozen=True, slots=True)
-class AlibabaConnectionApplyResult:
-    committed: bool
-    affected_consumers: tuple[str, ...]
-    transaction: TransactionResult | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +86,6 @@ class ProviderSettingsSnapshot:
 @dataclass(frozen=True, slots=True)
 class GeneralSettingsSnapshot:
     locale: str
-    effective_peer_source_language: str
     input_host_api: str
     input_device: str
     output_device: str
@@ -148,7 +94,6 @@ class GeneralSettingsSnapshot:
     peer_vad_hangover_ms: int
     peer_vad_pre_roll_ms: int
     osc_connection_mode: str
-    osc_port: int
     osc_send_port: int | None
     osc_receive_port: int
     vrc_mic_intercept: bool
@@ -170,6 +115,12 @@ class GeneralSettingsSnapshot:
     korean_romanization: bool = False
     mandarin_pinyin: bool = False
     photo_gemini_fallback: str = "managed"
+    voice_input_enabled: bool = False
+    voice_input_hand: str = "left"
+    voice_input_sound_volume: int = 70
+    voice_input_sound_muted: bool = False
+    voice_input_haptics: bool = False
+    voice_input_guide_seen: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,7 +130,6 @@ class PromptSettingsSnapshot:
     system_prompt: str
     custom_vocabulary_enabled: bool
     custom_vocabulary_terms: tuple[str, ...]
-    custom_vocabulary_other_languages_have_terms: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,6 +339,16 @@ class OverlayCalibrationSettingsIntent:
     calibration: OverlayCalibrationSnapshot
 
 
+@dataclass(frozen=True, slots=True)
+class VoiceInputSettingsIntent:
+    enabled: bool
+    hand: str
+    sound_volume: int
+    sound_muted: bool
+    haptics: bool
+    guide_seen: bool
+
+
 ImmediateSettingsIntent: TypeAlias = (
     LocaleSettingsIntent
     | AudioSettingsIntent
@@ -419,6 +379,7 @@ ImmediateSettingsIntent: TypeAlias = (
     | DesktopOverlaySizeIntent
     | DesktopOverlayPositionResetIntent
     | OverlayCalibrationSettingsIntent
+    | VoiceInputSettingsIntent
 )
 
 
@@ -578,9 +539,6 @@ class OpenRouterPkceTarget:
 
 __all__ = [
     "ActivationNoticeSettingsIntent",
-    "AlibabaCapabilityEvidence",
-    "AlibabaConnectionApplyResult",
-    "AlibabaConnectionDraftSnapshot",
     "AudioInputSettingsIntent",
     "AudioSettingsChange",
     "AudioSettingsIntent",
@@ -607,7 +565,6 @@ __all__ = [
     "LocalLlmExtraBodyEdit",
     "LocalLlmModelEdit",
     "LocaleSettingsIntent",
-    "LoopbackCaptureSettingsIntent",
     "OpenRouterPkceTarget",
     "OscConnectionSettingsIntent",
     "OverlayCalibrationSnapshot",
@@ -647,7 +604,6 @@ __all__ = [
     "SettingsApplyOutcome",
     "SttGpuDeviceEdit",
     "SystemPromptEdit",
-    "TelemetrySettingsIntent",
     "TranslationSelectionSnapshot",
     "TranslationSelectionEdit",
     "TranslationHttpExtensionEdit",

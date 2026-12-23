@@ -3,25 +3,33 @@ from __future__ import annotations
 import asyncio
 import logging
 import ntpath
-import time
+import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
+from typing import BinaryIO
 
 from puripuly_heart.config.process_capture_resolution import (
     CurrentUserProcessSnapshotPort,
     ProcessSnapshot,
     ResolvedProcessCaptureIdentity,
 )
-from puripuly_heart.config.settings_vnext.schema import ProcessCaptureTargetIntent
+from puripuly_heart.config.settings_vnext.schema import (
+    CaptureTargetIntent,
+    ProcessCaptureTargetIntent,
+)
 from puripuly_heart.core.audio.process_identity import (
     SystemProcessIdentityWatcher,
+    WindowsCurrentUserProcessSnapshots,
     default_current_user_process_snapshots,
 )
+from puripuly_heart.core.audio.windows_process_table import snapshot_windows_processes
 from puripuly_heart.core.diagnostics import emit_failure, safe_exception_fields
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.owned_thread import run_owned_thread_call
+from puripuly_heart.core.peer_sharing.contracts import RoomObservation
 from puripuly_heart.core.vrchat_scene import SceneSnapshotProvider, VrchatSceneSnapshot
 from puripuly_heart.core.vrchat_scene_events import UNAVAILABLE_SNAPSHOT, VrchatSceneEvent
 from puripuly_heart.core.vrchat_scene_parser import parse_vrchat_scene_line
@@ -30,9 +38,9 @@ from puripuly_heart.core.vrchat_scene_tailer import (
     VrchatSceneLogTailer,
     VrchatSceneLogTruncated,
     default_vrchat_log_directory,
-    select_vrchat_log,
+    process_holds_log,
 )
-from puripuly_heart.core.vrchat_scene_tracker import VrchatScenePresenceTracker
+from puripuly_heart.core.vrchat_scene_tracker import VrchatRoomTracker, VrchatScenePresenceTracker
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +49,20 @@ _MONITOR_TASK = "monitor"
 _DEFAULT_POLL_INTERVAL_S = 3.0
 _DEFAULT_QUIESCENCE_S = 2.0
 _VRCHAT_EXECUTABLE_BASENAME = "vrchat.exe"
+_ROOM_POLL_INTERVAL_S = 0.5
+type RoomObserver = Callable[[RoomObservation | None, bool], None]
+
+
+def _scene_snapshots() -> CurrentUserProcessSnapshotPort:
+    if sys.platform == "win32":
+        return WindowsCurrentUserProcessSnapshots(
+            scan=partial(
+                snapshot_windows_processes,
+                executable_basename=_VRCHAT_EXECUTABLE_BASENAME,
+                report_unresolved=True,
+            )
+        )
+    return default_current_user_process_snapshots()
 
 
 def _create_time_of(instance_id: str | None) -> float | None:
@@ -68,18 +90,24 @@ def _is_newer(selected: VrchatSceneLogCandidate, current: VrchatSceneLogCandidat
 
 @dataclass(slots=True)
 class VrchatSceneService(SceneSnapshotProvider):
-    snapshots: CurrentUserProcessSnapshotPort = field(
-        default_factory=partial(
-            default_current_user_process_snapshots,
-            windows_executable_basename=_VRCHAT_EXECUTABLE_BASENAME,
-        )
-    )
+    snapshots: CurrentUserProcessSnapshotPort = field(default_factory=_scene_snapshots)
     watcher_factory: SystemProcessIdentityWatcher = field(
         default_factory=SystemProcessIdentityWatcher
     )
     log_directory: Path = field(default_factory=default_vrchat_log_directory)
     poll_interval_s: float = _DEFAULT_POLL_INTERVAL_S
     quiescence_s: float = _DEFAULT_QUIESCENCE_S
+    log_owner: Callable[[int, BinaryIO], bool] = field(default=process_holds_log, repr=False)
+    _pid: int | None = field(default=None, init=False, repr=False)
+    _process_count: int | None = field(default=None, init=False, repr=False)
+    _process_path: str | None = field(default=None, init=False, repr=False)
+    _selected_vrchat: str | None = field(default=None, init=False, repr=False)
+    _room_observer: RoomObserver | None = field(default=None, init=False, repr=False)
+    _room_tracker: VrchatRoomTracker | None = field(default=None, init=False, repr=False)
+    _room_state: tuple[RoomObservation | None, bool] = field(
+        default=(None, True), init=False, repr=False
+    )
+    _wake: asyncio.Event = field(default_factory=asyncio.Event, init=False, repr=False)
     _scope: LifecycleScope = field(
         default_factory=lambda: LifecycleScope(_SCOPE_NAME), init=False, repr=False
     )
@@ -123,6 +151,72 @@ class VrchatSceneService(SceneSnapshotProvider):
     def snapshot(self) -> VrchatSceneSnapshot:
         return self._snapshot
 
+    def set_capture_target(self, target: CaptureTargetIntent) -> None:
+        process = target.process
+        path = process.executable_identity if process else None
+        selected = None
+        if path and ntpath.basename(path).casefold() == _VRCHAT_EXECUTABLE_BASENAME:
+            selected = path
+        if self._selected_vrchat != selected:
+            self._selected_vrchat = selected
+            if self._room_observer is not None:
+                self._restart_room_replay()
+                self._wake.set()
+
+    def set_room_observer(self, callback: RoomObserver | None) -> None:
+        previous = self._room_observer
+        if previous is callback:
+            return
+        self._room_observer = None
+        self._room_state = (None, True)
+        self._room_tracker = None
+        if previous is not None:
+            previous(None, True)
+        self._room_observer = callback
+        self._process_count = None
+        if callback is not None:
+            self._restart_room_replay()
+            callback(None, True)
+        else:
+            self._tailer.project_line = parse_vrchat_scene_line
+            self._tailer.verify_owner = None
+        self._wake.set()
+
+    def room_state(self) -> tuple[RoomObservation | None, bool]:
+        if self._room_state[0] is not None and not self._watch_healthy():
+            return None, True
+        return self._room_state
+
+    def _publish_room(self, room: RoomObservation | None = None) -> None:
+        observer = self._room_observer
+        if observer is None:
+            return
+        required = not (
+            self._started and self._process_count == 0 and self._selected_vrchat is None
+        )
+        state = (room, required)
+        if state != self._room_state:
+            self._room_state = state
+            observer(*state)
+
+    def _reset_room(self) -> None:
+        self._room_tracker = None
+        self._publish_room()
+
+    def _new_tailer(self) -> VrchatSceneLogTailer[VrchatSceneEvent]:
+        if self._room_observer is None or self._pid is None:
+            return VrchatSceneLogTailer(self.log_directory, parse_vrchat_scene_line)
+        return VrchatSceneLogTailer(
+            self.log_directory,
+            partial(parse_vrchat_scene_line, include_room=True),
+            verify_owner=partial(self.log_owner, self._pid),
+        )
+
+    def _restart_room_replay(self) -> None:
+        self._reset_room()
+        self._tailer = self._new_tailer()
+        self._log_candidate = None
+
     def lifecycle_owner_snapshot(self) -> dict[str, object]:
         return {
             "owner": self.owner_name,
@@ -159,8 +253,10 @@ class VrchatSceneService(SceneSnapshotProvider):
         self._watch = None
         self._in_lifecycle = False
         self._instance_id = None
-        self._log_candidate = None
-        self._tailer = VrchatSceneLogTailer(self.log_directory, parse_vrchat_scene_line)
+        self._pid = None
+        self._process_path = None
+        self._process_count = None
+        self._restart_room_replay()
         self._file_failure_diagnostics = None
         self._tracker.reset()
         self._publish_snapshot(UNAVAILABLE_SNAPSHOT)
@@ -180,26 +276,33 @@ class VrchatSceneService(SceneSnapshotProvider):
                 raise
             except Exception as error:
                 self._mark_file_failure(self._generation, error)
+            interval = self.poll_interval_s
+            if self._room_observer is not None:
+                interval = min(interval, _ROOM_POLL_INTERVAL_S)
             try:
-                await asyncio.sleep(self.poll_interval_s)
-            except asyncio.CancelledError:
-                raise
+                await asyncio.wait_for(self._wake.wait(), timeout=interval)
+            except TimeoutError:
+                pass
+            self._wake.clear()
 
     async def _poll_once(self, generation: int) -> None:
-        if self._in_lifecycle and self._watch_healthy():
+        if self._room_observer is None and self._in_lifecycle and self._watch_healthy():
             if generation != self._generation or not self._started:
                 return
             await self._poll_log(generation)
             self._settle_if_quiet(generation)
             return
+        tailer = self._tailer
         try:
-            identity = await run_owned_thread_call(self._find_vrchat_identity)
+            identity, count = await run_owned_thread_call(self._inspect_processes)
         except Exception as exc:
-            if generation != self._generation or not self._started:
+            if generation != self._generation or not self._started or tailer is not self._tailer:
                 return
             self._process_observation_succeeded = False
             self._process_present = None
             self._snapshot = UNAVAILABLE_SNAPSHOT
+            self._process_count = None
+            self._reset_room()
             if self._observation_diagnostics is None:
                 self._observation_diagnostics = self._diagnostics(
                     "vrchat_process_observation_failed",
@@ -216,19 +319,38 @@ class VrchatSceneService(SceneSnapshotProvider):
                 stage="process_enumeration",
             )
             return
-        if generation != self._generation or not self._started:
+        if generation != self._generation or not self._started or tailer is not self._tailer:
             return
         self._process_observation_succeeded = True
         self._process_present = identity is not None
         self._observation_diagnostics = None
+        previous_count = self._process_count
+        self._process_count = count
+        if self._room_observer is not None:
+            if count != 1:
+                self._reset_room()
+            elif previous_count != 1:
+                self._restart_room_replay()
+            if not self._watch_healthy():
+                self._reset_room()
         if identity is None:
             self._end_lifecycle()
             return
         if not self._in_lifecycle or identity.instance_id != self._instance_id:
             self._begin_lifecycle(identity)
             if self._in_lifecycle:
-                await self._replay_current(generation)
+                await self._poll_log(generation)
             return
+        if self._room_observer is not None and count == 1 and not self._watch_healthy():
+            self._close_watch()
+            self._watch = None
+            self._generation += 1
+            generation = self._generation
+            self._watch_process(identity)
+            if not self._fresh(generation):
+                return
+            if self._watch_healthy():
+                self._restart_room_replay()
         await self._poll_log(generation)
         self._settle_if_quiet(generation)
 
@@ -245,17 +367,19 @@ class VrchatSceneService(SceneSnapshotProvider):
             return False
         return True
 
-    def _find_vrchat_identity(self) -> ResolvedProcessCaptureIdentity | None:
-        items = tuple(self.snapshots.snapshots())
+    def _inspect_processes(self) -> tuple[ResolvedProcessCaptureIdentity | None, int]:
+        count = 0
         best: ProcessSnapshot | None = None
         best_create = -1.0
-        for item in items:
-            if not item.is_current_user or item.pid <= 0:
-                continue
+        for item in self.snapshots.snapshots():
             executable_path = item.executable_path
             if not isinstance(executable_path, str) or not executable_path:
+                count += 1
                 continue
             if ntpath.basename(executable_path).casefold() != _VRCHAT_EXECUTABLE_BASENAME:
+                continue
+            count += 1
+            if not item.is_current_user or item.pid <= 0:
                 continue
             create_time = _create_time_of(item.instance_id)
             if create_time is None:
@@ -263,13 +387,14 @@ class VrchatSceneService(SceneSnapshotProvider):
             if best is None or create_time > best_create:
                 best = item
                 best_create = create_time
-        if best is None:
-            return None
-        if not isinstance(best.executable_path, str) or not best.instance_id:
-            return None
+        if best is None or not isinstance(best.executable_path, str) or not best.instance_id:
+            return None, count
         target = ProcessCaptureTargetIntent.vrchat(best.executable_path)
-        return ResolvedProcessCaptureIdentity(
-            pid=best.pid, target=target, instance_id=best.instance_id
+        return (
+            ResolvedProcessCaptureIdentity(
+                pid=best.pid, target=target, instance_id=best.instance_id
+            ),
+            count,
         )
 
     def _begin_lifecycle(self, identity: ResolvedProcessCaptureIdentity) -> None:
@@ -277,12 +402,16 @@ class VrchatSceneService(SceneSnapshotProvider):
         self._watch = None
         self._in_lifecycle = True
         self._instance_id = identity.instance_id
-        self._log_candidate = None
-        self._tailer = VrchatSceneLogTailer(self.log_directory, parse_vrchat_scene_line)
+        self._pid = identity.pid
+        self._process_path = identity.target.executable_identity
+        self._restart_room_replay()
         self._file_failure_diagnostics = None
         self._tracker.reset()
         self._publish_snapshot(self._tracker.snapshot())
         self._touch()
+        self._watch_process(identity)
+
+    def _watch_process(self, identity: ResolvedProcessCaptureIdentity) -> None:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -325,8 +454,9 @@ class VrchatSceneService(SceneSnapshotProvider):
         self._watch = None
         self._in_lifecycle = False
         self._instance_id = None
-        self._log_candidate = None
-        self._tailer = VrchatSceneLogTailer(self.log_directory, parse_vrchat_scene_line)
+        self._pid = None
+        self._process_path = None
+        self._restart_room_replay()
         self._file_failure_diagnostics = None
         self._tracker.reset()
         self._publish_snapshot(UNAVAILABLE_SNAPSHOT)
@@ -342,6 +472,8 @@ class VrchatSceneService(SceneSnapshotProvider):
             return
         if not self._in_lifecycle or instance_id != self._instance_id:
             return
+        self._process_count = None
+        self._reset_room()
         if reason == "identity_unavailable":
             if diagnostics is not None:
                 self.failure_diagnostics = diagnostics
@@ -358,49 +490,31 @@ class VrchatSceneService(SceneSnapshotProvider):
         self._process_present = None
         self._end_lifecycle()
 
-    async def _replay_current(self, generation: int) -> None:
-        create_time = _create_time_of(self._instance_id)
-        if create_time is None:
-            return
-        tailer = self._tailer
-        found = await run_owned_thread_call(lambda: tailer.scan_candidates(create_time=create_time))
-        if not self._fresh(generation) or tailer is not self._tailer:
-            return
-        selected = select_vrchat_log(found, create_time=create_time, now=time.time())
-        if selected is None:
-            return
-        try:
-            events = await run_owned_thread_call(lambda: tailer.begin_replay(selected.path))
-        except Exception as error:
-            self._mark_file_failure(generation, error)
-            return
-        if not self._fresh(generation) or tailer is not self._tailer:
-            return
-        self._log_candidate = selected
-        self._apply_events(events)
-        self._touch()
-        self._settle_if_quiet(generation)
-
     async def _poll_log(self, generation: int) -> None:
         create_time = _create_time_of(self._instance_id)
         if create_time is None:
             return
         tailer = self._tailer
         current = self._log_candidate
-        found = await run_owned_thread_call(lambda: tailer.scan_candidates(create_time=create_time))
+        selected = await run_owned_thread_call(lambda: tailer.select_log(create_time))
         if not self._fresh(generation) or tailer is not self._tailer:
             return
-        selected = select_vrchat_log(found, create_time=create_time, now=time.time())
+        if self._room_observer is not None and not tailer.unique_candidate:
+            self._reset_room()
         if selected is None:
             if current is None:
                 return
-        elif current is None or (selected.path != current.path and _is_newer(selected, current)):
+        elif current is None or (
+            selected.path != current.path
+            and (tailer.unique_candidate or _is_newer(selected, current))
+        ):
             await self._rebuild(generation, tailer, selected)
             return
         try:
             events = await run_owned_thread_call(tailer.read_new_lines)
         except VrchatSceneLogTruncated:
-            await self._rebuild_same_file(generation, tailer)
+            if self._fresh(generation) and tailer is self._tailer and current is not None:
+                await self._rebuild(generation, tailer, current)
             return
         except Exception as error:
             self._mark_file_failure(generation, error)
@@ -418,6 +532,7 @@ class VrchatSceneService(SceneSnapshotProvider):
         tailer: VrchatSceneLogTailer[VrchatSceneEvent],
         selected: VrchatSceneLogCandidate,
     ) -> None:
+        self._reset_room()
         self._tracker.on_transition()
         self._publish_snapshot(self._tracker.snapshot())
         self._touch()
@@ -429,26 +544,7 @@ class VrchatSceneService(SceneSnapshotProvider):
         if not self._fresh(generation) or tailer is not self._tailer:
             return
         self._log_candidate = selected
-        self._apply_events(events)
-        self._touch()
-        self._settle_if_quiet(generation)
-
-    async def _rebuild_same_file(
-        self, generation: int, tailer: VrchatSceneLogTailer[VrchatSceneEvent]
-    ) -> None:
-        current = self._log_candidate
-        self._tracker.on_transition()
-        self._publish_snapshot(self._tracker.snapshot())
-        if current is None:
-            return
-        try:
-            events = await run_owned_thread_call(lambda: tailer.begin_replay(current.path))
-        except Exception as error:
-            self._mark_file_failure(generation, error)
-            return
-        if not self._fresh(generation) or tailer is not self._tailer:
-            return
-        self._apply_events(events)
+        self._apply_events(events, replay=True)
         self._touch()
         self._settle_if_quiet(generation)
 
@@ -467,15 +563,13 @@ class VrchatSceneService(SceneSnapshotProvider):
         self._publish_snapshot(self._tracker.snapshot())
 
     def _publish_snapshot(self, snapshot: VrchatSceneSnapshot) -> None:
-        previous = self._snapshot.status
         self._snapshot = snapshot
-        if snapshot.status == previous:
-            return
-        return
 
     def _mark_file_failure(self, generation: int, error: BaseException | None = None) -> None:
         if generation != self._generation or not self._started or not self._in_lifecycle:
             return
+        if self._room_observer is not None:
+            self._restart_room_replay()
         self._tracker.on_file_failure()
         self._snapshot = self._tracker.snapshot()
         if self._file_failure_diagnostics is None:
@@ -490,11 +584,28 @@ class VrchatSceneService(SceneSnapshotProvider):
                 stage="scene_log_read",
             )
 
-    def _apply_events(self, events: list[VrchatSceneEvent]) -> None:
+    def _apply_events(self, events: list[VrchatSceneEvent], *, replay: bool = False) -> None:
         self._file_failure_diagnostics = None
+        trusted = (
+            self._room_observer is not None
+            and self._process_count == 1
+            and (self._selected_vrchat is None or self._process_path == self._selected_vrchat)
+            and self._tailer.owner_verified
+            and self._watch_healthy()
+        )
+        if not trusted:
+            self._reset_room()
+        elif self._room_tracker is None:
+            self._room_tracker = VrchatRoomTracker()
         for event in events:
             self._tracker.on_event(event)
+            if self._room_tracker is not None:
+                self._room_tracker.on_event(event)
+                if not replay:
+                    self._publish_room(self._room_tracker.observation())
         self._publish_snapshot(self._tracker.snapshot())
+        if replay and self._room_tracker is not None:
+            self._publish_room(self._room_tracker.observation())
 
     def _touch(self) -> None:
         try:

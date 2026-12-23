@@ -652,7 +652,9 @@ class TranslationRequestOwner:
                 peer_request_kind=peer_request_kind,
                 has_peer_turn_reference=has_peer_turn_reference,
             ),
-            context=self.context_resolver.render(entries, target_language),
+            context=self.context_resolver.render(
+                entries, target_language, shared_speakers=configuration.integrated_context_enabled
+            ),
             requested_at=self.clock.now(),
             applied_context_mode="integrated",
             source_language=source_language,

@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from puripuly_heart.config.overlay_calibration import OverlayCalibration
 from puripuly_heart.core.clock import FakeClock
 from puripuly_heart.core.diagnostics import DIAGNOSTIC_RECORD_ATTRIBUTE
 from puripuly_heart.core.orchestrator.configuration import TranslationRuntimeConfig
@@ -26,7 +27,6 @@ from puripuly_heart.core.overlay.sink import (
 from puripuly_heart.core.runtime.output_batch import OUTPUT_BATCH_MAX_UNSENT
 from puripuly_heart.domain.events import SelfTurnPresentation, SelfTurnTargetPresentation
 from puripuly_heart.domain.models import OSCMessage, Transcript, Translation
-from puripuly_heart.ui.overlay_calibration import OverlayCalibration
 from tests.helpers.fakes import FakeSender
 
 

@@ -146,9 +146,9 @@ jobs:
           - name: Providers
             id: providers
             pytest-args: --numprocesses=2 --dist=loadfile --max-worker-restart=0 --capture=fd tests/providers
-          - name: Tooling and UI
-            id: tooling-ui
-            pytest-args: --numprocesses=2 --dist=loadfile --max-worker-restart=0 --capture=fd tests/architecture tests/ui tests/scripts tests/cli tests/release_evidence
+          - name: Tooling
+            id: tooling
+            pytest-args: --numprocesses=2 --dist=loadfile --max-worker-restart=0 --capture=fd tests/architecture tests/scripts tests/cli tests/release_evidence
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -305,18 +305,14 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: >
           uv run --locked pytest -ra
-          tests/app/test_desktop_overlay_runner.py::test_import_run_desktop_overlay_dispatch_is_provider_secret_and_stt_free
-          tests/app/test_desktop_overlay_runner.py::test_import_preview_dispatch_is_provider_secret_and_stt_free
           tests/core/runtime/test_overlay_runtime.py::test_overlay_runtime_receives_real_subprocess_shutdown_ack_before_reader_cleanup
-          tests/ui/test_flet_desktop_view_process_owner.py::test_windows_kill_on_close_job_reaps_assigned_real_process
-          tests/ui/test_flet_desktop_view_process_owner.py::test_owner_reaps_real_process_and_pid_file_across_ten_cycles
           --junitxml=overlay-integration-results.xml
 
-      - name: Require five integration results with no skips
+      - name: Require the integration result with no skips
         if: ${{ always() && github.event_name != 'push' && github.event_name != 'schedule' }}
         shell: bash
         run: |
-          uv run --locked python -c "import xml.etree.ElementTree as ET; s=ET.parse('overlay-integration-results.xml').getroot().find('testsuite'); c={k: int(s.get(k, '0')) for k in ('tests', 'skipped', 'failures', 'errors')}; print(c); assert c == {'tests': 5, 'skipped': 0, 'failures': 0, 'errors': 0}, c"
+          uv run --locked python -c "import xml.etree.ElementTree as ET; s=ET.parse('overlay-integration-results.xml').getroot().find('testsuite'); c={k: int(s.get(k, '0')) for k in ('tests', 'skipped', 'failures', 'errors')}; print(c); assert c == {'tests': 1, 'skipped': 0, 'failures': 0, 'errors': 0}, c"
 
       - name: Upload overlay integration results
         if: ${{ always() && github.event_name != 'push' && github.event_name != 'schedule' }}

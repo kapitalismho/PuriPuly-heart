@@ -24,7 +24,6 @@ class _ResultScope:
     transaction: TransactionResult | None = None
     revision: Callable[[], int] | None = None
     committed_revision: int | None = None
-    reverted: bool = False
     secondary_diagnostics: tuple[ErrorDiagnostics, ...] = ()
     secondary_omitted_count: int = 0
 
@@ -208,11 +207,6 @@ class SettingsTransactionResultOwner:
             TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_DEGRADED,
             TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_INTERRUPTED,
         }
-
-    def mark_settings_reverted(self) -> None:
-        scope = self._scope.get()
-        if scope is not None:
-            scope.reverted = True
 
 
 __all__ = ["SettingsTransactionResultOwner"]

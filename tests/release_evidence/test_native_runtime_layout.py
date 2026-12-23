@@ -58,7 +58,7 @@ def test_native_layout_keeps_host_python_resources_and_writable_roots_distinct(
     install_root = tmp_path / "설치 경로 with spaces"
     resources = install_root / "resources"
     runtime = install_root / "python-runtime"
-    host = install_root / "PuriPulyHeart.exe"
+    host = install_root / "PuriPulyHeartCore.exe"
     python = runtime / "python.exe"
     for path in (resources, runtime):
         path.mkdir(parents=True)
@@ -91,7 +91,7 @@ def test_native_python_child_environment_is_installed_only_and_non_recursive(
     monkeypatch.setenv("PURIPULY_HEART_NATIVE_RUNTIME_ROOT", str(install_root))
     monkeypatch.setenv(
         "PURIPULY_HEART_NATIVE_HOST_EXECUTABLE",
-        str(install_root / "PuriPulyHeart.exe"),
+        str(install_root / "PuriPulyHeartCore.exe"),
     )
     monkeypatch.setenv(
         "PURIPULY_HEART_NATIVE_PYTHON_EXECUTABLE",
@@ -104,8 +104,6 @@ def test_native_python_child_environment_is_installed_only_and_non_recursive(
             "SystemRoot": r"C:\Windows",
             "PATH": "poisoned",
             "PYTHONPATH": "poisoned",
-            "FLET_DART_BRIDGE_PORT": "41",
-            "FLET_DART_BRIDGE_EXIT_PORT": "42",
         }
     )
 
@@ -124,8 +122,6 @@ def test_native_python_child_environment_is_installed_only_and_non_recursive(
     ]
     assert environment["PYTHONDONTWRITEBYTECODE"] == "1"
     assert environment["PYTHONOPTIMIZE"] == "0"
-    assert "FLET_DART_BRIDGE_PORT" not in environment
-    assert "FLET_DART_BRIDGE_EXIT_PORT" not in environment
 
 
 def test_native_child_consumes_production_bundle_resources_without_installed_writes(
@@ -138,7 +134,7 @@ def test_native_child_consumes_production_bundle_resources_without_installed_wri
         SOURCE_ROOT,
         package,
         dirs_exist_ok=True,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "data"),
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "client", "data"),
     )
     font_filenames = (
         "NotoSansCJK-Medium.ttc",
@@ -206,11 +202,11 @@ from puripuly_heart import runtime_layout
 from puripuly_heart.config import prompts
 from puripuly_heart.core.vad import bundled
 from puripuly_heart.core.local_asr import local_stt_assets
-from puripuly_heart.ui import fonts, i18n
+from puripuly_heart.core import i18n
 
 layout = runtime_layout.current_runtime_layout()
 model = bundled.bundled_silero_vad_onnx_path()
-font_dir = fonts.fonts_dir()
+font_dir = layout.package_resource("data", "fonts")
 resources = [
     model,
     *(font_dir / name for name in font_filenames),
@@ -230,17 +226,16 @@ prompt = prompts.render_translation_prompt_template(
 )
 print(json.dumps({
     "host_kind": layout.host_kind,
-    "origins": [runtime_layout.__file__, bundled.__file__, fonts.__file__, i18n.__file__,
+    "origins": [runtime_layout.__file__, bundled.__file__, i18n.__file__,
                 local_stt_assets.__file__],
     "resources": [
         {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
         for path in resources
     ],
     "prompt": prompt,
-    "font_url": fonts.font_asset_path(fonts.FONT_FAMILY_NOTO_SANS_CJK_JP),
     "manifest_ids": [manifest.model_id for manifest in manifests],
     "locales": i18n.available_locales(),
-    "title": i18n.t("app.title"),
+    "title": i18n.t("core.starting"),
     "speech_format": speech_format,
 }))
 """
@@ -279,7 +274,6 @@ print(json.dumps({
     assert "Use contractions" in result["prompt"]
     assert "## Examples" not in result["prompt"]
     assert result["speech_format"] == [1, 2, 22050, 26336]
-    assert result["font_url"] == "/fonts/NotoSansCJK-Medium.ttc"
     assert result["manifest_ids"] == [
         json.loads((SOURCE_ROOT / relative).read_text(encoding="utf-8"))["model_id"]
         for relative in model_manifest_paths
@@ -289,7 +283,9 @@ print(json.dumps({
     )
     assert (
         result["title"]
-        == json.loads((SOURCE_ROOT / "data/i18n/en.json").read_text(encoding="utf-8"))["app.title"]
+        == json.loads((SOURCE_ROOT / "data/i18n/en.json").read_text(encoding="utf-8"))[
+            "core.starting"
+        ]
     )
     assert {
         path: hashlib.sha256(path.read_bytes()).hexdigest()

@@ -10,8 +10,13 @@ from puripuly_heart.core.orchestrator.translation_output_projection import Trans
 from puripuly_heart.core.runtime.output import OutputRuntime
 from puripuly_heart.domain.events import UIEvent, UIEventType
 from puripuly_heart.domain.models import Transcript, Translation
+from tests.app.test_ui_event_bridge import DummyApp, make_bridge
 from tests.helpers.fakes import RecordingOscQueue
-from tests.ui.test_event_bridge import DummyApp, make_bridge
+
+
+def shown_texts(app: DummyApp) -> list[str]:
+    dashboard = app.view_dashboard
+    return [call[0] for call in (*dashboard.display_calls, *dashboard.translation_calls)]
 
 
 def transcript_event(text: str, *, source: str = "Mic", channel: str = "self") -> UIEvent:
@@ -89,7 +94,7 @@ async def test_ui_write_failure_is_destination_local_and_observable(failure: str
 
 
 @pytest.mark.asyncio
-async def test_shared_destination_authority_keeps_history_without_old_visible_overwrite() -> None:
+async def test_shared_destination_authority_prevents_old_visible_overwrite() -> None:
     destination = asyncio.Queue()
     output = OutputRuntime(chatbox=RecordingOscQueue())
     owner = TranslationUiMessageQueue(destination, output)
@@ -130,12 +135,6 @@ async def test_shared_destination_authority_keeps_history_without_old_visible_ov
         await bridge._handle_event(newest)
         assert [call[0] for call in app.view_dashboard.display_calls] == ["manual"]
         assert app.view_dashboard.translation_calls == []
-        assert sorted(entry[1] for entry in app.history) == [
-            "manual",
-            "old self",
-            "old translation",
-            "peer",
-        ]
         error = UIEvent(UIEventType.ERROR, payload="old error")
         await owner.publish(error)
         await owner.publish(transcript_event("newer", source="You"))
@@ -300,7 +299,7 @@ async def test_output_generation_and_bridge_replacement_reject_submitted_late_ca
         destination.task_done()
         output.retire_turn_generation("self", 1)
         await first._handle_event(old_generation)
-        assert app.history == []
+        assert shown_texts(app) == []
         await owner.publish(transcript_event("old destination", source="You"))
         old_destination = destination.get_nowait()
         destination.task_done()
@@ -308,10 +307,10 @@ async def test_output_generation_and_bridge_replacement_reject_submitted_late_ca
         await output.wait_for_ui_event_bridge_started()
         await first._handle_event(old_destination)
         await second._handle_event(old_destination)
-        assert app.history == []
+        assert shown_texts(app) == []
         await owner.publish(transcript_event("current", source="You"))
         await asyncio.wait_for(destination.join(), 1.0)
-        assert [entry[1] for entry in app.history] == ["current"]
+        assert shown_texts(app) == ["current"]
     finally:
         first.close()
         second.close()
@@ -352,12 +351,12 @@ async def test_production_bridge_replacement_recovers_unstarted_self_writer(
         assert manual.decision.reason == speech.decision.reason == "accepted_handoff"
 
         async def wait_for_consumption() -> None:
-            while len(app.history) != 2 or owner.has_resources:
+            while len(shown_texts(app)) != 2 or owner.has_resources:
                 await asyncio.sleep(0)
 
         await asyncio.wait_for(wait_for_consumption(), 1.0)
         assert cancelled_writer.cancelled()
-        assert [entry[1] for entry in app.history] == ["current manual", "current speech"]
+        assert shown_texts(app) == ["current manual", "current speech"]
         assert [call[0] for call in app.view_dashboard.display_calls] == [
             "current manual",
             "current speech",
@@ -430,14 +429,10 @@ async def test_production_bridge_replacement_recovers_peer_writer(
         )
 
         async def wait_for_consumption() -> None:
-            while len(app.history) != 2 or owner.has_resources:
+            while len(shown_texts(app)) != 2 or owner.has_resources:
                 await asyncio.sleep(0)
 
         await asyncio.wait_for(wait_for_consumption(), 1.0)
-        assert [(entry[1], entry[2]) for entry in app.history] == [
-            ("current peer", False),
-            ("current translation", True),
-        ]
         assert [call[0] for call in app.view_dashboard.display_calls] == ["current peer"]
         assert [call[0] for call in app.view_dashboard.translation_calls] == ["current translation"]
         assert [d.reason for d in output.routing_decisions if d.metadata["source_order"] == 1] == [
@@ -521,7 +516,6 @@ async def test_bridge_replacement_close_does_not_restart_peer_delivery(
         )
         await output.close()
         await asyncio.sleep(0)
-        assert app.history == []
         assert app.view_dashboard.display_calls == []
         assert not owner.has_resources
         assert not owner._in_flight_keys

@@ -84,7 +84,9 @@ class RecordingBackend:
         self.events.append(("self", enabled))
         return enabled
 
-    async def set_peer_translation_enabled(self, enabled: bool) -> bool:
+    async def set_peer_translation_enabled(
+        self, enabled: bool, *, enable_captions: bool = True
+    ) -> bool:
         self.events.append(("peer", enabled))
         return enabled
 
@@ -100,14 +102,6 @@ class RecordingBackend:
         self.settings = settings
         self.events.append(("settings", settings))
 
-    def refresh_settings_projection(
-        self,
-        *,
-        preserve_custom_vocab_draft: bool = False,
-    ) -> bool:
-        self.events.append(("settings-projection", preserve_custom_vocab_draft))
-        return True
-
     def refresh_settings_after_openrouter_pkce_success(self) -> bool:
         self.events.append(("settings-pkce-projection",))
         return True
@@ -115,18 +109,8 @@ class RecordingBackend:
     async def apply_providers(self, *args, **kwargs) -> None:
         self.events.append(("providers", args, kwargs))
 
-    async def install_selected_gpu_model_if_needed(self) -> None:
-        self.events.append(("gpu-install",))
-
     async def ensure_gpu_device_discovery(self) -> None:
         self.events.append(("gpu-discovery",))
-
-    async def apply_telemetry_enabled(self, enabled: bool) -> object:
-        self.events.append(("telemetry", enabled))
-        return self.settings
-
-    def persist_settings(self) -> None:
-        self.events.append(("persist",))
 
     def clear_provider_verification(self, provider: str) -> None:
         from puripuly_heart.config.settings_vnext.schema import ProviderVerificationEntry
@@ -165,14 +149,6 @@ class RecordingBackend:
         self.events.append(("discord-auth", kwargs))
         return "discord-result"
 
-    def reopen_discord_managed_auth_browser(self) -> bool:
-        self.events.append(("discord-reopen",))
-        return True
-
-    def cancel_discord_managed_auth(self) -> bool:
-        self.events.append(("discord-cancel",))
-        return True
-
     async def set_desktop_overlay_captions_locked(self, locked: bool) -> None:
         self.events.append(("overlay-lock", locked))
 
@@ -209,21 +185,6 @@ class RecordingBackend:
             peer_warning_reason=None,
             peer_activation_starting=False,
         )
-
-    def cycle_debug_capture_fault_profile(self) -> str:
-        self.events.append(("capture-fault",))
-        return "capture-failure"
-
-    def cycle_debug_stt_fault_profile(self) -> str:
-        self.events.append(("stt-fault",))
-        return "stt-failure"
-
-    def clear_debug_audio_fault_profiles(self) -> None:
-        self.events.append(("fault-clear",))
-
-    def toggle_debug_photo_limited(self) -> bool:
-        self.events.append(("photo-limited",))
-        return True
 
     def handle_gpu_notice_action(self, action: str) -> object:
         self.events.append(("gpu-retry", action))
@@ -391,7 +352,7 @@ async def test_frozen_boundary_rejects_mutating_intents_but_keeps_stall_diagnost
                 intent()
         assert exc_info.value.intent_name == intent_name
 
-    diagnostic = boundary.capture_application_shutdown_stall_diagnostic()
+    diagnostic = lifecycle.capture_stall_diagnostic()
     assert diagnostic.coordinator_state == "shutting_down"
     assert diagnostic.coordinator_terminal is False
     assert diagnostic.phase == SHUTDOWN_PHASE_FREEZE_INGRESS
@@ -445,37 +406,6 @@ async def test_boundary_preserves_settings_failure_and_restart_projection() -> N
 
     assert restored.state().peer_translation_eula_accepted is True
     assert failing_backend.events[0][0] == "settings-failed"
-
-
-@pytest.mark.asyncio
-async def test_boundary_stop_owns_managed_auth_task_cancellation_and_terminal_close() -> None:
-    boundary = UiApplicationBoundary(RecordingBackend())
-    started = asyncio.Event()
-    cancelled = asyncio.Event()
-
-    async def auth_task() -> None:
-        started.set()
-        try:
-            await asyncio.Event().wait()
-        finally:
-            cancelled.set()
-
-    handle = boundary.start_managed_auth_task(
-        task_runner=lambda factory: asyncio.create_task(factory()),
-        task_factory=auth_task,
-        task_name="discord-managed-auth-dialog",
-        generation=1,
-    )
-    await started.wait()
-
-    assert boundary.managed_auth_task_names() == ("discord-managed-auth-dialog",)
-    await boundary.stop()
-    await asyncio.gather(handle, return_exceptions=True)
-
-    assert handle.cancelled() is True
-    assert cancelled.is_set() is True
-    assert boundary.managed_auth_tasks_open() is False
-    assert boundary.application_lifecycle().is_terminal
 
 
 @pytest.mark.asyncio
@@ -541,7 +471,7 @@ async def test_audio_start_orders_gated_pause_before_explicit_capture_takeover(
         async def set_stt_enabled(self, enabled):
             await original("self", enabled)
 
-        async def set_peer_translation_enabled(self, enabled):
+        async def set_peer_translation_enabled(self, enabled, *, enable_captions=True):
             await original("peer", enabled)
 
     boundary = UiApplicationBoundary(Backend())

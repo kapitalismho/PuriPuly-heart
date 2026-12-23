@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
 from puripuly_heart.config.settings_vnext.schema import ProcessCaptureTargetIntent
+from puripuly_heart.core.owned_thread import run_owned_thread_call
 from puripuly_heart.core.peer_capture import (
     PeerCaptureResolvedTarget,
     PeerCaptureTargetIntent,
@@ -27,11 +27,15 @@ class PeerCaptureProcessResolver(Protocol):
 
 
 PeerCaptureProcessResolverFactory = Callable[[], PeerCaptureProcessResolver]
+ProcessInventoryReadOwner = Callable[
+    [Callable[[], PeerCaptureProcessResolution]], Awaitable[PeerCaptureProcessResolution]
+]
 
 
 @dataclass(frozen=True, slots=True)
 class PeerCaptureTargetResolverAdapter:
     resolver_factory: PeerCaptureProcessResolverFactory
+    own_inventory_read: ProcessInventoryReadOwner | None = None
 
     async def resolve(
         self,
@@ -43,9 +47,8 @@ class PeerCaptureTargetResolverAdapter:
                 target=PeerCaptureResolvedTarget(intent=target),
             )
         process_target = self._process_target(target)
-        resolution = await asyncio.to_thread(
-            lambda: self.resolver_factory().resolve_for_start(process_target)
-        )
+        read = self.own_inventory_read or run_owned_thread_call
+        resolution = await read(lambda: self.resolver_factory().resolve_for_start(process_target))
         if resolution.identity is None:
             return PeerCaptureTargetResolution(
                 PeerCaptureTargetStatus.UNAVAILABLE,

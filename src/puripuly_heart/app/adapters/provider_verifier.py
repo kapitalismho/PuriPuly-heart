@@ -14,7 +14,6 @@ from puripuly_heart.config.alibaba_connection import (
     AlibabaRegionalSettings,
     resolve_alibaba_connection,
     validated_native_url,
-    validated_websocket_url,
 )
 from puripuly_heart.core.diagnostics import emit_failure
 from puripuly_heart.core.error_messages import (
@@ -31,7 +30,6 @@ from puripuly_heart.providers.llm.qwen_async import AsyncQwenLLMProvider
 from puripuly_heart.providers.stt.deepgram import DeepgramRealtimeSTTBackend
 from puripuly_heart.providers.stt.elevenlabs_scribe import ElevenLabsScribeSTTBackend
 from puripuly_heart.providers.stt.gemini_transcribe import GeminiTranscribeSTTBackend
-from puripuly_heart.providers.stt.qwen_audio import QwenAudioStreamingSTTBackend
 from puripuly_heart.providers.stt.soniox import SonioxRealtimeSTTBackend
 
 logger = logging.getLogger(__name__)
@@ -126,26 +124,6 @@ class ProviderVerifierAdapter(ProviderVerifierPort):
         if not FIXED_TRANSLATION_POLICY.fast_translation_enabled:
             raise RuntimeError("Fast Translation policy is disabled")
         return await AsyncQwenLLMProvider.verify_api_key(api_key, **kwargs)
-
-    async def probe_qwen_llm_api_key(self, api_key: str, *, base_url: str, model: str) -> bool:
-        if not FIXED_TRANSLATION_POLICY.fast_translation_enabled:
-            raise RuntimeError("Fast Translation policy is disabled")
-        return await AsyncQwenLLMProvider.probe_api_key(
-            api_key, base_url=_validated_compatible_url(base_url), model=model
-        )
-
-    async def verify_qwen_audio_api_key(self, api_key: str, *, endpoint: str, model: str) -> bool:
-        for region in ("beijing", "singapore"):
-            try:
-                endpoint = validated_websocket_url(endpoint, region)
-                break
-            except ValueError:
-                continue
-        else:
-            raise ValueError("Invalid Alibaba WebSocket endpoint")
-        return await QwenAudioStreamingSTTBackend.verify_api_key(
-            api_key, endpoint=endpoint, model=model
-        )
 
     async def fetch_openrouter_key_metadata(
         self,

@@ -57,55 +57,33 @@ def selected_test_files() -> dict[str, bytes]:
         "numpy/tests/test_contract.py": b"raise AssertionError('excluded suite')\n",
         "numpy/testing/tests/test_contract.py": b"raise AssertionError('excluded suite')\n",
         "numpy/ma/tests/test_contract.py": b"raise AssertionError('excluded suite')\n",
-        "scipy/_lib/tests/test_contract.py": b"raise AssertionError('excluded suite')\n",
-        "scipy/signal/tests/test_contract.py": b"raise AssertionError('excluded suite')\n",
-        "scipy/signal/tests/data/input.bin": b"test fixture",
-        "scipy/fft/tests/test_contract.py": b"raise AssertionError('excluded suite')\n",
     }
 
 
 @pytest.fixture
 def staged_dependencies(tmp_path: Path, selected_test_files: dict[str, bytes]) -> Path:
     root = tmp_path / "site-packages"
-    for name, version in (("numpy", "2.5.1"), ("scipy", "1.18.0")):
-        files = {
-            f"{name}/__init__.py": b"VALUE = 1\n",
-            **{
-                path: data
-                for path, data in selected_test_files.items()
-                if path.startswith(f"{name}/")
-            },
-        }
-        if name == "numpy":
-            files.update(
-                {
-                    "numpy/testing/__init__.py": b"VALUE = 42\n",
-                    "numpy/testing/_private/utils.py": b"VALUE = 42\n",
-                    "numpy/testing/overrides.py": b"VALUE = 42\n",
-                    "numpy/_pytesttester.py": b"VALUE = 42\n",
-                    "numpy/ma/testutils.py": b"VALUE = 42\n",
-                    "numpy/ma/LICENSE": b"license payload",
-                    "numpy/random/LICENSE.md": b"license payload",
-                    "numpy/_core/_multiarray_umath.pyd": b"native runtime",
-                    "numpy/_core/tests/NOTICE.txt": b"retained test notice",
-                    "numpy/_core/tests/native.pyd": b"retained native file",
-                    "numpy/future/tests/test_unknown.py": b"VALUE = 42\n",
-                }
-            )
-        else:
-            files.update(
-                {
-                    "scipy/_lib/_testutils.py": b"VALUE = 42\n",
-                    "scipy/_lib/_uarray/LICENSE": b"license payload",
-                    "scipy/fft/_duccfft/LICENSE.md": b"license payload",
-                    "scipy/signal/__init__.py": b"from ._signaltools import VALUE\n",
-                    "scipy/signal/_signaltools.py": b"VALUE = 42\n",
-                    "scipy/special/tests/test_hyp2f1.py": b"VALUE = 42\n",
-                    "scipy/special/tests/data/input.bin": b"retained test fixture",
-                    "scipy/.libs/runtime.dll": b"native runtime",
-                }
-            )
-        _wheel(root, name, version, "cp314-cp314-win_amd64", files)
+    _wheel(
+        root,
+        "numpy",
+        "2.5.1",
+        "cp314-cp314-win_amd64",
+        {
+            "numpy/__init__.py": b"VALUE = 42\n",
+            **selected_test_files,
+            "numpy/testing/__init__.py": b"VALUE = 42\n",
+            "numpy/testing/_private/utils.py": b"VALUE = 42\n",
+            "numpy/testing/overrides.py": b"VALUE = 42\n",
+            "numpy/_pytesttester.py": b"VALUE = 42\n",
+            "numpy/ma/testutils.py": b"VALUE = 42\n",
+            "numpy/ma/LICENSE": b"license payload",
+            "numpy/random/LICENSE.md": b"license payload",
+            "numpy/_core/_multiarray_umath.pyd": b"native runtime",
+            "numpy/_core/tests/NOTICE.txt": b"retained test notice",
+            "numpy/_core/tests/native.pyd": b"retained native file",
+            "numpy/future/tests/test_unknown.py": b"VALUE = 42\n",
+        },
+    )
     _wheel(
         root,
         "onnxruntime",
@@ -132,7 +110,7 @@ def _files(root: Path) -> dict[str, bytes]:
     }
 
 
-def _assert_signal_runtime(root: Path, *, bundled: bool = False) -> None:
+def _assert_numpy_runtime(root: Path, *, bundled: bool = False) -> None:
     script = (
         "import importlib.machinery, os, sys\n"
         f"sys.path.insert(0, {str(root / 'site-packages')!r})\n"
@@ -148,7 +126,7 @@ def _assert_signal_runtime(root: Path, *, bundled: bool = False) -> None:
             "    raise AssertionError(f'loose dependency source executed: {fullname}')\n"
             "importlib.machinery.SourceFileLoader.get_code = reject_source_code\n"
         )
-    script += "from scipy.signal import _signaltools\nprint(_signaltools.VALUE)\n"
+    script += "import numpy, numpy.testing\nprint(numpy.testing.VALUE)\n"
     process = subprocess.run(
         [sys.executable, "-I", "-S", "-B", "-c", script],
         cwd=root,
@@ -166,13 +144,7 @@ def test_pruning_removes_only_qualified_files_and_rewrites_owned_records(
     root = staged_dependencies
     before = _files(root)
     expected_removed = {f"site-packages/{path}" for path in selected_test_files}
-    expected_records = {
-        f"site-packages/{wheel}/RECORD"
-        for wheel in (
-            "numpy-2.5.1.dist-info",
-            "scipy-1.18.0.dist-info",
-        )
-    }
+    expected_records = {"site-packages/numpy-2.5.1.dist-info/RECORD"}
 
     evidence = prune_runtime_dependencies(root)
 
@@ -201,7 +173,6 @@ def test_pruning_removes_only_qualified_files_and_rewrites_owned_records(
     assert updated == expected_records
     assert {row["name"]: row["version"] for row in evidence["source_wheels"]} == {
         "numpy": "2.5.1",
-        "scipy": "1.18.0",
         "onnxruntime": "1.32.0",
     }
     for wheel in evidence["source_wheels"]:
@@ -225,12 +196,12 @@ def test_pruning_removes_only_qualified_files_and_rewrites_owned_records(
         if path not in expected_removed and path not in expected_records:
             assert after[path] == data
     assert after["site-packages/numpy/testing/__init__.py"] == b"VALUE = 42\n"
-    assert after["site-packages/scipy/special/tests/test_hyp2f1.py"] == b"VALUE = 42\n"
+    assert after["site-packages/numpy/future/tests/test_unknown.py"] == b"VALUE = 42\n"
     assert {row["path"] for row in evidence["retained_test_payloads"]} == {
         "site-packages/numpy/_core/tests/native.pyd",
         "site-packages/numpy/_core/tests/NOTICE.txt",
     }
-    _assert_signal_runtime(root)
+    _assert_numpy_runtime(root)
 
 
 @pytest.mark.parametrize(
@@ -255,7 +226,7 @@ def test_pruning_preflight_preserves_every_input_on_rejection(
     if failure == "version":
         _write(site, "numpy-9.0.dist-info/METADATA", b"Name: numpy\nVersion: 9.0\n")
     elif failure == "tag":
-        _write(site, "scipy-1.18.0.dist-info/WHEEL", b"Tag: cp314-cp314-linux_x86_64\n")
+        _write(site, "numpy-2.5.1.dist-info/WHEEL", b"Tag: cp314-cp314-linux_x86_64\n")
     elif failure == "record":
         _write(site, "numpy/tests/test_contract.py", b"modified")
     elif failure == "canonical":
@@ -265,7 +236,7 @@ def test_pruning_preflight_preserves_every_input_on_rejection(
         path.unlink()
         path.mkdir()
     elif failure == "unowned":
-        _write(site, "scipy/signal/tests/unknown.py", b"VALUE = 42\n")
+        _write(site, "numpy/ma/tests/unknown.py", b"VALUE = 42\n")
     elif failure == "compiled":
         _write(root, "app/product_bootstrap.pyc", b"compiled")
     elif failure == "archived":
@@ -288,8 +259,6 @@ def test_pruning_exclusions_flow_into_bytecode_archive_index_and_final_inventory
     for path, data in {
         "app/puripuly_heart/__init__.py": b"",
         "app/product_bootstrap.py": b"VALUE = 1\n",
-        "site-packages/flet/__init__.py": b"",
-        "site-packages/flet/controls/material/icons.json": b"{}",
         "Lib/runtime_probe.py": b"VALUE = 42\n",
         "Lib/encodings/__init__.py": b"",
     }.items():
@@ -310,9 +279,8 @@ def test_pruning_exclusions_flow_into_bytecode_archive_index_and_final_inventory
     assert not excluded & {row["source"] for row in compiled["bytecode"]}
     retained_modules = {
         "numpy.testing": "numpy/testing/__init__.py",
-        "scipy._lib._testutils": "scipy/_lib/_testutils.py",
-        "scipy.signal._signaltools": "scipy/signal/_signaltools.py",
-        "scipy.special.tests.test_hyp2f1": "scipy/special/tests/test_hyp2f1.py",
+        "numpy.ma.testutils": "numpy/ma/testutils.py",
+        "numpy.future.tests.test_unknown": "numpy/future/tests/test_unknown.py",
         "unrelated.tests.test_keep": "unrelated/tests/test_keep.py",
     }
     retained_sources = {f"site-packages/{path}" for path in retained_modules.values()}
@@ -331,4 +299,4 @@ def test_pruning_exclusions_flow_into_bytecode_archive_index_and_final_inventory
     for module, source in retained_modules.items():
         assert index[module] == source
         assert f"_native_dependencies/{Path(source).with_suffix('.pyc').as_posix()}" in names
-    _assert_signal_runtime(root, bundled=True)
+    _assert_numpy_runtime(root, bundled=True)

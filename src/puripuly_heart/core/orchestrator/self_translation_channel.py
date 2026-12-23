@@ -382,7 +382,7 @@ class SelfTranslationChannelOwner:
                 observation.resumed_speech_samples += samples
                 self._discard_pretranslation(observation)
             return owned
-        if observation.preview_attempt >= 2:
+        if chunk.ends_segment or observation.preview_attempt >= 2:
             return owned
         rate = settings.target_sample_rate_hz
         previous = observation.silence_samples

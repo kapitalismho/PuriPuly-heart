@@ -264,7 +264,9 @@ async def composed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         lambda **kwargs: source_factory,
     )
     monkeypatch.setattr(
-        wiring_capture_runtime, "create_peer_capture_vad_adapter", lambda: lambda config: object()
+        wiring_capture_runtime,
+        "create_peer_capture_vad_adapter",
+        lambda _tap: lambda config: object(),
     )
     monkeypatch.setattr(
         wiring_capture_runtime,
@@ -283,7 +285,6 @@ async def composed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         clock=SystemClock(),
         log_basic=lambda *args: None,
         log_diagnostic=lambda *args: None,
-        source_wrapper=lambda source: source,
         self_state_sink=lambda snapshot: None,
         self_diagnostic_sink=lambda event: None,
         peer_state_sink=lambda snapshot: None,
@@ -860,9 +861,8 @@ async def test_actual_gemma_factory_admits_override_but_disposes_retired_constru
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("persist", [True, False], ids=["committed", "ephemeral"])
-async def test_mixed_effects_admit_current_commit_or_explicit_snapshot_without_losing_authority(
-    app_composed, monkeypatch, persist, tmp_path
+async def test_mixed_effects_admit_the_current_commit_without_losing_authority(
+    app_composed, monkeypatch, tmp_path
 ):
     home = tmp_path / "home"
     home.mkdir()
@@ -912,13 +912,7 @@ async def test_mixed_effects_admit_current_commit_or_explicit_snapshot_without_l
 
         monkeypatch.setattr(type(effects), "apply_after_persist", hold_after_effects)
         monkeypatch.setattr(provider_runtime, "common_effect", observe_admission)
-        if persist:
-            operation = asyncio.create_task(app.apply_settings(requested, provider_requested=True))
-        else:
-            plan = provider_runtime.build_plan(requested, force_rebuild_llm=True)
-            operation = asyncio.create_task(
-                application.apply_direct(requested, persist=False, provider_plan=plan)
-            )
+        operation = asyncio.create_task(app.apply_settings(requested, provider_requested=True))
         try:
             await asyncio.wait_for(entered.wait(), 5)
             assert not admitted
@@ -942,30 +936,23 @@ async def test_mixed_effects_admit_current_commit_or_explicit_snapshot_without_l
             release.set()
             completed = await asyncio.wait_for(operation, 5)
         assert completed
-        expected = 5 if persist else 3
         assert len(admitted) == 1
-        assert admitted[0].intent.translation.concurrency_limit == expected
+        assert admitted[0].intent.translation.concurrency_limit == 5
         assert (
             app.control()
             .pipeline.translation_runtime_configuration.snapshot()
             .value.concurrency_limit
-            == expected
+            == 5
         )
-        if persist:
-            assert admitted[0] is latest
-            assert (
-                admitted[0].state.managed_connection.active_managed_credential_ref
-                == LATER_REFERENCE
-            )
-        else:
-            assert admitted[0].intent.translation == requested.intent.translation
+        assert admitted[0] is latest
+        assert admitted[0].state.managed_connection.active_managed_credential_ref == LATER_REFERENCE
         backend = app.control().pipeline.llm_runtime.provider
         assert isinstance(backend, LlmTranslationBackend)
         semaphore = backend.provider.semaphore
-        for _ in range(expected):
+        for _ in range(5):
             await asyncio.wait_for(semaphore.acquire(), 1)
         assert semaphore.locked()
-        for _ in range(expected):
+        for _ in range(5):
             semaphore.release()
         await _assert_live_request(app, route, NEW_CREDENTIAL, requests)
         assert owner.require_canonical() is latest
@@ -977,7 +964,7 @@ async def test_mixed_effects_admit_current_commit_or_explicit_snapshot_without_l
                 settings.state.managed_connection.active_managed_credential_ref == LATER_REFERENCE
             )
             assert settings.intent.translation.concurrency_limit == 5
-            assert settings.intent.ui.locale == ("ja" if persist else initial.intent.ui.locale)
+            assert settings.intent.ui.locale == "ja"
 
 
 @pytest.mark.asyncio

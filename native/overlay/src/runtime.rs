@@ -45,7 +45,7 @@ use crate::runtime_diagnostics::{project_owner_status, NativeFailure, OwnerStatu
 use crate::spatial_policy::{SpatialDiagnostic, SpatialReanchorPolicy};
 use crate::state::{
     NativeQuietTailEpisode, NativeQuietTailPhase, OverlayPresentationBlockVariant,
-    OverlayPresentationSnapshot, OverlaySlot, OverlayState,
+    OverlayPresentationSnapshot, OverlayPrivateNotice, OverlaySlot, OverlayState,
 };
 use crate::turn_motion::SmoothScene;
 
@@ -60,6 +60,7 @@ const GPU_READINESS_OWNER_TIMEOUT: Duration = Duration::from_millis(50);
 const MAX_IGNORED_MESSAGES_BEFORE_READINESS_POLL: usize = 8;
 const MAX_OPENVR_EVENTS_PER_TURN: usize = 8;
 const OPENVR_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const PRIVATE_NOTICE_MAX_TTL_MS: u64 = 86_400_000;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum StartupError {
@@ -292,6 +293,14 @@ pub struct PresentationRuntime {
     scroll: Option<SmoothScene>,
     prepared_scroll: Option<PreparedScroll>,
     scroll_cadence: Duration,
+    private_notice: Option<ActivePrivateNotice>,
+    last_private_notice_revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ActivePrivateNotice {
+    text: String,
+    expires_at: Instant,
 }
 
 #[derive(Clone, Debug)]
@@ -320,6 +329,7 @@ struct RetainedFrame {
     backend: PresentationBackend,
     openvr_adapter_identity: crate::presentation::AdapterIdentity,
     renderer_adapter_identity: crate::presentation::AdapterIdentity,
+    private_notice: Option<String>,
     content_identity: u64,
 }
 
@@ -333,6 +343,7 @@ impl PartialEq for RetainedFrame {
             && self.backend == other.backend
             && self.openvr_adapter_identity == other.openvr_adapter_identity
             && self.renderer_adapter_identity == other.renderer_adapter_identity
+            && self.private_notice == other.private_notice
             && self.content_identity == other.content_identity
     }
 }
@@ -421,6 +432,8 @@ impl PresentationRuntime {
             scroll: None,
             prepared_scroll: None,
             scroll_cadence: Duration::ZERO,
+            private_notice: None,
+            last_private_notice_revision: 0,
         };
         if runtime.state.seed_snapshot(&snapshot) {
             runtime.redraw_requested = true;
@@ -496,6 +509,75 @@ impl PresentationRuntime {
             visual_changed,
             redraw_requested: self.redraw_requested,
         }
+    }
+
+    pub fn private_notice_revision(&self) -> u64 {
+        self.last_private_notice_revision
+    }
+
+    pub fn visible_private_notice_text(&self) -> Option<&str> {
+        self.visible_private_notice_text_at(Instant::now())
+    }
+
+    fn visible_private_notice_text_at(&self, now: Instant) -> Option<&str> {
+        self.private_notice
+            .as_ref()
+            .filter(|notice| now < notice.expires_at)
+            .map(|notice| notice.text.as_str())
+    }
+
+    fn next_notice_due(&self) -> Option<Instant> {
+        self.private_notice.as_ref().map(|notice| notice.expires_at)
+    }
+
+    fn apply_private_notice(&mut self, notice: OverlayPrivateNotice) -> bool {
+        if self.stopped || notice.revision <= self.last_private_notice_revision {
+            return false;
+        }
+        self.last_private_notice_revision = notice.revision;
+        let now = Instant::now();
+        let previous_visible = self
+            .visible_private_notice_text_at(now)
+            .map(str::to_owned);
+        let next = (notice.ttl_ms > 0)
+            .then(|| notice.single_line_text())
+            .flatten()
+            .map(|text| {
+                let ttl_ms = notice.ttl_ms.min(PRIVATE_NOTICE_MAX_TTL_MS);
+                ActivePrivateNotice {
+                    text,
+                    expires_at: now + Duration::from_millis(ttl_ms),
+                }
+            });
+        let next_visible = next.as_ref().map(|notice| notice.text.clone());
+        self.private_notice = next;
+        if previous_visible != next_visible {
+            self.redraw_requested = true;
+            self.pending_presentation_causes.insert(PresentationCause {
+                kind: PresentationCauseKind::PrivateNotice,
+                channel: None,
+                trigger_generation: Some(notice.revision),
+            });
+        }
+        true
+    }
+
+    fn expire_private_notice(&mut self, now: Instant) -> bool {
+        let expired = self
+            .private_notice
+            .as_ref()
+            .is_some_and(|notice| now >= notice.expires_at);
+        if !expired {
+            return false;
+        }
+        self.private_notice = None;
+        self.redraw_requested = true;
+        self.pending_presentation_causes.insert(PresentationCause {
+            kind: PresentationCauseKind::PrivateNotice,
+            channel: None,
+            trigger_generation: Some(self.last_private_notice_revision),
+        });
+        true
     }
 
     async fn emit_owner_status(
@@ -631,6 +713,7 @@ impl PresentationRuntime {
         &self,
         blocks: &[CaptionBlock],
         presentation: &CaptionPresentation,
+        private_notice: Option<&str>,
         backend: PresentationBackend,
         openvr_adapter_identity: crate::presentation::AdapterIdentity,
         renderer_adapter_identity: crate::presentation::AdapterIdentity,
@@ -643,6 +726,7 @@ impl PresentationRuntime {
             && self.retained_frame.as_ref().is_some_and(|retained| {
                 retained.scene_generation == self.state.snapshot().revision
                     && retained.blocks.as_slice() == blocks
+                    && retained.private_notice.as_deref() == private_notice
                     && !retained.frame.is_fully_transparent()
                     && retained.frame.sampled_shift() == 0.
                     && (self.scroll.is_none() || self.prepared_scroll.as_ref().is_some_and(|p|
@@ -735,6 +819,7 @@ impl PresentationRuntime {
         self.presentation_diagnostics.shutdown();
         self.last_presentation_correlation = None;
         self.last_presentation_backend = None;
+        self.private_notice = None;
         self.pending_presentation_causes = PresentationCauses::default();
     }
 
@@ -903,6 +988,11 @@ impl PresentationRuntime {
         recompose: bool,
     ) -> Result<Option<FrameCycleOutcome>, RuntimeFailure> {
         let prepare_started = Instant::now();
+        self.expire_private_notice(prepare_started);
+        let private_notice = self
+            .visible_private_notice_text_at(prepare_started)
+            .map(str::to_owned);
+        renderer.set_private_notice(private_notice.as_deref());
         let mut expires_at = self.prepared_scroll.as_ref().and_then(|p| p.turns.next_expiry());
         let retired = expires_at.is_some_and(|end| end <= prepare_started);
         if retired {
@@ -955,6 +1045,7 @@ impl PresentationRuntime {
             && self.retained_frame_matches(
                 &blocks,
                 &presentation,
+                private_notice.as_deref(),
                 presentation_backend,
                 openvr_adapter_identity,
                 renderer_adapter_identity,
@@ -965,8 +1056,17 @@ impl PresentationRuntime {
             .as_ref()
             .filter(|_| cached_rehandoff)
             .map(|retained| retained.content_identity)
-            .or_else(|| self.prepared_scroll.as_ref().map(|p| p.content_identity))
-            .or_else(|| Some(frame_content_identity(&blocks, &presentation)));
+            .or_else(|| {
+                let base = self
+                    .prepared_scroll
+                    .as_ref()
+                    .map(|prepared| prepared.content_identity)
+                    .unwrap_or_else(|| frame_content_identity(&blocks, &presentation));
+                Some(content_identity_with_notice(
+                    base,
+                    private_notice.as_deref(),
+                ))
+            });
         let handoff_mode = if cached_rehandoff {
             HandoffMode::CachedFrameRehandoff
         } else {
@@ -1006,7 +1106,8 @@ impl PresentationRuntime {
         }
         .expect("active presentation diagnostics owner");
         let cpu_prepare_us = duration_us(prepare_started.elapsed());
-        let has_drawable_text = blocks.iter().any(CaptionBlock::has_drawable_text);
+        let has_drawable_text =
+            blocks.iter().any(CaptionBlock::has_drawable_text) || private_notice.is_some();
         if has_drawable_text {
             if let Some(actual_visible) = openvr.observed_overlay_visible() {
                 self.note_observed_runtime_visible(actual_visible);
@@ -1056,7 +1157,10 @@ impl PresentationRuntime {
                     if !reuse {
                         let source = renderer.prepare_scroll_source(blocks.as_ref().clone(), geometry)?;
                         self.prepared_scroll = Some(PreparedScroll {
-                            source, blocks: blocks.clone(), turns, content_identity: content_identity.unwrap(),
+                            source,
+                            blocks: blocks.clone(),
+                            turns,
+                            content_identity: frame_content_identity(&blocks, &presentation),
                         });
                     }
                     let source = &self.prepared_scroll.as_ref().unwrap().source;
@@ -1216,8 +1320,9 @@ impl PresentationRuntime {
         }
         self.retained_frame = (self.scroll.is_some() || has_drawable_text).then(|| RetainedFrame {
             frame, scene_generation, render_generation: presentation_correlation.render_generation,
-            blocks, presentation, backend: presentation_backend, openvr_adapter_identity,
-            renderer_adapter_identity, content_identity: content_identity.unwrap(),
+            blocks, presentation, private_notice, backend: presentation_backend,
+            openvr_adapter_identity, renderer_adapter_identity,
+            content_identity: content_identity.unwrap(),
         });
         self.last_presentation_correlation = Some(presentation_correlation);
         self.last_presentation_backend = Some(presentation_backend);
@@ -1284,12 +1389,20 @@ impl PresentationRuntime {
         let mut pending_message = None;
         loop {
             let hide_deadline = self.hide_deadline;
+            let notice_due = self.next_notice_due();
             let message = if let Some(message) = pending_message.take() {
                 Some(message)
             } else {
                 tokio::select! {
                     _ = sleep_until(hide_deadline.unwrap_or_else(Instant::now)), if hide_deadline.is_some() => {
                         self.handle_hide_deadline(openvr).await?;
+                        None
+                    }
+                    _ = sleep_until(notice_due.unwrap_or_else(Instant::now)), if notice_due.is_some() => {
+                        self.expire_private_notice(Instant::now());
+                        pending_message = self.submit_frame_if_needed_with_timing(
+                            renderer, openvr, bridge, logger, true,
+                        ).await?.pending_message();
                         None
                     }
                     message = bridge.next_message() => Some(message)
@@ -1361,6 +1474,10 @@ impl PresentationRuntime {
             }
             Ok(BridgeIncoming::Snapshot(snapshot)) => {
                 self.apply_snapshot(snapshot);
+                Ok(true)
+            }
+            Ok(BridgeIncoming::PrivateNotice(notice)) => {
+                self.apply_private_notice(notice);
                 Ok(true)
             }
             Ok(BridgeIncoming::Event(event)) => {
@@ -1439,6 +1556,9 @@ impl PresentationRuntime {
     }
 
     fn has_drawable_text(&self) -> bool {
+        if self.visible_private_notice_text().is_some() {
+            return true;
+        }
         if let Some(prepared) = &self.prepared_scroll {
             if prepared.turns.next_expiry().is_none_or(|end| end > Instant::now()) {
                 return !prepared.blocks.is_empty();
@@ -1491,6 +1611,16 @@ impl PresentationRuntime {
 
 fn duration_us(duration: Duration) -> u64 {
     u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
+}
+
+fn content_identity_with_notice(base: u64, private_notice: Option<&str>) -> u64 {
+    let Some(private_notice) = private_notice else {
+        return base;
+    };
+    let mut hasher = DefaultHasher::new();
+    base.hash(&mut hasher);
+    private_notice.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn frame_content_identity(blocks: &[CaptionBlock], presentation: &CaptionPresentation) -> u64 {
@@ -1995,6 +2125,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             self.readiness_retry_due,
             self.readiness_no_progress_deadline,
             scroll_due,
+            self.runtime.next_notice_due(),
         ]
         .into_iter()
         .flatten()
@@ -2684,6 +2815,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                 tokio::select! {
                     _ = wake => {
                         let now = Instant::now();
+                        let notice_expired = self.runtime.expire_private_notice(now);
                         if self
                             .readiness_no_progress_deadline
                             .is_some_and(|deadline| deadline <= now)
@@ -2705,6 +2837,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                             pending_message = outcome.pending_message();
                         } else if self.readiness_retry_due.is_some_and(|due| due <= now)
                             || self.next_scroll_due().is_some_and(|due| due <= now)
+                            || notice_expired
                         {
                             self.readiness_retry_due = None;
                             self.runtime.redraw_requested = true;
@@ -3326,7 +3459,7 @@ mod tests {
     };
     use crate::state::{
         OverlayPresentationBlock, OverlayPresentationBlockVariant, OverlayPresentationCalibration,
-        OverlayPresentationSnapshot,
+        OverlayPresentationSnapshot, OverlayPrivateNotice,
     };
     use futures_util::{SinkExt, StreamExt};
     use serde_json::json;
@@ -3337,6 +3470,115 @@ mod tests {
     };
     use tokio::net::TcpListener;
     use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+    #[tokio::test(start_paused = true)]
+    async fn private_notice_replaces_extends_and_expires_without_replaying_stale_revisions() {
+        let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot::default());
+        assert_eq!(runtime.private_notice_revision(), 0);
+        assert_eq!(runtime.visible_private_notice_text(), None);
+
+        assert!(runtime.apply_private_notice(OverlayPrivateNotice {
+            revision: 1,
+            text: Some("  first notice ".into()),
+            ttl_ms: 1000,
+        }));
+        assert_eq!(runtime.private_notice_revision(), 1);
+        assert_eq!(runtime.visible_private_notice_text(), Some("first notice"));
+        assert!(runtime.redraw_requested);
+        assert!(runtime
+            .pending_presentation_causes
+            .to_vec()
+            .iter()
+            .any(|cause| cause.kind == PresentationCauseKind::PrivateNotice));
+        runtime.clear_redraw_flag();
+        runtime.pending_presentation_causes = PresentationCauses::default();
+
+        assert!(!runtime.apply_private_notice(OverlayPrivateNotice {
+            revision: 1,
+            text: Some("duplicate".into()),
+            ttl_ms: 1000,
+        }));
+        assert!(!runtime.redraw_requested);
+        assert_eq!(runtime.visible_private_notice_text(), Some("first notice"));
+
+        assert!(runtime.apply_private_notice(OverlayPrivateNotice {
+            revision: 2,
+            text: Some("second".into()),
+            ttl_ms: 500,
+        }));
+        assert_eq!(runtime.visible_private_notice_text(), Some("second"));
+        assert!(runtime.redraw_requested);
+        runtime.clear_redraw_flag();
+        runtime.pending_presentation_causes = PresentationCauses::default();
+
+        tokio::time::advance(Duration::from_millis(300)).await;
+        assert!(runtime.apply_private_notice(OverlayPrivateNotice {
+            revision: 3,
+            text: Some("second".into()),
+            ttl_ms: 1000,
+        }));
+        assert!(!runtime.redraw_requested);
+        assert!(runtime.pending_presentation_causes.to_vec().is_empty());
+        tokio::time::advance(Duration::from_millis(800)).await;
+        assert_eq!(runtime.visible_private_notice_text(), Some("second"));
+        tokio::time::advance(Duration::from_millis(250)).await;
+        assert_eq!(runtime.visible_private_notice_text(), None);
+
+        let now = Instant::now();
+        assert!(runtime.expire_private_notice(now));
+        assert!(runtime.redraw_requested);
+        assert!(!runtime.expire_private_notice(now));
+        assert!(!runtime.apply_private_notice(OverlayPrivateNotice {
+            revision: 3,
+            text: Some("replay".into()),
+            ttl_ms: 500,
+        }));
+        assert_eq!(runtime.visible_private_notice_text(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn private_notice_clear_and_shutdown_never_replay() {
+        let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot::default());
+        assert!(runtime.apply_private_notice(OverlayPrivateNotice {
+            revision: 4,
+            text: Some("shown".into()),
+            ttl_ms: 10_000,
+        }));
+        runtime.clear_redraw_flag();
+        runtime.pending_presentation_causes = PresentationCauses::default();
+        assert!(runtime.apply_private_notice(OverlayPrivateNotice {
+            revision: 5,
+            text: None,
+            ttl_ms: 0,
+        }));
+        assert_eq!(runtime.visible_private_notice_text(), None);
+        assert_eq!(runtime.private_notice_revision(), 5);
+        assert!(runtime.redraw_requested);
+        assert!(runtime
+            .pending_presentation_causes
+            .to_vec()
+            .iter()
+            .any(|cause| cause.kind == PresentationCauseKind::PrivateNotice));
+        runtime.clear_redraw_flag();
+        runtime.pending_presentation_causes = PresentationCauses::default();
+        assert!(!runtime.apply_private_notice(OverlayPrivateNotice {
+            revision: 5,
+            text: None,
+            ttl_ms: 0,
+        }));
+        assert!(!runtime.redraw_requested);
+
+        runtime.shutdown_presentation();
+        assert!(!runtime.apply_private_notice(OverlayPrivateNotice {
+            revision: 6,
+            text: Some("after stop".into()),
+            ttl_ms: 500,
+        }));
+        assert_eq!(runtime.visible_private_notice_text(), None);
+        let restarted = OverlayRuntime::new(OverlayPresentationSnapshot::default());
+        assert_eq!(restarted.private_notice_revision(), 0);
+        assert_eq!(restarted.visible_private_notice_text(), None);
+    }
 
     #[test]
     fn cached_rehandoff_requires_full_current_raster_and_control_identity() {
@@ -3368,12 +3610,14 @@ mod tests {
             backend: PresentationBackend::Test,
             openvr_adapter_identity: AdapterIdentity::Test,
             renderer_adapter_identity: AdapterIdentity::Test,
+            private_notice: None,
             content_identity: 42,
         });
 
         assert!(runtime.retained_frame_matches(
             &blocks,
             &presentation,
+            None,
             PresentationBackend::Test,
             AdapterIdentity::Test,
             AdapterIdentity::Test,
@@ -3384,6 +3628,7 @@ mod tests {
         assert!(!runtime.retained_frame_matches(
             &changed_blocks,
             &presentation,
+            None,
             PresentationBackend::Test,
             AdapterIdentity::Test,
             AdapterIdentity::Test,
@@ -3396,6 +3641,7 @@ mod tests {
         assert!(!runtime.retained_frame_matches(
             &blocks,
             &changed_presentation,
+            None,
             PresentationBackend::Test,
             AdapterIdentity::Test,
             AdapterIdentity::Test,
@@ -3410,6 +3656,7 @@ mod tests {
         assert!(!runtime.retained_frame_matches(
             &blocks,
             &presentation,
+            None,
             PresentationBackend::Test,
             AdapterIdentity::Test,
             AdapterIdentity::Test,

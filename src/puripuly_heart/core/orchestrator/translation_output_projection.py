@@ -247,6 +247,7 @@ class _PeerUiBatch:
     parent_utterance_id: UUID
     events: deque[tuple[UIEvent, str]] = field(default_factory=deque)
     writing: bool = False
+    settled: asyncio.Event | None = None
 
 
 @dataclass(slots=True)
@@ -542,6 +543,13 @@ class TranslationUiMessageQueue:
                 await asyncio.gather(worker, return_exceptions=True)
                 self._finish_peer_writer(worker)
 
+    async def wait_for_peer_caption(self, generation: int, order: int, parent_id: UUID) -> None:
+        batch = self._matching_batch(generation, order, parent_id)
+        if batch is not None:
+            if batch.settled is None:
+                batch.settled = asyncio.Event()
+            await batch.settled.wait()
+
     async def wait_for_peer_idle(self) -> None:
         while self._peer_worker is not None:
             worker = self._peer_worker
@@ -797,8 +805,13 @@ class TranslationUiMessageQueue:
                     finally:
                         batch.writing = False
                         event = None
+                if batch.settled is not None:
+                    batch.settled.set()
                 self._active_peer_batch = None
         finally:
+            active = self._active_peer_batch
+            if active is not None and active.settled is not None:
+                active.settled.set()
             self._active_peer_batch = None
 
     def _submit_unscoped_peer_event(
@@ -897,6 +910,8 @@ class TranslationUiMessageQueue:
         )
 
     def _reject_batch(self, batch: _PeerUiBatch, reason: str) -> None:
+        if batch.settled is not None:
+            batch.settled.set()
         self.dropped_peer_events += len(batch.events)
         for event, publication_id in batch.events:
             self._reject_event(batch, event, publication_id, reason)

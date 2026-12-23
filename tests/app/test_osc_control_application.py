@@ -17,6 +17,8 @@ from puripuly_heart.app.wiring.wiring_provider_runtime_policy import (
 )
 from puripuly_heart.config.provider_values import STTProviderName
 from puripuly_heart.config.runtime_resolution import resolve_llm_config
+from puripuly_heart.config.settings_vnext.preset_projection import snapshot_preset
+from puripuly_heart.config.settings_vnext.preset_schema import PresetSettings, PresetSlot
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationConnection, TranslationModel
 
@@ -602,3 +604,92 @@ async def test_auxiliary_controls_skip_apply_when_unchanged() -> None:
     assert (await application.set_peer_auto_detect(True)) is True
     assert applied == 3
     assert current.intent.languages.peer_source_mode == "auto"
+
+
+@pytest.mark.asyncio
+async def test_preset_control_ignores_zero_and_already_active_matching_slot() -> None:
+    base = AppSettingsVNext()
+    configuration = snapshot_preset(base)
+    presets = PresetSettings(
+        slots=tuple(PresetSlot(slot, configuration=configuration) for slot in (1, 2, 3)),
+        active_slot=1,
+    )
+    current = [replace(base, intent=replace(base.intent, presets=presets))]
+    commands: list[int] = []
+
+    async def apply_preset(slot: int) -> object:
+        commands.append(slot)
+        return {"status": "applied"}
+
+    application = SettingsBackedOscControlApplication(
+        settings_provider=lambda: current[0],
+        apply_settings=lambda _settings: None,
+        translation_model_normalizer=materialize_canonical_translation_settings,
+        preset_apply_command=apply_preset,
+    )
+
+    assert (await application.apply_preset(0)) is True
+    assert (await application.apply_preset(1)) is True
+    assert commands == []
+
+    current[0] = _with_languages(current[0], target_language="fr")
+    assert (await application.apply_preset(1)) is True
+    assert commands == [1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("receipt", "applied"),
+    [
+        ({"status": "applied"}, True),
+        ({"status": "noop"}, True),
+        ({"status": "rejected"}, False),
+        ({"status": "degraded"}, False),
+        ({"status": "failed"}, False),
+    ],
+)
+async def test_preset_control_maps_application_receipt_status(
+    receipt: dict[str, object],
+    applied: bool,
+) -> None:
+    commands: list[int] = []
+
+    async def apply_preset(slot: int) -> object:
+        commands.append(slot)
+        return receipt
+
+    application = SettingsBackedOscControlApplication(
+        settings_provider=lambda: None,
+        apply_settings=lambda _settings: None,
+        translation_model_normalizer=materialize_canonical_translation_settings,
+        preset_apply_command=apply_preset,
+    )
+
+    result = await application.apply_preset(2)
+
+    assert commands == [2]
+    if applied:
+        assert result is True
+    else:
+        assert result == OscControlApplyResult(applied=False, canonical_state_changed=False)
+
+
+@pytest.mark.asyncio
+async def test_preset_control_rejects_out_of_range_slot_without_application_command() -> None:
+    commands: list[int] = []
+
+    async def apply_preset(slot: int) -> object:
+        commands.append(slot)
+        return {"status": "applied"}
+
+    application = SettingsBackedOscControlApplication(
+        settings_provider=lambda: None,
+        apply_settings=lambda _settings: None,
+        translation_model_normalizer=materialize_canonical_translation_settings,
+        preset_apply_command=apply_preset,
+    )
+
+    result = await application.apply_preset(4)
+
+    assert result == OscControlApplyResult(applied=False, canonical_state_changed=False)
+    assert commands == []

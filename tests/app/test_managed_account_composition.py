@@ -229,7 +229,6 @@ async def test_managed_account_warmup_and_teardown_own_gemma_lifecycle(
         usage_view_sink=lambda _state: None,
         dashboard_sink=lambda _enabled: None,
         message_sink=lambda _key, _kwargs: None,
-        qq_dialog_sink=lambda: None,
         founder_dialog=lambda: False,
         failure_route=lambda _source: None,
         log_basic=lambda _message: None,

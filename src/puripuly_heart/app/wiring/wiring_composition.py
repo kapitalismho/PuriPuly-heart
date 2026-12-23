@@ -3,6 +3,10 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from importlib import import_module
 
+from puripuly_heart.app.adapters.peer_capture.peer_capture_target_resolver import (
+    PeerCaptureTargetResolverAdapter,
+    ProcessInventoryReadOwner,
+)
 from puripuly_heart.app.ports.audio_test import AudioTestCapturePort
 from puripuly_heart.app.ports.desktop_overlay import (
     DesktopOverlayPolicy,
@@ -78,6 +82,7 @@ from puripuly_heart.app.services.provider.provider_credential_verification impor
     ProviderCredentialVerificationOwner,
 )
 from puripuly_heart.config.alibaba_connection import AlibabaConnection
+from puripuly_heart.core.audio.levels import AudioLevelTap
 from puripuly_heart.core.local_asr.local_asr_provider_runtime import ProviderRuntimeRecoveryQuiesce
 from puripuly_heart.core.peer_capture import (
     PeerCaptureAdmission,
@@ -305,7 +310,6 @@ def prepare_capture_runtime_dependencies() -> None:
 def create_self_capture_source_adapter(
     *,
     log_diagnostic: Callable[..., object],
-    wrap_source: Callable[[object], object],
 ) -> SelfCaptureSourceFactory:
     from puripuly_heart.app.adapters.self_capture.self_capture_source import (
         SelfCaptureSourceAdapter,
@@ -323,7 +327,6 @@ def create_self_capture_source_adapter(
         channel_decision=determine_self_mic_capture_channels,
         source_factory=SoundDeviceAudioSource,
         log_diagnostic=log_diagnostic,
-        wrap_source=wrap_source,
     )
 
 
@@ -344,7 +347,15 @@ def create_self_capture_admission_adapter(
     )
 
 
-def create_self_capture_vad_adapter() -> SelfCaptureVadFactory:
+def _metered_vad_engine(factory: Callable[..., object], tap: AudioLevelTap | None):
+    if tap is None:
+        return factory
+    return lambda *, model_path: tap.meter(factory(model_path=model_path))
+
+
+def create_self_capture_vad_adapter(
+    level_tap: AudioLevelTap | None = None,
+) -> SelfCaptureVadFactory:
     from puripuly_heart.app.adapters.self_capture.self_capture_vad import SelfCaptureVadAdapter
     from puripuly_heart.core.vad.bundled import bundled_silero_vad_onnx_path
     from puripuly_heart.core.vad.gating import VadGating
@@ -352,7 +363,7 @@ def create_self_capture_vad_adapter() -> SelfCaptureVadFactory:
 
     return SelfCaptureVadAdapter(
         model_path_resolver=bundled_silero_vad_onnx_path,
-        engine_factory=SileroVadOnnx,
+        engine_factory=_metered_vad_engine(SileroVadOnnx, level_tap),
         gating_factory=VadGating,
     )
 
@@ -377,7 +388,6 @@ def create_self_capture_audio_loop_adapter(
 def create_peer_capture_source_adapter(
     *,
     log_diagnostic: Callable[[str], object],
-    wrap_source: Callable[[object], object],
 ) -> PeerCaptureSourceFactory:
     from puripuly_heart.app.adapters.peer_capture.peer_capture_source import (
         PeerCaptureSourceAdapter,
@@ -393,14 +403,12 @@ def create_peer_capture_source_adapter(
         process_watcher_factory=SystemProcessIdentityWatcher,
         pipeline_factory=DesktopPeerPipeline,
         log_diagnostic=log_diagnostic,
-        wrap_source=wrap_source,
     )
 
 
-def create_peer_capture_target_resolver_adapter() -> PeerCaptureTargetResolverPort:
-    from puripuly_heart.app.adapters.peer_capture.peer_capture_target_resolver import (
-        PeerCaptureTargetResolverAdapter,
-    )
+def create_peer_capture_target_resolver_adapter(
+    *, own_inventory_read: ProcessInventoryReadOwner | None = None
+) -> PeerCaptureTargetResolverPort:
     from puripuly_heart.config.process_capture_resolution import ProcessCaptureResolver
     from puripuly_heart.core.audio.process_identity import (
         default_current_user_process_snapshots,
@@ -409,10 +417,12 @@ def create_peer_capture_target_resolver_adapter() -> PeerCaptureTargetResolverPo
     def create_process_resolver() -> ProcessCaptureResolver:
         return ProcessCaptureResolver(snapshots=default_current_user_process_snapshots())
 
-    return PeerCaptureTargetResolverAdapter(resolver_factory=create_process_resolver)
+    return PeerCaptureTargetResolverAdapter(create_process_resolver, own_inventory_read)
 
 
-def create_peer_capture_vad_adapter() -> PeerCaptureVadFactory:
+def create_peer_capture_vad_adapter(
+    level_tap: AudioLevelTap | None = None,
+) -> PeerCaptureVadFactory:
     from puripuly_heart.app.adapters.peer_capture.peer_capture_vad import PeerCaptureVadAdapter
     from puripuly_heart.core.vad.bundled import bundled_silero_vad_onnx_path
     from puripuly_heart.core.vad.gating import create_peer_vad_gating
@@ -420,7 +430,7 @@ def create_peer_capture_vad_adapter() -> PeerCaptureVadFactory:
 
     return PeerCaptureVadAdapter(
         model_path_resolver=bundled_silero_vad_onnx_path,
-        engine_factory=SileroVadOnnx,
+        engine_factory=_metered_vad_engine(SileroVadOnnx, level_tap),
         gating_factory=create_peer_vad_gating,
     )
 

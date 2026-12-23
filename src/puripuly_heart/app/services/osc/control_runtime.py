@@ -7,6 +7,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
+from uuid import uuid4
 
 from puripuly_heart.app.ports.osc_control import (
     OSC_PARAMETER_DEFINITIONS,
@@ -136,6 +137,7 @@ class OscControlIntegrationOwner:
             set_peer_capture_command=self._application_command("set_peer_translation_enabled"),
             set_translation_command=self._application_command("set_translation_enabled"),
             set_captions_command=self._application_command("set_overlay_enabled"),
+            preset_apply_command=self._apply_preset_command,
         )
         self.router = OscControlRouter(
             application,
@@ -748,6 +750,30 @@ class OscControlIntegrationOwner:
             return result
 
         return command
+
+    async def _apply_preset_command(self, slot: int) -> object:
+        application = self._application_provider()
+        if application is None:
+            raise RuntimeError("OSC preset application is unavailable")
+        control_getter = getattr(application, "control", None)
+        control = control_getter() if callable(control_getter) else application
+        submit = getattr(control, "submit", None)
+        wait = getattr(control, "wait", None)
+        if not callable(submit) or not callable(wait):
+            raise RuntimeError("OSC preset application control is not wired")
+        receipt = await submit(
+            "presets.apply",
+            {"selector": int(slot)},
+            request_id=f"osc-preset-{slot}-{uuid4().hex}",
+        )
+        operation_id = (
+            receipt.get("operation_id")
+            if isinstance(receipt, Mapping)
+            else getattr(receipt, "operation_id", None)
+        )
+        if not isinstance(operation_id, str) or not operation_id:
+            raise RuntimeError("OSC preset apply did not return an operation identity")
+        return await wait(operation_id)
 
     async def _apply_mutation(self, mutate: Callable[[object], object]) -> object:
         callback = self._apply_mutation_callback

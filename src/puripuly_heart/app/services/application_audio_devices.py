@@ -2,6 +2,11 @@ from __future__ import annotations
 
 from puripuly_heart.app.ports.audio_test import AudioDiagnosticCandidate
 from puripuly_heart.config.audio_host_api import normalize_input_host_api
+from puripuly_heart.core.audio.native_audio import (
+    close_loopback_manager,
+    import_sounddevice,
+    open_loopback_manager,
+)
 from puripuly_heart.core.diagnostic_validation import (
     DIAGNOSTIC_SINK_PERSISTED_LOGS,
     redact_text_for_sink,
@@ -40,7 +45,7 @@ def safe_audio_device_label(value: object) -> str:
 def enumerate_microphone_diagnostic_candidates(
     *, input_host_api: str, input_device: str, max_candidates: int
 ) -> tuple[AudioDiagnosticCandidate, ...]:
-    import sounddevice as sd
+    sd = import_sounddevice()
 
     from puripuly_heart.core.audio.source import observe_microphone_test_route
 
@@ -126,7 +131,7 @@ def enumerate_audio_devices(settings: object | None) -> dict:
     )
     result["selected_input_host_api"] = host_api
     try:
-        import sounddevice as sd
+        sd = import_sounddevice()
 
         apis = sd.query_hostapis()
         profile = normalize_input_host_api(host_api)
@@ -150,7 +155,7 @@ def enumerate_audio_devices(settings: object | None) -> dict:
     try:
         import pyaudiowpatch as pyaudio
 
-        manager = pyaudio.PyAudio()
+        manager = open_loopback_manager(pyaudio)
         result["loopback_outputs"] = sorted(
             {
                 str(info.get("name", "")).strip()
@@ -162,5 +167,5 @@ def enumerate_audio_devices(settings: object | None) -> dict:
         result["errors"]["loopback_outputs"] = type(exc).__name__
     finally:
         if manager is not None:
-            manager.terminate()
+            close_loopback_manager(manager)
     return result

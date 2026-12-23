@@ -18,8 +18,7 @@ $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\.."))
 $PinnedInputRoot = [System.IO.Path]::GetFullPath($PinnedInputRoot)
 $inputSpecPath = Join-Path $repoRoot "native\windows_host\upstream-inputs.json"
 $spec = Get-Content -LiteralPath $inputSpecPath -Raw -Encoding utf8 | ConvertFrom-Json
-$cacheRoot = Join-Path $PinnedInputRoot "cache"
-New-Item -ItemType Directory -Path $PinnedInputRoot, $cacheRoot -Force | Out-Null
+New-Item -ItemType Directory -Path $PinnedInputRoot -Force | Out-Null
 
 function Test-PinnedInput {
     param([string]$Path, [AllowNull()][string]$Sha256)
@@ -51,25 +50,7 @@ foreach ($property in $spec.inputs.PSObject.Properties) {
         }
     }
 
-    $cacheProperty = $expected.PSObject.Properties["cache_path"]
-    if ($null -ne $cacheProperty) {
-        $cachePath = Join-Path $cacheRoot $cacheProperty.Value
-        if (Test-PinnedInput -Path $cachePath -Sha256 $sha256) {
-            Write-Host "Using Flet cache input: $($cacheProperty.Value)"
-        } else {
-            New-Item -ItemType Directory -Path (Split-Path -Parent $cachePath) -Force | Out-Null
-            $temporaryPath = "$cachePath.$([Guid]::NewGuid().ToString('N')).download"
-            try {
-                Copy-Item -LiteralPath $destination -Destination $temporaryPath -Force
-                Move-Item -LiteralPath $temporaryPath -Destination $cachePath -Force
-            } finally {
-                if (Test-Path -LiteralPath $temporaryPath) {
-                    Remove-Item -LiteralPath $temporaryPath -Force
-                }
-            }
-        }
-    }
 }
 
-Write-Host "Prepared pinned native inputs and Flet cache: $PinnedInputRoot"
+Write-Host "Prepared pinned native inputs: $PinnedInputRoot"
 Write-Output $PinnedInputRoot

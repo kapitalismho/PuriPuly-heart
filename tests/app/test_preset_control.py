@@ -14,9 +14,14 @@ from puripuly_heart.app.services.application_control import ApplicationControlOw
 from puripuly_heart.app.services.application_control_events import ControlEvents
 from puripuly_heart.app.services.canonical_settings_persistence import SettingsOwner
 from puripuly_heart.app.services.http_extension_registry import HttpExtensionRegistryService
+from puripuly_heart.app.services.preset_presentation import (
+    PresetPresentationOwner,
+    preset_presentation_from_inspection,
+)
 from puripuly_heart.app.services.settings.settings_transaction_result import (
     SettingsTransactionResultOwner,
 )
+from puripuly_heart.config.settings_vnext.preset_projection import snapshot_preset
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, CustomSTTIntent
 from puripuly_heart.config.settings_vnext.serialization import to_json_text
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry
@@ -103,6 +108,25 @@ class PresetHarness:
         self.settings.commit_delta(current, updated)
 
 
+async def test_inspection_shows_second_source_the_preset_route_will_use(tmp_path) -> None:
+    h = PresetHarness(tmp_path / "settings.json")
+    current = h.settings.require_committed()
+    h.change_intent(
+        stt=replace(current.intent.stt, provider="soniox"),
+        languages=replace(current.intent.languages, secondary_source_language="ja"),
+    )
+    saved = await h.operation("save", {"slot": 1}, revision=(await h.presets())["revision"])
+    assert saved["status"] == "applied"
+    current = h.settings.require_committed()
+    h.change_intent(stt=replace(current.intent.stt, provider="deepgram"))
+
+    inspected = await h.presets(configuration=True)
+    assert inspected["slots"][0]["state"] == "modified"
+    languages = preset_presentation_from_inspection(inspected).slot(1).languages
+    assert languages.secondary_source == "ja"
+    assert "effective_secondary_source_language" not in (await h.presets())["slots"][0]
+
+
 async def test_alias_slot_identity_and_reapply_recovery(tmp_path) -> None:
     h = PresetHarness(tmp_path / "settings.json")
     empty = await h.presets()
@@ -114,6 +138,11 @@ async def test_alias_slot_identity_and_reapply_recovery(tmp_path) -> None:
     assert named["slot_revision"] != saved["slot_revision"]
     duplicate = await h.operation("rename", {"slot": 2, "alias": "studio east"})
     assert duplicate["error"]["code"] == "duplicate_alias"
+    unnamed = await h.operation("rename", {"slot": 1, "alias": ""})
+    assert unnamed["status"] == "applied"
+    assert (await h.presets())["slots"][0]["alias"] == ""
+    named = await h.operation("rename", {"slot": 1, "alias": "Studio East"})
+    assert named["status"] == "applied"
     reserved = await h.operation("rename", {"slot": 2, "alias": "Talk off"})
     assert reserved["error"]["code"] == "invalid_or_reserved_alias"
     fuzzy = await h.operation("apply", {"selector": "studio eas"})
@@ -423,6 +452,67 @@ async def test_http_registry_reload_during_preflight_cannot_apply_replacement(tm
     assert h.settings.require_committed().intent.languages.target_language == "ja"
 
 
+async def test_seed_runs_once_and_apply_moves_active_pointer(tmp_path) -> None:
+    h = PresetHarness(tmp_path / "settings.json")
+    await h.control.seed_presets()
+    seeded = await h.presets()
+    assert seeded["active_slot"] == 1
+    assert [item["state"] for item in seeded["slots"]] == ["matching", "empty", "empty"]
+    assert [item["active"] for item in seeded["slots"]] == [True, False, False]
+
+    h.change_language("ja")
+    await h.control.seed_presets()
+    assert (await h.presets())["slots"][0]["state"] == "modified"
+
+    saved = await h.operation("save", {"slot": 2})
+    assert saved["status"] == "applied"
+    assert (await h.presets())["active_slot"] == 2
+    applied = await h.operation("apply", {"selector": 1})
+    assert applied["status"] == "applied" and applied["active_slot"] == 1
+    assert h.settings.require_committed().intent.languages.target_language == "en"
+    renamed = await h.operation("rename", {"slot": 1, "alias": "Home"})
+    assert renamed["status"] == "applied"
+    assert (await h.presets())["active_slot"] == 1
+
+    reloaded = SettingsOwner(tmp_path / "settings.json", SettingsVNextCanonicalPersistenceAdapter())
+    reloaded.start()
+    assert reloaded.require_committed().intent.presets.active_slot == 1
+
+
+async def test_edited_save_stores_configuration_without_applying_or_moving_pointer(
+    tmp_path,
+) -> None:
+    h = PresetHarness(tmp_path / "settings.json")
+    await h.operation("save", {"slot": 1})
+    edited = json.loads(json.dumps(snapshot_preset(h.settings.require_committed())))
+    edited["languages"]["target_language"] = "ja"
+    saved = await h.operation("save", {"slot": 2, "configuration": edited})
+    assert saved["status"] == "applied" and "configuration_state" not in saved
+    presets = await h.presets(configuration=True)
+    assert presets["active_slot"] == 1
+    assert presets["slots"][1]["configuration"]["languages"]["target_language"] == "ja"
+    assert presets["slots"][1]["state"] == "modified" and not presets["slots"][1]["active"]
+    assert h.settings.require_committed().intent.languages.target_language == "en"
+    presentation = preset_presentation_from_inspection(presets)
+    assert [item.state for item in presentation.slots] == ["running", "saved", "empty"]
+    assert presentation.slot(2).languages.target == "ja"
+    h.change_language("ja")
+    modified = preset_presentation_from_inspection(await h.presets())
+    assert [item.state for item in modified.slots] == ["modified", "saved", "empty"]
+    h.change_language("en")
+
+    h.reasons = ("Peer auto detection is unavailable.",)
+    unavailable = await h.operation("save", {"slot": 1, "configuration": edited})
+    assert unavailable["saved"] and unavailable["configuration_state"] == "unavailable"
+    assert unavailable["reasons"] == ["Peer auto detection is unavailable."]
+    assert (await h.presets())["active_slot"] == 1
+
+    edited["languages"]["target_language"] = 7
+    invalid = await h.operation("save", {"slot": 3, "configuration": edited})
+    assert invalid["error"]["code"] == "invalid_configuration"
+    assert (await h.presets())["slots"][2]["state"] == "empty"
+
+
 async def test_preset_ignores_changes_to_global_broker_authority(tmp_path) -> None:
     h = PresetHarness(tmp_path / "settings.json")
     await h.operation("save", {"slot": 1})
@@ -437,3 +527,29 @@ async def test_preset_ignores_changes_to_global_broker_authority(tmp_path) -> No
     current = h.settings.require_committed().intent
     assert current.translation.openrouter_broker_base_url == broker
     assert current.languages.target_language == "en"
+
+
+async def test_preset_presentation_owner_retries_after_transient_failure() -> None:
+    calls = 0
+    received = []
+    refreshed = asyncio.Event()
+
+    async def inspect():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("transient")
+        return {"revision": 1, "active_slot": None, "slots": []}
+
+    def observe(presentation):
+        received.append(presentation)
+        refreshed.set()
+
+    owner = PresetPresentationOwner(inspect)
+    try:
+        owner.observe(observe)
+        await asyncio.wait_for(refreshed.wait(), timeout=2.0)
+    finally:
+        owner.close()
+    assert calls == 2
+    assert len(received) == 1 and received[0].revision == 1

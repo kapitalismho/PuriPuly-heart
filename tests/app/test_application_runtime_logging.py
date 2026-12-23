@@ -18,11 +18,10 @@ from puripuly_heart.app.services.application_shutdown import (
 from puripuly_heart.app.wiring.wiring_application_runtime_logging import (
     compose_application_runtime_logging,
 )
-from puripuly_heart.core.conversation_history import ConversationHistory
+from puripuly_heart.composition.client_presentation import ClientPresentation
 from puripuly_heart.core.lifecycle import SHUTDOWN_PHASE_FINAL_DIAGNOSTICS
 from puripuly_heart.core.observability import ProviderObservationPort
 from puripuly_heart.core.runtime_logging import RuntimeLoggingSinks
-from puripuly_heart.ui.presentation_adapter import FletUiPresentationAdapter
 
 
 class RecordingRuntimeLogging:
@@ -284,9 +283,10 @@ def composed_logging(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(root, "level", root.level)
     log_file = tmp_path / "conversation.log"
     file_handler = logging.FileHandler(log_file, encoding="utf-8")
-    conversation = ConversationHistory()
+    presentation = ClientPresentation()
+    conversation = presentation.history
     owner = compose_application_runtime_logging(
-        presentation=FletUiPresentationAdapter(SimpleNamespace(conversation_history=conversation)),
+        presentation=presentation,
         sinks=RuntimeLoggingSinks(logging.NullHandler(), file_handler, log_file),
     )
     try:

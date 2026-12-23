@@ -565,7 +565,7 @@ async def test_preset_switches_active_captures_between_recognition_and_direct_vo
         )
     ):
         result = await operation(app, command, arguments, f"prepare-{index}")
-        assert result["status"] == "applied", result
+        assert result["status"] == ("noop" if command == "presets.save" else "applied"), result
     recognition = app.compatibility_settings()
     direct_route = "gemini-4-live-translate"
     direct = replace(
@@ -612,7 +612,7 @@ async def test_leaving_direct_voice_by_preset_clears_its_missing_key_notice(comp
     app, presentation = create()
     await app.start()
     saved = await operation(app, "presets.save", {"slot": 1}, "save-recognition")
-    assert saved["status"] == "applied"
+    assert saved["status"] == "noop"
     routed = await operation(
         app,
         "settings.apply",
@@ -758,7 +758,7 @@ async def test_ready_preset_reconciles_retained_on_without_enabling_capture_or_a
     await app.start()
     monkeypatch.setenv("SONIOX_API_KEY", "synthetic-readiness-only")
     saved = await operation(app, "presets.save", {"slot": 1}, "save-ready-preset")
-    assert saved["status"] == "applied"
+    assert saved["status"] == "noop"
     factory = wiring_provider_runtime.create_translation_backend
 
     def isolated_factory(**kwargs):
@@ -779,7 +779,7 @@ async def test_ready_preset_reconciles_retained_on_without_enabling_capture_or_a
     )
     assert selected["status"] == "degraded"
     failed_enable = await operation(app, "translation.set", {"enabled": True}, "retain-on")
-    assert failed_enable["status"] == "action_required"
+    assert failed_enable["status"] == "failed"
     assert not app.state().translation_enabled
     before = (await app.control().query("capture.channels", {}))["channels"]
     consent = app.compatibility_settings().state.peer_translation

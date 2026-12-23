@@ -211,7 +211,6 @@ async def test_replace_provider_propagates_updated_config_by_capture_activity(
         clock=cast(Any, None),
         log_basic=lambda _message: None,
         log_diagnostic=lambda _message: None,
-        source_wrapper=lambda source: source,
         self_state_sink=lambda _snapshot: None,
         self_diagnostic_sink=lambda _diagnostic: None,
         peer_state_sink=lambda _snapshot: None,

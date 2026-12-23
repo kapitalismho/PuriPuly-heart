@@ -28,6 +28,12 @@ class ControlEvents:
     _published_self_targets: WeakKeyDictionary[UUID, set[int] | None] = field(
         default_factory=WeakKeyDictionary, init=False, repr=False
     )
+    _observers: dict[str, list[Callable[[dict], None]]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+
+    def observe(self, topic: str, callback: Callable[[dict], None]) -> None:
+        self._observers.setdefault(topic, []).append(callback)
 
     def publish(self, event: dict) -> None:
         self._publish(event, owned=False)
@@ -42,6 +48,8 @@ class ControlEvents:
         for subscriber in self.subscribers:
             if subscriber.empty():
                 subscriber.put_nowait(self.sequence)
+        for callback in self._observers.get(entry.get("topic"), ()):
+            callback(entry)
 
     def delivery_health(self) -> dict:
         return {

@@ -87,26 +87,6 @@ class LocalASRGpuProvisioningOwner:
             self._start_install(origin=origin, deliver_result=True, model_id=model_id) is not None
         )
 
-    async def install_selected_model_if_needed(self) -> bool:
-        selected = self.state_provider().selected_model_ids
-        if not selected:
-            return False
-        provisioning = self.provisioning_provider()
-        if self.active_model_id is not None:
-            return False
-        snapshot = await provisioning.inspect_gpu(
-            explicit_intent=True, model_ids=selected, verify_checksums=False
-        )
-        requested = False
-        for model_id in selected:
-            if (
-                model_id in self.state_provider().selected_model_ids
-                and snapshot.state_for(model_id).status != "ready"
-            ):
-                await self.install_or_repair(origin="settings_exit", model_id=model_id)
-                requested = True
-        return requested
-
     async def install_or_repair(
         self, *, origin: str = "manual", model_id: str = LOCAL_QWEN_GPU_MODEL_ID
     ) -> None:
