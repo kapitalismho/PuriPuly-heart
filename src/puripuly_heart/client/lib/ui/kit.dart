@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'covered.dart';
 import 'enter.dart';
 import 'entry_menu.dart';
 import 'fit_text.dart';
@@ -340,10 +341,10 @@ class Ring extends StatefulWidget {
 }
 
 class _RingState extends State<Ring> with SingleTickerProviderStateMixin {
-  late final _turn = AnimationController(
+  late final _turn = EndlessMotion(
     vsync: this,
     duration: const Duration(milliseconds: 700),
-  )..repeat();
+  )..play();
 
   @override
   void dispose() {

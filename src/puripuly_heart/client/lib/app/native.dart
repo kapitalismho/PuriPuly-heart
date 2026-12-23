@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+import '../ui/covered.dart';
+
 final class NativeWindow {
   NativeWindow() {
     _channel.setMethodCallHandler((call) async {
@@ -8,6 +10,8 @@ final class NativeWindow {
           onClose?.call();
         case 'moved':
           onMoved?.call();
+        case 'covered':
+          covered.value = call.arguments as bool;
       }
     });
   }

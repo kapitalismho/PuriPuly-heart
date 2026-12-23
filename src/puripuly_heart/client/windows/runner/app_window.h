@@ -49,6 +49,8 @@ class AppWindow {
   void WatchOrder(bool enabled);
   void CheckOrder();
   std::vector<HWND> TopmostAhead() const;
+  bool Covered() const;
+  void CheckCovered();
   Value Bounds() const;
   void SetBounds(double x, double y, double width, double height);
 
@@ -63,6 +65,7 @@ class AppWindow {
   std::vector<HWINEVENTHOOK> hooks_;
   std::vector<HWND> ahead_;
   bool closing_ = false;
+  bool covered_ = false;
   bool order_pending_ = false;
   bool others_moved_ = false;
 };

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import '../app/model.dart';
 import '../app/nav.dart';
 import '../core/catalog.dart';
+import '../ui/covered.dart';
 import '../ui/gesture_art.dart';
 import '../ui/stroke_text.dart';
 import '../ui/tokens.dart';
@@ -123,7 +124,7 @@ class _Notice extends StatefulWidget {
 class _NoticeState extends State<_Notice> with SingleTickerProviderStateMixin {
   static const _start = BentoCell(9, 4, 7, 4);
 
-  late final _hold = AnimationController(vsync: this, duration: holdCycle);
+  late final _hold = EndlessMotion(vsync: this, duration: holdCycle);
   bool _playing = false;
   bool _covered = false;
 
@@ -132,7 +133,7 @@ class _NoticeState extends State<_Notice> with SingleTickerProviderStateMixin {
     super.initState();
     Future.delayed(const Duration(milliseconds: 700), () {
       if (mounted) {
-        _hold.repeat();
+        _hold.play();
       }
     });
   }
@@ -259,24 +260,25 @@ class _PhraseRoll extends StatefulWidget {
 
 class _PhraseRollState extends State<_PhraseRoll>
     with SingleTickerProviderStateMixin {
-  late final _clock = AnimationController(
+  late final _clock = EndlessMotion(
     vsync: this,
     duration: const Duration(milliseconds: 3000),
   );
   int _index = 0;
+  double _last = 0;
 
   @override
   void initState() {
     super.initState();
-    _clock.addStatusListener((status) {
-      if (status == AnimationStatus.completed) {
+    _clock.addListener(() {
+      if (_clock.value < _last) {
         setState(() => _index++);
-        _clock.forward(from: 0);
       }
+      _last = _clock.value;
     });
     Future.delayed(const Duration(milliseconds: 800), () {
       if (mounted) {
-        _clock.forward();
+        _clock.play();
       }
     });
   }
