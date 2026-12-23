@@ -171,6 +171,7 @@ from puripuly_heart.core.messages import (
     ErrorDiagnostics,
     TransactionResult,
 )
+from puripuly_heart.core.storage.secrets import forget_observed_secrets
 from puripuly_heart.core.voice_input import VoiceInputRuntime
 from puripuly_heart.core.voice_input.authority import VoiceInputIdentity
 from puripuly_heart.core.voice_input.decision import (
@@ -2082,6 +2083,7 @@ class ApplicationControlOwner:
         if name == "accounts.status":
             return {**base, **_accounts_status(self.application, self._retain_diagnostic)}
         if name == "auth.status":
+            forget_observed_secrets()
             return {
                 **base,
                 "action": self.application.dashboard_managed_auth_action(),
@@ -3225,6 +3227,7 @@ class ApplicationControlOwner:
             failure = app.translation_start_failure()
             if failure is None:
                 return {"status": "degraded", **effective}
+            forget_observed_secrets()
             if app.dashboard_managed_auth_action() == "prompt":
                 return {
                     "status": "action_required",

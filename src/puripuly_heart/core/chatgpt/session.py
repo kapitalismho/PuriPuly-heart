@@ -25,7 +25,7 @@ from puripuly_heart.core.chatgpt.oauth import (
 from puripuly_heart.core.diagnostics import emit_failure, exception_diagnostics
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.owned_thread import run_owned_thread_call
-from puripuly_heart.core.storage.secrets import SecretStore
+from puripuly_heart.core.storage.secrets import SecretObservation, SecretStore
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +143,9 @@ class ChatGptSession:
     _credential_lock: Lock = field(init=False, default_factory=Lock, repr=False)
     _credential_epoch: int = field(init=False, default=0, repr=False)
     _retired: bool = field(init=False, default=False, repr=False)
+    _observed: SecretObservation[ChatGptSessionStatus] = field(
+        init=False, default_factory=SecretObservation, repr=False
+    )
 
     @property
     def token_generation(self) -> int:
@@ -153,13 +156,16 @@ class ChatGptSession:
             self._http = self.http_factory()
         return self._http
 
+    def _stored_status(self) -> ChatGptSessionStatus:
+        store = self.secret_store()
+        signed_in = bool(store.get(CHATGPT_REFRESH_TOKEN_SECRET)) and bool(
+            store.get(CHATGPT_CLIENT_ID_SECRET)
+        )
+        return ChatGptSessionStatus(signed_in=signed_in, email=self._stored_email(store))
+
     def status(self) -> ChatGptSessionStatus:
         try:
-            store = self.secret_store()
-            signed_in = bool(store.get(CHATGPT_REFRESH_TOKEN_SECRET)) and bool(
-                store.get(CHATGPT_CLIENT_ID_SECRET)
-            )
-            return ChatGptSessionStatus(signed_in=signed_in, email=self._stored_email(store))
+            return self._observed.read(None, self._stored_status)
         except Exception as exc:
             diagnostics = _session_diagnostics(
                 "chatgpt_secret_read_failed",

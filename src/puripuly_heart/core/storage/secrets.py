@@ -7,7 +7,7 @@ import os
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
@@ -20,6 +20,34 @@ from puripuly_heart.core.storage._windows_credential_lock import windows_credent
 
 _GEMINI_API_KEY = "gemini_api_key"
 _GEMINI_LEGACY_KEYS = ("gemini_transcribe_api_key", "google_api_key")
+
+_epoch = object()
+
+
+def forget_observed_secrets() -> None:
+    global _epoch
+    _epoch = object()
+
+
+@contextmanager
+def _writing() -> Iterator[None]:
+    try:
+        yield
+    finally:
+        forget_observed_secrets()
+
+
+@dataclass(slots=True)
+class SecretObservation[T]:
+    _seen: tuple[object, object, T] | None = field(init=False, default=None, repr=False)
+
+    def read(self, source: object, observe: Callable[[], T]) -> T:
+        epoch, seen = _epoch, self._seen
+        if seen is not None and seen[0] is epoch and seen[1] == source:
+            return seen[2]
+        value = observe()
+        self._seen = (epoch, source, value)
+        return value
 
 
 class SecretReader(Protocol):
@@ -42,10 +70,12 @@ class InMemorySecretStore:
         return self._items.get(key)
 
     def set(self, key: str, value: str) -> None:
-        self._items[key] = value
+        with _writing():
+            self._items[key] = value
 
     def delete(self, key: str) -> None:
-        self._items.pop(key, None)
+        with _writing():
+            self._items.pop(key, None)
 
 
 @dataclass(slots=True)
@@ -67,11 +97,11 @@ class KeyringSecretStore:
             return self._keyring().get_password(self.service_name, key)
 
     def set(self, key: str, value: str) -> None:
-        with self._vault_access():
+        with _writing(), self._vault_access():
             self._keyring().set_password(self.service_name, key, value)
 
     def delete(self, key: str) -> None:
-        with self._vault_access():
+        with _writing(), self._vault_access():
             keyring = self._keyring()
             try:
                 keyring.delete_password(self.service_name, key)
@@ -153,13 +183,13 @@ class EncryptedFileSecretStore:
 
     def set(self, key: str, value: str) -> None:
         token = self._fernet.encrypt(value.encode("utf-8")).decode("ascii")
-        with _secret_file_lock(self.path):
+        with _writing(), _secret_file_lock(self.path):
             raw = self._read()
             raw["items"][key] = token
             _atomic_write_json(self.path, raw)
 
     def delete(self, key: str) -> None:
-        with _secret_file_lock(self.path):
+        with _writing(), _secret_file_lock(self.path):
             raw = self._read()
             if key in raw["items"]:
                 del raw["items"][key]
