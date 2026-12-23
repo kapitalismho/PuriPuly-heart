@@ -103,7 +103,6 @@ _PHOTO_NEEDS = {
     "openai": Need("credential", "openai_api_key"),
     "gemini": Need("credential", "gemini_api_key"),
     "chatgpt": Need("account", "chatgpt"),
-    "managed": Need("account", "managed"),
 }
 _SOUND_VOLUMES = (0, 30, 70, 100)
 _RECOGNITION_UNUSED = "availability.not_used.recognition"
@@ -637,28 +636,14 @@ def build_choices(evidence: ChoiceEvidence, availability: Availability) -> dict[
                     reason=(
                         None
                         if _photo_ready(route, evidence)
-                        else message(
-                            (
-                                "availability.chatgpt_sign_in"
-                                if route == "chatgpt"
-                                else (
-                                    "availability.managed_account_missing"
-                                    if route == "managed"
-                                    else "availability.credential_missing"
-                                )
-                            ),
-                            **(
-                                {}
-                                if route == "chatgpt"
-                                else {
-                                    "scope": message("settings.photo.enabled.title"),
-                                    **(
-                                        {}
-                                        if route == "managed"
-                                        else {"provider": message(f"settings.photo.route.{route}")}
-                                    ),
-                                }
-                            ),
+                        else (
+                            message("availability.chatgpt_sign_in")
+                            if route == "chatgpt"
+                            else message(
+                                "availability.credential_missing",
+                                scope=message("settings.photo.enabled.title"),
+                                provider=message(f"settings.photo.route.{route}"),
+                            )
                         )
                     ),
                     needs=None if _photo_ready(route, evidence) else _PHOTO_NEEDS[route],
