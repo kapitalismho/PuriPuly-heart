@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::Arc;
 
 use puripuly_base::{Failure, FailureCategory};
-use puripuly_models::machine::{Effect, End, Event, Found, Job, Machine, Status, Step};
+use puripuly_models::machine::{Effect, End, Event, Found, Job, Machine, Partial, Status, Step};
 use puripuly_models::{Package, Package::*};
 
 const LIMIT: usize = 1_000_000;
@@ -105,7 +105,9 @@ impl World {
                 let work = Outside::Works { stopping: false };
                 self.outside.insert(*package, work);
             }
-            Effect::Stop(package, _) => {
+            Effect::Stop(package, partial) => {
+                let by_the_user = matches!(event, Event::Cancel(_));
+                assert_eq!(*partial == Partial::Discard, by_the_user, "{context}");
                 let before = self
                     .outside
                     .insert(*package, Outside::Works { stopping: true });
@@ -156,6 +158,10 @@ impl World {
         if let Event::Cancel(package) = event {
             assert!(!self.waiting.contains(package), "{package:?} still waits");
         }
+        if let Event::Pause(package) = event {
+            let goes_on = Some(&Outside::Works { stopping: false });
+            assert_ne!(self.outside.get(package), goes_on, "{package:?} goes on");
+        }
     }
 }
 
@@ -166,6 +172,7 @@ fn explore(packages: &[Package]) {
             Event::Obtain(package),
             Event::Work(package, Job::Fetch { source: None }),
             Event::Cancel(package),
+            Event::Pause(package),
             Event::Damaged(package),
             Event::Delete(package),
             Event::Checked(package, Found::Missing),

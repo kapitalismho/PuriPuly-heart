@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use puripuly_base::speech::{Block, Boundary, Position, SegmentId, SourceLanguage};
 use puripuly_base::{Channel, Time};
@@ -293,6 +294,7 @@ fn text(job: JobId, text: &str) -> Event {
             heard: puripuly_local::desk::Heard {
                 text: text.into(),
                 language: None,
+                took: Duration::ZERO,
             },
             decode_ms: 10,
             queue_ms: 0,

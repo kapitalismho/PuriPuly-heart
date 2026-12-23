@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use puripuly_base::speech::{Block, Boundary, Position, SegmentId, SourceLanguage};
 use puripuly_base::{Channel, Time};
 use puripuly_local::Model;
@@ -104,6 +106,7 @@ impl Talk {
         let heard = Heard {
             text: text.into(),
             language: None,
+            took: Duration::ZERO,
         };
         let answer = Answer::Heard {
             heard,
@@ -324,6 +327,35 @@ fn the_sound_of_an_early_text_is_joined_with_the_next_sentence() {
 }
 
 #[test]
+fn sound_is_said_to_be_sent_once_when_the_worker_has_it() {
+    let sent = |effects: &[Effect]| {
+        let sent = effects.iter().filter_map(|effect| match effect {
+            Effect::Sent { segment, up_to } => Some((segment.number, up_to.0)),
+            _ => None,
+        });
+        sent.collect::<Vec<_>>()
+    };
+    let mut talk = Talk::new(Model::Kanaria, Channel::Own, "ja");
+    assert_eq!(sent(&talk.sentence("今日は")), [(1, 33 * 512)]);
+    talk.order(Order::Wanted { early: false });
+    talk.begin();
+    talk.hear(30, SPEECH);
+    let (first, second) = (talk.id(1), talk.id(2));
+    talk.order(Order::Join {
+        segment: second,
+        earlier: vec![first],
+    });
+    let end = talk.end(Boundary::Silence);
+    assert_eq!(sent(&end), []);
+    let (job, _) = submitted(&end, false).unwrap();
+    let started = talk.seat.on_event(talk.now, Event::Started(job));
+    assert_eq!(sent(&started), [(2, 63 * 512)]);
+    let (alone, _) = submitted(&talk.text(job, "。", 50), false).unwrap();
+    let again = talk.seat.on_event(talk.now, Event::Started(alone));
+    assert_eq!(sent(&again), []);
+}
+
+#[test]
 fn a_joined_text_without_words_or_without_its_turn_is_recognized_alone() {
     for withdrawn in [false, true] {
         let mut talk = Talk::new(Model::Kanaria, Channel::Own, "ja");
@@ -419,14 +451,14 @@ fn a_stop_by_hand_says_nothing_and_a_soft_stop_finishes_what_is_ended() {
         (talk, job)
     };
     let (mut talk, job) = start();
-    assert_eq!(talk.order(Order::Close), [Effect::Leave { at_once: true }]);
+    assert_eq!(talk.order(Order::Close), [Effect::Leave]);
     assert_eq!(talk.text(job, "late", 50), []);
 
     let (mut talk, job) = start();
     assert_eq!(talk.order(Order::Finish), []);
     let done = talk.text(job, "done", 50);
     assert_eq!(finals(&done), [(1, "done".to_owned(), vec![])]);
-    assert_eq!(done.last(), Some(&Effect::Leave { at_once: false }));
+    assert_eq!(done.last(), Some(&Effect::Leave));
 
     let (mut talk, _) = start();
     let lost = Event::Evicted(Trouble::new("decode_failure"));

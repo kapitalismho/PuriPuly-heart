@@ -181,6 +181,7 @@ impl Driver for Room {
                 self.ends(End::Stopped)?;
             },
             userCancels => { self.send(Event::Cancel(PACKAGE))?; },
+            nobodyNeedsItNow => { self.send(Event::Pause(PACKAGE))?; },
             userCloses => { self.send(Event::Close)?; },
             userDeletes => {
                 let effects = self.send(Event::Delete(PACKAGE))?;

@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
-use puripuly_base::Time;
+use puripuly_base::{self as base, Time};
 use puripuly_local::desk::{Answer, Desk, Effect, Event, Heard, JobId, Setup, TenantId, Trouble};
 use puripuly_local::{Gpu, Model, Place, Route, Stage};
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, switch};
@@ -21,6 +22,7 @@ struct Seen {
 
 struct Channel {
     tenant: TenantId,
+    holder: u64,
     seat: &'static str,
     jobs: BTreeSet<JobId>,
 }
@@ -66,6 +68,7 @@ impl Room {
     fn new(nvidia: bool) -> Self {
         let channel = || Channel {
             tenant: 0,
+            holder: 0,
             seat: "none",
             jobs: BTreeSet::new(),
         };
@@ -90,11 +93,15 @@ impl Room {
 
     fn send(&mut self, event: Event) {
         self.told.clear();
+        self.also(event);
+    }
+
+    fn also(&mut self, event: Event) {
         for effect in self.desk.on_event(self.now, event) {
             let route = |what: &str, route: Route| format!("{what} {}", route.as_str());
             let (what, who) = match effect {
                 Effect::Spawn(by) => (route("spawn", by), None),
-                Effect::Load(by) => (route("load", by), None),
+                Effect::Load(by, _) => (route("load", by), None),
                 Effect::Look => ("look".to_owned(), None),
                 Effect::Fetch => ("fetch".to_owned(), None),
                 Effect::DropFetch => ("drop fetch".to_owned(), None),
@@ -108,7 +115,8 @@ impl Room {
                 }
                 Effect::Refused(tenant, _) => ("refused".to_owned(), Some(tenant)),
                 Effect::Evicted(tenant, _) => ("evicted".to_owned(), Some(tenant)),
-                Effect::Gone(tenant) => ("gone".to_owned(), Some(tenant)),
+                Effect::Released(_, true) => ("released".to_owned(), None),
+                Effect::Released(_, false) => ("kept".to_owned(), None),
                 Effect::Answer(job, answer) => {
                     let known = self.channel(job.tenant).1.jobs.remove(&job);
                     assert!(known, "{job:?} was answered twice");
@@ -124,7 +132,7 @@ impl Room {
             };
             let who = who.map(|tenant| {
                 let (name, channel) = self.channel(tenant);
-                if matches!(what.as_str(), "refused" | "evicted" | "gone") {
+                if matches!(what.as_str(), "refused" | "evicted") {
                     channel.seat = "none";
                     channel.jobs.clear();
                 }
@@ -132,6 +140,14 @@ impl Room {
             });
             self.told.insert((what, who.unwrap_or_default()));
         }
+    }
+}
+
+fn named(who: &str) -> base::Channel {
+    if who == "self" {
+        base::Channel::Own
+    } else {
+        base::Channel::Peer
     }
 }
 
@@ -148,20 +164,31 @@ impl Driver for Room {
     fn step(&mut self, step: &Step) -> Result {
         switch!(step {
             init(has: bool) => *self = Room::new(has),
-            userStarts(who: String) => {
+            sessionOpens(who: String) => {
                 self.numbered += 1;
                 let tenant = self.numbered;
                 let channel = self.channels.get_mut(&who).expect("a channel");
+                let before = std::mem::replace(&mut channel.holder, tenant);
                 channel.tenant = tenant;
                 channel.seat = "waiting";
-                self.send(Event::Open {
-                    tenant,
-                    setup: Setup {
-                        model: Model::QwenGpu,
-                        device: "auto".into(),
-                        words: [].into(),
-                    },
-                });
+                let setup = Setup {
+                    model: Model::QwenGpu,
+                    device: "auto".into(),
+                    words: [].into(),
+                };
+                let channel = named(&who);
+                self.send(Event::Hold { channel, by: tenant, setup: setup.clone() });
+                self.also(Event::LetGo { channel, by: before, returning: false });
+                self.also(Event::Open { tenant, setup });
+            },
+            channelGoesOff(who: String) => {
+                let by = self.channels[&who].holder;
+                self.send(Event::LetGo { channel: named(&who), by, returning: true });
+            },
+            appLooks => self.send(Event::Look),
+            userDeletes => {
+                self.numbered += 1;
+                self.send(Event::Release { number: self.numbered, model: Model::QwenGpu });
             },
             sentenceEnds(who: String) => {
                 self.numbered += 1;
@@ -177,12 +204,12 @@ impl Driver for Room {
                     preview: false,
                 });
             },
-            userStops(who: String) => {
+            sessionCloses(who: String) => {
                 let channel = self.channels.get_mut(&who).expect("a channel");
-                channel.seat = "leaving";
+                channel.seat = "none";
                 channel.jobs.clear();
                 let tenant = channel.tenant;
-                self.send(Event::Leave { tenant, at_once: true });
+                self.send(Event::Leave(tenant));
             },
             workerFinds => {
                 let gpus: Arc<[Gpu]> = [Gpu {
@@ -200,6 +227,7 @@ impl Driver for Room {
             workerAnswers => self.send(Event::Answered(Ok(Heard {
                 text: "text".into(),
                 language: None,
+                took: Duration::ZERO,
             }))),
             workerCancels => self.send(Event::Answered(Err(Trouble::new("cancelled")))),
             workerFails => self.send(Event::Answered(Err(Trouble::new("decode_failure")))),

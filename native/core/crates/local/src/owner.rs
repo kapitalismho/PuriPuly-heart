@@ -30,8 +30,8 @@ pub(crate) enum Told {
     Opened,
     Refused(Trouble),
     Evicted(Trouble),
+    Started(JobId),
     Answer(JobId, Answer),
-    Gone,
 }
 
 pub(crate) struct Work {
@@ -81,7 +81,8 @@ impl DeskHandle {
             loaded: None,
             callers: BTreeMap::new(),
             work: BTreeMap::new(),
-            releasing: Vec::new(),
+            releasing: BTreeMap::new(),
+            asked: 0,
             status,
         };
         tokio::spawn(owner.run(inbox));
@@ -133,7 +134,8 @@ struct Owner {
     loaded: Option<Loaded>,
     callers: BTreeMap<TenantId, UnboundedSender<Told>>,
     work: BTreeMap<JobId, Work>,
-    releasing: Vec<oneshot::Sender<bool>>,
+    releasing: BTreeMap<u64, oneshot::Sender<bool>>,
+    asked: u64,
     status: watch::Sender<Status>,
 }
 
@@ -204,20 +206,21 @@ impl Owner {
                     Event::Withdraw(job) => {
                         self.work.remove(job);
                     }
-                    Event::Leave { tenant, .. } => self.forget(*tenant),
+                    Event::Leave(tenant) => {
+                        self.forget(*tenant);
+                        self.callers.remove(tenant);
+                    }
                     _ => {}
                 }
                 self.apply(event);
             }
             Request::Release(model, reply) => {
-                if self.desk.serves(model) {
-                    let _ = reply.send(false);
-                } else if self.desk.setup().is_some_and(|setup| setup.model == model) {
-                    self.releasing.push(reply);
-                    self.apply(Event::Unload);
-                } else {
-                    let _ = reply.send(true);
-                }
+                self.asked += 1;
+                self.releasing.insert(self.asked, reply);
+                self.apply(Event::Release {
+                    number: self.asked,
+                    model,
+                });
             }
         }
     }
@@ -268,11 +271,6 @@ impl Owner {
         for effect in self.desk.on_event(self.clock.now(), event) {
             self.carry_out(effect);
         }
-        if self.desk.stage() == Stage::Empty {
-            for reply in self.releasing.drain(..) {
-                let _ = reply.send(true);
-            }
-        }
         let status = status(&self.desk, self.loaded.as_ref());
         self.status.send_if_modified(|shown| {
             let changed = *shown != status;
@@ -289,7 +287,11 @@ impl Owner {
                 self.worker = Some(Worker::start(Plan {
                     programs: self.programs.clone(),
                     packages: self.packages.clone(),
-                    setup: self.desk.setup().cloned(),
+                    kanaria: self
+                        .desk
+                        .setup()
+                        .filter(|setup| setup.model == Model::Kanaria)
+                        .map(|setup| setup.words.clone()),
                     cuda: self.cuda.clone().filter(|_| route == Route::Cuda),
                 }));
             }
@@ -299,12 +301,13 @@ impl Owner {
                 self.fetching = None;
                 self.packages.stop_fetching();
             }
-            Effect::Load(route) => {
+            Effect::Load(route, model) => {
                 let device = match (self.desk.gpus(), self.desk.setup()) {
                     (Some(gpus), Some(setup)) => gpu::bound(gpus, &setup.device),
                     _ => Route::Cpu.as_str().into(),
                 };
                 self.order(Order::Load {
+                    model,
                     route,
                     device,
                     channel: self.channel.map(channel_name),
@@ -318,6 +321,7 @@ impl Owner {
                         language: work.language,
                         sound: work.sound,
                     });
+                    self.tell(job.tenant, Told::Started(job));
                 }
             }
             Effect::Cancel(job) => self.order(Order::Cancel(job.number)),
@@ -334,9 +338,10 @@ impl Owner {
                 self.forget(tenant);
                 self.callers.remove(&tenant);
             }
-            Effect::Gone(tenant) => {
-                self.tell(tenant, Told::Gone);
-                self.callers.remove(&tenant);
+            Effect::Released(number, gone) => {
+                if let Some(reply) = self.releasing.remove(&number) {
+                    let _ = reply.send(gone);
+                }
             }
             Effect::Answer(job, answer) => {
                 self.work.remove(&job);

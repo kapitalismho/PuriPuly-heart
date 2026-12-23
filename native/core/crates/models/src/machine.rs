@@ -39,6 +39,7 @@ pub enum Event {
     Obtain(Package),
     Work(Package, Job),
     Cancel(Package),
+    Pause(Package),
     Delete(Package),
     Damaged(Package),
     Refresh,
@@ -226,6 +227,11 @@ impl Machine {
                 self.queue.push_back(package);
             }
             Event::Cancel(package) => self.cancel(package, Partial::Discard, &mut effects),
+            Event::Pause(package) => {
+                if self.items[&package].cancellable() {
+                    self.cancel(package, Partial::Keep, &mut effects);
+                }
+            }
             Event::Damaged(package) => {
                 let item = self.item(package);
                 if item.found == Found::Whole {

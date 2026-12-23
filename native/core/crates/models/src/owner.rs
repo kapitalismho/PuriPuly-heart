@@ -168,6 +168,10 @@ impl ModelsHandle {
         !matches!(answer, None | Some(Err(_)))
     }
 
+    pub fn pause(&self, package: Package) {
+        let _ = self.requests.send(Request::Tell(Event::Pause(package)));
+    }
+
     pub fn damaged(&self, package: Package) {
         let _ = self.requests.send(Request::Tell(Event::Damaged(package)));
     }

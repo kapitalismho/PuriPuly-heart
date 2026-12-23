@@ -109,7 +109,7 @@ impl Place {
             Item::Runtime(runtime) => (data.join(runtime.folder).join("cuda"), runtime.version),
         };
         Self {
-            root,
+            root: without_links(root),
             folder,
             item,
             read: Mutex::default(),
@@ -591,6 +591,29 @@ pub(crate) fn refuse_links(path: &Path) -> Result<(), Problem> {
         }
     }
     Ok(())
+}
+
+fn without_links(path: PathBuf) -> PathBuf {
+    if refuse_links(&path).is_ok() {
+        return path;
+    }
+    let real = path.ancestors().find_map(|folder| {
+        let mut real = plain(fs::canonicalize(folder).ok()?);
+        real.extend(path.strip_prefix(folder).ok()?.components());
+        Some(real)
+    });
+    real.unwrap_or(path)
+}
+
+fn plain(path: PathBuf) -> PathBuf {
+    let text = path.to_str().unwrap_or_default();
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{share}").into()
+    } else if let Some(local) = text.strip_prefix(r"\\?\") {
+        local.into()
+    } else {
+        path
+    }
 }
 
 fn rename_new(from: &Path, to: &Path) -> Result<(), Problem> {

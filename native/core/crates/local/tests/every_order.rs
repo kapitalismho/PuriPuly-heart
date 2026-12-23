@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
+use std::time::Duration;
 
-use puripuly_base::Time;
+use puripuly_base::{Channel, Time};
 use puripuly_local::desk::{
     Answer, DECODE_LIMIT_MS, Desk, Effect, Event, Heard, JobId, Note, Setup, TenantId, Trouble,
 };
@@ -10,6 +11,7 @@ use puripuly_local::{Gpu, Model, Place, Route};
 
 const EXPIRY_MS: u64 = 12_000;
 const DRAIN: usize = 200;
+const CHANNELS: [Channel; 2] = [Channel::Own, Channel::Peer];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Input {
@@ -17,8 +19,10 @@ enum Input {
     Submit(usize),
     Preview(usize),
     Withdraw(usize),
-    Leave(usize, bool),
-    Unload,
+    Leave(usize),
+    Off(usize, bool),
+    Release(bool),
+    Look,
     Fetched(bool),
     Works,
     Breaks,
@@ -30,6 +34,7 @@ enum Input {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Child {
     route: Route,
+    model: Option<Model>,
     asks: VecDeque<Ask>,
     loaded: bool,
     closing: bool,
@@ -48,7 +53,6 @@ enum Ask {
 enum Seat {
     Waiting,
     Seated,
-    Leaving,
 }
 
 #[derive(Clone, Debug, Hash)]
@@ -69,6 +73,11 @@ struct World {
     fetching: bool,
     sitters: [Option<Sitter>; 2],
     opened: [u64; 2],
+    holds: [Option<(u64, bool)>; 2],
+    returning: bool,
+    releasing: BTreeMap<u64, Model>,
+    released: u64,
+    looks: bool,
     excused: bool,
     broken: bool,
     trail: Vec<String>,
@@ -98,6 +107,11 @@ impl World {
             fetching: false,
             sitters: [None, None],
             opened: [0, 0],
+            holds: [None, None],
+            returning: false,
+            releasing: BTreeMap::new(),
+            released: 0,
+            looks: false,
             excused: false,
             broken: false,
             trail: Vec::new(),
@@ -130,16 +144,30 @@ impl World {
                     jobs: BTreeMap::new(),
                     asked: 0,
                 });
-                Event::Open {
-                    tenant: id,
-                    setup: setup(world.place, other),
+                let before = world.holds[channel].replace((id, other));
+                let setup = setup(world.place, other);
+                let named = CHANNELS[channel];
+                let hold = Event::Hold {
+                    channel: named,
+                    by: id,
+                    setup: setup.clone(),
+                };
+                world.apply(hold, None, false);
+                if let Some((by, _)) = before {
+                    let old = Event::LetGo {
+                        channel: named,
+                        by,
+                        returning: false,
+                    };
+                    world.apply(old, None, false);
                 }
+                Event::Open { tenant: id, setup }
             }
             Input::Submit(channel) | Input::Preview(channel) => {
                 let preview = matches!(input, Input::Preview(_));
                 let now = world.now;
                 let sitter = world.sitters[channel].as_mut()?;
-                if sitter.seat == Seat::Leaving || sitter.asked == 2 {
+                if sitter.asked == 2 {
                     return None;
                 }
                 let job = JobId {
@@ -156,25 +184,38 @@ impl World {
             }
             Input::Withdraw(channel) => {
                 let sitter = world.sitters[channel].as_mut()?;
-                if sitter.seat == Seat::Leaving {
-                    return None;
-                }
                 let (job, _) = sitter.jobs.pop_last()?;
                 Event::Withdraw(job)
             }
-            Input::Leave(channel, at_once) => {
-                let sitter = world.sitters[channel].as_mut()?;
-                if sitter.seat == Seat::Leaving || (!at_once && !sitter.jobs.is_empty()) {
+            Input::Leave(channel) => Event::Leave(world.sitters[channel].take()?.id),
+            Input::Off(channel, returning) => {
+                if world.sitters[channel].is_some() {
                     return None;
                 }
-                sitter.seat = Seat::Leaving;
-                sitter.jobs.clear();
-                Event::Leave {
-                    tenant: sitter.id,
-                    at_once,
+                let (by, _) = world.holds[channel].take()?;
+                world.returning = returning;
+                Event::LetGo {
+                    channel: CHANNELS[channel],
+                    by,
+                    returning,
                 }
             }
-            Input::Unload => Event::Unload,
+            Input::Release(other) => {
+                if world.released == 2 {
+                    return None;
+                }
+                world.released += 1;
+                let model = setup(world.place, other).model;
+                world.releasing.insert(world.released, model);
+                Event::Release {
+                    number: world.released,
+                    model,
+                }
+            }
+            Input::Look => {
+                world.looks |= world.desk.gpus().is_none() || world.child.is_none();
+                Event::Look
+            }
             Input::Fetched(ready) => {
                 if !std::mem::take(&mut world.fetching) {
                     return None;
@@ -201,6 +242,7 @@ impl World {
                             Ok(Heard {
                                 text: "text".into(),
                                 language: None,
+                                took: Duration::ZERO,
                             })
                         } else if cancelled {
                             Err(Trouble::new("cancelled"))
@@ -240,18 +282,33 @@ impl World {
             sitter.is_some_and(|sitter| sitter.jobs.get(&job) == Some(&true))
         });
         let stopped = world.child.as_ref().is_some_and(|child| child.closing);
+        let idle = (self.child.as_ref()).is_some_and(|child| child.loaded && child.asks.is_empty());
         world.apply(event, answered, failed);
+        world.looks &= !(self.is_looking() && !world.is_looking());
         let trail = &world.trail;
         let child = world.child.as_ref();
         let closing = child.is_some_and(|child| child.closing);
-        let seated = |sitter: &&Sitter| sitter.seat == Seat::Seated;
-        if matches!(input, Input::Leave(..))
-            && world.sitters.iter().flatten().any(|sitter| seated(&sitter))
-        {
+        let time = matches!(input, Input::Wait(_) | Input::ToNextWake);
+        let outside = matches!(
+            input,
+            Input::Works | Input::Breaks | Input::Exits | Input::Fetched(_)
+        );
+        if world.is_held() && !outside && (idle || !time) {
+            assert_eq!(closing, stopped, "{trail:?}: a model in use was stopped");
             assert!(
-                closing == stopped,
-                "{trail:?}: the other channel lost its worker"
+                world.fetching || !self.fetching,
+                "{trail:?}: a download in use was dropped"
             );
+        }
+        if matches!(input, Input::Off(0, false)) && world.is_left() && self.running().is_some() {
+            assert!(
+                child.is_none_or(|child| child.killed || stopped),
+                "{trail:?}: a stop waits for the decode"
+            );
+        }
+        let loaded = self.child.as_ref().is_some_and(|child| child.loaded);
+        if input == Input::Off(0, true) && world.place == Place::Cpu && loaded {
+            assert_eq!(closing, stopped, "{trail:?}: a model was not kept");
         }
         if matches!(input, Input::Submit(_)) && previewing {
             assert!(
@@ -259,15 +316,27 @@ impl World {
                 "{trail:?}: a preview is in the way"
             );
         }
-        if world.sitters.iter().all(Option::is_none)
-            && (world.place == Place::Gpu || input == Input::Unload)
-        {
+        if world.is_left() && !world.looks && (world.place == Place::Gpu || !world.returning) {
             assert!(
-                child.is_none() || closing,
+                (child.is_none() || closing) && !world.fetching,
                 "{trail:?}: an unwanted model stays"
             );
         }
         Some(world)
+    }
+
+    fn is_looking(&self) -> bool {
+        let child = self.child.as_ref().filter(|child| !child.closing);
+        child.is_some_and(|child| child.asks.front() == Some(&Ask::Look))
+    }
+
+    fn is_left(&self) -> bool {
+        self.sitters.iter().all(Option::is_none) && self.holds.iter().all(Option::is_none)
+    }
+
+    fn is_held(&self) -> bool {
+        let held = |(_, other): &(u64, bool)| self.desk.setup() == Some(&setup(self.place, *other));
+        self.holds.iter().flatten().any(held)
     }
 
     fn running(&self) -> Option<JobId> {
@@ -289,20 +358,17 @@ impl World {
             answered == Some(job) || failed || world.excused || world.child.is_none()
         };
         let trail = self.trail.clone();
-        let mut gone = Vec::new();
         for effect in self.desk.on_event(self.now, event) {
             match effect {
                 Effect::Spawn(route) => {
                     assert!(self.child.is_none(), "{trail:?}: a second worker");
                     assert!(
-                        self.sitters
-                            .iter()
-                            .flatten()
-                            .any(|sitter| sitter.seat != Seat::Leaving),
+                        self.is_held() || self.looks || self.sitters.iter().any(Option::is_some),
                         "{trail:?}: a start after the last stop"
                     );
                     self.child = Some(Child {
                         route,
+                        model: None,
                         asks: VecDeque::new(),
                         loaded: false,
                         closing: false,
@@ -311,8 +377,9 @@ impl World {
                     });
                 }
                 Effect::Look => self.ask(Ask::Look),
-                Effect::Load(route) => {
+                Effect::Load(route, model) => {
                     assert_eq!(self.child.as_ref().map(|child| child.route), Some(route));
+                    self.child.as_mut().expect("a worker").model = Some(model);
                     self.ask(Ask::Load);
                 }
                 Effect::Fetch => {
@@ -372,6 +439,10 @@ impl World {
                     let sitter = self.sitter(tenant).expect("a tenant");
                     assert_eq!(sitter.seat, Seat::Waiting);
                     sitter.seat = Seat::Seated;
+                    let other = sitter.other;
+                    let wanted = setup(self.place, other).model;
+                    let loaded = self.child.as_ref().and_then(|child| child.model);
+                    assert_eq!(loaded, Some(wanted), "{trail:?}: another model is loaded");
                     let others: HashSet<_> = self
                         .sitters
                         .iter()
@@ -383,9 +454,25 @@ impl World {
                 }
                 Effect::Refused(tenant, _) => self.ended(tenant, Seat::Waiting),
                 Effect::Evicted(tenant, _) => self.ended(tenant, Seat::Seated),
-                Effect::Gone(tenant) => {
-                    gone.push(tenant);
-                    self.ended(tenant, Seat::Leaving);
+                Effect::Released(number, gone) => {
+                    let model = self.releasing.remove(&number).expect("one answer");
+                    let child = self
+                        .child
+                        .as_ref()
+                        .filter(|child| child.model == Some(model));
+                    let of_model = |other: bool| setup(self.place, other).model == model;
+                    let used = self.sitters.iter().flatten().any(|it| of_model(it.other))
+                        || self
+                            .holds
+                            .iter()
+                            .flatten()
+                            .any(|(_, other)| of_model(*other));
+                    let immortal = self.child.as_ref().is_some_and(|child| child.killed);
+                    if gone {
+                        assert!(child.is_none(), "{trail:?}: released while it is loaded");
+                    } else {
+                        assert!(used || immortal, "{trail:?}: nobody uses {model:?}");
+                    }
                 }
                 Effect::Answer(job, answer) => {
                     let now = self.now;
@@ -411,13 +498,9 @@ impl World {
                     assert!(!self.broken, "{trail:?}: restarted twice");
                     self.broken = true;
                 }
-                Effect::Note(Note::Recovered) => self.broken = false,
+                Effect::Note(Note::Recovered | Note::GaveUp(_)) => self.broken = false,
                 Effect::Note(_) => {}
             }
-        }
-        let working = self.child.as_ref().filter(|child| !child.killed);
-        if let Some(Ask::Decode(job)) = working.and_then(|child| child.asks.front()) {
-            assert!(!gone.contains(&job.tenant), "{trail:?}: {job:?} still runs");
         }
         self.excused = false;
         if let Some(wake) = self.desk.next_wake() {
@@ -445,7 +528,7 @@ impl World {
         );
     }
 
-    fn settles(&self, gpus: &Arc<[Gpu]>) {
+    fn settles(&self, gpus: &Arc<[Gpu]>, immortal: bool) {
         let mut world = self.clone();
         world.trail.push("-- drained".to_owned());
         for _ in 0..DRAIN {
@@ -455,7 +538,11 @@ impl World {
                 .is_some_and(|child| child.closing && child.asks.is_empty() || child.killed);
             let order = if closing {
                 [
-                    Input::Exits,
+                    if immortal {
+                        Input::ToNextWake
+                    } else {
+                        Input::Exits
+                    },
                     Input::Works,
                     Input::Fetched(true),
                     Input::ToNextWake,
@@ -481,6 +568,11 @@ impl World {
                 None => break,
             }
         }
+        assert!(
+            world.releasing.is_empty(),
+            "{:?}: never released",
+            world.trail
+        );
         for sitter in world.sitters.iter().flatten() {
             assert!(sitter.jobs.is_empty(), "{:?}: no answer", world.trail);
             assert_eq!(
@@ -490,7 +582,7 @@ impl World {
                 world.trail
             );
         }
-        if world.sitters.iter().all(Option::is_none) {
+        if world.is_left() && !immortal {
             assert!(world.child.is_none(), "{:?}: a worker stays", world.trail);
             assert!(!world.fetching, "{:?}: the download goes on", world.trail);
         }
@@ -508,7 +600,8 @@ fn explore(place: Place, inputs: &[Input], cuda: bool, depth: usize, limit: usiz
     let mut known = HashSet::new();
     let mut waiting = VecDeque::from([(World::new(place), 0)]);
     while let Some((world, steps)) = waiting.pop_front() {
-        world.settles(&gpus);
+        world.settles(&gpus, false);
+        world.settles(&gpus, true);
         if steps == depth {
             continue;
         }
@@ -534,8 +627,10 @@ fn two_channels_share_one_worker_in_every_order() {
             Input::Open(1, false),
             Input::Submit(0),
             Input::Submit(1),
-            Input::Leave(0, true),
-            Input::Leave(1, true),
+            Input::Leave(0),
+            Input::Leave(1),
+            Input::Off(0, false),
+            Input::Off(1, true),
             Input::Works,
             Input::Breaks,
             Input::Exits,
@@ -556,8 +651,10 @@ fn a_changed_model_waits_for_the_other_channel() {
             Input::Open(1, true),
             Input::Submit(0),
             Input::Submit(1),
-            Input::Leave(0, true),
-            Input::Leave(0, false),
+            Input::Leave(0),
+            Input::Leave(1),
+            Input::Off(0, false),
+            Input::Off(1, false),
             Input::Works,
             Input::Exits,
             Input::Wait(5_000),
@@ -577,8 +674,10 @@ fn cuda_gives_way_to_vulkan_in_every_order() {
             Input::Open(0, false),
             Input::Open(1, false),
             Input::Submit(0),
-            Input::Leave(0, true),
-            Input::Leave(1, true),
+            Input::Leave(0),
+            Input::Leave(1),
+            Input::Off(0, false),
+            Input::Off(1, true),
             Input::Fetched(true),
             Input::Fetched(false),
             Input::Works,
@@ -602,9 +701,10 @@ fn a_processor_model_is_kept_only_while_it_may_return() {
             Input::Submit(0),
             Input::Preview(0),
             Input::Withdraw(0),
-            Input::Leave(0, true),
-            Input::Leave(0, false),
-            Input::Unload,
+            Input::Leave(0),
+            Input::Off(0, true),
+            Input::Off(0, false),
+            Input::Release(false),
             Input::Works,
             Input::Breaks,
             Input::Exits,
@@ -628,7 +728,7 @@ fn previews_never_hold_up_real_work() {
             Input::Submit(0),
             Input::Submit(1),
             Input::Withdraw(0),
-            Input::Leave(1, true),
+            Input::Leave(1),
             Input::Works,
             Input::Breaks,
         ],
@@ -636,4 +736,54 @@ fn previews_never_hold_up_real_work() {
         12,
         120_000,
     );
+}
+
+#[test]
+fn a_search_for_gpus_never_meets_a_start() {
+    for cuda in [false, true] {
+        explore(
+            Place::Gpu,
+            &[
+                Input::Look,
+                Input::Open(0, false),
+                Input::Open(0, true),
+                Input::Submit(0),
+                Input::Leave(0),
+                Input::Off(0, false),
+                Input::Fetched(true),
+                Input::Works,
+                Input::Breaks,
+                Input::Exits,
+                Input::ToNextWake,
+            ],
+            cuda,
+            12,
+            120_000,
+        );
+    }
+}
+
+#[test]
+fn a_deletion_is_answered_whatever_comes_next() {
+    for place in [Place::Cpu, Place::Gpu] {
+        explore(
+            place,
+            &[
+                Input::Open(0, false),
+                Input::Open(0, true),
+                Input::Submit(0),
+                Input::Leave(0),
+                Input::Off(0, true),
+                Input::Release(false),
+                Input::Release(true),
+                Input::Works,
+                Input::Breaks,
+                Input::Exits,
+                Input::ToNextWake,
+            ],
+            false,
+            13,
+            120_000,
+        );
+    }
 }

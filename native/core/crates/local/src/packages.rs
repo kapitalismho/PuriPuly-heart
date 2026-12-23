@@ -52,8 +52,7 @@ impl Packages for ModelsHandle {
     }
 
     fn stop_fetching(&self) {
-        let models = self.clone();
-        tokio::spawn(async move { models.cancel(Package::SpeechCuda).await });
+        self.pause(Package::SpeechCuda);
     }
 }
 

@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Duration;
 
 use puripuly_base::speech::{
     Block, Boundary, LanguageRun, Position, RATE, SegmentId, SourceLanguage, Transcript,
@@ -65,6 +66,7 @@ impl Task {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Order(Order),
+    Started(JobId),
     Answer(JobId, Answer),
     Evicted(Trouble),
 }
@@ -78,6 +80,10 @@ pub enum Effect {
         preview: bool,
     },
     Withdraw(JobId),
+    Sent {
+        segment: SegmentId,
+        up_to: Position,
+    },
     Guess {
         segment: SegmentId,
         transcript: Transcript,
@@ -89,9 +95,7 @@ pub enum Effect {
         joined: Vec<SegmentId>,
     },
     Decoded(Attempt),
-    Leave {
-        at_once: bool,
-    },
+    Leave,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,9 +109,11 @@ pub enum End {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Attempt {
+    pub segment: SegmentId,
     pub audio_ms: f64,
     pub decode_ms: u64,
     pub queue_ms: u64,
+    pub worker: Option<Duration>,
     pub result: &'static str,
 }
 
@@ -115,6 +121,7 @@ pub struct Attempt {
 struct Open {
     segment: SegmentId,
     from: Position,
+    to: Position,
     opened: Option<Time>,
     hangover_ms: u64,
     sound: Vec<f32>,
@@ -137,6 +144,8 @@ struct Guess {
 #[derive(Clone, Debug, PartialEq)]
 struct Ended {
     segment: SegmentId,
+    to: Position,
+    sent: bool,
     expires: Time,
     state: State,
 }
@@ -196,6 +205,16 @@ impl Seat {
         }
         match event {
             Event::Order(order) => self.ordered(now, order, &mut effects),
+            Event::Started(job) => {
+                let mut ended = self.ended.iter_mut();
+                if let Some(ended) = ended.find(|ended| !ended.sent && ended.waits_for(job)) {
+                    ended.sent = true;
+                    effects.push(Effect::Sent {
+                        segment: ended.segment,
+                        up_to: ended.to,
+                    });
+                }
+            }
             Event::Answer(job, answer) => self.answered(job, answer, &mut effects),
             Event::Evicted(trouble) => {
                 self.left = true;
@@ -234,7 +253,7 @@ impl Seat {
         }
         if self.finishing && self.ended.is_empty() && !self.left {
             self.left = true;
-            effects.push(Effect::Leave { at_once: false });
+            effects.push(Effect::Leave);
         }
         effects
     }
@@ -250,6 +269,7 @@ impl Seat {
                 self.open = Some(Open {
                     segment,
                     from,
+                    to: from,
                     opened: None,
                     hangover_ms: ends_after_ms,
                     sound: Vec::new(),
@@ -293,7 +313,7 @@ impl Seat {
             }
             Order::Close => {
                 self.left = true;
-                effects.push(Effect::Leave { at_once: true });
+                effects.push(Effect::Leave);
             }
             Order::Sound { segment: None, .. } | Order::Interrupted(_) => {}
         }
@@ -305,6 +325,7 @@ impl Seat {
         };
         let length = block.samples.len();
         open.sound.extend_from_slice(&block.samples);
+        open.to = Position(block.at.0 + length as u64);
         if block.at < open.from {
             return;
         }
@@ -401,6 +422,10 @@ impl Seat {
                 found: Some((transcript, attempt)),
                 ..
             }) if sure && has_words(&transcript.text) => {
+                effects.push(Effect::Sent {
+                    segment: open.segment,
+                    up_to: open.to,
+                });
                 effects.push(Effect::Decoded(Attempt {
                     result: "early",
                     ..attempt
@@ -420,6 +445,8 @@ impl Seat {
         };
         self.ended.push_back(Ended {
             segment: open.segment,
+            to: open.to,
+            sent: matches!(state, State::Done { .. }),
             expires,
             state,
         });
@@ -527,9 +554,7 @@ impl Seat {
             self.guessed(answer, effects);
             return;
         }
-        let Some(index) = self.ended.iter().position(
-            |ended| matches!(&ended.state, State::Decoding { job: running, .. } if *running == job),
-        ) else {
+        let Some(index) = self.ended.iter().position(|ended| ended.waits_for(job)) else {
             return;
         };
         let State::Decoding { audio, joined, .. } = &mut self.ended[index].state else {
@@ -537,6 +562,7 @@ impl Seat {
         };
         let audio_ms = audio_ms(*audio);
         let mut joined = std::mem::take(joined);
+        let segment = self.ended[index].segment;
         let end = match answer {
             Answer::Heard {
                 heard,
@@ -545,9 +571,11 @@ impl Seat {
             } => {
                 self.speed.learn(decode_ms, audio_ms);
                 effects.push(Effect::Decoded(Attempt {
+                    segment,
                     audio_ms,
                     decode_ms,
                     queue_ms,
+                    worker: Some(heard.took),
                     result: "success",
                 }));
                 let transcript = self.task.transcript(&heard);
@@ -570,9 +598,11 @@ impl Seat {
                 queue_ms,
             } => {
                 effects.push(Effect::Decoded(Attempt {
+                    segment,
                     audio_ms,
                     decode_ms,
                     queue_ms,
+                    worker: None,
                     result: "failure",
                 }));
                 End::Failed(trouble)
@@ -616,14 +646,22 @@ impl Seat {
             guess.found = Some((
                 transcript,
                 Attempt {
+                    segment: open.segment,
                     audio_ms,
                     decode_ms,
                     queue_ms,
+                    worker: Some(heard.took),
                     result: "early",
                 },
             ));
             open.guess = Some(guess);
         }
+    }
+}
+
+impl Ended {
+    fn waits_for(&self, asked: JobId) -> bool {
+        matches!(&self.state, State::Decoding { job, .. } if *job == asked)
     }
 }
 

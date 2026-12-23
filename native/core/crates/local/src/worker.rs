@@ -14,7 +14,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::catalog::{self, Model};
-use crate::desk::{Heard, NOT_LAUNCHED, Route, Setup, Trouble};
+use crate::desk::{Heard, NOT_LAUNCHED, Route, Trouble};
 use crate::gpu::FoundGpu;
 use crate::packages::Packages;
 use crate::seat::Sound;
@@ -71,13 +71,14 @@ impl Programs {
 pub(crate) struct Plan {
     pub programs: Programs,
     pub packages: Arc<dyn Packages>,
-    pub setup: Option<Setup>,
+    pub kanaria: Option<Arc<[Arc<str>]>>,
     pub cuda: Option<PathBuf>,
 }
 
 pub(crate) enum Order {
     Look,
     Load {
+        model: Model,
         route: Route,
         device: Arc<str>,
         channel: Option<&'static str>,
@@ -173,6 +174,7 @@ enum FromSpeech {
     Recognized {
         text: String,
         language: Option<String>,
+        decode_seconds: f64,
     },
     Failed {
         id: Option<u64>,
@@ -197,6 +199,8 @@ enum FromKanaria {
     Answer {
         status: String,
         text: Option<String>,
+        #[serde(default)]
+        recognize_ms: f64,
     },
 }
 
@@ -214,9 +218,14 @@ fn from_speech(line: &str) -> Option<News> {
             device: device.device_id.into(),
             rejected_words: 0,
         }),
-        FromSpeech::Recognized { text, language } => News::Answered(Ok(Heard {
+        FromSpeech::Recognized {
+            text,
+            language,
+            decode_seconds,
+        } => News::Answered(Ok(Heard {
             text: text.into(),
             language: language.map(Arc::from),
+            took: Duration::from_secs_f64(decode_seconds),
         })),
         FromSpeech::Failed {
             id,
@@ -244,39 +253,38 @@ fn from_kanaria(line: &str) -> Option<News> {
             rejected_words: hotwords.map_or(0, |hotwords| hotwords.rejected),
         }),
         FromKanaria::Event { .. } => News::Refused(Trouble::new("worker_activation_failed")),
-        FromKanaria::Answer { status, text } => {
-            News::Answered(match text.filter(|_| status == "ok") {
-                Some(text) => Ok(Heard {
-                    text: text.into(),
-                    language: None,
-                }),
-                None => Err(Trouble::new("decode_failure")),
-            })
-        }
+        FromKanaria::Answer {
+            status,
+            text,
+            recognize_ms,
+        } => News::Answered(match text.filter(|_| status == "ok") {
+            Some(text) => Ok(Heard {
+                text: text.into(),
+                language: None,
+                took: Duration::from_secs_f64(recognize_ms / 1000.0),
+            }),
+            None => Err(Trouble::new("decode_failure")),
+        }),
     })
 }
 
 async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSender<News>) {
-    let kanaria = plan
-        .setup
-        .as_ref()
-        .filter(|setup| setup.model == Model::Kanaria);
-    let (program, arguments, words) = match kanaria {
+    let (program, arguments, words) = match &plan.kanaria {
         None => (&plan.programs.speech, vec![OsString::from("--pipe")], None),
-        Some(setup) => {
-            let Some(files) = plan.packages.installed(setup.model).await else {
+        Some(words) => {
+            let Some(files) = plan.packages.installed(Model::Kanaria).await else {
                 let _ = news.send(News::Exited(Trouble::new("model_missing")));
                 return;
             };
             let program = &plan.programs.kanaria;
             (
                 program,
-                kanaria_arguments(&files.folder, program, !setup.words.is_empty()),
-                Some(&setup.words).filter(|words| !words.is_empty()),
+                kanaria_arguments(&files.folder, program, !words.is_empty()),
+                Some(words).filter(|words| !words.is_empty()),
             )
         }
     };
-    let is_kanaria = kanaria.is_some();
+    let is_kanaria = plan.kanaria.is_some();
     if !program.is_file() {
         let _ = news.send(News::Exited(Trouble::new("worker_executable_missing")));
         return;
@@ -326,12 +334,8 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
             order = orders.recv() => match order {
                 Some(Order::Look) => send(&packets, line(&ToSpeech::Look {})),
                 Some(Order::Load { .. }) if is_kanaria => {}
-                Some(Order::Load { route, device, channel }) => {
-                    let model = match &plan.setup {
-                        Some(setup) => plan.packages.installed(setup.model).await,
-                        None => None,
-                    };
-                    match model {
+                Some(Order::Load { model, route, device, channel }) => {
+                    match plan.packages.installed(model).await {
                         Some(files) => send(&packets, line(&ToSpeech::Load {
                             model: &files.model,
                             backend: route.as_str(),
@@ -501,7 +505,7 @@ mod tests {
         ));
         assert!(matches!(
             read(r#"{"recognized":{"id":3,"text":"hi","language":"en","audio_seconds":1.0,"decode_seconds":0.1}}"#),
-            Some(News::Answered(Ok(heard))) if &*heard.text == "hi" && heard.language.as_deref() == Some("en")
+            Some(News::Answered(Ok(heard))) if &*heard.text == "hi" && heard.language.as_deref() == Some("en") && heard.took == Duration::from_millis(100)
         ));
         let refused = r#"{"failed":{"id":null,"code":"model_invalid","native_reason":null,"native_status":null}}"#;
         assert!(matches!(
@@ -527,7 +531,7 @@ mod tests {
         ));
         assert!(matches!(
             from_kanaria(r#"{"id":1,"status":"ok","text":"はい","recognize_ms":4.5}"#),
-            Some(News::Answered(Ok(heard))) if &*heard.text == "はい"
+            Some(News::Answered(Ok(heard))) if &*heard.text == "はい" && heard.took == Duration::from_micros(4_500)
         ));
         assert!(matches!(
             from_kanaria(r#"{"id":1,"status":"error","error":"x"}"#),

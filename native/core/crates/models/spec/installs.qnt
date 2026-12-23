@@ -116,6 +116,11 @@ module installs {
     becomes({ ...c, wants: false, stopping: if (c.doing == "working" and c.stopping == "no") "discard" else c.stopping }),
   }
 
+  action nobodyNeedsItNow = all {
+    c.doing == "working" and c.stopping == "no" or c.wants,
+    becomes({ ...c, wants: false, stopping: if (c.doing == "working" and c.stopping == "no") "keep" else c.stopping }),
+  }
+
   action userCloses = all {
     Set("starting", "idle", "working", "removing").contains(c.doing), not(c.closing),
     val closing = { ...c, closing: true, wants: false }
@@ -186,13 +191,13 @@ module installs {
 
   action step = any {
     appStarts, startEnds, filesMove, someoneAsks, partArrives, lastPartArrives, workSucceeds, workFails, workStops,
-    userCancels, userCloses, userDeletes, modelIsReleased, folderIsRemoved, removalEnds, userLooksAgain, filesAreHurt,
+    userCancels, nobodyNeedsItNow, userCloses, userDeletes, modelIsReleased, folderIsRemoved, removalEnds, userLooksAgain, filesAreHurt,
     stagingIsHurt, processDies,
   }
 
   action downloadStep = any {
-    appStarts, startEnds, filesMove, someoneAsks, partArrives, lastPartArrives, workSucceeds, filesAreHurt,
-    stagingIsHurt, processDies,
+    appStarts, startEnds, filesMove, someoneAsks, partArrives, lastPartArrives, workSucceeds, workStops,
+    nobodyNeedsItNow, filesAreHurt, stagingIsHurt, processDies,
   }
 
   val installedIsWhole = (c.told == "whole" and not(hurt)) implies c.installed == "whole"
@@ -208,6 +213,7 @@ module installs {
   val replacedAfterCrash = c.doing == "starting" and c.staged == "whole" and c.backup != "none"
   val restored = c.doing == "starting" and c.nextMove() == "restore"
   val askedWhileStopping = c.stopping == "discard" and c.wants
+  val goesOnLater = c.stopping == "keep" and c.wants and c.staged == "part"
   val deletedHalf = c.doing == "off" and c.doomed
   val repaired = hurt and c.told == "whole" and c.installed == "whole"
 }

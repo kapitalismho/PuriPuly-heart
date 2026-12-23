@@ -863,6 +863,44 @@ async fn a_runtime_is_prepared_from_its_archives() {
 }
 
 #[tokio::test]
+async fn a_paused_runtime_goes_on_where_it_stopped() {
+    let room = Room::new().await;
+    room.hub.will("files", [Answer::HangAfter(10_000)]);
+    let app = room.app();
+    let talk = app.obtaining(RUNTIME);
+    app.until(RUNTIME, downloading(1..100)).await;
+    app.models.pause(RUNTIME);
+    let again = app.obtaining(RUNTIME);
+    assert_eq!(code(talk.await.unwrap()), "cancelled");
+    again.await.unwrap().unwrap();
+    let requests = room.hub.asked();
+    assert_eq!(requests[0], asked("files", "first.whl", 0));
+    assert_eq!(requests[1].0, "files first.whl");
+    assert!(requests[1].1 > 0, "it began again");
+}
+
+#[tokio::test]
+async fn a_folder_behind_a_junction_is_used_where_it_really_is() {
+    let room = Room::new().await;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let link = elsewhere.path().join("data");
+    let made = std::process::Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .args([link.as_path(), room.data.path()])
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+    let app = app(&link, &room.hub.address, "en");
+    for package in [TRANSLATION, SPEECH, RUNTIME] {
+        let installed = app.models.obtain(package).await.unwrap();
+        assert!(installed.files.iter().all(|file| file.is_file()));
+        assert!(!installed.folder.starts_with(&link));
+    }
+    room.holds(TRANSLATION);
+    fs::remove_dir(&link).unwrap();
+}
+
+#[tokio::test]
 async fn a_scanner_that_reads_new_files_only_delays_the_model() {
     let room = Room::new().await;
     room.hub

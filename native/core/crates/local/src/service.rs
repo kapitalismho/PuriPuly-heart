@@ -24,7 +24,7 @@ pub struct Local {
     own: DeskHandle,
     peer: DeskHandle,
     packages: Arc<dyn Packages>,
-    tenants: Arc<AtomicU64>,
+    numbers: Arc<AtomicU64>,
     clock: Clock,
 }
 
@@ -36,7 +36,7 @@ pub fn start(packages: Arc<dyn Packages>, programs: Programs, clock: Clock) -> L
         gpu: desk(Place::Gpu, None),
         own: desk(Place::Cpu, Some(Channel::Own)),
         peer: desk(Place::Cpu, Some(Channel::Peer)),
-        tenants: Arc::default(),
+        numbers: Arc::default(),
         packages,
         clock,
     }
@@ -46,6 +46,7 @@ impl Local {
     pub fn service(&self, provider: &str, device: &str, words: Vec<Arc<str>>) -> Arc<dyn Service> {
         Arc::new(LocalService {
             local: self.clone(),
+            number: self.number(),
             provider: provider.into(),
             device: device.into(),
             words: words.into(),
@@ -74,6 +75,10 @@ impl Local {
         }
     }
 
+    fn number(&self) -> u64 {
+        self.numbers.fetch_add(1, Ordering::Relaxed)
+    }
+
     fn desk(&self, place: Place, channel: Channel) -> &DeskHandle {
         match (place, channel) {
             (Place::Gpu, _) => &self.gpu,
@@ -85,6 +90,7 @@ impl Local {
 
 struct LocalService {
     local: Local,
+    number: u64,
     provider: Arc<str>,
     device: Arc<str>,
     words: Arc<[Arc<str>]>,
@@ -108,30 +114,37 @@ impl Service for LocalService {
         let model = Model::chosen(&self.provider, language);
         let automatic = &*self.provider == AUTOMATIC;
         let local = self.local.clone();
-        let device = self.device.clone();
-        let words = self.words.clone();
         let provider = self.provider.clone();
+        let setup = model.map(|model| Setup {
+            model,
+            device: match model.place() {
+                Place::Gpu => self.device.clone(),
+                Place::Cpu => "cpu".into(),
+            },
+            words: if model == Model::Kanaria {
+                self.words.clone()
+            } else {
+                [].into()
+            },
+        });
+        if let Some(setup) = &setup {
+            local
+                .desk(setup.model.place(), channel)
+                .tell(DeskEvent::Hold {
+                    channel,
+                    by: self.number,
+                    setup: setup.clone(),
+                });
+        }
         Session::start(move |orders, news| async move {
-            let trouble = match model {
+            let trouble = match setup {
                 None => "unsupported_source_language",
                 Some(_) if automatic && !local.has_all_for_the_processor().await => "model_missing",
-                Some(model) => {
-                    let setup = Setup {
-                        model,
-                        device: match model.place() {
-                            Place::Gpu => device,
-                            Place::Cpu => "cpu".into(),
-                        },
-                        words: if model == Model::Kanaria {
-                            words
-                        } else {
-                            [].into()
-                        },
-                    };
+                Some(setup) => {
                     let sitting = Sitting {
-                        desk: local.desk(model.place(), channel).clone(),
-                        tenant: local.tenants.fetch_add(1, Ordering::Relaxed),
-                        task: Task::new(model, channel, &recognizer.source),
+                        desk: local.desk(setup.model.place(), channel).clone(),
+                        tenant: local.number(),
+                        task: Task::new(setup.model, channel, &recognizer.source),
                         clock: local.clock,
                         news,
                         totals: Totals::default(),
@@ -146,8 +159,12 @@ impl Service for LocalService {
     }
 
     fn left(&self, channel: Channel, returning: bool) {
-        if !returning {
-            self.local.desk(Place::Cpu, channel).tell(DeskEvent::Unload);
+        for place in [Place::Cpu, Place::Gpu] {
+            self.local.desk(place, channel).tell(DeskEvent::LetGo {
+                channel,
+                by: self.number,
+                returning,
+            });
         }
     }
 }
@@ -177,9 +194,9 @@ impl Sitting {
     async fn run(mut self, setup: Setup, mut orders: UnboundedReceiver<Order>) {
         let mut told = self.desk.open(self.tenant, setup);
         let mut seat = Seat::new(self.tenant, self.task.clone());
-        loop {
+        while !seat.left() {
             let event = tokio::select! {
-                order = orders.recv(), if !seat.left() => {
+                order = orders.recv() => {
                     Event::Order(order.unwrap_or(Order::Close))
                 }
                 told = told.recv() => match told {
@@ -194,6 +211,7 @@ impl Sitting {
                         }));
                         continue;
                     }
+                    Some(Told::Started(job)) => Event::Started(job),
                     Some(Told::Answer(job, answer)) => Event::Answer(job, answer),
                     Some(Told::Refused(trouble)) => {
                         self.say(News::Lost(refusal(&trouble)));
@@ -204,7 +222,7 @@ impl Sitting {
                         self.say(News::Lost(refusal(&trouble)));
                         break;
                     }
-                    Some(Told::Gone) | None => break,
+                    None => break,
                 },
             };
             self.act(&mut seat, event);
@@ -229,9 +247,10 @@ impl Sitting {
                     self.desk.submit(job, work, expires, preview);
                 }
                 Effect::Withdraw(job) => self.desk.tell(DeskEvent::Withdraw(job)),
-                Effect::Leave { at_once } => self.desk.tell(DeskEvent::Leave {
-                    tenant: self.tenant,
-                    at_once,
+                Effect::Leave => self.desk.tell(DeskEvent::Leave(self.tenant)),
+                Effect::Sent { segment, up_to } => self.say(News::Sent {
+                    segment: Some(segment),
+                    up_to,
                 }),
                 Effect::Guess {
                     segment,
@@ -253,7 +272,7 @@ impl Sitting {
                     joined,
                 }),
                 Effect::Decoded(attempt) => {
-                    attempt_line(self.task.channel, &attempt);
+                    attempt_line(self.task.channel, &self.provider, &attempt);
                     self.totals.add(&attempt);
                 }
             }
@@ -302,12 +321,23 @@ impl Totals {
     }
 }
 
-fn attempt_line(channel: Channel, attempt: &Attempt) {
-    let label = if channel == Channel::Own {
-        "Self"
-    } else {
-        "Peer"
+fn attempt_line(channel: Channel, provider: &str, attempt: &Attempt) {
+    let (label, name) = match channel {
+        Channel::Own => ("Self", "self"),
+        Channel::Peer => ("Peer", "peer"),
     };
+    let worker_ms = attempt.worker.map_or_else(
+        || "none".to_owned(),
+        |took| format!("{:.1}", took.as_secs_f64() * 1000.0),
+    );
+    log::info!(
+        "[Recognition] decoded channel={name} utterance_id={} provider={provider} result={} from_preview={} decode_ms={} queue_ms={} worker_ms={worker_ms}",
+        attempt.segment.number,
+        attempt.result,
+        u8::from(attempt.result == "early"),
+        attempt.decode_ms,
+        attempt.queue_ms,
+    );
     let line = format!(
         "[{label} · Recognition] · Audio {:.2} s · Decode {:.2} s · RTF {:.3} · Result {} · Queue {:.2} s",
         attempt.audio_ms / 1000.0,

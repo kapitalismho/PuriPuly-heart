@@ -9,7 +9,7 @@ use puripuly_base::speech::{
 };
 use puripuly_base::{Channel, Clock};
 use puripuly_local::{Files, Local, Model, Packages, Programs, Waiting};
-use puripuly_recognition::{News, Order, Session};
+use puripuly_recognition::{News, Order, Service, Session};
 use serde_json::json;
 use tokio::time::{sleep, timeout};
 
@@ -58,6 +58,7 @@ impl log::Log for Log {
 }
 
 struct Talk {
+    service: Arc<dyn Service>,
     session: Session,
     channel: Channel,
     clock: Clock,
@@ -75,6 +76,7 @@ impl Talk {
         });
         let mut talk = Self {
             session: service.open(channel, recognizer, clock),
+            service,
             channel,
             clock,
             segments: 0,
@@ -156,7 +158,7 @@ impl Talk {
                         other => format!("<{other:?}>"),
                     });
                 }
-                News::Guess { .. } => {}
+                News::Guess { .. } | News::Sent { .. } => {}
                 other => bail!("unexpected {other:?}"),
             }
         }
@@ -166,6 +168,7 @@ impl Talk {
         let started = Instant::now();
         self.session.orders.send(Order::Close)?;
         while !matches!(self.news().await?, News::Released) {}
+        self.service.left(self.channel, false);
         Ok(started.elapsed())
     }
 }

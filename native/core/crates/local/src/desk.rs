@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
-use puripuly_base::Time;
+use puripuly_base::{Channel, Time};
 
 use crate::catalog::{Model, Place};
 use crate::gpu::{self, Gpu};
@@ -70,6 +71,7 @@ impl Trouble {
 pub struct Heard {
     pub text: Arc<str>,
     pub language: Option<Arc<str>>,
+    pub took: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,11 +86,21 @@ pub enum Event {
         preview: bool,
     },
     Withdraw(JobId),
-    Leave {
-        tenant: TenantId,
-        at_once: bool,
+    Leave(TenantId),
+    Hold {
+        channel: Channel,
+        by: u64,
+        setup: Setup,
     },
-    Unload,
+    LetGo {
+        channel: Channel,
+        by: u64,
+        returning: bool,
+    },
+    Release {
+        number: u64,
+        model: Model,
+    },
     Look,
     Found(Arc<[Gpu]>),
     Fetched(bool),
@@ -105,7 +117,7 @@ pub enum Effect {
     Look,
     Fetch,
     DropFetch,
-    Load(Route),
+    Load(Route, Model),
     Decode(JobId),
     Cancel(JobId),
     Close,
@@ -113,7 +125,7 @@ pub enum Effect {
     Opened(TenantId),
     Refused(TenantId, Trouble),
     Evicted(TenantId, Trouble),
-    Gone(TenantId),
+    Released(u64, bool),
     Answer(JobId, Answer),
     Note(Note),
 }
@@ -189,7 +201,6 @@ enum Phase {
 enum Seat {
     Waiting { since: Time },
     Seated,
-    Leaving,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -197,6 +208,12 @@ struct Tenant {
     id: TenantId,
     setup: Setup,
     seat: Seat,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Hold {
+    by: u64,
+    setup: Setup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +232,8 @@ pub struct Desk {
     phase: Phase,
     setup: Option<Setup>,
     tenants: Vec<Tenant>,
+    holds: BTreeMap<Channel, Hold>,
+    releasing: Vec<u64>,
     queue: Vec<Job>,
     gpus: Option<Arc<[Gpu]>>,
     without_cuda: BTreeMap<Arc<str>, &'static str>,
@@ -232,6 +251,8 @@ impl Desk {
             phase: Phase::Empty,
             setup: None,
             tenants: Vec::new(),
+            holds: BTreeMap::new(),
+            releasing: Vec::new(),
             queue: Vec::new(),
             gpus: None,
             without_cuda: BTreeMap::new(),
@@ -266,12 +287,6 @@ impl Desk {
         self.failure.as_ref()
     }
 
-    pub fn serves(&self, model: Model) -> bool {
-        self.tenants
-            .iter()
-            .any(|tenant| tenant.setup.model == model)
-    }
-
     pub fn next_wake(&self) -> Option<Time> {
         let phase = match &self.phase {
             Phase::Looking { until }
@@ -297,7 +312,6 @@ impl Desk {
         match event {
             Event::Open { tenant, setup } => {
                 self.failure = None;
-                self.unloads = false;
                 self.tenants.push(Tenant {
                     id: tenant,
                     setup,
@@ -316,14 +330,29 @@ impl Desk {
                     cancel(running, &mut effects);
                 }
             }
-            Event::Leave { tenant, at_once } => self.leave(now, tenant, at_once, &mut effects),
-            Event::Unload => self.unloads = self.tenants.is_empty(),
-            Event::Look => self.looks = self.gpus.is_none() || self.phase == Phase::Empty,
+            Event::Leave(tenant) => self.leave(tenant, &mut effects),
+            Event::Hold { channel, by, setup } => {
+                self.unloads = self.setup.as_ref() != Some(&setup);
+                self.holds.insert(channel, Hold { by, setup });
+            }
+            Event::LetGo {
+                channel,
+                by,
+                returning,
+            } => {
+                if self.holds.get(&channel).is_some_and(|hold| hold.by == by) {
+                    self.holds.remove(&channel);
+                    self.unloads = !returning;
+                }
+            }
+            Event::Release { number, model } => self.release(number, model, &mut effects),
+            Event::Look => self.looks |= self.gpus.is_none() || self.phase == Phase::Empty,
             Event::Found(gpus) => {
                 self.gpus = Some(gpus);
                 self.looks = false;
                 if matches!(self.phase, Phase::Looking { .. }) {
-                    match self.next_setup() {
+                    let held = || self.setup.clone().filter(|_| self.is_held());
+                    match self.next_setup().or_else(held) {
                         Some(setup) => self.begin(now, setup, true, &mut effects),
                         None => self.stop(now, &mut effects),
                     }
@@ -333,7 +362,9 @@ impl Desk {
                 if matches!(self.phase, Phase::Fetching { .. }) {
                     if ready {
                         effects.push(Effect::Spawn(Route::Cuda));
-                        self.load(now, Route::Cuda, &mut effects);
+                        if let Some(model) = self.setup.as_ref().map(|setup| setup.model) {
+                            self.load(now, Route::Cuda, model, &mut effects);
+                        }
                     } else {
                         self.avoid_cuda("preparation_failed");
                         self.phase = Phase::Empty;
@@ -364,8 +395,8 @@ impl Desk {
                     self.gave_way(trouble, &mut effects);
                 }
                 self.phase = Phase::Empty;
-                self.unloads = false;
                 self.idle_since = None;
+                self.answer_releases(true, &mut effects);
             }
             Event::Tick => {}
         }
@@ -406,26 +437,52 @@ impl Desk {
         self.queue.push(job);
     }
 
-    fn leave(&mut self, now: Time, id: TenantId, at_once: bool, effects: &mut Vec<Effect>) {
+    fn leave(&mut self, id: TenantId, effects: &mut Vec<Effect>) {
         self.queue.retain(|job| job.id.tenant != id);
-        let shared = self
-            .tenants
-            .iter()
-            .any(|tenant| tenant.id != id && tenant.seat == Seat::Seated);
-        if let Some(tenant) = self.tenants.iter_mut().find(|tenant| tenant.id == id) {
-            tenant.seat = Seat::Leaving;
-        }
+        self.tenants.retain(|tenant| tenant.id != id);
         if let Some(running) = self
             .running_mut()
             .filter(|running| running.job.id.tenant == id)
         {
             running.withdrawn = true;
-            if at_once && !shared {
-                self.kill(now, effects);
-            } else {
-                cancel(running, effects);
-            }
+            cancel(running, effects);
         }
+    }
+
+    fn release(&mut self, number: u64, model: Model, effects: &mut Vec<Effect>) {
+        let ours = self
+            .setup
+            .as_ref()
+            .is_some_and(|setup| setup.model == model);
+        let stopping = matches!(self.phase, Phase::Stopping(_));
+        let unopened = matches!(self.phase, Phase::Empty | Phase::Looking { .. });
+        let used = self
+            .tenants
+            .iter()
+            .any(|tenant| tenant.setup.model == model)
+            || ours && !stopping && self.phase != Phase::Empty && self.is_held();
+        if used {
+            effects.push(Effect::Released(number, false));
+        } else if ours && !unopened {
+            self.unloads = true;
+            self.releasing.push(number);
+        } else {
+            effects.push(Effect::Released(number, true));
+        }
+    }
+
+    fn answer_releases(&mut self, gone: bool, effects: &mut Vec<Effect>) {
+        effects.extend(
+            self.releasing
+                .drain(..)
+                .map(|number| Effect::Released(number, gone)),
+        );
+    }
+
+    fn is_held(&self) -> bool {
+        self.holds
+            .values()
+            .any(|hold| self.setup.as_ref() == Some(&hold.setup))
     }
 
     fn answered(&mut self, now: Time, answer: Result<Heard, Trouble>, effects: &mut Vec<Effect>) {
@@ -504,39 +561,27 @@ impl Desk {
     fn settle(&mut self, now: Time, effects: &mut Vec<Effect>) {
         if self.phase == Phase::Stopping(Stop::Stuck) {
             self.dismiss_all(&Trouble::new("worker_cleanup_failed"), effects);
+            self.answer_releases(false, effects);
             return;
-        }
-        if !matches!(
-            self.phase,
-            Phase::Stopping(_)
-                | Phase::Ready {
-                    running: Some(_),
-                    ..
-                }
-        ) {
-            self.tenants.retain(|tenant| {
-                let leaves = tenant.seat == Seat::Leaving;
-                if leaves {
-                    effects.push(Effect::Gone(tenant.id));
-                }
-                !leaves
-            });
         }
         if self.phase == Phase::Empty {
             if let Some(setup) = self.next_setup() {
                 self.begin(now, setup, false, effects);
-            } else if self.looks {
-                self.look(now, effects);
             } else {
                 self.setup = None;
+                if self.looks {
+                    self.look(now, effects);
+                }
             }
         }
         let wanted = self
             .tenants
             .iter()
-            .any(|tenant| self.setup.as_ref() == Some(&tenant.setup));
+            .any(|tenant| self.setup.as_ref() == Some(&tenant.setup))
+            || self.is_held();
+        let busy = self.running_mut().is_some();
         match self.phase {
-            Phase::Looking { .. } if self.tenants.is_empty() && !self.looks => {
+            Phase::Looking { .. } if self.tenants.is_empty() && !wanted && !self.looks => {
                 self.stop(now, effects);
             }
             Phase::Fetching { .. } if !wanted => {
@@ -556,7 +601,9 @@ impl Desk {
                     && !self.unloads
                     && self.tenants.is_empty()
                     && now < since.after(KEEP_MS);
-                if !kept {
+                if !kept && busy {
+                    self.kill(now, effects);
+                } else if !kept {
                     self.stop(now, effects);
                 }
             }
@@ -615,6 +662,7 @@ impl Desk {
 
     fn begin(&mut self, now: Time, setup: Setup, alive: bool, effects: &mut Vec<Effect>) {
         let device = setup.device.clone();
+        let model = setup.model;
         self.setup = Some(setup);
         self.looks = false;
         let route = match (self.place, &self.gpus) {
@@ -644,7 +692,7 @@ impl Desk {
         if !alive {
             effects.push(Effect::Spawn(route));
         }
-        self.load(now, route, effects);
+        self.load(now, route, model, effects);
     }
 
     fn look(&mut self, now: Time, effects: &mut Vec<Effect>) {
@@ -655,17 +703,13 @@ impl Desk {
         };
     }
 
-    fn load(&mut self, now: Time, route: Route, effects: &mut Vec<Effect>) {
-        let kanaria = self
-            .setup
-            .as_ref()
-            .is_some_and(|setup| setup.model == Model::Kanaria);
-        let limit = if kanaria {
+    fn load(&mut self, now: Time, route: Route, model: Model, effects: &mut Vec<Effect>) {
+        let limit = if model == Model::Kanaria {
             KANARIA_LOAD_LIMIT_MS
         } else {
             LOAD_LIMIT_MS
         };
-        effects.push(Effect::Load(route));
+        effects.push(Effect::Load(route, model));
         self.phase = Phase::Loading {
             route,
             until: now.after(limit),
@@ -754,7 +798,6 @@ impl Desk {
             effects.push(match self.tenants.remove(index).seat {
                 Seat::Waiting { .. } => Effect::Refused(id, trouble.clone()),
                 Seat::Seated => Effect::Evicted(id, trouble.clone()),
-                Seat::Leaving => Effect::Gone(id),
             });
         }
     }
@@ -815,10 +858,13 @@ impl Desk {
     fn outsiders(&self) -> impl Iterator<Item = (TenantId, Time)> {
         self.tenants
             .iter()
-            .filter(|tenant| self.setup.as_ref() != Some(&tenant.setup))
+            .filter(|tenant| {
+                let other = |setup: &Setup| *setup != tenant.setup;
+                self.setup.as_ref().is_some_and(other)
+            })
             .filter_map(|tenant| match tenant.seat {
                 Seat::Waiting { since } => Some((tenant.id, since)),
-                Seat::Seated | Seat::Leaving => None,
+                Seat::Seated => None,
             })
     }
 
