@@ -11,10 +11,13 @@ workspace = true
 [dependencies]
 puripuly-base.workspace = true
 puripuly-messages.workspace = true
+icu_properties = "2"
 serde_json.workspace = true
 log.workspace = true
 sha2 = "0.11"
 tokio.workspace = true
+unicode-script = "0.5"
+unicode-segmentation = "1"
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_System_Diagnostics_ToolHelp",

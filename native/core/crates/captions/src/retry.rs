@@ -1,6 +1,6 @@
-use puripuly_base::{Channel, TurnId};
+use puripuly_base::Channel;
 
-use crate::stage::Block;
+use crate::stage::{Block, BlockId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Episode {
@@ -13,7 +13,7 @@ pub struct Retry {
     pub own: u64,
     pub own_scene: Option<Episode>,
     pub peer: u64,
-    pub peer_turn: Option<(TurnId, Episode)>,
+    pub peer_block: Option<(BlockId, Episode)>,
 }
 
 impl Retry {
@@ -38,22 +38,22 @@ impl Retry {
             .find(|block| !earlier.iter().any(|earlier| earlier.looks_like(block)))
             .or_else(|| {
                 let kept = self
-                    .peer_turn
-                    .is_some_and(|(turn, _)| peer.iter().any(|block| block.turn == turn));
+                    .peer_block
+                    .is_some_and(|(id, _)| peer.iter().any(|block| block.id == id));
                 if kept { None } else { peer.last() }
             });
         if let Some(block) = target {
             self.peer += 1;
-            self.peer_turn = Some((
-                block.turn,
-                if block.live {
+            self.peer_block = Some((
+                block.id,
+                if block.early {
                     Episode::Stream
                 } else {
                     Episode::Final
                 },
             ));
         } else if peer.is_empty() {
-            self.peer_turn = None;
+            self.peer_block = None;
         }
     }
 }

@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use puripuly_base::{
-    Channel, Clock, Target as Language, TargetState, Text, Time, Turn, TurnId, TurnPhase,
+    Channel, Clock, Origin, Piece, Seen, Target as Language, TargetState, Text, Time, Turn, TurnId,
+    TurnPhase, Voice,
 };
 use puripuly_captions::{
     CaptionsHandle, Cause, Command, Guide, GuideRequest, Guides, Lifecycle, Position, Programs,
@@ -29,8 +30,9 @@ fn main() {
         ends_a_renderer_that_does_not_leave().await;
         says_what_is_missing().await;
         a_typed_line_gives_the_recorded_scenes().await;
+        a_heard_piece_is_seen_once_it_is_drawn().await;
     });
-    println!("5 renderer checks passed");
+    println!("6 renderer checks passed");
 }
 
 fn renderer(script: Option<String>) {
@@ -118,8 +120,11 @@ fn this_program() -> PathBuf {
 fn line() -> Arc<Turn> {
     Arc::new(Turn {
         id: TurnId(1),
+        place: TurnId(1),
+        after: None,
         channel: Channel::Own,
-        typed: true,
+        origin: Origin::Typed,
+        heard: Arc::default(),
         source: Text {
             text: "안녕하세요".into(),
             language: "ko".into(),
@@ -284,7 +289,8 @@ fn shown(line: &str) -> Value {
     blocks.collect()
 }
 
-async fn scenes(turns: Vec<Turn>) -> Value {
+async fn gives(turns: Vec<Turn>, name: &str) {
+    let expected = recorded(name);
     let directory = tempfile::tempdir().unwrap();
     let journal = directory.path().join("journal");
     let mut setup = Setup::new(Settings::default(), Arc::new(NoGuides), Clock::default());
@@ -296,24 +302,37 @@ async fn scenes(turns: Vec<Turn>) -> Value {
     let (captions, _reports) = start(setup);
     captions.command(Command::Set(true)).await.unwrap();
     assert_eq!(captions.settled().await.effective, Some(Target::SteamVr));
-    for (told, turn) in turns.into_iter().enumerate() {
+    let drawn = || {
+        let journal = std::fs::read_to_string(&journal).unwrap();
+        let mut scenes: Vec<_> = journal.lines().skip(1).map(shown).collect();
+        scenes.dedup();
+        scenes
+    };
+    let reach = async |count: usize| {
+        let enough = async {
+            while drawn().len() < count {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(5), enough).await;
+    };
+    for turn in turns {
         captions.turn(Arc::new(turn));
-        while told == 0 && std::fs::read_to_string(&journal).unwrap().lines().count() < 3 {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        reach(2).await;
     }
+    reach(expected.as_array().unwrap().len()).await;
     captions.close().await;
-    let journal = std::fs::read_to_string(&journal).unwrap();
-    let mut scenes: Vec<_> = journal.lines().skip(1).map(shown).collect();
-    scenes.dedup();
-    Value::from(scenes)
+    assert_eq!(Value::from(drawn()), expected);
 }
 
 fn typed(phase: TurnPhase, targets: &[(&str, TargetState)]) -> Turn {
     Turn {
         id: TurnId(1),
+        place: TurnId(1),
+        after: None,
         channel: Channel::Own,
-        typed: true,
+        origin: Origin::Typed,
+        heard: Arc::default(),
         source: Text {
             text: "안녕하세요, 오늘 뭐 해요?".into(),
             language: "ko".into(),
@@ -336,14 +355,14 @@ fn ready(text: &str) -> TargetState {
 
 async fn a_typed_line_gives_the_recorded_scenes() {
     let english = ready("Hi, what are you up to today?");
-    let one = scenes(vec![
+    let one = vec![
         typed(TurnPhase::Closed, &[("en", TargetState::Pending)]),
         typed(TurnPhase::Complete, &[("en", english.clone())]),
-    ]);
-    assert_eq!(one.await, recorded("typed-line.json"));
+    ];
+    gives(one, "typed-line.json").await;
 
     let japanese = ready("こんにちは、今日は何してるの？");
-    let two = scenes(vec![
+    let two = vec![
         typed(
             TurnPhase::Closed,
             &[("en", TargetState::Pending), ("ja", TargetState::Pending)],
@@ -353,12 +372,48 @@ async fn a_typed_line_gives_the_recorded_scenes() {
             &[("en", TargetState::Pending), ("ja", japanese.clone())],
         ),
         typed(TurnPhase::Complete, &[("en", english), ("ja", japanese)]),
-    ]);
-    assert_eq!(two.await, recorded("typed-line-two-languages.json"));
+    ];
+    gives(two, "typed-line-two-languages.json").await;
 
-    let untranslated = scenes(vec![typed(
+    let untranslated = vec![typed(
         TurnPhase::Complete,
         &[("en", TargetState::SourceOnly)],
-    )]);
-    assert_eq!(untranslated.await, recorded("typed-line-untranslated.json"));
+    )];
+    gives(untranslated, "typed-line-untranslated.json").await;
+}
+
+async fn a_heard_piece_is_seen_once_it_is_drawn() {
+    let directory = tempfile::tempdir().unwrap();
+    let journal = directory.path().join("journal");
+    let (captions, mut reports) = captions("fine", &journal, this_program());
+    captions.command(Command::Set(true)).await.unwrap();
+    captions.settled().await;
+    let translation: Arc<str> = "안녕하세요".into();
+    captions.piece(Arc::new(Piece {
+        id: TurnId(1),
+        place: TurnId(1),
+        source: Text {
+            text: "Hello".into(),
+            language: "en".into(),
+        },
+        heard: Arc::default(),
+        target: "ko".into(),
+        translation: Some(translation.clone()),
+        preview: false,
+        as_original: false,
+        absorbs: Vec::new(),
+        needs: Vec::new(),
+        voice: Voice::Undivided,
+    }));
+    let mut seen = async || loop {
+        if let Report::Seen(piece, seen) = reports.recv().await.unwrap() {
+            return (piece, seen);
+        }
+    };
+    assert_eq!(seen().await, (TurnId(1), Seen::Whole(translation.clone())));
+    let drawn = told(&journal).iter().filter_map(texts).next_back();
+    assert_eq!(drawn, Some(vec![translation.to_string()]));
+    captions.command(Command::Set(false)).await.unwrap();
+    assert_eq!(seen().await, (TurnId(1), Seen::Over));
+    captions.close().await;
 }

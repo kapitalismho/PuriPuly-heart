@@ -1,11 +1,16 @@
 mod child;
+pub mod fragments;
 pub mod machine;
 mod owner;
+mod piece;
 mod program;
 mod retry;
+mod sentence;
+mod speakers;
 pub mod stage;
 mod status;
 mod wire;
+mod words;
 
 pub use child::Renderers;
 pub use machine::{Command, Unavailable};

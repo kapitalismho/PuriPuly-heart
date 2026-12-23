@@ -1,13 +1,14 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use puripuly_base::{Channel, Time, Turn, TurnId};
+use puripuly_base::{Channel, Piece, Seen, Time, Turn, TurnId};
 use puripuly_messages::renderer::{Calibration, FromRenderer, InteractionMode, Notice};
 
 use crate::retry::Retry;
-use crate::stage::{Picture, Stage, StageEvent};
+use crate::stage::{Picture, Stage, StageEffect, StageEvent};
 use crate::status::{
     CalibrationEdit, Cause, Guide, GuideRequest, Lifecycle, Position, Report, Settings, Status,
-    Target, WindowSize,
+    Target, TextScale, WindowSize,
 };
 
 pub const STARTUP_MS: u64 = 15_000;
@@ -32,6 +33,10 @@ pub enum Event {
     Command(Command),
     Turn(Arc<Turn>),
     Withdrawn(TurnId),
+    Piece(Arc<Piece>),
+    PieceFrozen { piece: TurnId, may_return: bool },
+    PieceGone(TurnId),
+    PiecesStopped,
     Guide(GuideRequest, Guide),
     GuidesChanged,
     Notice(Option<Notice>),
@@ -77,7 +82,7 @@ pub struct Frame {
     pub picture: Picture,
     pub retry: Option<Retry>,
     pub calibration: Calibration,
-    pub frontiers: Vec<(Channel, TurnId)>,
+    pub frontiers: Vec<(Channel, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,6 +111,8 @@ struct Run {
     sent: Option<(Picture, Calibration)>,
     retry: Option<Retry>,
     unanswered: Option<(u64, Time)>,
+    whole: Vec<(TurnId, Arc<str>)>,
+    applied: Vec<(TurnId, Arc<str>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,7 +125,7 @@ enum Next {
 #[derive(Clone, Debug, PartialEq)]
 enum Phase {
     Off,
-    Running(Run),
+    Running(Box<Run>),
     Ending { next: Next, kill: Option<Time> },
     Paused { until: Time },
     Failed,
@@ -145,12 +152,13 @@ pub struct Machine {
     moved: Option<(Time, Position)>,
     draft: Option<Calibration>,
     scenes: u64,
+    whole: BTreeMap<TurnId, Arc<str>>,
 }
 
 impl Machine {
     pub fn new(settings: Settings) -> Self {
         Self {
-            stage: Stage::new(settings.content),
+            stage: Stage::new(settings.content, TextScale(settings.calibration.text_scale)),
             settings,
             wanted: false,
             phase: Phase::Off,
@@ -162,6 +170,7 @@ impl Machine {
             moved: None,
             draft: None,
             scenes: 0,
+            whole: BTreeMap::new(),
         }
     }
 
@@ -191,7 +200,7 @@ impl Machine {
                 }
             }
             Event::Command(Command::ResetWindow) => self.reset_window(&mut effects),
-            Event::Command(Command::Calibrate(edit)) => self.calibrate(edit, &mut effects),
+            Event::Command(Command::Calibrate(edit)) => self.calibrate(now, edit, &mut effects),
             Event::Turn(turn) => {
                 if self.accepting() {
                     self.stage(now, StageEvent::Turn(turn), &mut effects);
@@ -200,6 +209,20 @@ impl Machine {
                 }
             }
             Event::Withdrawn(turn) => self.stage(now, StageEvent::Withdrawn(turn), &mut effects),
+            Event::Piece(piece) => {
+                if self.accepting() {
+                    self.stage(now, StageEvent::Piece(piece), &mut effects);
+                }
+            }
+            Event::PieceFrozen { piece, may_return } => {
+                let frozen = StageEvent::PieceFrozen { piece, may_return };
+                self.stage(now, frozen, &mut effects);
+            }
+            Event::PieceGone(piece) => {
+                self.whole.remove(&piece);
+                self.stage(now, StageEvent::PieceGone(piece), &mut effects);
+            }
+            Event::PiecesStopped => self.stage(now, StageEvent::PiecesStopped, &mut effects),
             Event::Guide(request, guide) => {
                 self.stage(now, StageEvent::Guide(request, guide), &mut effects)
             }
@@ -221,6 +244,7 @@ impl Machine {
             Event::Tick => {}
         }
         self.pass_time(now, &mut effects);
+        self.tell_seen(&mut effects);
         effects
     }
 
@@ -231,7 +255,6 @@ impl Machine {
         if run.unanswered.is_some() {
             return None;
         }
-        self.stage.on_event(now, StageEvent::Tick);
         let picture = self.stage.picture();
         if let Some((shown, calibration)) = &run.sent
             && shown == picture
@@ -248,6 +271,11 @@ impl Machine {
         }
         self.scenes += 1;
         run.unanswered = Some((self.scenes, now));
+        run.whole = self
+            .stage
+            .shown_whole()
+            .map(|(id, text)| (id, text.clone()))
+            .collect();
         run.sent = Some((picture.clone(), self.settings.calibration.clone()));
         Some(Frame {
             number: self.scenes,
@@ -351,12 +379,44 @@ impl Machine {
     }
 
     fn stage(&mut self, now: Time, event: StageEvent, effects: &mut Vec<Effect>) {
-        effects.extend(
-            self.stage
-                .on_event(now, event)
-                .into_iter()
-                .map(Effect::Read),
-        );
+        let staged = self.stage.on_event(now, event);
+        self.carry(staged, effects);
+    }
+
+    fn carry(&mut self, staged: Vec<StageEffect>, effects: &mut Vec<Effect>) {
+        effects.extend(staged.into_iter().map(|effect| match effect {
+            StageEffect::Read(request) => Effect::Read(request),
+            StageEffect::Over(piece) => {
+                self.whole.remove(&piece);
+                Effect::Report(Report::Seen(piece, Seen::Over))
+            }
+        }));
+    }
+
+    fn tell_seen(&mut self, effects: &mut Vec<Effect>) {
+        let applied = match &self.phase {
+            Phase::Running(run) => &run.applied[..],
+            _ => &[],
+        };
+        let whole: BTreeMap<_, _> = self
+            .stage
+            .shown_whole()
+            .filter(|(id, text)| {
+                applied
+                    .iter()
+                    .any(|(seen, words)| seen == id && words == *text)
+            })
+            .map(|(id, text)| (id, text.clone()))
+            .collect();
+        for id in self.whole.keys().filter(|id| !whole.contains_key(id)) {
+            effects.push(Effect::Report(Report::Seen(*id, Seen::Partly)));
+        }
+        for (id, text) in &whole {
+            if self.whole.get(id) != Some(text) {
+                effects.push(Effect::Report(Report::Seen(*id, Seen::Whole(text.clone()))));
+            }
+        }
+        self.whole = whole;
     }
 
     fn switch_on(&mut self, now: Time, effects: &mut Vec<Effect>) {
@@ -386,7 +446,8 @@ impl Machine {
         self.wanted = false;
         self.fallback = None;
         self.reveal_retried = false;
-        self.stage.clear();
+        let cleared = self.stage.clear();
+        self.carry(cleared, effects);
         match self.phase {
             Phase::Running(_) => self.part(now, Next::Start, Parting::Asked, effects),
             Phase::Ending { .. } => {}
@@ -405,7 +466,7 @@ impl Machine {
                 look: self.window_look(),
             },
         }));
-        self.phase = Phase::Running(Run {
+        self.phase = Phase::Running(Box::new(Run {
             target,
             compatibility,
             started: now,
@@ -413,7 +474,9 @@ impl Machine {
             sent: None,
             retry: compatibility.then(Retry::default),
             unanswered: None,
-        });
+            whole: Vec::new(),
+            applied: Vec::new(),
+        }));
     }
 
     fn part(&mut self, now: Time, next: Next, parting: Parting, effects: &mut Vec<Effect>) {
@@ -507,6 +570,7 @@ impl Machine {
             FromRenderer::Applied { scene } => {
                 if run.unanswered.is_some_and(|(number, _)| number == scene) {
                     run.unanswered = None;
+                    run.applied = std::mem::take(&mut run.whole);
                 }
             }
             FromRenderer::Failed(failure) => {
@@ -594,7 +658,10 @@ impl Machine {
 
     fn configure(&mut self, now: Time, settings: Settings, effects: &mut Vec<Effect>) {
         let before = std::mem::replace(&mut self.settings, settings);
-        self.stage(now, StageEvent::Content(self.settings.content), effects);
+        if before.content != self.settings.content {
+            self.stage(now, StageEvent::Content(self.settings.content), effects);
+        }
+        self.scale(now, &before.calibration, effects);
         let active = matches!(
             self.phase,
             Phase::Running(_) | Phase::Ending { .. } | Phase::Paused { .. }
@@ -652,10 +719,18 @@ impl Machine {
         }
     }
 
-    fn calibrate(&mut self, edit: CalibrationEdit, effects: &mut Vec<Effect>) {
+    fn scale(&mut self, now: Time, before: &Calibration, effects: &mut Vec<Effect>) {
+        let scale = TextScale(self.settings.calibration.text_scale);
+        if TextScale(before.text_scale) != scale {
+            self.stage(now, StageEvent::TextScale(scale), effects);
+        }
+    }
+
+    fn calibrate(&mut self, now: Time, edit: CalibrationEdit, effects: &mut Vec<Effect>) {
         if edit == CalibrationEdit::Apply {
             if let Some(calibration) = self.draft.take() {
-                self.settings.calibration = calibration.clone();
+                let before = std::mem::replace(&mut self.settings.calibration, calibration.clone());
+                self.scale(now, &before, effects);
                 effects.push(Effect::Report(Report::Calibrated(calibration)));
             }
             return;

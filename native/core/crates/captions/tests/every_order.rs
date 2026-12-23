@@ -4,50 +4,115 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use puripuly_base::{
-    Channel, Target as Language, TargetState, Text, Time, Turn, TurnId, TurnPhase,
+    Channel, Origin, Piece, Target as Language, TargetState, Text, Time, Turn, TurnId, TurnPhase,
+    Voice,
 };
 use puripuly_captions::machine::{Effect, Event, Exit, Launch, Machine};
-use puripuly_captions::stage::{Stage, StageEvent};
+use puripuly_captions::stage::{Block, Stage, StageEffect, StageEvent};
 use puripuly_captions::{
     Cause, Command, Content, Guide, GuideRequest, Lifecycle, ReadingSpan, Settings, Target,
+    TextScale,
 };
 use puripuly_messages::renderer::{
     FailureReason, FromRenderer, Notice, RendererFailure, StopReason,
 };
 
 const HEALTHY_MS: i64 = 60_000;
-const LIMIT: usize = 400_000;
+const LIMIT: usize = 1_000_000;
 
-fn turn(id: u64, version: u8) -> Arc<Turn> {
-    let (state, phase) = match version {
-        0 => (TargetState::Pending, TurnPhase::Closed),
-        1 => (
-            TargetState::Ready(format!("translation {id}").into()),
-            TurnPhase::Complete,
-        ),
-        _ => (TargetState::Failed, TurnPhase::Failed),
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Typed,
+    Spoken,
+    Piece,
+}
+
+fn source(kind: Kind, id: u64, version: u8) -> String {
+    match (kind, version) {
+        (Kind::Typed, _) | (Kind::Spoken, 0) => format!("line {id} ends."),
+        (Kind::Spoken, _) => format!("line {id} goes on and ends."),
+        _ => format!("line {id}, version {version} ends."),
+    }
+}
+
+fn translation(kind: Kind, id: u64, version: u8) -> Option<String> {
+    match (kind, version) {
+        (Kind::Typed, 1) | (Kind::Spoken, 0 | 2) => {
+            Some(format!("translation {id}, version {version}"))
+        }
+        (Kind::Piece, _) => Some(parts(id, version).join("\n")),
+        _ => None,
+    }
+}
+
+fn parts(id: u64, version: u8) -> Vec<String> {
+    let count = if version == 1 { 2 } else { 1 };
+    (0..count)
+        .map(|part| format!("{id}{version}{part}a\n{id}{version}{part}b"))
+        .collect()
+}
+
+fn told(kind: Kind, id: u64, version: u8) -> StageEvent {
+    let source = Text {
+        text: source(kind, id, version).into(),
+        language: "ko".into(),
     };
-    Arc::new(Turn {
+    let translation = translation(kind, id, version);
+    if kind == Kind::Piece {
+        return StageEvent::Piece(Arc::new(Piece {
+            id: TurnId(id),
+            place: TurnId(id),
+            source,
+            heard: Arc::default(),
+            target: "en".into(),
+            translation: translation.map(Arc::from),
+            preview: version == 0,
+            as_original: false,
+            absorbs: Vec::new(),
+            needs: Vec::new(),
+            voice: Voice::Undivided,
+        }));
+    }
+    let phase = match (kind, version) {
+        (Kind::Spoken, 0) => TurnPhase::Open,
+        (Kind::Typed, 0) | (Kind::Spoken, 1) => TurnPhase::Closed,
+        (Kind::Typed, 1) | (Kind::Spoken, 2) => TurnPhase::Complete,
+        (Kind::Spoken, _) => TurnPhase::Cancelled,
+        _ => TurnPhase::Failed,
+    };
+    let state = match (translation, phase) {
+        (Some(text), _) => TargetState::Ready(text.into()),
+        (None, TurnPhase::Failed) => TargetState::Failed,
+        (None, TurnPhase::Cancelled) => TargetState::Cancelled,
+        (None, _) => TargetState::Pending,
+    };
+    StageEvent::Turn(Arc::new(Turn {
         id: TurnId(id),
-        channel: if id == 2 { Channel::Peer } else { Channel::Own },
-        typed: true,
-        source: Text {
-            text: format!("line {id}").into(),
-            language: "ko".into(),
+        place: TurnId(id),
+        after: None,
+        channel: Channel::Own,
+        origin: if kind == Kind::Typed {
+            Origin::Typed
+        } else {
+            Origin::Spoken
         },
+        heard: Arc::default(),
+        source,
         targets: vec![Language {
             language: "en".into(),
             state,
         }],
         phase,
         started: Time::ZERO,
-    })
+    }))
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Input {
     Said(u64, u8),
     Withdrawn(u64),
+    Frozen(u64),
+    Stopped,
     Read,
     Wait(u64),
     ToNextWake,
@@ -56,22 +121,38 @@ enum Input {
 #[derive(Clone, Debug)]
 struct Seen {
     line: (String, String),
-    since: Time,
     slot: usize,
+    since: Time,
+}
+
+#[derive(Clone, Debug)]
+struct Line {
+    kind: Kind,
+    first: u8,
+    version: u8,
+    came: Option<Time>,
+    was_seen: bool,
+    frozen: bool,
+    ended: bool,
 }
 
 #[derive(Clone, Debug)]
 struct Room {
     now: Time,
+    kinds: &'static [Kind],
     stage: Stage,
-    said: BTreeMap<u64, u8>,
-    withdrawn: BTreeSet<u64>,
-    gone: BTreeSet<u64>,
-    seen: BTreeMap<u64, Seen>,
+    said: BTreeMap<u64, Line>,
+    stopped: bool,
+    left: BTreeSet<(u64, u32)>,
+    over: BTreeSet<u64>,
+    pushed_out: BTreeSet<u64>,
+    seen: BTreeMap<(u64, u32), Seen>,
     asked: Option<Vec<GuideRequest>>,
 }
 
 impl Moment for Room {
+    const MEMORY_MS: i64 = 8_000;
+
     fn now(&self) -> Time {
         self.now
     }
@@ -81,23 +162,33 @@ impl Room {
     fn next(&self, input: Input) -> Option<Self> {
         let mut room = self.clone();
         let event = match input {
-            Input::Said(id, version) => {
-                let known = room.said.insert(id, version);
-                let first = known.is_none();
-                let in_order = !room.said.keys().any(|other| first && *other > id);
-                if !in_order
-                    || known.is_some_and(|known| known >= version)
-                    || room.withdrawn.contains(&id)
-                {
-                    return None;
-                }
-                StageEvent::Turn(turn(id, version))
-            }
+            Input::Said(id, version) => room.say(id, version)?,
             Input::Withdrawn(id) => {
-                if !room.said.contains_key(&id) || !room.withdrawn.insert(id) {
+                let line = room.said.get_mut(&id).filter(|line| !line.ended)?;
+                line.ended = true;
+                match line.kind {
+                    Kind::Piece if line.version > 0 => return None,
+                    Kind::Piece => StageEvent::PieceGone(TurnId(id)),
+                    _ => StageEvent::Withdrawn(TurnId(id)),
+                }
+            }
+            Input::Frozen(id) => {
+                let line = room.said.get_mut(&id)?;
+                if line.version > 0 || line.ended || line.frozen {
                     return None;
                 }
-                StageEvent::Withdrawn(TurnId(id))
+                line.frozen = !room.over.contains(&id);
+                StageEvent::PieceFrozen {
+                    piece: TurnId(id),
+                    may_return: true,
+                }
+            }
+            Input::Stopped => {
+                if room.stopped || !room.said.values().any(|line| line.kind == Kind::Piece) {
+                    return None;
+                }
+                room.stopped = true;
+                StageEvent::PiecesStopped
             }
             Input::Read => {
                 let request = room.asked.as_mut()?.pop()?;
@@ -106,7 +197,7 @@ impl Room {
                     start: 0,
                     end: text.chars().count(),
                     text,
-                    reading: None,
+                    reading: Some("a".into()),
                     language: None,
                     scheme: None,
                 };
@@ -121,12 +212,90 @@ impl Room {
                 StageEvent::Tick
             }
         };
-        let asked = room.stage.on_event(room.now, event);
-        if let Some(waiting) = &mut room.asked {
-            waiting.extend(asked);
+        if let Input::Said(id, _) = input
+            && self.over.contains(&id)
+            && self.said[&id].frozen
+            && !self.pushed_out.contains(&id)
+        {
+            room.over.remove(&id);
+            room.left.retain(|(left, _)| *left != id);
+        }
+        for effect in room.stage.on_event(room.now, event) {
+            match effect {
+                StageEffect::Read(request) => {
+                    if let Some(waiting) = &mut room.asked {
+                        waiting.push(request);
+                    }
+                }
+                StageEffect::Over(id) => {
+                    room.over.insert(id.0);
+                }
+            }
         }
         room.check(input);
         Some(room)
+    }
+
+    fn say(&mut self, id: u64, version: u8) -> Option<StageEvent> {
+        let kind = self.kinds[id as usize - 1];
+        if version > 2 && kind != Kind::Spoken || self.stopped && kind == Kind::Piece {
+            return None;
+        }
+        let in_order = !self.said.keys().any(|other| *other > id);
+        let settled = |line: &Line| match kind {
+            Kind::Typed => line.version > 0,
+            Kind::Spoken => line.version > 1,
+            Kind::Piece => false,
+        };
+        match self.said.get_mut(&id) {
+            None if !in_order || version > 2 => return None,
+            None => {
+                self.said.insert(
+                    id,
+                    Line {
+                        kind,
+                        first: version,
+                        version,
+                        came: Some(self.now),
+                        was_seen: false,
+                        frozen: false,
+                        ended: false,
+                    },
+                );
+            }
+            Some(line) if line.ended || settled(line) || line.version >= version => return None,
+            Some(line) => {
+                line.version = version;
+                if line.frozen {
+                    line.came = Some(self.now);
+                }
+                line.frozen = false;
+                line.ended = version > 2;
+            }
+        }
+        Some(told(kind, id, version))
+    }
+
+    fn may_show(&self, block: &Block) -> bool {
+        let id = block.id.turn.0;
+        let line = &self.said[&id];
+        let version = match line.kind {
+            Kind::Spoken if line.version == 1 => line.first,
+            _ => line.version,
+        };
+        let source = source(line.kind, id, version);
+        let shown = (&*block.primary.text, &*block.secondary.text);
+        if line.kind != Kind::Piece {
+            let translation = translation(line.kind, id, version).unwrap_or_default();
+            return shown == (&*source, &*translation);
+        }
+        parts(id, line.version)
+            .iter()
+            .enumerate()
+            .any(|(at, part)| {
+                let original = if at == 0 { &*source } else { "" };
+                shown == (&**part, original)
+            })
     }
 
     fn check(&mut self, input: Input) {
@@ -143,57 +312,88 @@ impl Room {
                 } else {
                     index
                 };
-                (block.turn.0, (slot, block))
+                ((block.id.turn.0, block.id.part), (slot, block))
             })
             .collect();
+        for (id, line) in &mut self.said {
+            let shown = shown.keys().any(|(shown, _)| shown == id);
+            line.was_seen |= shown;
+            if line.was_seen || self.over.contains(id) || line.kind != Kind::Piece {
+                line.came = None;
+            }
+        }
         let arrived = shown.keys().any(|id| !self.seen.contains_key(id));
-        for id in self.seen.keys() {
+        for (id, seen) in &self.seen {
             if !shown.contains_key(id) {
-                self.gone.insert(*id);
+                self.left.insert(*id);
+                if seen.since.after(8_000) > self.now {
+                    self.pushed_out.insert(id.0);
+                }
             }
         }
         for (id, (slot, block)) in &shown {
+            assert!(!self.left.contains(id), "{id:?} came back");
             assert!(
-                !self.withdrawn.contains(id) && !self.gone.contains(id),
-                "{id} came back"
+                !self.said[&id.0].ended || self.stopped,
+                "{id:?} was taken back"
             );
-            let version = self.said[id];
-            let translation = if version == 1 {
-                format!("translation {id}")
-            } else {
-                String::new()
-            };
-            let expected = match block.channel {
-                Channel::Own => (format!("line {id}"), translation),
-                Channel::Peer => (translation, format!("line {id}")),
-            };
-            assert_eq!(
-                (&*block.primary.text, &*block.secondary.text),
-                (&*expected.0, &*expected.1)
+            assert!(!self.over.contains(&id.0), "{id:?} was over");
+            assert!(self.may_show(block), "{block:?}");
+            let line = (
+                block.primary.text.to_string(),
+                block.secondary.text.to_string(),
             );
             let before = self.seen.get(id);
-            let since = before
-                .filter(|seen| seen.line == expected)
-                .map_or(self.now, |seen| seen.since);
-            assert_eq!(block.expires, since.after(8_000), "{id} after {input:?}");
-            assert!(block.expires > self.now);
+            let kind = self.said[&id.0].kind;
+            let expires = block.expires.unwrap_or_else(|| {
+                assert!(kind == Kind::Spoken && self.said[&id.0].version < 2);
+                self.now.after(8_000)
+            });
+            assert!(expires > self.now);
+            let since = Time(expires.0 - 8_000);
+            if kind != Kind::Spoken {
+                let expected = before
+                    .filter(|seen| seen.line == line)
+                    .map_or(self.now, |seen| seen.since);
+                assert_eq!(since, expected, "{id:?} after {input:?}");
+            }
             if !arrived && let Some(before) = before {
-                assert_eq!(before.slot, *slot, "{id} moved after {input:?}");
+                assert_eq!(before.slot, *slot, "{id:?} moved after {input:?}");
             }
         }
-        if matches!(input, Input::Read) {
-            assert_eq!(
-                self.seen.keys().collect::<Vec<_>>(),
-                shown.keys().collect::<Vec<_>>()
-            );
+        for (id, line) in &self.said {
+            let shown = shown.keys().any(|(shown, _)| shown == id);
+            match line.kind {
+                Kind::Piece => {
+                    let late = line.came.is_some_and(|came| self.now >= came.after(1_000));
+                    let waits = !line.ended && !line.frozen && !self.stopped;
+                    assert!(!(late && waits), "{id} still waits after {input:?}");
+                }
+                Kind::Spoken
+                    if line.version < 2 && line.first == 0 && !line.ended && line.was_seen =>
+                {
+                    assert!(shown, "{id} was pushed out after {input:?}");
+                }
+                Kind::Typed | Kind::Spoken => {}
+            }
+        }
+        if self.stage.next_wake().is_none() {
+            for (id, line) in &self.said {
+                let returned = line.kind != Kind::Piece || line.ended || self.over.contains(id);
+                let hidden = line.frozen && !line.was_seen;
+                assert!(returned || hidden, "{id} never left after {input:?}");
+            }
         }
         for (channel, through) in self.stage.frontiers() {
-            assert!(
-                picture
-                    .blocks
-                    .iter()
-                    .all(|block| block.channel != channel || block.turn > through)
-            );
+            let blocks = picture.blocks.iter();
+            let mut same = blocks.filter(|block| block.channel == channel);
+            assert!(same.all(|block| block.order > through));
+        }
+        if let Input::Said(id, version) = input
+            && self.said[&id].kind == Kind::Typed
+            && !self.left.contains(&(id, 0))
+        {
+            assert!(shown.contains_key(&(id, 0)), "{id} version {version}");
         }
         self.seen = shown
             .into_iter()
@@ -202,44 +402,32 @@ impl Room {
                     block.primary.text.to_string(),
                     block.secondary.text.to_string(),
                 );
-                (
-                    id,
-                    Seen {
-                        line,
-                        since: Time(block.expires.0 - 8_000),
-                        slot,
-                    },
-                )
+                let since = block.expires.map_or(self.now, |at| Time(at.0 - 8_000));
+                (id, Seen { line, slot, since })
             })
             .collect();
-        if let Input::Said(id, version) = input
-            && !self.gone.contains(&id)
-        {
-            let has_words = id != 2 || version > 0;
-            assert_eq!(
-                self.seen.contains_key(&id),
-                has_words,
-                "{id} version {version}"
-            );
-        }
     }
 }
 
-fn explore_captions(lines: u64, guides: bool) {
-    let mut inputs = vec![Input::Wait(4_000), Input::ToNextWake];
+fn explore_captions(kinds: &'static [Kind], guides: bool) {
+    let mut inputs = vec![Input::ToNextWake, Input::Stopped];
     if guides {
-        inputs.push(Input::Read);
+        inputs.extend([Input::Read, Input::Wait(4_000)]);
     }
-    for id in 1..=lines {
+    for id in 1..=kinds.len() as u64 {
         inputs.push(Input::Withdrawn(id));
-        inputs.extend((0..3).map(|version| Input::Said(id, version)));
+        inputs.push(Input::Frozen(id));
+        inputs.extend((0..4).map(|version| Input::Said(id, version)));
     }
     let first = Room {
         now: Time::ZERO,
-        stage: Stage::new(Content::default()),
+        kinds,
+        stage: Stage::new(Content::default(), TextScale(1.0)),
         said: BTreeMap::new(),
-        withdrawn: BTreeSet::new(),
-        gone: BTreeSet::new(),
+        stopped: false,
+        left: BTreeSet::new(),
+        over: BTreeSet::new(),
+        pushed_out: BTreeSet::new(),
         seen: BTreeMap::new(),
         asked: guides.then(Vec::new),
     };
@@ -249,21 +437,27 @@ fn explore_captions(lines: u64, guides: bool) {
             .filter_map(|input| room.next(*input))
             .collect()
     });
-    println!("{lines} lines, guides {guides}: {states} states");
+    println!("{kinds:?}, guides {guides}: {states} states");
 }
 
 #[test]
-fn three_captions_hold_in_every_order() {
-    explore_captions(3, false);
+fn typed_lines_and_a_piece_hold_in_every_order() {
+    explore_captions(&[Kind::Typed, Kind::Piece, Kind::Typed], false);
 }
 
 #[test]
-fn two_captions_with_guides_hold_in_every_order() {
-    explore_captions(2, true);
+fn two_pieces_beside_speech_hold_in_every_order() {
+    explore_captions(&[Kind::Spoken, Kind::Piece, Kind::Piece], false);
+}
+
+#[test]
+fn captions_with_guides_hold_in_every_order() {
+    explore_captions(&[Kind::Typed, Kind::Piece], true);
 }
 
 struct Fingerprint {
     now: i64,
+    memory: i64,
     hasher: DefaultHasher,
     last_name: String,
 }
@@ -272,7 +466,7 @@ impl Write for Fingerprint {
     fn write_str(&mut self, piece: &str) -> std::fmt::Result {
         if let Ok(number) = piece.parse::<i64>() {
             match self.last_name.as_str() {
-                "Time" => (number - self.now).max(-HEALTHY_MS).hash(&mut self.hasher),
+                "Time" => (number - self.now).max(-self.memory).hash(&mut self.hasher),
                 "scenes" | "unanswered" => {}
                 _ => number.hash(&mut self.hasher),
             }
@@ -288,6 +482,8 @@ impl Write for Fingerprint {
 }
 
 trait Moment: Clone + Debug {
+    const MEMORY_MS: i64;
+
     fn now(&self) -> Time;
 }
 
@@ -295,6 +491,7 @@ fn explore<S: Moment>(first: S, next: impl Fn(&S) -> Vec<S>) -> usize {
     let key = |state: &S| {
         let mut print = Fingerprint {
             now: state.now().0 as i64,
+            memory: S::MEMORY_MS,
             hasher: DefaultHasher::new(),
             last_name: String::new(),
         };
@@ -350,6 +547,8 @@ struct Renderer {
 }
 
 impl Moment for House {
+    const MEMORY_MS: i64 = HEALTHY_MS;
+
     fn now(&self) -> Time {
         self.now
     }
@@ -516,7 +715,7 @@ impl House {
                     .picture
                     .blocks
                     .iter()
-                    .all(|block| block.expires > self.now)
+                    .all(|block| block.expires > Some(self.now))
             );
             child.unanswered = Some((frame.number, self.now));
         }

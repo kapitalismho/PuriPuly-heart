@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
-use puripuly_base::{Channel, Time, TurnId};
+use puripuly_base::{Channel, Time};
 use puripuly_messages::renderer::{
     Block as WireBlock, BlockVariant, MAX_NOTICE_CHARACTERS, MAX_SCENE_BYTES, Notice, Publication,
-    ReadingSpan, Refresh, RefreshPhase, RefreshTarget, Refreshes, Scene, SpeakerStyle, ToRenderer,
+    ReadingSpan, Refresh, RefreshPhase, RefreshTarget, Refreshes, Scene, ToRenderer,
 };
 use puripuly_messages::{Channel as WireChannel, to_line};
 
 use crate::machine::Frame;
 use crate::retry::{Episode, Retry};
-use crate::stage::{Block, Words};
+use crate::stage::{Block, BlockId, Words};
 use crate::status::Guide;
 
 const MAX_NOTICE_MS: u64 = 86_400_000;
@@ -28,9 +28,9 @@ pub fn scene(frame: Frame, wall_ms: impl Fn(Time) -> u64) -> Scene {
         retirement_frontiers: frame
             .frontiers
             .into_iter()
-            .map(|(channel, turn)| publication(channel, turn))
+            .map(|(channel, order)| publication(channel, order))
             .collect(),
-        speaker_divider: false,
+        speaker_divider: frame.picture.speaker_divider,
         lower_slot: frame.picture.lower_slot,
     }
 }
@@ -89,7 +89,7 @@ pub fn notice(text: &str, ttl_ms: u64) -> Option<Notice> {
 }
 
 fn wire_block(block: Block, wall_ms: &impl Fn(Time) -> u64) -> WireBlock {
-    let id = identity(block.channel, block.turn);
+    let id = identity(block.channel, block.id);
     WireBlock {
         occupant_key: id.clone(),
         id,
@@ -107,17 +107,17 @@ fn wire_block(block: Block, wall_ms: &impl Fn(Time) -> u64) -> WireBlock {
         secondary_language: language(&block.secondary).filter(|_| block.secondary_enabled),
         secondary_enabled: block.secondary_enabled,
         peer_primary_is_source: block.primary_is_source,
-        speaker_style: (block.channel == Channel::Peer).then_some(SpeakerStyle::Gold),
-        publication: Some(publication(block.channel, block.turn)),
-        primary_reading_text: None,
+        speaker_style: block.style,
+        publication: Some(publication(block.channel, block.order)),
+        primary_reading_text: block.primary.read_as,
         primary_reading_eligible: block.primary.guide != Guide::None,
         primary_readings: readings(block.primary.guide),
-        secondary_reading_text: None,
+        secondary_reading_text: block.secondary.read_as,
         secondary_reading_eligible: block.secondary.guide != Guide::None,
         secondary_readings: readings(block.secondary.guide),
         primary_text: block.primary.text,
         secondary_text: block.secondary.text,
-        expires_at_ms: Some(wall_ms(block.expires)),
+        expires_at_ms: block.expires.map(wall_ms),
     }
 }
 
@@ -132,15 +132,19 @@ fn readings(guide: Guide) -> Option<Arc<[ReadingSpan]>> {
     }
 }
 
-fn identity(channel: Channel, turn: TurnId) -> String {
-    format!("{}:{}", channel.as_str(), turn.0)
+fn identity(channel: Channel, id: BlockId) -> String {
+    let turn = format!("{}:{}", channel.as_str(), id.turn.0);
+    match id.part {
+        0 => turn,
+        part => format!("{turn}:{part}"),
+    }
 }
 
-fn publication(channel: Channel, turn: TurnId) -> Publication {
+fn publication(channel: Channel, order: u64) -> Publication {
     Publication {
         scope: channel.as_str().into(),
         generation: 0,
-        order: turn.0,
+        order,
         index: 0,
     }
 }
@@ -169,14 +173,16 @@ fn refreshes(retry: Retry) -> Refreshes {
         peer: refresh(
             retry.peer,
             retry
-                .peer_turn
-                .map(|(turn, episode)| (identity(Channel::Peer, turn), episode)),
+                .peer_block
+                .map(|(id, episode)| (identity(Channel::Peer, id), episode)),
         ),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use puripuly_base::TurnId;
+    use puripuly_messages::renderer::SpeakerStyle;
     use serde_json::{Value, json};
 
     use super::*;
@@ -200,20 +206,27 @@ mod tests {
             text: text.into(),
             language: language.into(),
             guide,
+            read_as: None,
         }
     }
 
     fn frame(primary: Words, secondary: Words) -> Frame {
         let block = |id, channel, primary: &Words, secondary: &Words| Block {
-            turn: TurnId(id),
+            id: BlockId {
+                turn: TurnId(id),
+                part: 0,
+            },
             channel,
+            order: id,
             appearance: id,
             live: false,
+            early: false,
             primary: primary.clone(),
             secondary: secondary.clone(),
             secondary_enabled: true,
             primary_is_source: false,
-            expires: Time(8_000),
+            style: (channel == Channel::Peer).then_some(SpeakerStyle::Cyan),
+            expires: Some(Time(8_000)),
         };
         let blocks = vec![
             block(1, Channel::Own, &primary, &secondary),
@@ -224,15 +237,16 @@ mod tests {
             picture: Picture {
                 blocks,
                 lower_slot: false,
+                speaker_divider: false,
             },
             retry: Some(Retry {
                 own: 3,
                 own_scene: Some(Episode::Final),
                 peer: 1,
-                peer_turn: None,
+                peer_block: None,
             }),
             calibration: Default::default(),
-            frontiers: vec![(Channel::Own, TurnId(0))],
+            frontiers: vec![(Channel::Own, 0)],
         }
     }
 
@@ -270,7 +284,7 @@ mod tests {
                 "expires_at_ms": 1_008_000,
             })
         );
-        assert_eq!(scene["blocks"][1]["speaker_style"], "gold");
+        assert_eq!(scene["blocks"][1]["speaker_style"], "cyan");
     }
 
     #[test]

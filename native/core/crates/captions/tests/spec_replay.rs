@@ -2,11 +2,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use puripuly_base::{
-    Channel, Target as Language, TargetState, Text, Time, Turn, TurnId, TurnPhase,
+    Channel, Origin, Piece, Seen, Target as Language, TargetState, Text, Time, Turn, TurnId,
+    TurnPhase, Voice,
 };
 use puripuly_captions::machine::{Effect, Event, Exit, Launch, Machine};
 use puripuly_captions::stage::{Block, Picture};
-use puripuly_captions::{Command, Content, Guide, GuideRequest, Line, Settings, Target};
+use puripuly_captions::{
+    Command, Content, Guide, GuideRequest, Line, ReadingSpan, Report, Settings, Target,
+};
 use puripuly_messages::renderer::{
     FailureReason, FromRenderer, Notice, RendererFailure, StopReason,
 };
@@ -19,12 +22,14 @@ const SECOND: u64 = 1_000;
 #[serde(rename_all = "camelCase")]
 struct ShownBlock {
     id: u64,
+    part: u32,
     primary: u64,
     secondary: u64,
     primary_guide: bool,
     secondary_guide: bool,
     room_below: bool,
-    leaves_in: u64,
+    leaves_at: u64,
+    appearance: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -37,6 +42,7 @@ struct Shown {
 struct Told {
     sent: Shown,
     answered: bool,
+    told: BTreeMap<u64, String>,
 }
 
 struct Room {
@@ -44,6 +50,9 @@ struct Room {
     machine: Machine,
     settings: Settings,
     turns: BTreeMap<u64, Turn>,
+    pieces: BTreeMap<u64, Piece>,
+    versions: u64,
+    told: BTreeMap<u64, String>,
     asked: BTreeMap<(u64, Line), GuideRequest>,
     sent: Picture,
     unanswered: Option<u64>,
@@ -52,30 +61,27 @@ struct Room {
 impl State<Room> for Told {
     fn from_driver(room: &Room) -> Result<Self> {
         let sent = Shown {
-            blocks: room
-                .sent
-                .blocks
-                .iter()
-                .map(|block| shown_block(room.now, block))
-                .collect(),
+            blocks: room.sent.blocks.iter().map(shown_block).collect(),
             lower: room.sent.lower_slot,
         };
         Ok(Self {
             sent,
             answered: room.unanswered.is_none(),
+            told: room.told.clone(),
         })
     }
 }
 
 fn number(text: &str) -> u64 {
-    text.parse().unwrap_or(0)
+    text.lines().next().unwrap_or("0").parse().unwrap()
 }
 
-fn shown_block(now: Time, block: &Block) -> ShownBlock {
+fn shown_block(block: &Block) -> ShownBlock {
     let ready = |guide: &Guide| matches!(guide, Guide::Ready(_));
-    let secondary = block.secondary_enabled;
+    let secondary = block.secondary_enabled && !block.secondary.text.is_empty();
     ShownBlock {
-        id: block.turn.0,
+        id: block.id.turn.0,
+        part: block.id.part,
         primary: number(&block.primary.text),
         secondary: if secondary {
             number(&block.secondary.text)
@@ -84,12 +90,13 @@ fn shown_block(now: Time, block: &Block) -> ShownBlock {
         },
         primary_guide: ready(&block.primary.guide),
         secondary_guide: secondary && ready(&block.secondary.guide),
-        room_below: secondary,
-        leaves_in: block.expires.since(now) / SECOND,
+        room_below: block.secondary_enabled,
+        leaves_at: block.expires.unwrap().0 / SECOND,
+        appearance: block.appearance,
     }
 }
 
-fn turn(id: u64, peer: bool, words: &str) -> Turn {
+fn turn(id: u64, words: &str) -> Turn {
     let (state, phase) = match words {
         "waiting" => (TargetState::Pending, TurnPhase::Closed),
         "translated" => (
@@ -101,8 +108,11 @@ fn turn(id: u64, peer: bool, words: &str) -> Turn {
     };
     Turn {
         id: TurnId(id),
-        channel: if peer { Channel::Peer } else { Channel::Own },
-        typed: true,
+        place: TurnId(id),
+        after: None,
+        channel: Channel::Own,
+        origin: Origin::Typed,
+        heard: Arc::default(),
         source: Text {
             text: (id * 10).to_string().into(),
             language: "ko".into(),
@@ -124,6 +134,9 @@ impl Room {
             machine: Machine::new(settings.clone()),
             settings,
             turns: BTreeMap::new(),
+            pieces: BTreeMap::new(),
+            versions: 99,
+            told: BTreeMap::new(),
             asked: BTreeMap::new(),
             sent: Picture::default(),
             unanswered: None,
@@ -136,8 +149,19 @@ impl Room {
 
     fn send(&mut self, event: Event) {
         for effect in self.machine.on_event(self.now, event) {
-            if let Effect::Read(request) = effect {
-                self.asked.insert((request.turn.0, request.line), request);
+            match effect {
+                Effect::Read(request) => {
+                    self.asked.insert((request.turn.0, request.line), request);
+                }
+                Effect::Report(Report::Seen(id, seen)) => {
+                    let seen = match seen {
+                        Seen::Whole(_) => "whole",
+                        Seen::Partly => "partly",
+                        Seen::Over => "over",
+                    };
+                    self.told.insert(id.0, seen.to_owned());
+                }
+                _ => {}
             }
         }
         if let Some(frame) = self.machine.next_frame(self.now) {
@@ -149,6 +173,46 @@ impl Room {
     fn say(&mut self, turn: Turn) {
         self.turns.insert(turn.id.0, turn.clone());
         self.send(Event::Turn(Arc::new(turn)));
+    }
+
+    fn next_id(&self) -> u64 {
+        (self.turns.len() + self.pieces.len()) as u64 + 1
+    }
+
+    fn tell(&mut self, id: u64, parts: u64, early: bool, absorbs: &[u64]) {
+        self.versions += 1;
+        let version = self.versions;
+        let lines: Vec<_> = (0..parts)
+            .flat_map(|part| [version * 10 + part; 2])
+            .map(|line| line.to_string())
+            .collect();
+        let absorbs: Vec<_> = absorbs.iter().copied().map(TurnId).collect();
+        let piece = Piece {
+            id: TurnId(id),
+            place: TurnId(id),
+            source: Text {
+                text: (version * 10 + 9).to_string().into(),
+                language: "en".into(),
+            },
+            heard: Arc::default(),
+            target: "ko".into(),
+            translation: Some(lines.join("\n").into()),
+            preview: early,
+            as_original: false,
+            needs: absorbs.clone(),
+            absorbs,
+            voice: Voice::Undivided,
+        };
+        self.pieces.insert(id, piece.clone());
+        self.send(Event::Piece(Arc::new(piece)));
+    }
+
+    fn switch_off_and_on(&mut self) {
+        self.unanswered = None;
+        self.send(Event::Command(Command::Set(false)));
+        self.send(Event::Exited(Exit::Code(Some(0))));
+        self.send(Event::Command(Command::Set(true)));
+        self.send(Event::Renderer(FromRenderer::Ready));
     }
 
     fn answer(&mut self) {
@@ -164,7 +228,20 @@ impl Room {
             Line::Translation
         };
         if let Some(request) = self.asked.get(&(id, line)).cloned() {
-            self.send(Event::Guide(request, Guide::Ready([].into())));
+            self.send(Event::Guide(
+                request,
+                Guide::Ready(
+                    [ReadingSpan {
+                        start: 0,
+                        end: 1,
+                        text: "1".into(),
+                        reading: Some("a".into()),
+                        language: None,
+                        scheme: None,
+                    }]
+                    .into(),
+                ),
+            ));
         }
     }
 
@@ -190,22 +267,25 @@ impl Driver for Room {
     fn step(&mut self, step: &Step) -> Result {
         switch!(step {
             init => *self = Room::new(),
-            lineComes(peer: bool, words: String) => {
-                let id = self.turns.len() as u64 + 1;
-                self.say(turn(id, peer, &words));
-            },
-            resultComes(id: u64, words: String) => {
-                let peer = self.turns[&id].channel == Channel::Peer;
-                self.say(turn(id, peer, &words));
-            },
+            lineComes(words: String) => self.say(turn(self.next_id(), &words)),
+            resultComes(id: u64, words: String) => self.say(turn(id, &words)),
             lineIsWithdrawn(id: u64) => self.send(Event::Withdrawn(TurnId(id))),
+            pieceComes(parts: u64, early: bool) => self.tell(self.next_id(), parts, early, &[]),
+            pieceChanges(id: u64, parts: u64, early: bool) => self.tell(id, parts, early, &[]),
+            pieceAbsorbs(id: u64, other: u64, parts: u64) => self.tell(id, parts, false, &[other]),
+            pieceFreezes(id: u64, returns: bool) => {
+                self.send(Event::PieceFrozen { piece: TurnId(id), may_return: returns });
+            },
+            pieceIsGone(id: u64) => self.send(Event::PieceGone(TurnId(id))),
+            listeningStops => self.send(Event::PiecesStopped),
+            captionsAreSwitchedOffAndOn => self.switch_off_and_on(),
             guideComes(id: u64, line: String) => self.read(id, &line),
             guidesChange => self.send(Event::GuidesChanged),
-            userChangesView(translation: bool, original: bool, translating: bool) => {
+            userChangesView(translation: bool, original: bool) => {
                 self.settings.content = Content {
                     show_translation: translation,
                     show_peer_original: original,
-                    translating,
+                    translating: true,
                 };
                 self.send(Event::Command(Command::Configure(self.settings.clone())));
             },

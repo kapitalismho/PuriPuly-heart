@@ -1,6 +1,8 @@
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use puripuly_base::{Channel, Failure, FailureCategory, TurnId};
+use puripuly_base::speech::LanguageRun;
+use puripuly_base::{Channel, Failure, FailureCategory, Seen, TurnId};
 use puripuly_messages::renderer::{Calibration, ReadingSpan};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -121,6 +123,23 @@ impl Default for Content {
             show_peer_original: true,
             translating: true,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct TextScale(pub f64);
+
+impl PartialEq for TextScale {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.to_bits() == other.0.to_bits()
+    }
+}
+
+impl Eq for TextScale {}
+
+impl Hash for TextScale {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.to_bits().hash(state);
     }
 }
 
@@ -289,6 +308,7 @@ impl Status {
 pub enum Report {
     WindowMoved(Option<Position>),
     Calibrated(Calibration),
+    Seen(TurnId, Seen),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -297,13 +317,14 @@ pub enum Line {
     Translation,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GuideRequest {
     pub turn: TurnId,
     pub channel: Channel,
     pub line: Line,
     pub text: Arc<str>,
     pub language: Arc<str>,
+    pub heard: Arc<[LanguageRun]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

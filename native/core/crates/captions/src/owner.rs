@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use puripuly_base::{Clock, Failure, Turn, TurnId, paths};
+use puripuly_base::{Clock, Failure, Piece, Turn, TurnId, paths};
 use puripuly_messages::renderer::{
     Bounds, FromRenderer, Interaction, InteractionMode, Look, RendererFailure, Surface, ToRenderer,
 };
@@ -111,6 +111,22 @@ impl CaptionsHandle {
 
     pub fn withdrawn(&self, turn: TurnId) {
         self.tell(Event::Withdrawn(turn));
+    }
+
+    pub fn piece(&self, piece: Arc<Piece>) {
+        self.tell(Event::Piece(piece));
+    }
+
+    pub fn piece_frozen(&self, piece: TurnId, may_return: bool) {
+        self.tell(Event::PieceFrozen { piece, may_return });
+    }
+
+    pub fn piece_gone(&self, piece: TurnId) {
+        self.tell(Event::PieceGone(piece));
+    }
+
+    pub fn pieces_stopped(&self) {
+        self.tell(Event::PiecesStopped);
     }
 
     pub fn guide(&self, request: GuideRequest, guide: Guide) {
