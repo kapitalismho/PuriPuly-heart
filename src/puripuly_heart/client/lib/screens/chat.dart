@@ -52,6 +52,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _spoken = _app.core.chat.value?.dictation.text ?? '';
     _covered = _carded;
     _heard();
+    unawaited(_app.core.run(const ChatPrepareCommand()));
   }
 
   @override

@@ -21,6 +21,7 @@ from puripuly_heart.app.adapters._agent_relay_http import (
     response_details,
     response_failure,
     response_lines,
+    warm_connection,
 )
 from puripuly_heart.app.ports.agent_chat import (
     AGENT_CHAT_PROTOCOL,
@@ -58,6 +59,7 @@ class AgentRelayTransport:
                 "Agent Chat requires HTTPS /v1/respond or explicit source loopback HTTP"
             )
         self._allow_loopback_http = allow_loopback_http
+        self._origin = endpoint.removesuffix("/v1/respond")
         self._endpoint = endpoint
         self._classification_endpoint = endpoint.removesuffix("/respond") + "/classify"
         self._support_endpoint = endpoint.removesuffix("/respond") + "/support"
@@ -66,8 +68,19 @@ class AgentRelayTransport:
         self._client: httpx.AsyncClient | None = None
         self._closed = False
 
+    async def warm(self) -> None:
+        await self._token_owner.warm()
+        await warm_connection(self._http_client("relay_response"), self._origin, "relay_response")
+
     async def prepare(self) -> None:
         await self._token_owner.get_token()
+
+    def _http_client(self, operation: AgentEndpoint) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = agent_client(
+                operation, timeout=180, allow_loopback_http=self._allow_loopback_http
+            )
+        return self._client
 
     @staticmethod
     def _json_body(body: dict, limit: int) -> bytes:
@@ -104,16 +117,13 @@ class AgentRelayTransport:
             token = await self._token_owner.get_token()
             if self._closed:
                 raise AgentTransportError()
-            if self._client is None:
-                self._client = agent_client(
-                    operation, timeout=180, allow_loopback_http=self._allow_loopback_http
-                )
+            client = self._http_client(operation)
             if budget is not None:
                 if budget.count >= 15:
                     raise AgentServiceError("service_turn_exhausted")
                 budget.count += 1
             async with post_stream(
-                self._client,
+                client,
                 endpoint,
                 operation,
                 content=content,

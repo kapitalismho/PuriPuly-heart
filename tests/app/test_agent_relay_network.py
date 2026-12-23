@@ -63,12 +63,12 @@ async def service(respond, *, tls=None, local_host="127.0.0.1"):
                 raw = await reader.readuntil(b"\r\n\r\n")
                 request, *headers = raw.decode("ascii").strip().split("\r\n")
                 method, path, _ = request.split(" ")
-                assert method == "POST"
+                assert method == ("HEAD" if path == "/" else "POST")
                 headers = {
                     name.lower(): value.lstrip()
                     for name, value in (h.split(":", 1) for h in headers)
                 }
-                body = await reader.readexactly(int(headers["content-length"]))
+                body = await reader.readexactly(int(headers.get("content-length", 0)))
                 requests.append((path, headers, body))
                 if respond(path, writer) is False:
                     return
@@ -168,6 +168,56 @@ async def test_agent_clients_send_through_shared_tls_and_proxy_policy_and_close(
                 await asyncio.gather(*(event.wait() for event in disconnected))
     assert PRIVATE not in caplog.text and proof["signature"] not in caplog.text
     assert not any(record.name.startswith(("httpx", "httpcore")) for record in caplog.records)
+
+
+async def test_opening_the_chat_connects_without_identifying_the_user_and_the_first_message_reuses_it():
+    def respond(path, writer):
+        if path == "/":
+            reply(writer, b"", "text/html")
+        elif path == "/v1/puri/token":
+            reply(writer, token_response().content, "application/json")
+        elif path == "/v1/classify":
+            answers = [
+                {"type": "choice", "name": "route", "choice": "social"},
+                {"type": "choice", "name": "effort", "choice": "low"},
+            ]
+            reply(writer, json.dumps({"answers": answers}).encode(), "application/json")
+        else:
+            reply(writer, sse({"type": "completed", "response": answer()}), "text/event-stream")
+
+    async with service(respond) as (origin, requests, connections):
+        owner = AgentChatOwner(Records(), relay_at(origin, auth_at(origin)), localize=str)
+        await owner.start()
+        try:
+            owner.warm()
+            owner.warm()
+            async with asyncio.timeout(3):
+                while owner._scope.active_task_names != ("activity",):
+                    await asyncio.sleep(0.01)
+            assert [path for path, _, _ in requests] == ["/", "/"]
+            assert all("authorization" not in headers for _, headers, _ in requests)
+            assert not any(body for _, _, body in requests)
+            assert len(connections) == 2
+
+            assert (await owner.send("Hello")).status == "completed"
+            assert len(connections) == 2 and not any(item.is_set() for item in connections)
+        finally:
+            await owner.close()
+
+
+async def test_failed_preconnection_leaves_the_first_message_and_shutdown_unaffected():
+    async with service(lambda _path, _writer: False) as (origin, _, connections):
+        owner = AgentChatOwner(Records(), relay_at(origin, auth_at(origin)), localize=str)
+        await owner.start()
+        try:
+            owner.warm()
+            async with asyncio.timeout(3):
+                while owner._scope.active_task_names != ("activity",):
+                    await asyncio.sleep(0.01)
+            assert connections
+            assert owner.snapshot.phase == "idle" and not owner.snapshot.messages
+        finally:
+            await owner.close()
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "::1"])
