@@ -20,31 +20,33 @@ from puripuly_heart.core.storage._windows_credential_lock import windows_credent
 
 _GEMINI_API_KEY = "gemini_api_key"
 _GEMINI_LEGACY_KEYS = ("gemini_transcribe_api_key", "google_api_key")
-_OBSERVATION_LIFETIME_S = 30.0
 
 _epoch = object()
 
 
+def forget_observed_secrets() -> None:
+    global _epoch
+    _epoch = object()
+
+
 @contextmanager
 def _writing() -> Iterator[None]:
-    global _epoch
     try:
         yield
     finally:
-        _epoch = object()
+        forget_observed_secrets()
 
 
 @dataclass(slots=True)
 class SecretObservation[T]:
-    clock: Callable[[], float] = time.monotonic
-    _seen: tuple[object, object, float, T] | None = field(init=False, default=None, repr=False)
+    _seen: tuple[object, object, T] | None = field(init=False, default=None, repr=False)
 
     def read(self, source: object, observe: Callable[[], T]) -> T:
         epoch, seen = _epoch, self._seen
-        if seen is not None and seen[0] is epoch and seen[1] == source and self.clock() < seen[2]:
-            return seen[3]
+        if seen is not None and seen[0] is epoch and seen[1] == source:
+            return seen[2]
         value = observe()
-        self._seen = (epoch, source, self.clock() + _OBSERVATION_LIFETIME_S, value)
+        self._seen = (epoch, source, value)
         return value
 
 

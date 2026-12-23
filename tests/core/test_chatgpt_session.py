@@ -29,7 +29,11 @@ from puripuly_heart.core.chatgpt.session import (
     ChatGptSession,
 )
 from puripuly_heart.core.diagnostics import DIAGNOSTIC_RECORD_ATTRIBUTE, normalize_diagnostic
-from puripuly_heart.core.storage.secrets import EncryptedFileSecretStore, InMemorySecretStore
+from puripuly_heart.core.storage.secrets import (
+    EncryptedFileSecretStore,
+    InMemorySecretStore,
+    forget_observed_secrets,
+)
 
 WINDOWS_CREDENTIAL_MANAGER_MAX_CHARS = 1280
 REAL_ACCESS_TOKEN_LENGTH = 2105
@@ -140,13 +144,12 @@ async def test_terminal_refresh_failure_signs_out_but_keeps_registration() -> No
     await session.close()
 
 
-def test_status_reads_storage_again_only_after_a_write_a_failure_or_a_while(
+def test_status_reads_storage_again_only_after_a_write_a_failure_or_a_request(
     tmp_path: Path,
 ) -> None:
     opened = 0
     broken = False
     path = tmp_path / "secrets.json"
-    now = [0.0]
 
     def store() -> EncryptedFileSecretStore:
         nonlocal opened
@@ -156,7 +159,6 @@ def test_status_reads_storage_again_only_after_a_write_a_failure_or_a_while(
         return EncryptedFileSecretStore(path, passphrase="synthetic")
 
     session = ChatGptSession(secret_store=store)
-    session._observed.clock = lambda: now[0]
 
     assert [session.status().signed_in for _ in range(3)] == [False] * 3
     assert opened == 1
@@ -173,10 +175,11 @@ def test_status_reads_storage_again_only_after_a_write_a_failure_or_a_while(
     assert session.status().signed_in is True
     path.write_text(signed_out, encoding="utf-8")
     assert session.status().signed_in is True
-    now[0] = 31.0
+    forget_observed_secrets()
     assert session.status().signed_in is False
 
-    now[0], broken = 62.0, True
+    broken = True
+    forget_observed_secrets()
     assert session.status().signed_in is None
     broken = False
     assert session.status().signed_in is False
