@@ -21,6 +21,9 @@ from .external_network import (
 
 OPENROUTER_APP_URL = "https://puripulyheart.salee.sarl"
 OPENROUTER_APP_TITLE = "PuriPuly-heart"
+KEEPALIVE_LIMITS = httpx.Limits(
+    max_connections=100, max_keepalive_connections=20, keepalive_expiry=45.0
+)
 
 
 def first_party_user_agent() -> str:

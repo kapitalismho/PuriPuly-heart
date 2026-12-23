@@ -81,6 +81,7 @@ class IndexTranslateProvider(LLMProvider):
                     tls=tls,
                     policy=policy,
                     timeout=self.timeout,
+                    limits=network_clients.KEEPALIVE_LIMITS,
                     headers={"User-Agent": "PuriPulyHeart", "Content-Type": "application/json"},
                 )
             return self._client
