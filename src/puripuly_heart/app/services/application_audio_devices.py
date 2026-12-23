@@ -5,6 +5,7 @@ from puripuly_heart.config.audio_host_api import normalize_input_host_api
 from puripuly_heart.core.audio.native_audio import (
     close_loopback_manager,
     import_sounddevice,
+    microphone_inventory,
     open_loopback_manager,
 )
 from puripuly_heart.core.diagnostic_validation import (
@@ -42,6 +43,7 @@ def safe_audio_device_label(value: object) -> str:
     return redact_text_for_sink(text, DIAGNOSTIC_SINK_PERSISTED_LOGS).text or ""
 
 
+@microphone_inventory()
 def enumerate_microphone_diagnostic_candidates(
     *, input_host_api: str, input_device: str, max_candidates: int
 ) -> tuple[AudioDiagnosticCandidate, ...]:
@@ -131,12 +133,13 @@ def enumerate_audio_devices(settings: object | None) -> dict:
     )
     result["selected_input_host_api"] = host_api
     try:
-        sd = import_sounddevice()
-
-        apis = sd.query_hostapis()
+        with microphone_inventory():
+            sd = import_sounddevice()
+            apis = sd.query_hostapis()
+            devices = sd.query_devices()
         profile = normalize_input_host_api(host_api)
         result["host_apis"] = [str(api.get("name", "")) for api in apis]
-        for device in sd.query_devices():
+        for device in devices:
             if int(device.get("max_input_channels", 0) or 0) <= 0:
                 continue
             index = int(device.get("hostapi", -1) or 0)

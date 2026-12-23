@@ -17,7 +17,12 @@ from puripuly_heart.core.audio.format import (
     AudioCaptureSpan,
     AudioFrameF32,
 )
-from puripuly_heart.core.audio.native_audio import import_sounddevice, native_audio_lock
+from puripuly_heart.core.audio.native_audio import (
+    close_input_stream,
+    import_sounddevice,
+    native_audio_lock,
+    open_input_stream,
+)
 from puripuly_heart.core.diagnostics import exception_diagnostics
 from puripuly_heart.core.messages import ErrorDiagnostics
 from puripuly_heart.core.owned_thread import run_owned_thread_call
@@ -678,8 +683,7 @@ class SoundDeviceAudioSource(AudioSource):
                 auto_convert=self.wasapi_auto_convert,
             )
 
-        with native_audio_lock:
-            stream = sd.InputStream(**stream_kwargs)
+        stream = open_input_stream(sd, **stream_kwargs)
         self._stream = stream
         try:
             actual_sample_rate_hz = int(stream.samplerate)
@@ -816,8 +820,7 @@ class SoundDeviceAudioSource(AudioSource):
         except Exception as exc:
             failures.append(exc)
         try:
-            with native_audio_lock:
-                self._stream.close()
+            close_input_stream(self._stream)
         except Exception as exc:
             failures.append(exc)
         else:
