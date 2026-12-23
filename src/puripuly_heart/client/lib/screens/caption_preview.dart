@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../captions/caption_slot_view.dart';
 import '../captions/plan.dart';
+import '../captions/renderer.dart';
 import '../captions/scene.dart';
 import '../ui/fonts.dart';
 
@@ -168,20 +169,27 @@ class DesktopCaption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final translated = lines.elementAtOrNull(1);
     final plan = CaptionPlanner().plan(
       CaptionScene(
         blocks: [
-          CaptionBlock.fromJson({
-            'id': '',
-            'occupant_key': '',
-            'appearance_seq': 0,
-            'channel': 'peer',
-            'speaker_style': 'gold',
-            'block_variant': 'finalized',
-            'secondary_enabled': lines.length > 1,
-            ..._text('primary', lines.first),
-            ..._text('secondary', lines.elementAtOrNull(1)),
-          }, null),
+          CaptionBlock(
+            Block(
+              id: '',
+              occupantKey: '',
+              appearanceSeq: 0,
+              channel: BlockChannel.peer,
+              speakerStyle: SpeakerStyle.gold,
+              blockVariant: BlockVariant.finalized,
+              primaryText: _said[lines.first]!,
+              primaryLanguage: lines.first,
+              primaryReadings: _readings(lines.first),
+              secondaryEnabled: translated != null,
+              secondaryText: _said[translated] ?? '',
+              secondaryLanguage: translated,
+              secondaryReadings: _readings(translated),
+            ),
+          ),
         ],
       ),
       size: _window,
@@ -206,13 +214,17 @@ class DesktopCaption extends StatelessWidget {
     );
   }
 
-  Map<String, Object?> _text(String line, String? language) => {
-    '${line}_text': language == null ? '' : _said[language],
-    '${line}_language': language,
-    if (read.contains(language))
-      '${line}_readings': [
-        for (final (word, reading) in _spelled[language]!)
-          {'text': word, 'reading': reading.isEmpty ? null : reading},
-      ],
-  };
+  List<ReadingSpan>? _readings(String? language) {
+    if (!read.contains(language)) return null;
+    var end = 0;
+    return [
+      for (final (word, reading) in _spelled[language]!)
+        ReadingSpan(
+          start: end,
+          end: end += word.length,
+          text: word,
+          reading: reading.isEmpty ? null : reading,
+        ),
+    ];
+  }
 }

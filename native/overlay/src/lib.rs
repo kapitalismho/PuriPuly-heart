@@ -5,6 +5,7 @@ pub mod logging;
 pub mod manifest;
 pub mod openvr;
 pub mod photo;
+mod pipe;
 pub mod presentation;
 pub mod readings;
 pub mod renderer;

@@ -1,7 +1,8 @@
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc, Mutex,
@@ -384,9 +385,6 @@ fn block(
         secondary_enabled,
         primary_language: None,
         secondary_language: None,
-        update_id: None,
-        origin_wall_clock_ms: None,
-        session_scope: None,
         ..Default::default()
     }
 }
@@ -489,9 +487,6 @@ fn slot_block(
         secondary_enabled,
         primary_language: None,
         secondary_language: None,
-        update_id: None,
-        origin_wall_clock_ms: None,
-        session_scope: None,
         ..Default::default()
     }
 }
@@ -508,9 +503,6 @@ fn active_self_block(id: &str, primary_text: &str) -> OverlayPresentationBlock {
         secondary_enabled: true,
         primary_language: None,
         secondary_language: None,
-        update_id: None,
-        origin_wall_clock_ms: None,
-        session_scope: None,
         ..Default::default()
     }
 }
@@ -1214,9 +1206,7 @@ async fn spatial_locked_reanchors_only_for_unseen_drawable_turn_ids() {
         .await
         .unwrap();
 
-    let mut refreshed_a = block("self:A", "self", "A final", "translated final", true);
-    refreshed_a.session_scope = Some("refresh-nonce".to_string());
-    refreshed_a.update_id = Some("refresh-update".to_string());
+    let refreshed_a = block("self:A", "self", "A final", "translated final", true);
     runtime.apply_snapshot(presentation_snapshot(
         3,
         spatial_calibration(),
@@ -2346,15 +2336,13 @@ async fn runtime_correlates_allowlisted_presentation_stages_without_payload_data
     let renderer = CaptionRenderer::new_for_test().unwrap();
     let logger = test_logger("safe-presentation-correlation").await;
     let (mut bridge, server) = connect_test_bridge().await;
-    let mut unsafe_block = block(
+    let unsafe_block = block(
         "raw-user-identifier",
         "peer",
         "private caption transcript",
         "private translation payload",
         true,
     );
-    unsafe_block.update_id = Some("provider-payload-identifier".into());
-    unsafe_block.session_scope = Some("credential-like-session".into());
     let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot {
         revision: 934,
         calibration: OverlayPresentationCalibration::default(),
@@ -2427,8 +2415,6 @@ async fn runtime_correlates_allowlisted_presentation_stages_without_payload_data
         "raw-user-identifier",
         "private caption transcript",
         "private translation payload",
-        "provider-payload-identifier",
-        "credential-like-session",
     ] {
         assert!(!serialized.contains(prohibited));
     }
@@ -2881,7 +2867,6 @@ fn runtime_language_only_snapshot_redraws_without_slot_identity_reset() {
         true,
     );
     initial.primary_language = Some("ko".into());
-    initial.update_id = Some("update-stays".into());
     let mut updated = initial.clone();
     updated.primary_language = Some("ja".into());
     let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot {
@@ -2922,7 +2907,6 @@ fn runtime_language_only_snapshot_redraws_without_slot_identity_reset() {
     assert_eq!(slot.slot_entry_order, original_slot.slot_entry_order);
     assert_eq!(slot.occupant_key, original_slot.occupant_key);
     assert_eq!(slot.appearance_seq, original_slot.appearance_seq);
-    assert_eq!(slot.update_id, original_slot.update_id);
     assert_eq!(slot.primary_language.as_deref(), Some("ja"));
     assert_eq!(
         runtime.caption_blocks()[0].primary_language.as_deref(),
@@ -2950,9 +2934,6 @@ fn runtime_keeps_active_self_and_finalized_rows_visible_within_two_slot_cap() {
                 secondary_enabled: true,
                 primary_language: None,
                 secondary_language: None,
-                update_id: None,
-                origin_wall_clock_ms: None,
-                session_scope: None,
                 ..Default::default()
             },
         ],
@@ -6374,11 +6355,47 @@ async fn bridge_auth_failure_preserves_startup_error() {
 }
 
 #[test]
-fn cli_requires_config_argument_or_supported_flags() {
-    let output = Command::new(overlay_binary()).output().unwrap();
+fn cli_refuses_unknown_arguments() {
+    let output = Command::new(overlay_binary())
+        .arg("--unknown")
+        .output()
+        .unwrap();
 
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("usage:"));
+}
+
+#[test]
+fn cli_without_arguments_is_spoken_to_over_standard_input_and_output() {
+    let speak = |lines: &str| {
+        let mut child = Command::new(overlay_binary())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(lines.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+
+    assert_eq!(speak(""), (Some(0), String::new()));
+    let mismatch = r#"{"type":"start","contract":1,"surface":{"kind":"steamvr","compatibility":false,"log_directory":"logs"}}"#;
+    assert_eq!(
+        speak(&format!("{mismatch}\n")),
+        (
+            Some(10),
+            "{\"type\":\"failed\",\"reason\":\"contract_mismatch\"}\n".to_owned()
+        )
+    );
 }
 
 #[test]

@@ -68,12 +68,6 @@ pub struct OverlayPresentationBlock {
     #[serde(flatten)]
     pub readings: CaptionReadings,
     #[serde(default)]
-    pub update_id: Option<String>,
-    #[serde(default)]
-    pub origin_wall_clock_ms: Option<u64>,
-    #[serde(default)]
-    pub session_scope: Option<String>,
-    #[serde(default)]
     pub publication_scope: Option<String>,
     #[serde(default)]
     pub publication_generation: Option<u64>,
@@ -303,9 +297,6 @@ pub struct OverlaySlot {
     pub primary_language: Option<String>,
     pub secondary_language: Option<String>,
     pub readings: CaptionReadings,
-    pub update_id: Option<String>,
-    pub origin_wall_clock_ms: Option<u64>,
-    pub session_scope: Option<String>,
     pub speaker_style: Option<String>,
     pub slot_entry_order: u64,
 }
@@ -330,9 +321,6 @@ impl OverlaySlot {
             primary_language: block.primary_language.clone(),
             secondary_language: block.secondary_language.clone(),
             readings: block.readings.clone(),
-            update_id: block.update_id.clone(),
-            origin_wall_clock_ms: block.origin_wall_clock_ms,
-            session_scope: block.session_scope.clone(),
             speaker_style: block.speaker_style.clone(),
             slot_entry_order,
         }

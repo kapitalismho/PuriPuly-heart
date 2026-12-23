@@ -4,13 +4,18 @@ use std::io::ErrorKind;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use tokio::net::TcpStream;
+use tokio::time::Instant;
 use tokio_tungstenite::{
     connect_async_with_config,
     tungstenite::{protocol::WebSocketConfig, Message},
     MaybeTlsStream, WebSocketStream,
 };
 
+use crate::logging::OverlayLogger;
 use crate::manifest::{OverlayManifest, EXPECTED_CONTRACT_VERSION};
+use crate::openvr::RuntimeStopReason;
+use crate::pipe::Pipe;
+use crate::runtime::RuntimeFailure;
 use crate::state::{OverlayPresentationSnapshot, OverlayPrivateNotice};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,8 +49,15 @@ pub enum BridgeError {
     Disconnected,
 }
 
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+enum Transport {
+    Socket(Box<Socket>),
+    Pipe(Pipe),
+}
+
 pub struct BridgeClient {
-    stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    transport: Transport,
     overlay_instance_id: String,
     runtime_generation: u64,
 }
@@ -102,12 +114,20 @@ impl BridgeClient {
 
         Ok((
             Self {
-                stream,
+                transport: Transport::Socket(Box::new(stream)),
                 overlay_instance_id: manifest.overlay_instance_id.clone(),
                 runtime_generation: 1,
             },
             snapshot,
         ))
+    }
+
+    pub(crate) fn over_pipe(pipe: Pipe, overlay_instance_id: String) -> Self {
+        Self {
+            transport: Transport::Pipe(pipe),
+            overlay_instance_id,
+            runtime_generation: 1,
+        }
     }
 
     pub fn overlay_instance_id(&self) -> &str {
@@ -118,15 +138,74 @@ impl BridgeClient {
         self.runtime_generation
     }
 
-    pub async fn send_json(&mut self, payload: Value) -> Result<(), BridgeError> {
-        self.stream
+    pub(crate) async fn ready(&mut self, event: &Value) -> Result<(), BridgeError> {
+        match &mut self.transport {
+            Transport::Socket(stream) => Self::send_json(stream, event).await,
+            Transport::Pipe(pipe) => pipe.ready(),
+        }
+    }
+
+    pub(crate) async fn status(&mut self, payload: &Value) -> Result<(), BridgeError> {
+        match &mut self.transport {
+            Transport::Socket(stream) => Self::send_json(stream, payload).await,
+            Transport::Pipe(pipe) => {
+                pipe.log_status(payload);
+                Ok(())
+            }
+        }
+    }
+
+    pub(crate) fn applied(&mut self, revision: u64) -> Result<(), BridgeError> {
+        match &mut self.transport {
+            Transport::Socket(_) => Ok(()),
+            Transport::Pipe(pipe) => pipe.applied(revision),
+        }
+    }
+
+    pub(crate) fn stopping(&mut self, reason: RuntimeStopReason) -> Result<(), BridgeError> {
+        match &mut self.transport {
+            Transport::Socket(_) => Ok(()),
+            Transport::Pipe(pipe) => pipe.stopping(reason),
+        }
+    }
+
+    pub(crate) fn failed(
+        &mut self,
+        primary: &RuntimeFailure,
+        cleanup: Option<&RuntimeFailure>,
+    ) -> Result<(), BridgeError> {
+        match &mut self.transport {
+            Transport::Socket(_) => Ok(()),
+            Transport::Pipe(pipe) => pipe.failed(primary, cleanup),
+        }
+    }
+
+    pub(crate) async fn announce(
+        &self,
+        logger: &OverlayLogger,
+        event: &Value,
+    ) -> Result<(), BridgeError> {
+        match self.transport {
+            Transport::Socket(_) => logger
+                .emit_stdout_event(event)
+                .await
+                .map_err(|error| BridgeError::Connect(error.to_string())),
+            Transport::Pipe(_) => Ok(()),
+        }
+    }
+
+    async fn send_json(stream: &mut Socket, payload: &Value) -> Result<(), BridgeError> {
+        stream
             .send(Message::Text(payload.to_string().into()))
             .await
             .map_err(|error| BridgeError::Connect(error.to_string()))
     }
 
     pub async fn close(&mut self) -> Result<(), BridgeError> {
-        match self.stream.close(None).await {
+        let Transport::Socket(stream) = &mut self.transport else {
+            return Ok(());
+        };
+        match stream.close(None).await {
             Ok(()) => Ok(()),
             Err(tokio_tungstenite::tungstenite::Error::ConnectionClosed)
             | Err(tokio_tungstenite::tungstenite::Error::AlreadyClosed) => Ok(()),
@@ -146,23 +225,19 @@ impl BridgeClient {
             .and_then(Value::as_array)
             .filter(|times| times.len() == snapshot.blocks.len())
         {
-            let now = tokio::time::Instant::now();
-            let Ok(epoch) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-                return Ok(snapshot);
-            };
             for (block, expiry) in snapshot.blocks.iter_mut().zip(times) {
-                block.fade_deadline = expiry
-                    .as_u64()
-                    .map(|ms| Duration::from_millis(ms).saturating_sub(epoch))
-                    .filter(|remaining| *remaining <= Duration::from_millis(i32::MAX as u64))
-                    .and_then(|remaining| now.checked_add(remaining));
+                block.fade_deadline = expiry.as_u64().and_then(fade_deadline);
             }
         }
         Ok(snapshot)
     }
 
     pub async fn next_message(&mut self) -> Result<BridgeIncoming, BridgeError> {
-        let payload = Self::read_json_message(&mut self.stream).await?;
+        let stream = match &mut self.transport {
+            Transport::Socket(stream) => stream,
+            Transport::Pipe(pipe) => return pipe.next().await,
+        };
+        let payload = Self::read_json_message(stream).await?;
         let Value::Object(map) = payload else {
             return Err(BridgeError::Protocol(
                 "bridge payload must decode to an object".into(),
@@ -234,6 +309,14 @@ impl BridgeClient {
     }
 }
 
+pub(crate) fn fade_deadline(expires_at_ms: u64) -> Option<Instant> {
+    let epoch = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    let remaining = Duration::from_millis(expires_at_ms).saturating_sub(epoch);
+    (remaining <= Duration::from_millis(i32::MAX as u64))
+        .then(|| Instant::now().checked_add(remaining))
+        .flatten()
+}
+
 fn bridge_error_from_read_error(error: tokio_tungstenite::tungstenite::Error) -> BridgeError {
     match error {
         tokio_tungstenite::tungstenite::Error::ConnectionClosed
@@ -298,7 +381,7 @@ mod tests {
         });
         let (stream, _) = connect_async(format!("ws://{address}")).await.unwrap();
         let mut client = BridgeClient {
-            stream,
+            transport: Transport::Socket(Box::new(stream)),
             overlay_instance_id: "test-overlay".into(),
             runtime_generation: 1,
         };
@@ -365,7 +448,7 @@ mod tests {
             });
             let (stream, _) = connect_async(format!("ws://{address}")).await.unwrap();
             let mut client = BridgeClient {
-                stream,
+                transport: Transport::Socket(Box::new(stream)),
                 overlay_instance_id: "test-overlay".into(),
                 runtime_generation: 1,
             };

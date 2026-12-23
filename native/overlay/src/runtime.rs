@@ -1,12 +1,13 @@
 use std::collections::VecDeque;
 use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::FutureExt;
 use serde_json::json;
+use puripuly_messages::renderer::Surface;
 use thiserror::Error;
 use tokio::io::{self, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -21,6 +22,7 @@ use crate::manifest::{
     validate_manifest, HandoffExperiment, OverlayManifest, QuietTailProfile,
     EXPECTED_CONTRACT_VERSION,
 };
+use crate::pipe::Pipe;
 use crate::openvr::{
     perform_startup_preflight, OpenVrEventClass, OpenVrOverlay, OpenVrRuntimeEvent,
     OpenVrStartupPreflightError, OverlayFrameSubmitter, RuntimeStopReason, SpatialReanchorOutcome,
@@ -623,7 +625,7 @@ impl PresentationRuntime {
             reliable_delivery_failures: self.reliable_delivery_failures,
         });
         bridge
-            .send_json(projection.payload)
+            .status(&projection.payload)
             .await
             .map_err(|error| RuntimeFailure::Bridge(error.to_string()))
     }
@@ -848,11 +850,11 @@ impl PresentationRuntime {
             }
         });
         bridge
-            .send_json(ready_event.clone())
+            .ready(&ready_event)
             .await
             .map_err(|error| RuntimeFailure::Bridge(error.to_string()))?;
-        logger
-            .emit_stdout_event(&ready_event)
+        bridge
+            .announce(logger, &ready_event)
             .await
             .map_err(|error| RuntimeFailure::Bridge(error.to_string()))?;
         self.ready = true;
@@ -1490,8 +1492,8 @@ impl PresentationRuntime {
                     .await
                     .map_err(|error| RuntimeFailure::Bridge(error.to_string()))?;
                 self.handle_bridge_loss_for_test().await?;
-                logger
-                    .emit_stdout_event(&json!({
+                bridge
+                    .announce(logger, &json!({
                         "type": "runtime_error",
                         "failure_reason": "runtime_disconnected"
                     }))
@@ -2242,7 +2244,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             let terminal_status = self
                 .emit_terminal_status(bridge, primary_failure_reason, cleanup_failure_reason)
                 .await;
-            let _ = logger.emit_stdout_event(&json!({
+            let _ = bridge.announce(logger, &json!({
                 "type": if self.runtime.ready_sent() { "runtime_error" } else { "startup_error" },
                 "overlay_instance_id": bridge.overlay_instance_id(),
                 "runtime_generation": bridge.runtime_generation(),
@@ -2256,12 +2258,17 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                 "evidence_state": if terminal_status.is_ok() { "retained" } else { "incomplete" },
             })).await;
         }
+        if let Err(primary) = &result {
+            let _ = bridge.failed(primary, cleanup_result.as_ref().err());
+        } else if let Err(cleanup) = &cleanup_result {
+            let _ = bridge.failed(cleanup, None);
+        }
         let outcome = match result {
             Err(primary) => Err(primary),
             Ok(()) => match cleanup_result {
                 Err(cleanup) => Err(cleanup),
-                Ok(()) => logger
-                    .emit_stdout_event(&json!({
+                Ok(()) => bridge
+                    .announce(logger, &json!({
                         "type": "shutdown_complete",
                         "overlay_instance_id": bridge.overlay_instance_id(),
                         "runtime_generation": bridge.runtime_generation(),
@@ -2623,7 +2630,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         bridge: &mut BridgeClient,
         logger: &OverlayLogger,
     ) -> Result<(), RuntimeFailure> {
-        if let Err(error) = self.pump_openvr_events(logger, bridge).await {
+        if let Err(error) = self.pump_openvr_events(bridge, logger).await {
             return self.finish_run(bridge, logger, Err(error)).await;
         }
         if self.runtime.is_stopped() {
@@ -2657,6 +2664,10 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         if self.runtime.is_stopped() {
             return self.finish_run(bridge, logger, Ok(())).await;
         }
+        if let Err(error) = bridge.applied(self.runtime.state().snapshot().revision) {
+            let failure = RuntimeFailure::Bridge(error.to_string());
+            return self.finish_run(bridge, logger, Err(failure)).await;
+        }
         if let Err(error) = self.reconcile_fresh_schedules(logger).await {
             return self.finish_run(bridge, logger, Err(error)).await;
         }
@@ -2666,8 +2677,8 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
 
     async fn pump_openvr_events(
         &mut self,
+        bridge: &mut BridgeClient,
         logger: &OverlayLogger,
-        bridge: &BridgeClient,
     ) -> Result<(), RuntimeFailure> {
         let events = {
             let openvr = self.openvr.as_mut().expect("active OpenVR session");
@@ -2704,8 +2715,11 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             self.retry_sender = None;
             self.retry_receiver.close();
             self.runtime.shutdown_presentation();
-            let admission = logger
-                .emit_stdout_event(&json!({
+            bridge
+                .stopping(reason)
+                .map_err(|error| RuntimeFailure::Bridge(error.to_string()))?;
+            let admission = bridge
+                .announce(logger, &json!({
                     "type": "runtime_stop_requested",
                     "overlay_instance_id": bridge.overlay_instance_id(),
                     "runtime_generation": bridge.runtime_generation(),
@@ -2788,7 +2802,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             .is_some_and(|renderer| renderer.presentation_backend() != PresentationBackend::Test);
         loop {
             self.flush_retry_diagnostics(bridge, logger).await;
-            self.pump_openvr_events(logger, bridge).await?;
+            self.pump_openvr_events(bridge, logger).await?;
             if self.runtime.is_stopped() {
                 return Ok(());
             }
@@ -2911,11 +2925,12 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                         .await?;
                     continue;
                 }
-                let current_handoff_due = matches!(
-                    &message,
-                    Ok(BridgeIncoming::Snapshot(snapshot))
-                        if snapshot.revision > self.runtime.state().snapshot().revision
-                );
+                let scene = match &message {
+                    Ok(BridgeIncoming::Snapshot(snapshot)) => Some(snapshot.revision),
+                    _ => None,
+                };
+                let current_handoff_due = scene
+                    .is_some_and(|revision| revision > self.runtime.state().snapshot().revision);
                 if !self.runtime.admit_bridge_message(message, bridge, logger).await? {
                     if self.runtime.is_stopped() {
                         return Ok(());
@@ -2937,7 +2952,13 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                             PresentationCauseKind::ActiveRetryIntent,
                         ));
                 }
-                let outcome = match self.present_due_frame(bridge, logger).await {
+                let presented = self.present_due_frame(bridge, logger).await;
+                if let (Ok(_), Some(revision)) = (&presented, scene) {
+                    bridge
+                        .applied(revision)
+                        .map_err(|error| RuntimeFailure::Bridge(error.to_string()))?;
+                }
+                let outcome = match presented {
                     Ok(Some(outcome)) => outcome,
                     Ok(None) => {
                         self.remove_temporary_intent_causes(&captured_schedules);
@@ -3101,16 +3122,119 @@ async fn run_with_manifest_and_profile(
 
         let initialized = initialize_and_connect_runtime(&manifest, async {
             perform_startup_preflight().map_err(startup_error_from_preflight)?;
-            initialize_runtime_resources(&manifest, &logger).await
+            initialize_runtime_resources(&manifest.overlay_instance_id, &logger).await
         })
         .await;
-        let ((renderer, openvr, motion), mut bridge, snapshot) = match initialized {
+        let (resources, bridge, snapshot) = match initialized {
             Ok(initialized) => initialized,
             Err(error) => {
                 emit_startup_failure(&logger, &error).await;
                 break 'runtime error.exit_code();
             }
         };
+        let captions = Captions {
+            resources,
+            snapshot,
+            log_directory: PathBuf::from(&manifest.log_dir),
+            quiet_tail_profile,
+            handoff_experiment,
+        };
+        captions.present(bridge, &logger).await
+    };
+    if logger.shutdown().is_err() && exit_code == 0 {
+        1
+    } else {
+        exit_code
+    }
+}
+
+async fn run_over_pipe() -> i32 {
+    let mut pipe = match Pipe::over_stdio() {
+        Ok(pipe) => pipe,
+        Err(error) => {
+            eprintln!("[overlay][ERROR] standard input and output unavailable: {error}");
+            return 1;
+        }
+    };
+    let logger = match OverlayLogger::open("").await {
+        Ok(logger) => logger,
+        Err(error) => {
+            eprintln!("[overlay][ERROR] failed to initialize logging: {error}");
+            return 1;
+        }
+    };
+    let instance = std::process::id().to_string();
+    let exit_code = match prepare_over_pipe(&mut pipe, &instance, &logger).await {
+        Ok(Some(captions)) => {
+            captions
+                .present(BridgeClient::over_pipe(pipe, instance), &logger)
+                .await
+        }
+        Ok(None) => 0,
+        Err(error) => {
+            emit_startup_failure(&logger, &error).await;
+            let _ = pipe.failed_to_start(&error);
+            error.exit_code()
+        }
+    };
+    let _ = logger.shutdown();
+    exit_code
+}
+
+async fn prepare_over_pipe(
+    pipe: &mut Pipe,
+    instance: &str,
+    logger: &OverlayLogger,
+) -> Result<Option<Captions>, StartupError> {
+    let Some(start) = pipe.start().await? else {
+        return Ok(None);
+    };
+    let Surface::Steamvr {
+        compatibility,
+        log_directory,
+    } = start.surface
+    else {
+        return Err(StartupError::Manifest(
+            "this program draws SteamVR captions only".into(),
+        ));
+    };
+    let (quiet_tail_profile, handoff_experiment) = if compatibility {
+        (QuietTailProfile::P05, HandoffExperiment::Off)
+    } else {
+        let experiment = resolve_handoff_experiment_from_env()?;
+        (resolve_quiet_tail_profile_from_env(experiment)?, experiment)
+    };
+    perform_startup_preflight().map_err(startup_error_from_preflight)?;
+    let resources = initialize_runtime_resources(instance, logger).await?;
+    let scene = pipe.first_scene().await.map_err(startup_error_from_bridge_error)?;
+    Ok(scene.map(|snapshot| Captions {
+        resources,
+        snapshot,
+        log_directory,
+        quiet_tail_profile,
+        handoff_experiment,
+    }))
+}
+
+type RuntimeResources = (CaptionRenderer, OpenVrOverlay, CaptionMotion);
+
+struct Captions {
+    resources: RuntimeResources,
+    snapshot: OverlayPresentationSnapshot,
+    log_directory: PathBuf,
+    quiet_tail_profile: QuietTailProfile,
+    handoff_experiment: HandoffExperiment,
+}
+
+impl Captions {
+    async fn present(self, mut bridge: BridgeClient, logger: &OverlayLogger) -> i32 {
+        let Self {
+            resources: (renderer, openvr, motion),
+            snapshot,
+            log_directory,
+            quiet_tail_profile,
+            handoff_experiment,
+        } = self;
 
         #[cfg(windows)]
         {
@@ -3133,22 +3257,22 @@ async fn run_with_manifest_and_profile(
         );
         owner.runtime.configure_caption_motion(motion);
         owner.configure_caption_motion_trace(
-            Path::new(&manifest.log_dir),
+            &log_directory,
             std::env::var_os("PURIPULY_CAPTION_MOTION_TRACE").as_deref(),
         );
-        let runtime_result = owner.run(&mut bridge, &logger).await;
+        let runtime_result = owner.run(&mut bridge, logger).await;
         let reached_ready = owner.runtime().ready_sent();
         let _ = bridge.close().await;
 
         if let Err(error) = runtime_result.as_ref() {
             if !reached_ready {
                 let startup_error = startup_error_from_runtime_failure(error.clone());
-                emit_startup_failure(&logger, &startup_error).await;
-                break 'runtime startup_error.exit_code();
+                emit_startup_failure(logger, &startup_error).await;
+                return startup_error.exit_code();
             }
         }
 
-        break 'runtime match runtime_result {
+        match runtime_result {
             Ok(()) => 0,
             Err(RuntimeFailure::RuntimeDisconnected) => 1,
             Err(error) => {
@@ -3159,8 +3283,8 @@ async fn run_with_manifest_and_profile(
                         owner.runtime().state().snapshot().revision,
                     ))
                     .await;
-                let _ = logger
-                    .emit_stdout_event(&json!({
+                let _ = bridge
+                    .announce(logger, &json!({
                         "type": "runtime_error",
                         "failure_reason": error.failure_reason(),
                         "native_failure": error.native_failure(),
@@ -3168,12 +3292,7 @@ async fn run_with_manifest_and_profile(
                     .await;
                 1
             }
-        };
-    };
-    if logger.shutdown().is_err() && exit_code == 0 {
-        1
-    } else {
-        exit_code
+        }
     }
 }
 
@@ -3200,9 +3319,13 @@ pub async fn run_cli(args: &[String]) -> i32 {
         return 0;
     }
 
+    if args.len() == 1 {
+        return run_over_pipe().await;
+    }
+
     if args.len() != 3 || args[1] != "--config" {
         eprintln!(
-            "usage: PuriPulyHeartOverlay --config <manifest.json> | --check-startup-contract | --version"
+            "usage: PuriPulyHeartOverlay [--config <manifest.json> | --check-startup-contract | --version]"
         );
         return 2;
     }
@@ -3301,11 +3424,11 @@ impl CaptionMotion {
 }
 
 async fn initialize_runtime_resources(
-    manifest: &OverlayManifest,
+    overlay_instance_id: &str,
     logger: &OverlayLogger,
-) -> Result<(CaptionRenderer, OpenVrOverlay, CaptionMotion), StartupError> {
+) -> Result<RuntimeResources, StartupError> {
     let openvr =
-        OpenVrOverlay::new(&manifest.overlay_instance_id).map_err(startup_error_from_openvr)?;
+        OpenVrOverlay::new(overlay_instance_id).map_err(startup_error_from_openvr)?;
     let mut motion = CaptionMotion::select(
         std::env::var_os("PURIPULY_CAPTION_MOTION").as_deref(),
         openvr.display_refresh_rate_hz(),
@@ -4232,9 +4355,6 @@ mod tests {
             secondary_enabled,
             primary_language: None,
             secondary_language: None,
-            update_id: None,
-            origin_wall_clock_ms: None,
-            session_scope: None,
             ..Default::default()
         }
     }
@@ -4257,9 +4377,6 @@ mod tests {
             secondary_enabled: true,
             primary_language: None,
             secondary_language: None,
-            update_id: None,
-            origin_wall_clock_ms: None,
-            session_scope: None,
             ..Default::default()
         }
     }
