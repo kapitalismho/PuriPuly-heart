@@ -529,6 +529,65 @@ async def test_backend_close_can_retry_after_runtime_shutdown_failure(tmp_path: 
     assert runtime.deactivations == ["self"]
 
 
+@pytest.mark.parametrize(
+    ("text", "confirmed_attempt", "outcome", "decoded"),
+    [
+        ("hello", 1, "final", [160]),
+        ("hello", None, "final", [160, 320]),
+        ("hello", 2, "final", [160, 320]),
+        ("", 1, "empty", [160, 320]),
+        ("leşme", 1, "suppressed", [160, 320]),
+    ],
+)
+async def test_confirmed_self_preview_is_the_final_without_another_decode(
+    text, confirmed_attempt, outcome, decoded, tmp_path
+):
+    runtime = FakeSharedGpuRuntime()
+    runtime.model_arch = "qwen3_asr"
+    runtime.preview_available = True
+    runtime.text = text
+    backend = LocalGpuSTTBackend(
+        runtime=runtime,
+        channel="self",
+        model_path=tmp_path / "model.gguf",
+        model_id=LOCAL_QWEN_GPU_MODEL_ID,
+        device_id="vk:0",
+        language_hint="ko",
+    )
+    session = await backend.open_session(projection=SCOPED_PROJECTION)
+    events = session.turn_events()
+    turn = _scoped_request(1, channel="self")
+    try:
+        await session.begin_turn(turn)
+        await session.send_turn_audio(
+            turn.identity, bytes(320), payload_sequence=1, source_ranges=(), context_only=False
+        )
+        session.request_preview(turn.identity, budget_ms=224)
+        await asyncio.gather(*session._tasks)
+        if text == "hello":
+            assert isinstance(await asyncio.wait_for(anext(events), 1), STTProviderTurnUpdate)
+        await session.send_turn_audio(
+            turn.identity, bytes(320), payload_sequence=2, source_ranges=(), context_only=False
+        )
+        if confirmed_attempt is not None:
+            session.confirm_preview(turn.identity, attempt=confirmed_attempt)
+        await session.seal_turn(
+            turn.identity,
+            sealed_content_ranges=(),
+            seal_reason="silence",
+            observed_trailing_silence_ms=400,
+        )
+        final = await asyncio.wait_for(anext(events), 1)
+        assert isinstance(final, STTProviderTurnTerminal)
+        assert final.outcome == outcome
+        assert final.text == (text if outcome == "final" else "")
+        assert final.from_preview is (len(decoded) == 1)
+        assert [samples.size for _, samples, _, _ in runtime.submissions] == decoded
+    finally:
+        await session.close()
+        await backend.close()
+
+
 @pytest.mark.parametrize("model_id", [COHERE_GPU_MODEL_ID, LOCAL_QWEN_GPU_MODEL_ID])
 @pytest.mark.parametrize("channel", ["peer", "self"])
 @pytest.mark.parametrize("busy", [False, True])
@@ -607,9 +666,8 @@ async def test_preview_yields_to_other_final_and_preserves_language_policy(
         assert isinstance(final, STTProviderTurnTerminal)
         assert final.text == ("self-3" if repeated else f"{channel}-2")
         if repeated:
-            padding = bytes(3584 * 2)
             combined = bytes(320) + b"\x00\x40" * 160
-            assert decoded == [bytes(320) + padding, combined + padding, combined]
+            assert decoded == [bytes(320), combined, combined]
         else:
             assert decoded == [bytes(320), bytes(320)]
         assert [run.language for run in final.final_language_runs] == (
