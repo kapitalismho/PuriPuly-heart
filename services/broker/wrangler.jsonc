@@ -19,9 +19,6 @@
       "migrations_dir": "../agent-relay/migrations"
     }
   ],
-  "services": [
-    { "binding": "SELF", "service": "puripuly-heart-broker" }
-  ],
   "durable_objects": {
     "bindings": [
       { "name": "US_EGRESS", "class_name": "UsEgress" }
