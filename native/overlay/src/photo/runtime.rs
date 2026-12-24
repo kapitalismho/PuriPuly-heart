@@ -1,8 +1,10 @@
 #[cfg(windows)]
 use super::compositor::PhotoCompositor;
 use super::worker::RunningImageWorker;
-use serde_json::json;
+use puripuly_messages::photo::{FromPhoto, PreparedFiles};
+use serde_json::{json, Value};
 use std::collections::{HashSet, VecDeque};
+use std::future::Future;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -10,7 +12,7 @@ use super::bridge::{PhotoBridge, PhotoIncoming};
 use super::image::{
     PhotoImageBoundary, PhotoImageOutput, PhotoImageResult, PhotoImageWorker, PhotoTexture,
 };
-use super::manifest::{PhotoBackend, PhotoError, PhotoManifest, PHOTO_PROTOCOL_VERSION};
+use super::manifest::{PhotoBackend, PhotoError, PhotoManifest, PhotoSetup, PHOTO_PROTOCOL_VERSION};
 use super::prepare::{PreparationCompletion, PreparationWorker, PrepareCompletion, SourceCompletion, SourceMetadataCompletion, SourceRequest};
 use super::state::{PhotoState, SnapshotAdmission};
 use super::interaction::{HapticCue, PhotoInteraction};
@@ -22,11 +24,11 @@ use crate::openvr::{
     OpenVrEventClass, OpenVrOverlay, OpenVrSession, OverlayFrameSubmitter,
 };
 
-pub fn surface_identity(manifest: &PhotoManifest, surface: &str) -> String {
+pub fn surface_identity(setup: &PhotoSetup, surface: &str) -> String {
     format!(
         "photo.{}.g{}.p{}.{}",
-        manifest.instance_id,
-        manifest.generation,
+        setup.instance_id,
+        setup.generation,
         std::process::id(),
         surface
     )
@@ -42,12 +44,12 @@ pub struct PhotoOpenVrSurfaces {
 }
 
 impl PhotoOpenVrSurfaces {
-    pub fn new(manifest: &PhotoManifest) -> Result<Self, PhotoError> {
+    pub fn new(manifest: &PhotoSetup) -> Result<Self, PhotoError> {
         let session = OpenVrSession::new().map_err(|_| PhotoError::OpenVr)?;
         Self::in_session(manifest, session)
     }
 
-    pub(crate) fn in_session(manifest: &PhotoManifest, session: OpenVrSession) -> Result<Self, PhotoError> {
+    pub(crate) fn in_session(manifest: &PhotoSetup, session: OpenVrSession) -> Result<Self, PhotoError> {
         let icon = OpenVrOverlay::in_session(&session, &surface_identity(manifest, "icon"))
             .map_err(|_| PhotoError::OpenVr)?;
         let photo = OpenVrOverlay::in_session(&session, &surface_identity(manifest, "photo"))
@@ -188,7 +190,7 @@ pub struct PhotoRuntime {
 }
 
 impl PhotoRuntime {
-    pub fn new(manifest: &PhotoManifest) -> Result<(Self, PhotoImageWorker), PhotoError> {
+    pub fn new(manifest: &PhotoSetup) -> Result<(Self, PhotoImageWorker), PhotoError> {
         manifest.validate()?;
         let mut backend = match manifest.backend {
             PhotoBackend::Probe => Backend::Probe,
@@ -301,19 +303,19 @@ impl PhotoRuntime {
 
     pub async fn run(
         mut self,
-        manifest: &PhotoManifest,
+        manifest: &PhotoSetup,
         worker: PhotoImageWorker,
+        connect: impl Future<Output = Result<(PhotoBridge, PhotoIncoming), PhotoError>>,
     ) -> Result<(), PhotoError> {
         #[cfg(windows)]
         if let Some(compositor) = &mut self.compositor {
             compositor.warm_up().await?;
         }
-        let (mut bridge, first) =
-            tokio::time::timeout(Duration::from_secs(10), PhotoBridge::connect(manifest))
-                .await
-                .map_err(|_| PhotoError::Bridge)??;
+        let (mut bridge, first) = tokio::time::timeout(Duration::from_secs(10), connect)
+            .await
+            .map_err(|_| PhotoError::Bridge)??;
         self.receive(first, &mut bridge).await?;
-        bridge.send(json!({"type": "photo_ready"})).await?;
+        bridge.send(&FromPhoto::Ready).await?;
         println!(
             "{}",
             json!({
@@ -348,9 +350,7 @@ impl PhotoRuntime {
         self.texture = None;
         outcome?;
         drop(self);
-        bridge
-            .send(json!({"type": "photo_shutdown_complete"}))
-            .await?;
+        bridge.send(&FromPhoto::ShutdownComplete).await?;
         println!(
             "{}",
             json!({
@@ -419,7 +419,7 @@ impl PhotoRuntime {
             self.texture = Some(texture);
             self.texture_updated = true;
             if let Some(photo) = self.state.photo() {
-                println!("{}", json!({
+                debug_stage(self.debug_controls, || json!({
                     "type":"photo_image_stage", "photo_id":photo.photo_id, "attempt_id":photo.attempt_id,
                     "stage":"composed", "elapsed_ms":pending.started.elapsed().as_secs_f64() * 1000.0,
                     "block_count":pending.block_count, "original_uploads":compositor.original_uploads,
@@ -510,11 +510,12 @@ impl PhotoRuntime {
                         }
                     }
                 }
-                bridge.send(json!({
-                    "type": "photo_state_received", "photo_id": photo.map(|photo| &photo.photo_id),
-                    "attempt_id": photo.map_or(0, |photo| photo.attempt_id), "revision": snapshot.revision,
-                    "block_count": photo.map_or(0, |photo| photo.blocks.len()),
-                })).await?;
+                bridge.send(&FromPhoto::StateReceived {
+                    photo_id: photo.map(|photo| photo.photo_id.clone()),
+                    attempt_id: photo.map_or(0, |photo| photo.attempt_id),
+                    revision: snapshot.revision,
+                    block_count: photo.map_or(0, |photo| photo.blocks.len()),
+                }).await?;
                 self.render_frame(bridge).await?;
             }
             PhotoIncoming::Prepare(request) => {
@@ -526,32 +527,18 @@ impl PhotoRuntime {
                         && photo.path == request.source_path
                         && photo.expected_file_id == request.expected_file_id
                 });
-                if !current {
-                    bridge
-                        .send(
-                            json!({"type": "photo_prepare_failed", "photo_id": request.photo_id,
-                        "attempt_id": request.attempt_id, "code": "preparation_not_current"}),
-                        )
-                        .await?;
-                    return Ok(true);
-                }
-                if self.preparation_started {
-                    bridge
-                        .send(
-                            json!({"type": "photo_prepare_failed", "photo_id": request.photo_id,
-                        "attempt_id": request.attempt_id, "code": "preparation_already_started"}),
-                        )
-                        .await?;
-                    return Ok(true);
-                }
-                self.preparation_started = true;
                 let photo_id = request.photo_id.clone();
                 let attempt_id = request.attempt_id;
-                if let Err(code) = self.preparation.start(request) {
-                    bridge
-                        .send(json!({"type": "photo_prepare_failed", "photo_id": photo_id,
-                        "attempt_id": attempt_id, "code": code}))
-                        .await?;
+                let started = if !current {
+                    Err("preparation_not_current")
+                } else if self.preparation_started {
+                    Err("preparation_already_started")
+                } else {
+                    self.preparation_started = true;
+                    self.preparation.start(request)
+                };
+                if let Err(code) = started {
+                    bridge.send(&prepare_failed(photo_id, attempt_id, code)).await?;
                 }
             }
             PhotoIncoming::DebugPreviewSource { photo_id } => {
@@ -574,7 +561,7 @@ impl PhotoRuntime {
                     .is_some_and(|photo| photo.photo_id == photo_id && photo.can_pull())
                     && self.pulls.insert(event_id.clone())
                 {
-                    bridge.send(json!({"type": "photo_pull", "photo_id": photo_id, "event_id": event_id})).await?;
+                    bridge.send(&FromPhoto::Pull { photo_id, event_id }).await?;
                 }
             }
             PhotoIncoming::ProbeHide { photo_id } => {
@@ -586,9 +573,7 @@ impl PhotoRuntime {
                     .photo()
                     .is_some_and(|photo| photo.photo_id == photo_id && photo.visible)
                 {
-                    bridge
-                        .send(json!({"type": "photo_hidden", "photo_id": photo_id}))
-                        .await?;
+                    bridge.send(&FromPhoto::Hidden { photo_id }).await?;
                 }
             }
             PhotoIncoming::Haptic {
@@ -679,6 +664,7 @@ impl PhotoRuntime {
                     self.quiesce_request = Some((request_id, false));
                 }
             }
+            PhotoIncoming::Start(_) => return Err(PhotoError::Protocol),
             PhotoIncoming::Shutdown => return Ok(false),
         }
         Ok(true)
@@ -688,7 +674,7 @@ impl PhotoRuntime {
         if self.interaction.quiescent() {
             if let Some((request_id, acknowledged)) = &mut self.quiesce_request {
                 if !*acknowledged {
-                    bridge.send(json!({"type":"photo_debug_quiescent", "request_id":request_id})).await?;
+                    bridge.send(&FromPhoto::DebugQuiescent { request_id: request_id.clone() }).await?;
                     *acknowledged = true;
                 }
             }
@@ -828,7 +814,7 @@ impl PhotoRuntime {
                 if self.input.is_some() {
                     self.interaction_input(self.input, Instant::now(), bridge).await?;
                 }
-                println!("{}", json!({
+                debug_stage(self.debug_controls, || json!({
                     "type":"photo_image_stage", "stage":"display_source_ready", "local_preview":true,
                     "before_authorization":self.state.photo().is_some_and(|photo| photo.attempt_id == 0),
                 }));
@@ -859,33 +845,26 @@ impl PhotoRuntime {
                 && photo.expected_file_id == request.expected_file_id
         }) {
             drop(completion.result);
-            bridge
-                .send(
-                    json!({"type": "photo_prepare_failed", "photo_id": request.photo_id,
-                "attempt_id": request.attempt_id, "code": "preparation_cancelled"}),
-                )
-                .await?;
-            return Ok(());
+            let failed = prepare_failed(request.photo_id, request.attempt_id, "preparation_cancelled");
+            return bridge.send(&failed).await;
         }
         match completion.result {
             Ok(mut prepared) => {
-                bridge.send(json!({
-                    "type": "photo_prepared", "photo_id": request.photo_id, "attempt_id": request.attempt_id,
-                    "source_path": prepared.source_path, "jpeg_path": prepared.jpeg_path,
-                    "width": prepared.original.width(), "height": prepared.original.height(),
-                    "scale": prepared.scale, "offset_x": prepared.offset_x, "offset_y": prepared.offset_y,
-                    "preparation_ms": prepared.preparation_ms,
-                    "decode_ms": prepared.decode_ms, "resize_ms": prepared.resize_ms,
-                    "jpeg_ms": prepared.jpeg_ms,
+                bridge.send(&FromPhoto::Prepared(PreparedFiles {
+                    photo_id: request.photo_id.clone(),
+                    attempt_id: request.attempt_id,
+                    source_path: prepared.source_path.clone(),
+                    jpeg_path: prepared.jpeg_path.clone(),
+                    width: prepared.original.width(),
+                    height: prepared.original.height(),
+                    scale: prepared.scale,
+                    offset_x: prepared.offset_x,
+                    offset_y: prepared.offset_y,
+                    preparation_ms: prepared.preparation_ms,
+                    decode_ms: prepared.decode_ms,
+                    resize_ms: prepared.resize_ms,
+                    jpeg_ms: prepared.jpeg_ms,
                 })).await?;
-                println!(
-                    "{}",
-                    json!({
-                        "type": "photo_image_prepared", "photo_id": request.photo_id, "attempt_id": request.attempt_id,
-                        "preparation_ms": prepared.preparation_ms, "decode_ms": prepared.decode_ms,
-                        "resize_ms": prepared.resize_ms, "jpeg_ms": prepared.jpeg_ms,
-                    })
-                );
                 let prepared_source = prepared.source_path.to_string_lossy().into_owned();
                 #[cfg(windows)]
                 if prepared.working.is_some() {
@@ -903,12 +882,7 @@ impl PhotoRuntime {
                 prepared.hand_off();
             }
             Err(code) => {
-                bridge
-                    .send(
-                        json!({"type": "photo_prepare_failed", "photo_id": request.photo_id,
-                "attempt_id": request.attempt_id, "code": code}),
-                    )
-                    .await?
+                bridge.send(&prepare_failed(request.photo_id, request.attempt_id, code)).await?
             }
         }
         Ok(())
@@ -948,13 +922,6 @@ impl PhotoRuntime {
                 return Ok(());
             }
             PhotoImageOutput::FontReady { font } => {
-                println!(
-                    "{}",
-                    json!({
-                        "type":"photo_image_stage","stage":"typesetter_ready",
-                        "family":font.family,"source":font.source,"ink_ratio":font.ink_ratio,
-                    })
-                );
                 #[cfg(windows)]
                 if let Some(compositor) = &mut self.compositor {
                     compositor.set_font(font);
@@ -965,27 +932,21 @@ impl PhotoRuntime {
                 rect,
                 elapsed_ms,
             } => {
-                println!(
-                    "{}",
-                    json!({
-                        "type": "photo_image_stage", "stage": "bbox_candidate", "block_id": block_id,
-                        "elapsed_ms": elapsed_ms, "candidate_width": rect.width, "candidate_height": rect.height,
-                    })
-                );
+                debug_stage(self.debug_controls, || json!({
+                    "type": "photo_image_stage", "stage": "bbox_candidate", "block_id": block_id,
+                    "elapsed_ms": elapsed_ms, "candidate_width": rect.width, "candidate_height": rect.height,
+                }));
             }
             PhotoImageOutput::Prepared {
                 block_id,
                 stage,
                 elapsed_ms,
             } => {
-                println!(
-                    "{}",
-                    json!({
-                        "type": "photo_image_stage", "photo_id": snapshot.photo.as_ref().map(|photo| &photo.photo_id),
-                        "attempt_id": snapshot.photo.as_ref().map(|photo| photo.attempt_id),
-                        "block_id": block_id, "stage": format!("{stage:?}"), "elapsed_ms": elapsed_ms,
-                    })
-                );
+                debug_stage(self.debug_controls, || json!({
+                    "type": "photo_image_stage", "photo_id": snapshot.photo.as_ref().map(|photo| &photo.photo_id),
+                    "attempt_id": snapshot.photo.as_ref().map(|photo| photo.attempt_id),
+                    "block_id": block_id, "stage": format!("{stage:?}"), "elapsed_ms": elapsed_ms,
+                }));
             }
             PhotoImageOutput::Original { working, recovered } => {
                 #[cfg(windows)]
@@ -995,9 +956,9 @@ impl PhotoRuntime {
                         .ok_or(PhotoError::Protocol)?.path;
                     compositor.set_original(working, source_key)?;
                 }
-                println!(
-                    "{}",
-                    json!({"type": "photo_image_stage", "stage": "display_source_ready", "recovered": recovered})
+                debug_stage(
+                    self.debug_controls,
+                    || json!({"type": "photo_image_stage", "stage": "display_source_ready", "recovered": recovered})
                 );
             }
             #[cfg(windows)]
@@ -1049,11 +1010,7 @@ impl PhotoRuntime {
 
     fn haptic(&mut self, cue: HapticCue) {
         if let Backend::OpenVr(surfaces) = &self.backend {
-            let delivered = surfaces._session.pulse(cue.hand());
-            println!(
-                "{}",
-                json!({"type":"photo_interaction", "event":"haptic", "cue":format!("{cue:?}"), "hand":format!("{:?}", cue.hand()), "software_pulse":delivered})
-            );
+            surfaces._session.pulse(cue.hand());
         }
     }
 
@@ -1092,7 +1049,7 @@ impl PhotoRuntime {
                 self.interaction.config.wrist_transform = None;
                 self.interaction.config.wrist_handgrip_point_m = None;
                 self.interaction.config.wrist_calibration = Some(calibration.clone());
-                bridge.send(json!({"type":"photo_debug_wrist_calibrated","calibration":calibration})).await?;
+                bridge.send(&FromPhoto::DebugWristCalibrated { calibration: json!(calibration) }).await?;
                 self.wrist_adjustment = None;
                 self.label_state = None;
                 self.icon_state = None;
@@ -1119,17 +1076,17 @@ impl PhotoRuntime {
         }
         let frame = self.interaction.step(self.state.photo(), input, now);
         let records: Vec<_> = self.state.photo().map(|photo| {
-            self.interaction.notes.iter().map(|note| {
-                let mut record = json!(note);
-                record["type"] = json!("photo_interaction");
-                record["photo_id"] = json!(photo.photo_id);
-                record["attempt_id"] = json!(photo.attempt_id);
-                record
+            self.interaction.notes.iter().filter_map(|note| {
+                let Value::Object(measured) = json!(note) else { return None };
+                Some(FromPhoto::Interaction {
+                    photo_id: photo.photo_id.clone(),
+                    attempt_id: photo.attempt_id,
+                    measured,
+                })
             }).collect()
         }).unwrap_or_default();
         for record in records {
-            println!("{record}");
-            bridge.send(record).await?;
+            bridge.send(&record).await?;
         }
         if frame.grab {
             self.enqueue_preview_source();
@@ -1138,14 +1095,15 @@ impl PhotoRuntime {
             self.haptic(HapticCue::Pull);
             self.pull_sequence += 1;
             if let Some(photo) = self.state.photo() {
-                bridge.send(json!({"type":"photo_pull","photo_id":photo.photo_id,"event_id":format!("native-{}",self.pull_sequence)})).await?;
+                bridge.send(&FromPhoto::Pull {
+                    photo_id: photo.photo_id.clone(),
+                    event_id: format!("native-{}", self.pull_sequence),
+                }).await?;
             }
         }
         if frame.hidden {
             if let Some(photo) = self.state.photo() {
-                bridge
-                    .send(json!({"type":"photo_hidden","photo_id":photo.photo_id}))
-                    .await?;
+                bridge.send(&FromPhoto::Hidden { photo_id: photo.photo_id.clone() }).await?;
             }
         }
         Ok(())
@@ -1325,16 +1283,21 @@ impl PhotoRuntime {
             if let Some((photo_id, attempt_id, block_id)) =
                 self.take_draw_report(drawn, visible_block)
             {
-                bridge
-                    .send(json!({
-                        "type": "photo_first_block_drawn", "photo_id": photo_id,
-                        "attempt_id": attempt_id, "block_id": block_id,
-                    }))
-                    .await?;
+                bridge.send(&FromPhoto::FirstBlockDrawn { photo_id, attempt_id, block_id }).await?;
             }
         }
         Ok(())
     }
+}
+
+fn debug_stage(debugs: bool, stage: impl FnOnce() -> Value) {
+    if debugs {
+        println!("{}", stage());
+    }
+}
+
+fn prepare_failed(photo_id: String, attempt_id: u64, code: &str) -> FromPhoto {
+    FromPhoto::PrepareFailed { photo_id, attempt_id, code: code.to_owned() }
 }
 
 fn unix_ms() -> u64 {
@@ -1370,16 +1333,14 @@ pub async fn run_cli(args: &[String]) -> i32 {
             }
         };
     }
-    if args.len() != 5 || args[1] != "--role" || args[2] != "photo" || args[3] != "--config" {
-        eprintln!("usage: PuriPulyHeartOverlay --role photo --config <manifest.json>");
+    let outcome = if args.len() == 3 && args[2] == "photo" {
+        run_over_pipe().await
+    } else if args.len() == 5 && args[2] == "photo" && args[3] == "--config" {
+        run_over_socket(Path::new(&args[4])).await
+    } else {
+        eprintln!("usage: PuriPulyHeartOverlay --role photo [--config <manifest.json>]");
         return 2;
-    }
-    let outcome = async {
-        let manifest = PhotoManifest::load(Path::new(&args[4]))?;
-        let (runtime, image_worker) = PhotoRuntime::new(&manifest)?;
-        runtime.run(&manifest, image_worker).await
-    }
-    .await;
+    };
     match outcome {
         Ok(()) => 0,
         Err(error) => {
@@ -1390,6 +1351,28 @@ pub async fn run_cli(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+async fn run_over_socket(manifest: &Path) -> Result<(), PhotoError> {
+    let manifest = PhotoManifest::load(manifest)?;
+    let setup = manifest.setup();
+    let (runtime, image_worker) = PhotoRuntime::new(&setup)?;
+    runtime.run(&setup, image_worker, PhotoBridge::connect(&manifest)).await
+}
+
+async fn run_over_pipe() -> Result<(), PhotoError> {
+    let (input, output) = crate::pipe::claim_stdio().map_err(|_| PhotoError::Bridge)?;
+    let mut bridge = PhotoBridge::over_pipe(input, output);
+    let Some(start) = bridge.start().await? else {
+        return Ok(());
+    };
+    let setup = PhotoSetup::try_from(start)?;
+    let (runtime, image_worker) = PhotoRuntime::new(&setup)?;
+    let connect = async {
+        let first = bridge.first().await?;
+        Ok((bridge, first))
+    };
+    runtime.run(&setup, image_worker, connect).await
 }
 
 #[cfg(test)]

@@ -1,5 +1,4 @@
 use image::{codecs::jpeg::JpegEncoder, imageops, Rgb, RgbImage};
-use serde::Deserialize;
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -10,15 +9,7 @@ use std::sync::{
 use std::time::{Duration, Instant, SystemTime};
 use super::processing::WorkingPhoto;
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PrepareRequest {
-    pub photo_id: String,
-    pub attempt_id: u64,
-    pub source_path: String,
-    pub output_dir: String,
-    pub expected_file_id: [String; 2],
-}
+pub use puripuly_messages::photo::PrepareRequest;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceRequest {

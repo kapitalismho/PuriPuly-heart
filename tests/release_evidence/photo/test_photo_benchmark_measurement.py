@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import time
 from pathlib import Path
 
 import pytest
@@ -25,13 +24,10 @@ from benchmarks.photo.common import (
     working_size,
     write_json,
 )
+from benchmarks.photo.core import CoreError
 from benchmarks.photo.parse import parse_round
 from benchmarks.photo.select import select_round
-from puripuly_heart.core.photo.protocol import (
-    PhotoRequestSent,
-    PhotoStreamCompleted,
-    PhotoTextDelta,
-)
+from tests.release_evidence.photo.conftest import block
 
 
 def _synthetic_pricing() -> dict:
@@ -397,63 +393,55 @@ def test_select_freezes_pricing_and_gemini_options(tmp_path):
     assert normalize_pricing(None) is None
 
 
-class _FakeStore:
-    def __init__(self, **values: str) -> None:
-        self.values = values
+class _FakeCore:
+    """Answers as ``translate-photo`` does, without a service behind it."""
 
-    def get(self, key: str) -> str | None:
-        return self.values.get(key)
+    prepared: list[dict] = []
+    asked: list[dict] = []
+    refuses: str | None = None
+    text = '{"blocks":[{"box_2d":[100,100,400,400],"source":"Hello","translation":"안녕"}]}'
+    usage: dict = {
+        "promptTokenCount": 1000,
+        "candidatesTokenCount": 100,
+        "thoughtsTokenCount": 50,
+    }
 
+    def __init__(self) -> None:
+        self._events: list[dict] = []
 
-class _FakeGoogleConnection:
-    instances: list["_FakeGoogleConnection"] = []
-    images: list[str] = []
+    def __enter__(self):
+        return self
 
-    def __init__(
-        self,
-        api_key: str,
-        *,
-        model: str,
-        layout: bool = True,
-        font: bool = True,
-        thinking_level: str | None = None,
-        media_resolution: str | None = None,
-    ) -> None:
-        self.api_key = api_key
-        self.model = model
-        self.google = True
-        self.connect_ms = 1.0
-        self.layout = layout
-        self.font = font
-        self.thinking_level = thinking_level
-        self.media_resolution = media_resolution
-        type(self).instances.append(self)
-
-    async def preopen(self) -> None:
+    def __exit__(self, *_) -> None:
         return None
 
-    async def stream(self, image, target_language):
-        type(self).images.append(image.jpeg_base64)
-        yield PhotoRequestSent(time.monotonic(), None)
-        yield PhotoTextDelta(
-            '{"blocks":[{"box_2d":[100,100,400,400],"source":"Hello","translation":"안녕"}]}'
-        )
-        yield PhotoStreamCompleted(
-            {
-                "promptTokenCount": 1000,
-                "candidatesTokenCount": 100,
-                "thoughtsTokenCount": 50,
-            },
-            self.model,
-        )
+    def ask(self, name: str, **values) -> dict:
+        assert name == "prepare"
+        type(self).prepared.append(values)
+        if self.refuses:
+            raise CoreError(self.refuses)
+        return {"event": "ready", "model": values["model"], "coordinates": None}
 
-    async def close(self) -> None:
-        return None
+    def say(self, name: str, **values) -> None:
+        assert name == "ask"
+        type(self).asked.append(values)
+        at = float(len(self.asked) * 100)
+        self._events = [
+            {"event": "opened", "at": at},
+            {"event": "sent", "at": at + 1, "coordinates": None},
+            {"event": "text", "at": at + 2, "text": self.text},
+            {"event": "finished", "at": at + 3, "model": "answered", "usage": self.usage},
+        ]
+
+    def hear(self) -> dict:
+        return self._events.pop(0)
 
 
-def _reset_fake() -> None:
-    _FakeGoogleConnection.instances = []
-    _FakeGoogleConnection.images = []
+@pytest.fixture
+def core(monkeypatch):
+    fake = type("_Core", (_FakeCore,), {"prepared": [], "asked": []})
+    monkeypatch.setattr("benchmarks.photo.capture.Core", fake)
+    return fake
 
 
 def _capture_study(*arm_names: str) -> dict:
@@ -480,9 +468,7 @@ def _capture_study(*arm_names: str) -> dict:
     }
 
 
-def _prepare_capture_round(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, arm_names: tuple[str, ...]
-):
+def _prepare_capture_round(tmp_path: Path, name: str, arm_names: tuple[str, ...]):
     source = tmp_path / name / "C001.png"
     _write_photo(source)
     round_dir = tmp_path / name / "round"
@@ -491,17 +477,12 @@ def _prepare_capture_round(
         cases=[_selected_case("C001", source)],
         study=_capture_study(*arm_names),
     )
-    store = _FakeStore(gemini_api_key="store-key", openai_api_key="store-openai-key")
-    monkeypatch.setattr("benchmarks.photo.capture._app_access", lambda: (store, object()))
-    _reset_fake()
-    monkeypatch.setattr("benchmarks.photo.capture.GooglePhotoConnection", _FakeGoogleConnection)
     return round_dir, source
 
 
-def test_capture_uses_env_key_validates_options_and_shares_jpeg(tmp_path, monkeypatch):
+def test_capture_uses_env_key_validates_options_and_shares_jpeg(tmp_path, monkeypatch, core):
     round_dir, source = _prepare_capture_round(
         tmp_path,
-        monkeypatch,
         "capture",
         ("helium-minimal", "helium-low", "helium-medium"),
     )
@@ -527,30 +508,18 @@ def test_capture_uses_env_key_validates_options_and_shares_jpeg(tmp_path, monkey
     assert budget["within_budget"] is True
     assert set(budget["by_arm"]) == {"helium-minimal", "helium-low"}
 
-    assert len(_FakeGoogleConnection.instances) == 2
-    instances = _FakeGoogleConnection.instances
-    assert [instance.api_key for instance in instances] == [
-        "env-gemini-key",
-        "env-gemini-key",
-    ]
-    assert [instance.thinking_level for instance in instances] == ["minimal", "low"]
-    assert [instance.media_resolution for instance in instances] == [
-        "MEDIA_RESOLUTION_ULTRA_HIGH",
-        "MEDIA_RESOLUTION_ULTRA_HIGH",
-    ]
-    assert all(instance.model == "gemini-helium" for instance in instances)
+    assert [arm["key_env"] for arm in core.prepared] == ["TEST_PAID_GEMINI_KEY"] * 2
+    assert [arm["thinking_level"] for arm in core.prepared] == ["minimal", "low"]
+    assert [arm["media_resolution"] for arm in core.prepared] == ["MEDIA_RESOLUTION_ULTRA_HIGH"] * 2
+    assert all(arm["model"] == "gemini-helium" for arm in core.prepared)
     expected_jpeg = prepare_capture_photo(source, 32, 18)
     expected_digest = prepared_jpeg_sha256(expected_jpeg)
-    assert _FakeGoogleConnection.images == [
-        expected_jpeg.jpeg_base64,
-        expected_jpeg.jpeg_base64,
-    ]
+    assert [asked["jpeg"] for asked in core.asked] == [expected_jpeg.jpeg_base64] * 2
     raws = []
     for arm in ("helium-minimal", "helium-low"):
         raw_path = round_dir / "capture" / "arms" / arm / "C001.json"
         text = raw_path.read_text(encoding="utf-8")
         assert "env-gemini-key" not in text
-        assert "store-key" not in text
         raw = json.loads(text)
         assert raw["send_jpeg_sha256"] == expected_digest
         assert raw["send_size"] == [1280, 720]
@@ -576,13 +545,11 @@ def test_capture_uses_env_key_validates_options_and_shares_jpeg(tmp_path, monkey
     assert not (round_dir / "capture" / "arms" / "helium-medium" / "C001.json").exists()
 
 
-def test_capture_rejects_invalid_options_and_missing_env_before_spending(tmp_path, monkeypatch):
+def test_capture_rejects_invalid_options_and_missing_env_before_spending(
+    tmp_path, monkeypatch, core
+):
     source = tmp_path / "invalid" / "C001.png"
     _write_photo(source)
-    store = _FakeStore(gemini_api_key="store-key")
-    monkeypatch.setattr("benchmarks.photo.capture._app_access", lambda: (store, object()))
-    _reset_fake()
-    monkeypatch.setattr("benchmarks.photo.capture.GooglePhotoConnection", _FakeGoogleConnection)
     monkeypatch.delenv("MISSING_PAID_GEMINI_KEY", raising=False)
     monkeypatch.setenv("EMPTY_PAID_GEMINI_KEY", "   ")
 
@@ -613,7 +580,7 @@ def test_capture_rejects_invalid_options_and_missing_env_before_spending(tmp_pat
         with pytest.raises(ValueError):
             capture_round(round_dir, max_requests=1)
         assert not (round_dir / "capture" / "ledger.jsonl").exists()
-        assert _FakeGoogleConnection.instances == []
+        assert core.prepared == core.asked == []
 
     for name, env_name in (
         ("missing-env", "MISSING_PAID_GEMINI_KEY"),
@@ -629,7 +596,7 @@ def test_capture_rejects_invalid_options_and_missing_env_before_spending(tmp_pat
         with pytest.raises(ValueError):
             capture_round(round_dir, max_requests=1, gemini_key_env=env_name)
         assert not (round_dir / "capture" / "ledger.jsonl").exists()
-        assert _FakeGoogleConnection.instances == []
+        assert core.prepared == core.asked == []
 
     openai_round = tmp_path / "openai-missing-env"
     _write_round(
@@ -641,8 +608,15 @@ def test_capture_rejects_invalid_options_and_missing_env_before_spending(tmp_pat
         capture_round(openai_round, max_requests=1, openai_key_env="MISSING_PAID_OPENAI_KEY")
     assert not (openai_round / "capture" / "ledger.jsonl").exists()
 
+    core.refuses = "photo_key_missing"
+    refused_round, _ = _prepare_capture_round(tmp_path, "refused", ("helium-minimal",))
+    with pytest.raises(ValueError, match="photo_key_missing"):
+        capture_round(refused_round, max_requests=1)
+    assert core.asked == []
+    assert not (refused_round / "capture" / "ledger.jsonl").exists()
 
-def test_capture_uses_openai_env_key(tmp_path, monkeypatch):
+
+def test_capture_uses_openai_env_key(tmp_path, monkeypatch, core):
     source = tmp_path / "openai" / "C001.png"
     _write_photo(source)
     round_dir = tmp_path / "openai" / "round"
@@ -660,50 +634,21 @@ def test_capture_uses_openai_env_key(tmp_path, monkeypatch):
             },
         },
     )
-    store = _FakeStore(openai_api_key="store-openai-key")
-    monkeypatch.setattr("benchmarks.photo.capture._app_access", lambda: (store, object()))
     monkeypatch.setenv("TEST_PAID_OPENAI_KEY", "env-openai-key")
 
-    class FakeOpenAIConnection:
-        instances: list["FakeOpenAIConnection"] = []
-
-        def __init__(self, api_key, *, layout=True, font=True):
-            self.api_key = api_key
-            self.model = "gpt-6-luna"
-            self.google = False
-            self.connect_ms = 1.0
-            type(self).instances.append(self)
-
-        async def preopen(self):
-            return None
-
-        async def stream(self, image, target_language):
-            yield PhotoRequestSent(time.monotonic(), None)
-            yield PhotoTextDelta('{"blocks":[]}')
-            yield PhotoStreamCompleted(
-                {
-                    "input_tokens": 1000,
-                    "output_tokens": 100,
-                    "input_tokens_details": {
-                        "cached_tokens": 200,
-                        "cache_write_tokens": 100,
-                    },
-                    "output_tokens_details": {"reasoning_tokens": 30},
-                },
-                self.model,
-            )
-
-        async def close(self):
-            return None
-
-    monkeypatch.setattr("benchmarks.photo.capture.OpenAIPhotoConnection", FakeOpenAIConnection)
+    core.text = '{"blocks":[]}'
+    core.usage = {
+        "input_tokens": 1000,
+        "output_tokens": 100,
+        "input_tokens_details": {"cached_tokens": 200, "cache_write_tokens": 100},
+        "output_tokens_details": {"reasoning_tokens": 30},
+    }
     summary = capture_round(round_dir, max_requests=1, openai_key_env="TEST_PAID_OPENAI_KEY")
     assert summary["completed"] == 1
-    assert FakeOpenAIConnection.instances[0].api_key == "env-openai-key"
+    assert core.prepared[0]["key_env"] == "TEST_PAID_OPENAI_KEY"
     raw_path = round_dir / "capture" / "arms" / "luna" / "C001.json"
     raw_text = raw_path.read_text(encoding="utf-8")
     assert "env-openai-key" not in raw_text
-    assert "store-openai-key" not in raw_text
     assert summary["budget"]["unknown_requests"] == 0
     assert summary["budget"]["estimated_spend_usd"] == pytest.approx(
         (700 * 0.2 + 200 * 0.02 + 100 * 0.25 + 100 * 0.4) / 1_000_000
@@ -762,7 +707,7 @@ def test_capture_cli_key_env_options(monkeypatch, capsys):
     }
 
 
-def test_parse_reports_first_valid_block_p90_costs_and_ledger_unknowns(tmp_path):
+def test_parse_reports_first_valid_block_p90_costs_and_ledger_unknowns(tmp_path, reader):
     source1 = tmp_path / "data" / "C001.png"
     source2 = tmp_path / "data" / "C002.png"
     source1.parent.mkdir(parents=True, exist_ok=True)
@@ -789,6 +734,9 @@ def test_parse_reports_first_valid_block_p90_costs_and_ledger_unknowns(tmp_path)
     )
     first_block = '{"blocks":[{"box_2d":[100,100,400,400],"source":"Hello","translation":""},'
     second_block = '{"box_2d":[200,200,600,600],"source":"World","translation":"월드"}]}'
+    world = block(1, [6.4, 3.6, 19.2, 10.8], "World", "월드")
+    reader([first_block, second_block], [(0, "auto", "legacy"), (1, "auto", "legacy")], [world])
+    reader([], [], [])
     valid_usage = {
         "promptTokenCount": 1000,
         "cachedContentTokenCount": 200,
@@ -900,7 +848,11 @@ def test_parse_reports_first_valid_block_p90_costs_and_ledger_unknowns(tmp_path)
     assert first_case["cost_usd"] == pytest.approx(2250 / 1_000_000)
     assert first_case["cost_status"] == "ok"
     assert first_case["parse_valid"] is True
+    assert first_case["blocks"] == [world]
+    assert first_case["hints"] == {"layout": {"auto": 2}, "font": {"none": 2}}
+    assert first_case["excluded"] == [{"index": 0, "reason": "photo_translation_empty"}]
     assert failed_case["parse_valid"] is False
+    assert failed_case["parse_error"] == "photo_parse_failed"
     assert failed_case["time_to_first_block_ms"] is None
     assert failed_case["terminal_ms"] == pytest.approx(2000.0)
     assert failed_case["cost_usd"] is None
@@ -909,7 +861,7 @@ def test_parse_reports_first_valid_block_p90_costs_and_ledger_unknowns(tmp_path)
     assert percentile_or_none([None, 5, 1, 3], 0.9) == pytest.approx(4.6)
 
 
-def test_parse_rejects_mismatched_send_images_and_supports_historical_rounds(tmp_path):
+def test_parse_rejects_mismatched_send_images_and_supports_historical_rounds(tmp_path, reader):
     source = tmp_path / "data" / "C001.png"
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_bytes(b"synthetic-source")
@@ -967,6 +919,8 @@ def test_parse_rejects_mismatched_send_images_and_supports_historical_rounds(tmp
             }
         ],
     )
+    texts = [delta["text"] for delta in legacy_raw["deltas"]]
+    reader(texts, [(0, "auto", "legacy")], [block(0, [3.2, 1.8, 12.8, 7.2], "Hello", "안녕")])
     write_json(legacy_dir / "capture" / "arms" / "arm" / "C001.json", legacy_raw)
     _ledger_entries(legacy_dir, [("arm", "C001")])
     parsed = parse_round(legacy_dir)

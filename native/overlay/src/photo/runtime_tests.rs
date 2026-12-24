@@ -14,7 +14,7 @@ fn feedback_requires_live_draw_and_is_once_per_attempt_even_after_snapshot_ack()
         image: Default::default(),
         interaction: Default::default(),
     };
-    let (mut runtime, _worker) = PhotoRuntime::new(&manifest).unwrap();
+    let (mut runtime, _worker) = PhotoRuntime::new(&manifest.setup()).unwrap();
     let photo = serde_json::from_value(json!({
         "photo_id":"synthetic", "path":"capture.png", "file_size":1, "shutter_unix_ms":1,
         "expected_file_id":["1","2"],
@@ -48,7 +48,7 @@ fn feedback_tracks_first_drawable_block_after_kept_prefix() {
         "generation":1,"backend":"probe"
     }))
     .unwrap();
-    let (mut runtime, _worker) = PhotoRuntime::new(&manifest).unwrap();
+    let (mut runtime, _worker) = PhotoRuntime::new(&manifest.setup()).unwrap();
     let photo = serde_json::from_value(json!({
         "photo_id":"synthetic","path":"capture.png","file_size":1,"shutter_unix_ms":1,
         "expected_file_id":["1","2"],
@@ -177,7 +177,7 @@ async fn quiescent_bridge_ack_waits_for_interaction_and_release_or_loss() {
         };
         let (connection, mut socket) = tokio::join!(PhotoBridge::connect(&manifest), server);
         let (mut bridge, first) = connection.unwrap();
-        let (mut runtime, _worker) = PhotoRuntime::new(&manifest).unwrap();
+        let (mut runtime, _worker) = PhotoRuntime::new(&manifest.setup()).unwrap();
         runtime.receive(first, &mut bridge).await.unwrap();
         let receipt = socket.next().await.unwrap().unwrap();
         assert_eq!(serde_json::from_str::<serde_json::Value>(receipt.to_text().unwrap()).unwrap()["type"], "photo_state_received");
@@ -290,7 +290,7 @@ async fn first_grab_local_pixels_and_late_source_results_preserve_hold_fences() 
     };
     let (connection, mut socket) = tokio::join!(PhotoBridge::connect(&manifest), server);
     let (mut bridge, first) = connection.unwrap();
-    let (mut runtime, _worker) = PhotoRuntime::new(&manifest).unwrap();
+    let (mut runtime, _worker) = PhotoRuntime::new(&manifest.setup()).unwrap();
     runtime.receive(first, &mut bridge).await.unwrap();
     assert_eq!(next_photo_message(&mut socket,2000).await.unwrap()["type"],"photo_state_received");
     let PreparationCompletion::Metadata(metadata) = runtime.preparation.next_result().await.unwrap() else {
@@ -496,7 +496,7 @@ async fn pending_gpu_fixture() -> (
     };
     let (connection, mut socket) = tokio::join!(PhotoBridge::connect(&manifest), server);
     let (mut bridge, first) = connection.unwrap();
-    let (mut runtime, _worker) = PhotoRuntime::new(&manifest).unwrap();
+    let (mut runtime, _worker) = PhotoRuntime::new(&manifest.setup()).unwrap();
     runtime.compositor.as_mut().unwrap().wait_for_completion().await.unwrap();
     runtime.receive(first, &mut bridge).await.unwrap();
     assert_eq!(next_photo_message(&mut socket, 2000).await.unwrap()["type"], "photo_state_received");

@@ -1,0 +1,23 @@
+[package]
+name = "puripuly-translate-photo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-base.workspace = true
+puripuly-messages.workspace = true
+puripuly-network.workspace = true
+puripuly-photo.workspace = true
+puripuly-secrets.workspace = true
+puripuly-settings.workspace = true
+clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+uuid.workspace = true

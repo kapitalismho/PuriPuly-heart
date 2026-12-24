@@ -1,7 +1,12 @@
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::thread;
+
 use futures_util::{SinkExt, StreamExt};
-use serde::Deserialize;
+use puripuly_messages::photo::{FromPhoto, PhotoStart};
+use puripuly_messages::to_line;
 use serde_json::{json, Value};
 use tokio::net::TcpStream;
+use tokio::sync::mpsc;
 use tokio_tungstenite::{
     connect_async_with_config,
     tungstenite::{
@@ -11,38 +16,17 @@ use tokio_tungstenite::{
 };
 
 use super::manifest::{PhotoError, PhotoManifest, PHOTO_PROTOCOL_VERSION};
-use super::prepare::PrepareRequest;
-use super::state::Photo;
 
-#[derive(Debug, Deserialize)]
-#[serde(tag = "type", deny_unknown_fields)]
-pub enum PhotoIncoming {
-    #[serde(rename = "photo_snapshot")]
-    Snapshot { revision: u64, photo: Option<Photo> },
-    #[serde(rename = "photo_prepare")]
-    Prepare(PrepareRequest),
-    #[serde(rename = "photo_probe_pull")]
-    ProbePull { photo_id: String, event_id: String },
-    #[serde(rename = "photo_probe_hide")]
-    ProbeHide { photo_id: String },
-    #[serde(rename = "photo_debug_export")]
-    DebugExport { photo_id: String, label: String },
-    #[serde(rename = "photo_debug_quiesce")]
-    DebugQuiesce { request_id: String },
-    #[serde(rename = "photo_debug_preview_source")]
-    DebugPreviewSource { photo_id: String },
-    #[serde(rename = "photo_haptic")]
-    Haptic {
-        photo_id: String,
-        attempt_id: u64,
-        block_id: u64,
+pub use puripuly_messages::photo::ToPhoto as PhotoIncoming;
+
+pub struct PhotoBridge(Transport);
+
+enum Transport {
+    Socket(WebSocketStream<MaybeTlsStream<TcpStream>>),
+    Pipe {
+        messages: mpsc::Receiver<Result<PhotoIncoming, PhotoError>>,
+        output: Box<dyn Write + Send>,
     },
-    #[serde(rename = "shutdown")]
-    Shutdown,
-}
-
-pub struct PhotoBridge {
-    stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
 }
 
 impl PhotoBridge {
@@ -61,32 +45,78 @@ impl PhotoBridge {
         request
             .headers_mut()
             .insert("x-puripuly-photo-font", HeaderValue::from_static("1"));
-        let (stream, _) = connect_async_with_config(request, Some(config), false)
+        let (mut stream, _) = connect_async_with_config(request, Some(config), false)
             .await
             .map_err(|_| PhotoError::Bridge)?;
-        let mut bridge = Self { stream };
-        bridge
-            .send(json!({
-                "type": "photo_auth",
-                "protocol_version": PHOTO_PROTOCOL_VERSION,
-                "role": "photo",
-                "session_token": manifest.session_token,
-                "instance_id": manifest.instance_id,
-                "generation": manifest.generation,
-            }))
-            .await?;
-        let first = bridge.next().await?;
-        if !matches!(first, PhotoIncoming::Snapshot { .. }) {
-            return Err(PhotoError::Protocol);
-        }
+        let auth = json!({
+            "type": "photo_auth",
+            "protocol_version": PHOTO_PROTOCOL_VERSION,
+            "role": "photo",
+            "session_token": manifest.session_token,
+            "instance_id": manifest.instance_id,
+            "generation": manifest.generation,
+        });
+        stream
+            .send(Message::Text(auth.to_string().into()))
+            .await
+            .map_err(|_| PhotoError::Bridge)?;
+        let mut bridge = Self(Transport::Socket(stream));
+        let first = bridge.first().await?;
         Ok((bridge, first))
     }
 
-    pub async fn send(&mut self, payload: Value) -> Result<(), PhotoError> {
-        self.stream
-            .send(Message::Text(payload.to_string().into()))
-            .await
-            .map_err(|_| PhotoError::Bridge)
+    pub(crate) fn over_pipe(
+        input: impl Read + Send + 'static,
+        output: impl Write + Send + 'static,
+    ) -> Self {
+        let (sender, messages) = mpsc::channel(8);
+        thread::spawn(move || {
+            for line in BufReader::new(input).lines() {
+                let message = line
+                    .map_err(|_| PhotoError::Bridge)
+                    .and_then(|line| serde_json::from_str(&line).map_err(|_| PhotoError::Protocol));
+                let broken = message.is_err();
+                if sender.blocking_send(message).is_err() || broken {
+                    return;
+                }
+            }
+        });
+        Self(Transport::Pipe {
+            messages,
+            output: Box::new(output),
+        })
+    }
+
+    pub(crate) async fn start(&mut self) -> Result<Option<PhotoStart>, PhotoError> {
+        match self.next().await? {
+            PhotoIncoming::Start(start) => Ok(Some(start)),
+            PhotoIncoming::Shutdown => Ok(None),
+            _ => Err(PhotoError::Protocol),
+        }
+    }
+
+    pub(crate) async fn first(&mut self) -> Result<PhotoIncoming, PhotoError> {
+        match self.next().await? {
+            first @ PhotoIncoming::Snapshot { .. } => Ok(first),
+            _ => Err(PhotoError::Protocol),
+        }
+    }
+
+    pub async fn send(&mut self, message: &FromPhoto) -> Result<(), PhotoError> {
+        let mut line = to_line(message);
+        match &mut self.0 {
+            Transport::Socket(stream) => stream
+                .send(Message::Text(line.into()))
+                .await
+                .map_err(|_| PhotoError::Bridge),
+            Transport::Pipe { output, .. } => {
+                line.push('\n');
+                output
+                    .write_all(line.as_bytes())
+                    .and_then(|()| output.flush())
+                    .map_err(|_: io::Error| PhotoError::Bridge)
+            }
+        }
     }
 
     pub async fn send_timing(
@@ -97,17 +127,25 @@ impl PhotoBridge {
         stage: &str,
         duration_ms: f64,
     ) -> Result<(), PhotoError> {
-        self.send(json!({
-            "type":"photo_image_timing","photo_id":photo_id,"attempt_id":attempt_id,
-            "block_id":block_id,"stage":stage,"duration_ms":duration_ms,
-        }))
+        self.send(&FromPhoto::ImageTiming {
+            photo_id: photo_id.to_owned(),
+            attempt_id,
+            block_id,
+            stage: stage.to_owned(),
+            duration_ms,
+        })
         .await
     }
 
     pub async fn next(&mut self) -> Result<PhotoIncoming, PhotoError> {
+        let stream = match &mut self.0 {
+            Transport::Pipe { messages, .. } => {
+                return messages.recv().await.unwrap_or(Ok(PhotoIncoming::Shutdown));
+            }
+            Transport::Socket(stream) => stream,
+        };
         loop {
-            let message = self
-                .stream
+            let message = stream
                 .next()
                 .await
                 .ok_or(PhotoError::Bridge)?
@@ -132,9 +170,9 @@ impl PhotoBridge {
     }
 
     pub async fn close(&mut self) -> Result<(), PhotoError> {
-        self.stream
-            .close(None)
-            .await
-            .map_err(|_| PhotoError::Bridge)
+        match &mut self.0 {
+            Transport::Socket(stream) => stream.close(None).await.map_err(|_| PhotoError::Bridge),
+            Transport::Pipe { .. } => Ok(()),
+        }
     }
 }

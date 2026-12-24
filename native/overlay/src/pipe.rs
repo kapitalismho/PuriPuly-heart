@@ -202,7 +202,7 @@ fn native(failure: NativeFailure) -> NativeReport {
 }
 
 #[cfg(windows)]
-fn claim_stdio() -> io::Result<(File, File)> {
+pub(crate) fn claim_stdio() -> io::Result<(File, File)> {
     use std::os::windows::io::AsHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::Console::{
@@ -224,7 +224,7 @@ fn claim_stdio() -> io::Result<(File, File)> {
 }
 
 #[cfg(not(windows))]
-fn claim_stdio() -> io::Result<(io::Stdin, io::Stdout)> {
+pub(crate) fn claim_stdio() -> io::Result<(io::Stdin, io::Stdout)> {
     Ok((io::stdin(), io::stdout()))
 }
 

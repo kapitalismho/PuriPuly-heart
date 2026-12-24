@@ -26,13 +26,14 @@ fn main() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         talks_to_a_renderer().await;
-        replaces_a_hung_renderer().await;
+        replaces_a_renderer_that("hangs").await;
+        replaces_a_renderer_that("breaks").await;
         ends_a_renderer_that_does_not_leave().await;
         says_what_is_missing().await;
         a_typed_line_gives_the_recorded_scenes().await;
         a_heard_piece_is_seen_once_it_is_drawn().await;
     });
-    println!("6 renderer checks passed");
+    println!("7 renderer checks passed");
 }
 
 fn renderer(script: Option<String>) {
@@ -61,6 +62,9 @@ fn renderer(script: Option<String>) {
         writeln!(journal, "{line}").unwrap();
         match serde_json::from_str(&line).unwrap() {
             ToRenderer::Scene(scene) => {
+                if behavior == "breaks" && !again && !scene.blocks.is_empty() {
+                    std::process::exit(1);
+                }
                 if !ready {
                     ready = true;
                     say(FromRenderer::Ready);
@@ -195,10 +199,10 @@ async fn talks_to_a_renderer() {
     assert_eq!(locks.count(), 1);
 }
 
-async fn replaces_a_hung_renderer() {
+async fn replaces_a_renderer_that(behavior: &str) {
     let directory = tempfile::tempdir().unwrap();
     let journal = directory.path().join("journal");
-    let (captions, _reports) = captions("hangs", &journal, this_program());
+    let (captions, _reports) = captions(behavior, &journal, this_program());
     captions.command(Command::Set(true)).await.unwrap();
     captions.settled().await;
     captions.turn(line());

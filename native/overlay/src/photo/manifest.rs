@@ -1,16 +1,72 @@
+use puripuly_messages::photo::{PhotoStart, PHOTO_CONTRACT};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::path::PathBuf;
 use thiserror::Error;
 
+use super::calibration::WristCalibration;
+use super::interaction::TemporaryInteractionConfig;
+
 pub const PHOTO_PROTOCOL_VERSION: u32 = 4;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PhotoBackend {
-    Openvr,
-    Probe,
-    Offscreen,
+pub use puripuly_messages::photo::PhotoBackend;
+
+#[derive(Clone)]
+pub struct PhotoSetup {
+    pub instance_id: String,
+    pub generation: u64,
+    pub backend: PhotoBackend,
+    pub image: PhotoImageConfig,
+    pub interaction: TemporaryInteractionConfig,
+}
+
+impl PhotoSetup {
+    pub fn validate(&self) -> Result<(), PhotoError> {
+        self.image.validate()?;
+        self.interaction.validate()?;
+        let debug = &self.interaction;
+        if !self.image.debug_controls
+            && (debug.debug_grab_volume
+                || debug.debug_case_label.is_some()
+                || debug.debug_calibrate_wrist)
+            || debug.debug_calibrate_wrist && self.backend != PhotoBackend::Openvr
+        {
+            return Err(PhotoError::Manifest);
+        }
+        Ok(())
+    }
+}
+
+impl TryFrom<PhotoStart> for PhotoSetup {
+    type Error = PhotoError;
+
+    fn try_from(start: PhotoStart) -> Result<Self, PhotoError> {
+        if start.contract != PHOTO_CONTRACT {
+            return Err(PhotoError::Manifest);
+        }
+        let wrist_calibration = start
+            .wrist_calibration
+            .and_then(|saved| serde_json::from_value::<WristCalibration>(saved).ok())
+            .filter(WristCalibration::valid);
+        let setup = Self {
+            instance_id: std::process::id().to_string(),
+            generation: 1,
+            backend: start.backend,
+            image: PhotoImageConfig {
+                model_path: Some(start.model),
+                runtime_path: Some(start.runtime),
+                debug_controls: start.export_directory.is_some(),
+                export_dir: start.export_directory,
+                ..Default::default()
+            },
+            interaction: TemporaryInteractionConfig {
+                wrist_calibration,
+                ..Default::default()
+            },
+        };
+        setup.validate()?;
+        Ok(setup)
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -26,7 +82,7 @@ pub struct PhotoManifest {
     #[serde(default)]
     pub image: PhotoImageConfig,
     #[serde(default)]
-    pub interaction: super::interaction::TemporaryInteractionConfig,
+    pub interaction: TemporaryInteractionConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,17 +183,17 @@ impl PhotoManifest {
         {
             return Err(PhotoError::Manifest);
         }
-        self.image.validate()?;
-        self.interaction.validate()?;
-        if !self.image.debug_controls
-            && (self.interaction.debug_grab_volume || self.interaction.debug_case_label.is_some() || self.interaction.debug_calibrate_wrist)
-        {
-            return Err(PhotoError::Manifest);
+        self.setup().validate()
+    }
+
+    pub fn setup(&self) -> PhotoSetup {
+        PhotoSetup {
+            instance_id: self.instance_id.clone(),
+            generation: self.generation,
+            backend: self.backend,
+            image: self.image.clone(),
+            interaction: self.interaction.clone(),
         }
-        if self.interaction.debug_calibrate_wrist && self.backend != PhotoBackend::Openvr {
-            return Err(PhotoError::Manifest);
-        }
-        Ok(())
     }
 }
 

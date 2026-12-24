@@ -10,7 +10,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, watch};
 use tokio::time::sleep_until;
 
-use crate::child::{Child, News, Order, Renderers};
+use crate::child::{Child, News, Renderers};
 use crate::machine::{Command, Effect, Event, Launch, Machine, Place, Unavailable, WindowLook};
 use crate::program::centered;
 use crate::status::{Cause, Guide, GuideRequest, Lifecycle, Report, Settings, Status};
@@ -258,8 +258,10 @@ impl Owner {
             }
         }
         if let Some(frame) = self.machine.next_frame(now) {
-            let clock = self.clock;
-            self.order(Order::Show(wire::scene(frame, |at| clock.wall_ms(at))));
+            let scene = wire::scene(frame, |at| self.clock.wall_ms(at));
+            if let Some(child) = &self.child {
+                child.show(scene);
+            }
         }
         let mut status = self.machine.status();
         status.failure = self
@@ -285,15 +287,23 @@ impl Owner {
                 let surface = self.surface(launch);
                 self.child = Some(Child::start(&self.renderers, surface));
             }
-            Effect::Notice(Some(notice)) => self.order(Order::Tell(ToRenderer::Notice(notice))),
-            Effect::Notice(None) => self.order(Order::Tell(ToRenderer::ClearNotice)),
-            Effect::Move(place) => self.order(Order::Tell(ToRenderer::Bounds(bounds(place)))),
-            Effect::Look(shown) => self.order(Order::Tell(ToRenderer::Look(look(shown)))),
+            Effect::Notice(Some(notice)) => self.tell(&ToRenderer::Notice(notice)),
+            Effect::Notice(None) => self.tell(&ToRenderer::ClearNotice),
+            Effect::Move(place) => self.tell(&ToRenderer::Bounds(bounds(place))),
+            Effect::Look(shown) => self.tell(&ToRenderer::Look(look(shown))),
             Effect::Interaction(mode) => {
-                self.order(Order::Tell(ToRenderer::Interaction(Interaction { mode })));
+                self.tell(&ToRenderer::Interaction(Interaction { mode }));
             }
-            Effect::Close => self.order(Order::Close),
-            Effect::Kill => self.order(Order::Kill),
+            Effect::Close => {
+                if let Some(child) = &mut self.child {
+                    child.close();
+                }
+            }
+            Effect::Kill => {
+                if let Some(child) = &mut self.child {
+                    child.kill();
+                }
+            }
             Effect::Report(report) => {
                 let _ = self.reports.send(report);
             }
@@ -325,9 +335,9 @@ impl Owner {
         self.failure = Some((cause, Arc::new(failure)));
     }
 
-    fn order(&self, order: Order) {
+    fn tell(&self, message: &ToRenderer) {
         if let Some(child) = &self.child {
-            child.order(order);
+            child.tell(message);
         }
     }
 

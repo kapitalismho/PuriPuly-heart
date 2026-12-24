@@ -1,19 +1,21 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
+import os
+import urllib.request
 from pathlib import Path
 
 import pytest
 
 from benchmarks.photo.capture import BudgetExceeded, Ledger
 from benchmarks.photo.common import ledger_state, sha256_file, write_json
-from benchmarks.photo.parse import parse_round
+from benchmarks.photo.core import Core
+from benchmarks.photo.parse import analyze_arm_case, parse_round
 from benchmarks.photo.render import render_round
-from benchmarks.photo.replay import ReplayConnection, replay_round
+from benchmarks.photo.replay import RecordedServer, replay_round
 from benchmarks.photo.review import blind_summary, review_round, review_summary_round
-from puripuly_heart.core.photo.lifecycle import PhotoRoute
+from tests.release_evidence.photo.conftest import block
 
 
 def test_budget_ledger_refuses_request_beyond_limit(tmp_path):
@@ -35,22 +37,11 @@ def test_budget_ledger_refuses_request_beyond_limit(tmp_path):
     assert not any(event.get("case") == "C002" for event in events)
 
 
-def test_replay_stages_send_zero_provider_requests(tmp_path, monkeypatch):
+def test_replay_stages_send_zero_provider_requests(tmp_path, monkeypatch, reader):
     def fail_provider(*args, **kwargs):
-        raise AssertionError("provider connection requested outside capture")
+        raise AssertionError("a service was asked outside capture")
 
-    monkeypatch.setattr("benchmarks.photo.capture.make_connection", fail_provider)
-    for target in (
-        "puripuly_heart.providers.photo.make_photo_connection",
-        "puripuly_heart.providers.photo.GooglePhotoConnection.__init__",
-        "puripuly_heart.providers.photo.OpenAIPhotoConnection.__init__",
-        "puripuly_heart.providers.photo.LunaPhotoConnection.__init__",
-        "puripuly_heart.providers.photo.RelayPhotoConnection.__init__",
-        "puripuly_heart.providers.photo_custom.CustomPhotoConnection.__init__",
-        "puripuly_heart.providers.photo_custom.PhotoChatClient.__init__",
-        "puripuly_heart.core.chatgpt.session.ChatGptSession.__init__",
-    ):
-        monkeypatch.setattr(target, fail_provider)
+    monkeypatch.setattr("benchmarks.photo.capture.Core", fail_provider)
 
     round_dir = tmp_path / "round"
     round_dir.mkdir()
@@ -130,6 +121,8 @@ def test_replay_stages_send_zero_provider_requests(tmp_path, monkeypatch):
     }
     write_json(round_dir / "capture" / "arms" / "arm" / "C001.json", raw)
     initial_ledger = ledger_state(round_dir)
+    hello = block(0, [3.2, 1.8, 12.8, 7.2], "Hello", "안녕", layout="center", font="round")
+    reader([raw["deltas"][0]["text"]], [(0, "center", "round")], [hello])
 
     def fake_digest(path):
         data = Path(path).read_bytes()
@@ -225,83 +218,30 @@ def test_replay_stages_send_zero_provider_requests(tmp_path, monkeypatch):
     assert blind["ledger"]["unchanged"] is True
     assert ledger_state(round_dir) == initial_ledger
 
-    async def collect():
-        connection = ReplayConnection(raw)
-        await connection.preopen()
-        events = [event async for event in connection.stream(None, "ko")]
-        await connection.close()
-        return events
+    with RecordedServer(
+        {**raw, "finished_t": 1000.2, "deltas": [{**raw["deltas"][0], "t": 1000.1}]}
+    ) as server:
+        asked = urllib.request.Request(f"{server.url}/chat/completions", data=b"{}")
+        with urllib.request.urlopen(asked, timeout=10) as answer:
+            lines = answer.read().decode("utf-8").split("\n\n")
+    chunks = [json.loads(line.removeprefix("data: "))["choices"][0] for line in lines[:2]]
+    assert [chunk["delta"].get("content") for chunk in chunks] == [raw["deltas"][0]["text"], None]
+    assert [chunk["finish_reason"] for chunk in chunks] == [None, "stop"]
+    assert lines[2:] == ["data: [DONE]", ""]
 
-    events = asyncio.run(collect())
-    assert [type(event).__name__ for event in events] == [
-        "PhotoRequestSent",
-        "PhotoTextDelta",
-        "PhotoStreamCompleted",
-    ]
+    def fake_app(case, runtime, answer, block_count, export_dir, *, contour):
+        assert (answer, block_count, contour) == (raw, 1, False)
+        assert runtime["renderer"].parent.name == "candidate"
+        export_dir.mkdir(parents=True)
+        (export_dir / "app.png").write_bytes(b"exported")
+        return {
+            "phase": "completed",
+            "snapshot_block_count": 1,
+            "exported_block_count": 1,
+            "shutdown": {"last_exit_code": 0, "shutdown_acknowledged": True},
+        }
 
-    class FakeBridge:
-        def __init__(self, export_dir):
-            self.ready = asyncio.Event()
-            self.receipts = []
-            self.export_dir = export_dir
-
-        def send(self, payload):
-            if payload.get("type") != "photo_debug_export":
-                return False
-            label = payload["label"]
-            (self.export_dir / f"{label}.png").write_bytes(b"exported")
-            write_json(
-                self.export_dir / f"{label}.json",
-                {"blocks": [{"block_id": 0}]},
-            )
-            return True
-
-    class FakeLifecycle:
-        def __init__(self, bridge):
-            self.bridge = bridge
-            self.snapshot = {"photo": None, "revision": 0}
-
-        def pull(self, photo_id, reason):
-            self.snapshot = {
-                "photo": {
-                    "photo_id": photo_id,
-                    "phase": "completed",
-                    "blocks": [{"block_id": 0}],
-                    "failure_code": None,
-                },
-                "revision": 1,
-            }
-            self.bridge.receipts.append({"photo_id": photo_id, "revision": 1, "block_count": 1})
-            return True
-
-    class FakeSupervisor:
-        last_exit_code = 0
-        last_shutdown_acknowledged = True
-
-    class FakeOwner:
-        def __init__(self, **kwargs):
-            self.resolve_route = kwargs["resolve_route"]
-            self.bridge = FakeBridge(Path(kwargs["runner"].export_dir))
-            self.lifecycle = FakeLifecycle(self.bridge)
-            self.supervisor = FakeSupervisor()
-
-        async def start(self):
-            route = await self.resolve_route()
-            assert isinstance(route, PhotoRoute)
-            connection = route.connect("benchmark-replay")
-            assert isinstance(connection, ReplayConnection)
-            await connection.close()
-            self.bridge.ready.set()
-            self.lifecycle.snapshot = {
-                "photo": {"photo_id": "offer", "phase": "offering", "blocks": []},
-                "revision": 0,
-            }
-
-        async def close(self):
-            return None
-
-    monkeypatch.setattr("benchmarks.photo.replay.PhotoApplicationOwner", FakeOwner)
-    monkeypatch.setattr("benchmarks.photo.replay.BLOCK_FADE_WAIT_MS", 0)
+    monkeypatch.setattr("benchmarks.photo.replay.run_in_app", fake_app)
     monkeypatch.setattr("benchmarks.photo.replay.image_digest", fake_digest)
     monkeypatch.setattr(
         "benchmarks.photo.replay._compare_images",
@@ -319,3 +259,32 @@ def test_replay_stages_send_zero_provider_requests(tmp_path, monkeypatch):
     assert replayed["results"][0]["response_block_count"] == 1
     assert replayed["ledger"]["unchanged"] is True
     assert ledger_state(round_dir) == initial_ledger
+
+
+@pytest.mark.skipif(
+    not os.environ.get("PHOTO_CORE_EXECUTABLE"),
+    reason="PHOTO_CORE_EXECUTABLE must name a built PuriPulyHeartCore.exe",
+)
+def test_core_reads_boxes_masks_and_broken_answers():
+    case = {"id": "C001", "width": 1280, "height": 720, "path": "photo.png"}
+    fields = '"source":"Hello","layout":"left","font":"hand","translation":"안녕"}]}'
+    answers = {
+        "box": ['{"blocks":[{"box_2d":[100,', f"200,300,400],{fields}"],
+        "mask": ['{"blocks":[{"ma', f'sk":[[200,100],[400,150],[300,300]],{fields}'],
+        "cut": [f'{{"blocks":[{{"box_2d":[100,200,300,400],{fields[:-2]}'],
+    }
+    results = {}
+    with Core() as core:
+        for name, texts in answers.items():
+            raw = {
+                "google": True,
+                "sent_t": 1.0,
+                "deltas": [{"t": 2.0 + at, "text": text} for at, text in enumerate(texts)],
+            }
+            results[name], _ = analyze_arm_case(core, raw, case, contour=name == "mask")
+    want = [block(0, [256.0, 72.0, 512.0, 216.0], "Hello", "안녕", layout="left", font="hand")]
+    assert results["box"]["blocks"] == results["mask"]["blocks"] == want
+    assert results["mask"]["events"][0]["contour"] == [[200, 100], [400, 150], [300, 300]]
+    assert results["box"]["time_to_first_block_ms"] == 2000.0
+    assert results["cut"]["blocks"] == []
+    assert results["cut"]["parse_error"] == "photo_parse_failed"

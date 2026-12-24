@@ -289,13 +289,6 @@ impl ImagePipeline {
                     }) {
                         return Ok(());
                     }
-                    println!(
-                        "{}",
-                        serde_json::json!({
-                            "type":"photo_image_stage","stage":"erase_refreshed","block_id":block.block_id,
-                            "elapsed_ms":region.erase_ms-before,"mask_reused":true,
-                        })
-                    );
                 }
                 if !is_current() {
                     return Ok(());
@@ -452,7 +445,7 @@ impl ImagePipeline {
     fn finish_attempt(&mut self) {
         let released = self.working.take().is_some();
         self.release_processing();
-        if released {
+        if released && self.config.debug_controls {
             println!("{}", serde_json::json!({
                 "type":"photo_image_stage", "stage":"processing_released", "attempt_id":self.attempt,
             }));

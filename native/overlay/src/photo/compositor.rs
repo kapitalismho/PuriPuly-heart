@@ -564,17 +564,6 @@ impl PhotoCompositor {
             "source_vertical": typeset.as_ref().map(|block| block.source_vertical), "angle_degrees": typeset.as_ref().map(|block| block.angle_degrees),
             "region_overflow": typeset.as_ref().is_some_and(|block| block.region_overflow),
         });
-        if !self.warming_up {
-            println!(
-                "{}",
-                json!({
-                    "type":"photo_image_stage","stage":"block_ready","block_id":id,
-                    "mask_ms":metadata["mask_ms"],"erase_ms":metadata["erase_ms"],
-                    "typeset_ms":typeset_ms,"roi_upload_ms":roi_upload_ms,
-                    "kept":metadata["kept"],"collision":metadata["collision"],
-                })
-            );
-        }
         if erase.is_some() || !runs.is_empty() {
             self.fade_until = Some(now + BLOCK_FADE);
         }
@@ -889,15 +878,6 @@ impl PhotoCompositor {
                 let elapsed = timer.elapsed_ms(&self.d3d)?;
                 block.metadata["roi_gpu_ms"] = json!(elapsed);
                 block.metadata["roi_gpu_timing_valid"] = json!(elapsed.is_some());
-                if !self.warming_up {
-                    println!(
-                        "{}",
-                        json!({
-                            "type":"photo_image_stage","stage":"roi_updated","block_id":block.id,
-                            "gpu_ms":elapsed,"gpu_timing_valid":elapsed.is_some(),
-                        })
-                    );
-                }
             }
         }
         if pending.frame_timed {

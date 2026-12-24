@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 puripuly-base.workspace = true
+puripuly-child.workspace = true
 puripuly-messages.workspace = true
 icu_properties = "2"
 serde_json.workspace = true

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use puripuly_base::speech::Speaker;
+use puripuly_base::speech::{PEER_SHARING, Speaker};
 use puripuly_base::{TurnId, Voice};
 use puripuly_messages::renderer::SpeakerStyle;
 
@@ -50,10 +50,19 @@ impl Paint {
     }
 }
 
+fn recognized(voice: &Voice) -> Option<&Speaker> {
+    match voice {
+        Voice::Known { speaker, .. } => {
+            Some(speaker).filter(|known| *known.service != *PEER_SHARING)
+        }
+        _ => None,
+    }
+}
+
 impl Painter {
     pub fn paint(&mut self, shown: &mut [(TurnId, &Voice, &mut Paint)]) {
         for (place, voice, _) in shown.iter() {
-            if let Voice::Known { speaker, .. } = voice
+            if let Some(speaker) = recognized(voice)
                 && self
                     .newest
                     .as_ref()
@@ -64,7 +73,7 @@ impl Painter {
         }
         let newest = self.newest.as_ref().map(|(_, group)| group);
         let earlier_colours = shown.iter().any(|(_, voice, paint)| {
-            matches!(voice, Voice::Known { speaker, .. } if Some(&Group::of(speaker)) != newest)
+            recognized(voice).is_some_and(|speaker| Some(&Group::of(speaker)) != newest)
                 && paint.colored()
         });
         for (_, voice, paint) in shown {
@@ -77,14 +86,14 @@ impl Painter {
                 Voice::Unclear => SpeakerStyle::Gray,
                 Voice::Known { speaker, color } => {
                     let group = Group::of(speaker);
-                    if Some(&group) != newest
+                    let hands_over = Some(&group) != newest
                         || paint.waited_in.as_ref() == Some(&group)
-                        || earlier_colours
-                    {
+                        || earlier_colours;
+                    if hands_over && recognized(voice).is_some() {
                         paint.waited_in = Some(group);
                         SpeakerStyle::Gray
                     } else {
-                        paint.crowded = color.is_none();
+                        paint.crowded = color.is_none() && recognized(voice).is_some();
                         color
                             .and_then(|color| PALETTE.get(usize::from(color)).copied())
                             .unwrap_or(SpeakerStyle::Gray)
@@ -107,5 +116,45 @@ pub(crate) fn divided(upper: (&Voice, &Paint), lower: (&Voice, &Paint)) -> bool 
                 && upper.label != lower.label
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn voice(service: &str, scope: &str, label: &str, color: Option<u8>) -> Voice {
+        let speaker = Speaker {
+            service: service.into(),
+            scope: scope.into(),
+            label: label.into(),
+        };
+        Voice::Known { speaker, color }
+    }
+
+    #[test]
+    fn people_who_share_keep_their_colors_beside_recognized_speakers() {
+        let voices = [
+            voice(PEER_SHARING, "a.1", "peer 1", Some(1)),
+            voice("soniox", "stream 1", "1", Some(0)),
+            voice(PEER_SHARING, "b.1", "peer 2", Some(2)),
+            voice("soniox", "stream 1", "2", Some(3)),
+            voice(PEER_SHARING, "a.2", "peer 1", Some(1)),
+        ];
+        let mut paints = vec![Paint::default(); voices.len()];
+        let places = voices.iter().zip(&mut paints).enumerate();
+        let mut shown: Vec<_> = places
+            .map(|(place, (voice, paint))| (TurnId(place as u64), voice, paint))
+            .collect();
+        Painter::default().paint(&mut shown);
+        let styles: Vec<_> = paints.iter().map(|paint| paint.style).collect();
+        let expected = [
+            SpeakerStyle::Cyan,
+            SpeakerStyle::Gold,
+            SpeakerStyle::Coral,
+            SpeakerStyle::Blue,
+            SpeakerStyle::Cyan,
+        ];
+        assert_eq!(styles, expected.map(Some));
     }
 }

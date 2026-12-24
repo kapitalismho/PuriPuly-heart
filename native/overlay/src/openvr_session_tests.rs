@@ -241,7 +241,7 @@ fn diagnostic_surfaces_share_session_and_partial_creation_cleans_every_owned_han
         CALLS.with(|calls| *calls.borrow_mut() = Calls { fail_create_at: fail_at, ..Default::default() });
         let mut api = api();
         let session = session(&mut api);
-        let surfaces = PhotoOpenVrSurfaces::in_session(&manifest, session);
+        let surfaces = PhotoOpenVrSurfaces::in_session(&manifest.setup(), session);
         if fail_at.is_some() {
             assert!(surfaces.is_err());
         } else {

@@ -1,206 +1,87 @@
-use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use puripuly_messages::photo::MOST_BLOCKS;
+
 use super::manifest::PhotoError;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PhotoPhase {
-    Offer,
-    Preparing,
-    Requesting,
-    Completed,
-    CompletedCorrected,
-    Partial,
-    NoText,
-    Failed,
-    Limited,
-    Expired,
-}
+pub use puripuly_messages::photo::{
+    FontHint, LayoutHint, Photo, PhotoBlock, PhotoImage, PhotoPhase, PhotoPreparation,
+};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PhotoImage {
-    pub path: String,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PhotoPreparation {
-    pub block_id: u64,
-    pub bbox: [f64; 4],
-    pub source: Option<String>,
-    pub source_line_count: Option<u32>,
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LayoutHint {
-    Bubble,
-    Strip,
-    Heading,
-    HeadingLeft,
-    HeadingRight,
-    Item,
-    Left,
-    Center,
-    Right,
-    #[default]
-    #[serde(other)]
-    Auto,
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FontHint {
-    Sans,
-    Round,
-    Hand,
-    Auto,
-    #[default]
-    #[serde(other)]
-    Legacy,
-}
-
-impl FontHint {
-    fn is_legacy(&self) -> bool {
-        *self == Self::Legacy
+fn validate(photo: &Photo) -> Result<(), PhotoError> {
+    if photo.photo_id.is_empty()
+        || photo.photo_id.len() > 256
+        || photo.attempt_id > 2
+        || photo.path.is_empty()
+        || photo.blocks.len() > MOST_BLOCKS
+        || !photo.expected_file_id.iter().all(|part| {
+            !part.is_empty()
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+                && part.parse::<u128>().is_ok()
+        })
+        || photo.preparations.len() > MOST_BLOCKS
+        || photo.excluded_blocks.len() > MOST_BLOCKS
+        || (photo.attempt_id == 0
+            && (photo.image.is_some()
+                || !photo.blocks.is_empty()
+                || !photo.preparations.is_empty()
+                || !photo.excluded_blocks.is_empty()
+                || photo.first_block_drawn))
+        || (photo.phase == PhotoPhase::Expired && (photo.offer_open || photo.visible))
+        || (photo.phase == PhotoPhase::Limited
+            && (photo.attempt_id != 0 || photo.offer_open || photo.visible))
+    {
+        return Err(PhotoError::Protocol);
     }
-}
-
-impl LayoutHint {
-    fn is_auto(&self) -> bool {
-        *self == Self::Auto
+    if let Some(image) = &photo.image {
+        if image.path.is_empty() || image.width == 0 || image.height == 0 {
+            return Err(PhotoError::Protocol);
+        }
+    } else if !photo.blocks.is_empty() || !photo.preparations.is_empty() {
+        return Err(PhotoError::Protocol);
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PhotoBlock {
-    pub block_id: u64,
-    pub bbox: [f64; 4],
-    pub source: String,
-    #[serde(default, skip_serializing_if = "LayoutHint::is_auto")]
-    pub layout: LayoutHint,
-    #[serde(default, skip_serializing_if = "FontHint::is_legacy")]
-    pub font: FontHint,
-    pub translation: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Photo {
-    pub photo_id: String,
-    pub path: String,
-    pub file_size: u64,
-    pub expected_file_id: [String; 2],
-    pub shutter_unix_ms: u64,
-    pub attempt_id: u64,
-    #[serde(default)]
-    pub target_language: Option<String>,
-    pub phase: PhotoPhase,
-    pub offer_open: bool,
-    pub visible: bool,
-    pub image: Option<PhotoImage>,
-    pub preparations: Vec<PhotoPreparation>,
-    pub blocks: Vec<PhotoBlock>,
-    pub excluded_blocks: Vec<u64>,
-    pub failure_code: Option<String>,
-    pub first_block_drawn: bool,
-}
-
-impl Photo {
-    pub fn can_pull(&self) -> bool {
-        self.offer_open
-            || (self.attempt_id > 0
-                && matches!(
-                    self.phase,
-                    PhotoPhase::Preparing
-                        | PhotoPhase::Requesting
-                        | PhotoPhase::Completed
-                        | PhotoPhase::CompletedCorrected
-                        | PhotoPhase::Partial
-                        | PhotoPhase::NoText
-                ))
+    let mut ids = HashSet::new();
+    for id in &photo.excluded_blocks {
+        if !ids.insert(*id) {
+            return Err(PhotoError::Protocol);
+        }
     }
-
-    fn validate(&self) -> Result<(), PhotoError> {
-        if self.photo_id.is_empty()
-            || self.photo_id.len() > 256
-            || self.attempt_id > 2
-            || self.path.is_empty()
-            || self.blocks.len() > 4096
-            || !self.expected_file_id.iter().all(|part| {
-                !part.is_empty()
-                    && part.bytes().all(|byte| byte.is_ascii_digit())
-                    && part.parse::<u128>().is_ok()
-            })
-            || self.preparations.len() > 4096
-            || self.excluded_blocks.len() > 4096
-            || (self.attempt_id == 0
-                && (self.image.is_some()
-                    || !self.blocks.is_empty()
-                    || !self.preparations.is_empty()
-                    || !self.excluded_blocks.is_empty()
-                    || self.first_block_drawn))
-            || (self.phase == PhotoPhase::Expired && (self.offer_open || self.visible))
-            || (self.phase == PhotoPhase::Limited
-                && (self.attempt_id != 0 || self.offer_open || self.visible))
+    for preparation in &photo.preparations {
+        validate_bbox(&preparation.bbox, photo.image.as_ref())?;
+        if !ids.insert(preparation.block_id)
+            || match (&preparation.source, preparation.source_line_count) {
+                (None, None) => false,
+                (Some(source), Some(count)) => count as usize != source.split('\n').count(),
+                _ => true,
+            }
         {
             return Err(PhotoError::Protocol);
         }
-        if let Some(image) = &self.image {
-            if image.path.is_empty() || image.width == 0 || image.height == 0 {
-                return Err(PhotoError::Protocol);
-            }
-        } else if !self.blocks.is_empty() || !self.preparations.is_empty() {
+    }
+    ids.clear();
+    ids.extend(photo.excluded_blocks.iter().copied());
+    for block in &photo.blocks {
+        validate_bbox(&block.bbox, photo.image.as_ref())?;
+        if !ids.insert(block.block_id) {
             return Err(PhotoError::Protocol);
         }
-        let mut ids = HashSet::new();
-        for id in &self.excluded_blocks {
-            if !ids.insert(*id) {
-                return Err(PhotoError::Protocol);
-            }
-        }
-        for preparation in &self.preparations {
-            validate_bbox(&preparation.bbox, self.image.as_ref())?;
-            if !ids.insert(preparation.block_id)
-                || match (&preparation.source, preparation.source_line_count) {
-                    (None, None) => false,
-                    (Some(source), Some(count)) => count as usize != source.split('\n').count(),
-                    _ => true,
-                }
+        if let Some(preparation) = photo
+            .preparations
+            .iter()
+            .find(|preparation| preparation.block_id == block.block_id)
+        {
+            if preparation.bbox != block.bbox
+                || preparation
+                    .source
+                    .as_ref()
+                    .is_some_and(|source| source != &block.source)
             {
                 return Err(PhotoError::Protocol);
             }
         }
-        ids.clear();
-        ids.extend(self.excluded_blocks.iter().copied());
-        for block in &self.blocks {
-            validate_bbox(&block.bbox, self.image.as_ref())?;
-            if !ids.insert(block.block_id) {
-                return Err(PhotoError::Protocol);
-            }
-            if let Some(preparation) = self
-                .preparations
-                .iter()
-                .find(|preparation| preparation.block_id == block.block_id)
-            {
-                if preparation.bbox != block.bbox
-                    || preparation
-                        .source
-                        .as_ref()
-                        .is_some_and(|source| source != &block.source)
-                {
-                    return Err(PhotoError::Protocol);
-                }
-            }
-        }
-        Ok(())
     }
+    Ok(())
 }
 
 fn validate_bbox(bbox: &[f64; 4], image: Option<&PhotoImage>) -> Result<(), PhotoError> {
@@ -260,7 +141,7 @@ impl PhotoState {
             return Ok(SnapshotAdmission::Stale);
         }
         if let Some(next) = &photo {
-            next.validate()?;
+            validate(next)?;
             if self.retired_photos.contains(&next.photo_id) {
                 return Ok(SnapshotAdmission::Stale);
             }

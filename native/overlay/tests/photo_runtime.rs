@@ -98,13 +98,13 @@ fn photo_manifest_and_startup_contract_are_role_specific() {
     config = manifest();
     config.role = "caption".into();
     assert_eq!(config.validate(), Err(PhotoError::Manifest));
-    let photo = surface_identity(&manifest(), "photo");
-    let icon = surface_identity(&manifest(), "icon");
+    let photo = surface_identity(&manifest().setup(), "photo");
+    let icon = surface_identity(&manifest().setup(), "icon");
     assert_ne!(photo, icon);
     assert!(photo.contains(&format!(".p{}.", std::process::id())));
     config = manifest();
     config.generation = 2;
-    assert_ne!(photo, surface_identity(&config, "photo"));
+    assert_ne!(photo, surface_identity(&config.setup(), "photo"));
 }
 
 #[test]
@@ -396,6 +396,44 @@ async fn start_child(
         .await
         .unwrap();
     (child, socket, directory)
+}
+
+#[test]
+fn the_photo_process_talks_over_its_pipes_and_leaves_when_its_input_closes() {
+    use std::io::{BufRead, BufReader, Write};
+    let mut child = ChildGuard(
+        std::process::Command::new(env!("CARGO_BIN_EXE_PuriPulyHeartOverlay"))
+            .args(["--role", "photo"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let mut input = child.0.stdin.take().unwrap();
+    let mut answers = BufReader::new(child.0.stdout.take().unwrap()).lines();
+    let mut next = || serde_json::from_str::<Value>(&answers.next().unwrap().unwrap()).unwrap();
+    let mut finished = requested();
+    finished.blocks = vec![block(0)];
+    finished.phase = PhotoPhase::Completed;
+    for message in [
+        json!({"type":"start","contract":1,"backend":"probe","model":"m","runtime":"r","wrist_calibration":{"broken":true}}),
+        json!({"type":"photo_snapshot","revision":1,"photo":photo()}),
+        json!({"type":"photo_probe_pull","photo_id":"synthetic-photo-a","event_id":"pull-1"}),
+        json!({"type":"photo_snapshot","revision":2,"photo":finished}),
+        json!({"type":"photo_probe_hide","photo_id":"synthetic-photo-a"}),
+    ] {
+        writeln!(input, "{message}").unwrap();
+    }
+    assert_eq!(next()["type"], "photo_state_received");
+    assert_eq!(next(), json!({"type":"photo_ready"}));
+    let pull = json!({"type":"photo_pull","photo_id":"synthetic-photo-a","event_id":"pull-1"});
+    assert_eq!(next(), pull);
+    assert_eq!(next()["block_count"], 1);
+    assert_eq!(next(), json!({"type":"photo_hidden","photo_id":"synthetic-photo-a"}));
+    drop(input);
+    assert_eq!(next(), json!({"type":"photo_shutdown_complete"}));
+    assert!(child.0.wait().unwrap().success());
 }
 
 #[tokio::test]
@@ -716,7 +754,7 @@ async fn actual_openvr_hidden_texture_submission_survives_surface_and_child_sess
     use windows::core::Interface;
     let mut config = manifest();
     config.backend = PhotoBackend::Openvr;
-    let mut surfaces = PhotoOpenVrSurfaces::new(&config).unwrap();
+    let mut surfaces = PhotoOpenVrSurfaces::new(&config.setup()).unwrap();
     let adapter = surfaces.photo().unwrap().output_adapter();
     let mut compositor = PhotoCompositor::new(Some(&adapter)).unwrap();
     compositor
