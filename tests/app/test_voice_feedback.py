@@ -78,6 +78,17 @@ def test_failure_text_names_the_failed_part_and_why_in_at_most_two_lines() -> No
     assert failure_text(known, known, localize) == ("Listen", "needs consent on the desktop")
     empty = _execution("rejected", [], reason="slot_revision_conflict")
     assert failure_text(empty, empty, localize) == ("Not applied",)
+    saved = {"intent": "set_self_target", "argument": "ja", "status": "degraded"}
+    stalled = _execution("degraded", [{**saved, "reason": "translation_not_converged"}])
+    assert failure_text(stalled, stalled, localize) == (
+        "Speaking Japanese",
+        "saved but not running",
+    )
+    still_on = _execution("degraded", [_toggle("talk", False, "degraded")])
+    assert failure_text(still_on, still_on, localize) == ("Talk", "Not applied")
+    waiting = {"intent": "set_self_target", "argument": "ja", "status": "unattempted"}
+    stopped = _execution("cancelled", [_toggle("talk", False), waiting], reason="execution_timeout")
+    assert failure_text(stopped, stopped, localize) == ("took too long",)
     unclear = {"kind": "decision", "status": "rejected", "reason": "no_intent"}
     assert failure_text(unclear, None, localize) == ("Didn't get that",)
 
@@ -113,7 +124,9 @@ def test_settings_result_stays_quiet_for_deliberate_cancels_and_explains_missing
     decision = {**event, "kind": "decision", "status": "unavailable"}
     missing = voice_result({**decision, "reason": "connect_voice_classifier"}, None, localize)
     assert missing.lines[0].reason == "needs an OpenRouter or Gemini key"
-    unclear = voice_result({**decision, "reason": "no_intent"}, None, localize)
+    offline = voice_result({**decision, "reason": "temporary_provider_failure"}, None, localize)
+    assert offline.lines == (ResultLine("couldn't interpret the request", "failed"),)
+    unclear = voice_result({**decision, "status": "rejected"}, None, localize)
     assert unclear.lines == (ResultLine("Didn't get that", "failed"),)
 
 
@@ -156,6 +169,7 @@ def test_the_cue_tells_on_off_and_problems_apart(status, goals, cue):
     "talk, listen, second", [(True, True, "Talk · Listen on"), (False, False, "Everything off")]
 )
 def test_a_status_question_is_answered_in_text_until_the_next_command(talk, listen, second) -> None:
+    answer = [("Korean → English", second)]
     rig = Rig()
     observation = {
         "presets": [{"slot": 1, "active": True, "state": "matching"}],
@@ -166,11 +180,14 @@ def test_a_status_question_is_answered_in_text_until_the_next_command(talk, list
             "captions": {"effective": False},
         },
     }
-    rig.owner.observe(_execution("applied", [{"intent": "status", "observation": observation}]))
-    assert rig.cues == ["applied"] and rig.shown == [("Korean → English", second)]
+    question = {"intent": "status", "observation": observation}
+    rig.owner.observe(_execution("applied", [question]))
+    assert rig.cues == ["applied"] and rig.shown == answer
     rig.capture("capture_ready", 2)
     rig.capture("capture_ready", 3)
     assert rig.shown[1:] == [()]
+    rig.owner.observe(_execution("partial", [_toggle("listen", True, "failed"), question], turn=3))
+    assert rig.cues[-1] == "check" and rig.shown[2:] == answer
 
 
 def test_only_a_second_failure_in_a_row_writes_text_and_a_success_starts_over() -> None:

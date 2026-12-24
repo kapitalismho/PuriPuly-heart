@@ -19,6 +19,14 @@ fn checked(error: vr::EVROverlayError, operation: &str) -> NativeResult<()> {
     if error == vr::EVROverlayError_VROverlayError_None { Ok(()) } else { Err(format!("{operation} error={error}").into()) }
 }
 
+impl Drop for Panel<'_> {
+    fn drop(&mut self) {
+        if let Some(destroy) = self.api.DestroyOverlay {
+            unsafe { destroy(self.handle); }
+        }
+    }
+}
+
 impl<'a> Panel<'a> {
     pub fn new(session: &'a Session) -> NativeResult<Self> {
         let api: &vr::VR_IVROverlay_FnTable = session.table(vr::IVROverlay_Version)?;

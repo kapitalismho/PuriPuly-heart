@@ -69,6 +69,7 @@ class GoalLine:
     status: str
     reason: str | None
     subject: str
+    saved: bool = False
 
 
 def receipt_lines(receipt: Mapping[str, object], localize: Localize) -> tuple[GoalLine, ...]:
@@ -88,6 +89,7 @@ def receipt_lines(receipt: Mapping[str, object], localize: Localize) -> tuple[Go
                         status,
                         fact.get("reason") if status not in _SUCCESS else None,
                         localize(f"voice.feedback.item.{key}"),
+                        status == "degraded" and bool(fact.get("requested")),
                     )
                 )
             continue
@@ -99,7 +101,7 @@ def receipt_lines(receipt: Mapping[str, object], localize: Localize) -> tuple[Go
         if status in _SUCCESS:
             lines.append(GoalLine(effect, status, None, effect))
         else:
-            lines.append(GoalLine(subject, status, row.get("reason"), effect))
+            lines.append(GoalLine(subject, status, row.get("reason"), effect, status == "degraded"))
     return tuple(lines)
 
 
@@ -136,12 +138,15 @@ def status_parts(observation: Mapping[str, object], localize: Localize) -> tuple
     return tuple(parts)
 
 
-def _status_only(receipt: Mapping[str, object]) -> Mapping[str, object] | None:
-    goals = receipt.get("goals") or ()
-    if goals and all(row["intent"] == "status" for row in goals):
-        observation = goals[0].get("observation")
-        return observation if isinstance(observation, Mapping) else {}
-    return None
+def _observation(receipt: Mapping[str, object]) -> Mapping[str, object] | None:
+    return next(
+        (
+            row["observation"]
+            for row in receipt.get("goals", ())
+            if row["intent"] == "status" and row.get("observation")
+        ),
+        None,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,12 +170,12 @@ def _receipt_result(receipt: Mapping[str, object], localize: Localize) -> VoiceR
     status, reason = receipt.get("status"), receipt.get("reason")
     if status == "cancelled" and reason in SILENT_TERMINATION_REASONS:
         return None
-    observation = _status_only(receipt)
-    if observation and status == "applied":
+    goals = receipt_lines(receipt, localize)
+    observation = _observation(receipt)
+    if observation and not goals and status == "applied":
         return VoiceResult(
             tuple(ResultLine(text, "fact") for text in status_parts(observation, localize))
         )
-    goals = receipt_lines(receipt, localize)
     if not goals:
         if status in _SUCCESS:
             key = "voice.feedback.done" if status == "applied" else "voice.feedback.noop"
@@ -181,17 +186,19 @@ def _receipt_result(receipt: Mapping[str, object], localize: Localize) -> VoiceR
         note = localize("voice.feedback.using_current")
     elif reason == "interpretation_omissions":
         note = _known_reason(reason, localize)
-    return VoiceResult(
-        tuple(
-            (
-                ResultLine(goal.text, goal.status)
-                if goal.status in _SUCCESS
-                else ResultLine(goal.subject, "failed", _known_reason(goal.reason, localize))
-            )
-            for goal in goals
-        ),
-        note,
-    )
+    lines = tuple(_goal_result(goal, localize) for goal in goals)
+    if status not in _SUCCESS and note is None and all(line.kind != "failed" for line in lines):
+        lines += (_failure(reason, localize),)
+    return VoiceResult(lines, note)
+
+
+def _goal_result(goal: GoalLine, localize: Localize) -> ResultLine:
+    if goal.status in _SUCCESS:
+        return ResultLine(goal.text, goal.status)
+    reason = _known_reason(goal.reason, localize)
+    if reason is None and goal.saved:
+        reason = localize("voice.feedback.reason.runtime_not_converged")
+    return ResultLine(goal.subject, "failed", reason)
 
 
 def _failure(reason: object, localize: Localize) -> ResultLine:
@@ -210,7 +217,12 @@ def voice_result(
         if event.get("status") not in {"rejected", "unavailable"}:
             return None
         why = _known_reason(reason, localize) if reason in _EXPLAINED_DECISIONS else None
-        return VoiceResult((ResultLine(localize("voice.feedback.not_understood"), "failed", why),))
+        text = (
+            "voice.feedback.reason.classifier_failed"
+            if event["status"] == "unavailable"
+            else "voice.feedback.not_understood"
+        )
+        return VoiceResult((ResultLine(localize(text), "failed", why),))
     if reason in SILENT_TERMINATION_REASONS:
         return None
     return VoiceResult((_failure(reason, localize),))
@@ -280,8 +292,9 @@ def failure_text(
     if failed is None:
         return (result.note,) if result.note else ()
     reason = failed.reason
-    if reason is None and receipt is not None and receipt_lines(receipt, localize):
-        reason = localize("voice.feedback.not_applied")
+    if reason is None and receipt is not None:
+        subjects = {goal.subject for goal in receipt_lines(receipt, localize)}
+        reason = localize("voice.feedback.not_applied") if failed.text in subjects else None
     text = (failed.text, reason) if reason else (failed.text,)
     return (" · ".join(text), result.note) if result.note else text
 
@@ -351,11 +364,14 @@ class VoiceFeedbackOwner:
     ) -> tuple[str, ...]:
         if cue == "check":
             self._failures += 1
-            return failure_text(event, receipt, self._localize) if self._failures > 1 else ()
-        if cue != "ready":
+        elif cue != "ready":
             self._failures = 0
-        observation = _status_only(receipt) if receipt is not None else None
-        return status_text(observation, self._localize) if observation else ()
+        observation = _observation(receipt) if receipt is not None else None
+        if observation:
+            return status_text(observation, self._localize)
+        if cue == "check" and self._failures > 1:
+            return failure_text(event, receipt, self._localize)
+        return ()
 
     def _write(self, text: tuple[str, ...]) -> None:
         if text or self._shown:
