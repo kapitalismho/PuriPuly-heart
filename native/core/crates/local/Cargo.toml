@@ -23,5 +23,11 @@ windows-registry = "0.6"
 [dev-dependencies]
 anyhow.workspace = true
 hound = "3.5"
+puripuly-network.workspace = true
 quint-connect = "=0.1.2"
 serde.workspace = true
+tempfile.workspace = true
+
+[[test]]
+name = "service"
+harness = false

@@ -3,7 +3,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
 
-use puripuly_base::{Channel, Time};
+use puripuly_base::Time;
 use puripuly_local::desk::{
     Answer, DECODE_LIMIT_MS, Desk, Effect, Event, Heard, JobId, Note, Setup, TenantId, Trouble,
 };
@@ -11,7 +11,7 @@ use puripuly_local::{Gpu, Model, Place, Route};
 
 const EXPIRY_MS: u64 = 12_000;
 const DRAIN: usize = 200;
-const CHANNELS: [Channel; 2] = [Channel::Own, Channel::Peer];
+const TRIAL: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Input {
@@ -71,9 +71,9 @@ struct World {
     desk: Desk,
     child: Option<Child>,
     fetching: bool,
-    sitters: [Option<Sitter>; 2],
-    opened: [u64; 2],
-    holds: [Option<(u64, bool)>; 2],
+    sitters: [Option<Sitter>; 3],
+    opened: [u64; 3],
+    holds: [Option<(u64, bool)>; 3],
     returning: bool,
     releasing: BTreeMap<u64, Model>,
     released: u64,
@@ -105,9 +105,9 @@ impl World {
             desk: Desk::new(place),
             child: None,
             fetching: false,
-            sitters: [None, None],
-            opened: [0, 0],
-            holds: [None, None],
+            sitters: [None, None, None],
+            opened: [0; 3],
+            holds: [None; 3],
             returning: false,
             releasing: BTreeMap::new(),
             released: 0,
@@ -146,16 +146,13 @@ impl World {
                 });
                 let before = world.holds[channel].replace((id, other));
                 let setup = setup(world.place, other);
-                let named = CHANNELS[channel];
                 let hold = Event::Hold {
-                    channel: named,
                     by: id,
                     setup: setup.clone(),
                 };
                 world.apply(hold, None, false);
                 if let Some((by, _)) = before {
                     let old = Event::LetGo {
-                        channel: named,
                         by,
                         returning: false,
                     };
@@ -194,11 +191,7 @@ impl World {
                 }
                 let (by, _) = world.holds[channel].take()?;
                 world.returning = returning;
-                Event::LetGo {
-                    channel: CHANNELS[channel],
-                    by,
-                    returning,
-                }
+                Event::LetGo { by, returning }
             }
             Input::Release(other) => {
                 if world.released == 2 {
@@ -307,7 +300,7 @@ impl World {
             );
         }
         let loaded = self.child.as_ref().is_some_and(|child| child.loaded);
-        if input == Input::Off(0, true) && world.place == Place::Cpu && loaded {
+        if input == Input::Off(0, true) && world.is_left() && world.place == Place::Cpu && loaded {
             assert_eq!(closing, stopped, "{trail:?}: a model was not kept");
         }
         if matches!(input, Input::Submit(_)) && previewing {
@@ -714,6 +707,36 @@ fn a_processor_model_is_kept_only_while_it_may_return() {
         13,
         120_000,
     );
+}
+
+#[test]
+fn a_trial_beside_a_channel_leaves_it_its_model() {
+    for (place, other) in [
+        (Place::Gpu, false),
+        (Place::Gpu, true),
+        (Place::Cpu, false),
+        (Place::Cpu, true),
+    ] {
+        explore(
+            place,
+            &[
+                Input::Open(0, false),
+                Input::Open(TRIAL, other),
+                Input::Submit(0),
+                Input::Submit(TRIAL),
+                Input::Leave(0),
+                Input::Leave(TRIAL),
+                Input::Off(0, false),
+                Input::Off(TRIAL, true),
+                Input::Works,
+                Input::Exits,
+                Input::ToNextWake,
+            ],
+            false,
+            12,
+            60_000,
+        );
+    }
 }
 
 #[test]

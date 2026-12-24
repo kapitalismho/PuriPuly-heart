@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use puripuly_base::{Channel, Time};
+use puripuly_base::Time;
 
 use crate::catalog::{Model, Place};
 use crate::gpu::{self, Gpu};
@@ -88,12 +88,10 @@ pub enum Event {
     Withdraw(JobId),
     Leave(TenantId),
     Hold {
-        channel: Channel,
         by: u64,
         setup: Setup,
     },
     LetGo {
-        channel: Channel,
         by: u64,
         returning: bool,
     },
@@ -210,12 +208,6 @@ struct Tenant {
     seat: Seat,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct Hold {
-    by: u64,
-    setup: Setup,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
     Empty,
@@ -232,7 +224,7 @@ pub struct Desk {
     phase: Phase,
     setup: Option<Setup>,
     tenants: Vec<Tenant>,
-    holds: BTreeMap<Channel, Hold>,
+    holds: BTreeMap<u64, Setup>,
     releasing: Vec<u64>,
     queue: Vec<Job>,
     gpus: Option<Arc<[Gpu]>>,
@@ -331,17 +323,12 @@ impl Desk {
                 }
             }
             Event::Leave(tenant) => self.leave(tenant, &mut effects),
-            Event::Hold { channel, by, setup } => {
+            Event::Hold { by, setup } => {
                 self.unloads = self.setup.as_ref() != Some(&setup);
-                self.holds.insert(channel, Hold { by, setup });
+                self.holds.insert(by, setup);
             }
-            Event::LetGo {
-                channel,
-                by,
-                returning,
-            } => {
-                if self.holds.get(&channel).is_some_and(|hold| hold.by == by) {
-                    self.holds.remove(&channel);
+            Event::LetGo { by, returning } => {
+                if self.holds.remove(&by).is_some() {
                     self.unloads = !returning;
                 }
             }
@@ -482,7 +469,7 @@ impl Desk {
     fn is_held(&self) -> bool {
         self.holds
             .values()
-            .any(|hold| self.setup.as_ref() == Some(&hold.setup))
+            .any(|held| self.setup.as_ref() == Some(held))
     }
 
     fn answered(&mut self, now: Time, answer: Result<Heard, Trouble>, effects: &mut Vec<Effect>) {

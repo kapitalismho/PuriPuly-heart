@@ -131,7 +131,6 @@ impl Service for LocalService {
             local
                 .desk(setup.model.place(), channel)
                 .tell(DeskEvent::Hold {
-                    channel,
                     by: self.number,
                     setup: setup.clone(),
                 });
@@ -161,7 +160,6 @@ impl Service for LocalService {
     fn left(&self, channel: Channel, returning: bool) {
         for place in [Place::Cpu, Place::Gpu] {
             self.local.desk(place, channel).tell(DeskEvent::LetGo {
-                channel,
                 by: self.number,
                 returning,
             });

@@ -30,7 +30,7 @@ module desk {
     told: Set[(str, str)],
   }
 
-  pure val CHANNELS = Set("self", "peer")
+  pure val CHANNELS = Set("self", "peer", "trial")
 
   type Seen = { stage: str, wakes: int, seats: str -> str, pending: str -> int, told: Set[(str, str)] }
 
@@ -59,7 +59,7 @@ module desk {
   pure def kill(s: Core): Core = { ...s.tell("kill").idle(), phase: "dying", left: KILLED }
 
   pure def eachChannel(s: Core, change: (Core, str) => Core): Core =
-    s.change("self").change("peer")
+    s.change("self").change("peer").change("trial")
 
   pure def sendAway(s: Core): Core = {
     val answers = s.eachChannel((t, who) =>
@@ -356,13 +356,14 @@ module desk {
     everythingEnds, waitingWorkIsTaken, leaversHaveNoWork, aModelStaysWhileOn, releasedWithoutWorker, releasesEnd,
   }
 
-  val bothTalk = c.phase == "ready" and CHANNELS.forall(who => c.pendingOf(who) > 0)
+  val bothTalk = c.phase == "ready" and Set("self", "peer").forall(who => c.pendingOf(who) > 0)
   val cancelsOne = c.cancelled and c.queue.length() > 0
   val runsOnCuda = c.phase == "ready" and c.cuda
   val repairs = c.phase == "loading" and c.repairing
   val fellBack = c.phase == "ready" and nvidia and not(c.cuda)
   val getsStuck = c.phase == "stuck"
   val keptInAGap = c.phase == "ready" and not(c.asks()) and not(c.runs())
+  val trialEndsInAGap = c.phase == "ready" and c.holds == Set("self") and c.seats.get("self") == "none"
   val askedWhileLooking = c.phase == "looking" and c.looks and c.asks()
   val deletedWhileAnotherStarts = c.releasing and c.asks()
 }

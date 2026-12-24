@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use puripuly_base::{self as base, Time};
+use puripuly_base::Time;
 use puripuly_local::desk::{Answer, Desk, Effect, Event, Heard, JobId, Setup, TenantId, Trouble};
 use puripuly_local::{Gpu, Model, Place, Route, Stage};
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, switch};
@@ -76,8 +76,8 @@ impl Room {
             now: Time::ZERO,
             desk: Desk::new(Place::Gpu),
             nvidia,
-            channels: [("self", channel()), ("peer", channel())]
-                .map(|(name, channel)| (name.to_owned(), channel))
+            channels: ["self", "peer", "trial"]
+                .map(|name| (name.to_owned(), channel()))
                 .into(),
             numbered: 0,
             told: BTreeSet::new(),
@@ -143,14 +143,6 @@ impl Room {
     }
 }
 
-fn named(who: &str) -> base::Channel {
-    if who == "self" {
-        base::Channel::Own
-    } else {
-        base::Channel::Peer
-    }
-}
-
 impl Driver for Room {
     type State = Seen;
 
@@ -176,14 +168,13 @@ impl Driver for Room {
                     device: "auto".into(),
                     words: [].into(),
                 };
-                let channel = named(&who);
-                self.send(Event::Hold { channel, by: tenant, setup: setup.clone() });
-                self.also(Event::LetGo { channel, by: before, returning: false });
+                self.send(Event::Hold { by: tenant, setup: setup.clone() });
+                self.also(Event::LetGo { by: before, returning: false });
                 self.also(Event::Open { tenant, setup });
             },
             channelGoesOff(who: String) => {
                 let by = self.channels[&who].holder;
-                self.send(Event::LetGo { channel: named(&who), by, returning: true });
+                self.send(Event::LetGo { by, returning: true });
             },
             appLooks => self.send(Event::Look),
             userDeletes => {
