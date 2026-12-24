@@ -53,7 +53,7 @@ describe('broker direct deploy automation', () => {
     const config = JSON.parse(renderedConfig);
     expect(config.name).toBe('puripuly-heart-broker');
     expect(config.compatibility_flags).toContain('webcrypto_modern_algorithms');
-    expect(config.placement).toEqual({ mode: 'smart' });
+    expect(config.placement).toEqual({ region: 'aws:ap-southeast-1' });
     expect(config.triggers.crons).toEqual(['* * * * *']);
     expect(config.d1_databases).toEqual([
       { binding: 'BROKER_DB', database_name: 'puripuly-heart-broker', database_id: brokerDatabaseId },

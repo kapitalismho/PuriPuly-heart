@@ -53,19 +53,49 @@ async function resumeStateBody(
   return buildManagedOperationStatusBodyWithDelivery(db, operation, attempts);
 }
 
+const LOST_DELIVERY_MIN_AGE_MS = 8_000;
+const LOST_DELIVERY_MAX_ATTEMPTS = 5;
+
+async function reclaimLostDiscordDelivery(
+  c: Context<BrokerEnv>,
+  operation: ManagedOperationRecord,
+  delivery: ManagedKeyDeliveryRecord,
+  now: Date,
+): Promise<ManagedOperationRecord | null> {
+  if (
+    operation.issue_source !== 'discord' ||
+    operation.attempt_count >= LOST_DELIVERY_MAX_ATTEMPTS ||
+    now.getTime() - Date.parse(delivery.created_at) < LOST_DELIVERY_MIN_AGE_MS
+  ) {
+    return null;
+  }
+  const db = c.env.BROKER_DB;
+  if (!(await expireOperationDelivery(db, delivery, now, 'resume_lost_delivery_reclaimed'))) {
+    return null;
+  }
+  await transitionManagedOperation(db, operation.operation_id, 'CREATE_UNKNOWN', now, {
+    from: ['DELIVERY_PENDING'],
+    attemptIndex: operation.current_attempt_index,
+  });
+  const unknown = await getManagedOperation(db, operation.operation_id);
+  if (unknown?.state !== 'CREATE_UNKNOWN') return unknown;
+  return reconcileUnknownAttempt(db, c.env.OPENROUTER_MANAGEMENT_API_KEY, unknown, now);
+}
+
 async function expireOperationDelivery(
   db: D1Database,
   delivery: ManagedKeyDeliveryRecord,
   now: Date,
+  reason: 'resume_stale_delivery_expired' | 'resume_lost_delivery_reclaimed',
 ): Promise<boolean> {
   const result = await db
     .prepare(
       `UPDATE managed_key_deliveries
-          SET status = 'expired', failed_at = ?, failure_reason = 'resume_stale_delivery_expired'
+          SET status = 'expired', failed_at = ?, failure_reason = ?
         WHERE delivery_id = ?
           AND status = 'pending'`,
     )
-    .bind(now.toISOString(), delivery.delivery_id)
+    .bind(now.toISOString(), reason, delivery.delivery_id)
     .run();
   return Number(result.meta?.changes ?? 0) === 1;
 }
@@ -160,12 +190,16 @@ async function resumeManagedOperation(
       return c.json(await resumeStateBody(db, live));
     }
     if (delivery && delivery.status === 'pending' && delivery.expires_at > now.toISOString()) {
-      hasLiveDelivery = true;
-      const live = (await getManagedOperation(db, operation.operation_id)) ?? operation;
+      const reclaimed = await reclaimLostDiscordDelivery(c, operation, delivery, now);
+      if (reclaimed) {
+        timing.operationId = operation.operation_id;
+        timing.mark('reclaim');
+      }
+      const live = reclaimed ?? (await getManagedOperation(db, operation.operation_id)) ?? operation;
       return c.json(await resumeStateBody(db, live));
     }
     if (delivery && delivery.status === 'pending') {
-      await expireOperationDelivery(db, delivery, now);
+      await expireOperationDelivery(db, delivery, now, 'resume_stale_delivery_expired');
     }
     await transitionManagedOperation(db, operation.operation_id, 'CREATE_UNKNOWN', now, {
       from: ['DELIVERY_PENDING'],
