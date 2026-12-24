@@ -1,0 +1,31 @@
+[package]
+name = "puripuly-puri"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-base.workspace = true
+puripuly-messages.workspace = true
+puripuly-relay.workspace = true
+puripuly-secrets.workspace = true
+puripuly-settings.workspace = true
+bytes = "1"
+flate2 = "1"
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+log.workspace = true
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+tar = { version = "0.4", default-features = false }
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+puripuly-catalog.workspace = true
+quint-connect = "=0.1.2"
