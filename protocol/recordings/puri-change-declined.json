@@ -1,0 +1,332 @@
+{
+  "about": "Puri proposes a change and the user puts the card away. Nothing changes, and with the next message Puri is told that it was declined.",
+  "settings": [
+    "overlay.peer_original.enabled",
+    "overlay.background_alpha"
+  ],
+  "puri": [
+    {
+      "calls": [
+        {
+          "name": "manage_proposal",
+          "arguments": {
+            "action": "settings",
+            "changes": {
+              "overlay.peer_original.enabled": false
+            }
+          }
+        }
+      ]
+    },
+    "I can hide the original text. Press the card to change it.",
+    "All right, everything stays as it is."
+  ],
+  "steps": [
+    {
+      "command": "chat.send",
+      "arguments": {
+        "text": "Please show only the translation of what other people say."
+      }
+    },
+    {
+      "replies": 1
+    },
+    {
+      "card": "change"
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "look": "cards"
+    },
+    {
+      "command": "chat.dismiss",
+      "arguments": {
+        "card": "$card"
+      }
+    },
+    {
+      "quiet": 2.0
+    },
+    {
+      "command": "chat.send",
+      "arguments": {
+        "text": "I changed my mind, leave it."
+      }
+    },
+    {
+      "replies": 2
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "chat.send",
+        "status": "applied"
+      },
+      {
+        "cards": [
+          {
+            "kind": "change",
+            "dismissible": true,
+            "changes": [
+              {
+                "label": {
+                  "id": "settings.overlay.show_peer_original",
+                  "values": {}
+                },
+                "before": [
+                  {
+                    "id": "settings.option.on",
+                    "values": {}
+                  }
+                ],
+                "after": [
+                  {
+                    "id": "settings.option.off",
+                    "values": {}
+                  }
+                ],
+                "long": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "command": "chat.dismiss",
+        "status": "applied"
+      },
+      {
+        "command": "chat.send",
+        "status": "applied"
+      }
+    ],
+    "settings": {
+      "overlay.peer_original.enabled": true,
+      "overlay.background_alpha": 0.6
+    },
+    "requests": [],
+    "conversation": [],
+    "alerts": [],
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0
+      ]
+    },
+    "scenes": [],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "off",
+      "captions": "off"
+    },
+    "chat": {
+      "messages": [
+        {
+          "kind": "user",
+          "lines": [
+            "Please show only the translation of what other people say."
+          ]
+        },
+        {
+          "kind": "assistant",
+          "lines": [
+            "I can hide the original text.",
+            "Press the card to change it."
+          ]
+        },
+        {
+          "kind": "user",
+          "lines": [
+            "I changed my mind, leave it."
+          ]
+        },
+        {
+          "kind": "assistant",
+          "lines": [
+            "All right, everything stays as it is."
+          ]
+        }
+      ],
+      "busy": false,
+      "cards": [],
+      "sorted": [
+        {
+          "current_message": "Please show only the translation of what other people say.",
+          "recent_messages": [],
+          "active_task": null,
+          "last_puri_action": null,
+          "previous_modules": []
+        },
+        {
+          "current_message": "I changed my mind, leave it.",
+          "recent_messages": [
+            {
+              "role": "user",
+              "content": "Please show only the translation of what other people say."
+            },
+            {
+              "role": "assistant",
+              "content": "I can hide the original text. Press the card to change it."
+            }
+          ],
+          "active_task": "Please show only the translation of what other people say.",
+          "last_puri_action": null,
+          "previous_modules": [
+            "core",
+            "output"
+          ]
+        }
+      ],
+      "asked": [
+        {
+          "tools": true,
+          "said": [
+            {
+              "effort": "medium"
+            },
+            {
+              "app": {
+                "modules": [
+                  "core",
+                  "output"
+                ],
+                "missing": [],
+                "settings": {
+                  "overlay.target": "steamvr",
+                  "overlay.translation.enabled": true,
+                  "overlay.peer_original.enabled": true,
+                  "overlay.vr_compatibility_mode": false,
+                  "overlay.background_alpha": 0.6,
+                  "overlay.swap_caption_languages": false,
+                  "overlay.desktop_size": "medium",
+                  "readings.japanese_furigana": false,
+                  "readings.korean_romanization": false,
+                  "readings.mandarin_pinyin": false,
+                  "chatbox.source.enabled": false,
+                  "chatbox.source.format": "{original} ({translation})",
+                  "chatbox.activation_notice.enabled": true,
+                  "vrc_mic_intercept.enabled": false
+                },
+                "actions": []
+              }
+            },
+            {
+              "user": "Please show only the translation of what other people say."
+            }
+          ]
+        },
+        {
+          "tools": true,
+          "said": [
+            {
+              "call": "manage_proposal",
+              "arguments": {
+                "action": "settings",
+                "changes": {
+                  "overlay.peer_original.enabled": false
+                }
+              }
+            },
+            {
+              "result": {
+                "status": "needs_confirmation",
+                "card": {
+                  "changes": {
+                    "overlay.peer_original.enabled": false
+                  },
+                  "effects": []
+                }
+              }
+            }
+          ]
+        },
+        {
+          "tools": true,
+          "said": [
+            {
+              "assistant": "I can hide the original text. Press the card to change it."
+            },
+            {
+              "notice": "confirmation",
+              "result": {
+                "status": "declined",
+                "changes": {
+                  "overlay.peer_original.enabled": false
+                }
+              }
+            },
+            {
+              "effort": "medium"
+            },
+            {
+              "app": {
+                "modules": [
+                  "core",
+                  "output"
+                ],
+                "missing": [],
+                "settings": {},
+                "actions": []
+              }
+            },
+            {
+              "user": "I changed my mind, leave it."
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

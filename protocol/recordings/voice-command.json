@@ -1,0 +1,207 @@
+{
+  "about": "Reaching for the wrist and saying “hide the captions” with Talk off: the microphone opens only for the command, the captions go, the hand is tapped, and nothing reaches the conversation or the chatbox.",
+  "settings": [
+    "voice_input.enabled"
+  ],
+  "microphone": [
+    "en-hello"
+  ],
+  "heard": {
+    "en-hello": {
+      "text": "Hide the captions"
+    }
+  },
+  "translations": {},
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "en",
+          "languages.target": "ko",
+          "languages.peer_source": "en",
+          "languages.peer_target": "ko",
+          "translation.selection": "local_llm",
+          "local_llm.base_url": "$services",
+          "local_llm.model": "stand-in",
+          "recognition.self": "custom_offline",
+          "recognition.peer": "custom_offline",
+          "stt.custom.endpoint": "$services",
+          "stt.custom.model": "stand-in",
+          "overlay.mode": "desktop",
+          "voice_input.guide_seen": true
+        }
+      }
+    },
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "voice_input.enabled": true,
+          "voice_input.haptics": true
+        }
+      }
+    },
+    {
+      "voice": {
+        "available": true
+      }
+    },
+    {
+      "command": "overlay.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "captions": "on"
+    },
+    {
+      "gesture": "brush"
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "gesture": "hold"
+    },
+    {
+      "voice": {
+        "phase": "listening"
+      }
+    },
+    {
+      "wait": 3.0
+    },
+    {
+      "gesture": "release"
+    },
+    {
+      "voice_result": true
+    },
+    {
+      "look": "voice"
+    },
+    {
+      "captions": "off"
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "overlay.set",
+        "status": "applied"
+      },
+      {
+        "voice": {
+          "lines": [
+            {
+              "text": {
+                "id": "voice.feedback.control.captions.off",
+                "values": {}
+              },
+              "kind": "applied",
+              "reason": null
+            }
+          ]
+        }
+      }
+    ],
+    "settings": {
+      "voice_input.enabled": true
+    },
+    "requests": [],
+    "conversation": [],
+    "alerts": [],
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false,
+        true,
+        false
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7,
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17,
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        8
+      ]
+    },
+    "scenes": [
+      []
+    ],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "off",
+      "captions": "off"
+    },
+    "heard": {
+      "self": [
+        {
+          "en-hello": "whole"
+        }
+      ]
+    },
+    "hand": [
+      "ready",
+      "applied"
+    ]
+  }
+}

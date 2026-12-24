@@ -1,0 +1,192 @@
+{
+  "about": "A new avatar sends its own defaults. They do not become settings, and the avatar is told ours. What the user changes afterwards in VRChat does, and of quick changes the last one stays.",
+  "settings": [
+    "languages.source",
+    "languages.target",
+    "languages.peer_target",
+    "languages.peer_source",
+    "chatbox.source",
+    "translation.selection"
+  ],
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "ko",
+          "languages.target": "en",
+          "languages.peer_source": "en",
+          "languages.peer_target": "ko",
+          "translation.selection": "local_llm",
+          "local_llm.base_url": "$services",
+          "local_llm.model": "stand-in"
+        }
+      }
+    },
+    {
+      "command": "translation.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "told": {
+        "PuriPuly_Trans": true,
+        "PuriPuly_Translator": 8
+      }
+    },
+    {
+      "wait": 2.0
+    },
+    {
+      "avatar": "avtr_00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "vrchat": {
+        "PuriPuly_Trans": false,
+        "PuriPuly_ChatboxSource": true,
+        "PuriPuly_SelfSrcLang": 0,
+        "PuriPuly_SelfDstLang": 5,
+        "PuriPuly_PeerSrcLang": 16,
+        "PuriPuly_Translator": 0
+      }
+    },
+    {
+      "quiet": 2.0
+    },
+    {
+      "look": "translation"
+    },
+    {
+      "vrchat": {
+        "PuriPuly_ChatboxSource": true
+      }
+    },
+    {
+      "vrchat": {
+        "PuriPuly_SelfDstLang": [
+          5,
+          8,
+          11,
+          15,
+          24,
+          26,
+          33,
+          16
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "translation.set",
+        "status": "applied"
+      },
+      {
+        "switch": "translation",
+        "shows": "on"
+      },
+      {
+        "quick_changes": "PuriPuly_SelfDstLang",
+        "reduced": true
+      }
+    ],
+    "settings": {
+      "languages.source": "ko",
+      "languages.target": "ja",
+      "languages.peer_target": "ko",
+      "languages.peer_source": "en",
+      "chatbox.source": "on",
+      "translation.selection": "local_llm"
+    },
+    "requests": [],
+    "conversation": [],
+    "alerts": [],
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false,
+        false
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false,
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false,
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false,
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false,
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17,
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7,
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7,
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255,
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17,
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255,
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false,
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false,
+        true,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        8,
+        8
+      ]
+    },
+    "scenes": [],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "on",
+      "captions": "off"
+    }
+  }
+}

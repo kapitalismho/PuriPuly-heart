@@ -8,6 +8,7 @@ The core is started unchanged and calls the addresses it always calls. HTTPS_PRO
 SSL_CERT_FILE lead them here, and an address nobody plays is refused. Key issuance is this
 repository's own broker on the Workers runtime; Discord, OpenRouter and OpenAI are played by this
 file. A pass does not establish that the companies' real pages and servers still behave this way.
+Two of the scenarios kill the core while a key is on its way to it.
 
 Needs the Workers packages once: pnpm install --frozen-lockfile
 """
@@ -25,9 +26,7 @@ import json
 import os
 import re
 import shlex
-import shutil
 import ssl
-import subprocess
 import sys
 import tempfile
 import threading
@@ -46,7 +45,16 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.x509.oid import NameOID
-from replay import ROOT, SETTINGS, free_port, isolated_environment
+from replay import (
+    KILLED_SECONDS,
+    ROOT,
+    SETTINGS,
+    ended,
+    free_port,
+    isolated_environment,
+    processes,
+)
+from stand_in_cloud import workers
 from websockets.asyncio.server import serve
 
 BROKER = "puripuly-broker.salee.sarl"
@@ -419,6 +427,8 @@ class Road:
         self.refused: set[str] = set()
         self.lose_answer_to: str | None = None
         self.lost = 0
+        self.keep_waiting = False
+        self.waiting = asyncio.Event()
         self.url = ""
 
     async def __aenter__(self) -> Road:
@@ -471,6 +481,9 @@ class Road:
                 if losing:
                     self.lose_answer_to = None
                     self.lost += 1
+                    if self.keep_waiting:
+                        self.waiting.set()
+                        continue
                     return
                 writer.write(data)
                 await writer.drain()
@@ -495,32 +508,18 @@ class World:
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[World]:
-        node = shutil.which("node")
-        expect(node, "node is not installed")
-        broker = subprocess.Popen(
-            [
-                str(node),
-                str(Path(__file__).with_name("stand_in_broker.mjs")),
-                f"http://127.0.0.1:{self.companies.port}",
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-        )
         try:
-            line = await asyncio.to_thread(broker.stdout.readline)
-            expect(line, "the broker did not start; run pnpm install --frozen-lockfile")
-            inside = {
-                **dict.fromkeys(COMPANIES, self.companies.port),
-                BROKER: json.loads(line)["port"],
-            }
-            self._authority, context = certificates(self._directory)
-            async with serve(self.companies.respond_live, "127.0.0.1", 0) as live:
-                port = next(iter(live.sockets)).getsockname()[1]
-                async with Road(inside, port, context) as self.road:
-                    yield self
+            async with workers(self.companies.port) as self.workers:
+                inside = {
+                    **dict.fromkeys(COMPANIES, self.companies.port),
+                    BROKER: self.workers.broker,
+                }
+                self._authority, context = certificates(self._directory)
+                async with serve(self.companies.respond_live, "127.0.0.1", 0) as live:
+                    port = next(iter(live.sockets)).getsockname()[1]
+                    async with Road(inside, port, context) as self.road:
+                        yield self
         finally:
-            broker.stdin.close()
-            broker.wait(20)
             self.companies.close()
 
     def profile(self) -> Path:
@@ -559,6 +558,7 @@ class World:
         config = str(profile / "settings.json")
         command = [*self._core, "--config", config, "run-headless", "--attended"]
         async with LaunchedCore(command, env=environment) as launched:
+            self.launched = launched
             client = CoreClient(
                 launched.report, name="sign-in", attend=True, feeds=("conversation",)
             )
@@ -567,6 +567,26 @@ class World:
                     yield client
                 finally:
                     self.shown.extend(client.messages)
+
+    async def killed(self, profile: Path, at: str) -> None:
+        """The core dies while the broker's answer to its sign-in is on the way."""
+        self.road.waiting.clear()
+        self.road.lose_answer_to, self.road.keep_waiting = at, True
+        async with self.app(profile) as app:
+            _, finished = await app.start(
+                "accounts.sign_in", provider="discord", open_browser=False, enable_translation=True
+            )
+            state = await app.wait(
+                lambda state: (state["accounts"]["sign_in"] or {}).get("authorization_url")
+            )
+            url = self.companies.consent(state["accounts"]["sign_in"]["authorization_url"])
+            page = asyncio.create_task(self.browse(url))
+            await asyncio.wait_for(self.road.waiting.wait(), 60)
+            family = processes(self.launched.process.pid)
+            self.launched.process.kill()
+            expect(not await ended(family, KILLED_SECONDS), "a killed core left a process behind")
+            await asyncio.gather(page, finished, return_exceptions=True)
+        self.road.keep_waiting = False
 
     async def browse(self, url: str) -> None:
         def open_page() -> None:
@@ -702,6 +722,39 @@ async def discord_interrupted(world: World) -> None:
     expect(len(world.companies.keys) == 1, "trying again issued a second key")
 
 
+async def discord_killed(world: World) -> None:
+    """Killed before the key arrives, the core waits until it lapses; the old key is then gone."""
+    keys = world.companies.keys
+    computer = world.profile()
+    await world.killed(computer, "/discord/issue")
+    expect(len(keys) == 1, "no key had been issued")
+    lost = set(keys)
+    async with world.app(computer) as app:
+        _, finished = await app.start(
+            "accounts.sign_in", provider="discord", open_browser=False, enable_translation=True
+        )
+        done, _ = await asyncio.wait({finished}, timeout=8)
+        expect(not done and set(keys) == lost, "a key was issued while the first was on its way")
+        await world.workers.lapse()
+        told(outcome(await asyncio.wait_for(finished, 60)), "applied", "discord_auth.success")
+        expect(await world.translated(app) == "Through OpenRouter.", "wrong translation")
+    expect(len(keys) == 1 and lost.isdisjoint(keys), "the key that never arrived still exists")
+
+
+async def discord_killed_late(world: World) -> None:
+    computer = world.profile()
+    await world.killed(computer, "/managed-key-delivery/ack")
+    expect(len(world.companies.keys) == 1, "no key had been issued")
+    async with world.app(computer) as app:
+        told(
+            await world.sign_in(app, "discord", enable_translation=True),
+            "applied",
+            "discord_auth.success",
+        )
+        expect(await world.translated(app) == "Through OpenRouter.", "wrong translation")
+    expect(len(world.companies.keys) == 1, "trying again issued a second key")
+
+
 async def qq(world: World) -> None:
     number = "10001"
     credential = hmac.new(QQ_SECRET.encode(), number.encode(), hashlib.sha256).hexdigest()
@@ -799,6 +852,8 @@ SERVICES: dict[str, Callable[[World], Awaitable[None]]] = {
     "discord": discord,
     "discord-refused": discord_refused,
     "discord-interrupted": discord_interrupted,
+    "discord-killed": discord_killed,
+    "discord-killed-late": discord_killed_late,
     "qq": qq,
     "openrouter": openrouter,
     "chatgpt": chatgpt,

@@ -6,6 +6,11 @@ same arguments and honouring the same variables:
 PURIPULY_STAND_IN_MICROPHONE  a WAV file heard once by whoever opens the microphone
 PURIPULY_STAND_IN_LOOPBACK    a WAV file heard once by whoever listens to the speakers
 PURIPULY_STAND_IN_SCENES      where stand_in_captions.py writes the scenes it is shown
+PURIPULY_STAND_IN_PHOTO       the program that takes the place of the photo process, as JSON array,
+                              see stand_in_photo.py; without it no photo process starts
+PURIPULY_STAND_IN_VOICE_INPUT the same for the process that watches the hand for a voice command,
+                              see stand_in_voice_input.py
+PURIPULY_STAND_IN_GAME        the name of the process that counts as the game when its log is read
 
 What happens to the devices meanwhile stands in PURIPULY_STAND_IN_MICROPHONE_SCRIPT and
 PURIPULY_STAND_IN_LOOPBACK_SCRIPT, rules separated by semicolons:
@@ -24,28 +29,36 @@ that was gone goes on where its sound would be by now.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import subprocess
 import sys
 import time
 import wave
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
 import numpy as np  # noqa: E402
 
+from puripuly_heart.core import vrchat_scene_service  # noqa: E402
 from puripuly_heart.core.audio import desktop_source, source  # noqa: E402
 from puripuly_heart.core.audio.format import AudioFrameF32  # noqa: E402
 from puripuly_heart.core.audio.source import PhysicalCaptureProgression  # noqa: E402
 from puripuly_heart.core.overlay import process_runners  # noqa: E402
+from puripuly_heart.core.photo import process as photo_process  # noqa: E402
+from puripuly_heart.core.voice_input import process as voice_input_process  # noqa: E402
+from puripuly_heart.runtime_layout import current_runtime_layout  # noqa: E402
 
 BLOCK_SECONDS = 0.02
 LEAD_SECONDS = 0.6
 LOOK_AGAIN_SECONDS = 0.02
 WAYS = ("wasapi", "converted", "mme")
 STARTED = time.monotonic()
+TARGET = vrchat_scene_service.ProcessCaptureTargetIntent
 
 
 class Device:
@@ -153,6 +166,54 @@ class RecordedSound:
         self._closed.set()
 
 
+class StandInPhotoRunner:
+    def __init__(self, executable_path: Path | None = None) -> None:
+        self._command = json.loads(os.environ.get("PURIPULY_STAND_IN_PHOTO", "[]"))
+
+    def prepare(self, _manifest: dict) -> Path:
+        if not self._command:
+            raise FileNotFoundError("stand-in: no photo process")
+        return Path(self._command[0])
+
+    async def spawn(self, executable: Path, manifest_path: Path, *, task_factory: Callable) -> Any:
+        process = await asyncio.create_subprocess_exec(
+            str(executable),
+            *self._command[1:],
+            "--config",
+            str(manifest_path),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        return photo_process._AsyncioOverlayProcess(process=process, task_factory=task_factory)
+
+
+class StandInGame:
+    @staticmethod
+    def vrchat(executable: str) -> Any:
+        return TARGET.vrchat(str(Path(executable).with_name("VRChat.exe")))
+
+
+async def spawn_stand_in_voice_input(session: str, hand: str) -> asyncio.subprocess.Process:
+    command = json.loads(os.environ.get("PURIPULY_STAND_IN_VOICE_INPUT", "[]"))
+    if not command:
+        raise FileNotFoundError("stand-in: no voice input process")
+    actions = voice_input_process.launch_paths(current_runtime_layout())[1]
+    return await asyncio.create_subprocess_exec(
+        *command,
+        "--session",
+        session,
+        "--hand",
+        hand,
+        "--actions",
+        str(actions),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+
+
 def stand_in() -> None:
     def device(name: str, *known: str) -> Device:
         script = os.environ.get(f"{name}_SCRIPT", "")
@@ -181,6 +242,11 @@ def stand_in() -> None:
     )
     process_runners.DesktopOverlayRunner.prepare = lambda _self, _manifest: Path(sys.executable)
     process_runners.DesktopOverlayRunner.build_command = staticmethod(captions)
+    photo_process.PhotoProcessRunner = StandInPhotoRunner
+    voice_input_process.spawn_worker = spawn_stand_in_voice_input
+    if game := os.environ.get("PURIPULY_STAND_IN_GAME"):
+        vrchat_scene_service._VRCHAT_EXECUTABLE_BASENAME = game.casefold()
+        vrchat_scene_service.ProcessCaptureTargetIntent = StandInGame
 
 
 if __name__ == "__main__":
