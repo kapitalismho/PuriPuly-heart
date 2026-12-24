@@ -110,6 +110,12 @@
     "requests": [],
     "conversation": [],
     "alerts": [],
+    "window": {
+      "alerts": [],
+      "changed": {},
+      "latest": null,
+      "live": {}
+    },
     "osc": {
       "/avatar/parameters/PuriPuly_Captions": [
         false

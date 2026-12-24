@@ -87,6 +87,9 @@
     },
     {
       "taps": 1
+    },
+    {
+      "command": "photo.refresh"
     }
   ],
   "expected": {
@@ -98,11 +101,54 @@
       {
         "user": "pull",
         "photo_requests_before": 0
+      },
+      {
+        "command": "photo.refresh",
+        "status": "applied"
       }
     ],
     "requests": [],
     "conversation": [],
     "alerts": [],
+    "window": {
+      "alerts": [],
+      "changed": {
+        "choices.photo.base_url.applies": true,
+        "choices.photo.base_url.reason": null,
+        "choices.photo.coordinates.applies": true,
+        "choices.photo.coordinates.reason": null,
+        "choices.photo.extra_body_json.applies": true,
+        "choices.photo.extra_body_json.reason": null,
+        "choices.photo.model.applies": true,
+        "choices.photo.model.reason": null,
+        "choices.photo.route.applies": false,
+        "choices.photo.route.options.chatgpt.available": null,
+        "choices.photo.route.options.chatgpt.reason": null,
+        "choices.photo.route.options.chatgpt.selectable": null,
+        "choices.photo.route.options.custom.available": true,
+        "choices.photo.route.options.custom.selectable": true,
+        "choices.photo.route.options.managed.available": null,
+        "choices.photo.route.options.managed.reason": null,
+        "choices.photo.route.options.managed.selectable": null,
+        "choices.photo.route.options.openai.available": null,
+        "choices.photo.route.options.openai.reason": null,
+        "choices.photo.route.options.openai.selectable": null,
+        "choices.photo.route.reason": {
+          "id": "availability.not_used.photo",
+          "values": {}
+        },
+        "photo.available": "ready",
+        "photo.can_test_coordinates": true,
+        "photo.coordinates": "normalized_xyxy",
+        "photo.route": "custom",
+        "settings.values.photo.base_url": "$photos",
+        "settings.values.photo.model": "stand-in",
+        "settings.values.photo.route": "custom",
+        "settings.values.photo.selection": "custom"
+      },
+      "latest": null,
+      "live": {}
+    },
     "osc": {
       "/avatar/parameters/PuriPuly_Captions": [
         false

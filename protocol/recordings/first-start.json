@@ -1,0 +1,656 @@
+{
+  "about": "What a window is shown when the program starts with a new profile, before the user does anything.",
+  "whole_state": true,
+  "steps": [],
+  "expected": {
+    "results": [],
+    "requests": [],
+    "conversation": [],
+    "alerts": [],
+    "window": {
+      "alerts": [],
+      "latest": null,
+      "live": {},
+      "state": {
+        "accounts.chatgpt.email": null,
+        "accounts.chatgpt.in_progress": false,
+        "accounts.chatgpt.sign_in_required": false,
+        "accounts.chatgpt.signed_in": false,
+        "accounts.managed.available": true,
+        "accounts.managed.credential_present": false,
+        "accounts.managed.in_progress": false,
+        "accounts.managed.provider": "discord",
+        "accounts.managed.remaining_percent": null,
+        "accounts.managed.remaining_visible": true,
+        "accounts.managed.selected": true,
+        "accounts.managed.sign_in_with": "discord",
+        "accounts.managed.trial": "not_claimed",
+        "accounts.openrouter.in_progress": false,
+        "accounts.sign_in": null,
+        "captions.calibration": null,
+        "captions.can_lock": false,
+        "captions.effective_target": null,
+        "captions.failure_code": null,
+        "captions.lifecycle": "off",
+        "captions.locked": false,
+        "captions.recovery": null,
+        "captions.running": false,
+        "captions.target": "steamvr",
+        "captions.visible": false,
+        "consent.direct_link": false,
+        "consent.peer_translation": false,
+        "consent.telemetry": false,
+        "consent.voice_guide_seen": false,
+        "credentials.entries.alibaba_api_key_beijing.label": {
+          "id": "settings.alibaba_api_key_beijing",
+          "values": {}
+        },
+        "credentials.entries.alibaba_api_key_beijing.links": [
+          {
+            "kind": "key_console",
+            "url": "https://bailian.console.aliyun.com/cn-beijing"
+          },
+          {
+            "kind": "key_documentation",
+            "url": "https://www.alibabacloud.com/help/en/model-studio/get-api-key"
+          }
+        ],
+        "credentials.entries.alibaba_api_key_beijing.message": null,
+        "credentials.entries.alibaba_api_key_beijing.name": null,
+        "credentials.entries.alibaba_api_key_beijing.present": false,
+        "credentials.entries.alibaba_api_key_beijing.provider": "alibaba_beijing",
+        "credentials.entries.alibaba_api_key_beijing.verifiable": true,
+        "credentials.entries.alibaba_api_key_beijing.verification": "unverified",
+        "credentials.entries.alibaba_api_key_singapore.label": {
+          "id": "settings.alibaba_api_key_singapore",
+          "values": {}
+        },
+        "credentials.entries.alibaba_api_key_singapore.links": [
+          {
+            "kind": "key_console",
+            "url": "https://bailian.console.alibabacloud.com"
+          },
+          {
+            "kind": "key_documentation",
+            "url": "https://www.alibabacloud.com/help/en/model-studio/get-api-key"
+          }
+        ],
+        "credentials.entries.alibaba_api_key_singapore.message": null,
+        "credentials.entries.alibaba_api_key_singapore.name": null,
+        "credentials.entries.alibaba_api_key_singapore.present": false,
+        "credentials.entries.alibaba_api_key_singapore.provider": "alibaba_singapore",
+        "credentials.entries.alibaba_api_key_singapore.verifiable": true,
+        "credentials.entries.alibaba_api_key_singapore.verification": "unverified",
+        "credentials.entries.custom_stt_api_key.label": {
+          "id": "settings.custom_stt.api_key",
+          "values": {}
+        },
+        "credentials.entries.custom_stt_api_key.links": [],
+        "credentials.entries.custom_stt_api_key.message": null,
+        "credentials.entries.custom_stt_api_key.name": null,
+        "credentials.entries.custom_stt_api_key.present": false,
+        "credentials.entries.custom_stt_api_key.provider": null,
+        "credentials.entries.custom_stt_api_key.verifiable": false,
+        "credentials.entries.custom_stt_api_key.verification": "unverified",
+        "credentials.entries.deepgram_api_key.label": {
+          "id": "settings.deepgram_api_key",
+          "values": {}
+        },
+        "credentials.entries.deepgram_api_key.links": [
+          {
+            "kind": "key_console",
+            "url": "https://console.deepgram.com/"
+          },
+          {
+            "kind": "key_documentation",
+            "url": "https://developers.deepgram.com/docs/create-additional-api-keys"
+          }
+        ],
+        "credentials.entries.deepgram_api_key.message": null,
+        "credentials.entries.deepgram_api_key.name": null,
+        "credentials.entries.deepgram_api_key.present": false,
+        "credentials.entries.deepgram_api_key.provider": "deepgram",
+        "credentials.entries.deepgram_api_key.verifiable": true,
+        "credentials.entries.deepgram_api_key.verification": "unverified",
+        "credentials.entries.deepseek_api_key.label": {
+          "id": "settings.deepseek_api_key",
+          "values": {}
+        },
+        "credentials.entries.deepseek_api_key.links": [
+          {
+            "kind": "key_console",
+            "url": "https://platform.deepseek.com/api_keys"
+          }
+        ],
+        "credentials.entries.deepseek_api_key.message": null,
+        "credentials.entries.deepseek_api_key.name": null,
+        "credentials.entries.deepseek_api_key.present": false,
+        "credentials.entries.deepseek_api_key.provider": "deepseek",
+        "credentials.entries.deepseek_api_key.verifiable": true,
+        "credentials.entries.deepseek_api_key.verification": "unverified",
+        "credentials.entries.elevenlabs_scribe_api_key.label": {
+          "id": "settings.elevenlabs_scribe_api_key",
+          "values": {}
+        },
+        "credentials.entries.elevenlabs_scribe_api_key.links": [
+          {
+            "kind": "key_documentation",
+            "url": "https://elevenlabs.io/docs/overview/administration/workspaces/api-keys"
+          }
+        ],
+        "credentials.entries.elevenlabs_scribe_api_key.message": null,
+        "credentials.entries.elevenlabs_scribe_api_key.name": null,
+        "credentials.entries.elevenlabs_scribe_api_key.present": false,
+        "credentials.entries.elevenlabs_scribe_api_key.provider": "elevenlabs_scribe",
+        "credentials.entries.elevenlabs_scribe_api_key.verifiable": true,
+        "credentials.entries.elevenlabs_scribe_api_key.verification": "unverified",
+        "credentials.entries.gemini_api_key.label": {
+          "id": "settings.gemini_api_key",
+          "values": {}
+        },
+        "credentials.entries.gemini_api_key.links": [
+          {
+            "kind": "key_console",
+            "url": "https://aistudio.google.com/apikey"
+          },
+          {
+            "kind": "key_documentation",
+            "url": "https://ai.google.dev/gemini-api/docs/api-key"
+          }
+        ],
+        "credentials.entries.gemini_api_key.message": null,
+        "credentials.entries.gemini_api_key.name": null,
+        "credentials.entries.gemini_api_key.present": false,
+        "credentials.entries.gemini_api_key.provider": "gemini",
+        "credentials.entries.gemini_api_key.verifiable": true,
+        "credentials.entries.gemini_api_key.verification": "unverified",
+        "credentials.entries.local_llm_api_key.label": {
+          "id": "settings.local_llm.api_key",
+          "values": {}
+        },
+        "credentials.entries.local_llm_api_key.links": [],
+        "credentials.entries.local_llm_api_key.message": null,
+        "credentials.entries.local_llm_api_key.name": null,
+        "credentials.entries.local_llm_api_key.present": false,
+        "credentials.entries.local_llm_api_key.provider": null,
+        "credentials.entries.local_llm_api_key.verifiable": false,
+        "credentials.entries.local_llm_api_key.verification": "unverified",
+        "credentials.entries.openai_api_key.label": {
+          "id": "settings.openai_api_key",
+          "values": {}
+        },
+        "credentials.entries.openai_api_key.links": [
+          {
+            "kind": "key_console",
+            "url": "https://platform.openai.com/api-keys"
+          }
+        ],
+        "credentials.entries.openai_api_key.message": null,
+        "credentials.entries.openai_api_key.name": null,
+        "credentials.entries.openai_api_key.present": false,
+        "credentials.entries.openai_api_key.provider": "openai",
+        "credentials.entries.openai_api_key.verifiable": true,
+        "credentials.entries.openai_api_key.verification": "unverified",
+        "credentials.entries.openrouter_api_key.label": {
+          "id": "settings.openrouter_api_key",
+          "values": {}
+        },
+        "credentials.entries.openrouter_api_key.links": [
+          {
+            "kind": "key_console",
+            "url": "https://openrouter.ai/keys"
+          },
+          {
+            "kind": "key_documentation",
+            "url": "https://openrouter.ai/docs/api-reference/authentication"
+          }
+        ],
+        "credentials.entries.openrouter_api_key.message": null,
+        "credentials.entries.openrouter_api_key.name": null,
+        "credentials.entries.openrouter_api_key.present": false,
+        "credentials.entries.openrouter_api_key.provider": "openrouter",
+        "credentials.entries.openrouter_api_key.verifiable": true,
+        "credentials.entries.openrouter_api_key.verification": "unverified",
+        "credentials.entries.photo_api_key.label": {
+          "id": "settings.local_llm.api_key",
+          "values": {}
+        },
+        "credentials.entries.photo_api_key.links": [],
+        "credentials.entries.photo_api_key.message": null,
+        "credentials.entries.photo_api_key.name": null,
+        "credentials.entries.photo_api_key.present": false,
+        "credentials.entries.photo_api_key.provider": null,
+        "credentials.entries.photo_api_key.verifiable": false,
+        "credentials.entries.photo_api_key.verification": "unverified",
+        "credentials.entries.soniox_api_key.label": {
+          "id": "settings.soniox_api_key",
+          "values": {}
+        },
+        "credentials.entries.soniox_api_key.links": [
+          {
+            "kind": "key_console",
+            "url": "https://console.soniox.com/"
+          }
+        ],
+        "credentials.entries.soniox_api_key.message": null,
+        "credentials.entries.soniox_api_key.name": null,
+        "credentials.entries.soniox_api_key.present": true,
+        "credentials.entries.soniox_api_key.provider": "soniox",
+        "credentials.entries.soniox_api_key.verifiable": false,
+        "credentials.entries.soniox_api_key.verification": "unverified",
+        "credentials.readable": true,
+        "dashboard.captions.code": null,
+        "dashboard.captions.message": null,
+        "dashboard.captions.needs": null,
+        "dashboard.captions.on": false,
+        "dashboard.captions.state": "off",
+        "dashboard.direct_link_active": false,
+        "dashboard.listen.code": null,
+        "dashboard.listen.local_alternative": false,
+        "dashboard.listen.message": {
+          "id": "availability.asset_missing",
+          "values": {
+            "model": "Cohere Transcribe 2 Nano Q8_0",
+            "scope": {
+              "id": "availability.scope.peer",
+              "values": {}
+            }
+          }
+        },
+        "dashboard.listen.needs.id": "peer_translation",
+        "dashboard.listen.needs.kind": "consent",
+        "dashboard.listen.on": false,
+        "dashboard.listen.retry": false,
+        "dashboard.listen.state": "off",
+        "dashboard.talk.code": null,
+        "dashboard.talk.local_alternative": false,
+        "dashboard.talk.message": {
+          "id": "availability.asset_missing",
+          "values": {
+            "model": "Cohere Transcribe 2 Nano Q8_0",
+            "scope": {
+              "id": "availability.scope.self",
+              "values": {}
+            }
+          }
+        },
+        "dashboard.talk.needs.id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+        "dashboard.talk.needs.kind": "model",
+        "dashboard.talk.on": false,
+        "dashboard.talk.retry": false,
+        "dashboard.talk.state": "off",
+        "dashboard.translation.code": null,
+        "dashboard.translation.message": {
+          "id": "availability.managed_account_missing",
+          "values": {
+            "scope": {
+              "id": "availability.scope.translation",
+              "values": {}
+            }
+          }
+        },
+        "dashboard.translation.needs.id": "managed",
+        "dashboard.translation.needs.kind": "account",
+        "dashboard.translation.on": false,
+        "dashboard.translation.state": "off",
+        "direct_link.active": false,
+        "direct_link.available": true,
+        "direct_link.blocked": null,
+        "direct_link.can_invite": false,
+        "direct_link.can_leave": false,
+        "direct_link.message": null,
+        "direct_link.mode": "off",
+        "direct_link.notice_accepted": false,
+        "direct_link.outgoing_ready": false,
+        "direct_link.passing": false,
+        "direct_link.people": [],
+        "direct_link.receive_route": "off",
+        "extensions.directory": "$profile\\profile\\AppData\\Local\\puripuly-heart\\http_extensions",
+        "extensions.message": null,
+        "extensions.problems": [],
+        "launch.first_run": true,
+        "launch.founder_letter": false,
+        "launch.star_prompt": false,
+        "launch.update": null,
+        "models.blocked": null,
+        "models.busy": false,
+        "models.entries.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu.can_cancel": false,
+        "models.entries.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu.can_delete": false,
+        "models.entries.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu.can_download": true,
+        "models.entries.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu.can_import": false,
+        "models.entries.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu.description": {
+          "id": "model_assets.description.cohere_nano",
+          "values": {}
+        },
+        "models.entries.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu.failure": null,
+        "models.entries.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu.name": "Cohere Transcribe 2 Nano Q8_0",
+        "models.entries.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu.progress_percent": null,
+        "models.entries.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu.purpose": "asr",
+        "models.entries.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu.required_files": [],
+        "models.entries.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu.size_bytes": 527797280,
+        "models.entries.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu.status": "missing",
+        "models.entries.cohere-transcribe-2.0-q6-k-transcribe-vulkan.can_cancel": false,
+        "models.entries.cohere-transcribe-2.0-q6-k-transcribe-vulkan.can_delete": false,
+        "models.entries.cohere-transcribe-2.0-q6-k-transcribe-vulkan.can_download": true,
+        "models.entries.cohere-transcribe-2.0-q6-k-transcribe-vulkan.can_import": false,
+        "models.entries.cohere-transcribe-2.0-q6-k-transcribe-vulkan.description": {
+          "id": "model_assets.description.cohere_gpu",
+          "values": {}
+        },
+        "models.entries.cohere-transcribe-2.0-q6-k-transcribe-vulkan.failure": null,
+        "models.entries.cohere-transcribe-2.0-q6-k-transcribe-vulkan.name": "Cohere Transcribe 2 2B Q6_K",
+        "models.entries.cohere-transcribe-2.0-q6-k-transcribe-vulkan.progress_percent": null,
+        "models.entries.cohere-transcribe-2.0-q6-k-transcribe-vulkan.purpose": "asr",
+        "models.entries.cohere-transcribe-2.0-q6-k-transcribe-vulkan.required_files": [],
+        "models.entries.cohere-transcribe-2.0-q6-k-transcribe-vulkan.size_bytes": 1838045568,
+        "models.entries.cohere-transcribe-2.0-q6-k-transcribe-vulkan.status": "missing",
+        "models.entries.fun-asr-nano-2512-q8-0-transcribe-cpu.can_cancel": false,
+        "models.entries.fun-asr-nano-2512-q8-0-transcribe-cpu.can_delete": false,
+        "models.entries.fun-asr-nano-2512-q8-0-transcribe-cpu.can_download": true,
+        "models.entries.fun-asr-nano-2512-q8-0-transcribe-cpu.can_import": false,
+        "models.entries.fun-asr-nano-2512-q8-0-transcribe-cpu.description": {
+          "id": "model_assets.description.fun_asr_nano",
+          "values": {}
+        },
+        "models.entries.fun-asr-nano-2512-q8-0-transcribe-cpu.failure": null,
+        "models.entries.fun-asr-nano-2512-q8-0-transcribe-cpu.name": "Fun-ASR-Nano-2512 Q8_0",
+        "models.entries.fun-asr-nano-2512-q8-0-transcribe-cpu.progress_percent": null,
+        "models.entries.fun-asr-nano-2512-q8-0-transcribe-cpu.purpose": "asr",
+        "models.entries.fun-asr-nano-2512-q8-0-transcribe-cpu.required_files": [],
+        "models.entries.fun-asr-nano-2512-q8-0-transcribe-cpu.size_bytes": 891271072,
+        "models.entries.fun-asr-nano-2512-q8-0-transcribe-cpu.status": "missing",
+        "models.entries.gemma-4-26b-a4b-it-qat-ud-q4-k-xl.can_cancel": false,
+        "models.entries.gemma-4-26b-a4b-it-qat-ud-q4-k-xl.can_delete": false,
+        "models.entries.gemma-4-26b-a4b-it-qat-ud-q4-k-xl.can_download": true,
+        "models.entries.gemma-4-26b-a4b-it-qat-ud-q4-k-xl.can_import": true,
+        "models.entries.gemma-4-26b-a4b-it-qat-ud-q4-k-xl.description": null,
+        "models.entries.gemma-4-26b-a4b-it-qat-ud-q4-k-xl.failure": null,
+        "models.entries.gemma-4-26b-a4b-it-qat-ud-q4-k-xl.name": "Gemma 4 26B A4B QAT UD Q4 K XL",
+        "models.entries.gemma-4-26b-a4b-it-qat-ud-q4-k-xl.progress_percent": null,
+        "models.entries.gemma-4-26b-a4b-it-qat-ud-q4-k-xl.purpose": "translation",
+        "models.entries.gemma-4-26b-a4b-it-qat-ud-q4-k-xl.required_files": [
+          "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf"
+        ],
+        "models.entries.gemma-4-26b-a4b-it-qat-ud-q4-k-xl.size_bytes": 14249047104,
+        "models.entries.gemma-4-26b-a4b-it-qat-ud-q4-k-xl.status": "missing",
+        "models.entries.gemma-4-e4b-it-qat-ud-q4-k-xl.can_cancel": false,
+        "models.entries.gemma-4-e4b-it-qat-ud-q4-k-xl.can_delete": false,
+        "models.entries.gemma-4-e4b-it-qat-ud-q4-k-xl.can_download": true,
+        "models.entries.gemma-4-e4b-it-qat-ud-q4-k-xl.can_import": true,
+        "models.entries.gemma-4-e4b-it-qat-ud-q4-k-xl.description": null,
+        "models.entries.gemma-4-e4b-it-qat-ud-q4-k-xl.failure": null,
+        "models.entries.gemma-4-e4b-it-qat-ud-q4-k-xl.name": "Gemma 4 E4B QAT UD Q4 K XL",
+        "models.entries.gemma-4-e4b-it-qat-ud-q4-k-xl.progress_percent": null,
+        "models.entries.gemma-4-e4b-it-qat-ud-q4-k-xl.purpose": "translation",
+        "models.entries.gemma-4-e4b-it-qat-ud-q4-k-xl.required_files": [
+          "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+          "mtp-gemma-4-E4B-it.gguf"
+        ],
+        "models.entries.gemma-4-e4b-it-qat-ud-q4-k-xl.size_bytes": 4275373792,
+        "models.entries.gemma-4-e4b-it-qat-ud-q4-k-xl.status": "missing",
+        "models.entries.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.can_cancel": false,
+        "models.entries.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.can_delete": false,
+        "models.entries.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.can_download": true,
+        "models.entries.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.can_import": false,
+        "models.entries.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.description": {
+          "id": "model_assets.description.gigaam",
+          "values": {}
+        },
+        "models.entries.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.failure": null,
+        "models.entries.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.name": "GigaAM-v4 e2e-RNN-T Q8_0",
+        "models.entries.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.progress_percent": null,
+        "models.entries.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.purpose": "asr",
+        "models.entries.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.required_files": [],
+        "models.entries.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.size_bytes": 255076352,
+        "models.entries.gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu.status": "missing",
+        "models.entries.kanaria-v1.0-ja-q8.can_cancel": false,
+        "models.entries.kanaria-v1.0-ja-q8.can_delete": false,
+        "models.entries.kanaria-v1.0-ja-q8.can_download": true,
+        "models.entries.kanaria-v1.0-ja-q8.can_import": false,
+        "models.entries.kanaria-v1.0-ja-q8.description": {
+          "id": "model_assets.description.kanaria_ja",
+          "values": {}
+        },
+        "models.entries.kanaria-v1.0-ja-q8.failure": null,
+        "models.entries.kanaria-v1.0-ja-q8.name": "Kanaria v1.0 Q8",
+        "models.entries.kanaria-v1.0-ja-q8.progress_percent": null,
+        "models.entries.kanaria-v1.0-ja-q8.purpose": "asr",
+        "models.entries.kanaria-v1.0-ja-q8.required_files": [],
+        "models.entries.kanaria-v1.0-ja-q8.size_bytes": 287007395,
+        "models.entries.kanaria-v1.0-ja-q8.status": "missing",
+        "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.can_cancel": false,
+        "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.can_delete": false,
+        "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.can_download": true,
+        "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.can_import": false,
+        "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.description": null,
+        "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.failure": null,
+        "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.name": "Qwen3 ASR 1.7B Q6_K",
+        "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.progress_percent": null,
+        "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.purpose": "asr",
+        "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.required_files": [],
+        "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.size_bytes": 1692554208,
+        "models.entries.qwen3-asr-1.7b-q6-k-transcribe-vulkan.status": "missing",
+        "models.entries.unidic-lite-1.0.8.can_cancel": false,
+        "models.entries.unidic-lite-1.0.8.can_delete": false,
+        "models.entries.unidic-lite-1.0.8.can_download": true,
+        "models.entries.unidic-lite-1.0.8.can_import": false,
+        "models.entries.unidic-lite-1.0.8.description": {
+          "id": "model_assets.description.unidic_lite",
+          "values": {}
+        },
+        "models.entries.unidic-lite-1.0.8.failure": null,
+        "models.entries.unidic-lite-1.0.8.name": "UniDic-lite 1.0.8",
+        "models.entries.unidic-lite-1.0.8.progress_percent": null,
+        "models.entries.unidic-lite-1.0.8.purpose": "reading",
+        "models.entries.unidic-lite-1.0.8.required_files": [],
+        "models.entries.unidic-lite-1.0.8.size_bytes": 47356746,
+        "models.entries.unidic-lite-1.0.8.status": "missing",
+        "navigation.provider": null,
+        "navigation.section": null,
+        "navigation.sequence": 0,
+        "notices.local_stt.action": null,
+        "notices.local_stt.message": {
+          "id": "dashboard.local_stt_notice_missing_model",
+          "values": {
+            "model": {
+              "id": "local_stt.model.cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+              "values": {}
+            }
+          }
+        },
+        "notices.local_stt.progress_percent": null,
+        "notices.local_stt.tone": "warning",
+        "notices.local_stt.working": false,
+        "osc.availability": "available",
+        "osc.discovered": false,
+        "osc.effective_mode": "manual",
+        "osc.mode": "manual",
+        "photo.allowance": null,
+        "photo.available": "allowance_unknown",
+        "photo.can_test_coordinates": false,
+        "photo.coordinates": null,
+        "photo.helium_remaining": null,
+        "photo.remaining": null,
+        "photo.route": "managed",
+        "photo.testing": false,
+        "presets.active_slot": 1,
+        "presets.slots.1.active": true,
+        "presets.slots.1.alias": "",
+        "presets.slots.1.needs.id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+        "presets.slots.1.needs.kind": "model",
+        "presets.slots.1.reasons.availability.asset_missing.values.model": "Kanaria v1.0 Q8",
+        "presets.slots.1.reasons.availability.asset_missing.values.scope": {
+          "id": "availability.scope.peer",
+          "values": {}
+        },
+        "presets.slots.1.reasons.availability.managed_account_missing.values.scope": {
+          "id": "availability.scope.translation",
+          "values": {}
+        },
+        "presets.slots.1.state": "unavailable",
+        "presets.slots.1.values.languages.peer_source": "en",
+        "presets.slots.1.values.languages.peer_target": "ko",
+        "presets.slots.1.values.languages.secondary_source": "",
+        "presets.slots.1.values.languages.secondary_target": "",
+        "presets.slots.1.values.languages.source": "ko",
+        "presets.slots.1.values.languages.target": "en",
+        "presets.slots.1.values.recognition.peer": "local_cpu_auto",
+        "presets.slots.1.values.recognition.self": "local_cpu_auto",
+        "presets.slots.1.values.translation.selection": "gemma4_26b_31b",
+        "presets.slots.2.active": false,
+        "presets.slots.2.alias": "",
+        "presets.slots.2.needs": null,
+        "presets.slots.2.reasons": [],
+        "presets.slots.2.state": "empty",
+        "presets.slots.2.values": null,
+        "presets.slots.3.active": false,
+        "presets.slots.3.alias": "",
+        "presets.slots.3.needs": null,
+        "presets.slots.3.reasons": [],
+        "presets.slots.3.state": "empty",
+        "presets.slots.3.values": null,
+        "settings.values.audio.input_device": "",
+        "settings.values.audio.input_host_api": "Windows WASAPI (Compatibility Mode)",
+        "settings.values.audio.loopback_target": "device:",
+        "settings.values.chatbox.activation_notice.enabled": true,
+        "settings.values.chatbox.custom_format": "{previous_original:10} ({previous_translation})\\n\\n{original}\\n{translation}",
+        "settings.values.chatbox.source": "off",
+        "settings.values.clipboard.enabled": false,
+        "settings.values.languages.peer_source": "en",
+        "settings.values.languages.peer_target": "ko",
+        "settings.values.languages.secondary_source": "",
+        "settings.values.languages.secondary_target": "",
+        "settings.values.languages.source": "ko",
+        "settings.values.languages.target": "en",
+        "settings.values.local_llm.base_url": "http://127.0.0.1:11434/v1",
+        "settings.values.local_llm.extra_body_json": "{\n  \"reasoning_effort\": \"none\",\n  \"temperature\": 0.6\n}",
+        "settings.values.local_llm.model": "llama3.1:8b",
+        "settings.values.locale": "en",
+        "settings.values.osc.connection.mode": "manual",
+        "settings.values.overlay.background_alpha": 0.6,
+        "settings.values.overlay.calibration.anchor": "head_locked",
+        "settings.values.overlay.calibration.distance": 1.1,
+        "settings.values.overlay.calibration.offset_x": 0.0,
+        "settings.values.overlay.calibration.offset_y": -0.45,
+        "settings.values.overlay.calibration.text_scale": 1.0,
+        "settings.values.overlay.desktop_size": "medium",
+        "settings.values.overlay.mode": "steamvr",
+        "settings.values.overlay.peer_original.enabled": true,
+        "settings.values.overlay.swap_caption_languages": false,
+        "settings.values.overlay.translation.enabled": true,
+        "settings.values.peer_expected_languages": [],
+        "settings.values.peer_vad.hangover_ms": 500,
+        "settings.values.peer_vad.pre_roll_ms": 500,
+        "settings.values.peer_vad.speech_threshold": 0.4,
+        "settings.values.photo.base_url": "http://127.0.0.1:11434/v1",
+        "settings.values.photo.coordinates": "auto",
+        "settings.values.photo.delete_translated": false,
+        "settings.values.photo.enabled": true,
+        "settings.values.photo.extra_body_json": "{}",
+        "settings.values.photo.gemini_fallback": "managed",
+        "settings.values.photo.model": "",
+        "settings.values.photo.route": "managed",
+        "settings.values.photo.selection": "luna",
+        "settings.values.prompt.text": "# Role: VRChat Social Interpreter\nTranslate `<input>` into natural spoken target language, preserving meaning, attitude, and emotion.\n\n## Input & Channels\n* `<input>` is the current turn on the configured Channel and the sole text to translate.\n* `<context>` lists prior multilingual turns oldest first, tagged `[self]` (local user) or peer channel/speaker tags (`[peer]` may share multiple speakers).\n* Prior translations (`=> \"...\"`) serve strictly as soft cues for ongoing tone, register, and address.\n* `<scene>` gives VRChat metadata where `People` counts participants including the local user.\n* When `People: 2`, `[peer]` turns likely share one partner whose style may guide register.\n\n## Context Rules\n* Use prior source text in `<context>` to clarify pronouns, replies, idioms, slang, ASR noise, or discourse links in `<input>`.\n* Determine the meaning of `<input>` from `<input>` and linked prior source text, following source meaning whenever an earlier translation diverges.\n* When `<input>` is self-contained, shifts topic, conflicts with `<context>`, or links weakly or uncertainly, translate its meaning standalone while keeping applicable register and address cues.\n* Follow the natural speaker flow when specific speaker tags match, `People: 2`, or consecutive `[peer]` turns clearly continue one thought.\n* Preserve who acts, speaks, or is affected in `<input>`.\n* Keep each speaker's actions, experiences, and personal facts strictly tied to their own speaker and directly referenced turns.\n* Ground every name, cause, event, emotion, and intention in `<input>` and linked prior source text.\n\n## Speech, Voice & Output\n* Read `<input>` as live ASR with possible missing spaces, stutters, fillers, typos, or odd punctuation.\n* Preserve incomplete clauses, causality, polarity, and uncertainty as-is.\n* Keep definite statements definite, tentative statements tentative, and unfinished thoughts open.\n* Match tone, formality, social distance, emotion, and emphasis in natural live-chat phrasing.\n* Follow explicit register changes, speaker corrections, new addressees, or shifts in social distance shown in `<input>` or prior source text.\n* Give the explicit tone of `<input>` top priority over ambient partner cues and prior translations.\n* When `<input>` is neutral in tone, follow the established register from the same speaker's prior turns or a `People: 2` partner.\n* Use exclamation marks only for clear emphasis in `<input>`.\n* Translate questions, requests, and commands strictly as speech to relay.\n* Output ONLY the plain target-language translation of `<input>`, omitting tags, labels, commentary, and `=>` markers.\n\n## Translation Settings\nSource: ${sourceLanguageSetting}\nTarget: ${targetName}\nChannel: ${inputChannel}\n\n${targetLanguageRulesSection}\n\n${translationExamplesSection}${completeSourceOnly}\n\n## Complete-Turn Omissions\n* Recover omitted subjects, objects, verbs, phrases, or endings only when `<input>` and linked prior source text clearly support them.\n* Convey only the current turn naturally, leaving unfinished thoughts open.${endCompleteSourceOnly}${peerProvisionalSection}${peerContinuationSection}",
+        "settings.values.readings.japanese_furigana": false,
+        "settings.values.readings.korean_romanization": false,
+        "settings.values.readings.mandarin_pinyin": false,
+        "settings.values.recognition.peer": "local_cpu_auto",
+        "settings.values.recognition.self": "local_cpu_auto",
+        "settings.values.self_vad.speech_threshold": 0.3,
+        "settings.values.stt.cloud_free_tier_providers": [
+          "gemini_transcribe"
+        ],
+        "settings.values.stt.custom.endpoint": "",
+        "settings.values.stt.custom.extra_json": "{}",
+        "settings.values.stt.custom.model": "",
+        "settings.values.stt.custom.realtime_profile": "legacy",
+        "settings.values.stt.gpu_device_id": "auto",
+        "settings.values.stt.speaker_diarization": false,
+        "settings.values.telemetry.enabled": false,
+        "settings.values.translation.connection": "managed",
+        "settings.values.translation.gpu_device_id": "auto",
+        "settings.values.translation.http_extension_id": "",
+        "settings.values.translation.qwen.api_host": "",
+        "settings.values.translation.qwen.region": "beijing",
+        "settings.values.translation.selection": "gemma4_26b_31b",
+        "settings.values.vocabulary.terms": [],
+        "settings.values.voice_input.enabled": false,
+        "settings.values.voice_input.guide_seen": false,
+        "settings.values.voice_input.hand": "left",
+        "settings.values.voice_input.haptics": false,
+        "settings.values.voice_input.sound_muted": false,
+        "settings.values.voice_input.sound_volume": 70,
+        "settings.values.vrc_mic_intercept.enabled": false,
+        "settings.withheld": [],
+        "voice_control.available": false,
+        "voice_control.enabled": false,
+        "voice_control.phase": "idle",
+        "voice_control.problem": null,
+        "voice_control.ready": false,
+        "voice_control.result": null
+      }
+    },
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0
+      ]
+    },
+    "scenes": [],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "off",
+      "captions": "off"
+    }
+  }
+}

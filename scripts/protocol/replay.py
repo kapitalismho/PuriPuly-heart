@@ -47,6 +47,7 @@ first card of the chat as $card. The steps:
                                        says how many photos the model had been sent before
 {"gesture": act}                       "hold", "release" or "brush" at the wrist, see
                                        stand_in_voice_input.py
+{"cli": [word, ...]}                   the command line is asked for this, while the window looks on
 {"look": switch}                       write down what this switch of the dashboard shows now
 {"look": "cards"}, {"look": "voice"}   the same for the cards of the chat, and for the result of the
                                        last voice command
@@ -77,6 +78,16 @@ Any other step is a condition to wait for, all of its parts together:
 {"voice_result": true}                 a voice command has a result
 {"told": {parameter: value}}           the core sent VRChat these values last
 
+"window" in what is expected is what the first client was shown during the whole play: every line in
+"live", with the states it stayed in long enough to be seen and its last text; every alert, also one
+that is gone at the end; and what changed in the other sections between the first state and the last
+one. A recording with "whole_state" compares all of these sections instead of the changes, except
+the choices, which export_view.py covers. Ports, devices, revisions and the version of the program
+are left out. A recording made before "window" existed is played without it.
+
+"levels" lists the channels whose level meter the window watches, as the settings do; "window" then
+holds, for each, whether it showed speech and which failures.
+
 "clients" lists the clients, the first being the window; at the end each must hold the same state,
 and "disagrees" names the sections that differ. "settings" lists settings whose final
 values are compared, or "presets" for the slots. "needs" names an installed speech model; without
@@ -101,6 +112,7 @@ import contextlib
 import difflib
 import json
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -109,7 +121,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime
 from functools import partial
@@ -127,10 +139,18 @@ RECORDINGS = ROOT / "protocol/recordings"
 REVISED = ("settings.apply", "languages.swap", "prompt.reset")
 SLOT_REVISED = ("presets.apply", "presets.save", "presets.clear", "presets.rename")
 QUIET_SECONDS = 1.2
+SEEN_SECONDS = 0.15
+SPEECH = 0.5
+ARRIVED_SECONDS = 0.3
 FEW_CHANGES = 3
 KILLED_SECONDS = 5.0
 ABANDONED_SECONDS = 5.0
 ABANDONED_ON_PORT_SECONDS = 45.0
+NOT_SHOWN = ("send_port", "receive_port", "diagnostic_id", "revision")
+IDENTIFIER = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\b[0-9a-f]{32}\b")
+NOT_COMPARED = ("app", "live", "alerts")
+DEVICES = "audio."
+CHOICE = (".applies", ".available", ".selectable", ".reason")
 SETTINGS = RECORDINGS / "profile/settings.json"
 MODELS = Path(os.environ.get("LOCALAPPDATA", ""), "puripuly-heart/models")
 SPEECH_WORKERS = ("PuriPulyHeartASRWorker.exe", "PuriPulyHeartKanariaASRWorker.exe")
@@ -291,6 +311,97 @@ def conversation_entry(entry: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def pieces(value: Any, path: str) -> Iterator[tuple[str, Any]]:
+    if isinstance(value, list) and value and all(isinstance(item, dict) for item in value):
+        for name in ("id", "slot", "number", "value"):
+            if all(name in item for item in value):
+                for item in value:
+                    rest = {key: part for key, part in item.items() if key != name}
+                    yield from pieces(rest, f"{path}.{item[name]}")
+                return
+    if not isinstance(value, dict) or not value or value.keys() == {"id", "values"}:
+        yield path, value
+        return
+    for name, part in value.items():
+        if name not in NOT_SHOWN:
+            yield from pieces(part, f"{path}.{name}" if path else name)
+
+
+class Window:
+    """What the user of a window was shown, however many states the core sent for it."""
+
+    def __init__(self) -> None:
+        self._first: dict[str, Any] | None = None
+        self._last: dict[str, Any] = {}
+        self._cores = 0
+        self._live: dict[tuple[str, int, str | None], dict[str, Any]] = {}
+        self._since: dict[tuple[str, int, str | None], float] = {}
+        self._commands: list[str] = []
+        self._alerts: dict[tuple[int, str], dict[str, Any]] = {}
+
+    def meet_core(self) -> None:
+        self._cores += 1
+
+    def show(self, sections: Mapping[str, Any]) -> None:
+        self._last = dict(sections)
+        if self._first is None:
+            self._first = self._last
+        for alert in sections["alerts"]:
+            self._alerts[self._cores, alert["id"]] = {
+                "message": alert["message"],
+                "tone": alert["tone"],
+            }
+        live, now = sections["live"], time.monotonic()
+        for whose in ("self", "peer"):
+            if (turn := live[whose]) is None:
+                continue
+            key = whose, self._cores, turn["id"]
+            seen = self._live.setdefault(key, {"states": []})
+            states = seen["states"]
+            if states[-1:] != [turn["status"]]:
+                if states and now - self._since[key] < SEEN_SECONDS:
+                    states.pop()
+                states.append(turn["status"])
+                self._since[key] = now
+            seen.update(source=turn["source"], translations=turn["translations"])
+        command = live["voice_command"]
+        if command is not None and self._commands[-1:] != [command["text"]]:
+            self._commands.append(command["text"])
+
+    @staticmethod
+    def _pieces(sections: Mapping[str, Any]) -> dict[str, Any]:
+        fields = sections["choices"]["fields"]
+        usable = {name: rule for name, rule in fields.items() if not name.startswith(DEVICES)}
+        compared = {name: part for name, part in sections.items() if name not in NOT_COMPARED}
+        shown = pieces({**compared, "choices": usable}, "")
+        return {
+            path: part
+            for path, part in shown
+            if not path.startswith("choices.") or path.endswith(CHOICE)
+        }
+
+    def outcome(self, *, whole: bool = False) -> dict[str, Any]:
+        before = {} if whole else self._pieces(self._first)
+        after = self._pieces(self._last)
+        if whole:
+            after = {path: part for path, part in after.items() if not path.startswith("choices.")}
+        return {
+            "live": {
+                name: turns
+                for name in ("self", "peer")
+                if (turns := [turn for (whose, *_), turn in self._live.items() if whose == name])
+            },
+            "latest": self._last["live"]["latest"],
+            **({"voice_commands": self._commands} if self._commands else {}),
+            "alerts": list(self._alerts.values()),
+            "state" if whole else "changed": {
+                path: after.get(path)
+                for path in sorted(before.keys() | after.keys())
+                if path not in before or before[path] != after.get(path)
+            },
+        }
+
+
 def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
@@ -380,6 +491,7 @@ class Play:
         self._recording = recording
         self._directory = directory
         self._happened: list[dict[str, Any]] = []
+        self._window = Window()
         self._outputs = Outputs(directory / "scenes.jsonl")
         self._receive_port = free_port()
         self._config = directory / "settings.json"
@@ -428,6 +540,7 @@ class Play:
         if "puri" in recording or "photos" in recording:
             answers = recording.get("puri", []), recording.get("photos", [])
             self._cloud = Cloud(*answers, self._services.wait)
+        self._core = core
         self._command = [*core, "--config", str(self._config), "run-headless", "--attended"]
         self._launched: LaunchedCore | None = None
         self._clients: dict[str, CoreClient] = {}
@@ -475,13 +588,19 @@ class Play:
     async def _start(self) -> None:
         launched = LaunchedCore(self._command, env=self._environment)
         self._launched = await launched.__aenter__()
+        self._window.meet_core()
         for name in self._recording.get("clients", ["replay"]):
             client = CoreClient(
                 self._launched.report,
                 name=name,
                 attend=not self._clients,
-                feeds=("conversation", *(["chat"] if "puri" in self._recording else [])),
+                feeds=(
+                    "conversation",
+                    *(["chat"] if "puri" in self._recording else []),
+                    *(f"levels.{channel}" for channel in self._recording.get("levels", [])),
+                ),
                 check=partial(self._note, name),
+                shown=None if self._clients else self._window.show,
             )
             await client.connect()
             self._clients[name] = client
@@ -521,6 +640,9 @@ class Play:
             task = asyncio.create_task(self._run_command(step))
             self._results.append(task)
             await (task if step.get("wait", True) else asyncio.sleep(0))
+        elif "cli" in step:
+            self._results.append(await asyncio.to_thread(self._command_line, step["cli"]))
+            await self._quiet(ARRIVED_SECONDS)
         elif "remember" in step:
             self._remembered[step["remember"]] = {
                 name: client.revision for name, client in self._clients.items()
@@ -562,6 +684,14 @@ class Play:
             await self._kill_core()
         else:
             await until(lambda: self._met(step), json.dumps(step, ensure_ascii=False))
+
+    def _command_line(self, words: list[str]) -> dict[str, Any]:
+        asked = [*self._core, "cli", "--config", str(self._config), *words]
+        answer = subprocess.run(
+            asked, env=self._environment, capture_output=True, encoding="utf-8", timeout=60
+        )
+        status = json.loads(answer.stdout)["status"]
+        return {"cli": " ".join(words), "status": status, "exit": answer.returncode}
 
     def _write_game_log(self, lines: list[str]) -> None:
         if self._game_log is None:
@@ -764,6 +894,10 @@ class Play:
             "requests": list(self._services.asked),
             "conversation": [conversation_entry(item) for item in app.items("conversation")],
             "alerts": [alert["message"]["id"] for alert in app.sections["alerts"]],
+            "window": self._named(
+                self._window.outcome(whole=self._recording.get("whole_state", False))
+                | ({"levels": self._levels()} if "levels" in self._recording else {})
+            ),
             "osc": self._outputs.osc(),
             "scenes": self._outputs.scenes(),
             "dashboard": {name: shown_switch(app.sections["dashboard"][name]) for name in SWITCHES},
@@ -772,6 +906,26 @@ class Play:
             **({"photos": self._photo_outcome()} if "photos" in self._recording else {}),
             **({"hand": hand} if (hand := [tap["cue"] for tap in written(self._hand_log)]) else {}),
         }
+
+    def _named(self, shown: dict[str, Any]) -> dict[str, Any]:
+        text = json.dumps(shown, ensure_ascii=False, sort_keys=True)
+        places = {self._services.url: "$services", self._services.recognition: "$recognition"}
+        if self._cloud is not None:
+            places |= {self._cloud.own_server: "$photos", self._cloud.broker: "$broker"}
+        places[json.dumps(str(self._directory))[1:-1]] = "$profile"
+        for place, name in places.items():
+            text = text.replace(place, name)
+        return json.loads(IDENTIFIER.sub("$id", text))
+
+    def _levels(self) -> dict[str, Any]:
+        shown = {}
+        for channel in self._recording["levels"]:
+            samples = [sample[channel] for sample in self._app.levels if channel in sample]
+            shown[channel] = {
+                "speech": any(sample["probability"] >= SPEECH for sample in samples),
+                "failures": sorted({one["id"] for sample in samples if (one := sample["failure"])}),
+            }
+        return shown
 
     def _photo_outcome(self) -> dict[str, Any]:
         last = {state["photo"]: state for state in self._photo_states()}
@@ -818,8 +972,25 @@ def outcome(answer: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def pretty(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False, indent=2) + "\n"
+def pretty(value: object, *, sort_keys: bool = False) -> str:
+    return json.dumps(value, ensure_ascii=False, indent=2, sort_keys=sort_keys) + "\n"
+
+
+def own_differences(recording: Mapping[str, Any], core: list[str]) -> dict[str, Any]:
+    name = "python" if Path(core[0]).stem.startswith("python") else "rust"
+    differs = recording.get("differs", {})
+    return differs if differs.get("core") == name else {}
+
+
+def difference(expected: object, actual: object) -> None:
+    sys.stdout.writelines(
+        difflib.unified_diff(
+            pretty(expected, sort_keys=True).splitlines(keepends=True),
+            pretty(actual, sort_keys=True).splitlines(keepends=True),
+            "reference",
+            "this core",
+        )
+    )
 
 
 async def replay(path: Path, core: list[str], *, record: bool) -> bool:
@@ -827,10 +998,7 @@ async def replay(path: Path, core: list[str], *, record: bool) -> bool:
     if (model := recording.get("needs")) and not (MODELS / model).is_dir():
         print(f"skipped  {path.stem}: the speech model {model} is not installed")
         return True
-    name = "python" if Path(core[0]).stem.startswith("python") else "rust"
-    differs = recording.get("differs", {})
-    if differs.get("core") != name:
-        differs = {}
+    differs = own_differences(recording, core)
     with tempfile.TemporaryDirectory(prefix="replay-", ignore_cleanup_errors=True) as directory:
         play = Play({**recording, **differs.get("plays", {})}, core, Path(directory))
         try:
@@ -848,19 +1016,14 @@ async def replay(path: Path, core: list[str], *, record: bool) -> bool:
             print(f"recorded {path.stem}")
             return True
         expected = {**recording["expected"], **own}
+        if "window" not in expected:
+            del actual["window"]
         if actual == expected:
             print(f"same     {path.stem}")
             return True
         print(f"differs  {path.stem}")
         print(f"kept     {path.stem}: {play.keep(path.stem)}")
-    sys.stdout.writelines(
-        difflib.unified_diff(
-            pretty(expected).splitlines(keepends=True),
-            pretty(actual).splitlines(keepends=True),
-            "reference",
-            "this core",
-        )
-    )
+    difference(expected, actual)
     return False
 
 

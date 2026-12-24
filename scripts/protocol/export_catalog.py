@@ -842,8 +842,6 @@ def absent() -> dict[str, Any]:
         "ordinary": {
             name: answer(ordinary, name)
             for name in (
-                "accounts.status",
-                "auth.status",
                 "capture.channels",
                 "gpu.status",
                 "models.status",
@@ -1393,7 +1391,159 @@ def sound() -> dict[str, Any]:
     }
 
 
+def accounts() -> dict[str, Any]:
+    from puripuly_heart.app.ports.chatgpt_account import (
+        ChatGptAccountSnapshot,
+        ChatGptConnectResult,
+        ChatGptSignOutResult,
+    )
+    from puripuly_heart.core.messages import (
+        TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_APPLIED,
+        ErrorDiagnostics,
+        TransactionResult,
+    )
+
+    settings = base_settings()
+
+    def trouble(code: str) -> ErrorDiagnostics:
+        return ErrorDiagnostics(
+            component="account",
+            operation="sign_in",
+            code=code,
+            category="authentication",
+            visibility="basic",
+            content_policy="metadata_only",
+            status_code=403,
+            retry_after_ms=None,
+            fields={},
+        )
+
+    def percent(availability: str, remaining: int | None) -> dict[str, Any]:
+        return {
+            "unit": "percent",
+            "availability": availability,
+            "remaining_percent": remaining,
+            "freshness": "unknown",
+        }
+
+    managed = {
+        "available": True,
+        "selected": True,
+        "credential_present": True,
+        "in_progress": False,
+        "provider": "discord",
+        "trial": "active",
+        "budget": percent("cached", 62),
+    }
+    own = {"available": False, "selected": False, "credential_present": None, "provider": None}
+    asked = {
+        "operation_id": "one",
+        "provider": "discord",
+        "authorization_url": "https://example.test/authorize",
+    }
+    statuses = []
+    for signed_in, in_progress, required, failure, account, action, challenge in (
+        (True, False, False, None, managed, "continue", None),
+        (False, True, True, None, {**managed, "budget": percent("stale", None)}, "prompt", None),
+        (None, False, True, "chatgpt_secret_read_failed", {**managed, **own}, "continue", None),
+        (False, False, False, None, {**managed, "in_progress": True}, "in_progress", asked),
+        (
+            *(False, False, False, None),
+            {**managed, "budget": percent("unknown", None), "diagnostics": trouble("refused")},
+            *("continue", None),
+        ),
+    ):
+        owner = absent_owner(settings)
+        application = owner.application
+        snapshot = ChatGptAccountSnapshot(
+            signed_in,
+            in_progress=in_progress,
+            diagnostics=trouble(failure) if failure is not None else None,
+        )
+        application.chatgpt_account_snapshot = lambda snapshot=snapshot: snapshot
+        application.chatgpt_sign_in_required = lambda snapshot, required=required: required
+        application.managed_account_snapshot = lambda account=account: account
+        application.dashboard_managed_auth_action = lambda action=action: action
+        application.dashboard_managed_auth_prompt_kind = lambda: "discord"
+        application.managed_auth_last_failure_kind = lambda: "cancelled"
+        owner._auth_challenge = challenge
+        statuses.append(
+            {
+                "chatgpt": [signed_in, in_progress, required],
+                "managed": {
+                    name: account[name]
+                    for name in (
+                        *("available", "selected", "credential_present"),
+                        *("in_progress", "provider", "trial", "budget"),
+                    )
+                },
+                "action": action,
+                "challenge": challenge is not None,
+                "accounts": normalized(asyncio.run(owner.query("accounts.status", {})), {}),
+                "auth": normalized(asyncio.run(owner.query("auth.status", {})), {}),
+            }
+        )
+
+    def told(work: Any, **behavior: Any) -> object:
+        owner = absent_owner(settings)
+        owner.results = SimpleNamespace(current=None)
+        owner.application.compatibility_settings = lambda: settings
+        for name, answer in behavior.items():
+
+            async def give(*_given: object, answer: object = answer, **_named: object) -> object:
+                if name == "start_discord_managed_auth_from_dialog" and answer is True:
+                    owner.results.current = TransactionResult(
+                        TRANSACTION_STATUS_SETTINGS_COMMIT_SUCCESS_RUNTIME_APPLIED, None, None
+                    )
+                return answer
+
+            setattr(owner.application, name, give)
+        return normalized(asyncio.run(work(owner)), {})
+
+    def login(**arguments: Any) -> Any:
+        return lambda owner: owner._login(arguments, "one")
+
+    def logout(provider: str) -> Any:
+        return lambda owner: owner._logout({"provider": provider})
+
+    chatgpt, discord = login(provider="chatgpt"), login(provider="discord")
+    qq = login(provider="qq", qq_identity="1", credential="2")
+
+    def connected(*result: Any, **more: Any) -> dict[str, Any]:
+        return {"connect_chatgpt": ChatGptConnectResult(*result, **more)}
+
+    def left(*result: Any) -> dict[str, Any]:
+        return {"sign_out_chatgpt": ChatGptSignOutResult(*result)}
+
+    refused = {
+        code: told(chatgpt, **connected(False, failure_code=code, diagnostics=trouble(code)))
+        for code in ("access_denied", "plan_scope_missing", "timeout", "cancelled")
+    }
+    return {
+        "statuses": statuses,
+        "chatgpt": {
+            "first": told(chatgpt, **connected(True, first_sign_in=True)),
+            "again": told(chatgpt, **connected(True)),
+            "refused": refused,
+        },
+        "chatgpt_out": [
+            [local, remote, told(logout("chatgpt"), **left(remote, local, failure))]
+            for local, remote, failure in (
+                (True, True, None),
+                (True, False, trouble("revoke_failed")),
+                (False, False, trouble("secret_delete_failed")),
+            )
+        ],
+        "discord": told(discord, start_discord_managed_auth_from_dialog=True),
+        "qq_pending": told(
+            qq, start_qq_managed_auth_from_dialog=("qq_auth.error.action_required", {})
+        ),
+        "qq_refused": told(qq, start_qq_managed_auth_from_dialog=("qq_auth.error.retry", {})),
+    }
+
+
 EXPORTS = {
+    "accounts": accounts,
     "live": live,
     "arguments": arguments,
     "changes": changes,

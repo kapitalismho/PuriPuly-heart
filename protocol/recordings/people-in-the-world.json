@@ -131,6 +131,79 @@
       }
     ],
     "alerts": [],
+    "window": {
+      "alerts": [],
+      "changed": {
+        "accounts.managed.available": false,
+        "accounts.managed.provider": null,
+        "accounts.managed.remaining_visible": false,
+        "accounts.managed.selected": false,
+        "choices.local_llm.base_url.applies": true,
+        "choices.local_llm.base_url.reason": null,
+        "choices.local_llm.extra_body_json.applies": true,
+        "choices.local_llm.extra_body_json.reason": null,
+        "choices.local_llm.model.applies": true,
+        "choices.local_llm.model.reason": null,
+        "choices.translation.connection.options.managed.available": null,
+        "choices.translation.connection.options.managed.reason": null,
+        "choices.translation.connection.options.managed.selectable": null,
+        "choices.translation.connection.options.ollama.available": true,
+        "choices.translation.connection.options.ollama.selectable": true,
+        "choices.translation.connection.options.openrouter.available": null,
+        "choices.translation.connection.options.openrouter.reason": null,
+        "choices.translation.connection.options.openrouter.selectable": null,
+        "choices.translation.connection.options.openrouter_korea.available": null,
+        "choices.translation.connection.options.openrouter_korea.reason": null,
+        "choices.translation.connection.options.openrouter_korea.selectable": null,
+        "dashboard.translation.message": null,
+        "dashboard.translation.needs": null,
+        "dashboard.translation.needs.id": null,
+        "dashboard.translation.needs.kind": null,
+        "dashboard.translation.on": true,
+        "dashboard.translation.state": "on",
+        "settings.values.local_llm.base_url": "$services",
+        "settings.values.local_llm.model": "stand-in",
+        "settings.values.translation.connection": "ollama",
+        "settings.values.translation.selection": "local_llm"
+      },
+      "latest": "self",
+      "live": {
+        "self": [
+          {
+            "source": {
+              "language": "ko",
+              "text": "안녕하세요"
+            },
+            "states": [
+              "active",
+              "complete"
+            ],
+            "translations": [
+              {
+                "language": "en",
+                "text": "Hello there."
+              }
+            ]
+          },
+          {
+            "source": {
+              "language": "ko",
+              "text": "다음에 또 봐요"
+            },
+            "states": [
+              "active",
+              "complete"
+            ],
+            "translations": [
+              {
+                "language": "en",
+                "text": "See you next time."
+              }
+            ]
+          }
+        ]
+      }
+    },
     "osc": {
       "/avatar/parameters/PuriPuly_Captions": [
         false

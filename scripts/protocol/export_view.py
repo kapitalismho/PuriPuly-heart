@@ -1,9 +1,11 @@
 """Export what clients see for fixed settings, devices, keys and program states.
 
 python scripts/protocol/export_view.py            every file
-python scripts/protocol/export_view.py plans      one of plans, choices, presets, sections, core
+python scripts/protocol/export_view.py plans      one of plans, choices, presets, sections, avatar,
+                                                  core
 
-plans, choices, presets and sections call the functions that build the client state. core starts
+plans, choices, presets and sections call the functions that build the client state. avatar keeps
+what a value from the VRChat avatar changes in the settings. core starts
 the whole core on the recording profile with stand-in devices and keeps its complete state.
 Settings are written as changes to the profile kept in base.json. A field that a case leaves out
 is the same as in base.json.
@@ -71,6 +73,9 @@ from puripuly_heart.app.services.client_state.settings_fields import (  # noqa: 
     project_settings,
 )
 from puripuly_heart.app.services.model_assets_catalog import model_asset_choices  # noqa: E402
+from puripuly_heart.app.services.osc.control_application import (  # noqa: E402
+    SettingsBackedOscControlApplication,
+)
 from puripuly_heart.app.services.preset_presentation import (  # noqa: E402
     preset_presentation_from_inspection,
 )
@@ -87,6 +92,11 @@ from puripuly_heart.core.http_extensions import (  # noqa: E402
     http_extension_secret_key,
 )
 from puripuly_heart.core.i18n import available_locales  # noqa: E402
+from puripuly_heart.core.osc.control_schema import (  # noqa: E402
+    ASR_IDS,
+    TRANSLATION_CONNECTION_BY_MODEL_ID,
+    TRANSLATION_MODEL_IDS,
+)
 from puripuly_heart.core.photo.coordinates import inferred_coordinates  # noqa: E402
 from puripuly_heart.protocol.schema import validate  # noqa: E402
 
@@ -107,6 +117,7 @@ VERIFIED = {
     "alibaba_singapore": "alibaba_api_key_singapore",
 }
 KEYS = {key: "present" for key in VERIFIED.values()}
+CHATGPT_KEYS = ("chatgpt_refresh_token", "chatgpt_client_id")
 MODELS = [choice.model_id for choice in model_asset_choices()]
 READY = {model: "installed" for model in MODELS}
 RECOGNIZERS = [
@@ -236,11 +247,12 @@ class World:
     """Everything the state depends on besides the settings, as the values files write it."""
 
     def __init__(self, evidence: Mapping[str, Any]) -> None:
-        self.keys = evidence.get("keys", {})
+        self.accounts = evidence.get("accounts", [])
+        signed_in = CHATGPT_KEYS if "chatgpt" in self.accounts else ()
+        self.keys = {**dict.fromkeys(signed_in, "present"), **evidence.get("keys", {})}
         self.environment = evidence.get("environment", [])
         self.rejected = evidence.get("rejected", [])
         self.managed = evidence.get("managed", {})
-        self.accounts = evidence.get("accounts", [])
         self.models = evidence.get("models", {})
         self.extensions = evidence.get("extensions", [])
         self.devices = evidence.get("devices", {})
@@ -771,7 +783,7 @@ def choice_cases() -> Iterable[tuple[str, dict[str, Any], dict[str, Any]]]:
     store = {
         "keys": {
             **unreadable,
-            "chatgpt_refresh_token": "unreadable",
+            CHATGPT_KEYS[0]: "unreadable",
             extension()["secrets"][0]["key"]: "unreadable",
         },
         "managed": managed,
@@ -1663,6 +1675,93 @@ CORE_STEPS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("settings.apply", {"translation.selection": "gpt_6_luna", "chatbox.source": "custom"}),
     ("languages.swap", {"channel": "self"}),
 )
+
+
+def avatar_cases() -> Iterable[tuple[dict[str, Any], str, Any]]:
+    languages = "intent/languages/"
+    second = {
+        languages + "secondary_target_language": "ja",
+        languages + "secondary_source_language": "ko",
+    }
+    for given in ({}, second, {languages + "peer_source_mode": "manual"}):
+        yield from ((given, "peer_source_auto", value) for value in (True, False))
+        for name in ("own_source", "own_target", "peer_source", "peer_target"):
+            yield from ((given, name, value) for value in ("en", "ja", "ko", "zh-CN"))
+        for name in ("own_second_source", "own_second_target"):
+            yield from ((given, name, value) for value in ("", "en", "ja", "ko"))
+    for given in ({}, {"intent/osc/vrc_mic_intercept": True}):
+        yield from ((given, "mute_sync", value) for value in (True, False))
+    for given in ({}, {"intent/osc/chatbox_include_source": False}):
+        yield from ((given, "chatbox_source", value) for value in (True, False))
+    for name in ("own_recognizer", "peer_recognizer"):
+        yield from (({}, name, value) for value in sorted(set(ASR_IDS.values())))
+    model, connection = "intent/translation/model", "intent/translation/connection"
+    history = "intent/translation/connection_history"
+    chosen = (
+        {},
+        {model: "index_translate_35b", connection: "public_api"},
+        {model: "gpt_6_luna", connection: "chatgpt", history: {"qwen38_flash": "official_byok"}},
+        {model: "gemma4_26b_31b", connection: "openrouter_korea"},
+        {model: "managed_gemma", connection: "gpu", history: {"gemma4_26b_31b": "openrouter"}},
+        {model: "custom_http", connection: "custom_http"},
+    )
+    for given in chosen:
+        for value, name in TRANSLATION_MODEL_IDS.items():
+            yield given, "translator", [name, TRANSLATION_CONNECTION_BY_MODEL_ID.get(value)]
+
+
+async def avatar_change(
+    settings: schema.AppSettingsVNext, name: str, value: Any
+) -> schema.AppSettingsVNext:
+    held = [settings]
+
+    async def apply(changed: schema.AppSettingsVNext) -> bool:
+        held[0] = changed
+        return True
+
+    owner = SettingsBackedOscControlApplication(
+        settings_provider=lambda: held[0],
+        apply_settings=apply,
+        translation_model_normalizer=materialize_canonical_translation_settings,
+    )
+    languages = settings.intent.languages
+    spoken = {
+        "own_source": languages.source_language,
+        "own_target": languages.target_language,
+        "peer_source": languages.peer_source_language,
+        "peer_target": languages.peer_target_language,
+    }
+    if name in spoken:
+        spoken[name] = value
+        await owner.set_languages(
+            **{field.replace("own", "self"): code for field, code in spoken.items()}
+        )
+    elif name == "translator":
+        await owner.set_translation_model(*value)
+    else:
+        change = {
+            "own_second_source": owner.set_secondary_source_language,
+            "own_second_target": owner.set_secondary_target_language,
+            "peer_source_auto": owner.set_peer_auto_detect,
+            "mute_sync": owner.set_mute_sync,
+            "chatbox_source": owner.set_chatbox_source,
+            "own_recognizer": owner.set_self_asr,
+            "peer_recognizer": owner.set_peer_asr,
+        }[name]
+        await change(value)
+    return held[0]
+
+
+async def export_avatar() -> dict[str, Any]:
+    cases = []
+    for given, name, value in avatar_cases():
+        settings = settings_of(given)
+        changed = await avatar_change(settings, name, value)
+        stored = difference(to_dict(settings), to_dict(changed))
+        cases.append({"settings": given, "wish": name, "value": value, "stored": stored})
+    return {"cases": cases}
+
+
 CORE_SECTIONS = (
     *("settings", "choices", "presets", "credentials", "models", "consent", "photo"),
     *("captions", "notices", "dashboard", "voice_control", "extensions"),
@@ -1739,6 +1838,7 @@ EXPORTS: dict[str, Callable[[], Any]] = {
     "choices": lambda: asyncio.run(export_choices()),
     "presets": lambda: asyncio.run(export_presets()),
     "sections": lambda: asyncio.run(export_sections()),
+    "avatar": lambda: asyncio.run(export_avatar()),
     "core": lambda: asyncio.run(export_core()),
 }
 

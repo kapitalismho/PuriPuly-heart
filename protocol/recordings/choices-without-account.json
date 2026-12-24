@@ -1,0 +1,259 @@
+{
+  "about": "Without an account or a key translation is turned on in the window and from the command line, and recognition, a translation model and photos that need one are chosen; the window says what is missing.",
+  "photos": [],
+  "steps": [
+    {
+      "command": "translation.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "cli": [
+        "translation",
+        "set",
+        "on"
+      ]
+    },
+    {
+      "cli": [
+        "asr",
+        "set",
+        "--channel",
+        "self",
+        "--provider",
+        "deepgram"
+      ]
+    },
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "translation.selection": "deepseek_v4_flash_41"
+        }
+      }
+    },
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "photo.route": "gemini"
+        }
+      }
+    },
+    {
+      "command": "photo.refresh"
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "translation.set",
+        "status": "action_required",
+        "message": "availability.managed_account_missing"
+      },
+      {
+        "cli": "translation set on",
+        "status": "action_required",
+        "exit": 5
+      },
+      {
+        "cli": "asr set --channel self --provider deepgram",
+        "status": "degraded",
+        "exit": 4
+      },
+      {
+        "command": "settings.apply",
+        "status": "degraded"
+      },
+      {
+        "command": "settings.apply",
+        "status": "degraded"
+      },
+      {
+        "command": "photo.refresh",
+        "status": "applied"
+      }
+    ],
+    "requests": [],
+    "conversation": [],
+    "alerts": [
+      "discord_auth.error.action_required"
+    ],
+    "window": {
+      "alerts": [
+        {
+          "message": {
+            "id": "discord_auth.error.action_required",
+            "values": {}
+          },
+          "tone": "error"
+        }
+      ],
+      "changed": {
+        "choices.photo.gemini_fallback.applies": true,
+        "choices.photo.gemini_fallback.reason": null,
+        "choices.photo.route.applies": false,
+        "choices.photo.route.options.chatgpt.available": null,
+        "choices.photo.route.options.chatgpt.reason": null,
+        "choices.photo.route.options.chatgpt.selectable": null,
+        "choices.photo.route.options.gemini.available": false,
+        "choices.photo.route.options.gemini.reason": {
+          "id": "availability.credential_missing",
+          "values": {
+            "provider": {
+              "id": "settings.photo.route.gemini",
+              "values": {}
+            },
+            "scope": {
+              "id": "settings.photo.enabled.title",
+              "values": {}
+            }
+          }
+        },
+        "choices.photo.route.options.gemini.selectable": true,
+        "choices.photo.route.options.managed.available": null,
+        "choices.photo.route.options.managed.reason": null,
+        "choices.photo.route.options.managed.selectable": null,
+        "choices.photo.route.options.openai.available": null,
+        "choices.photo.route.options.openai.reason": null,
+        "choices.photo.route.options.openai.selectable": null,
+        "choices.photo.route.reason": {
+          "id": "availability.not_used.photo",
+          "values": {}
+        },
+        "choices.translation.connection.options.managed_china.available": false,
+        "choices.translation.connection.options.managed_china.reason": {
+          "id": "availability.managed_account_missing",
+          "values": {
+            "scope": {
+              "id": "availability.scope.translation",
+              "values": {}
+            }
+          }
+        },
+        "choices.translation.connection.options.managed_china.selectable": true,
+        "choices.translation.connection.options.official_byok.available": false,
+        "choices.translation.connection.options.official_byok.reason": {
+          "id": "availability.credential_missing",
+          "values": {
+            "provider": {
+              "id": "provider.deepseek",
+              "values": {}
+            },
+            "scope": {
+              "id": "availability.scope.translation",
+              "values": {}
+            }
+          }
+        },
+        "choices.translation.connection.options.official_byok.selectable": true,
+        "choices.translation.connection.options.openrouter_korea.available": null,
+        "choices.translation.connection.options.openrouter_korea.reason": null,
+        "choices.translation.connection.options.openrouter_korea.selectable": null,
+        "choices.vocabulary.terms.applies": true,
+        "choices.vocabulary.terms.reason": null,
+        "dashboard.talk.local_alternative": true,
+        "dashboard.talk.message": {
+          "id": "availability.credential_missing",
+          "values": {
+            "provider": {
+              "id": "provider.deepgram",
+              "values": {}
+            },
+            "scope": {
+              "id": "availability.scope.self",
+              "values": {}
+            }
+          }
+        },
+        "dashboard.talk.needs.id": "deepgram_api_key",
+        "dashboard.talk.needs.kind": "credential",
+        "notices": [],
+        "notices.local_stt.message": null,
+        "notices.local_stt.tone": null,
+        "notices.local_stt.working": null,
+        "photo.allowance": 50,
+        "photo.available": "not_connected",
+        "photo.helium_remaining": 20,
+        "photo.remaining": 50,
+        "photo.route": "gemini",
+        "settings.values.photo.route": "gemini",
+        "settings.values.photo.selection": "gemini",
+        "settings.values.recognition.self": "deepgram",
+        "settings.values.translation.selection": "deepseek_v4_flash_41"
+      },
+      "latest": null,
+      "live": {}
+    },
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0,
+        5
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        13
+      ]
+    },
+    "scenes": [],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "off",
+      "captions": "off"
+    },
+    "photos": {
+      "shown": [],
+      "taps": 0,
+      "asked": []
+    }
+  }
+}

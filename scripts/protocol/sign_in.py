@@ -3,12 +3,15 @@
 python scripts/protocol/sign_in.py                    every service, with this repository's core
 python scripts/protocol/sign_in.py discord chatgpt    some of them
 python scripts/protocol/sign_in.py --core "a command" another core
+python scripts/protocol/sign_in.py --record           write down what the windows are shown now
 
 The core is started unchanged and calls the addresses it always calls. HTTPS_PROXY and
 SSL_CERT_FILE lead them here, and an address nobody plays is refused. Key issuance is this
 repository's own broker on the Workers runtime; Discord, OpenRouter and OpenAI are played by this
 file. A pass does not establish that the companies' real pages and servers still behave this way.
 Two of the scenarios kill the core while a key is on its way to it.
+What a window is shown until its core is closed is compared with protocol/recordings/sign_ins, in
+the form that replay.py describes for "window"; "differs" means the same as there.
 
 Needs the Workers packages once: pnpm install --frozen-lockfile
 """
@@ -47,11 +50,17 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.x509.oid import NameOID
 from replay import (
     KILLED_SECONDS,
+    QUIET_SECONDS,
+    RECORDINGS,
     ROOT,
     SETTINGS,
+    Window,
+    difference,
     ended,
     free_port,
     isolated_environment,
+    own_differences,
+    pretty,
     processes,
 )
 from stand_in_cloud import workers
@@ -63,6 +72,8 @@ COMPANIES = ("discord.com", "openrouter.ai", "auth.openai.com", OPENAI)
 HOMEPAGE = (ROOT / "services/homepage/public/index.html").read_text(encoding="utf-8")
 DISCORD_EPOCH_MS = 1420070400000
 QQ_SECRET = "stand-in-qq-secret"
+ANSWER_SECONDS = 0.3
+REMAINING_ATTEMPTS = 4
 LINE = "오늘 저녁에 같이 놀래?"
 PLAN_SCOPE = "chatgpt.tokens.use.direct"
 CHINA = {
@@ -243,6 +254,7 @@ class Companies:
                 }
             if route == "POST /api/v1/chat/completions":
                 self.used.append(bearer)
+                time.sleep(ANSWER_SECONDS)
                 return 200, {
                     "id": "stand-in",
                     "object": "chat.completion",
@@ -353,6 +365,7 @@ class Companies:
                 await socket.send(json.dumps({"type": "error", "status": 401, "error": {}}))
                 continue
             self.used.append(bearer)
+            await asyncio.sleep(ANSWER_SECONDS)
             for event in (
                 {"type": "response.output_text.delta", "delta": "Through ChatGPT."},
                 {"type": "response.completed", "response": {"id": "stand-in"}},
@@ -509,6 +522,7 @@ class World:
         self.road: Road
         self._authority: Path
         self.shown: list[dict[str, Any]] = []
+        self.windows: list[dict[str, Any]] = []
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[World]:
@@ -540,7 +554,7 @@ class World:
         return directory
 
     @asynccontextmanager
-    async def app(self, profile: Path) -> AsyncIterator[CoreClient]:
+    async def app(self, profile: Path, *, killed: bool = False) -> AsyncIterator[CoreClient]:
         home = profile / "home"
         environment = {
             name: value
@@ -563,12 +577,21 @@ class World:
         command = [*self._core, "--config", config, "run-headless", "--attended"]
         async with LaunchedCore(command, env=environment) as launched:
             self.launched = launched
+            window = Window()
             client = CoreClient(
-                launched.report, name="sign-in", attend=True, feeds=("conversation",)
+                launched.report,
+                name="sign-in",
+                attend=True,
+                feeds=("conversation",),
+                shown=window.show,
             )
             async with client:
                 try:
                     yield client
+                    if not killed:
+                        await remaining(client)
+                        await quiet(client)
+                        self.windows.append(window.outcome())
                 finally:
                     self.shown.extend(client.messages)
 
@@ -576,7 +599,7 @@ class World:
         """The core dies while the broker's answer to its sign-in is on the way."""
         self.road.waiting.clear()
         self.road.lose_answer_to, self.road.keep_waiting = at, True
-        async with self.app(profile) as app:
+        async with self.app(profile, killed=True) as app:
             _, finished = await app.start(
                 "accounts.sign_in", provider="discord", open_browser=False, enable_translation=True
             )
@@ -653,6 +676,24 @@ class World:
             if path.is_file() and path.suffix != ".pem":
                 words.update(CREDENTIAL_WORDS.findall(path.read_text("utf-8", errors="replace")))
         expect(not words, f"{len(words)} credentials reached a client or a readable file")
+
+
+async def remaining(client: CoreClient) -> None:
+    """The share that is left may come late, and a second question at the same time is dropped."""
+    for _ in range(REMAINING_ATTEMPTS):
+        managed = client.sections["accounts"]["managed"]
+        if not managed["credential_present"] or managed["remaining_percent"] is not None:
+            return
+        await client.command("accounts.refresh")
+        await quiet(client)
+
+
+async def quiet(client: CoreClient) -> None:
+    since, seen = time.monotonic(), client.version
+    while time.monotonic() - since < QUIET_SECONDS:
+        await asyncio.sleep(0.05)
+        if client.version != seen:
+            since, seen = time.monotonic(), client.version
 
 
 def outcome(answer: Mapping[str, Any]) -> tuple[str, str | None]:
@@ -885,7 +926,8 @@ SERVICES: dict[str, Callable[[World], Awaitable[None]]] = {
 }
 
 
-async def check(name: str, core: list[str]) -> bool:
+async def check(name: str, core: list[str], *, record: bool) -> bool:
+    kept = RECORDINGS / f"sign_ins/{name}.json"
     with tempfile.TemporaryDirectory(prefix="sign-in-", ignore_cleanup_errors=True) as directory:
         world = World(core, Path(directory))
         try:
@@ -896,12 +938,21 @@ async def check(name: str, core: list[str]) -> bool:
             print(f"fails  {name}: {str(exc) or type(exc).__name__}")
             return False
         refused = ", ".join(sorted(world.road.refused))
+    recording = json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else {}
+    own = own_differences(recording, core) or recording
+    if record:
+        own["windows"] = world.windows
+        kept.write_text(pretty(recording), encoding="utf-8", newline="\n")
+    elif (expected := own["windows"]) != world.windows:
+        print(f"fails  {name}: a window was shown something else")
+        difference(expected, world.windows)
+        return False
     print(f"works  {name}" + (f" (refused: {refused})" if refused else ""))
     return True
 
 
-async def check_all(names: list[str], core: list[str]) -> bool:
-    return all([await check(name, core) for name in names or SERVICES])
+async def check_all(names: list[str], core: list[str], *, record: bool) -> bool:
+    return all([await check(name, core, record=record) for name in names or SERVICES])
 
 
 def main() -> int:
@@ -910,6 +961,7 @@ def main() -> int:
     )
     parser.add_argument("names", nargs="*", metavar="name", help=", ".join(SERVICES))
     parser.add_argument("--core", help="command that starts the core under test")
+    parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
     if unknown := set(args.names) - set(SERVICES):
         parser.error(f"unknown service {', '.join(sorted(unknown))}")
@@ -918,7 +970,7 @@ def main() -> int:
         if args.core
         else [sys.executable, "-m", "puripuly_heart.main"]
     )
-    return 0 if asyncio.run(check_all(args.names, core)) else 1
+    return 0 if asyncio.run(check_all(args.names, core, record=args.record)) else 1
 
 
 if __name__ == "__main__":

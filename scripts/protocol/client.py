@@ -73,6 +73,7 @@ class CoreClient:
         attend: bool = False,
         protocol: int | None = None,
         check: Callable[[Mapping[str, Any]], None] | None = None,
+        shown: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> None:
         self.endpoint = endpoint
         self.name = name
@@ -92,6 +93,7 @@ class CoreClient:
             "feeds": list(feeds),
         }
         self._check = check
+        self._shown = shown
         self._finished: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._changed = asyncio.Condition()
         self._reading: asyncio.Task[None] | None = None
@@ -202,6 +204,8 @@ class CoreClient:
             if update["order"] is not None:
                 items = {key: items[key] for key in update["order"]}
             self.state["collections"][name] = items
+        if self._shown is not None:
+            self._shown(sections)
 
     @property
     def sections(self) -> dict[str, Any]:

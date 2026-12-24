@@ -1,0 +1,81 @@
+{
+  "windows": [
+    {
+      "live": {
+        "self": [
+          {
+            "states": [
+              "active",
+              "complete"
+            ],
+            "source": {
+              "text": "오늘 저녁에 같이 놀래?",
+              "language": "ko"
+            },
+            "translations": [
+              {
+                "text": "Through OpenRouter.",
+                "language": "en"
+              }
+            ]
+          }
+        ]
+      },
+      "latest": "self",
+      "alerts": [],
+      "changed": {
+        "accounts.managed.available": false,
+        "accounts.managed.provider": null,
+        "accounts.managed.remaining_visible": false,
+        "accounts.managed.selected": false,
+        "choices.translation.connection.options.openrouter.available": true,
+        "choices.translation.connection.options.openrouter.reason": null,
+        "choices.translation.connection.options.openrouter_korea.available": true,
+        "choices.translation.connection.options.openrouter_korea.reason": null,
+        "choices.translation.selection.options.deepseek_v4_flash_41.available": true,
+        "choices.translation.selection.options.deepseek_v4_flash_41.reason": null,
+        "choices.translation.selection.options.gemma4_26b_31b.available": true,
+        "choices.translation.selection.options.gemma4_26b_31b.reason": null,
+        "choices.translation.selection.options.gpt_6_luna.available": true,
+        "choices.translation.selection.options.gpt_6_luna.reason": null,
+        "credentials.entries.openrouter_api_key.present": true,
+        "credentials.entries.openrouter_api_key.verification": "verified",
+        "dashboard.translation.message": null,
+        "dashboard.translation.needs": null,
+        "dashboard.translation.needs.id": null,
+        "dashboard.translation.needs.kind": null,
+        "dashboard.translation.on": true,
+        "dashboard.translation.state": "on",
+        "settings.values.translation.connection": "openrouter"
+      }
+    },
+    {
+      "live": {
+        "self": [
+          {
+            "states": [
+              "active",
+              "complete"
+            ],
+            "source": {
+              "text": "오늘 저녁에 같이 놀래?",
+              "language": "ko"
+            },
+            "translations": [
+              {
+                "text": "Through OpenRouter.",
+                "language": "en"
+              }
+            ]
+          }
+        ]
+      },
+      "latest": "self",
+      "alerts": [],
+      "changed": {
+        "dashboard.translation.on": true,
+        "dashboard.translation.state": "on"
+      }
+    }
+  ]
+}
