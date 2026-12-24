@@ -61,11 +61,6 @@ enum Command {
     Rehearse(puripuly_rehearse::Arguments),
     #[command(hide = true)]
     TranslatePhoto(puripuly_translate_photo::Arguments),
-    #[command(name = puripuly_link::SUBCOMMAND, hide = true)]
-    CarryDirectLink {
-        #[arg(long)]
-        bootstrap: Vec<String>,
-    },
     #[command(about = "Write the files Relay shares with the app", hide = true)]
     WriteRelayContract { directory: PathBuf },
 }
@@ -95,7 +90,6 @@ fn main() -> ExitCode {
         Some(Command::TranslatePhoto(arguments)) => {
             puripuly_translate_photo::run(arguments, photos::sign_in)
         }
-        Some(Command::CarryDirectLink { bootstrap }) => puripuly_link::run_helper(bootstrap),
         Some(Command::WriteRelayContract { directory }) => contract::write(&directory),
         Some(Command::Cli { .. }) | None => {
             let _ = Arguments::command().print_help();

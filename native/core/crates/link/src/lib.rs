@@ -25,7 +25,7 @@ pub use invitation::contains_invitation;
 pub use machine::{Listening, Report, Speech};
 pub use network::{Addresses, addresses};
 pub use owner::{Link, Setup, Stopped, start};
-pub use program::{Program, SUBCOMMAND};
+pub use program::Program;
 pub use puripuly_base::speech::Original;
 pub use status::{Participant, Presence, Route, Status};
 pub use swarm::run as run_helper;
