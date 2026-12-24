@@ -80,6 +80,10 @@ pub enum Event {
         tenant: TenantId,
         setup: Setup,
     },
+    OpenAtOnce {
+        tenant: TenantId,
+        setup: Setup,
+    },
     Submit {
         job: JobId,
         expires: Time,
@@ -302,7 +306,11 @@ impl Desk {
         let mut effects = Vec::new();
         self.expire(now, &mut effects);
         match event {
-            Event::Open { tenant, setup } => {
+            Event::OpenAtOnce { tenant, setup } if self.serves_other_than(&setup) => {
+                let trouble = Trouble::new("model_change_requires_quiesce");
+                effects.push(Effect::Refused(tenant, trouble));
+            }
+            Event::Open { tenant, setup } | Event::OpenAtOnce { tenant, setup } => {
                 self.failure = None;
                 self.tenants.push(Tenant {
                     id: tenant,
@@ -464,6 +472,11 @@ impl Desk {
                 .drain(..)
                 .map(|number| Effect::Released(number, gone)),
         );
+    }
+
+    fn serves_other_than(&self, setup: &Setup) -> bool {
+        let tenants = self.tenants.iter().map(|tenant| &tenant.setup);
+        tenants.chain(self.holds.values()).any(|used| used != setup)
     }
 
     fn is_held(&self) -> bool {

@@ -13,6 +13,6 @@ mod text;
 
 pub use history::{Entry, History};
 pub use machine::{
-    Conversation, Effect, Event, GiveUp, Kind, Languages, Limits, Neighbours, Refusal, Request,
-    Service, Settings, Ticket, TypedLine, TypingReason,
+    Conversation, Effect, Event, GiveUp, Kind, Languages, Limits, Neighbours, Originals, Refusal,
+    Request, Service, Settings, Ticket, TypedLine, TypingReason,
 };

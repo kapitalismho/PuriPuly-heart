@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
 use puripuly_base::speech::{LanguageRun, SegmentId, SourceLanguage};
-use puripuly_base::{Channel, ContextEntry, Failure, TargetState, Text, Time, TurnId, TurnPhase};
+use puripuly_base::{
+    Channel, ContextEntry, Failure, Origin, TargetState, Text, Time, TurnId, TurnPhase,
+};
 
 use crate::context::{ENTRIES, Wanted, entries};
 use crate::line::{Goal, Line, Lost, Step, goals};
 use crate::machine::{
-    Common, Effect, GiveUp, Kind, Limits, Neighbours, Refusal, Request, Shared, Ticket,
+    Common, Effect, GiveUp, Kind, Limits, Neighbours, Refusal, Request, Shared, Ticket, TypedLine,
     TypingReason,
 };
 use crate::speech::Gathering;
@@ -49,7 +51,8 @@ impl Own {
         lines.chain(self.composing).chain(self.speech.wakes())
     }
 
-    pub fn typed(&mut self, now: Time, shared: &mut Shared, text: Arc<str>) {
+    pub fn typed(&mut self, now: Time, shared: &mut Shared, line: TypedLine) {
+        let TypedLine { text, origin } = line;
         self.stop_composing(shared);
         let mut goals = goals(&text, &shared.settings.own.targets);
         let translating = shared.translating();
@@ -79,7 +82,7 @@ impl Own {
         }
         self.lines.push(Line {
             id,
-            typed: true,
+            origin,
             hidden: false,
             asked_with: shared.settings.clone(),
             outdated: false,
@@ -112,7 +115,7 @@ impl Own {
         let id = shared.next_turn();
         self.lines.push(Line {
             id,
-            typed: false,
+            origin: Origin::Spoken,
             hidden,
             asked_with: shared.settings.clone(),
             outdated: false,
@@ -268,12 +271,11 @@ impl Own {
         for line in &mut self.lines {
             stop(line, shared);
             line.outdated = line.closed.is_none();
+            let typed = line.typed();
             for goal in &mut line.goals {
                 goal.missed |= matches!(goal.step, Step::Asked { early: true, .. });
                 goal.step = match goal.step {
-                    Step::Asked { early: false, .. } if line.typed => {
-                        Step::Done(TargetState::Cancelled)
-                    }
+                    Step::Asked { early: false, .. } if typed => Step::Done(TargetState::Cancelled),
                     Step::Asked { early: false, .. } => Step::Done(TargetState::Failed),
                     Step::Asked { .. } | Step::Refused(_) if line.closed.is_none() => Step::Missed,
                     Step::Asked { .. } | Step::Refused(_) => Step::Unasked,
@@ -288,7 +290,7 @@ impl Own {
 
     pub fn cancel(&mut self, shared: &mut Shared, typed_too: bool) {
         self.lines.retain_mut(|line| {
-            if line.typed && !typed_too {
+            if line.typed() && !typed_too {
                 return true;
             }
             stop(line, shared);
@@ -363,7 +365,9 @@ impl Own {
         self.ask(now, shared);
         self.make_room(shared);
         self.publish(shared);
-        if self.speaking && !self.speech.awaits_words() && self.lines.iter().all(|line| line.typed)
+        if self.speaking
+            && !self.speech.awaits_words()
+            && self.lines.iter().all(|line| line.typed())
         {
             self.speaking = false;
             shared.tell(Effect::Typing(TypingReason::Speaking, false));
@@ -423,7 +427,7 @@ impl Own {
             let Some(line) = self
                 .lines
                 .iter_mut()
-                .find(|line| !line.typed && line.waiting())
+                .find(|line| !line.typed() && line.waiting())
             else {
                 return;
             };
@@ -439,7 +443,7 @@ impl Own {
     fn publish(&mut self, shared: &mut Shared) {
         let mut blocked = false;
         self.lines.retain_mut(|line| {
-            let held = line.typed && blocked;
+            let held = line.typed() && blocked;
             if !line.hidden
                 && let Some(turn) = line.show(held)
             {
@@ -450,7 +454,7 @@ impl Own {
                 }
             }
             let over = line.over();
-            blocked |= line.typed && !over;
+            blocked |= line.typed() && !over;
             held || !over
         });
     }
@@ -539,6 +543,7 @@ fn request(line: &mut Line, wanted: usize, now: Time, shared: &mut Shared) {
             },
             target: goal.language.clone(),
             context: line.context.clone(),
+            speaker: None,
             prompt: shared.settings.prompt.clone(),
             neighbours: Neighbours::default(),
         }));

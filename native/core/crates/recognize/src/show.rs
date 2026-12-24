@@ -142,7 +142,9 @@ pub fn tell(recognized: &Recognized) {
             closed["joined"] = joined.iter().map(|segment| segment.number).collect();
             line(*at, *speech, closed);
         }
-        Recognized::Began { .. }
+        Recognized::Serving { .. }
+        | Recognized::Interrupted { .. }
+        | Recognized::Began { .. }
         | Recognized::Ended { .. }
         | Recognized::Frozen { .. }
         | Recognized::Speakers(_) => {}

@@ -188,7 +188,9 @@ impl Own {
                 outcome: Outcome::Final(transcript),
                 ..
             } => self.unit(now, shared, speech, stream, recognizer, &transcript),
-            Recognized::Closed { .. }
+            Recognized::Serving { .. }
+            | Recognized::Interrupted { .. }
+            | Recognized::Closed { .. }
             | Recognized::Guess { .. }
             | Recognized::Frozen { .. }
             | Recognized::Speakers(_) => {}

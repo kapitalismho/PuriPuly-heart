@@ -208,6 +208,7 @@ impl Driver for Room {
                     name: "GPU 0".into(),
                     description: "NVIDIA GeForce RTX 4070".into(),
                     runs_cuda: self.nvidia,
+                    ..Gpu::default()
                 }]
                 .into();
                 self.send(Event::Found(gpus));

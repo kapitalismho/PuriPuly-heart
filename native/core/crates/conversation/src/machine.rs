@@ -1,9 +1,11 @@
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-use puripuly_base::speech::{Recognized, SegmentId, SpeakerChange, SpeechId};
+use puripuly_base::speech::{Original, Recognized, SegmentId, SpeakerChange, SpeechId};
 use puripuly_base::voice::Voiced;
-use puripuly_base::{Channel, ContextEntry, Failure, Piece, Seen, Text, Time, Turn, TurnId};
+use puripuly_base::{
+    Channel, ContextEntry, Failure, Origin, Piece, Seen, Text, Time, Turn, TurnId,
+};
 
 use crate::context::Context;
 use crate::direct::Voices;
@@ -16,12 +18,26 @@ use crate::text::trimmed;
 pub struct Ticket(u64);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct TypedLine(Arc<str>);
+pub struct TypedLine {
+    pub(crate) text: Arc<str>,
+    pub(crate) origin: Origin,
+}
 
 impl TypedLine {
     pub fn new(text: &str) -> Option<Self> {
+        Self::of(Origin::Typed, text)
+    }
+
+    pub fn copied(text: &str) -> Option<Self> {
+        Self::of(Origin::Copied, text)
+    }
+
+    fn of(origin: Origin, text: &str) -> Option<Self> {
         let text = trimmed(text);
-        (!text.is_empty()).then(|| Self(text.into()))
+        (!text.is_empty()).then(|| Self {
+            text: text.into(),
+            origin,
+        })
     }
 }
 
@@ -72,6 +88,10 @@ pub enum Event {
     Typed(TypedLine),
     Composing(bool),
     Recognized(Recognized),
+    Original(Arc<Original>),
+    Direct(bool),
+    RoomLeft,
+    Reserved(Vec<u8>),
     Voiced(Channel, Voiced),
     Seen {
         piece: TurnId,
@@ -111,8 +131,15 @@ pub struct Request {
     pub source: Text,
     pub target: Arc<str>,
     pub context: Arc<[ContextEntry]>,
+    pub speaker: Option<Arc<str>>,
     pub prompt: Option<Arc<str>>,
     pub neighbours: Neighbours,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Originals {
+    pub busy: bool,
+    pub full: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -153,6 +180,8 @@ pub enum Effect {
     Typing(TypingReason, bool),
     Holding(Vec<SegmentId>),
     EarlyUseful(Channel, bool),
+    OriginalsTranslated(Vec<u64>, Arc<str>),
+    Originals(Originals),
     Failed {
         channel: Channel,
         turn: TurnId,
@@ -295,12 +324,16 @@ impl Conversation {
         own.end_overdue(now, shared);
         peer.end_overdue(now, shared);
         match event {
-            Event::Typed(line) => own.typed(now, shared, line.0),
+            Event::Typed(line) => own.typed(now, shared, line),
             Event::Composing(active) => own.composing(now, shared, active),
             Event::Recognized(recognized) => match channel(&recognized) {
                 Channel::Own => own.recognized(now, shared, recognized),
                 Channel::Peer => peer.recognized(now, shared, recognized),
             },
+            Event::Original(original) => peer.original(now, shared, &original),
+            Event::Direct(direct) => peer.route(direct),
+            Event::RoomLeft => peer.leave_room(now, shared),
+            Event::Reserved(colors) => peer.colors.reserve(colors),
             Event::Voiced(channel, voiced) => voices.voiced(shared, channel, voiced),
             Event::Seen { piece, seen } => peer.seen(shared, piece, seen),
             Event::Answered { ticket, result } => {
@@ -343,6 +376,7 @@ impl Conversation {
             holding.clone_from(&holds);
             shared.tell(Effect::Holding(holds));
         }
+        peer.tell_originals(shared);
         let running = own.running() + peer.running();
         let useful = [
             (Channel::Own, own.wants_early(shared, running)),
@@ -381,6 +415,9 @@ fn configured(shared: &mut Shared, own: &mut Own, peer: &mut Peer, settings: Arc
 
 fn channel(recognized: &Recognized) -> Channel {
     let speech = match recognized {
+        Recognized::Serving { channel, .. } | Recognized::Interrupted { channel, .. } => {
+            return *channel;
+        }
         Recognized::Began { segment, .. } | Recognized::Ended { segment, .. } => {
             return segment.channel;
         }

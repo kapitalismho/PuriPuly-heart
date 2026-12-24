@@ -12,6 +12,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
 
 use crate::hearing::{Hearing, Judge, Level, Numbers};
+use crate::held::{Direct, Held};
 use crate::mute::Mute;
 use crate::settings::Settings;
 use crate::silero::Silero;
@@ -59,6 +60,7 @@ enum Request {
     Change(Settings),
     Mute(Mute),
     Share(bool),
+    Direct(Direct),
 }
 
 pub struct Ear {
@@ -78,6 +80,10 @@ impl Ear {
 
     pub fn share_segments(&self, shared: bool) {
         let _ = self.requests.send(Request::Share(shared));
+    }
+
+    pub fn direct(&self, direct: Direct) {
+        let _ = self.requests.send(Request::Direct(direct));
     }
 
     pub fn state(&self) -> watch::Receiver<EarState> {
@@ -128,6 +134,7 @@ impl Timeline {
             from: self.resume(),
             reached: self.reached.clone(),
             hearing,
+            held: Held::default(),
             requests: inbox,
             heard,
             state,
@@ -161,6 +168,7 @@ struct Listener {
     from: Position,
     reached: Arc<AtomicU64>,
     hearing: Hearing,
+    held: Held,
     requests: Receiver<Request>,
     heard: UnboundedSender<Heard>,
     state: watch::Sender<EarState>,
@@ -195,8 +203,9 @@ impl Listener {
             out(Heard::Interrupted(Interruption::Lost { samples: None }));
         }
         let ended = loop {
-            match self.follow_requests() {
-                Ok(()) => {}
+            match self.follow_requests(&mut out) {
+                Ok(Ok(())) => {}
+                Ok(Err(failure)) => break Some(failure),
                 Err(Stopped) => break None,
             }
             let within = self.hearing.next_wake().map_or(LOOK_MS, |wake| {
@@ -211,12 +220,17 @@ impl Listener {
                     piece.at.0 += self.from.0;
                     let end = piece.at.0 + piece.samples.len() as u64;
                     self.reached.fetch_max(end, Ordering::AcqRel);
-                    if let Err(failure) = self.hearing.piece(&piece, &mut out) {
+                    if self.held.direct() {
+                        self.held.keep(piece);
+                    } else if let Some(piece) = self.held.after_cut(piece)
+                        && let Err(failure) = self.hearing.piece(&piece, &mut out)
+                    {
                         break Some(failure);
                     }
                     self.level.send_replace(self.hearing.level());
                 }
                 Arrival::Interrupted(interruption) => {
+                    self.held.forget_sound();
                     self.hearing.interrupted(now, interruption, &mut out);
                 }
                 Arrival::Nothing if now >= self.last_sound.after(GAP_MS) => {
@@ -238,16 +252,39 @@ impl Listener {
         }
     }
 
-    fn follow_requests(&mut self) -> Result<(), Stopped> {
+    fn follow_requests(
+        &mut self,
+        out: &mut dyn FnMut(Heard),
+    ) -> Result<Result<(), Failure>, Stopped> {
         loop {
             match self.requests.try_recv() {
                 Ok(Request::Change(settings)) => self.hearing.change(settings),
                 Ok(Request::Mute(mute)) => self.hearing.mute(mute),
                 Ok(Request::Share(shared)) => self.hearing.share(shared),
-                Err(TryRecvError::Empty) => return Ok(()),
+                Ok(Request::Direct(direct)) => {
+                    if let Err(failure) = self.route(direct, out) {
+                        return Ok(Err(failure));
+                    }
+                }
+                Err(TryRecvError::Empty) => return Ok(Ok(())),
                 Err(TryRecvError::Disconnected) => return Err(Stopped),
             }
         }
+    }
+
+    fn route(&mut self, direct: Direct, out: &mut dyn FnMut(Heard)) -> Result<(), Failure> {
+        if self.held.tell(direct) {
+            self.hearing.break_off(self.clock.now(), out);
+        }
+        while !self.held.direct()
+            && let Some(selected) = self.held.take()
+        {
+            if selected.inside_speech {
+                self.hearing.pass_speech();
+            }
+            self.hearing.piece(&selected.piece, out)?;
+        }
+        Ok(())
     }
 
     fn arrived(&mut self, now: Time) {

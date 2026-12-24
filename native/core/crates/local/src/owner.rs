@@ -41,7 +41,12 @@ pub(crate) struct Work {
 }
 
 enum Request {
-    Open(TenantId, Setup, UnboundedSender<Told>),
+    Open {
+        tenant: TenantId,
+        setup: Setup,
+        waits: bool,
+        told: UnboundedSender<Told>,
+    },
     Submit {
         job: JobId,
         work: Work,
@@ -96,9 +101,14 @@ impl DeskHandle {
         self.status.clone()
     }
 
-    pub fn open(&self, tenant: TenantId, setup: Setup) -> UnboundedReceiver<Told> {
+    pub fn open(&self, tenant: TenantId, setup: Setup, waits: bool) -> UnboundedReceiver<Told> {
         let (told, heard) = mpsc::unbounded_channel();
-        let _ = self.requests.send(Request::Open(tenant, setup, told));
+        let _ = self.requests.send(Request::Open {
+            tenant,
+            setup,
+            waits,
+            told,
+        });
         heard
     }
 
@@ -182,9 +192,18 @@ impl Owner {
 
     fn answer(&mut self, request: Request) {
         match request {
-            Request::Open(tenant, setup, told) => {
+            Request::Open {
+                tenant,
+                setup,
+                waits,
+                told,
+            } => {
                 self.callers.insert(tenant, told);
-                self.apply(Event::Open { tenant, setup });
+                self.apply(if waits {
+                    Event::Open { tenant, setup }
+                } else {
+                    Event::OpenAtOnce { tenant, setup }
+                });
             }
             Request::Submit {
                 job,

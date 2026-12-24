@@ -65,6 +65,7 @@ pub fn began(segment: SegmentId, recognizer: &Arc<Recognizer>, now: Time) -> Eve
     Event::Recognized(Recognized::Began {
         segment,
         onset: true,
+        heard_from: now,
         at: now,
         recognizer: recognizer.clone(),
     })
@@ -136,6 +137,7 @@ pub fn closed(
         recognizer: recognizer.clone(),
         outcome,
         joined: Vec::new(),
+        voiced_to: None,
         at: now,
     })
 }

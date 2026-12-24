@@ -159,6 +159,7 @@ fn the_same_cards_run_cuda() {
                 name: "".into(),
                 description: gpu.description.as_str().into(),
                 runs_cuda: gpu.runs,
+                ..Gpu::default()
             })
             .collect();
         let expected = case

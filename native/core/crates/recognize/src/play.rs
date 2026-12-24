@@ -5,7 +5,7 @@ use puripuly_base::speech::{
 };
 use puripuly_base::{Channel, Clock, Failure, Time};
 use puripuly_conversation::{Conversation, Effect, Event};
-use puripuly_listening::{EarFiles, Hearer, ear, recognizer, service};
+use puripuly_listening::{EarFiles, FreeTiers, Hearer, ear, recognizer, service};
 use puripuly_local::{Local, Model, Place, Programs};
 use puripuly_network::HttpClients;
 use puripuly_recognition::{self as recognition, News, Phase, Recognition, Service, Session, Stop};
@@ -141,7 +141,8 @@ impl Listener {
             return Err(hearer.unusable("provider_not_ready"));
         };
         let keys = setup::keys(hearer)?;
-        let service = service(description, &keys, &HttpClients::new(), local);
+        let (http, free) = (HttpClients::new(), FreeTiers::default());
+        let service = service(self.channel, description, &keys, &http, local, &free);
         let recognizer = Arc::new(recognizer(description, 1));
         let loaded = if hearer.loads() {
             Some(self.load(&*service, &recognizer, local).await?)

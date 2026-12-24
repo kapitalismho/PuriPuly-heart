@@ -588,6 +588,7 @@ fn explore(place: Place, inputs: &[Input], cuda: bool, depth: usize, limit: usiz
         name: "GPU 0".into(),
         description: "NVIDIA GeForce RTX 4070".into(),
         runs_cuda: cuda,
+        ..Gpu::default()
     }]
     .into();
     let mut known = HashSet::new();

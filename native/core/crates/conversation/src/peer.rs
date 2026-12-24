@@ -2,8 +2,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use puripuly_base::speech::{
-    LanguageRun, Outcome, Recognized, Recognizer, SegmentId, Speaker, SpeakerChange, SpeechId,
-    Transcript,
+    Boundary, LanguageRun, Original, Outcome, PEER_SHARING, Recognized, Recognizer, SegmentId,
+    SourceLanguage, Speaker, SpeakerChange, SpeechId, Transcript,
 };
 use puripuly_base::{
     Channel, ContextEntry, Failure, Origin, Piece, Seen, Target, TargetState, Text, Time, Turn,
@@ -13,7 +13,9 @@ use puripuly_settings::language_info;
 
 use crate::context::{ENTRIES, Memory, WINDOW_MS, Wanted, entries};
 use crate::join::{Cut, Join, Meeting, expected_lines, join, preview_text};
-use crate::machine::{Effect, GiveUp, Kind, Limits, Neighbours, Request, Shared, Ticket};
+use crate::machine::{
+    Effect, GiveUp, Kind, Limits, Neighbours, Originals, Request, Shared, Ticket,
+};
 use crate::revision::Origins;
 use crate::speakers::{Colors, Mark, Said, cut_said, groups, said};
 use crate::speech::is_local;
@@ -29,6 +31,7 @@ const PIECE_ANSWER_MS: u64 = 30_000;
 const PLAIN_ANSWER_MS: u64 = 60_000;
 const PLAIN_WAIT_MS: u64 = 12_000;
 const MOST_HEARINGS: usize = 2;
+const MOST_ORIGINALS: usize = 32;
 pub const CAPTION_MS: u64 = 8_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -85,6 +88,35 @@ pub struct Passage {
     pub settled: bool,
     pub told: bool,
     pub outcome: Option<Arc<Turn>>,
+    pub shared: Vec<u64>,
+}
+
+impl Room {
+    fn guesses(&mut self, speech: SpeechId) -> bool {
+        if let SpeechId::Unit { stream, number, .. } = speech {
+            self.unit = self.unit.max(Some((stream, number)));
+        }
+        !self.direct && self.left.is_none_or(|left| !left.knew(speech))
+    }
+
+    fn accepts(&self, speech: SpeechId, voiced_to: Option<Time>) -> bool {
+        match speech {
+            SpeechId::Segment(_) => self.left.is_none_or(|left| !left.knew(speech)),
+            SpeechId::Unit { .. } => {
+                let later = |left: Left| voiced_to.is_some_and(|voiced| voiced > left.at);
+                !self.direct && self.left.is_none_or(later)
+            }
+        }
+    }
+}
+
+impl Left {
+    fn knew(self, speech: SpeechId) -> bool {
+        match speech {
+            SpeechId::Segment(segment) => self.segment >= Some(segment.number),
+            SpeechId::Unit { stream, number, .. } => self.unit >= Some((stream, number)),
+        }
+    }
 }
 
 struct Words<'a> {
@@ -111,6 +143,7 @@ pub struct Job {
     at: usize,
     source: Text,
     context: Arc<[ContextEntry]>,
+    speaker: Option<Arc<str>>,
     neighbours: Neighbours,
     absorbs: Vec<TurnId>,
     since: Time,
@@ -129,6 +162,23 @@ pub struct Peer {
     pub jobs: Vec<Job>,
     pub colors: Colors,
     pub revisable: crate::revision::Revisable,
+    room: Room,
+    originals: Originals,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct Room {
+    direct: bool,
+    segment: Option<u64>,
+    unit: Option<(u64, u64)>,
+    left: Option<Left>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Left {
+    segment: Option<u64>,
+    unit: Option<(u64, u64)>,
+    at: Time,
 }
 
 impl Peer {
@@ -144,6 +194,8 @@ impl Peer {
             jobs: Vec::new(),
             colors: Colors::default(),
             revisable: Default::default(),
+            room: Room::default(),
+            originals: Originals::default(),
         }
     }
 
@@ -207,7 +259,8 @@ impl Peer {
 
     pub fn recognized(&mut self, now: Time, shared: &mut Shared, heard: Recognized) {
         match heard {
-            Recognized::Began { .. } => {}
+            Recognized::Serving { .. } | Recognized::Interrupted { .. } => {}
+            Recognized::Began { segment, .. } => self.room.segment = Some(segment.number),
             Recognized::Ended {
                 segment,
                 boundary,
@@ -230,7 +283,10 @@ impl Peer {
                 transcript,
                 at,
                 ..
-            } => self.guessed(shared, speech, recognizer, &transcript.text, at),
+            } if self.room.guesses(speech) => {
+                self.guessed(shared, speech, recognizer, &transcript.text, at)
+            }
+            Recognized::Guess { .. } => {}
             Recognized::Frozen { speech, .. } => {
                 if let Some(hearing) = self
                     .hearings
@@ -256,8 +312,10 @@ impl Peer {
                 speech,
                 recognizer,
                 outcome,
+                voiced_to,
                 ..
             } => {
+                let wanted = self.room.accepts(speech, voiced_to);
                 let known = self
                     .cuts
                     .iter()
@@ -273,7 +331,8 @@ impl Peer {
                 self.left.retain(|(known, _)| *known != speech);
                 match outcome {
                     Outcome::Final(transcript) | Outcome::Partial(transcript, _)
-                        if has_words(&transcript.text)
+                        if wanted
+                            && has_words(&transcript.text)
                             && letters(&transcript.text) <= LONGEST_TEXT =>
                     {
                         let words = Words {
@@ -302,6 +361,113 @@ impl Peer {
             Recognized::Speakers(SpeakerChange::Revised { speech, speakers }) => {
                 self.speakers_revised(now, shared, speech, &speakers);
             }
+        }
+    }
+
+    pub fn route(&mut self, direct: bool) {
+        self.room.direct = direct;
+        self.last = None;
+    }
+
+    pub fn leave_room(&mut self, now: Time, shared: &mut Shared) {
+        self.room.left = Some(Left {
+            segment: self.room.segment,
+            unit: self.room.unit,
+            at: now,
+        });
+        self.cancel(shared);
+        shared.context.clear_peer();
+    }
+
+    pub fn original(&mut self, now: Time, shared: &mut Shared, original: &Original) {
+        if !has_words(&original.text) || letters(&original.text) > LONGEST_TEXT {
+            return;
+        }
+        let peer = &shared.settings.peer;
+        let recognizer = Recognizer {
+            provider: PEER_SHARING.into(),
+            revision: 0,
+            source: if peer.detected {
+                SourceLanguage::Detected {
+                    expected: Arc::default(),
+                }
+            } else {
+                SourceLanguage::Fixed(peer.source.clone())
+            },
+        };
+        let speaker = Speaker {
+            service: PEER_SHARING.into(),
+            scope: original.run.clone(),
+            label: format!("peer {}", original.speaker).into(),
+        };
+        let text = &*original.text;
+        let transcript = Transcript {
+            text: original.text.clone(),
+            ..Transcript::default()
+        };
+        let heard = heard_languages(&recognizer.source, &transcript);
+        let id = shared.next_turn();
+        let passage = Passage {
+            id,
+            place: id,
+            after: None,
+            recognizer: Arc::new(recognizer),
+            language: None,
+            text: text.to_owned(),
+            heard: cut_languages(&heard, 0, text.len()),
+            version: 0,
+            accepted: 0,
+            context: None,
+            started: now,
+            closed: now,
+            cut: original.at_pause.then_some(Cut {
+                boundary: Boundary::Pause,
+                silence_ms: 0,
+                unfinished: true,
+                length_ms: 0,
+            }),
+            absorbs: Vec::new(),
+            replaces: Vec::new(),
+            at: 0,
+            told_at: 0..0,
+            voice: Voice::Known {
+                speaker: speaker.clone(),
+                color: original.color,
+            },
+            said: vec![Said {
+                length: text.len(),
+                speaker: Some(speaker.clone()),
+            }],
+            mark: Mark::Known(speaker.clone()),
+            speaker: Some(speaker),
+            continues: None,
+            origins: None,
+            needs: Vec::new(),
+            original: false,
+            shown: None,
+            drawn: true,
+            unseen: false,
+            whole: false,
+            over: false,
+            orphaned: false,
+            settled: false,
+            told: false,
+            outcome: None,
+            shared: vec![original.id],
+        };
+        self.admit(now, shared, passage, |_| original.gap_ms, None);
+    }
+
+    pub fn tell_originals(&mut self, shared: &mut Shared) {
+        let jobs = self.jobs.iter().filter(|job| job.speaker.is_some());
+        let waiting = jobs.clone().filter(|job| !job.asked()).count();
+        let originals = Originals {
+            busy: jobs.count() > 0,
+            full: waiting >= MOST_ORIGINALS || self.originals.full && waiting > 0,
+        };
+        if self.originals != originals {
+            self.originals = originals;
+            shared.tell(Effect::Originals(originals));
         }
     }
 
@@ -445,6 +611,7 @@ impl Peer {
                     language: language.unwrap_or_else(|| AUTO.into()),
                 },
                 context: entries(hearing.context.as_deref().unwrap_or_default()),
+                speaker: None,
                 neighbours: Neighbours::default(),
                 absorbs: Vec::new(),
                 since: now,
@@ -570,9 +737,11 @@ impl Peer {
                 settled: false,
                 told: false,
                 outcome: None,
+                shared: Vec::new(),
             };
             if joins {
-                family = self.admit(now, shared, passage, started, family);
+                let gap = |last: &Passage| Some(started?.since(last.closed));
+                family = self.admit(now, shared, passage, gap, family);
             } else {
                 let neighbours = Neighbours {
                     parts: neighbours.clone(),
@@ -626,6 +795,7 @@ impl Peer {
             at: 0,
             source: source.clone(),
             context,
+            speaker: None,
             neighbours,
             absorbs: Vec::new(),
             since: now,
@@ -639,7 +809,7 @@ impl Peer {
         now: Time,
         shared: &mut Shared,
         mut next: Passage,
-        started: Option<Time>,
+        gap: impl Fn(&Passage) -> Option<u64>,
         mut family: Option<u64>,
     ) -> Option<u64> {
         let mut kind = Kind::Final;
@@ -648,8 +818,7 @@ impl Peer {
                 .is_some_and(|last| last.recognizer == next.recognizer)
         });
         if let Some(last) = last {
-            let gap = started.zip(self.passage(last).map(|last| last.closed));
-            let gap = gap.map(|(started, closed)| started.since(closed));
+            let gap = self.passage(last).and_then(gap);
             match self.meet(shared, last, &next, gap) {
                 Join::Merge => {
                     let index = self.passages.iter().position(|known| known.id == last);
@@ -791,6 +960,7 @@ impl Peer {
         let (version, at, absorbs) = (passage.version, passage.at, passage.absorbs.clone());
         let text: Arc<str> = passage.text.as_str().into();
         let context = entries(passage.context.as_deref().unwrap_or_default());
+        let speaker = passage.sharer().cloned();
         let language = spoken_in(shared, passage.language.as_deref());
         let translating = shared.translating() && (!corrects || self.revisable.is_translated(id));
         if passage.origins.is_some() {
@@ -819,6 +989,7 @@ impl Peer {
             at,
             source: Text { text, language },
             context,
+            speaker,
             neighbours: Neighbours::default(),
             absorbs,
             since: now,
@@ -940,6 +1111,12 @@ impl Peer {
         }
         passage.accepted = version;
         passage.whole = false;
+        if let Some(translation) = &translation
+            && !passage.shared.is_empty()
+        {
+            let originals = passage.shared.clone();
+            shared.tell(Effect::OriginalsTranslated(originals, translation.clone()));
+        }
         let mut id = turn;
         if state == TargetState::Cancelled && passage.shown.take_if(|piece| piece.preview).is_some()
         {
@@ -1114,6 +1291,8 @@ impl Peer {
         self.publish(shared);
         *self = Self {
             colors: std::mem::take(&mut self.colors),
+            room: self.room,
+            originals: self.originals,
             ..Self::new(self.limits)
         };
     }
@@ -1197,6 +1376,7 @@ impl Peer {
                 source: job.source.clone(),
                 target: target(shared),
                 context: job.context.clone(),
+                speaker: job.speaker.clone(),
                 prompt: shared.settings.prompt.clone(),
                 neighbours: job.neighbours.clone(),
             }));
@@ -1316,7 +1496,7 @@ impl Passage {
             version: self.version,
             entry: ContextEntry {
                 channel: Channel::Peer,
-                origin: "peer".into(),
+                origin: self.sharer().cloned().unwrap_or_else(|| "peer".into()),
                 source: Text {
                     text: self.text.as_str().into(),
                     language,
@@ -1325,6 +1505,11 @@ impl Passage {
                 at: self.closed,
             },
         }
+    }
+
+    fn sharer(&self) -> Option<&Arc<str>> {
+        let speaker = self.speaker.as_ref()?;
+        (*speaker.service == *PEER_SHARING).then_some(&speaker.label)
     }
 
     pub fn freeze_context(&mut self, now: Time, shared: &Shared, kind: Kind) {
@@ -1364,6 +1549,7 @@ impl Passage {
         self.speaker = speaker.or(next.speaker);
         self.cut = next.cut;
         self.absorbs.push(next.id);
+        self.shared.extend(next.shared);
     }
 
     fn heard_in(&self, text: &str, start: usize, end: usize) -> Arc<[LanguageRun]> {

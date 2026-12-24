@@ -13,9 +13,14 @@ impl Machine {
                 let Some(choice) = self.chosen.clone() else {
                     return;
                 };
+                let at = lead.last().map_or(now, |block| block.heard);
+                self.renew(now, &choice, at);
                 self.say(Recognized::Began {
                     segment,
-                    at: lead.last().map_or(now, |block| block.heard),
+                    heard_from: lead
+                        .first()
+                        .map_or(Time(now.0.saturating_sub(2 * BLOCK_MS)), began),
+                    at,
                     onset,
                     recognizer: choice.recognizer.clone(),
                 });
@@ -59,6 +64,7 @@ impl Machine {
                 self.voiced = block.voiced;
                 if block.voiced {
                     self.active = now;
+                    self.voiced_to = Some(block.heard);
                 }
                 self.muted &= block.samples.iter().all(|sample| *sample == 0.0);
                 if !self.muted
@@ -89,18 +95,54 @@ impl Machine {
             } => self.ended(segment, boundary, silence_ms, unfinished, at),
             Heard::Interrupted(interruption) => {
                 self.voiced = false;
+                self.voiced_to = None;
                 self.muted = interruption == Interruption::Muted;
                 self.stream += 1;
                 let stream = self.stream;
+                let cut = std::mem::take(&mut self.cut);
+                let gap = cut || interruption != Interruption::HandedOver;
                 if let Some(session) = self.current_mut() {
                     session.stream = stream;
+                    if gap {
+                        session.whole_from = stream;
+                        session.heard = match session.heard {
+                            Sound::Nothing => Sound::Nothing,
+                            Sound::From(_) | Sound::Broken => Sound::Broken,
+                        };
+                    }
                 }
+                self.say(Recognized::Interrupted {
+                    channel: self.channel,
+                    at: now,
+                });
                 if let Some(stream) = self.streams.back_mut()
                     && self.chosen.as_ref() == Some(&stream.choice)
                 {
                     stream.push(Order::Interrupted(interruption));
                 }
             }
+        }
+    }
+
+    fn renew(&mut self, now: Time, choice: &Arc<Choice>, spoken: Time) {
+        let Some(since) = self.fresh_since.filter(|since| *since <= spoken) else {
+            return;
+        };
+        let stale = self.sessions.iter().position(|session| {
+            session.current()
+                && session.choice == *choice
+                && session.manners().is_some_and(|manners| manners.continuous)
+                && match session.heard {
+                    Sound::Nothing => false,
+                    Sound::From(first) => first < since,
+                    Sound::Broken => true,
+                }
+        });
+        if let Some(stale) = stale
+            && self.sessions[stale].stage != Stage::Stuck
+            && !self.awaits(choice)
+        {
+            self.finish(now, stale, "sharing_scope_changed");
         }
     }
 
@@ -132,6 +174,7 @@ impl Machine {
         }
         self.open = None;
         self.voiced = false;
+        self.cut = boundary == Boundary::Interrupted;
         self.say(Recognized::Ended {
             segment: id,
             at,
@@ -194,8 +237,10 @@ impl Machine {
             .is_none_or(|stream| stream.choice != *choice)
         {
             let mut stream = Stream::new(choice.clone());
+            let spoken = lead.last().map(|block| block.heard);
+            let fresh = self.fresh_since.filter(|since| spoken >= Some(*since));
             for block in lead {
-                if block.at >= self.streamed_to {
+                if block.at >= self.streamed_to && fresh.is_none_or(|since| began(block) >= since) {
                     stream.sound(None, block.clone());
                 }
             }
@@ -268,4 +313,9 @@ impl Machine {
             self.order(session, Order::Join { segment, earlier });
         }
     }
+}
+
+pub(super) fn began(block: &Block) -> Time {
+    let length = (block.samples.len() * 1_000 / RATE) as u64;
+    Time(block.heard.0.saturating_sub(length))
 }

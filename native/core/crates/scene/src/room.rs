@@ -1,44 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt;
 use std::sync::Arc;
 
+use puripuly_base::Room;
+
 use crate::line::{Line, Place};
-
-#[derive(Clone)]
-pub struct Room {
-    pub instance: String,
-    pub members: BTreeSet<String>,
-    pub own: Option<String>,
-    pub eligible: bool,
-    pub names: BTreeMap<String, String>,
-}
-
-impl PartialEq for Room {
-    fn eq(&self, other: &Self) -> bool {
-        self.instance == other.instance
-            && self.members == other.members
-            && self.own == other.own
-            && self.eligible == other.eligible
-    }
-}
-
-impl Eq for Room {}
-
-impl fmt::Debug for Room {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("Room")
-            .field("members", &self.members.len())
-            .field("eligible", &self.eligible)
-            .finish_non_exhaustive()
-    }
-}
 
 struct Inside {
     place: Place,
     entered: bool,
-    members: BTreeSet<String>,
-    names: BTreeMap<String, String>,
+    members: BTreeSet<Arc<str>>,
+    names: BTreeMap<Arc<str>, Arc<str>>,
     first_id: HashMap<String, Option<String>>,
     local_name: Option<String>,
 }
@@ -92,9 +63,9 @@ impl RoomTracker {
             .filter(|own| inside.members.contains(*own))
             .filter(|own| login.is_none_or(|login| login == *own));
         Some(Arc::new(Room {
-            instance: inside.place.instance.clone(),
+            instance: inside.place.instance.as_str().into(),
             members: inside.members.clone(),
-            own: own.map(str::to_owned),
+            own: own.map(Arc::from),
             eligible: inside.place.eligible,
             names: inside.names.clone(),
         }))
@@ -113,11 +84,12 @@ impl Inside {
                 id,
                 name: Some(name),
             } => {
-                self.members.insert(id.clone());
+                let member: Arc<str> = id.as_str().into();
                 let shown = name.trim_matches(blank);
                 if !shown.is_empty() {
-                    self.names.insert(id.clone(), shown.to_owned());
+                    self.names.insert(member.clone(), shown.into());
                 }
+                self.members.insert(member);
                 if self.local_name.as_ref().is_none_or(|local| local == name) {
                     self.first_id
                         .entry(name.clone())
@@ -132,8 +104,8 @@ impl Inside {
             }
             Line::Left(id) => {
                 let stays = login == Some(id) || self.own() == Some(id);
-                self.names.remove(id);
-                !stays && self.members.remove(id)
+                self.names.remove(id.as_str());
+                !stays && self.members.remove(id.as_str())
             }
             Line::LocalReady(Some(name)) => {
                 let local = self.local_name.get_or_insert_with(|| name.clone());

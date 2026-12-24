@@ -78,6 +78,50 @@ async fn a_model_stays_until_its_channel_is_off(provider: &str, model: Model) {
     assert!(local.release(model).await, "{provider}: never let go");
 }
 
+async fn a_command_does_not_wait_for_a_busy_gpu() {
+    let worker = std::env::current_exe().expect("this program");
+    let programs = Programs {
+        speech: worker.clone(),
+        kanaria: worker,
+    };
+    let local = start(Arc::new(Folder), programs, Clock::default());
+    let opened = |service: &dyn Service, channel, command| {
+        let recognizer = Arc::new(Recognizer {
+            provider: service.provider().into(),
+            revision: 1,
+            source: SourceLanguage::Fixed("en".into()),
+        });
+        if command {
+            service.open_command(channel, recognizer, Clock::default())
+        } else {
+            service.open(channel, recognizer, Clock::default())
+        }
+    };
+    let listen = local.service("local_qwen_gpu", "auto", Vec::new());
+    let mut listening = opened(&*listen, Channel::Peer, false);
+    let ready = timeout(PATIENCE, listening.news.recv()).await;
+    assert!(matches!(ready, Ok(Some(News::Ready(_)))), "{ready:?}");
+    let other = local.service("local_cohere_gpu", "auto", Vec::new());
+    let mut refused = opened(&*other, Channel::Own, true);
+    let answer = timeout(Duration::from_secs(2), refused.news.recv()).await;
+    let Ok(Some(News::Lost(refusal))) = answer else {
+        panic!("{answer:?}");
+    };
+    let failure = refusal.failure.to_string();
+    assert!(
+        failure.contains("model_change_requires_quiesce"),
+        "{failure}"
+    );
+    other.left(Channel::Own, false);
+    let same = local.service("local_qwen_gpu", "auto", Vec::new());
+    let mut command = opened(&*same, Channel::Own, true);
+    let ready = timeout(PATIENCE, command.news.recv()).await;
+    assert!(matches!(ready, Ok(Some(News::Ready(_)))), "{ready:?}");
+    same.left(Channel::Own, false);
+    let still = timeout(Duration::from_millis(200), listening.news.recv()).await;
+    assert!(still.is_err(), "{still:?}");
+}
+
 #[tokio::main]
 async fn main() {
     if std::env::args().any(|argument| argument == "--pipe") {
@@ -86,4 +130,6 @@ async fn main() {
     a_model_stays_until_its_channel_is_off("local_cohere_nano", Model::CohereNano).await;
     a_model_stays_until_its_channel_is_off("local_qwen_gpu", Model::QwenGpu).await;
     println!("a model stays until its channel is off ... ok");
+    a_command_does_not_wait_for_a_busy_gpu().await;
+    println!("a command does not wait for a busy gpu ... ok");
 }

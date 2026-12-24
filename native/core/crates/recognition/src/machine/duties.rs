@@ -1,3 +1,4 @@
+use super::hearing::began;
 use super::*;
 
 impl Machine {
@@ -309,11 +310,15 @@ impl Machine {
         if stream.session() != Some(id) && stream.session().is_some() && stream.unsent() {
             return;
         }
-        self.effects.extend(
-            stream
-                .order_to(id)
-                .map(|order| Effect::Order(id, order.clone())),
-        );
+        let session = &mut self.sessions[index];
+        for order in stream.order_to(id) {
+            if let Order::Sound { block, .. } = order
+                && session.heard == Sound::Nothing
+            {
+                session.heard = Sound::From(began(block));
+            }
+            self.effects.push(Effect::Order(id, order.clone()));
+        }
     }
 
     pub(super) fn end_streamed(&mut self) {
@@ -483,6 +488,8 @@ impl Machine {
             opened: now,
             ready: None,
             stream: self.stream,
+            whole_from: self.stream,
+            heard: Sound::Nothing,
             busy: Vec::new(),
             useful: false,
             stage: Stage::Open,
@@ -590,6 +597,7 @@ impl Machine {
             recognizer,
             outcome,
             joined,
+            voiced_to: self.voiced_to,
             at: now,
         });
     }

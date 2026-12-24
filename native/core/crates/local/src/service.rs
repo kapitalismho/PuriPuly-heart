@@ -110,6 +110,30 @@ impl Service for LocalService {
     }
 
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, _clock: Clock) -> Session {
+        self.sit(channel, recognizer, true)
+    }
+
+    fn open_command(
+        &self,
+        channel: Channel,
+        recognizer: Arc<Recognizer>,
+        _clock: Clock,
+    ) -> Session {
+        self.sit(channel, recognizer, false)
+    }
+
+    fn left(&self, channel: Channel, returning: bool) {
+        for place in [Place::Cpu, Place::Gpu] {
+            self.local.desk(place, channel).tell(DeskEvent::LetGo {
+                by: self.number,
+                returning,
+            });
+        }
+    }
+}
+
+impl LocalService {
+    fn sit(&self, channel: Channel, recognizer: Arc<Recognizer>, waits: bool) -> Session {
         let (language, _) = catalog::source(&recognizer.source);
         let model = Model::chosen(&self.provider, language);
         let automatic = &*self.provider == AUTOMATIC;
@@ -149,21 +173,12 @@ impl Service for LocalService {
                         totals: Totals::default(),
                         provider,
                     };
-                    sitting.run(setup, orders).await;
+                    sitting.run(setup, waits, orders).await;
                     return;
                 }
             };
             let _ = news.send(News::Lost(refusal(&Trouble::new(trouble))));
         })
-    }
-
-    fn left(&self, channel: Channel, returning: bool) {
-        for place in [Place::Cpu, Place::Gpu] {
-            self.local.desk(place, channel).tell(DeskEvent::LetGo {
-                by: self.number,
-                returning,
-            });
-        }
     }
 }
 
@@ -189,8 +204,8 @@ struct Sitting {
 }
 
 impl Sitting {
-    async fn run(mut self, setup: Setup, mut orders: UnboundedReceiver<Order>) {
-        let mut told = self.desk.open(self.tenant, setup);
+    async fn run(mut self, setup: Setup, waits: bool, mut orders: UnboundedReceiver<Order>) {
+        let mut told = self.desk.open(self.tenant, setup, waits);
         let mut seat = Seat::new(self.tenant, self.task.clone());
         while !seat.left() {
             let event = tokio::select! {

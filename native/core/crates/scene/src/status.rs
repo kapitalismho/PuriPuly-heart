@@ -1,10 +1,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use puripuly_base::Failure;
+use puripuly_base::{Failure, Room};
 use serde_json::{Value, json};
-
-use crate::room::Room;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Crowd {

@@ -48,7 +48,7 @@ pub struct Goal {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Line {
     pub id: TurnId,
-    pub typed: bool,
+    pub origin: Origin,
     pub hidden: bool,
     pub asked_with: Arc<Settings>,
     pub outdated: bool,
@@ -97,6 +97,10 @@ impl Goal {
 }
 
 impl Line {
+    pub fn typed(&self) -> bool {
+        self.origin.typed()
+    }
+
     pub fn outdated(&self, shared: &Shared) -> bool {
         self.outdated || !self.asked_with.asks_like(&shared.settings)
     }
@@ -192,11 +196,7 @@ impl Line {
             place: self.id,
             after: None,
             channel: Channel::Own,
-            origin: if self.typed {
-                Origin::Typed
-            } else {
-                Origin::Spoken
-            },
+            origin: self.origin,
             source: self.source.clone(),
             heard: self.heard.clone(),
             targets: self

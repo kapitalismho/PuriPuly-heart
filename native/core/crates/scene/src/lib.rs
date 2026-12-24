@@ -9,7 +9,6 @@ mod tail;
 
 pub use files::log_directory;
 pub use owner::{SceneHandle, Setup, Wanted, start};
-pub use room::Room;
 pub use status::{Crowd, Report, Sight, Status};
 
 #[doc(hidden)]

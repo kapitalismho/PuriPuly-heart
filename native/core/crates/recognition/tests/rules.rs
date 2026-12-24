@@ -1095,3 +1095,52 @@ fn the_length_of_a_segment_counts_from_where_its_speech_began() {
     });
     assert_eq!(length, Some(5 * 32));
 }
+
+fn serving(desk: &Desk) -> Option<(u64, Option<Time>)> {
+    let told = desk.said.iter().rev().find_map(|said| match said {
+        Recognized::Serving { server, .. } => Some(server.as_ref()),
+        _ => None,
+    });
+    let stream = told??.stream?;
+    Some((stream.from_number, stream.heard_from))
+}
+
+#[test]
+fn a_continuous_service_starts_afresh_at_the_first_sentence_after_the_given_moment() {
+    let mut desk = Desk::new(Channel::Own, overlapping());
+    let first = desk.begin();
+    desk.news(1, News::Ready(continuous()));
+    desk.sound(first, 2);
+    let (old, heard_from) = serving(&desk).unwrap();
+    assert_eq!(heard_from, Some(Time(1_000 - 32)));
+    desk.sent(1, None);
+    desk.wait(1_000);
+    let moment = desk.now;
+    desk.send(Event::FreshSince(Some(moment)));
+    desk.sound(first, 1);
+    desk.end(first, Boundary::Silence);
+    desk.sent(1, None);
+    assert_eq!(desk.opened, [(1, 1)]);
+    desk.wait(100);
+    let second = desk.begin();
+    desk.sound(second, 1);
+    desk.sent(1, None);
+    assert_eq!(desk.count(1, &Order::Finish), 1);
+    assert_eq!(desk.opened, [(1, 1), (2, 1)]);
+    assert_eq!(serving(&desk), None);
+    desk.news(2, News::Ready(continuous()));
+    let (new, heard_from) = serving(&desk).unwrap();
+    assert!(new > old);
+    assert_eq!(heard_from, Some(Time(desk.now.0 - 32)));
+    assert_eq!(desk.positions(1), [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(desk.positions(2), [7]);
+    desk.send(Event::Heard(Heard::Interrupted(Interruption::HandedOver)));
+    assert_eq!(serving(&desk), Some((new, heard_from)));
+    let lost = Interruption::Lost { samples: None };
+    desk.send(Event::Heard(Heard::Interrupted(lost)));
+    assert_eq!(serving(&desk).unwrap().1, None);
+    desk.end(second, Boundary::Silence);
+    desk.sent(2, None);
+    desk.begin();
+    assert_eq!(desk.count(2, &Order::Finish), 1);
+}

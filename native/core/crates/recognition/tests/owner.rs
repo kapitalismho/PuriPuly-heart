@@ -172,7 +172,9 @@ async fn a_lost_connection_is_replaced_and_every_segment_gets_its_result() {
         .unwrap();
     assert_eq!(service.left(), [(Channel::Own, true)]);
     recognition.close().await;
-    assert!(recognized.recv().await.is_none());
+    while let Some(last) = recognized.recv().await {
+        assert!(matches!(last, Recognized::Serving { server: None, .. }));
+    }
 
     let lines = LINES.lock().unwrap();
     assert!(!lines.iter().any(|line| line.contains(SECRET)));

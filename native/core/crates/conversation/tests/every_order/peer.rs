@@ -173,6 +173,8 @@ impl World {
                 Effect::PieceFrozen { .. }
                 | Effect::PiecesStopped
                 | Effect::EarlyUseful(..)
+                | Effect::Originals(_)
+                | Effect::OriginalsTranslated(..)
                 | Effect::Failed { .. }
                 | Effect::GaveUp { .. } => {}
                 Effect::Admitted(_)

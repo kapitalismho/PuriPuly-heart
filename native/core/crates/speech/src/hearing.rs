@@ -85,6 +85,7 @@ pub struct Hearing {
     rest_heard: Time,
     level: Level,
     journal: Option<Journal>,
+    passing: Option<u64>,
 }
 
 type Out<'a> = &'a mut dyn FnMut(Heard);
@@ -113,6 +114,7 @@ impl Hearing {
             rest_heard: Time::ZERO,
             level: Level::default(),
             journal: (channel == Channel::Peer).then(Journal::default),
+            passing: None,
         }
     }
 
@@ -171,6 +173,17 @@ impl Hearing {
         self.flush("discontinuity");
     }
 
+    pub fn pass_speech(&mut self) {
+        self.passing = Some(0);
+    }
+
+    pub fn break_off(&mut self, now: Time, out: Out) {
+        self.rest.clear();
+        self.passing = None;
+        self.apply(now, Event::Ended, out);
+        self.flush("discontinuity");
+    }
+
     pub fn wait(&mut self, now: Time, out: Out) {
         self.collect_answers(now, out);
         while let Some(wake) = self.machine.next_wake()
@@ -219,6 +232,20 @@ impl Hearing {
             sound.fill(0.0);
         }
         let likeness = self.silero.score(sound)?;
+        if let Some(quiet) = self.passing {
+            self.rest.clear();
+            let settings = self.machine.settings();
+            let quiet = if f64::from(likeness) < settings.exit() {
+                quiet + 1
+            } else {
+                0
+            };
+            self.passing = (quiet < settings.hangover_blocks().max(1)).then_some(quiet);
+            if self.passing.is_none() {
+                self.apply(heard, Event::Ended, out);
+            }
+            return Ok(());
+        }
         let samples = if self.muted && length == BLOCK {
             SILENCE.clone()
         } else {

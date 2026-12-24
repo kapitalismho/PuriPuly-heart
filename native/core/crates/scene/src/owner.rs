@@ -309,7 +309,7 @@ impl Reader {
         self.show_room(None);
     }
 
-    fn show_room(&mut self, room: Option<Arc<crate::Room>>) {
+    fn show_room(&mut self, room: Option<Arc<puripuly_base::Room>>) {
         if self.wanted.room {
             let vrchat_required = self.games != Some(0) || self.selected(&self.wanted).is_some();
             self.show(Sight {

@@ -403,6 +403,7 @@ impl Replay {
                 };
                 Recognized::Began {
                     segment,
+                    heard_from: at,
                     at,
                     onset: true,
                     recognizer,
@@ -478,6 +479,7 @@ impl Replay {
                         .as_array()
                         .map(|joined| joined.iter().map(segment).collect())
                         .unwrap_or_default(),
+                    voiced_to: None,
                     at,
                 }
             }

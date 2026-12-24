@@ -62,6 +62,10 @@ pub trait Service: Send + Sync + 'static {
 
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session;
 
+    fn open_command(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
+        self.open(channel, recognizer, clock)
+    }
+
     fn left(&self, _channel: Channel, _returning: bool) {}
 }
 

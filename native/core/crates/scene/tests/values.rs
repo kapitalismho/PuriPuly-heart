@@ -76,11 +76,15 @@ fn lines_mean_what_they_mean_in_python() {
             };
             assert_eq!(counted, run.crowd[place], "after {so_far:?}: {line:?}");
             let shown = room.room().map(|room| Shown {
-                instance: room.instance.clone(),
-                members: room.members.iter().cloned().collect(),
-                own: room.own.clone(),
+                instance: room.instance.to_string(),
+                members: room.members.iter().map(ToString::to_string).collect(),
+                own: room.own.as_ref().map(ToString::to_string),
                 eligible: room.eligible,
-                names: room.names.clone(),
+                names: room
+                    .names
+                    .iter()
+                    .map(|(id, name)| (id.to_string(), name.to_string()))
+                    .collect(),
             });
             let python = run.rooms[place].map(|room| &exported.rooms[room]);
             assert_eq!(shown.as_ref(), python, "after {so_far:?}: {line:?}");

@@ -150,8 +150,8 @@ async fn a_growing_log_serves_all_three_uses() -> Result<()> {
     })
     .await?;
     let seen = sight.room.context("no room")?;
-    ensure!(seen.instance == private && seen.eligible && seen.members.len() == 2);
-    ensure!(seen.own.as_deref() == Some(SELF) && seen.names[PEER] == "Peer");
+    ensure!(*seen.instance == *private && seen.eligible && seen.members.len() == 2);
+    ensure!(seen.own.as_deref() == Some(SELF) && &*seen.names[PEER] == "Peer");
     ensure!(!format!("{seen:?}").contains("Peer") && !format!("{seen:?}").contains("wrld"));
     people(&scene, Some(2)).await?;
 
@@ -176,7 +176,9 @@ async fn a_growing_log_serves_all_three_uses() -> Result<()> {
     game.write(&joined("Self", SELF))?;
     room(&mut reports, |sight| {
         let room = sight.room.as_ref();
-        room.is_some_and(|room| room.instance == ROOM && !room.eligible && room.members.len() == 1)
+        room.is_some_and(|room| {
+            &*room.instance == ROOM && !room.eligible && room.members.len() == 1
+        })
     })
     .await?;
 

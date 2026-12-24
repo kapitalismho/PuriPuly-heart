@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use puripuly_base::speech::{
-    Block, Boundary, Heard, Interruption, Outcome, Position, RATE, Recognized, Recognizer,
-    SegmentId, SpeakerChange, SpeechId,
+    BLOCK_MS, Block, Boundary, Heard, Interruption, Outcome, Position, RATE, Recognized,
+    Recognizer, SegmentId, ServedStream, Server, SpeakerChange, SpeechId,
 };
 use puripuly_base::{Channel, Failure, FailureCategory, Time};
 
@@ -51,6 +51,7 @@ pub enum Event {
     Heard(Heard),
     Wanted { early: bool },
     Holding(Vec<SegmentId>),
+    FreshSince(Option<Time>),
     News(SessionId, Box<News>),
     Tick,
 }
@@ -137,6 +138,13 @@ enum Stage {
     Lost,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sound {
+    Nothing,
+    From(Time),
+    Broken,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Session {
     id: SessionId,
@@ -144,6 +152,8 @@ struct Session {
     opened: Time,
     ready: Option<(Manners, Time)>,
     stream: u64,
+    whole_from: u64,
+    heard: Sound,
     busy: Vec<SegmentId>,
     useful: bool,
     stage: Stage,
@@ -223,6 +233,10 @@ pub struct Machine {
     active: Time,
     reached: Position,
     streamed_to: Position,
+    voiced_to: Option<Time>,
+    fresh_since: Option<Time>,
+    cut: bool,
+    serving: Option<Server>,
     broken: Option<Sent>,
     used: Vec<Used>,
     effects: Vec<Effect>,
@@ -250,6 +264,10 @@ impl Machine {
             active: Time::ZERO,
             reached: Position::default(),
             streamed_to: Position::default(),
+            voiced_to: None,
+            fresh_since: None,
+            cut: false,
+            serving: None,
             broken: None,
             used: Vec::new(),
             effects: Vec::new(),
@@ -288,6 +306,7 @@ impl Machine {
                 self.holding = segments;
                 self.take_back_joins();
             }
+            Event::FreshSince(since) => self.fresh_since = since,
             Event::News(session, news) => self.news(now, session, *news),
             Event::Tick => {}
         }
@@ -435,8 +454,33 @@ impl Machine {
         self.end_streamed();
         self.retire(now);
         self.connect(now);
+        self.tell_serving();
         self.tell(now);
         self.leave();
+    }
+
+    fn tell_serving(&mut self) {
+        let server = self.current().and_then(|session| {
+            let manners = session.manners()?;
+            let provider = &session.choice.recognizer.provider;
+            Some(Server {
+                service: manners.member.as_ref().unwrap_or(provider).clone(),
+                stream: manners.continuous.then_some(ServedStream {
+                    from_number: session.whole_from,
+                    heard_from: match session.heard {
+                        Sound::From(since) => Some(since),
+                        Sound::Nothing | Sound::Broken => None,
+                    },
+                }),
+            })
+        });
+        if server != self.serving {
+            self.serving.clone_from(&server);
+            self.say(Recognized::Serving {
+                channel: self.channel,
+                server,
+            });
+        }
     }
 
     fn wanted(&self) -> Option<Arc<Choice>> {

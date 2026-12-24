@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use log::warn;
 use puripuly_base::{Failure, FailureCategory};
+use puripuly_network::{TransportError, proxy_for};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
@@ -124,6 +125,7 @@ impl Problem {
             Self::Stalled => ("download_timeout", Timeout),
             Self::Network(error) if error.is_timeout() => ("download_timeout", Timeout),
             Self::Network(error) if error.is_status() => ("source_unavailable", Unavailable),
+            Self::Network(error) if is_refused_by_proxy(error) => ("proxy_failed", Connectivity),
             Self::Network(error) if error.is_connect() => ("connection_failed", Connectivity),
             Self::Network(_) => ("unknown", Connectivity),
             Self::File(error) if error.kind() == io::ErrorKind::StorageFull => {
@@ -139,6 +141,12 @@ impl Problem {
         }
         failure
     }
+}
+
+fn is_refused_by_proxy(error: &reqwest::Error) -> bool {
+    let proxy = error.url().map(proxy_for);
+    let proxied = matches!(proxy, Some(Ok(Some(_))));
+    TransportError::of(error, proxied) == TransportError::Proxy
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

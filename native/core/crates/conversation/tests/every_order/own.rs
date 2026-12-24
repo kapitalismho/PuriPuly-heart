@@ -212,6 +212,8 @@ impl World {
                 | Effect::Refused(_)
                 | Effect::Holding(_)
                 | Effect::EarlyUseful(..)
+                | Effect::Originals(_)
+                | Effect::OriginalsTranslated(..)
                 | Effect::PiecesStopped
                 | Effect::Failed { .. }
                 | Effect::GaveUp { .. } => {}

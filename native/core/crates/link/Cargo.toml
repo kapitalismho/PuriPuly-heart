@@ -1,0 +1,30 @@
+[package]
+name = "puripuly-link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+data-encoding = "2.11"
+getrandom = "0.4"
+hmac = "0.13"
+if-addrs = "0.15"
+log.workspace = true
+libudx = "=1.8.3"
+peeroxide = "=1.8.3"
+peeroxide-dht = "=1.8.3"
+puripuly-base.workspace = true
+puripuly-child.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+tempfile.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+quint-connect = "=0.1.2"
+serde.workspace = true

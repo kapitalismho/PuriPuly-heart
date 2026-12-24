@@ -69,6 +69,19 @@ impl Talk {
     }
 }
 
+#[test]
+fn a_copied_line_is_typed_and_keeps_its_origin() {
+    let mut conversation = Conversation::new(settings("ko", false), Limits::default());
+    let line = TypedLine::copied("안녕").expect("text");
+    let effects = conversation.on_event(Time::ZERO, Event::Typed(line));
+    let turn = effects.into_iter().find_map(|effect| match effect {
+        Effect::Turn(turn) => Some(turn),
+        _ => None,
+    });
+    let turn = turn.expect("a turn");
+    assert_eq!((turn.origin, turn.typed()), (Origin::Copied, true));
+}
+
 fn sources(request: &Request) -> Vec<&str> {
     request
         .context
@@ -174,6 +187,7 @@ fn a_speaker_keeps_the_color_when_listening_starts_again() {
         conversation(Recognized::Began {
             segment,
             onset: true,
+            heard_from: at,
             at,
             recognizer: recognizer.clone(),
         });
@@ -186,6 +200,7 @@ fn a_speaker_keeps_the_color_when_listening_starts_again() {
                 ..Transcript::default()
             }),
             joined: Vec::new(),
+            voiced_to: None,
             at,
         });
         let ticket = effects.iter().find_map(|effect| match effect {
@@ -239,6 +254,7 @@ fn the_history_drops_the_outer_spaces_a_caption_keeps() {
             ..Transcript::default()
         }),
         joined: Vec::new(),
+        voiced_to: None,
         at: Time::ZERO,
     };
     conversation_of(

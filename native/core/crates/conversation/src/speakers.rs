@@ -34,7 +34,8 @@ pub struct Colors {
     scope: Option<(Arc<str>, Arc<str>)>,
     past: Option<(Arc<str>, Arc<str>)>,
     speakers: Vec<(Speaker, u8)>,
-    used: u8,
+    used: Vec<u8>,
+    reserved: Vec<u8>,
 }
 
 impl Mark {
@@ -196,17 +197,24 @@ impl Colors {
             *self = Self {
                 past: self.scope.take(),
                 scope,
+                reserved: std::mem::take(&mut self.reserved),
                 ..Self::default()
             };
         }
         let known = self.speakers.iter().find(|(known, _)| *known == speaker);
         let color = known.map(|(_, color)| *color).or_else(|| {
-            let color = Some(self.used).filter(|color| *color < COLORS)?;
-            self.used += 1;
+            let taken = |color: &u8| self.used.contains(color) || self.reserved.contains(color);
+            let color = (0..COLORS).find(|color| !taken(color))?;
+            self.used.push(color);
             self.speakers.push((speaker.clone(), color));
             Some(color)
         });
         Voice::Known { speaker, color }
+    }
+
+    pub fn reserve(&mut self, colors: Vec<u8>) {
+        self.speakers.retain(|(_, color)| !colors.contains(color));
+        self.reserved = colors;
     }
 
     pub fn merge(&mut self, from: &Speaker, into: &Speaker) {

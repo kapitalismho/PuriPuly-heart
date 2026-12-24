@@ -1,5 +1,6 @@
 pub mod cut;
 pub mod gate;
+pub mod held;
 pub mod machine;
 
 mod ear;
@@ -15,6 +16,7 @@ mod tape;
 
 pub use ear::{Ear, EarState, Presence, Setup, Timeline};
 pub use hearing::{Level, Numbers};
+pub use held::Direct;
 pub use mute::Mute;
 pub use runtime::Runtime;
 pub use segments::{Replay, Segment, segments};

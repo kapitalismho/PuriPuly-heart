@@ -7,19 +7,27 @@ const VULKAN_ONLY: &str = "vulkan:";
 const ADAPTERS: &str = r"SYSTEM\CurrentControlSet\Control\Video";
 const OLDEST_CUDA_DRIVER: u32 = 57_657;
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Gpu {
     pub id: Arc<str>,
     pub name: Arc<str>,
     pub description: Arc<str>,
     pub runs_cuda: bool,
+    pub registry_index: i64,
+    pub device_type: Arc<str>,
+    pub memory_total_bytes: i64,
+    pub memory_free_bytes: i64,
 }
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct FoundGpu {
     device_id: String,
+    registry_index: i64,
     name: String,
     description: String,
+    device_type: String,
+    memory_total_bytes: i64,
+    memory_free_bytes: i64,
 }
 
 impl FoundGpu {
@@ -29,6 +37,10 @@ impl FoundGpu {
             id: self.device_id.into(),
             name: self.name.into(),
             description: self.description.into(),
+            registry_index: self.registry_index,
+            device_type: self.device_type.into(),
+            memory_total_bytes: self.memory_total_bytes,
+            memory_free_bytes: self.memory_free_bytes,
         }
     }
 }
