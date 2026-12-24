@@ -1,6 +1,3 @@
-#[path = "every_order/common.rs"]
-mod common;
-
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -12,7 +9,7 @@ use puripuly_conversation::{
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, switch};
 use serde::Deserialize;
 
-use common::{
+use crate::common::{
     SERVICE, began, closed, conversation, ended, failure, guess, languages, recognizer, said,
     segment, settings,
 };
@@ -253,7 +250,6 @@ impl Driver for World {
             translatorAnswers(job: Job, ok: bool) => self.answer(job, ok),
             changeLanguages => {
                 self.settings.own = targets(3 - self.settings.own.targets.len());
-                self.segments.clear();
                 self.configure();
             },
             clear => {

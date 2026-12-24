@@ -1,15 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Range;
 use std::sync::Arc;
 
-use puripuly_base::speech::{
-    Outcome, Recognized, Recognizer, Speaker, SpeakerChange, SpeakerRun, SpeechId, Transcript,
-};
+use puripuly_base::speech::{Outcome, Recognized, Recognizer, SpeakerChange, SpeechId, Transcript};
 use puripuly_base::{Channel, Piece, Seen, TargetState, Time, Turn, TurnId, Voice};
 use puripuly_conversation::{Conversation, Effect, Event, Kind, Limits, Settings, Ticket};
 
 use crate::common::{
-    SERVICE, began, closed, conversation, ended, failure, guess, recognizer, segment, settings,
+    SERVICE, began, closed, conversation, ended, failure, guess, languages, recognizer, runs,
+    segment, settings,
 };
 use crate::explore;
 
@@ -19,25 +17,6 @@ const LABELS: [[Option<&str>; 2]; 4] = [
     [Some("b"), Some("b")],
     [None, None],
 ];
-
-fn runs(text: &str, labels: &[Option<&str>]) -> Arc<[SpeakerRun]> {
-    let mut start = 0;
-    let run = |(word, label): (&str, &Option<&str>)| {
-        let text: Range<usize> = start..start + word.len();
-        start = text.end;
-        SpeakerRun {
-            text,
-            speaker: label.map(|label| Speaker {
-                service: "elevenlabs_scribe".into(),
-                scope: "session".into(),
-                label: label.into(),
-            }),
-            spoken_ms: None,
-            overlaps: false,
-        }
-    };
-    text.split_inclusive(' ').zip(labels).map(run).collect()
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Job {
@@ -58,6 +37,7 @@ struct Budget {
     empty: u8,
     service: u8,
     switched: u8,
+    languages: u8,
     cleared: u8,
     failed: u8,
 }
@@ -103,6 +83,7 @@ enum Act {
     ReplaceService,
     LoseService,
     Switch,
+    ChangeLanguages,
     Clear,
     Stop,
     Sleep,
@@ -155,7 +136,7 @@ impl World {
                             let before = self
                                 .history
                                 .iter()
-                                .find(|turn| turn.source.text == entry.source.text);
+                                .find(|turn| *turn.source.text == *entry.source.text.trim());
                             if request.kind == Kind::Continuation
                                 && before.is_some_and(|turn| Some(turn) == self.history.last())
                                 && !self.whole.contains(&translation.text)
@@ -227,7 +208,7 @@ impl World {
         let spoken: Vec<&str> = self
             .history
             .iter()
-            .flat_map(|turn| turn.source.text.split(' '))
+            .flat_map(|turn| turn.source.text.split_whitespace())
             .collect();
         if spoken.is_sorted() {
             Ok(())
@@ -259,7 +240,7 @@ impl World {
         if self.banned.contains(translation) {
             return Err("old text appeared".to_owned());
         }
-        if translation.split('#').next().map(str::trim) != Some(source) {
+        if translation.split('#').next().map(str::trim) != Some(source.trim()) {
             return Err("a translation belongs to other text".to_owned());
         }
         Ok(())
@@ -329,6 +310,7 @@ impl crate::World for World {
         allow(left.service > 0, Act::ReplaceService);
         allow(left.service > 0, Act::LoseService);
         allow(left.switched > 0, Act::Switch);
+        allow(left.languages > 0, Act::ChangeLanguages);
         allow(left.cleared > 0, Act::Clear);
         allow(left.cleared > 0, Act::Stop);
         allow(self.conversation.next_wake().is_some(), Act::Sleep);
@@ -424,12 +406,17 @@ impl crate::World for World {
             }
             Act::ReplaceService | Act::LoseService => {
                 self.left.service -= 1;
-                self.closed.clear();
                 Event::ServiceReplaced((act == Act::ReplaceService).then_some(SERVICE))
             }
             Act::Switch => {
                 self.left.switched -= 1;
                 self.settings.translating = !self.settings.translating;
+                Event::Configured(Arc::new(self.settings.clone()))
+            }
+            Act::ChangeLanguages => {
+                self.left.languages -= 1;
+                self.closed.clear();
+                self.settings.peer = languages("en", &["ja"]);
                 Event::Configured(Arc::new(self.settings.clone()))
             }
             Act::Clear | Act::Stop => {
@@ -511,6 +498,12 @@ fn pieces_of_a_service_that_joins() {
             cleared: 1,
             ..none
         },
+        Budget {
+            guesses: 2,
+            over: 1,
+            languages: 1,
+            ..none
+        },
         Budget { failed: 1, ..none },
     ] {
         heard(
@@ -547,6 +540,13 @@ fn pieces_whose_speakers_are_corrected() {
         Budget {
             revised: 1,
             cleared: 1,
+            ..none
+        },
+        Budget {
+            revised: 1,
+            guesses: 2,
+            over: 1,
+            languages: 1,
             ..none
         },
     ] {
@@ -597,6 +597,12 @@ fn pieces_of_a_model_on_this_computer() {
             cleared: 1,
             ..none
         },
+        Budget {
+            guesses: 2,
+            over: 1,
+            languages: 1,
+            ..none
+        },
         Budget { failed: 1, ..none },
     ] {
         heard(
@@ -607,4 +613,176 @@ fn pieces_of_a_model_on_this_computer() {
             },
         );
     }
+}
+
+impl World {
+    fn follow(&mut self, acts: &[Act]) {
+        for act in acts {
+            crate::World::act(self, *act).unwrap();
+        }
+    }
+
+    fn hear(&mut self, text: &str, speakers: &[Option<&str>]) {
+        let speech = self.speeches.remove(0);
+        let words = Outcome::Final(Transcript {
+            text: text.into(),
+            speakers: runs(text, speakers),
+            ..Transcript::default()
+        });
+        let id = segment(Channel::Peer, speech.number);
+        self.send(closed(id, &self.recognizer, words, self.now))
+            .unwrap();
+    }
+
+    fn correct(&mut self, text: &str, speakers: &[Option<&str>]) {
+        self.send(Event::Recognized(Recognized::Speakers(
+            SpeakerChange::Revised {
+                speech: SpeechId::Segment(segment(Channel::Peer, 1)),
+                speakers: runs(text, speakers),
+            },
+        )))
+        .unwrap();
+    }
+
+    fn answer(&mut self, source: &str) {
+        let asked = |job: &Job| !job.stopped && &*job.source == source;
+        let index = self.jobs.values().position(asked).expect("it was asked");
+        self.follow(&[Act::Answer(index)]);
+    }
+
+    fn lines(&self) -> Vec<&str> {
+        let lines = self.history.iter();
+        lines.map(|turn| &*turn.source.text).collect()
+    }
+}
+
+#[test]
+fn a_line_that_replaces_others_holds_back_the_line_after_it() {
+    let budget = Budget {
+        speeches: 1,
+        ..Budget::default()
+    };
+    let mut world = World::new("elevenlabs_scribe", budget);
+    let text = "w1a w1b w1c.";
+    let [a, b, c] = [Some("a"), Some("b"), Some("c")];
+    world.follow(&[Act::Begin, Act::End]);
+    world.hear(text, &[a, b, b]);
+    world.answer("w1a ");
+    world.answer("w1b w1c.");
+    world.correct(text, &[b, b, b]);
+    world.correct(text, &[a, a, c]);
+    world.answer("w1c.");
+    world.answer("w1a w1b ");
+    assert_eq!(world.lines(), ["w1a w1b", "w1c."]);
+}
+
+#[test]
+fn speech_does_not_join_across_a_line_that_was_not_translated() {
+    let budget = Budget {
+        speeches: 3,
+        guesses: 1,
+        switched: 2,
+        ..Budget::default()
+    };
+    let mut world = World::new("soniox", budget);
+    world.follow(&[Act::Begin, Act::End]);
+    world.hear("w1a w1b", &[]);
+    world.follow(&[Act::Switch, Act::Begin, Act::End]);
+    world.hear("w2a w2b", &[]);
+    world.follow(&[Act::Switch, Act::Begin, Act::Guess(0), Act::End]);
+    world.hear("w3a w3b", &[]);
+    world.answer("w1a w1b");
+    world.answer("w3a w3b");
+    assert_eq!(world.lines(), ["w1a w1b", "w2a w2b", "w3a w3b"]);
+}
+
+#[test]
+fn words_appear_although_their_early_piece_left_after_the_languages_changed() {
+    let budget = Budget {
+        speeches: 1,
+        guesses: 2,
+        languages: 1,
+        over: 1,
+        ..Budget::default()
+    };
+    let mut world = World::new("elevenlabs_scribe", budget);
+    world.follow(&[Act::Begin, Act::Guess(0), Act::Sleep]);
+    world.answer("w1a");
+    let early = *world.pieces.keys().next().expect("an early piece");
+    world.follow(&[
+        Act::ChangeLanguages,
+        Act::Guess(0),
+        Act::Over(early),
+        Act::End,
+    ]);
+    world.hear("w1a w1b.", &[Some("a"), Some("a")]);
+    world.answer("w1a w1b.");
+    let shown = world
+        .pieces
+        .values()
+        .filter(|piece| !world.over.contains(&piece.id));
+    let shown: Vec<_> = shown.map(|piece| &*piece.source.text).collect();
+    assert_eq!(shown, ["w1a w1b."]);
+}
+
+#[test]
+fn a_corrected_speaker_does_not_bring_up_words_spoken_while_captions_were_off() {
+    let shown_again = |captions: bool| {
+        let mut world = World::new(
+            "elevenlabs_scribe",
+            Budget {
+                speeches: 1,
+                ..Budget::default()
+            },
+        );
+        let show = |world: &mut World, captions| {
+            world.settings.captions = captions;
+            let settings = Arc::new(world.settings.clone());
+            world.send(Event::Configured(settings)).unwrap();
+        };
+        show(&mut world, captions);
+        world.follow(&[Act::Begin, Act::End]);
+        world.hear("w1a w1b.", &[Some("a"), Some("a")]);
+        world.answer("w1a w1b.");
+        world.pieces.clear();
+        show(&mut world, true);
+        world.correct("w1a w1b.", &[Some("b"), Some("b")]);
+        world.pieces.len()
+    };
+    assert_eq!([true, false].map(shown_again), [1, 0]);
+}
+
+#[test]
+fn an_unfinished_correction_leaves_the_lines_as_they_were_when_the_languages_change() {
+    let text = "w1a w1b w1c.";
+    let corrected = || {
+        let budget = Budget {
+            speeches: 1,
+            languages: 1,
+            ..Budget::default()
+        };
+        let mut world = World::new("elevenlabs_scribe", budget);
+        world.follow(&[Act::Begin, Act::End]);
+        world
+    };
+
+    let mut world = corrected();
+    world.hear(text, &[Some("a"), Some("a"), Some("a")]);
+    world.correct(text, &[Some("a"), Some("b"), Some("c")]);
+    world.answer("w1a ");
+    world.answer("w1b ");
+    world.correct(text, &[Some("a"), Some("a"), Some("c")]);
+    world.answer("w1c.");
+    world.follow(&[Act::ChangeLanguages]);
+    assert_eq!(world.lines(), ["w1a", "w1b", "w1c."]);
+
+    let mut world = corrected();
+    world.hear(text, &[Some("a"), Some("a"), Some("b")]);
+    world.answer("w1a w1b ");
+    world.answer("w1c.");
+    world.correct(text, &[Some("b"), Some("b"), Some("b")]);
+    world.correct(text, &[Some("a"), Some("b"), Some("b")]);
+    world.answer("w1b w1c.");
+    world.follow(&[Act::ChangeLanguages]);
+    assert_eq!(world.lines(), ["w1a w1b", "w1c."]);
 }

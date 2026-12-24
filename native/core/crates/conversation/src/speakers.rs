@@ -106,7 +106,7 @@ pub fn cut_said(said: &[Said], start: usize, end: usize) -> Vec<Said> {
         .collect()
 }
 
-pub fn groups(text: &str, languages: &[LanguageRun], said: &[Said]) -> Vec<Group> {
+pub fn groups(text: &str, languages: &[LanguageRun], said: &[Said], joins: bool) -> Vec<Group> {
     struct Part<'a> {
         group: Group,
         speaker: Option<&'a Speaker>,
@@ -162,7 +162,8 @@ pub fn groups(text: &str, languages: &[LanguageRun], said: &[Said]) -> Vec<Group
         part.group.start = spoken.last().map_or(0, |last| last.group.end);
         match spoken.last_mut() {
             Some(last)
-                if !said.is_empty()
+                if joins
+                    && !said.is_empty()
                     && last.group.language == part.group.language
                     && (last.speaker == part.speaker
                         || last.speaker.is_none()

@@ -20,6 +20,7 @@ import selectors
 import sys
 from collections.abc import Callable, Coroutine
 from dataclasses import replace
+from itertools import groupby
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -32,7 +33,12 @@ VALUES = ROOT / "protocol/values/conversation"
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 OWN_SEQUENCES = 120
+REFUTED_GUESS = 852
+DISCARDED_GUESS = 749
+REFUSED_WITH_OTHER_TEXT = 688
 PEER_SEQUENCES = 180
+EARLY_PIECE_IN_NEW_LANGUAGE = 190
+MOVED_LINE = 714
 STEPS = 36
 FRAME = np.ones(512, dtype=np.float32)
 PROMPT = (
@@ -101,19 +107,27 @@ class Log:
     def add(self, *entry: Any) -> None:
         self.entries.append([round(asyncio.get_running_loop().time() * 1000), *entry])
 
+    def replace(self, kind: str, number: int, *rest: Any) -> None:
+        """Keep only what a client sees at the end of the moment."""
+        now = round(asyncio.get_running_loop().time() * 1000)
+        self.entries = [entry for entry in self.entries if entry[:3] != [now, kind, number]]
+        self.add(kind, number, *rest)
+
     def take(self) -> list[list[Any]]:
+        """Requests stopped together have no order of their own."""
         entries, self.entries = self.entries, []
-        return entries
+        runs = groupby(entries, key=lambda entry: entry[1] == "stop")
+        return [entry for stops, run in runs for entry in (sorted(run) if stops else run)]
 
 
-def backend_for(log: Log) -> Any:
+def backend_for(log: Log, count: int = 0) -> Any:
     from puripuly_heart.core.translation_backend import TranslationBackend
     from puripuly_heart.domain.models import Translation
 
     class Backend(TranslationBackend):
         def __init__(self) -> None:
             self.waiting: dict[int, asyncio.Future[str | None]] = {}
-            self.count = 0
+            self.count = count
 
         async def translate(self, request: Any) -> Translation:
             self.count += 1
@@ -148,9 +162,30 @@ def backend_for(log: Log) -> Any:
             return Translation(utterance_id=request.utterance_id, text=text)
 
         async def close(self) -> None:
-            return None
+            for number, answer in self.waiting.items():
+                log.add("stop", number)
+                answer.set_result(None)
 
     return Backend()
+
+
+def insist(insists: bool) -> None:
+    """Take a failed early translation as final, as only Index-Translate does."""
+    from puripuly_heart.core.orchestrator.translation_request import (
+        TerminalTranslationFailure,
+        TranslationRequestOwner,
+    )
+
+    def capture(
+        _owner: Any, exception: Exception, *, provider_generation: int, **request: Any
+    ) -> Any:
+        if not insists:
+            return None
+        return TerminalTranslationFailure(
+            exception, provider_generation=provider_generation, **request
+        )
+
+    TranslationRequestOwner.capture_terminal_failure = capture
 
 
 def render(entries: Any, target: str, *, shared_speakers: bool = False) -> str:
@@ -226,9 +261,9 @@ def record_history(history: list[list[Any]]) -> None:
         translation = submission.translation
         line = [
             unit,
-            submission.source_text,
+            submission.source_text.strip(),
             submission.outcome,
-            translation.text if translation is not None else None,
+            translation.text.strip() if translation is not None else None,
             submission.source_order,
         ]
         gone = set(submission.peer_history_removals) - {unit}
@@ -250,7 +285,7 @@ def record_lines(log: Log) -> None:
     )
 
     def record(_owner: Any, submission: Any) -> None:
-        if submission.channel == "self":
+        if submission.turn_kind == "manual":
             translation = submission.translation
             log.add(
                 "line",
@@ -336,6 +371,8 @@ async def own(seed: int) -> dict[str, Any]:
         low_latency_awaiting_vad_timeout_s=3.0,
     )
     owner = harness.self_owner
+    insists = seed % 5 == 3
+    insist(insists)
     held: dict[int, Any] = {}
 
     async def owned(_channel: str, event: Any) -> None:
@@ -349,14 +386,26 @@ async def own(seed: int) -> dict[str, Any]:
         handle_owned_vad_event=owned, commit_handoff=nothing, handle_vad_event=nothing
     )
     project = harness.translation_turns.on_draft_updated
-    shown = None
+    turns: dict[UUID, tuple[int, Any]] = {}
 
     async def draft(snapshot: Any, request: Any) -> None:
-        nonlocal shown
-        text = request.transcript.text
-        if not snapshot.source_closed and (snapshot.utterance_id, text) != shown:
-            shown = (snapshot.utterance_id, text)
-            log.add("open", text)
+        number, known = turns.get(snapshot.utterance_id, (len(turns) + 1, None))
+        turn = [
+            snapshot.source_text,
+            snapshot.source_closed or snapshot.status == "cancelled",
+            snapshot.status,
+            [
+                [
+                    target.target_language,
+                    target.status,
+                    target.translation.text if target.translation is not None else None,
+                ]
+                for target in snapshot.targets
+            ],
+        ]
+        if turn != known:
+            turns[snapshot.utterance_id] = (number, turn)
+            log.replace("turn", number, *turn)
         await project(snapshot, request)
 
     harness.translation_turns.on_draft_updated = draft
@@ -368,8 +417,8 @@ async def own(seed: int) -> dict[str, Any]:
     count = 0
     unit_count = 0
     translating = True
+    translated_into = targets
     typed: set[int] = set()
-    changed: set[int] = set()
 
     async def confirm(segment: dict[str, Any]) -> None:
         for _ in range(3):
@@ -417,6 +466,10 @@ async def own(seed: int) -> dict[str, Any]:
                 acts += ["typed"]
             if seed % 5 == 0 and (len(targets) == 1 or not segments and owner.merge_buffer is None):
                 acts += ["switched"]
+            if seed % 5 in (1, 2) and not any(segment["text"] for segment in segments):
+                acts += ["languages"]
+            if seed % 5 == 2:
+                acts += ["service"]
         if not acts:
             script.note("tick")
             await script.done()
@@ -500,7 +553,6 @@ async def own(seed: int) -> dict[str, Any]:
         elif act == "closed":
             segment = ended[0]
             segments.remove(segment)
-            asked = backend.count
             if units:
                 script.note(act, segment=segment["number"], outcome="streamed", text="")
                 await owner.release_input_segment(
@@ -518,6 +570,8 @@ async def own(seed: int) -> dict[str, Any]:
                     text = segment["early"].rstrip(".,!?。") + choose.choice(ENDS)
                 elif not text or choose.random() < 0.6:
                     text += (" " if text else "") + script.words(3)
+                if insists and not segment["text"] and choose.random() < 0.3:
+                    text = "."
                 continuation = held.get(segment["number"])
                 if (
                     result == "final"
@@ -560,8 +614,6 @@ async def own(seed: int) -> dict[str, Any]:
             )
             await owner.handle_source_segment_retired(receipt)
             await settle()
-            if segment.get("early"):
-                changed |= set(range(asked + 1, backend.count + 1))
         elif act == "unit":
             unit_count += 1
             text = choose.choice(("", " ")) + script.words(3) + choose.choice(("", " "))
@@ -581,7 +633,7 @@ async def own(seed: int) -> dict[str, Any]:
             request = min(typed & backend.waiting.keys(), default=0) or choose.choice(
                 sorted(backend.waiting)
             )
-            fails = choose.random() < 0.15 and request not in changed
+            fails = choose.random() < 0.15
             text = None if fails else f"<{request}>"
             script.note(act, request=request, text=text)
             backend.waiting[request].set_result(text)
@@ -592,6 +644,19 @@ async def own(seed: int) -> dict[str, Any]:
             await owner.submit_text(text)
             await settle()
             typed = set(range(asked + 1, backend.count + 1))
+        elif act == "languages":
+            translated_into = tuple("ja" if target == "en" else "en" for target in translated_into)
+            script.note(act, targets=list(translated_into))
+            harness.replace_configuration(
+                target_language=translated_into[0], self_target_languages=translated_into
+            )
+            await owner.clear_language_runtime_state()
+        elif act == "service":
+            available = choose.random() < 0.7
+            script.note(act, available=available)
+            backend = backend_for(log, backend.count)
+            await harness.replace_llm_provider(backend if available else None)
+            await settle()
         else:
             translating = not translating
             script.note(act, on=translating)
@@ -603,6 +668,7 @@ async def own(seed: int) -> dict[str, Any]:
     result = {
         "provider": provider,
         "targets": list(targets),
+        "insists": insists,
         "concurrency": TranslationRuntimeConfig().concurrency_limit,
         "steps": script.shift(script.steps),
     }
@@ -622,6 +688,8 @@ class Captions:
         self.over: set[UUID] = set()
         self.shown: dict[UUID, tuple[str, int]] = {}
         self.whole: set[UUID] = set()
+        self.early: set[UUID] = set()
+        self.left: set[UUID] = set()
 
     def active_self_overlay_metadata(self) -> None:
         return None
@@ -676,6 +744,15 @@ class Captions:
 
         type(runtime)._submit_peer_overlay_event = submit
 
+    def start_over(self) -> None:
+        self.left |= self.early
+        for unit in self.left & self.over:
+            self.forget(unit)
+
+    def forget(self, unit: UUID) -> None:
+        self.labels.pop(unit, None)
+        self.left.discard(unit)
+
     def draw(self, event: Any) -> None:
         if event.type == "peer_transcript_final":
             self.log.add("original", event.text)
@@ -712,14 +789,16 @@ class Captions:
             self.shown.pop(old, None)
         self.over.discard(unit)
         self.whole.discard(unit)
+        self.left.discard(unit)
         self.shown[unit] = (event.text, event.peer_caption_revision)
         preview = event.type == "translation_stream_update"
+        (self.early.add if preview else self.early.discard)(unit)
         self.log.add(
             "piece",
             self.named(unit, event.source_text),
             "preview" if preview else "final",
             event.source_text,
-            event.source_language,
+            event.source_language or "auto",
             event.text,
             [self.labels[old] for old in event.peer_superseded_unit_ids if old in self.labels],
             None if preview else voice,
@@ -742,6 +821,64 @@ def free_previews() -> None:
         return execute(owner, *args, predecessor=waits, **options)
 
     PeerCaptionOwner._execute = run_freely
+
+
+def keep_colors() -> None:
+    """Let a person keep the color while the languages change.
+
+    The Python version gives the colors out again, although older captions are still shown.
+    """
+    from puripuly_heart.core.speaker_identity import PeerSpeakerIdentityAllocator
+
+    PeerSpeakerIdentityAllocator.reset = lambda _identities: None
+
+
+def keep_shown_lines() -> None:
+    """Record a line that was shown when the languages change before an earlier line is done.
+
+    The Python version forgets it, so the conversation lacks a translation the user has seen.
+    """
+    from puripuly_heart.core.orchestrator.peer_caption import PeerCaptionOwner
+    from puripuly_heart.core.orchestrator.translation_output_projection import (
+        TranslationOutputProjectionOwner,
+    )
+
+    show = TranslationOutputProjectionOwner.project_peer_overlay
+    conclude = TranslationOutputProjectionOwner.project_peer_caption
+    reset = PeerCaptionOwner.reset
+    waiting: dict[UUID, tuple[Any, Any]] = {}
+
+    async def shown(self: Any, submission: Any, **options: Any) -> None:
+        await show(self, submission, **options)
+        if submission.peer_request_kind != "preview" and submission.source_text.strip():
+            for old in submission.peer_superseded_unit_ids:
+                waiting.pop(old, None)
+            waiting[submission.child_utterance_id] = (self, submission)
+
+    async def concluded(self: Any, submission: Any, **options: Any) -> None:
+        await conclude(self, submission, **options)
+        waiting.pop(submission.child_utterance_id, None)
+
+    async def reset_with_lines(self: Any) -> None:
+        places = [
+            caption.utterance_id
+            for family in self._scribe_families.values()
+            for caption in family.captions
+        ]
+        lines = [
+            (places.index(unit) if unit in places else -1, submission)
+            for unit, (output, submission) in waiting.items()
+            if output is self.output
+            and (unit in places or submission.peer_lineage_revision is None)
+        ]
+        await reset(self)
+        for _place, submission in sorted(lines, key=lambda line: line[0]):
+            self.output._record_conversation_submission(submission)
+        waiting.clear()
+
+    TranslationOutputProjectionOwner.project_peer_overlay = shown
+    TranslationOutputProjectionOwner.project_peer_caption = concluded
+    PeerCaptionOwner.reset = reset_with_lines
 
 
 async def peer(seed: int) -> dict[str, Any] | None:
@@ -804,6 +941,9 @@ async def peer(seed: int) -> dict[str, Any] | None:
     typed: set[int] = set()
     speeches: list[dict[str, Any]] = []
     committed: list[dict[str, Any]] = []
+    terminals: list[asyncio.Task[None]] = []
+    translating = True
+    translated_into = "ko"
 
     def identity(speech: dict[str, Any]) -> Any:
         return STTProviderTurnIdentity(
@@ -870,10 +1010,17 @@ async def peer(seed: int) -> dict[str, Any] | None:
         shown = [one for one in captions.shown if one not in captions.over]
         if shown:
             acts += ["whole", "over"]
-        if provider == "elevenlabs_scribe" and committed and not closing:
+        if committed and translating and not closing:
             acts += ["speakers"] * 4
         if not closing and seed % 7 == 0 and not typed & backend.waiting.keys():
             acts += ["typed"]
+        if not closing and seed % 9 == 0:
+            acts += ["switched"]
+        early = provider == "local_cohere_nano" and any(
+            speech["id"] in captions.early - captions.over for speech in speeches
+        )
+        if not closing and seed % 9 == 1 and not early:
+            acts += ["languages"]
         if not acts:
             script.note("tick")
             await script.done()
@@ -951,6 +1098,17 @@ async def peer(seed: int) -> dict[str, Any] | None:
                         first_nonempty_at=owner.clock.now(),
                     )
                 )
+        elif act == "switched":
+            translating = not translating
+            script.note(act, on=translating)
+            harness.replace_configuration(translation_enabled=translating)
+            owner.translation_requests.clear_context()
+        elif act == "languages":
+            translated_into = "ja" if translated_into == "ko" else "ko"
+            script.note(act, targets=[translated_into])
+            harness.replace_configuration(peer_target_language=translated_into)
+            await owner.clear_language_runtime_state(channel="peer")
+            captions.start_over()
         elif act == "frozen":
             speech = speeches[0]
             speech["frozen"] = True
@@ -960,6 +1118,7 @@ async def peer(seed: int) -> dict[str, Any] | None:
             )
         elif act == "closed":
             speech = speeches.pop(0)
+            captions.left.discard(speech["id"])
             empty = choose.random() < 0.1
             text = "" if empty else (speech["text"] or script.words(5))
             if text and choose.random() < 0.4:
@@ -986,7 +1145,7 @@ async def peer(seed: int) -> dict[str, Any] | None:
                 languages=[[part, language] for part, language in languages],
             )
             if units:
-                await owner.handle_recognition_unit_terminal(
+                terminal = owner.handle_recognition_unit_terminal(
                     STTRecognitionUnitTerminal(
                         unit(speech, text, True), "empty" if empty else "final"
                     )
@@ -1005,7 +1164,7 @@ async def peer(seed: int) -> dict[str, Any] | None:
                         speech["committed"] = text
                         speech["divided"] = divided
                         committed.append(speech)
-                await owner.handle_provider_turn_terminal(
+                terminal = owner.handle_provider_turn_terminal(
                     receipt,
                     STTProviderTurnTerminal(
                         identity(speech),
@@ -1019,6 +1178,7 @@ async def peer(seed: int) -> dict[str, Any] | None:
                         native_segment=native,
                     ),
                 )
+            terminals.append(asyncio.create_task(terminal))
         elif act == "answered":
             request = choose.choice(sorted(backend.waiting))
             text = None if choose.random() < 0.1 else f"<{request}>"
@@ -1033,6 +1193,8 @@ async def peer(seed: int) -> dict[str, Any] | None:
             captions.over.add(one)
             captions.whole.discard(one)
             script.note(act, piece=captions.labels[one])
+            if one in captions.left:
+                captions.forget(one)
         elif act == "speakers":
             speech = choose.choice(committed[-3:])
             merge = None
@@ -1204,10 +1366,14 @@ def exported() -> dict[str, str]:
     logging.disable(logging.CRITICAL)
     ContextResolver.render = staticmethod(render)
     free_previews()
+    keep_colors()
+    keep_shown_lines()
     found = joins()
-    others = [run(lambda seed=seed: peer(seed)) for seed in range(PEER_SEQUENCES)]
+    owns = (*range(OWN_SEQUENCES), REFUSED_WITH_OTHER_TEXT, DISCARDED_GUESS, REFUTED_GUESS)
+    peers = (*range(PEER_SEQUENCES), EARLY_PIECE_IN_NEW_LANGUAGE, MOVED_LINE)
+    others = [run(lambda seed=seed: peer(seed)) for seed in peers]
     return {
-        "own.json": dumped([run(lambda seed=seed: own(seed)) for seed in range(OWN_SEQUENCES)]),
+        "own.json": dumped([run(lambda seed=seed: own(seed)) for seed in owns]),
         "peer.json": dumped([sequence for sequence in others if sequence is not None]),
         "joins.json": (
             '{"pairs": '

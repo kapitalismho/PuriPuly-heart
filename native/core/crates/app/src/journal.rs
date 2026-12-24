@@ -2,18 +2,23 @@ use std::collections::HashMap;
 
 use puripuly_base::{Channel, TargetState, Turn, TurnId, TurnPhase};
 use puripuly_catalog::turn_identity;
-use puripuly_conversation::Request;
+use puripuly_conversation::{Request, Ticket};
 use puripuly_host::{ConversationLine, Log, Spoken};
 use puripuly_settings::language_info;
 
 pub struct Journal {
     log: Log,
-    open: HashMap<TurnId, Told>,
+    open: Open,
 }
 
 #[derive(Default)]
+struct Open(HashMap<TurnId, Told>);
+
+#[derive(Default)]
 struct Told {
-    context: bool,
+    asking: Vec<Ticket>,
+    asked: bool,
+    closed: bool,
     source: bool,
     targets: Vec<usize>,
 }
@@ -24,13 +29,12 @@ impl Journal {
     pub fn new(log: Log) -> Self {
         Self {
             log,
-            open: HashMap::new(),
+            open: Open::default(),
         }
     }
 
     pub fn asked(&mut self, request: &Request) {
-        let told = self.open.entry(request.turn).or_default();
-        if std::mem::replace(&mut told.context, true) {
+        if !self.open.asked(request.turn, request.ticket) {
             return;
         }
         let texts = request.context.iter().map(|entry| &*entry.source.text);
@@ -38,11 +42,15 @@ impl Journal {
             .request_context(&turn_identity(request.turn), texts);
     }
 
+    pub fn ended(&mut self, ticket: Ticket) {
+        self.open.ended(ticket);
+    }
+
     pub fn moved(&mut self, turn: &Turn) {
         if turn.phase == TurnPhase::Open {
             return;
         }
-        let mut told = self.open.remove(&turn.id).unwrap_or_default();
+        let mut told = self.open.0.remove(&turn.id).unwrap_or_default();
         for (index, target) in turn.targets.iter().enumerate() {
             if target.state == TargetState::Pending || told.targets.contains(&index) {
                 continue;
@@ -63,7 +71,8 @@ impl Journal {
             }
         }
         if !turn.settled() {
-            self.open.insert(turn.id, told);
+            told.closed = true;
+            self.open.0.insert(turn.id, told);
         } else if !told.source {
             let unasked = ending(&TargetState::SourceOnly, turn.phase);
             self.source(turn, &mut told, unasked);
@@ -71,7 +80,7 @@ impl Journal {
     }
 
     pub fn withdrawn(&mut self, turn: TurnId) {
-        self.open.remove(&turn);
+        self.open.0.remove(&turn);
     }
 
     fn source(&self, turn: &Turn, told: &mut Told, ending: Option<Ending>) {
@@ -100,6 +109,22 @@ impl Journal {
     }
 }
 
+impl Open {
+    fn asked(&mut self, turn: TurnId, ticket: Ticket) -> bool {
+        let told = self.0.entry(turn).or_default();
+        told.asking.push(ticket);
+        !std::mem::replace(&mut told.asked, true)
+    }
+
+    fn ended(&mut self, ticket: Ticket) {
+        self.0.retain(|_, told| {
+            let before = told.asking.len();
+            told.asking.retain(|asked| *asked != ticket);
+            told.asking.len() == before || told.closed || !told.asking.is_empty()
+        });
+    }
+}
+
 fn ending(state: &TargetState, phase: TurnPhase) -> Option<Ending> {
     match (state, phase) {
         (TargetState::Pending | TargetState::Ready(_), _) => None,
@@ -117,4 +142,45 @@ fn ending(state: &TargetState, phase: TurnPhase) -> Option<Ending> {
 
 fn name(code: &str) -> &str {
     language_info(code).map_or(code, |language| language.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use puripuly_base::Time;
+    use puripuly_conversation::{Conversation, Effect, Event, Limits, Service, TypedLine};
+    use puripuly_settings::Settings;
+
+    use super::*;
+    use crate::convert;
+
+    #[test]
+    fn a_line_that_never_appears_is_forgotten_with_its_last_request() {
+        let settings = Arc::new(convert::speaking(&Settings::default(), true));
+        let mut conversation = Conversation::new(settings, Limits::default());
+        let service = Service {
+            insists: false,
+            slots: None,
+        };
+        let mut ask = |event| {
+            let effects = conversation.on_event(Time::ZERO, event);
+            effects.into_iter().find_map(|effect| match effect {
+                Effect::Translate(request) => Some(request.ticket),
+                _ => None,
+            })
+        };
+        ask(Event::ServiceReplaced(Some(service)));
+        let [first, second] = ["one", "two"].map(|text| {
+            let line = TypedLine::new(text).expect("text");
+            ask(Event::Typed(line)).expect("a request")
+        });
+        let mut open = Open::default();
+        assert!(open.asked(TurnId(1), first));
+        assert!(!open.asked(TurnId(1), second));
+        open.ended(first);
+        assert_eq!(open.0.len(), 1);
+        open.ended(second);
+        assert_eq!(open.0.len(), 0);
+    }
 }

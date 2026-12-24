@@ -52,7 +52,7 @@ struct Replay {
     now: Time,
     tickets: Vec<Ticket>,
     numbers: BTreeMap<u64, u64>,
-    replaced: Vec<Value>,
+    shown: Vec<TurnId>,
     history: Vec<(TurnId, Value)>,
     told: BTreeMap<TurnId, Arc<Turn>>,
     pieces: BTreeMap<TurnId, (String, Arc<Piece>)>,
@@ -93,7 +93,7 @@ impl Replay {
         conversation.on_event(
             Time::ZERO,
             Event::ServiceReplaced(Some(Service {
-                insists: false,
+                insists: sequence["insists"] == true,
                 slots: None,
             })),
         );
@@ -116,7 +116,7 @@ impl Replay {
             now: Time::ZERO,
             tickets: Vec::new(),
             numbers: BTreeMap::new(),
-            replaced: Vec::new(),
+            shown: Vec::new(),
             history: Vec::new(),
             told: BTreeMap::new(),
             pieces: BTreeMap::new(),
@@ -194,37 +194,59 @@ impl Replay {
 
     fn moved(&mut self, turn: Arc<Turn>) {
         let before = self.told.insert(turn.id, turn.clone());
-        let known = before.as_ref().map(|before| &before.source.text);
-        if self.channel == Channel::Own && !turn.typed() && known != Some(&turn.source.text) {
-            self.note(json!(["open", &*turn.source.text]));
-        }
-        if turn.phase == TurnPhase::Open {
+        let state = |state: &TargetState| match state {
+            TargetState::Pending => ("pending", None),
+            TargetState::Ready(answer) => ("ready", Some(answer.to_string())),
+            TargetState::Failed | TargetState::Expired => ("failed", None),
+            TargetState::Cancelled => ("cancelled", None),
+            TargetState::SourceOnly => ("source_only", None),
+        };
+        if !turn.typed() {
+            let known = self.shown.iter().position(|known| *known == turn.id);
+            let number = known.unwrap_or_else(|| {
+                self.shown.push(turn.id);
+                self.shown.len() - 1
+            });
+            let status = match turn.phase {
+                TurnPhase::Open | TurnPhase::Closed => "active",
+                TurnPhase::Complete => "complete",
+                TurnPhase::Failed => "failed",
+                TurnPhase::Cancelled => "cancelled",
+                TurnPhase::Expired => "expired",
+            };
+            let targets = turn.targets.iter().map(|target| {
+                let (state, answer) = state(&target.state);
+                json!([&*target.language, state, answer])
+            });
+            let targets: Vec<Value> = targets.collect();
+            let number = number + 1;
+            self.log
+                .retain(|entry| entry[0] != self.now.0 || entry[1] != "turn" || entry[2] != number);
+            self.note(json!([
+                "turn",
+                number,
+                &*turn.source.text,
+                turn.phase != TurnPhase::Open,
+                status,
+                targets
+            ]));
             return;
         }
         for (index, target) in turn.targets.iter().enumerate() {
-            let known = before.as_ref().filter(|before| {
-                before.phase != TurnPhase::Open
-                    && before.targets[index].state != TargetState::Pending
-            });
-            if let Some(known) = known {
-                if known.targets[index].state == target.state && known.source == turn.source {
-                    continue;
-                }
-                self.replaced
-                    .push(json!([&*turn.source.text, &*target.language]));
+            let pending = |turn: &Arc<Turn>| turn.targets[index].state == TargetState::Pending;
+            if pending(&turn) || before.as_ref().is_some_and(|before| !pending(before)) {
+                continue;
             }
-            let (outcome, answer) = match &target.state {
-                TargetState::Pending => continue,
-                TargetState::Ready(answer) => ("translated", Some(&**answer)),
-                TargetState::Failed | TargetState::Expired => ("failed", None),
-                TargetState::Cancelled => ("cancelled", None),
-                TargetState::SourceOnly => ("source_only", None),
-            };
+            let (state, answer) = state(&target.state);
             self.note(json!([
                 "line",
                 &*turn.source.text,
                 &*target.language,
-                outcome,
+                if state == "ready" {
+                    "translated"
+                } else {
+                    state
+                },
                 answer
             ]));
         }
@@ -232,7 +254,7 @@ impl Replay {
 
     fn record(&mut self, turn: &Turn) {
         let (outcome, answer) = match &turn.targets[0].state {
-            TargetState::Pending => return,
+            TargetState::Pending | TargetState::Cancelled => return,
             TargetState::Ready(answer) => ("translated", Some(&**answer)),
             TargetState::SourceOnly => ("source_only", None),
             _ => ("failed", None),
@@ -260,7 +282,7 @@ impl Replay {
             } == *piece
         });
         let name = known.map_or_else(
-            || format!("{} {}", self.now.0, piece.source.text),
+            || format!("{} {}", self.now.0, piece.source.text.trim()),
             |(name, _)| name.clone(),
         );
         if piece.as_original {
@@ -333,6 +355,25 @@ impl Replay {
             }
             "switched" => {
                 self.settings.translating = step["on"] == true;
+                let settings = Arc::new(self.settings.clone());
+                return self.send(Event::Configured(settings));
+            }
+            "service" => {
+                let service = Service {
+                    insists: false,
+                    slots: None,
+                };
+                let service = (step["available"] == true).then_some(service);
+                return self.send(Event::ServiceReplaced(service));
+            }
+            "languages" => {
+                let targets = list(&step["targets"])
+                    .iter()
+                    .map(|target| text(target).into());
+                match self.channel {
+                    Channel::Own => self.settings.own.targets = targets.collect(),
+                    Channel::Peer => self.settings.peer.targets = targets.collect(),
+                }
                 let settings = Arc::new(self.settings.clone());
                 return self.send(Event::Configured(settings));
             }
@@ -529,37 +570,6 @@ impl Replay {
     }
 }
 
-fn bare(entry: &Value) -> Value {
-    let mut entry = entry.clone();
-    if entry[1] != "ask" {
-        let trimmed = |value: &mut Value| {
-            if let Value::String(text) = value {
-                *text = text.trim().to_owned();
-            }
-        };
-        for value in entry.as_array_mut().unwrap() {
-            trimmed(value);
-            if let Value::Array(names) = value {
-                names.iter_mut().for_each(trimmed);
-            }
-        }
-    }
-    entry
-}
-
-fn is_line(entry: &Value) -> bool {
-    entry[1] == "line"
-}
-
-fn early(ours: &mut Vec<Value>, theirs: &Value) -> bool {
-    let same = |line: &Value| {
-        number(&line[0]) <= number(&theirs[0])
-            && line.as_array().unwrap()[1..] == theirs.as_array().unwrap()[1..]
-    };
-    let known = ours.iter().position(same);
-    known.map(|index| ours.remove(index)).is_some()
-}
-
 fn sorted(mut entries: Vec<Value>) -> Vec<Value> {
     entries.sort_by_key(|entry| (number(&entry[0]), entry.to_string()));
     entries
@@ -571,7 +581,6 @@ fn compare(channel: Channel, name: &str) {
     for (index, sequence) in list(&sequences).iter().enumerate() {
         let mut replay = Replay::new(channel, sequence);
         let steps = list(&sequence["steps"]);
-        let mut lines = Vec::new();
         for (at, step) in steps.iter().enumerate() {
             let time = Time(number(&step["at"]));
             replay.now = time;
@@ -580,37 +589,29 @@ fn compare(channel: Channel, name: &str) {
             if let Some(next) = next {
                 replay.pass(Some(next));
             }
-            let expected = sorted(list(&step["then"]).iter().map(bare).collect());
-            let (ours, told): (Vec<Value>, _) =
-                replay.take(&expected).into_iter().partition(is_line);
-            lines.extend(ours);
-            let (theirs, expected): (Vec<Value>, _) = expected.into_iter().partition(is_line);
-            let last = at + 1 == steps.len();
-            let mut missing = theirs;
-            missing.retain(|theirs| !early(&mut lines, theirs));
-            if last && channel == Channel::Peer {
-                let theirs = list(&sequence["history"]).iter().map(bare);
+            let expected = sorted(list(&step["then"]).to_vec());
+            let told = replay.take(&expected);
+            let mut history = Vec::new();
+            if at + 1 == steps.len() && channel == Channel::Peer {
+                let theirs = list(&sequence["history"]).iter().cloned();
                 let ours = replay.history.iter().map(|(_, line)| line.clone());
                 if !theirs.clone().eq(ours.clone()) {
-                    missing.extend(theirs.chain([Value::Null]).chain(ours));
+                    history.extend(theirs.chain([Value::Null]).chain(ours));
                 }
-            } else if last {
-                lines.retain(|line| !replay.replaced.contains(&json!([line[2], line[3]])));
-                missing.append(&mut lines);
             }
-            if told != expected || !missing.is_empty() {
+            if told != expected || !history.is_empty() {
                 let shown = |entries: &[Value]| {
                     let entries: Vec<String> = entries.iter().map(Value::to_string).collect();
                     entries.join("\n    ")
                 };
                 wrong.push(format!(
-                    "sequence {index} ({}), step {at} at {}: {}\n  Python\n    {}\n  here\n    {}\n  lines\n    {}",
+                    "sequence {index} ({}), step {at} at {}: {}\n  Python\n    {}\n  here\n    {}\n  history\n    {}",
                     sequence["provider"],
                     time.0,
                     step["event"],
                     shown(&expected),
                     shown(&told),
-                    shown(&missing)
+                    shown(&history)
                 ));
                 break;
             }

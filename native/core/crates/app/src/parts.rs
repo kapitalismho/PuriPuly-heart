@@ -194,6 +194,7 @@ impl Parts {
             clock,
             Listeners {
                 journal: Journal::new(log),
+                failures: failures.clone(),
                 captions: captions.clone(),
                 vrchat: vrchat.clone(),
                 talk: talk.clone(),
@@ -287,11 +288,11 @@ impl Parts {
         let taken_up = switch.adopt(plan);
         async move {
             let after = taken_up.await;
-            let trouble = after.trouble.filter(|_| before.wanted)?;
+            let trouble = after.trouble.as_ref().filter(|_| before.wanted)?;
             let known = before
                 .trouble
                 .is_some_and(|before| before.failure.id == trouble.failure.id);
-            (after.kept || !known).then(|| trouble.failure.as_ref().clone())
+            (after.kept() || !known).then(|| trouble.failure.as_ref().clone())
         }
     }
 
@@ -306,7 +307,7 @@ impl Parts {
     }
 }
 
-async fn tell_captions(
+pub async fn tell_captions(
     captions: CaptionsHandle,
     mut reports: mpsc::UnboundedReceiver<captions::Report>,
     turns: Turns,
@@ -323,7 +324,11 @@ async fn tell_captions(
                 Some(report) => Notice::CaptionsReport(report),
                 None => return,
             },
-            Ok(()) = status.changed() => Notice::Captions(status.borrow_and_update().clone()),
+            Ok(()) = status.changed() => {
+                let status = status.borrow_and_update().clone();
+                turns.captions(&status);
+                Notice::Captions(status)
+            }
         };
         if notices.send(notice).is_err() {
             return;
@@ -599,7 +604,6 @@ impl Runtime for Parts {
     }
 
     async fn show_captions(&self, on: bool) -> captions::Status {
-        self.turns.captions(on);
         let _ = self.captions.command(Command::Set(on)).await;
         self.captions.settled().await
     }

@@ -66,6 +66,15 @@ pub struct Gathering {
 }
 
 impl Gathering {
+    pub fn start_over(&mut self) {
+        for segment in &mut self.segments {
+            segment.hold = Hold::Released;
+            segment.used = segment.known;
+        }
+        self.open = None;
+        self.early = None;
+    }
+
     pub fn is_open(&self) -> bool {
         self.open.is_some()
     }
@@ -249,6 +258,7 @@ impl Own {
             .is_some()
         {
             self.withdraw_open(shared);
+            self.discarded = true;
         }
     }
 

@@ -23,6 +23,7 @@ pub struct Own {
     pub composing: Option<Time>,
     pub speech: Gathering,
     pub speaking: bool,
+    pub discarded: bool,
 }
 
 impl Own {
@@ -33,6 +34,7 @@ impl Own {
             composing: None,
             speech: Gathering::default(),
             speaking: false,
+            discarded: false,
         }
     }
 
@@ -155,14 +157,16 @@ impl Own {
             line.goals = goals;
             line.eager = false;
         }
-        if !only_the_end && *line.source.text != *text {
-            for goal in &mut line.goals {
-                goal.exact = false;
-            }
-        }
         line.outdated = false;
         line.asked_with = shared.settings.clone();
         if *line.source.text != *text {
+            for goal in &mut line.goals {
+                goal.exact &= only_the_end;
+                goal.unchanged = false;
+                if matches!(goal.step, Step::Refused(_)) {
+                    goal.step = Step::Missed;
+                }
+            }
             line.source.text = text.into();
         }
         line.heard = heard;
@@ -182,18 +186,9 @@ impl Own {
         };
         line.closed = Some(now);
         for goal in &mut line.goals {
-            goal.step = match std::mem::replace(&mut goal.step, Step::Unasked) {
-                Step::Missed => Step::Unasked,
-                Step::Refused(Lost(failure)) => {
-                    shared.tell(Effect::Failed {
-                        channel: Channel::Own,
-                        turn: line.id,
-                        failure: Arc::unwrap_or_clone(failure),
-                    });
-                    Step::Done(TargetState::Failed)
-                }
-                step => step,
-            };
+            if goal.step == Step::Missed {
+                goal.step = Step::Unasked;
+            }
         }
         if !translating || line.goals.is_empty() {
             source_only(&mut line.goals);
@@ -222,6 +217,7 @@ impl Own {
         ticket: Ticket,
         result: &mut Option<Result<Arc<str>, Failure>>,
     ) {
+        let insists = shared.service.is_some_and(|service| service.insists);
         for line in &mut self.lines {
             for goal in &mut line.goals {
                 let Step::Asked {
@@ -238,6 +234,7 @@ impl Own {
                 let Some(result) = result.take() else {
                     return;
                 };
+                goal.missed = early && result.is_err();
                 goal.step = match result {
                     Ok(text) => {
                         if line.closed.is_some() && goal.exact {
@@ -247,13 +244,10 @@ impl Own {
                         }
                         Step::Done(TargetState::Ready(text))
                     }
-                    Err(failure) if early && line.closed.is_none() => {
-                        if shared.service.is_some_and(|service| service.insists) && !line.hidden {
-                            Step::Refused(Lost(Arc::new(failure)))
-                        } else {
-                            Step::Missed
-                        }
+                    Err(failure) if early && insists && goal.unchanged => {
+                        Step::Refused(Lost(Arc::new(failure)))
                     }
+                    Err(_) if early && line.closed.is_none() => Step::Missed,
                     Err(_) if early => Step::Unasked,
                     Err(failure) => {
                         shared.tell(Effect::Failed {
@@ -275,9 +269,15 @@ impl Own {
             stop(line, shared);
             line.outdated = line.closed.is_none();
             for goal in &mut line.goals {
+                goal.missed |= matches!(goal.step, Step::Asked { early: true, .. });
                 goal.step = match goal.step {
-                    Step::Asked { early: false, .. } => Step::Done(TargetState::Cancelled),
-                    Step::Asked { .. } | Step::Missed | Step::Refused(_) => Step::Unasked,
+                    Step::Asked { early: false, .. } if line.typed => {
+                        Step::Done(TargetState::Cancelled)
+                    }
+                    Step::Asked { early: false, .. } => Step::Done(TargetState::Failed),
+                    Step::Asked { .. } if line.closed.is_none() => Step::Missed,
+                    Step::Refused(_) => Step::Missed,
+                    Step::Asked { .. } => Step::Unasked,
                     _ => continue,
                 };
             }
@@ -288,7 +288,6 @@ impl Own {
     }
 
     pub fn cancel(&mut self, shared: &mut Shared, typed_too: bool) {
-        self.speech = Gathering::default();
         self.lines.retain_mut(|line| {
             if line.typed && !typed_too {
                 return true;
@@ -339,6 +338,7 @@ impl Own {
                     turn: line.id,
                     reason: GiveUp::NoAnswer,
                 });
+                goal.missed = early;
                 goal.step = match (early, line.closed) {
                     (false, _) => Step::Done(TargetState::Failed),
                     (true, Some(_)) => Step::Unasked,
@@ -360,6 +360,7 @@ impl Own {
                 });
             }
         }
+        self.discarded = false;
         self.ask(now, shared);
         self.make_room(shared);
         self.publish(shared);
@@ -381,7 +382,9 @@ impl Own {
                 line.admitted = true;
                 running += 1;
             }
-            if line.admitted {
+            if line.admitted && !line.over() {
+                refuse(line, shared);
+                running -= usize::from(line.over());
                 request(line, line.goals.len(), now, shared);
             }
         }
@@ -390,17 +393,29 @@ impl Own {
 
     pub fn ask_early(&mut self, now: Time, shared: &mut Shared) {
         let closing = |line: &Line| line.closed.is_some() && !line.admitted && line.asking();
-        if !shared.translating() || self.lines.iter().any(closing) {
+        if self.discarded || self.lines.iter().any(closing) {
             return;
         }
-        let draft = self.lines.iter_mut().find(|line| line.closed.is_none());
-        if let Some(draft) = draft.filter(|draft| !draft.outdated(shared)) {
-            let wanted = if draft.eager { draft.goals.len() } else { 1 };
-            let mut goals = draft.goals.iter().take(wanted);
-            if goals.any(|goal| goal.step == Step::Unasked) {
-                draft.context = shared.recent_for_own(now, &draft.spoken_in);
-                request(draft, wanted, now, shared);
+        let Some(draft) = self.lines.iter_mut().find(|line| line.closed.is_none()) else {
+            return;
+        };
+        let wanted = if draft.eager { draft.goals.len() } else { 1 };
+        let current = !draft.outdated(shared);
+        let translating = draft.asked_with.translating && (shared.translating() || !current);
+        if draft.outdated && shared.translating() {
+            for goal in draft.goals.iter_mut().take(wanted) {
+                if goal.step == Step::Unasked {
+                    goal.missed = true;
+                    goal.step = Step::Missed;
+                }
             }
+        } else if draft.outdated || !translating {
+            source_only(draft.goals.iter_mut().take(wanted));
+        }
+        let mut goals = draft.goals.iter().take(wanted);
+        if current && goals.any(|goal| goal.step == Step::Unasked) {
+            draft.context = shared.recent_for_own(now, &draft.spoken_in);
+            request(draft, wanted, now, shared);
         }
     }
 
@@ -469,10 +484,23 @@ fn translation(goal: &Goal, text: &Arc<str>) -> Text {
     }
 }
 
-fn source_only(goals: &mut [Goal]) {
+fn source_only<'a>(goals: impl IntoIterator<Item = &'a mut Goal>) {
     for goal in goals {
         if goal.step == Step::Unasked {
             goal.step = Step::Done(TargetState::SourceOnly);
+        }
+    }
+}
+
+fn refuse(line: &mut Line, shared: &mut Shared) {
+    for goal in &mut line.goals {
+        if let Step::Refused(Lost(failure)) = &goal.step {
+            shared.tell(Effect::Failed {
+                channel: Channel::Own,
+                turn: line.id,
+                failure: Failure::clone(failure),
+            });
+            goal.step = Step::Done(TargetState::Failed);
         }
     }
 }
@@ -495,6 +523,7 @@ fn request(line: &mut Line, wanted: usize, now: Time, shared: &mut Shared) {
     {
         let ticket = shared.next_ticket();
         goal.exact = true;
+        goal.unchanged = !line.hidden;
         goal.step = Step::Asked {
             ticket,
             until: now.after(ANSWER_MS),

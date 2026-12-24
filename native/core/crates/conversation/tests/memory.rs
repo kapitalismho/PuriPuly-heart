@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use puripuly_base::speech::{
-    Outcome, Recognized, Recognizer, SegmentId, SourceLanguage, Speaker, SpeakerRun, SpeechId,
-    Transcript,
+    LanguageRun, Outcome, Recognized, Recognizer, SegmentId, SourceLanguage, Speaker, SpeakerRun,
+    SpeechId, Transcript,
 };
 use puripuly_base::{
     Channel, Failure, FailureCategory, Origin, Target, TargetState, Text, Time, Turn, TurnId,
@@ -211,6 +211,54 @@ fn a_speaker_keeps_the_color_when_listening_starts_again() {
     assert_ne!(first, second);
     assert_eq!(speaks(3, "b"), second);
     assert_eq!(speaks(4, "a"), first);
+}
+
+#[test]
+fn the_history_drops_the_outer_spaces_a_caption_keeps() {
+    let mut talk = Talk::new();
+    let run = |text, language: &str| LanguageRun {
+        text,
+        language: language.into(),
+    };
+    let heard = Recognized::Closed {
+        speech: SpeechId::Unit {
+            channel: Channel::Peer,
+            stream: 1,
+            number: 1,
+        },
+        recognizer: Arc::new(Recognizer {
+            provider: "gemini_transcribe".into(),
+            revision: 0,
+            source: SourceLanguage::Detected {
+                expected: Arc::default(),
+            },
+        }),
+        outcome: Outcome::Final(Transcript {
+            text: "  Hello ".into(),
+            languages: [run(0..8, "en")].into(),
+            ..Transcript::default()
+        }),
+        joined: Vec::new(),
+        at: Time::ZERO,
+    };
+    conversation_of(
+        &mut talk,
+        Time::ZERO,
+        Event::Configured(settings("ko", false)),
+    );
+    let effects = conversation_of(&mut talk, Time::ZERO, Event::Recognized(heard));
+    let piece = effects.iter().find_map(|effect| match effect {
+        Effect::Piece(piece) => Some((&*piece.source.text, &*piece.heard)),
+        _ => None,
+    });
+    let runs = [run(0..8, "en")];
+    assert_eq!(piece, Some(("  Hello ", &runs[..])));
+    let mut turns = effects.iter().filter_map(|effect| match effect {
+        Effect::Turn(turn) => Some((&*turn.source.text, &*turn.heard)),
+        _ => None,
+    });
+    let runs = [run(0..5, "en")];
+    assert_eq!(turns.next_back(), Some(("Hello", &runs[..])));
 }
 
 fn conversation_of(talk: &mut Talk, at: Time, event: Event) -> Vec<Effect> {

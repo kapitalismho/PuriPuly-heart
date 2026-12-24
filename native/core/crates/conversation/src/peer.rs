@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::Arc;
 
 use puripuly_base::speech::{
@@ -43,6 +44,7 @@ struct Hearing {
     pending: Option<Arc<str>>,
     frozen: bool,
     shown: Option<Arc<Piece>>,
+    drawn: bool,
     over: bool,
 }
 
@@ -63,6 +65,8 @@ pub struct Passage {
     pub cut: Option<Cut>,
     pub absorbs: Vec<TurnId>,
     pub replaces: Vec<TurnId>,
+    pub at: usize,
+    pub told_at: Range<usize>,
     pub mark: Mark,
     pub voice: Voice,
     pub said: Vec<Said>,
@@ -71,6 +75,7 @@ pub struct Passage {
     pub origins: Option<Origins>,
     pub needs: Vec<TurnId>,
     pub shown: Option<Arc<Piece>>,
+    pub drawn: bool,
     pub original: bool,
     pub whole: bool,
     pub over: bool,
@@ -85,6 +90,7 @@ struct Words<'a> {
     recognizer: Arc<Recognizer>,
     transcript: &'a Transcript,
     hearing: Option<Hearing>,
+    left: Option<Arc<Piece>>,
     cut: Option<Cut>,
 }
 
@@ -100,11 +106,11 @@ pub struct Job {
     kind: Kind,
     version: u32,
     plain: bool,
+    at: usize,
     source: Text,
     context: Arc<[ContextEntry]>,
     neighbours: Neighbours,
     absorbs: Vec<TurnId>,
-    corrects: bool,
     since: Time,
     step: Step,
 }
@@ -114,6 +120,7 @@ pub struct Peer {
     limits: Limits,
     hearings: Vec<Hearing>,
     frozen: Vec<SpeechId>,
+    left: Vec<(SpeechId, Arc<Piece>)>,
     cuts: Vec<(SegmentId, Cut)>,
     pub passages: Vec<Passage>,
     pub last: Option<TurnId>,
@@ -128,6 +135,7 @@ impl Peer {
             limits,
             hearings: Vec::new(),
             frozen: Vec::new(),
+            left: Vec::new(),
             cuts: Vec::new(),
             passages: Vec::new(),
             last: None,
@@ -176,7 +184,7 @@ impl Peer {
         })
     }
 
-    pub fn forget_translations(&mut self, turns: &[TurnId]) {
+    pub fn forget_translations(&mut self, which: impl Fn(TurnId) -> bool) {
         let hearings = self
             .hearings
             .iter_mut()
@@ -186,14 +194,10 @@ impl Peer {
             .iter_mut()
             .filter_map(|passage| passage.context.as_mut());
         for memory in hearings.chain(passages).flatten() {
-            if turns.contains(&memory.turn) {
+            if which(memory.turn) {
                 memory.entry.translations.clear();
             }
         }
-    }
-
-    pub fn passage_mut(&mut self, id: TurnId) -> Option<&mut Passage> {
-        self.passages.iter_mut().find(|passage| passage.id == id)
     }
 
     pub fn recognized(&mut self, now: Time, shared: &mut Shared, heard: Recognized) {
@@ -260,6 +264,8 @@ impl Peer {
                     .position(|known| known.speech == speech);
                 let hearing = hearing.map(|index| self.hearings.remove(index));
                 self.frozen.retain(|known| *known != speech);
+                let left = self.left_by(speech);
+                self.left.retain(|(known, _)| *known != speech);
                 match outcome {
                     Outcome::Final(transcript) | Outcome::Partial(transcript, _)
                         if has_words(&transcript.text)
@@ -270,6 +276,7 @@ impl Peer {
                             recognizer,
                             transcript: &transcript,
                             hearing,
+                            left,
                             cut,
                         };
                         self.closed(now, shared, words);
@@ -277,6 +284,9 @@ impl Peer {
                     _ => {
                         if let Some(hearing) = hearing {
                             self.retire(shared, &hearing);
+                            if let Some(left) = left {
+                                shared.tell(Effect::PieceGone(left.id));
+                            }
                         }
                     }
                 }
@@ -331,9 +341,10 @@ impl Peer {
             return;
         }
         let pending = local.then(|| preview_text(text).into());
+        let left = self.left_by(speech);
         self.hearings.push(Hearing {
             speech,
-            id: shared.next_turn(),
+            id: left.map_or_else(|| shared.next_turn(), |piece| piece.id),
             recognizer,
             started: at,
             check: (!local).then(|| at.after(FIRST_PREVIEW_MS)),
@@ -344,8 +355,15 @@ impl Peer {
             pending,
             frozen: false,
             shown: None,
+            drawn: false,
             over: false,
         });
+    }
+
+    fn left_by(&self, speech: SpeechId) -> Option<Arc<Piece>> {
+        let mut left = self.left.iter();
+        left.find(|(known, _)| *known == speech)
+            .map(|(_, piece)| piece.clone())
     }
 
     fn early_told(&self, shared: &Shared) -> bool {
@@ -416,6 +434,7 @@ impl Peer {
                 kind: Kind::Preview,
                 version: 0,
                 plain: false,
+                at: 0,
                 source: Text {
                     text,
                     language: language.unwrap_or_else(|| AUTO.into()),
@@ -423,7 +442,6 @@ impl Peer {
                 context: entries(hearing.context.as_deref().unwrap_or_default()),
                 neighbours: Neighbours::default(),
                 absorbs: Vec::new(),
-                corrects: false,
                 since: now,
                 step: Step::Waiting,
             };
@@ -437,6 +455,7 @@ impl Peer {
             recognizer,
             transcript,
             hearing,
+            mut left,
             cut,
         } = words;
         let text = &*transcript.text;
@@ -450,8 +469,13 @@ impl Peer {
                 speaker: None,
             }];
         }
-        let found = groups(text, &transcript.languages, &said);
+        let found = groups(text, &transcript.languages, &said, joins);
         let mut first = None;
+        if joins || is_local(&recognizer.provider) {
+            first = left.as_ref().map(|piece| piece.id);
+        } else if let Some(left) = left.take() {
+            shared.tell(Effect::PieceGone(left.id));
+        }
         let mut meeting = None;
         if let Some(hearing) = hearing {
             self.drop_previews(shared, hearing.id);
@@ -498,9 +522,10 @@ impl Peer {
             };
             let early = meeting.take();
             let started = early.as_ref().map(|early| early.started);
-            let (context, shown, over) = early.map_or((None, None, false), |early| {
-                (early.context, early.shown, early.over)
+            let (context, shown, drawn, over) = early.map_or((None, None, true, false), |early| {
+                (early.context, early.shown, early.drawn, early.over)
             });
+            let shown = shown.or_else(|| left.take());
             let passage = Passage {
                 id: if index == 0 {
                     place
@@ -521,6 +546,8 @@ impl Peer {
                 cut,
                 absorbs: Vec::new(),
                 replaces: Vec::new(),
+                at: 0,
+                told_at: 0..0,
                 voice: self.colors.voice(&mark, false),
                 speaker: mark.speaker().cloned(),
                 mark,
@@ -530,6 +557,7 @@ impl Peer {
                 needs: Vec::new(),
                 original: !joins && shown.is_none(),
                 shown,
+                drawn,
                 whole: false,
                 over,
                 orphaned: false,
@@ -559,6 +587,7 @@ impl Peer {
         mut passage: Passage,
         neighbours: Neighbours,
     ) -> Option<(TurnId, Text)> {
+        self.last = None;
         let id = passage.id;
         let text: Arc<str> = passage.text.as_str().into();
         let language = spoken_in(shared, passage.language.as_deref());
@@ -572,6 +601,7 @@ impl Peer {
                 Answer {
                     turn: id,
                     version: 0,
+                    at: 0,
                     text,
                     absorbs: Vec::new(),
                     phase: TurnPhase::Complete,
@@ -587,11 +617,11 @@ impl Peer {
             kind: Kind::Final,
             version: 0,
             plain: true,
+            at: 0,
             source: source.clone(),
             context,
             neighbours,
             absorbs: Vec::new(),
-            corrects: false,
             since: now,
             step: Step::Waiting,
         });
@@ -647,10 +677,14 @@ impl Peer {
         next.needs.clear();
         next.orphaned = false;
         if next.origins.is_some() {
-            family = Some(self.revisable.join(family, id));
+            if kind != Kind::Repair {
+                next.at = self.revisable.end(family, &self.passages);
+            }
+            let translating = shared.settings.translating;
+            family = Some(self.revisable.join(family, id, translating));
         }
         self.last = Some(id);
-        self.forget_translations(&[id]);
+        self.forget_translations(|turn| turn == id);
         next.freeze_context(now, shared, kind);
         let language = spoken_in(shared, next.language.as_deref()).or(next.language.clone());
         shared
@@ -678,7 +712,14 @@ impl Peer {
             || last.origins.is_some()
                 && shared.translating()
                 && self.revisable.lives(last.id, &self.passages);
-        let length = letters(&last.text) + 1 + letters(&next.text);
+        let family = self.revisable.members(last.id);
+        let before = self
+            .passages
+            .iter()
+            .filter(|passage| passage.id == last.id || family.contains(&passage.id))
+            .map(|passage| letters(&passage.text))
+            .sum::<usize>();
+        let length = before + 1 + letters(&next.text);
         if !speakers || !revisable || length > LONGEST_TEXT {
             return Join::Apart;
         }
@@ -740,19 +781,21 @@ impl Peer {
         let Some(passage) = self.passage(id) else {
             return;
         };
-        let (version, absorbs) = (passage.version, passage.absorbs.clone());
+        let (version, at, absorbs) = (passage.version, passage.at, passage.absorbs.clone());
         let text: Arc<str> = passage.text.as_str().into();
         let context = entries(passage.context.as_deref().unwrap_or_default());
         let language = spoken_in(shared, passage.language.as_deref());
+        let translating = shared.translating() && (!corrects || self.revisable.is_translated(id));
         if passage.origins.is_some() {
             self.drop_jobs(shared, |job| job.turn == id);
         }
-        let Some(language) = language.filter(|_| shared.translating()) else {
+        let Some(language) = language.filter(|_| translating) else {
             self.accept(
                 shared,
                 Answer {
                     turn: id,
                     version,
+                    at,
                     text,
                     absorbs,
                     phase: TurnPhase::Complete,
@@ -766,11 +809,11 @@ impl Peer {
             kind,
             version,
             plain: false,
+            at,
             source: Text { text, language },
             context,
             neighbours: Neighbours::default(),
             absorbs,
-            corrects,
             since: now,
             step: Step::Waiting,
         });
@@ -809,7 +852,9 @@ impl Peer {
         let Some(hearing) = self.hearings.iter_mut().find(|known| known.id == job.turn) else {
             return;
         };
+        let local = is_local(&hearing.recognizer.provider);
         match result {
+            Ok(_) if local && !shared.translating() => {}
             Ok(translation) => {
                 let tracked =
                     is_revisable(&hearing.recognizer.provider) && shared.settings.peer_speakers;
@@ -839,9 +884,11 @@ impl Peer {
                     voice,
                 });
                 hearing.shown = Some(piece.clone());
+                hearing.drawn = shared.settings.captions;
+                self.left.retain(|(_, piece)| piece.id != job.turn);
                 shared.tell(Effect::Piece(piece));
             }
-            Err(failure) if !is_local(&hearing.recognizer.provider) => {
+            Err(failure) if !local => {
                 shared.tell(Effect::Failed {
                     channel: Channel::Peer,
                     turn: job.turn,
@@ -856,6 +903,7 @@ impl Peer {
         let Answer {
             turn,
             version,
+            at,
             text,
             absorbs,
             phase,
@@ -885,12 +933,22 @@ impl Peer {
         }
         passage.accepted = version;
         passage.whole = false;
+        let mut id = turn;
+        if state == TargetState::Cancelled && passage.shown.take_if(|piece| piece.preview).is_some()
+        {
+            shared.tell(Effect::PieceGone(turn));
+            passage.original = true;
+            id = shared.next_turn();
+        }
         let told = passage.turn(shared, &text, phase, state);
         let piece = Arc::new(Piece {
-            id: turn,
+            id,
             place: passage.place,
-            source: told.source.clone(),
-            heard: told.heard.clone(),
+            source: Text {
+                text: text.clone(),
+                language: told.source.language.clone(),
+            },
+            heard: passage.heard_in(&text, 0, text.len()),
             target,
             translation: translation.clone(),
             preview: false,
@@ -902,8 +960,10 @@ impl Peer {
         if !gone {
             passage.over = false;
             passage.shown = Some(piece.clone());
+            passage.drawn = shared.settings.captions;
         }
         passage.outcome = Some(told);
+        passage.told_at = at..at + text.len();
         if !gone {
             for id in &piece.absorbs {
                 if self.revisable.over(*id) {
@@ -925,26 +985,38 @@ impl Peer {
             if (settled || opens)
                 && let Some(turn) = passage.outcome.take()
             {
+                self.revisable.told(passage);
                 for replaced in passage.replaces.drain(..) {
                     shared.tell(Effect::Withdrawn(replaced));
                 }
                 shared.tell(Effect::Turn(turn));
                 passage.told = true;
             }
-            settled &= passage.settled;
+            settled &= passage.settled && passage.replaces.is_empty();
             if !settled && !passage.told {
                 break;
             }
         }
     }
 
-    pub fn seen(&mut self, piece: TurnId, seen: Seen) {
+    pub fn seen(&mut self, shared: &mut Shared, piece: TurnId, seen: Seen) {
         if seen == Seen::Over {
             self.revisable.over(piece);
         }
+        let left = self.left.iter().position(|(_, left)| left.id == piece);
         let mut hearings = self.hearings.iter_mut();
         if let Some(hearing) = hearings.find(|hearing| hearing.id == piece) {
-            hearing.over = seen == Seen::Over;
+            if left.is_none() {
+                hearing.over = seen == Seen::Over;
+            } else if seen == Seen::Over {
+                hearing.id = shared.next_turn();
+                for job in self.jobs.iter_mut().filter(|job| job.turn == piece) {
+                    job.turn = hearing.id;
+                }
+            }
+        }
+        if let Some(index) = left.filter(|_| seen == Seen::Over) {
+            self.left.swap_remove(index);
         }
         for passage in &mut self.passages {
             if passage.id == piece {
@@ -958,31 +1030,20 @@ impl Peer {
         }
     }
 
-    fn settle(&mut self, shared: &mut Shared, id: TurnId) {
-        if let Some(passage) = self.passage_mut(id) {
-            passage.settled = true;
-            self.publish(shared);
-        }
-    }
-
     pub fn service_replaced(&mut self, shared: &mut Shared) {
         let available = shared.service.is_some();
         let jobs = std::mem::take(&mut self.jobs);
-        for job in jobs {
-            let asked = match job.step {
-                Step::Asked { ticket, .. } => {
-                    shared.tell(Effect::StopTranslation(ticket));
-                    true
-                }
-                Step::Waiting => false,
-            };
+        for mut job in jobs {
+            let asked = job.asked();
+            if let Step::Asked { ticket, .. } = job.step {
+                shared.tell(Effect::StopTranslation(ticket));
+            }
             if job.kind == Kind::Preview {
                 continue;
-            } else if !job.plain {
-                self.settle(shared, job.turn);
-            } else if asked {
+            } else if asked && job.plain {
                 self.end_plain(shared, &job, TurnPhase::Cancelled, TargetState::Cancelled);
             } else if available {
+                job.step = Step::Waiting;
                 self.jobs.push(job);
             } else {
                 self.accept(
@@ -1001,9 +1062,24 @@ impl Peer {
         }
     }
 
+    pub fn start_over(&mut self, shared: &mut Shared) {
+        let cuts = std::mem::take(&mut self.cuts);
+        let mut left = std::mem::take(&mut self.left);
+        for hearing in self.hearings.iter_mut().filter(|hearing| !hearing.over) {
+            left.extend(hearing.shown.take().map(|piece| (hearing.speech, piece)));
+        }
+        self.cancel(shared);
+        self.cuts = cuts;
+        self.left = left;
+    }
+
     pub fn cancel(&mut self, shared: &mut Shared) {
         shared.tell(Effect::PiecesStopped);
-        for job in std::mem::take(&mut self.jobs) {
+        let jobs = std::mem::take(&mut self.jobs);
+        let repairs = jobs.iter().filter(|job| job.kind == Kind::Repair);
+        let repaired: Vec<TurnId> = repairs.map(Job::turn).collect();
+        self.revisable.break_off(&repaired, &mut self.passages);
+        for job in jobs {
             if let Step::Asked { ticket, .. } = job.step {
                 shared.tell(Effect::StopTranslation(ticket));
             }
@@ -1016,6 +1092,9 @@ impl Peer {
         }
         for passage in &mut self.passages {
             passage.settled = true;
+            if passage.outcome.is_none() {
+                passage.replaces.clear();
+            }
         }
         self.publish(shared);
         *self = Self {
@@ -1075,11 +1154,6 @@ impl Peer {
         };
         let mut plain = count(&self.jobs, true);
         let mut pieces = count(&self.jobs, false);
-        let corrected = self.jobs.iter().filter(|job| job.corrects && !job.asked());
-        let gone: Vec<TurnId> = corrected
-            .map(|job| job.turn)
-            .filter(|turn| self.gone(*turn))
-            .collect();
         for job in &mut self.jobs {
             let (running, limit) = if job.plain {
                 (&mut plain, limit)
@@ -1087,9 +1161,6 @@ impl Peer {
                 (&mut pieces, self.limits.pieces)
             };
             if job.asked() || *running >= limit {
-                continue;
-            }
-            if job.corrects && gone.contains(&job.turn) {
                 continue;
             }
             *running += 1;
@@ -1114,10 +1185,6 @@ impl Peer {
                 prompt: shared.settings.prompt.clone(),
                 neighbours: job.neighbours.clone(),
             }));
-        }
-        for turn in gone {
-            self.jobs.retain(|job| job.turn != turn || job.asked());
-            self.settle(shared, turn);
         }
     }
 
@@ -1198,6 +1265,7 @@ impl Peer {
 struct Answer {
     turn: TurnId,
     version: u32,
+    at: usize,
     text: Arc<str>,
     absorbs: Vec<TurnId>,
     phase: TurnPhase,
@@ -1217,6 +1285,7 @@ impl Job {
         Answer {
             turn: self.turn,
             version: self.version,
+            at: self.at,
             text: self.source.text,
             absorbs: self.absorbs,
             phase,
@@ -1282,15 +1351,17 @@ impl Passage {
         self.absorbs.push(next.id);
     }
 
+    fn heard_in(&self, text: &str, start: usize, end: usize) -> Arc<[LanguageRun]> {
+        if *self.text != *text {
+            return Arc::default();
+        }
+        let runs = cut_languages(&self.heard, start, end);
+        told_languages(runs, &self.recognizer.source)
+    }
+
     fn turn(&self, shared: &Shared, text: &str, phase: TurnPhase, state: TargetState) -> Arc<Turn> {
-        let bare = trimmed(text);
-        let start = bare.as_ptr() as usize - text.as_ptr() as usize;
-        let heard = if *self.text == *text {
-            let heard = cut_languages(&self.heard, start, start + bare.len());
-            told_languages(heard, &self.recognizer.source)
-        } else {
-            Arc::default()
-        };
+        let said = trimmed(text);
+        let start = said.as_ptr() as usize - text.as_ptr() as usize;
         Arc::new(Turn {
             id: self.id,
             place: self.place,
@@ -1298,10 +1369,10 @@ impl Passage {
             channel: Channel::Peer,
             origin: Origin::Spoken,
             source: Text {
-                text: bare.into(),
+                text: said.into(),
                 language: told_in(shared, self.language.as_ref()),
             },
-            heard,
+            heard: self.heard_in(text, start, start + said.len()),
             targets: vec![Target {
                 language: target(shared),
                 state,

@@ -9,6 +9,7 @@ use crate::context::Context;
 use crate::direct::Voices;
 use crate::own::Own;
 use crate::peer::Peer;
+use crate::speech::Gathering;
 use crate::text::trimmed;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -301,7 +302,7 @@ impl Conversation {
                 Channel::Peer => peer.recognized(now, shared, recognized),
             },
             Event::Voiced(channel, voiced) => voices.voiced(shared, channel, voiced),
-            Event::Seen { piece, seen } => peer.seen(piece, seen),
+            Event::Seen { piece, seen } => peer.seen(shared, piece, seen),
             Event::Answered { ticket, result } => {
                 let mut result = Some(result);
                 own.answered(shared, ticket, &mut result);
@@ -315,16 +316,23 @@ impl Conversation {
                 own.service_replaced(shared);
                 peer.service_replaced(shared);
             }
-            Event::Stopped(Channel::Own) => own.cancel(shared, false),
+            Event::Stopped(Channel::Own) => {
+                own.speech = Gathering::default();
+                own.cancel(shared, false);
+                voices.stopped(|channel| channel == Channel::Own);
+            }
             Event::Stopped(Channel::Peer) => {
                 peer.cancel(shared);
+                voices.stopped(|channel| channel == Channel::Peer);
                 shared.context.clear_peer();
             }
             Event::Cleared => {
                 shared.context.clear();
                 own.stop_composing(shared);
+                own.speech = Gathering::default();
                 own.cancel(shared, true);
                 peer.cancel(shared);
+                voices.stopped(|_| true);
             }
             Event::Tick => {}
         }
@@ -358,14 +366,16 @@ fn configured(shared: &mut Shared, own: &mut Own, peer: &mut Peer, settings: Arc
     let after = shared.settings.clone();
     if before.translating != after.translating {
         shared.context.clear();
+        peer.forget_translations(|_| true);
     }
     let languages = |settings: &Languages| (settings.source.clone(), settings.targets.clone());
     let changed = languages(&before.own) != languages(&after.own);
     if changed || before.own.detected != after.own.detected {
+        own.speech.start_over();
         own.cancel(shared, changed);
     }
     if before.peer != after.peer {
-        peer.cancel(shared);
+        peer.start_over(shared);
     }
 }
 

@@ -1,7 +1,9 @@
+use std::ops::Range;
 use std::sync::Arc;
 
 use puripuly_base::speech::{
-    Boundary, Outcome, Recognized, Recognizer, SegmentId, SourceLanguage, SpeechId, Transcript,
+    Boundary, Outcome, Recognized, Recognizer, SegmentId, SourceLanguage, Speaker, SpeakerRun,
+    SpeechId, Transcript,
 };
 use puripuly_base::{Channel, Failure, FailureCategory, Time};
 use puripuly_conversation::{Conversation, Event, Languages, Limits, Service, Settings};
@@ -84,6 +86,25 @@ pub fn said(text: &str) -> Transcript {
         text: text.into(),
         ..Transcript::default()
     }
+}
+
+pub fn runs(text: &str, labels: &[Option<&str>]) -> Arc<[SpeakerRun]> {
+    let mut start = 0;
+    let run = |(word, label): (&str, &Option<&str>)| {
+        let text: Range<usize> = start..start + word.len();
+        start = text.end;
+        SpeakerRun {
+            text,
+            speaker: label.map(|label| Speaker {
+                service: "elevenlabs_scribe".into(),
+                scope: "session".into(),
+                label: label.into(),
+            }),
+            spoken_ms: None,
+            overlaps: false,
+        }
+    };
+    text.split_inclusive(' ').zip(labels).map(run).collect()
 }
 
 pub fn guess(

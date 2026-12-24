@@ -425,7 +425,9 @@ impl crate::World for World {
             }
             Act::ChangeLanguages => {
                 self.left.languages -= 1;
-                self.forget_all();
+                self.revoke(|_| true);
+                let held = std::mem::take(&mut self.held);
+                self.banned.extend(held);
                 self.settings.own = languages("ja", &["fr"]);
                 self.configure()
             }

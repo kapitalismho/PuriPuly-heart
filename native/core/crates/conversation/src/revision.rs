@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::Arc;
 
 use puripuly_base::speech::{LanguageRun, SpeakerRun, SpeechId};
@@ -32,7 +33,9 @@ struct Commit {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Family {
     number: u64,
+    translated: bool,
     members: Vec<TurnId>,
+    lines: Vec<(TurnId, Range<usize>)>,
     leaving: Vec<(TurnId, bool)>,
 }
 
@@ -48,6 +51,24 @@ struct Part {
     group: Group,
     overlaps: Vec<usize>,
     changed: bool,
+}
+
+impl Family {
+    fn tell(&mut self, passage: &Passage) {
+        self.lines.retain(|(line, _)| !passage.is_told_as(*line));
+        self.lines.push((passage.id, passage.told_at.clone()));
+    }
+
+    fn fits(&self, passage: &Passage) -> bool {
+        let new = &passage.told_at;
+        self.lines.iter().all(|(line, old)| {
+            if passage.is_told_as(*line) {
+                new.start <= old.start && old.end <= new.end
+            } else {
+                old.end <= new.start || new.end <= old.start
+            }
+        })
+    }
 }
 
 impl Origins {
@@ -104,7 +125,69 @@ impl Revisable {
             .map(|family| family.number)
     }
 
-    pub fn join(&mut self, family: Option<u64>, id: TurnId) -> u64 {
+    pub fn members(&self, id: TurnId) -> &[TurnId] {
+        let mut families = self.families.iter();
+        let family = families.find(|family| family.members.contains(&id));
+        family.map_or(&[], |family| &family.members)
+    }
+
+    pub fn end(&self, family: Option<u64>, passages: &[Passage]) -> usize {
+        let family = self
+            .families
+            .iter()
+            .find(|known| Some(known.number) == family);
+        let members = family.map_or(&[][..], |family| &family.members);
+        let members = passages
+            .iter()
+            .filter(|passage| members.contains(&passage.id));
+        let ends = members.map(|passage| passage.at + passage.text.len());
+        ends.max().unwrap_or_default()
+    }
+
+    pub fn told(&mut self, passage: &Passage) {
+        let mut families = self.families.iter_mut();
+        if let Some(family) = families.find(|family| family.members.contains(&passage.id)) {
+            family.tell(passage);
+        }
+    }
+
+    pub fn break_off(&mut self, repaired: &[TurnId], passages: &mut [Passage]) {
+        for family in &mut self.families {
+            if !family
+                .members
+                .iter()
+                .any(|member| repaired.contains(member))
+            {
+                continue;
+            }
+            for passage in passages.iter_mut() {
+                if !family.members.contains(&passage.id) {
+                    continue;
+                }
+                let fits = family.fits(passage);
+                let Some(turn) = &mut passage.outcome else {
+                    continue;
+                };
+                if !fits {
+                    passage.outcome = None;
+                    continue;
+                }
+                let before = family.lines.iter();
+                let before = before.filter(|(_, line)| line.start < passage.told_at.start);
+                if let Some((before, _)) = before.max_by_key(|(_, line)| line.start) {
+                    Arc::make_mut(turn).after = Some(*before);
+                }
+                family.tell(passage);
+            }
+        }
+    }
+
+    pub fn is_translated(&self, id: TurnId) -> bool {
+        let mut families = self.families.iter();
+        families.any(|family| family.translated && family.members.contains(&id))
+    }
+
+    pub fn join(&mut self, family: Option<u64>, id: TurnId, translated: bool) -> u64 {
         let known = self
             .families
             .iter()
@@ -115,7 +198,9 @@ impl Revisable {
                 self.count += 1;
                 Family {
                     number: self.count,
+                    translated,
                     members: Vec::new(),
+                    lines: Vec::new(),
                     leaving: Vec::new(),
                 }
             }
@@ -266,8 +351,16 @@ impl Peer {
                 changed: content,
             } = part;
             let said = cut_said(&said, group.start, group.end);
+            passage.at = group.start;
             let known = shared.context.of(passage.id).cloned();
             let mut memory = None;
+            let before = revised.last().map(|last: &Passage| last.id);
+            if passage.after.is_some() {
+                passage.after = before;
+                if let Some(turn) = &mut passage.outcome {
+                    Arc::make_mut(turn).after = before;
+                }
+            }
             if content || passage.said != said {
                 let words = &text[group.start..group.end];
                 passage.mark = Mark::of(words, &said);
@@ -277,7 +370,6 @@ impl Peer {
                 passage.speaker = passage.mark.speaker().cloned();
                 passage.said = said;
                 if content {
-                    let before = revised.last().map(|last: &Passage| last.id);
                     passage.context = Some(rebuilt(&passage, &old, &overlaps, &memories, &changed));
                     passage.rewrite(&old, &overlaps, &kept, words, &group);
                     passage.heard = cut_languages(&heard, group.start, group.end);
@@ -294,7 +386,9 @@ impl Peer {
                         ..Piece::clone(shown)
                     });
                     passage.shown = Some(piece.clone());
-                    shared.tell(Effect::Piece(piece));
+                    if passage.drawn {
+                        shared.tell(Effect::Piece(piece));
+                    }
                 }
             }
             memories.push(
@@ -331,7 +425,7 @@ impl Peer {
         });
         let mut forgotten = members;
         forgotten.retain(|id| changed.contains(id) || !kept.contains(id));
-        self.forget_translations(&forgotten);
+        self.forget_translations(|turn| forgotten.contains(&turn));
         for id in changed {
             self.ask(now, shared, id, Kind::Repair, true);
         }
@@ -357,6 +451,10 @@ impl Peer {
 }
 
 impl Passage {
+    fn is_told_as(&self, line: TurnId) -> bool {
+        line == self.id || self.replaces.contains(&line)
+    }
+
     fn lives(&self) -> bool {
         if self.shown.is_some() {
             !self.over
@@ -434,7 +532,12 @@ fn regroup(old: &[Passage], ranges: &[(usize, usize)], text: &str, said: &[Said]
                 language: old[index].language.clone().unwrap_or_default(),
             })
             .collect();
-        let parts = groups(&text[start..end], &languages, &cut_said(said, start, end));
+        let parts = groups(
+            &text[start..end],
+            &languages,
+            &cut_said(said, start, end),
+            true,
+        );
         if parts.is_empty() {
             found.push(whole(index, end));
         }
@@ -481,8 +584,10 @@ fn arrange(
                     context: None,
                     absorbs: Vec::new(),
                     replaces: Vec::new(),
+                    told_at: 0..0,
                     needs: Vec::new(),
                     shown: None,
+                    drawn: false,
                     whole: false,
                     over: false,
                     orphaned: false,

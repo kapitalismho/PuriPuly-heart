@@ -40,6 +40,8 @@ pub enum Step {
 pub struct Goal {
     pub language: Arc<str>,
     pub exact: bool,
+    pub unchanged: bool,
+    pub missed: bool,
     pub step: Step,
 }
 
@@ -73,15 +75,22 @@ pub fn goals(text: &str, targets: &[Arc<str>]) -> Vec<Goal> {
         .map(|language| Goal {
             language: language.clone(),
             exact: true,
+            unchanged: true,
+            missed: false,
             step: Step::Unasked,
         })
         .collect()
 }
 
 impl Goal {
-    fn state(&self, held: bool) -> &TargetState {
+    fn undecided(&self) -> bool {
+        matches!(self.step, Step::Unasked | Step::Refused(_))
+    }
+
+    fn state(&self, open: bool, held: bool) -> &TargetState {
         match &self.step {
             Step::Done(state) if !held => state,
+            Step::Missed | Step::Refused(_) if open => &TargetState::Failed,
             _ => &TargetState::Pending,
         }
     }
@@ -102,7 +111,7 @@ impl Line {
         self.closed.is_some()
             && !self.admitted
             && !self.asking()
-            && self.goals.iter().any(|goal| goal.step == Step::Unasked)
+            && self.goals.iter().any(Goal::undecided)
     }
 
     pub fn deadline(&self) -> Option<Time> {
@@ -148,7 +157,11 @@ impl Line {
             let on_screen = matches!(&goal.step, Step::Done(state)
                 if self.shown.as_ref().is_some_and(|turn| turn.targets.get(index).is_some_and(|target| target.state == *state)));
             if !on_screen {
-                goal.step = Step::Done(TargetState::Cancelled);
+                goal.step = Step::Done(if goal.missed {
+                    TargetState::Failed
+                } else {
+                    TargetState::Cancelled
+                });
             }
         }
         self.ended = Some(TurnPhase::Cancelled);
@@ -160,6 +173,7 @@ impl Line {
         } else {
             self.phase()
         };
+        let open = self.closed.is_none();
         let unchanged = self.shown.as_ref().is_some_and(|turn| {
             turn.phase == phase
                 && turn.source == self.source
@@ -168,7 +182,7 @@ impl Line {
                     .targets
                     .iter()
                     .map(|target| &target.state)
-                    .eq(self.goals.iter().map(|goal| goal.state(held)))
+                    .eq(self.goals.iter().map(|goal| goal.state(open, held)))
         });
         if unchanged {
             return None;
@@ -190,7 +204,7 @@ impl Line {
                 .iter()
                 .map(|goal| Target {
                     language: goal.language.clone(),
-                    state: goal.state(held).clone(),
+                    state: goal.state(open, held).clone(),
                 })
                 .collect(),
             phase,

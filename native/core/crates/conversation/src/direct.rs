@@ -86,6 +86,10 @@ impl Voices {
         }
     }
 
+    pub fn stopped(&mut self, stopped: impl Fn(Channel) -> bool) {
+        self.0.retain(|known| !stopped(known.channel));
+    }
+
     fn open(&mut self, channel: Channel, voice: VoiceId) -> Option<&mut Voice> {
         self.0
             .iter_mut()
@@ -107,10 +111,8 @@ impl Voice {
         };
         let missing = if phase == TurnPhase::Open {
             TargetState::Pending
-        } else if (0..self.targets.len()).any(|index| translated(index).is_some()) {
-            TargetState::Failed
         } else {
-            TargetState::SourceOnly
+            TargetState::Failed
         };
         let targets = self
             .targets

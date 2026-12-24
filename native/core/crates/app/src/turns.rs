@@ -2,12 +2,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use puripuly_base::{Channel, Clock, Failure, FailureCategory, TurnId};
-use puripuly_captions::CaptionsHandle;
+use puripuly_captions::{CaptionsHandle, Lifecycle, Status};
+use puripuly_catalog::turn_identity;
 use puripuly_control::runtime::{Notice, Submission};
 use puripuly_conversation::{
     Conversation, Effect, Event, GiveUp, Kind, Limits, Refusal, Request, Service, Settings, Ticket,
     TypedLine, TypingReason,
 };
+use puripuly_host::{Circumstances, Failures};
 use puripuly_listening::Switch;
 use puripuly_translation::{self as translation, Request as Wanted, Translator};
 use puripuly_vrchat as vrchat;
@@ -36,6 +38,7 @@ pub struct Turns(mpsc::UnboundedSender<Order>);
 
 pub struct Listeners {
     pub journal: Journal,
+    pub failures: Failures,
     pub captions: CaptionsHandle,
     pub vrchat: vrchat::VrchatHandle,
     pub talk: Switch,
@@ -78,7 +81,8 @@ impl Turns {
         self.send(Order::Configure(settings));
     }
 
-    pub fn captions(&self, on: bool) {
+    pub fn captions(&self, status: &Status) {
+        let on = status.wanted && status.lifecycle != Lifecycle::Failed;
         self.send(Order::Captions(on));
     }
 
@@ -168,6 +172,7 @@ impl Owner {
                     ..settings
                 });
             }
+            Order::Captions(captions) if captions == self.settings.captions => {}
             Order::Captions(captions) => {
                 let settings = Settings::clone(&self.settings);
                 self.configure(Settings {
@@ -188,6 +193,7 @@ impl Owner {
             Order::Limit(translator) => self.translator = Some(translator),
             Order::Answered(ticket, result) => {
                 self.running.remove(&ticket);
+                self.listeners.journal.ended(ticket);
                 self.apply(Event::Answered { ticket, result });
             }
             Order::Close(_) => unreachable!("closing ends the loop"),
@@ -240,6 +246,7 @@ impl Owner {
         match effect {
             Effect::Translate(request) => self.translate(request),
             Effect::StopTranslation(ticket) => {
+                self.listeners.journal.ended(ticket);
                 if let Some(task) = self.running.remove(&ticket) {
                     task.abort();
                 }
@@ -283,11 +290,13 @@ impl Owner {
                     GiveUp::Overloaded => FailureCategory::Unavailable,
                     GiveUp::WaitedTooLong | GiveUp::NoAnswer => FailureCategory::Timeout,
                 };
-                let code = reason.code();
-                self.fail(
-                    channel,
-                    turn,
-                    Failure::new("translation", "translate", code, category),
+                self.listeners.failures.report_as(
+                    &Failure::new("translation", "translate", reason.code(), category),
+                    &Circumstances {
+                        channel: Some(channel),
+                        turn_id: Some(&turn_identity(turn)),
+                        ..Circumstances::default()
+                    },
                 );
             }
             Effect::Piece(piece) => self.listeners.captions.piece(piece),
@@ -355,5 +364,57 @@ impl Owner {
 
     fn tell(&self, notice: Notice) {
         let _ = self.listeners.control.send(notice);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use puripuly_base::Clock;
+    use puripuly_captions::{self as captions, Command, Guide, GuideRequest, Guides, Renderers};
+    use tokio::sync::mpsc;
+    use tokio::time::timeout;
+
+    use super::{Order, Turns};
+    use crate::parts::tell_captions;
+
+    struct NoGuides;
+
+    impl Guides for NoGuides {
+        fn guide(&self, _request: &GuideRequest) -> Guide {
+            Guide::None
+        }
+    }
+
+    #[tokio::test]
+    async fn captions_that_cannot_start_count_as_off() {
+        let settings = captions::Settings {
+            target: captions::Target::Desktop,
+            ..captions::Settings::default()
+        };
+        let clock = Clock::default();
+        let (captions, reports) = captions::start(captions::Setup {
+            renderers: Renderers::StandIn(Vec::new()),
+            ..captions::Setup::new(settings, Arc::new(NoGuides), clock)
+        });
+        let (orders, mut inbox) = mpsc::unbounded_channel();
+        let (notices, _notices) = mpsc::unbounded_channel();
+        tokio::spawn(tell_captions(
+            captions.clone(),
+            reports,
+            Turns(orders),
+            notices,
+        ));
+        captions.command(Command::Set(true)).await.unwrap();
+        let mut told = Vec::new();
+        while told.last() != Some(&false) {
+            let order = timeout(Duration::from_secs(5), inbox.recv()).await;
+            if let Some(Order::Captions(on)) = order.expect("captions that failed are off") {
+                told.push(on);
+            }
+        }
+        assert!(told[0]);
     }
 }
