@@ -34,6 +34,13 @@ export interface DailyReportPayload {
     keys_delivered_total: number;
     keys_delivered_discord: number;
     keys_delivered_qq: number;
+    discord_issue: {
+      started: number;
+      delivered: number;
+      slowest_ms: number | null;
+      slowest_stage: string | null;
+      slowest_stage_ms: number | null;
+    };
     model_usage: RelayDailyUsage;
   };
 }
@@ -108,6 +115,20 @@ export async function sendDailyReport(
             `keys_delivered=${summary.keys_delivered_total}`,
             `discord=${summary.keys_delivered_discord}`,
             `qq=${summary.keys_delivered_qq}`,
+          ].join('\n'),
+          inline: true,
+        },
+        {
+          name: 'Discord trial sign-ins',
+          value: [
+            `started=${summary.discord_issue.started}`,
+            `delivered=${summary.discord_issue.delivered}`,
+            ...(summary.discord_issue.slowest_ms === null
+              ? []
+              : [
+                  `slowest_ms=${summary.discord_issue.slowest_ms}`,
+                  `slowest_stage=${summary.discord_issue.slowest_stage} (${summary.discord_issue.slowest_stage_ms} ms)`,
+                ]),
           ].join('\n'),
           inline: true,
         },
