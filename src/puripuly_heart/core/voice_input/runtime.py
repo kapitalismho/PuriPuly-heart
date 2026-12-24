@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping, Sequence
 from typing import Literal
 from uuid import uuid4
 
@@ -176,6 +177,12 @@ class VoiceInputRuntime:
     def pulse(self, cue: Literal["ready", "applied", "check"]) -> None:
         if cue not in ("ready", "applied", "check"):
             raise ValueError("invalid haptic cue")
+        self._send({"type": "haptic", "cue": cue})
+
+    def show_text(self, lines: Sequence[str], locale: str) -> None:
+        self._send({"type": "notice", "lines": list(lines), "locale": locale})
+
+    def _send(self, command: Mapping[str, object]) -> None:
         session = self._session
         child = self._child
         if (
@@ -186,7 +193,7 @@ class VoiceInputRuntime:
             or child.returncode is not None
         ):
             return
-        process.send_haptic(child, cue)
+        process.send_command(child, command)
 
     async def close(self) -> None:
         self._closed = True

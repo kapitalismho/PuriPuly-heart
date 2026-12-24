@@ -3,8 +3,12 @@ mod stream;
 
 use clock::Clock;
 use puripuly_heart_voice_input::{
-    gesture::Hand,
-    haptic::{parse_command, Command, HapticCue, Schedule},
+    command::{parse_command, Command},
+    gesture::{Hand, Pose},
+    haptic::{HapticCue, Schedule},
+    notice::{place, Notice},
+    panel::Panel,
+    text::{self, Image},
     Attached, Fault, Input, NativeResult, Session, POLL, RETRY,
 };
 use std::{
@@ -57,7 +61,46 @@ fn options(args: &[String]) -> Result<Options, String> {
 
 enum Control {
     Haptic(HapticCue),
+    Notice(Option<Image>),
     Stop,
+}
+
+#[derive(Default)]
+struct Feedback {
+    schedule: Schedule,
+    notice: Option<Notice>,
+}
+
+impl Feedback {
+    fn accept(&mut self, control: Control, observing: bool) -> bool {
+        let now = Instant::now();
+        match control {
+            Control::Stop => return true,
+            Control::Haptic(cue) => if observing { self.schedule.cue(cue, now) },
+            Control::Notice(image) => self.notice = image.map(|image| Notice::new(image, now)),
+        }
+        false
+    }
+
+    fn present<'a>(
+        &mut self, session: &'a Session, panel: &mut Option<Panel<'a>>, hand: Hand,
+        view: Option<(u32, Pose, Pose)>,
+    ) -> NativeResult<()> {
+        let now = Instant::now();
+        let alpha = self.notice.as_ref().and_then(|notice| notice.alpha(now));
+        if alpha.is_none() { self.notice = None; }
+        if let (Some(notice), Some(alpha), Some((device, head, controller))) = (&mut self.notice, alpha, view) {
+            if let Some(placement) = place(hand, &head, &controller, text::HEIGHT_M) {
+                notice.look(now, placement.looking);
+                let panel = match panel {
+                    Some(panel) => panel,
+                    None => panel.insert(Panel::new(session)?),
+                };
+                return panel.show(notice, device, &placement, alpha);
+            }
+        }
+        panel.as_mut().map_or(Ok(()), Panel::hide)
+    }
 }
 
 fn fire_due(schedule: &mut Schedule, input: Option<&Input<'_>>) {
@@ -68,13 +111,13 @@ fn fire_due(schedule: &mut Schedule, input: Option<&Input<'_>>) {
     });
 }
 
-fn settle(control: &Receiver<Control>, timeout: Duration) -> bool {
+fn settle(control: &Receiver<Control>, feedback: &mut Feedback, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         match control.recv_timeout(remaining) {
-            Ok(Control::Stop) | Err(RecvTimeoutError::Disconnected) => return true,
-            Ok(Control::Haptic(_)) => {}
+            Ok(control) => if feedback.accept(control, false) { return true; },
+            Err(RecvTimeoutError::Disconnected) => return true,
             Err(RecvTimeoutError::Timeout) => return false,
         }
     }
@@ -82,7 +125,7 @@ fn settle(control: &Receiver<Control>, timeout: Duration) -> bool {
 
 fn pump(
     control: &Receiver<Control>,
-    schedule: &mut Schedule,
+    feedback: &mut Feedback,
     input: Option<&Input<'_>>,
     observing: bool,
     timeout: Duration,
@@ -91,32 +134,24 @@ fn pump(
     loop {
         loop {
             match control.try_recv() {
-                Ok(Control::Stop) | Err(TryRecvError::Disconnected) => return true,
-                Ok(Control::Haptic(cue)) => {
-                    if observing {
-                        schedule.cue(cue, Instant::now());
-                    }
-                }
+                Ok(control) => if feedback.accept(control, observing) { return true; },
+                Err(TryRecvError::Disconnected) => return true,
                 Err(TryRecvError::Empty) => break,
             }
         }
         if observing {
-            fire_due(schedule, input);
+            fire_due(&mut feedback.schedule, input);
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return false;
         }
         match control.recv_timeout(remaining) {
-            Ok(Control::Stop) | Err(RecvTimeoutError::Disconnected) => return true,
-            Ok(Control::Haptic(cue)) => {
-                if observing {
-                    schedule.cue(cue, Instant::now());
-                }
-            }
+            Ok(control) => if feedback.accept(control, observing) { return true; },
+            Err(RecvTimeoutError::Disconnected) => return true,
             Err(RecvTimeoutError::Timeout) => {
                 if observing {
-                    fire_due(schedule, input);
+                    fire_due(&mut feedback.schedule, input);
                 }
                 return false;
             }
@@ -135,11 +170,12 @@ fn poll(
     let mut stream = Stream::start(ms, clock_ms, |row| {
         rows.try_send(row).map_err(|e| io::Error::other(format!("voice input event stream unavailable: {e}")))
     }).map_err(|e| e.to_string())?;
+    let mut feedback = Feedback::default();
     loop {
-        if settle(&control, Duration::ZERO) { return Ok(()); }
+        if settle(&control, &mut feedback, Duration::ZERO) { return Ok(()); }
         let attached = Session::attach().and_then(|session| -> NativeResult<()> {
             let mut device = Attached::new(&session, hand, actions)?;
-            let mut schedule = Schedule::default();
+            let mut panel = None;
             loop {
                 let observing = match device.frame(&mut ()) {
                     Ok((buttons, distance)) => {
@@ -152,9 +188,14 @@ fn poll(
                     }
                     Err(fault) => return Err(fault),
                 };
-                if !observing { schedule.clear(); }
+                if !observing { feedback.schedule.clear(); }
+                let view = if observing { device.view() } else { None };
+                if feedback.present(&session, &mut panel, hand, view).is_err() {
+                    feedback.notice = None;
+                    panel = None;
+                }
                 let timeout = if observing { POLL } else { RETRY };
-                if pump(&control, &mut schedule, device.input.as_ref(), observing, timeout) {
+                if pump(&control, &mut feedback, device.input.as_ref(), observing, timeout) {
                     return Ok(());
                 }
             }
@@ -167,7 +208,7 @@ fn poll(
         };
         let ms = clock.sample().map_err(|e| e.to_string())?.0;
         stream.unavailable(ms, reason).map_err(|e| e.to_string())?;
-        if settle(&control, RETRY) { return Ok(()); }
+        if settle(&control, &mut feedback, RETRY) { return Ok(()); }
     }
 }
 
@@ -201,8 +242,13 @@ fn read_commands(control: Sender<Control>, done: Sender<Done>) {
                 return;
             }
             Ok(_) => match parse_command(&line) {
-                Ok(Command::Haptic(cue)) => {
-                    if control.send(Control::Haptic(cue)).is_err() { return; }
+                Ok(command) => {
+                    let command = match command {
+                        Command::Haptic(cue) => Control::Haptic(cue),
+                        Command::Notice { lines, .. } if lines.is_empty() => Control::Notice(None),
+                        Command::Notice { lines, locale } => Control::Notice(text::render(&lines, &locale).ok()),
+                    };
+                    if control.send(command).is_err() { return; }
                 }
                 Err(error) => {
                     let _ = done.send(Done::Stdin(Err(error)));

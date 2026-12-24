@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
+from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 
@@ -101,17 +102,14 @@ async def _discard_tail(stdout: asyncio.StreamReader) -> None:
             pass
 
 
-def send_haptic(child: asyncio.subprocess.Process, cue: str) -> bool:
+def send_command(child: asyncio.subprocess.Process, command: Mapping[str, object]) -> bool:
     writer = child.stdin
     if writer is None or writer.is_closing() or child.returncode is not None:
         return False
     if writer.transport.get_write_buffer_size() > _MAX_PIPE_BYTES:
         return False
     try:
-        writer.write(
-            json.dumps({"type": "haptic", "cue": cue}, separators=(",", ":")).encode("utf-8")
-            + b"\n"
-        )
+        writer.write(json.dumps(command, separators=(",", ":")).encode("utf-8") + b"\n")
     except OSError:
         return False
     return True

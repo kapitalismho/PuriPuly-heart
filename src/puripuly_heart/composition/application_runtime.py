@@ -2921,9 +2921,12 @@ def compose_application_runtime(
         if settings.require_committed().intent.voice_input.haptics:
             control.voice_input.pulse("applied" if cue == "turned_off" else cue)
 
+    def wrist_text(lines: tuple[str, ...]) -> None:
+        control.voice_input.show_text(lines, settings.require_committed().intent.ui.locale)
+
     voice_feedback = VoiceFeedbackOwner(
         receipt=control.operation_receipt,
-        notices=overlay_owner,
+        show=wrist_text,
         cues=(sound_cue, haptic_cue),
         localize=presentation.localize,
     )

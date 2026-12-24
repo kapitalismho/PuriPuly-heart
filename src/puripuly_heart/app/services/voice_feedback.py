@@ -1,17 +1,15 @@
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal
 
 logger = logging.getLogger(__name__)
 
 Cue = Literal["ready", "applied", "turned_off", "check"]
 Localize = Callable[..., str]
 
-DELIBERATE_CANCEL_REASONS = frozenset({"outside"})
 SILENT_TERMINATION_REASONS = frozenset(
     {
         "outside",
@@ -23,38 +21,11 @@ SILENT_TERMINATION_REASONS = frozenset(
         "host_stopping",
     }
 )
-PENDING_NOTICE_DELAY_S = 1.0
-READY_NOTICE_TTL_S = 8.0
-PENDING_NOTICE_TTL_S = 20.0
-CANCEL_NOTICE_TTL_S = 1.5
-OUTCOME_NOTICE_TTL_S = 4.0
-STATUS_NOTICE_TTL_S = 3.0
 _SUCCESS = frozenset({"applied", "noop"})
 _EXPLAINED_DECISIONS = frozenset({"classification_refused", "connect_voice_classifier"})
 _LANGUAGE_INTENTS = frozenset(
     {"set_lang_both", "set_self_target", "set_peer_source", "set_peer_auto", "set_self_dst2"}
 )
-
-
-@dataclass(frozen=True, slots=True)
-class Feedback:
-    cue: Cue | None
-    notice: str | None
-    ttl_s: float = OUTCOME_NOTICE_TTL_S
-
-
-class NoticeSink(Protocol):
-    def private_notice_available(self) -> bool: ...
-
-    def show_private_notice(self, text: str, *, ttl_s: float) -> None: ...
-
-    def clear_private_notice(self) -> None: ...
-
-
-def reason_text(reason: object, localize: Localize) -> str:
-    return localize(
-        f"voice.feedback.reason.{reason}", default=localize("voice.feedback.reason.default")
-    )
 
 
 def _language(code: object, localize: Localize) -> str:
@@ -137,30 +108,6 @@ def _used_current_settings(receipt: Mapping[str, object], lines: Sequence[GoalLi
         row["intent"] == "apply_preset" and row.get("status") not in _SUCCESS
         for row in receipt.get("goals", ())
     )
-
-
-def outcome_summary(receipt: Mapping[str, object], localize: Localize) -> str:
-    lines = receipt_lines(receipt, localize)
-    effects = [line.text for line in lines if line.status == "applied"]
-    problems = [line for line in lines if line.status not in _SUCCESS]
-    parts = effects[:2]
-    if problems:
-        problem = problems[0]
-        parts.append(
-            localize(
-                "voice.feedback.blocked",
-                item=problem.text,
-                reason=reason_text(problem.reason, localize),
-            )
-        )
-    if _used_current_settings(receipt, lines):
-        parts.append(localize("voice.feedback.using_current"))
-    if not parts:
-        status = receipt.get("status")
-        if status in _SUCCESS:
-            return localize("voice.feedback.done" if status == "applied" else "voice.feedback.noop")
-        return reason_text(receipt.get("reason"), localize)
-    return " · ".join(parts)
 
 
 def status_parts(observation: Mapping[str, object], localize: Localize) -> tuple[str, ...]:
@@ -282,49 +229,61 @@ def _done_cue(receipt: Mapping[str, object]) -> Cue:
     return "applied" if not requested or any(requested) else "turned_off"
 
 
-def execution_feedback(
-    receipt: Mapping[str, object], *, line_visible: bool, localize: Localize
-) -> Feedback:
+def execution_cue(receipt: Mapping[str, object]) -> Cue | None:
     status = receipt.get("status")
-    reason = receipt.get("reason")
-    if status == "cancelled" and reason in SILENT_TERMINATION_REASONS:
-        return Feedback(None, None)
-    observation = _status_only(receipt)
-    if observation is not None and status == "applied":
-        if line_visible:
-            notice = " · ".join(status_parts(observation, localize))
-            return Feedback(None, notice, STATUS_NOTICE_TTL_S)
-        return Feedback("check", None)
-    text = outcome_summary(receipt, localize) if line_visible else None
-    return Feedback(_done_cue(receipt) if status in _SUCCESS else "check", text)
+    if status == "cancelled" and receipt.get("reason") in SILENT_TERMINATION_REASONS:
+        return None
+    return _done_cue(receipt) if status in _SUCCESS else "check"
 
 
-def capture_feedback(
-    event: Mapping[str, object], *, line_visible: bool, localize: Localize
-) -> Feedback | None:
-    kind = event.get("kind")
-    reason = event.get("reason")
+def capture_cue(event: Mapping[str, object]) -> Cue | None:
+    kind, reason = event.get("kind"), event.get("reason")
     if kind == "capture_ready":
-        return Feedback(
-            "ready",
-            localize("voice.feedback.listening") if line_visible else None,
-            READY_NOTICE_TTL_S,
-        )
-    if kind == "cancelled" and reason in SILENT_TERMINATION_REASONS:
-        if reason in DELIBERATE_CANCEL_REASONS and line_visible:
-            return Feedback(None, localize("voice.feedback.canceled"), CANCEL_NOTICE_TTL_S)
-        return Feedback(None, None)
+        return "ready"
     if kind in {"cancelled", "failed"}:
-        return Feedback(
-            "check", reason_text(reason, localize) if line_visible else None, OUTCOME_NOTICE_TTL_S
-        )
+        return None if reason in SILENT_TERMINATION_REASONS else "check"
     if kind == "decision" and (
         reason == "input_lost" or event.get("status") in {"rejected", "unavailable"}
     ):
-        return Feedback(
-            "check", reason_text(reason, localize) if line_visible else None, OUTCOME_NOTICE_TTL_S
-        )
+        return "check"
     return None
+
+
+def status_text(observation: Mapping[str, object], localize: Localize) -> tuple[str, ...]:
+    languages = observation.get("languages") or {}
+    active = [
+        localize(f"voice.feedback.item.{key}")
+        for key, state in (observation.get("controls") or {}).items()
+        if state.get("effective")
+    ]
+    return (
+        localize(
+            "voice.feedback.status_languages",
+            source=_language(languages.get("self_source"), localize),
+            target=_language(languages.get("self_target"), localize),
+        ),
+        (
+            localize("voice.feedback.status_on", items=" · ".join(active))
+            if active
+            else localize("voice.feedback.status_all_off")
+        ),
+    )
+
+
+def failure_text(
+    event: Mapping[str, object], receipt: Mapping[str, object] | None, localize: Localize
+) -> tuple[str, ...]:
+    result = voice_result(event, receipt, localize)
+    if result is None:
+        return ()
+    failed = next((line for line in result.lines if line.kind == "failed"), None)
+    if failed is None:
+        return (result.note,) if result.note else ()
+    reason = failed.reason
+    if reason is None and receipt is not None and receipt_lines(receipt, localize):
+        reason = localize("voice.feedback.not_applied")
+    text = (failed.text, reason) if reason else (failed.text,)
+    return (" · ".join(text), result.note) if result.note else text
 
 
 class VoiceFeedbackOwner:
@@ -333,26 +292,23 @@ class VoiceFeedbackOwner:
         self,
         *,
         receipt: Callable[[str | None], dict | None],
-        notices: NoticeSink | None,
+        show: Callable[[tuple[str, ...]], None],
         cues: Sequence[Callable[[Cue], None]],
         localize: Localize,
     ) -> None:
         self._receipt = receipt
-        self._notices = notices
+        self._show = show
         self._cues = tuple(cues)
         self._localize = localize
         self._current: tuple[str, int, int] | None = None
-        self._pending: asyncio.TimerHandle | None = None
-        self._notice_shown = False
+        self._failures = 0
+        self._shown = False
 
     def observe(self, event: dict) -> None:
         try:
             self._observe(event)
         except Exception:
             logger.exception("Voice feedback failed")
-
-    def _line_visible(self) -> bool:
-        return self._notices is not None and self._notices.private_notice_available()
 
     def _key(self, event: Mapping[str, object]) -> tuple[str, int, int] | None:
         session = event.get("session")
@@ -364,8 +320,6 @@ class VoiceFeedbackOwner:
         current = self._current
         if current is not None and current[0] == key[0] and key[1:] < current[1:]:
             return False
-        if key != current:
-            self._cancel_pending()
         self._current = key
         return True
 
@@ -375,62 +329,35 @@ class VoiceFeedbackOwner:
         brushed = kind == "cancelled" and event.get("reason") == "brush"
         if key is None or brushed or not self._accept(key):
             return
-        if kind == "capture_ended":
-            self._schedule_pending(key)
-            return
+        receipt: Mapping[str, object] | None = None
         if kind == "execution":
             if not event.get("terminal"):
                 return
-            self._cancel_pending()
             receipt = self._receipt(event.get("operation_id")) or event
-            self._deliver(
-                execution_feedback(
-                    receipt, line_visible=self._line_visible(), localize=self._localize
-                )
-            )
+            cue = execution_cue(receipt)
+        else:
+            cue = capture_cue(event)
+        if cue is None:
             return
-        feedback = capture_feedback(
-            event, line_visible=self._line_visible(), localize=self._localize
-        )
-        if feedback is None:
-            return
-        if kind != "capture_ready":
-            self._cancel_pending()
-        self._deliver(feedback)
+        for play in self._cues:
+            try:
+                play(cue)
+            except Exception:
+                logger.exception("Voice feedback cue failed")
+        self._write(self._text(cue, event, receipt))
 
-    def _schedule_pending(self, key: tuple[str, int, int]) -> None:
-        self._cancel_pending()
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        self._pending = loop.call_later(PENDING_NOTICE_DELAY_S, self._show_pending, key)
+    def _text(
+        self, cue: Cue, event: Mapping[str, object], receipt: Mapping[str, object] | None
+    ) -> tuple[str, ...]:
+        if cue == "check":
+            self._failures += 1
+            return failure_text(event, receipt, self._localize) if self._failures > 1 else ()
+        if cue != "ready":
+            self._failures = 0
+        observation = _status_only(receipt) if receipt is not None else None
+        return status_text(observation, self._localize) if observation else ()
 
-    def _cancel_pending(self) -> None:
-        if self._pending is not None:
-            self._pending.cancel()
-            self._pending = None
-
-    def _show_pending(self, key: tuple[str, int, int]) -> None:
-        self._pending = None
-        if self._current == key and self._line_visible():
-            self._show(self._localize("voice.feedback.pending"), PENDING_NOTICE_TTL_S)
-
-    def _deliver(self, feedback: Feedback) -> None:
-        if feedback.cue is not None:
-            for cue in self._cues:
-                try:
-                    cue(feedback.cue)
-                except Exception:
-                    logger.exception("Voice feedback cue failed")
-        if feedback.notice:
-            self._show(feedback.notice, feedback.ttl_s)
-        elif self._notice_shown and self._notices is not None:
-            self._notices.clear_private_notice()
-            self._notice_shown = False
-
-    def _show(self, text: str, ttl_s: float) -> None:
-        if self._notices is None:
-            return
-        self._notices.show_private_notice(text, ttl_s=ttl_s)
-        self._notice_shown = True
+    def _write(self, text: tuple[str, ...]) -> None:
+        if text or self._shown:
+            self._show(text)
+            self._shown = bool(text)

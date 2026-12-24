@@ -1,7 +1,11 @@
+pub mod command;
 pub mod gesture;
 pub mod haptic;
+pub mod notice;
+pub mod panel;
+pub mod text;
 
-use gesture::{temple_distance_m, Hand};
+use gesture::{temple_distance_m, Hand, Pose};
 use haptic::HapticPulse;
 pub use openvr_sys as vr;
 use std::ffi::{c_char, CStr, CString};
@@ -401,6 +405,15 @@ impl<'a> Attached<'a> {
         }
         if interrupted && self.authority.take().is_some() { return Err(Fault::Wait("focus_or_device_transition".into())); }
         Ok(())
+    }
+
+    pub fn view(&self) -> Option<(u32, Pose, Pose)> {
+        let controller = self.authority.as_ref()?.controller;
+        let [head, hand] = [0, controller as usize].map(|device| {
+            let pose = &self.poses[device];
+            pose.bPoseIsValid.then_some(pose.mDeviceToAbsoluteTracking.m)
+        });
+        Some((controller, head?, hand?))
     }
 
     pub fn frame(&mut self, diagnostics: &mut impl Diagnostics) -> NativeResult<((bool, bool), Option<f32>)> {
