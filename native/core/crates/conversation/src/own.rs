@@ -275,9 +275,8 @@ impl Own {
                         Step::Done(TargetState::Cancelled)
                     }
                     Step::Asked { early: false, .. } => Step::Done(TargetState::Failed),
-                    Step::Asked { .. } if line.closed.is_none() => Step::Missed,
-                    Step::Refused(_) => Step::Missed,
-                    Step::Asked { .. } => Step::Unasked,
+                    Step::Asked { .. } | Step::Refused(_) if line.closed.is_none() => Step::Missed,
+                    Step::Asked { .. } | Step::Refused(_) => Step::Unasked,
                     _ => continue,
                 };
             }

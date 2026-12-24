@@ -54,7 +54,7 @@ module peer {
   }
 
   type Speech = { id: int, ended: bool }
-  type Family = { labels: List[int], translated: bool, leaving: int -> bool }
+  type Family = { labels: List[int], translated: bool, leaving: int -> bool, outdated: Set[int] }
 
   type Core = {
     now: int,
@@ -82,6 +82,7 @@ module peer {
   pure val Failed = -1
   pure val Expired = -2
   pure val SourceOnly = -3
+  pure val Cancelled = -4
   pure val Never = -1
 
   pure val Long = 1000
@@ -102,6 +103,7 @@ module peer {
   var stopped: Set[int]
   var read: Set[int]
   var departed: Set[int]
+  var said: Set[int]
 
   pure def each(l: List[a], f: (a) => b): List[b] = l.foldl([], (r, x) => r.append(f(x)))
   pure def any_(l: List[a], p: (a) => bool): bool = l.foldl(false, (r, x) => r or p(x))
@@ -167,8 +169,17 @@ module peer {
 
   pure def isOver(p: Piece): bool = p.settled and (p.outcome != [] or p.replaces == Set())
 
+  pure def awaitsCorrection(s: Core, i: int): bool = s.corrects and s.pieces.indices().exists(k => and {
+    k <= i,
+    s.pieces[k].speech == s.pieces[i].speech,
+    s.pieces[k].accepted < s.pieces[k].version,
+  })
+
+  pure def shutsGate(s: Core, i: int): bool =
+    not(s.pieces[i].isOver()) or (s.pieces[i].outcome != [] and s.awaitsCorrection(i))
+
   pure def publish(s: Core): Core = {
-    val open = s.pieces.indices().filter(i => not(s.pieces[i].isOver()))
+    val open = s.pieces.indices().filter(i => s.shutsGate(i))
     val until = open.fold(s.pieces.length(), (a, b) => if (a < b) a else b)
     range(0, until).foldl(s, (r, i) => {
       val p = r.pieces[i]
@@ -176,8 +187,16 @@ module peer {
       else {
         val kept = r.lines.select(l => not(p.replaces.contains(l.id)))
         val line = { id: p.id, text: p.outcome[0].text, result: p.outcome[0].result }
+        val overlapping = kept.select(l => l.id != p.id and l.text.words().intersect(line.text.words()) != Set())
         {
           ...r,
+          families:
+            if (not(r.families.keys().contains(p.speech))) r.families
+            else {
+              val family = r.families.get(p.speech)
+              val old = family.outdated.filter(id => not(p.isToldAs(id)))
+              r.families.set(p.speech, { ...family, outdated: old.union(overlapping.each(l => l.id).words()) })
+            },
           lines: kept.recorded(line, p.after),
           pieces: r.pieces.replaceAt(i, { ...p, outcome: [], replaces: Set() }),
         }
@@ -300,7 +319,13 @@ module peer {
       stopped' = stopped.union(c.open.map(x => x.id).exclude(settled.open.map(x => x.id)).exclude(answered)),
       read' = read,
       departed' = departed,
+      said' = said.union(settled.lines.gather(l => l.text).words()).union(c.cutOff(settled)),
     }
+  }
+
+  pure def cutOff(before: Core, after: Core): Set[int] = {
+    val speeches = before.families.keys().filter(x => before.isRepaired(x) and not(after.families.keys().contains(x)))
+    before.pieces.select(p => speeches.contains(p.speech)).gather(p => p.text).words()
   }
 
   action init = all {
@@ -314,6 +339,7 @@ module peer {
     stopped' = Set(),
     read' = Set(),
     departed' = Set(),
+    said' = Set(),
   }
 
   action begin: bool = all {
@@ -458,7 +484,7 @@ module peer {
     val found = if (c.corrects) groups(text, labels) else [text]
     val s = {
       ...c.without(speech.id),
-      families: if (c.corrects) c.families.put(speech.id, { labels: labels, translated: c.enabled, leaving: Map() })
+      families: if (c.corrects) c.families.put(speech.id, { labels: labels, translated: c.enabled, leaving: Map(), outdated: Set() })
         else c.families,
     }
     val plain = not(c.corrects or c.translating())
@@ -605,6 +631,7 @@ module peer {
       asks' = asks,
       stopped' = stopped,
       departed' = departed,
+      said' = said,
     }
   }
 
@@ -631,6 +658,7 @@ module peer {
       stopped' = stopped,
       read' = read,
       departed' = departed.union(Set(piece)),
+      said' = said,
     }
   }
 
@@ -659,33 +687,81 @@ module peer {
     s.pieces.indices().exists(i => s.pieces[i].speech == speech and
       s.jobs.indices().exists(k => s.jobs[k].kind == "repair" and s.jobs[k].piece == s.pieces[i].id))
 
-  pure def brokenOff(s: Core): List[Piece] = {
-    val kept = s.pieces.foldl({ lines: s.lines, pieces: [] }, (r, p) =>
+  pure def isToldAs(p: Piece, id: int): bool = id == p.id or p.replaces.contains(id)
+
+  pure def toldWords(lines: List[Line]): Set[int] = lines.gather(l => l.text).words()
+
+  pure def untold(p: Piece, lines: List[Line]): List[List[int]] = {
+    val known = lines.toldWords()
+    p.text.foldl({ found: [], open: [] }, (r, w) =>
+      if (not(known.contains(w))) { ...r, open: r.open.append(w) }
+      else { found: if (r.open == []) r.found else r.found.append(r.open), open: [] })
+      .closeRun()
+  }
+
+  pure def closeRun(r: { found: List[List[int]], open: List[int] }): List[List[int]] =
+    if (r.open == []) r.found else r.found.append(r.open)
+
+  pure def outdatedLines(s: Core): Set[int] =
+    s.families.keys().fold(Set(), (r, x) => r.union(s.families.get(x).outdated))
+
+  pure def brokenOff(s: Core): Core = {
+    val old = s.families.keys().filter(x => s.isRepaired(x)).map(x => s.families.get(x).outdated).flatten()
+    val current = s.lines.select(l => not(old.contains(l.id)))
+    val held = s.pieces.foldl({ lines: current, pieces: [] }, (r, p) =>
       if (p.outcome == [] or not(s.corrects and s.isRepaired(p.speech))) { ...r, pieces: r.pieces.append(p) }
       else {
         val text = p.outcome[0].text
-        val lines = r.lines.select(l => speechOf(l.text[0]) == p.speech)
-        val fits = lines.indices().forall(i =>
-          if (lines[i].id == p.id or p.replaces.contains(lines[i].id)) lines[i].text.words().subseteq(text.words())
-          else lines[i].text.words().intersect(text.words()) == Set())
+        val fits = r.lines.indices().forall(i =>
+          if (p.isToldAs(r.lines[i].id)) r.lines[i].text.words().subseteq(text.words())
+          else r.lines[i].text.words().intersect(text.words()) == Set())
         if (not(fits)) { ...r, pieces: r.pieces.append({ ...p, outcome: [] }) }
         else {
-          val before = lines.select(l => word(l.text[0]) < word(text[0]))
-          val after = if (before == []) p.after else before[before.length() - 1].id
-          {
-            lines: r.lines.select(l => l.id != p.id and not(p.replaces.contains(l.id)))
-              .append({ id: p.id, text: text, result: p.outcome[0].result }),
-            pieces: r.pieces.append({ ...p, after: after }),
-          }
+          lines: r.lines.select(l => not(p.isToldAs(l.id)))
+            .append({ id: p.id, text: text, result: p.outcome[0].result }),
+          pieces: r.pieces.append(p),
         }
       })
-    kept.pieces
+    val whole = held.pieces.foldl({ ids: s.ids, lines: held.lines, pieces: [] }, (r, p) =>
+      if (not(s.corrects and s.isRepaired(p.speech))) { ...r, pieces: r.pieces.append(p) }
+      else {
+        val parts = p.untold(held.lines).foldl({ ids: r.ids, lines: r.lines, pieces: [] }, (x, text) => {
+          val used = x.lines.indices().exists(i => x.lines[i].id == p.id)
+          val id = if (used) x.ids + 1 else p.id
+          {
+            ids: if (used) id else x.ids,
+            lines: x.lines.append({ id: id, text: text, result: Cancelled }),
+            pieces: x.pieces.append({
+              ...p, id: id, text: text, replaces: Set(), outcome: [{ text: text, result: Cancelled }],
+            }),
+          }
+        })
+        val first = if (p.outcome == []) None else word(p.outcome[0].text[0])
+        val before = parts.pieces.select(x => p.outcome == [] or word(x.text[0]) < first)
+        val behind = parts.pieces.select(x => p.outcome != [] and word(x.text[0]) > first)
+        { ...parts, pieces: r.pieces.concat(before).concat(if (p.outcome == []) [] else [p]).concat(behind) }
+      })
+    val placed = whole.pieces.each(p =>
+      if (p.outcome == [] or not(s.corrects and s.isRepaired(p.speech))) p
+      else {
+        val before = whole.lines.select(l =>
+          speechOf(l.text[0]) == p.speech and word(l.text[0]) < word(p.outcome[0].text[0]))
+        { ...p, after: before.foldl({ id: None, word: Never }, (r, l) =>
+          if (word(l.text[0]) > r.word) { id: l.id, word: word(l.text[0]) } else r).id }
+      })
+    {
+      ...s,
+      ids: whole.ids,
+      pieces: placed,
+      lines: s.lines.select(l => not(old.contains(l.id)) or whole.lines.indices().exists(i => whole.lines[i].id == l.id)),
+    }
   }
 
   pure def cancel(s: Core): Core = {
     val left = s.brokenOff()
-    val settled = left.each(p => { ...p, settled: true, replaces: if (p.outcome == []) Set() else p.replaces })
-    val ended = { ...s, pieces: settled }.publish()
+    val settled = left.pieces.each(p =>
+      { ...p, settled: true, accepted: p.version, replaces: if (p.outcome == []) Set() else p.replaces })
+    val ended = { ...left, pieces: settled }.publish()
     {
       ...ended,
       hearings: [], left: Map(), pieces: [], families: Map(), last: None, jobs: [],
@@ -775,11 +851,17 @@ module peer {
   val inOrder = c.lines.indices().forall(i => i == 0 or word(c.lines[i - 1].text[0]) <= word(c.lines[i].text[0]))
 
   val saidOnce = {
-    val speeches = c.pieces.each(p => p.speech).words()
-    val spoken = c.lines.select(l => speeches.contains(speechOf(l.text[0]))).gather(l => l.text)
-    c.finals() == [] implies and {
+    val old = c.outdatedLines()
+    val spoken = c.lines.select(l => not(old.contains(l.id))).gather(l => l.text)
+    val missing = said.union(c.pieces.gather(p => p.text).words()).exclude(spoken.words())
+    and {
       spoken.length() == spoken.words().size(),
-      c.pieces.gather(p => p.text).words().exclude(spoken.words()) == Set(),
+      old.forall(id => c.pieces.indices().exists(i =>
+        c.pieces[i].isToldAs(id) and (c.pieces[i].accepted < c.pieces[i].version or c.pieces[i].outcome != []))),
+      missing.forall(w => c.pieces.indices().exists(i => and {
+        c.pieces[i].text.words().contains(w),
+        not(c.pieces[i].settled) or c.pieces[i].accepted < c.pieces[i].version or c.pieces[i].outcome != [],
+      })),
     }
   }
 
@@ -813,7 +895,7 @@ module peer {
   }
 
   val gateOpens = c.pieces.indices().forall(i =>
-    c.pieces[i].outcome == [] or range(0, i).foldl(false, (r, k) => r or not(c.pieces[k].isOver())))
+    c.pieces[i].outcome == [] or c.pieces.indices().exists(k => k <= i and c.shutsGate(k)))
 
   val withinLimits = c.running() <= SLOTS and c.hearings.length() <= HEARINGS
 
@@ -837,5 +919,10 @@ module peer {
   observation lateAnswer = stopped != Set()
   observation keptAway = c.lines.any_(l => l.result > 0 and departed.contains(l.id))
   observation leftBehind = c.left != Map()
+  observation cutOffWords = c.lines.any_(l => l.result == Cancelled)
+  observation cutOffBetweenLines = c.lines.indices().exists(i => and {
+    c.lines[i].result == Cancelled,
+    i > 0 and speechOf(c.lines[i - 1].text[0]) == speechOf(c.lines[i].text[0]) and c.lines[i - 1].result > 0,
+  })
   observation middleCorrected = c.pieces.length() >= 3 and c.corrects and c.lines.length() >= 3
 }

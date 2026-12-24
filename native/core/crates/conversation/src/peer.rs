@@ -29,6 +29,7 @@ const PIECE_ANSWER_MS: u64 = 30_000;
 const PLAIN_ANSWER_MS: u64 = 60_000;
 const PLAIN_WAIT_MS: u64 = 12_000;
 const MOST_HEARINGS: usize = 2;
+pub const CAPTION_MS: u64 = 8_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Hearing {
@@ -76,6 +77,7 @@ pub struct Passage {
     pub needs: Vec<TurnId>,
     pub shown: Option<Arc<Piece>>,
     pub drawn: bool,
+    pub unseen: bool,
     pub original: bool,
     pub whole: bool,
     pub over: bool,
@@ -180,7 +182,10 @@ impl Peer {
     fn gone(&self, id: TurnId) -> bool {
         self.passage(id).is_some_and(|passage| {
             passage.origins.is_some()
-                && (passage.orphaned || passage.over || !self.revisable.lives(id, &self.passages))
+                && (passage.orphaned
+                    || passage.over
+                    || passage.unseen
+                    || !self.revisable.lives(id, &self.passages))
         })
     }
 
@@ -558,6 +563,7 @@ impl Peer {
                 original: !joins && shown.is_none(),
                 shown,
                 drawn,
+                unseen: false,
                 whole: false,
                 over,
                 orphaned: false,
@@ -676,6 +682,7 @@ impl Peer {
         next.version += 1;
         next.needs.clear();
         next.orphaned = false;
+        next.unseen = false;
         if next.origins.is_some() {
             if kind != Kind::Repair {
                 next.at = self.revisable.end(family, &self.passages);
@@ -980,9 +987,15 @@ impl Peer {
 
     pub fn publish(&mut self, shared: &mut Shared) {
         let mut settled = true;
+        let mut corrected = None;
         for passage in &mut self.passages {
             let opens = !passage.told && !passage.settled;
-            if (settled || opens)
+            let family = self.revisable.of(passage.id);
+            if passage.accepted < passage.version {
+                corrected = family;
+            }
+            let held = family.is_some() && family == corrected;
+            if (settled && !held || opens)
                 && let Some(turn) = passage.outcome.take()
             {
                 self.revisable.told(passage);
@@ -992,7 +1005,7 @@ impl Peer {
                 shared.tell(Effect::Turn(turn));
                 passage.told = true;
             }
-            settled &= passage.settled && passage.replaces.is_empty();
+            settled &= passage.settled && passage.replaces.is_empty() && passage.outcome.is_none();
             if !settled && !passage.told {
                 break;
             }
@@ -1078,7 +1091,8 @@ impl Peer {
         let jobs = std::mem::take(&mut self.jobs);
         let repairs = jobs.iter().filter(|job| job.kind == Kind::Repair);
         let repaired: Vec<TurnId> = repairs.map(Job::turn).collect();
-        self.revisable.break_off(&repaired, &mut self.passages);
+        let passages = std::mem::take(&mut self.passages);
+        self.passages = self.revisable.break_off(shared, &repaired, passages);
         for job in jobs {
             if let Step::Asked { ticket, .. } = job.step {
                 shared.tell(Effect::StopTranslation(ticket));
@@ -1092,6 +1106,7 @@ impl Peer {
         }
         for passage in &mut self.passages {
             passage.settled = true;
+            passage.accepted = passage.version;
             if passage.outcome.is_none() {
                 passage.replaces.clear();
             }
@@ -1359,7 +1374,13 @@ impl Passage {
         told_languages(runs, &self.recognizer.source)
     }
 
-    fn turn(&self, shared: &Shared, text: &str, phase: TurnPhase, state: TargetState) -> Arc<Turn> {
+    pub fn turn(
+        &self,
+        shared: &Shared,
+        text: &str,
+        phase: TurnPhase,
+        state: TargetState,
+    ) -> Arc<Turn> {
         let said = trimmed(text);
         let start = said.as_ptr() as usize - text.as_ptr() as usize;
         Arc::new(Turn {

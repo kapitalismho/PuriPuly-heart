@@ -453,9 +453,7 @@ class Room:
         more: dict[str, Any] = {}
         lineage = self.pieces[line].lineage
         others = [
-            other
-            for other in final[-4:]
-            if other != line and self.pieces[other].lineage is lineage
+            other for other in final[-4:] if other != line and self.pieces[other].lineage is lineage
         ]
         if others and self.choose.random() < 0.4:
             other = self.choose.choice(others)
@@ -473,9 +471,7 @@ class Room:
     async def recolor(self) -> None:
         from puripuly_heart.core.overlay.sink import PeerCaptionRevision, TranslationFinal
 
-        final = [
-            line for line in self.visible_pieces() if self.pieces[line].lineage is not None
-        ]
+        final = [line for line in self.visible_pieces() if self.pieces[line].lineage is not None]
         if not final:
             return
         line = self.choose.choice(final)
@@ -538,7 +534,11 @@ class Room:
 
         self.projection._dashboard_order("self", UUID(int=line))
         current = self.projection._self_presentation_authority
-        if current is None or current.order_watermark is None or (0, line) > current.order_watermark:
+        if (
+            current is None
+            or current.order_watermark is None
+            or (0, line) > current.order_watermark
+        ):
             self.projection._set_non_direct_self_authority(
                 _SelfPresentationAuthority((0, line), UUID(int=line))
             )
@@ -584,9 +584,7 @@ class Room:
                     target_language="en",
                 )
             )
-        await self.emit(
-            UtteranceClosed(**self.fields(line, "self"), is_final=translated)
-        )
+        await self.emit(UtteranceClosed(**self.fields(line, "self"), is_final=translated))
 
     async def spoken(self) -> None:
         from puripuly_heart.domain.events import SelfTurnPresentation, SelfTurnTargetPresentation
@@ -770,7 +768,8 @@ class Room:
                 (line, part)
                 for line in range(1, self.last + 1)
                 for part in range(1 if block.channel == "self" else 24)
-                if unit == (UUID(int=line) if part == 0 else uuid5(UUID(int=line), f"fragment:{part}"))
+                if unit
+                == (UUID(int=line) if part == 0 else uuid5(UUID(int=line), f"fragment:{part}"))
             )
 
             def words(name: str) -> list[Any] | None:
@@ -809,9 +808,7 @@ class Room:
             "blocks": blocks,
             "lower": snapshot.lower_slot,
             "divider": snapshot.speaker_divider,
-            "held": sorted(
-                line for line in self.pieces if ("peer", UUID(int=line)) in entries
-            ),
+            "held": sorted(line for line in self.pieces if ("peer", UUID(int=line)) in entries),
             "whole": sorted(
                 line
                 for line, known in self.pieces.items()
@@ -837,7 +834,11 @@ async def everything(seed: int) -> list[dict[str, Any]]:
         step = await room.step()
         if step["events"]:
             steps.append(
-                {name: value for name, value in step.items() if name == "events" or shown.get(name) != value}
+                {
+                    name: value
+                    for name, value in step.items()
+                    if name == "events" or shown.get(name) != value
+                }
             )
             shown = step
     await room.presenter.close()

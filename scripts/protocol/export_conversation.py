@@ -120,7 +120,7 @@ class Log:
         return [entry for stops, run in runs for entry in (sorted(run) if stops else run)]
 
 
-def backend_for(log: Log, count: int = 0) -> Any:
+def backend_for(log: Log, count: int = 0, insists: bool = False) -> Any:
     from puripuly_heart.core.translation_backend import TranslationBackend
     from puripuly_heart.domain.models import Translation
 
@@ -128,6 +128,7 @@ def backend_for(log: Log, count: int = 0) -> Any:
         def __init__(self) -> None:
             self.waiting: dict[int, asyncio.Future[str | None]] = {}
             self.count = count
+            self.insists = insists
 
         async def translate(self, request: Any) -> Translation:
             self.count += 1
@@ -169,7 +170,7 @@ def backend_for(log: Log, count: int = 0) -> Any:
     return Backend()
 
 
-def insist(insists: bool) -> None:
+def insist() -> None:
     """Take a failed early translation as final, as only Index-Translate does."""
     from puripuly_heart.core.orchestrator.translation_request import (
         TerminalTranslationFailure,
@@ -177,9 +178,10 @@ def insist(insists: bool) -> None:
     )
 
     def capture(
-        _owner: Any, exception: Exception, *, provider_generation: int, **request: Any
+        owner: Any, exception: Exception, *, provider_generation: int, **request: Any
     ) -> Any:
-        if not insists:
+        backend, generation = owner._capture_provider_request() or (None, None)
+        if generation != provider_generation or not backend.insists:
             return None
         return TerminalTranslationFailure(
             exception, provider_generation=provider_generation, **request
@@ -358,7 +360,8 @@ async def own(seed: int) -> dict[str, Any]:
     provider = ("local_cohere_nano", "local_cohere_nano", "soniox", "gemini_transcribe")[seed % 4]
     local, units = provider == "local_cohere_nano", provider == "gemini_transcribe"
     targets = ("en", "ja") if seed % 3 == 0 else ("en",)
-    backend = backend_for(log)
+    insists = seed % 5 == 3
+    backend = backend_for(log, insists=insists)
     harness = harness_for(
         log,
         backend,
@@ -371,8 +374,6 @@ async def own(seed: int) -> dict[str, Any]:
         low_latency_awaiting_vad_timeout_s=3.0,
     )
     owner = harness.self_owner
-    insists = seed % 5 == 3
-    insist(insists)
     held: dict[int, Any] = {}
 
     async def owned(_channel: str, event: Any) -> None:
@@ -468,7 +469,7 @@ async def own(seed: int) -> dict[str, Any]:
                 acts += ["switched"]
             if seed % 5 in (1, 2) and not any(segment["text"] for segment in segments):
                 acts += ["languages"]
-            if seed % 5 == 2:
+            if seed % 5 == 2 or seed % 10 == 3:
                 acts += ["service"]
         if not acts:
             script.note("tick")
@@ -653,8 +654,9 @@ async def own(seed: int) -> dict[str, Any]:
             await owner.clear_language_runtime_state()
         elif act == "service":
             available = choose.random() < 0.7
-            script.note(act, available=available)
-            backend = backend_for(log, backend.count)
+            insisting = insists and choose.random() < 0.6
+            script.note(act, available=available, insists=insisting)
+            backend = backend_for(log, backend.count, insisting)
             await harness.replace_llm_provider(backend if available else None)
             await settle()
         else:
@@ -1019,7 +1021,10 @@ async def peer(seed: int) -> dict[str, Any] | None:
         early = provider == "local_cohere_nano" and any(
             speech["id"] in captions.early - captions.over for speech in speeches
         )
-        if not closing and seed % 9 == 1 and not early:
+        correcting = provider == "elevenlabs_scribe" and any(
+            task.get_name().startswith("peer:repair:") for task in owner.cloud_captions._tasks
+        )
+        if not closing and seed % 9 == 1 and not early and not correcting:
             acts += ["languages"]
         if not acts:
             script.note("tick")
@@ -1365,6 +1370,7 @@ def exported() -> dict[str, str]:
 
     logging.disable(logging.CRITICAL)
     ContextResolver.render = staticmethod(render)
+    insist()
     free_previews()
     keep_colors()
     keep_shown_lines()

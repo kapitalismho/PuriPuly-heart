@@ -22,6 +22,7 @@ const LABELS: [[Option<&str>; 2]; 4] = [
 struct Job {
     turn: TurnId,
     preview: bool,
+    repair: bool,
     source: Arc<str>,
     answer: Arc<str>,
     stopped: bool,
@@ -149,6 +150,7 @@ impl World {
                     let job = Job {
                         turn: request.turn,
                         preview: request.kind == Kind::Preview,
+                        repair: request.kind == Kind::Repair,
                         source: request.source.text,
                         answer,
                         stopped: false,
@@ -192,7 +194,36 @@ impl World {
         {
             return Err("time stands still".to_owned());
         }
+        let words = self.words();
+        if words.len() != words.iter().collect::<BTreeSet<_>>().len() {
+            return Err("words are in the history twice".to_owned());
+        }
         Ok(())
+    }
+
+    fn words(&self) -> Vec<Arc<str>> {
+        let lines = self.history.iter().map(|turn| turn.source.text.clone());
+        lines
+            .flat_map(|line| line.split_whitespace().map(Arc::from).collect::<Vec<_>>())
+            .collect()
+    }
+
+    fn cut_off(&mut self, event: Event) -> Result<(), String> {
+        let mut words: BTreeSet<Arc<str>> = self.words().into_iter().collect();
+        let repairs = self.jobs.values().filter(|job| job.repair && !job.stopped);
+        for speech in self.closed.iter().filter(|_| self.corrects()) {
+            let word = format!("w{speech}");
+            if repairs.clone().any(|job| job.source.contains(&word)) {
+                words.extend([format!("{word}a").into(), format!("{word}b.").into()]);
+            }
+        }
+        self.closed.clear();
+        self.send(event)?;
+        if words.is_subset(&self.words().into_iter().collect()) {
+            Ok(())
+        } else {
+            Err("words of an unfinished correction were lost".to_owned())
+        }
     }
 
     fn record(&mut self, turn: Arc<Turn>) -> Result<(), String> {
@@ -415,20 +446,17 @@ impl crate::World for World {
             }
             Act::ChangeLanguages => {
                 self.left.languages -= 1;
-                self.closed.clear();
                 self.settings.peer = languages("en", &["ja"]);
-                Event::Configured(Arc::new(self.settings.clone()))
+                return self.cut_off(Event::Configured(Arc::new(self.settings.clone())));
             }
             Act::Clear | Act::Stop => {
                 self.left.cleared -= 1;
-                self.closed.clear();
                 self.speeches.clear();
                 if act == Act::Clear {
                     self.known.clear();
-                    Event::Cleared
-                } else {
-                    Event::Stopped(Channel::Peer)
+                    return self.cut_off(Event::Cleared);
                 }
+                return self.cut_off(Event::Stopped(Channel::Peer));
             }
             Act::Sleep => {
                 self.now = self.conversation.next_wake().expect("something waits");
@@ -538,8 +566,13 @@ fn pieces_whose_speakers_are_corrected() {
             ..none
         },
         Budget {
-            revised: 1,
+            revised: 2,
             cleared: 1,
+            ..none
+        },
+        Budget {
+            revised: 2,
+            languages: 1,
             ..none
         },
         Budget {
@@ -650,6 +683,13 @@ impl World {
         self.follow(&[Act::Answer(index)]);
     }
 
+    fn endings(&self) -> Vec<(&str, &TargetState)> {
+        let lines = self.history.iter();
+        lines
+            .map(|turn| (&*turn.source.text, &turn.targets[0].state))
+            .collect()
+    }
+
     fn lines(&self) -> Vec<&str> {
         let lines = self.history.iter();
         lines.map(|turn| &*turn.source.text).collect()
@@ -727,7 +767,7 @@ fn words_appear_although_their_early_piece_left_after_the_languages_changed() {
 
 #[test]
 fn a_corrected_speaker_does_not_bring_up_words_spoken_while_captions_were_off() {
-    let shown_again = |captions: bool| {
+    let shown_again = |captions: bool, later: u64, speakers: [Option<&str>; 2]| {
         let mut world = World::new(
             "elevenlabs_scribe",
             Budget {
@@ -746,10 +786,21 @@ fn a_corrected_speaker_does_not_bring_up_words_spoken_while_captions_were_off() 
         world.answer("w1a w1b.");
         world.pieces.clear();
         show(&mut world, true);
-        world.correct("w1a w1b.", &[Some("b"), Some("b")]);
+        world.now = world.now.after(later);
+        world.correct("w1a w1b.", &speakers);
+        if speakers[0] != speakers[1] {
+            world.answer("w1a ");
+            world.answer("w1b.");
+            assert_eq!(world.lines(), ["w1a", "w1b."]);
+        }
         world.pieces.len()
     };
-    assert_eq!([true, false].map(shown_again), [1, 0]);
+    let [a, b] = [Some("a"), Some("b")];
+    assert_eq!(shown_again(true, 0, [b, b]), 1);
+    assert_eq!(shown_again(false, 0, [b, b]), 0);
+    assert_eq!(shown_again(true, 8_000, [a, b]), 2);
+    assert_eq!(shown_again(false, 7_999, [a, b]), 2);
+    assert_eq!(shown_again(false, 8_000, [a, b]), 0);
 }
 
 #[test]
@@ -785,4 +836,58 @@ fn an_unfinished_correction_leaves_the_lines_as_they_were_when_the_languages_cha
     world.answer("w1b w1c.");
     world.follow(&[Act::ChangeLanguages]);
     assert_eq!(world.lines(), ["w1a w1b", "w1c."]);
+}
+
+#[test]
+fn words_of_a_correction_that_is_cut_off_stay_in_the_history_once() {
+    let text = "w1a w1b w1c.";
+    let [a, b] = [Some("a"), Some("b")];
+    for cut in [Act::ChangeLanguages, Act::Stop, Act::Clear] {
+        let begun = |speakers: [Option<&str>; 3]| {
+            let budget = Budget {
+                speeches: 1,
+                languages: 1,
+                cleared: 1,
+                ..Budget::default()
+            };
+            let mut world = World::new("elevenlabs_scribe", budget);
+            world.follow(&[Act::Begin, Act::End]);
+            world.hear(text, &speakers);
+            world
+        };
+        let after = |mut world: World, lines: &[(&str, bool)]| {
+            let shown = world.pieces.clone();
+            world.follow(&[cut]);
+            let endings: Vec<_> = world.endings();
+            let endings: Vec<_> = endings
+                .iter()
+                .map(|(line, state)| (*line, matches!(state, TargetState::Ready(_))))
+                .collect();
+            assert_eq!(endings, lines, "{cut:?}");
+            assert_eq!(world.pieces, shown);
+        };
+
+        let mut world = begun([a, a, a]);
+        world.answer(text);
+        world.correct(text, &[a, a, b]);
+        let mut other = world.clone();
+        world.answer("w1a w1b ");
+        after(world, &[("w1a w1b", true), ("w1c.", false)]);
+
+        other.answer("w1c.");
+        assert_eq!(other.lines(), [text]);
+        after(other, &[(text, true)]);
+
+        let mut world = begun([a, b, a]);
+        world.answer("w1b ");
+        world.answer("w1c.");
+        world.correct(text, &[a, b, b]);
+        after(world, &[("w1a", false), ("w1b", true), ("w1c.", false)]);
+
+        let mut world = begun([a, b, a]);
+        world.answer("w1b ");
+        world.answer("w1c.");
+        world.correct(text, &[a, a, b]);
+        after(world, &[("w1a w1b", false), ("w1c.", true)]);
+    }
 }

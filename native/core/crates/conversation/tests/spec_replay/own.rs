@@ -4,7 +4,8 @@ use std::sync::Arc;
 use puripuly_base::speech::{Outcome, Recognizer, SegmentId};
 use puripuly_base::{Channel, TargetState, Time, TurnPhase};
 use puripuly_conversation::{
-    Conversation, Effect, Event, Languages, Limits, Settings, Ticket, TypedLine, TypingReason,
+    Conversation, Effect, Event, Languages, Limits, Service, Settings, Ticket, TypedLine,
+    TypingReason,
 };
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, switch};
 use serde::Deserialize;
@@ -67,6 +68,10 @@ fn targets(count: usize) -> Languages {
     languages("ko", &targets[..count])
 }
 
+fn service(insists: bool) -> Service {
+    Service { insists, ..SERVICE }
+}
+
 fn text(number: i64) -> String {
     match number {
         0 => "...".to_owned(),
@@ -117,7 +122,7 @@ fn result(state: &TargetState) -> i64 {
 }
 
 impl World {
-    fn new(count: usize) -> Self {
+    fn new(count: usize, insists: bool) -> Self {
         let mut settings = settings(&[]);
         settings.own = targets(count);
         let limits = Limits {
@@ -125,8 +130,10 @@ impl World {
             waiting: 1,
             ..Limits::default()
         };
+        let mut conversation = conversation(&settings, limits);
+        conversation.on_event(Time::ZERO, Event::ServiceReplaced(Some(service(insists))));
         Self {
-            conversation: conversation(&settings, limits),
+            conversation,
             settings,
             recognizer: recognizer("local_cohere_nano", "ko"),
             now: Time::ZERO,
@@ -225,7 +232,7 @@ impl Driver for World {
 
     fn step(&mut self, step: &Step) -> Result {
         switch!(step {
-            init(targets: usize) => *self = World::new(targets),
+            init(targets: usize, insists: bool) => *self = World::new(targets, insists),
             someoneTypes(text: i64) => {
                 self.send(Event::Typed(TypedLine::new(&self::text(text)).expect("every model text has characters")));
             },
@@ -264,8 +271,8 @@ impl Driver for World {
                 self.settings.translating = on;
                 self.configure();
             },
-            serviceChanges(available: bool) => {
-                self.send(Event::ServiceReplaced(available.then_some(SERVICE)));
+            serviceChanges(available: bool, insists: bool) => {
+                self.send(Event::ServiceReplaced(available.then_some(service(insists))));
             },
             timePasses(time: u64) => self.pass(time),
             momentPasses(time: u64) => self.pass(time),
@@ -276,7 +283,7 @@ impl Driver for World {
 #[quint_run(spec = "spec/conversation.qnt", max_samples = 200, max_steps = 30)]
 #[cfg_attr(not(quint), ignore = "quint is not on PATH")]
 fn code_follows_the_spec() -> impl Driver {
-    World::new(1)
+    World::new(1, false)
 }
 
 #[quint_run(
@@ -287,5 +294,5 @@ fn code_follows_the_spec() -> impl Driver {
 )]
 #[cfg_attr(not(quint), ignore = "quint is not on PATH")]
 fn code_follows_the_spec_under_load() -> impl Driver {
-    World::new(1)
+    World::new(1, false)
 }

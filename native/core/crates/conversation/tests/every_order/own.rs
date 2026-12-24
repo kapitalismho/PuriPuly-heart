@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use puripuly_base::speech::{Outcome, Recognizer};
-use puripuly_base::{Channel, TargetState, Time, Turn, TurnId};
+use puripuly_base::{Channel, TargetState, Time, Turn, TurnId, TurnPhase};
 use puripuly_conversation::{
-    Conversation, Effect, Event, GiveUp, Limits, Settings, Ticket, TypedLine, TypingReason,
+    Conversation, Effect, Event, GiveUp, Limits, Service, Settings, Ticket, TypedLine, TypingReason,
 };
 
 use crate::common::{
@@ -12,6 +12,12 @@ use crate::common::{
     segment, settings,
 };
 use crate::explore;
+
+const INSISTING: Service = Service {
+    insists: true,
+    slots: None,
+};
+const LONGEST_WAIT_MS: u64 = 12_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Job {
@@ -52,6 +58,7 @@ struct Budget {
 struct World {
     conversation: Conversation,
     settings: Settings,
+    insists: bool,
     recognizer: Arc<Recognizer>,
     now: Time,
     left: Budget,
@@ -59,6 +66,7 @@ struct World {
     held: BTreeSet<Arc<str>>,
     banned: BTreeSet<Arc<str>>,
     screen: BTreeMap<TurnId, Arc<Turn>>,
+    closed_at: BTreeMap<TurnId, Time>,
     gone: BTreeSet<TurnId>,
     typing: BTreeSet<TypingReason>,
     speeches: Vec<Speech>,
@@ -79,8 +87,7 @@ enum Act {
     Answer(usize),
     Fail(usize),
     ChangeLanguages,
-    ReplaceService,
-    LoseService,
+    ReplaceService(Option<Service>),
     Switch,
     Clear,
     Stop,
@@ -103,6 +110,7 @@ impl World {
         Self {
             conversation: conversation(&settings, limits),
             settings,
+            insists: false,
             recognizer: recognizer(provider, "ko"),
             now: Time::ZERO,
             left,
@@ -110,12 +118,27 @@ impl World {
             held: BTreeSet::new(),
             banned: BTreeSet::new(),
             screen: BTreeMap::new(),
+            closed_at: BTreeMap::new(),
             gone: BTreeSet::new(),
             typing: BTreeSet::new(),
             speeches: Vec::new(),
             count: 0,
             spoken: BTreeSet::new(),
         }
+    }
+
+    fn insisting(left: Budget) -> Self {
+        let mut world = Self::new("local_cohere_nano", &["en"], left);
+        let limits = Limits {
+            running: 1,
+            waiting: 1,
+            pieces: 1,
+        };
+        world.conversation = conversation(&world.settings, limits);
+        let service = Event::ServiceReplaced(Some(INSISTING));
+        world.conversation.on_event(Time::ZERO, service);
+        world.insists = true;
+        world
     }
 
     fn revoke(&mut self, of: impl Fn(&Job) -> bool) {
@@ -216,7 +239,27 @@ impl World {
         {
             return Err("time stands still".to_owned());
         }
+        self.nothing_waits_for_good()?;
         self.in_order()
+    }
+
+    fn nothing_waits_for_good(&self) -> Result<(), String> {
+        let wake = self.conversation.next_wake();
+        let mut typed_before = false;
+        for turn in self.screen.values().filter(|turn| !turn.settled()) {
+            let held = turn.typed() && std::mem::replace(&mut typed_before, true);
+            let Some(closed) = self.closed_at.get(&turn.id).filter(|_| !held) else {
+                continue;
+            };
+            let asked = self
+                .jobs
+                .values()
+                .any(|job| job.turn == turn.id && !job.stopped);
+            if !asked && wake.is_none_or(|wake| wake > closed.after(LONGEST_WAIT_MS)) {
+                return Err("a closed line waits for nothing".to_owned());
+            }
+        }
+        Ok(())
     }
 
     fn show(&mut self, turn: Arc<Turn>) -> Result<(), String> {
@@ -251,6 +294,9 @@ impl World {
                 }
                 self.held.remove(text);
             }
+        }
+        if turn.phase != TurnPhase::Open {
+            self.closed_at.entry(turn.id).or_insert(self.now);
         }
         self.screen.insert(turn.id, turn);
         Ok(())
@@ -327,8 +373,10 @@ impl crate::World for World {
             allow(left.failed > 0 && !job.revoked, Act::Fail(index));
         }
         allow(left.languages > 0, Act::ChangeLanguages);
-        allow(left.service > 0, Act::ReplaceService);
-        allow(left.service > 0, Act::LoseService);
+        for service in [Some(SERVICE), Some(INSISTING), None] {
+            let known = self.insists || service != Some(INSISTING);
+            allow(left.service > 0 && known, Act::ReplaceService(service));
+        }
         allow(left.switched > 0, Act::Switch);
         allow(left.cleared > 0, Act::Clear);
         allow(left.stopped > 0, Act::Stop);
@@ -442,10 +490,10 @@ impl crate::World for World {
                 self.spoken.clear();
                 Event::Stopped(Channel::Own)
             }
-            Act::ReplaceService | Act::LoseService => {
+            Act::ReplaceService(service) => {
                 self.left.service -= 1;
                 self.revoke(|_| true);
-                Event::ServiceReplaced((act == Act::ReplaceService).then_some(SERVICE))
+                Event::ServiceReplaced(service)
             }
             Act::Switch => {
                 self.left.switched -= 1;
@@ -622,6 +670,44 @@ fn speech_with_early_translation() {
                 ..change
             },
         );
+    }
+}
+
+#[test]
+fn speech_with_a_service_that_insists_on_its_refusal() {
+    let none = Budget::default();
+    let speech = Budget {
+        speeches: 2,
+        early: 2,
+        failed: 1,
+        ..none
+    };
+    for left in [
+        Budget {
+            service: 1,
+            ..speech
+        },
+        Budget {
+            speeches: 1,
+            early: 1,
+            typed: 1,
+            service: 1,
+            ..speech
+        },
+        Budget {
+            switched: 2,
+            ..speech
+        },
+        Budget {
+            languages: 1,
+            ..speech
+        },
+        Budget {
+            stopped: 1,
+            ..speech
+        },
+    ] {
+        explore(&format!("insisting {left:?}"), World::insisting(left));
     }
 }
 

@@ -2,7 +2,8 @@ module conversation {
   type Goal =
     | Unasked
     | Missed
-    | Asked({ job: int, until: int, early: bool })
+    | Refused
+    | Asked({ job: int, until: int, early: bool, sure: bool })
     | Done(int)
 
   pure val Never = -1
@@ -53,6 +54,7 @@ module conversation {
     targets: int,
     enabled: bool,
     available: bool,
+    insists: bool,
     lines: List[Line],
     segments: List[Segment],
     parts: List[Part],
@@ -77,13 +79,14 @@ module conversation {
 
   pure def isAsked(g: Goal): bool = match g { | Asked(_) => true | _ => false }
   pure def isUnasked(g: Goal): bool = match g { | Unasked => true | _ => false }
+  pure def isUndecided(g: Goal): bool = match g { | Unasked => true | Refused => true | _ => false }
   pure def isDone(g: Goal): bool = match g { | Done(_) => true | _ => false }
   pure def has(l: Line, p: (Goal) => bool): bool = l.goals.indices().exists(i => p(l.goals[i]))
   pure def each(l: Line, f: (Goal) => Goal): Line = { ...l, goals: l.goals.foldl([], (gs, g) => gs.append(f(g))) }
 
   pure def isDraft(l: Line): bool = l.closedAt == Never
   pure def asking(l: Line): bool = l.has(isAsked)
-  pure def waits(l: Line): bool = not(l.isDraft()) and not(l.admitted) and not(l.asking()) and l.has(isUnasked)
+  pure def waits(l: Line): bool = not(l.isDraft()) and not(l.admitted) and not(l.asking()) and l.has(isUndecided)
 
   pure def phase(l: Line): str =
     if (l.ended != "") l.ended
@@ -102,6 +105,7 @@ module conversation {
     targets: l.goals.foldl([], (ts, g) => ts.append(match g {
       | Done(x) => if (held) Pending else x
       | Missed => Failed
+      | Refused => if (l.isDraft()) Failed else Pending
       | _ => Pending
     })),
   }
@@ -129,7 +133,7 @@ module conversation {
       if (k >= most or not(l.goals[k].isUnasked())) r
       else {
         val job = r.asked + 1
-        val goal = Asked({ job: job, until: r.now + ANSWER, early: l.isDraft() })
+        val goal = Asked({ job: job, until: r.now + ANSWER, early: l.isDraft(), sure: not(l.hidden) })
         {
           ...r,
           asked: job,
@@ -155,9 +159,11 @@ module conversation {
     range(0, s.lines.length()).foldl(s, (r, i) => {
       val l = r.lines[i]
       if (l.isDraft()) r
-      else if (l.admitted) r.request(i, 9)
-      else if (l.over() or r.running() >= RUNNING) r
-      else { ...r, lines: r.lines.replaceAt(i, { ...l, admitted: true }) }.request(i, 9)
+      else if (not(l.admitted) and (l.over() or r.running() >= RUNNING)) r
+      else {
+        val admitted = { ...l, admitted: true }.each(g => match g { | Refused => Done(Failed) | _ => g })
+        { ...r, lines: r.lines.replaceAt(i, admitted) }.request(i, 9)
+      }
     })
 
   pure def isOutdated(s: Core, l: Line): bool = l.outdated or l.askedOn != s.enabled
@@ -239,7 +245,12 @@ module conversation {
       val l = r.lines[i]
       val same = if (onlyTheEnd) l.text.bare() == text.bare() else l.text == text
       val kept = same and not(r.isOutdated(l)) and l.goals.length() == r.newGoals(text).length()
-      val settled = if (kept) l else { ...l, goals: r.newGoals(text), missed: Set(), eager: false }
+      val settled = if (kept) l.each(g => if (l.text == text) g else match g {
+          | Refused => Missed
+          | Asked(x) => Asked({ ...x, sure: false })
+          | _ => g
+        })
+        else { ...l, goals: r.newGoals(text), missed: Set(), eager: false }
       { ...r, lines: r.lines.replaceAt(i, { ...settled, text: text, outdated: false, askedOn: r.enabled }) }
     })
 
@@ -290,8 +301,9 @@ module conversation {
 
   action init = all {
     nondet targets = Set(1, 2).oneOf()
+    nondet insists = Set(true, false).oneOf()
     c' = {
-      now: 0, turns: 0, asked: 0, spoken: 0, targets: targets, enabled: true, available: true,
+      now: 0, turns: 0, asked: 0, spoken: 0, targets: targets, enabled: true, available: true, insists: insists,
       lines: [], segments: [], parts: [], grace: Never, early: Never, discarded: false,
       composing: Never, jobs: Set(), screen: Map(), typing: Set(), holding: Set(),
     },
@@ -405,7 +417,7 @@ module conversation {
       | Asked(x) =>
           if (x.job != job.id) g
           else if (ok) Done(job.id)
-          else if (x.early) l.afterEarly()
+          else if (x.early) (if (c.insists and x.sure) Refused else l.afterEarly())
           else Done(Failed)
       | _ => g
     }))),
@@ -436,9 +448,10 @@ module conversation {
 
   action switchTranslation(on: bool): bool = happens({ ...c, enabled: on }, Set())
 
-  action replaceService(available: bool): bool = happens({
+  action replaceService(available: bool, insists: bool): bool = happens({
     ...c,
     available: available,
+    insists: insists,
     lines: c.lines.foldl([], (ls, l) => {
       val dropped = {
         ...l,
@@ -446,6 +459,7 @@ module conversation {
         missed: l.missed.union(l.failing((_, _) => true)),
       }.each(g => match g {
         | Asked(x) => if (x.early) l.afterEarly() else Done(if (l.typed) Cancelled else Failed)
+        | Refused => l.afterEarly()
         | _ => g
       })
       ls.append(if (available or l.isDraft()) dropped else dropped.untranslated(9))
@@ -482,7 +496,11 @@ module conversation {
   action recognitionHears = { nondet text = Set(1, 2, 11, 12).oneOf() hear(text) }
   action translatorAnswers = { nondet job = c.jobs.oneOf() nondet ok = Set(true, true, false).oneOf() answer(job, ok) }
   action userSwitches = { nondet on = Set(true, false).oneOf() switchTranslation(on) }
-  action serviceChanges = { nondet available = Set(true, false).oneOf() replaceService(available) }
+  action serviceChanges = {
+    nondet available = Set(true, false).oneOf()
+    nondet insists = Set(true, false).oneOf()
+    replaceService(available, insists)
+  }
   action timePasses = { nondet time = Set(1, 3, 4, 10, 30, 100, 120, 600).oneOf() pass(time) }
   action momentPasses = { nondet time = Set(1, 4).oneOf() pass(time) }
 
@@ -495,7 +513,7 @@ module conversation {
 
   action busyStep = any {
     someoneTypes, begin, begin, end, end, recognitionGuesses, recognitionHears, recognitionHears,
-    translatorAnswers, momentPasses, momentPasses, timePasses,
+    translatorAnswers, momentPasses, momentPasses, timePasses, serviceChanges,
   }
 
   pure def results(s: Shown): Set[int] = s.targets.indices().map(k => s.targets[k])
@@ -505,8 +523,16 @@ module conversation {
   val rightText = c.jobs.forall(j => c.lines.indices().forall(i =>
     (c.lines[i].id == j.turn and c.lines[i].wantedBy().contains(j.id)) implies c.lines[i].text.bare() == j.text.bare()))
 
-  val nothingIsStuck = c.screen.keys().forall(id =>
-    c.screen.get(id).phase == "closed" implies c.wanted() != Set())
+  val nothingIsStuck = and {
+    c.screen.keys().forall(id =>
+      c.screen.get(id).phase == "closed" implies c.lines.indices().exists(i => c.lines[i].id == id)),
+    c.lines.indices().forall(i => or {
+      c.lines[i].isDraft(),
+      c.lines[i].over(),
+      c.lines[i].asking(),
+      c.lines[i].waits() and c.lines[i].closedAt + WAIT > c.now,
+    }),
+  }
 
   val speechCloses = c.draftIndex() != Set() implies or {
     c.grace > c.now,
@@ -536,6 +562,7 @@ module conversation {
   observation expired = shown.exists(s => s.phase == "expired")
   observation gaveWay = shown.exists(s => s.phase == "failed" and s.results() == Set(SourceOnly))
   observation refused = remembered.contains("refused")
+  observation refusalWaits = c.lines.indices().exists(i => c.lines[i].waits() and c.lines[i].has(g => g == Refused))
   observation lateAnswer = forbidden.exists(d => not(c.jobs.exists(j => j.id == d)))
   observation heldBack = c.keptBack() != Set()
   observation heldAnswerDropped = remembered.contains("held answer dropped")

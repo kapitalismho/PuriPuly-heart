@@ -360,7 +360,7 @@ impl Replay {
             }
             "service" => {
                 let service = Service {
-                    insists: false,
+                    insists: step["insists"] == true,
                     slots: None,
                 };
                 let service = (step["available"] == true).then_some(service);

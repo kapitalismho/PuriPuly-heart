@@ -3,13 +3,13 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use puripuly_base::speech::{LanguageRun, SpeakerRun, SpeechId};
-use puripuly_base::{Channel, Piece, Time, TurnId};
+use puripuly_base::{Channel, Piece, TargetState, Time, TurnId, TurnPhase};
 
 use crate::context::{ENTRIES, Memory};
 use crate::machine::{Effect, Kind, Shared};
-use crate::peer::{Passage, Peer, spoken_in};
+use crate::peer::{CAPTION_MS, Passage, Peer, spoken_in};
 use crate::speakers::{Group, Mark, Said, cut_said, groups};
-use crate::text::{covers, cut_languages};
+use crate::text::{covers, cut_languages, trimmed};
 
 const KEPT: usize = 32;
 
@@ -36,6 +36,7 @@ struct Family {
     translated: bool,
     members: Vec<TurnId>,
     lines: Vec<(TurnId, Range<usize>)>,
+    outdated: Vec<TurnId>,
     leaving: Vec<(TurnId, bool)>,
 }
 
@@ -55,8 +56,38 @@ struct Part {
 
 impl Family {
     fn tell(&mut self, passage: &Passage) {
-        self.lines.retain(|(line, _)| !passage.is_told_as(*line));
+        let new = &passage.told_at;
+        self.outdated.retain(|line| !passage.is_told_as(*line));
+        self.lines.retain(|(line, old)| {
+            let apart = old.end <= new.start || new.end <= old.start;
+            if !apart && !passage.is_told_as(*line) {
+                self.outdated.push(*line);
+            }
+            apart && !passage.is_told_as(*line)
+        });
         self.lines.push((passage.id, passage.told_at.clone()));
+        self.lines.sort_by_key(|(_, line)| line.start);
+    }
+
+    fn untold(&self, passage: &Passage) -> Vec<Range<usize>> {
+        let end = passage.at + passage.text.len();
+        let mut from = passage.at;
+        let mut untold = Vec::new();
+        for (_, line) in self.lines.iter().filter(|(_, line)| line.start < end) {
+            if from < line.start {
+                untold.push(from..line.start);
+            }
+            from = from.max(line.end);
+        }
+        if from < end {
+            untold.push(from..end);
+        }
+        let words = |range: &Range<usize>| {
+            let range = range.start - passage.at..range.end - passage.at;
+            !trimmed(&passage.text[range]).is_empty()
+        };
+        untold.retain(words);
+        untold
     }
 
     fn fits(&self, passage: &Passage) -> bool {
@@ -151,35 +182,62 @@ impl Revisable {
         }
     }
 
-    pub fn break_off(&mut self, repaired: &[TurnId], passages: &mut [Passage]) {
-        for family in &mut self.families {
-            if !family
-                .members
-                .iter()
-                .any(|member| repaired.contains(member))
-            {
-                continue;
-            }
-            for passage in passages.iter_mut() {
-                if !family.members.contains(&passage.id) {
-                    continue;
-                }
-                let fits = family.fits(passage);
-                let Some(turn) = &mut passage.outcome else {
-                    continue;
-                };
-                if !fits {
+    pub fn break_off(
+        &mut self,
+        shared: &mut Shared,
+        repaired: &[TurnId],
+        mut passages: Vec<Passage>,
+    ) -> Vec<Passage> {
+        let unfinished = |family: &&mut Family| {
+            let mut members = family.members.iter();
+            members.any(|member| repaired.contains(member))
+        };
+        let mut families: Vec<&mut Family> = self.families.iter_mut().filter(unfinished).collect();
+        for passage in passages.iter_mut().filter(|known| known.outcome.is_some()) {
+            if let Some(family) = family_of(&mut families, passage.id) {
+                if family.fits(passage) {
+                    family.tell(passage);
+                } else {
                     passage.outcome = None;
-                    continue;
                 }
-                let before = family.lines.iter();
-                let before = before.filter(|(_, line)| line.start < passage.told_at.start);
-                if let Some((before, _)) = before.max_by_key(|(_, line)| line.start) {
-                    Arc::make_mut(turn).after = Some(*before);
-                }
-                family.tell(passage);
             }
         }
+        let mut left = Vec::with_capacity(passages.len());
+        for passage in passages {
+            let Some(family) = family_of(&mut families, passage.id) else {
+                left.push(passage);
+                continue;
+            };
+            let from = left.len();
+            for words in family.untold(&passage) {
+                let id = if family.lines.iter().any(|(line, _)| *line == passage.id) {
+                    shared.next_turn()
+                } else {
+                    passage.id
+                };
+                let part = passage.cancelled(shared, id, words);
+                family.members.push(id);
+                family.tell(&part);
+                left.push(part);
+            }
+            if passage.outcome.is_some() {
+                left.push(passage);
+            }
+            left[from..].sort_by_key(|part| part.told_at.start);
+        }
+        for line in families.iter().flat_map(|family| &family.outdated) {
+            shared.tell(Effect::Withdrawn(*line));
+        }
+        for passage in &mut left {
+            if let Some(family) = family_of(&mut families, passage.id)
+                && let Some(turn) = &mut passage.outcome
+            {
+                let mut lines = family.lines.iter().rev();
+                let before = lines.find(|(_, line)| line.start < passage.told_at.start);
+                Arc::make_mut(turn).after = before.map(|(before, _)| *before);
+            }
+        }
+        left
     }
 
     pub fn is_translated(&self, id: TurnId) -> bool {
@@ -201,6 +259,7 @@ impl Revisable {
                     translated,
                     members: Vec::new(),
                     lines: Vec::new(),
+                    outdated: Vec::new(),
                     leaving: Vec::new(),
                 }
             }
@@ -371,7 +430,7 @@ impl Peer {
                 passage.said = said;
                 if content {
                     passage.context = Some(rebuilt(&passage, &old, &overlaps, &memories, &changed));
-                    passage.rewrite(&old, &overlaps, &kept, words, &group);
+                    passage.rewrite(now, &old, &overlaps, &kept, words, &group);
                     passage.heard = cut_languages(&heard, group.start, group.end);
                     passage.origins = Some(Origins::cut(&origins, group.start, group.end));
                     passage.after = before;
@@ -463,8 +522,33 @@ impl Passage {
         }
     }
 
+    fn never_seen(&self) -> bool {
+        if self.accepted < self.version {
+            self.unseen
+        } else {
+            !self.drawn
+        }
+    }
+
+    fn cancelled(&self, shared: &Shared, id: TurnId, words: Range<usize>) -> Self {
+        let (start, end) = (words.start - self.at, words.end - self.at);
+        let mut part = Self {
+            id,
+            text: self.text[start..end].to_owned(),
+            heard: cut_languages(&self.heard, start, end),
+            at: words.start,
+            told_at: words,
+            replaces: Vec::new(),
+            ..self.clone()
+        };
+        let state = TargetState::Cancelled;
+        part.outcome = Some(part.turn(shared, &part.text, TurnPhase::Cancelled, state));
+        part
+    }
+
     fn rewrite(
         &mut self,
+        now: Time,
         old: &[Self],
         overlaps: &[usize],
         kept: &[TurnId],
@@ -474,6 +558,8 @@ impl Passage {
         self.continues.clone_from(&old[overlaps[0]].continues);
         self.version += 1;
         self.orphaned = false;
+        let mut before = overlaps.iter().map(|index| &old[*index]);
+        self.unseen = before.all(|line| line.never_seen() && line.closed.after(CAPTION_MS) <= now);
         self.text = words.to_owned();
         self.language.clone_from(&group.language);
         self.needs.clear();
@@ -494,6 +580,13 @@ impl Passage {
             }
         }
     }
+}
+
+fn family_of<'a>(families: &'a mut [&mut Family], id: TurnId) -> Option<&'a mut Family> {
+    let mut families = families.iter_mut();
+    families
+        .find(|family| family.members.contains(&id))
+        .map(|family| &mut **family)
 }
 
 fn add(ids: &mut Vec<TurnId>, id: TurnId, own: TurnId) {

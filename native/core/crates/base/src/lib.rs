@@ -8,5 +8,6 @@ pub mod voice;
 pub use failure::{Failure, FailureCategory};
 pub use time::{Clock, Time};
 pub use turn::{
-    Channel, ContextEntry, Origin, Piece, Seen, Target, TargetState, Text, Turn, TurnId, TurnPhase, Voice,
+    Channel, ContextEntry, Origin, Piece, Seen, Target, TargetState, Text, Turn, TurnId, TurnPhase,
+    Voice,
 };
