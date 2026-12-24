@@ -171,6 +171,44 @@ fn silence_is_added_only_where_python_adds_it() {
 }
 
 #[test]
+fn an_outage_behind_a_proxy_is_passing() {
+    let hearing = Hearing {
+        languages: false,
+        speakers: false,
+    };
+    let refused = || {
+        let error = SocketError::Transport(TransportError::Proxy);
+        Event::Wire(WireEvent::Refused(error))
+    };
+    let told = samples::told(unopened(Channel::Own, hearing).on_event(Time::ZERO, refused()));
+    assert!(told.lost.unwrap().again);
+
+    let mut machine = opened(Channel::Own, hearing);
+    let offer = serde_json::json!({
+        "type": "reconnect",
+        "reconnect_token": "one",
+        "reconnect_url": "wss://example.test/again",
+    });
+    machine.on_event(Time::ZERO, samples::heard(&offer));
+    let gone = || Event::Wire(WireEvent::Gone);
+    let mut effects = machine.on_event(
+        Time::ZERO,
+        Event::Wire(WireEvent::Lost {
+            writing: false,
+            error: SocketError::Transport(TransportError::Network),
+        }),
+    );
+    for _ in 0..2 {
+        effects.extend(machine.on_event(Time::ZERO, gone()));
+        effects.extend(machine.on_event(Time::ZERO, refused()));
+    }
+    effects.extend(machine.on_event(Time::ZERO, gone()));
+    let opens = |effect: &&Effect| matches!(effect, Effect::Open(_));
+    assert_eq!(effects.iter().filter(opens).count(), 2);
+    assert!(samples::told(effects).lost.unwrap().again);
+}
+
+#[test]
 fn a_line_is_resumed_only_while_the_service_remembers_it() {
     let hearing = Hearing {
         languages: false,

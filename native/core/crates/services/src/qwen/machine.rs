@@ -643,7 +643,7 @@ fn read_sentence(
     Ok(news)
 }
 
-pub(crate) fn joined(left: &str, right: &str) -> String {
+fn joined(left: &str, right: &str) -> String {
     let separator = match (left.chars().next_back(), right.chars().next()) {
         (Some(last), Some(first))
             if !last.is_whitespace()
@@ -672,7 +672,7 @@ fn trouble(operation: &str, cause: &str, error: &SocketError) -> Trouble {
             ("websocket_handshake", failure.category, passing)
         }
         SocketError::Transport(TransportError::Tls) => ("tls", failure.category, false),
-        SocketError::Transport(TransportError::Proxy) => ("proxy", failure.category, false),
+        SocketError::Transport(TransportError::Proxy) => ("proxy", failure.category, true),
         SocketError::Transport(TransportError::Misconfigured(_)) => {
             ("configuration", failure.category, false)
         }

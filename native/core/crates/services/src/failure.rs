@@ -75,7 +75,10 @@ pub(crate) fn passing(error: &SocketError) -> bool {
             matches!(status, 408 | 429 | 500 | 502 | 503 | 504)
         }
         SocketError::Transport(error) => {
-            matches!(error, TransportError::Network | TransportError::Timeout)
+            matches!(
+                error,
+                TransportError::Network | TransportError::Timeout | TransportError::Proxy
+            )
         }
         SocketError::Closed(closed) => closed
             .code

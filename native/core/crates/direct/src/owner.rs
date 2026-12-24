@@ -256,6 +256,7 @@ fn of_lane(news: LiveNews) -> LaneNews {
         LiveNews::Sent => LaneNews::Sent,
         LiveNews::Source { text, language } => LaneNews::Source { text, language },
         LiveNews::Translation(text) => LaneNews::Translation(text),
+        LiveNews::MustGo => LaneNews::MustGo,
         LiveNews::Released(failure) => LaneNews::Released(failure),
     }
 }

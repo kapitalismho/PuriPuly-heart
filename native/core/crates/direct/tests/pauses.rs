@@ -12,6 +12,7 @@ struct Talk {
     opened: usize,
     closed: Vec<Time>,
     silence: Vec<Time>,
+    heard: Vec<(LaneId, f32)>,
     failures: usize,
     turns: usize,
 }
@@ -29,6 +30,7 @@ impl Talk {
             opened: 0,
             closed: Vec::new(),
             silence: Vec::new(),
+            heard: Vec::new(),
             failures: 0,
             turns: 0,
         };
@@ -76,9 +78,13 @@ impl Talk {
                     self.opened += 1;
                     self.news(LaneNews::Ready);
                 }
-                Effect::Send { sound, .. } => {
-                    if matches!(sound, Sound::Silence(_)) {
-                        self.silence.push(self.now);
+                Effect::Send { lane, sound } => {
+                    match sound {
+                        Sound::Silence(_) => self.silence.push(self.now),
+                        Sound::Heard(pieces) => {
+                            self.heard
+                                .extend(pieces.iter().map(|piece| (lane, piece[0])));
+                        }
                     }
                     self.news(LaneNews::Sent);
                 }
@@ -105,6 +111,65 @@ fn a_session_at_rest_is_closed_before_the_server_does_it() {
     assert_eq!(talk.closed, [last.after(100_000)]);
     talk.speaks();
     assert_eq!((talk.opened, talk.failures), (2, 0));
+}
+
+#[test]
+fn a_session_that_must_go_waits_for_its_translation_and_leaves_no_gap() {
+    let mut talk = Talk::new();
+    talk.news(LaneNews::MustGo);
+    for _ in 0..30 {
+        talk.sound(0.01);
+    }
+    assert!(talk.closed.is_empty(), "a translation was awaited");
+    talk.translates();
+    let old = talk.open;
+    let mut number = 1.0;
+    while talk.closed.is_empty() {
+        number += 1.0;
+        assert!(number < 200.0, "the session never left");
+        talk.happens(Event::Sound {
+            samples: Arc::from(vec![number; 512]),
+            voiced: false,
+        });
+        talk.pass(32);
+    }
+    assert_eq!((talk.turns, talk.failures, talk.opened), (1, 0, 1));
+    let onset = number + 5.0;
+    while number < onset + 10.0 {
+        number += 1.0;
+        talk.happens(Event::Sound {
+            samples: Arc::from(vec![number; 512]),
+            voiced: number > onset,
+        });
+        talk.pass(32);
+    }
+    assert_eq!((talk.opened, talk.failures), (2, 0));
+    let new: Vec<_> = talk
+        .heard
+        .iter()
+        .filter(|(lane, _)| Some(*lane) != old)
+        .map(|(_, piece)| *piece)
+        .collect();
+    let first = onset - 14.0;
+    let expected: Vec<_> = (0..25).map(|step| first + step as f32).collect();
+    assert_eq!(new, expected, "sound was lost or doubled at the change");
+    let twice = talk
+        .heard
+        .iter()
+        .filter(|(lane, piece)| Some(*lane) == old && *piece >= first);
+    assert_eq!(twice.count(), 0);
+}
+
+#[test]
+fn a_session_that_must_go_and_has_nothing_to_say_leaves_at_once() {
+    let mut talk = Talk::new();
+    talk.translates();
+    for _ in 0..200 {
+        talk.sound(0.01);
+    }
+    assert!(talk.closed.is_empty());
+    talk.news(LaneNews::MustGo);
+    assert_eq!((talk.closed.len(), talk.failures), (1, 0));
 }
 
 #[test]

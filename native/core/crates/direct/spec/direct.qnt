@@ -29,6 +29,7 @@ module direct {
     tail: int,
     tailIn: int,
     used: bool,
+    mustGo: bool,
     hasSpeech: bool,
     sentAgo: int,
     heardAgo: int,
@@ -60,7 +61,7 @@ module direct {
 
   pure val NoSession = {
     stage: "none", leaving: false, standbyFor: -1, openingFor: 0, queue: [], writing: "", writingFor: 0,
-    tail: 0, tailIn: 0, used: false, hasSpeech: false, sentAgo: -1, heardAgo: -1, wroteAgo: 0, failed: false,
+    tail: 0, tailIn: 0, used: false, mustGo: false, hasSpeech: false, sentAgo: -1, heardAgo: -1, wroteAgo: 0, failed: false,
   }
   pure val NoGoal = { text: false, textAgo: 0, done: false }
   pure val targets = TARGETS.indices().map(i => TARGETS[i])
@@ -220,10 +221,20 @@ module direct {
     }
   }
 
+  pure def awaits(s: Core, l: Session): bool = or {
+    l.hasSpeech and s.voice != "none",
+    l.writing == "speech",
+    l.queue.select(speech => speech).length() > 0,
+  }
+
+  pure def mayGo(s: Core, l: Session): bool = l.mustGo and not(s.voiceActive()) and not(s.awaits(l))
+
+  pure def letGo(s: Core): Core = s.each((q, t) => if (q.mayGo(q.sessions.get(t))) q.leave(t) else q)
+
   pure def rests(s: Core, l: Session): bool = and {
     s.paused or s.quiet,
     l.stage == "open", l.used, l.tail == 0, l.writing == "", l.queue.length() == 0,
-    not(l.hasSpeech and s.voice != "none"),
+    not(s.awaits(l)),
   }
 
   pure def endOverdue(s: Core, t: int): Core = {
@@ -252,7 +263,8 @@ module direct {
     })
     val overdue = aged.each((q, t) => q.endOverdue(t))
     val still = overdue.soundAgo >= SOUND_STOPS and not(overdue.paused) and not(overdue.quiet)
-    if (still) { ...overdue, quiet: true }.startTails().settle() else overdue.settle()
+    val settled = if (still) { ...overdue, quiet: true }.startTails().settle() else overdue.settle()
+    settled.letGo()
   }
 
   pure def connection(l: Session): str =
@@ -265,9 +277,12 @@ module direct {
     happened: s.happened.indices().map(i => s.happened[i]),
   }
 
-  action happens(after: Core): bool = all {
-    c' = after,
-    told' = tell(after),
+  action happens(after: Core): bool = {
+    val left = after.letGo()
+    all {
+      c' = left,
+      told' = tell(left),
+    }
   }
 
   val now = { ...c, happened: [] }
@@ -323,6 +338,12 @@ module direct {
     all { l.stage == "open", l.hasSpeech, not(goal.text), not(goal.done), happens(read.tryFinish()) }
   }
 
+  action serverMustGo = {
+    nondet t = targets.oneOf()
+    val l = c.sessions.get(t)
+    all { l.stage == "open", not(l.mustGo), happens(now.having(t, { ...l, mustGo: true })) }
+  }
+
   action sessionBreaks = {
     nondet t = targets.oneOf()
     val l = c.sessions.get(t)
@@ -366,13 +387,13 @@ module direct {
     nondet seconds = PASSING_TIMES.oneOf()
     all {
       not(c.stopped),
-      happens(range(0, seconds * 10).foldl(now.change(written), (s, _) => s.moment().change(written))),
+      happens(range(0, seconds * 10).foldl(now.change(written).letGo(), (s, _) => s.moment().change(written).letGo())),
     }
   }
 
   action step = any {
     listenerPrepares, userSpeaks, userFallsSilent, userMutes, mutedMicrophoneDelivers, programStops, serverIsReady, soundIsWritten,
-    serverTranslates, sessionBreaks, sessionIsGone, timePasses, serverKeepsUp,
+    serverTranslates, serverMustGo, sessionBreaks, sessionIsGone, timePasses, serverKeepsUp,
   }
 
   action busyStep = any {
@@ -384,6 +405,12 @@ module direct {
     sessionIsGone,
   }
 
+  action goodbyeStep = any {
+    userSpeaks, userFallsSilent, serverIsReady, soundIsWritten, serverTranslates, serverMustGo, sessionIsGone,
+    timePasses, serverKeepsUp,
+  }
+
+  val goodbyeIsQuiet = targets.forall(t => not(c.mayGo(c.sessions.get(t))))
   val restIsShort = targets.forall(t => {
     val l = c.sessions.get(t)
     (l.stage == "open" and c.paused and l.writing == "" and c.voice == "none") implies l.wroteAgo < 1200
@@ -397,13 +424,14 @@ module direct {
   val nothingAfterTheStop = c.stopped implies c.voice == "none" and targets.forall(t => c.sessions.get(t).stage == "none")
   val textIsShown = targets.exists(t => c.goals.get(t).text) implies c.voice == "shown"
 
-  val safe = and { restIsShort, oneSession, onlyOpenSessionsWrite, everythingEnds, nothingAfterTheStop, textIsShown }
+  val safe = and { goodbyeIsQuiet, restIsShort, oneSession, onlyOpenSessionsWrite, everythingEnds, nothingAfterTheStop, textIsShown }
 
   val oneFailsAlone = told.happened.contains("first") and c.voice == "shown" and c.sessions.get(2).hasSpeech
   val waitsForTheOld = targets.exists(t => c.sessions.get(t).stage == "waiting" and c.sessions.get(t).queue.length() > 1)
   val bothTranslated = targets.forall(t => c.goals.get(t).text)
   val restedOpen = targets.exists(t => c.rests(c.sessions.get(t)) and c.sessions.get(t).wroteAgo >= 100)
   val stalled = told.happened.contains("translation_stalled")
+  val waitsToGo = targets.exists(t => c.sessions.get(t).mustGo and c.goals.get(t).text)
 }
 
 module real {

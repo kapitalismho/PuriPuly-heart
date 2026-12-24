@@ -13,7 +13,7 @@ use crate::failure::category_text;
 use crate::language;
 use crate::samples::values;
 use crate::session::{Effect, Event, Machine};
-use crate::stand_in::{Caller, StandIn};
+use crate::stand_in::{Caller, StandIn, notices_silence};
 use crate::wire::WireEvent;
 
 fn strings(value: &Value) -> Vec<String> {
@@ -468,6 +468,18 @@ async fn talking(server: &StandIn) -> (crate::stand_in::Talk, Caller) {
         News::Sent { segment: None, .. }
     ));
     (talk, caller)
+}
+
+#[tokio::test]
+async fn a_dead_line_is_noticed_as_in_python() {
+    let trouble = Trouble {
+        provider: "gemini_transcribe",
+        operation: "readiness",
+        cause: "provider_not_ready",
+    };
+    let line = live::line(&HttpClients::new(), &Secret::new(KEY), trouble).unwrap();
+    let noticed = notices_silence(&line).await.unwrap();
+    assert_eq!(noticed.as_secs(), 40);
 }
 
 #[tokio::test]

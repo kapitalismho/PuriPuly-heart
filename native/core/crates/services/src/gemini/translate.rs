@@ -35,6 +35,7 @@ pub enum LiveNews {
         language: Option<String>,
     },
     Translation(String),
+    MustGo,
     Released(Option<Failure>),
 }
 
@@ -238,8 +239,10 @@ impl LiveTranslation {
             self.target,
             go_away.time_left.as_deref().unwrap_or("None"),
         );
-        let left = farewell_ms(go_away);
-        self.leaves_at.get_or_insert(self.clock.now().after(left));
+        if self.leaves_at.is_none() {
+            self.leaves_at = Some(self.clock.now().after(farewell_ms(go_away)));
+            self.news.push_back(LiveNews::MustGo);
+        }
     }
 }
 

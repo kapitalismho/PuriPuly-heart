@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use puripuly_base::speech::{Boundary, Outcome, SourceLanguage};
 use puripuly_base::{Channel, FailureCategory, Time};
-use puripuly_network::{Closed, Frame, HttpClients, Secret, SocketError};
+use puripuly_network::{Closed, Frame, HttpClients, Secret, SocketError, TransportError};
 use puripuly_recognition::{News, Order, Refusal};
 use puripuly_settings::DeepgramStt;
 use serde_json::{Value, json};
@@ -205,6 +205,54 @@ fn a_missing_answer_is_asked_for_once_more() {
     }
 }
 
+#[test]
+fn an_outage_behind_a_proxy_is_passing() {
+    let error = SocketError::Transport(TransportError::Proxy);
+    let refused = Event::Wire(WireEvent::Refused(error));
+    let told = samples::told(machine::Deepgram::new(Channel::Own).on_event(Time::ZERO, refused));
+    assert!(told.lost.unwrap().again);
+}
+
+#[test]
+fn a_late_result_never_ends_the_channel_for_good() {
+    for (late, open, lost) in [
+        (result("", true, false), false, false),
+        (result("", true, true), false, false),
+        (result(" ", true, true), true, false),
+        (result("late", true, false), false, true),
+        (result("late", true, true), true, true),
+    ] {
+        let mut machine = machine::Deepgram::new(Channel::Own);
+        machine.on_event(Time::ZERO, Event::Wire(WireEvent::Opened));
+        machine.on_event(Time::ZERO, samples::begin(1));
+        machine.on_event(Time::ZERO, samples::sound(1, 0, &[0.0; 8_000]));
+        machine.on_event(Time::ZERO, samples::end(1, Boundary::Silence, 1_000));
+        machine.on_event(Time::ZERO, samples::heard(&result("one", true, true)));
+        if open {
+            machine.on_event(Time::ZERO, samples::begin(2));
+        }
+        let effects = machine.on_event(Time::ZERO, samples::heard(&late));
+        let told = samples::told(effects);
+        assert_eq!(
+            told.lost.map(|lost| lost.again),
+            lost.then_some(true),
+            "{late}"
+        );
+        assert_eq!(told.leaving, lost, "{late}");
+        if !lost {
+            if !open {
+                machine.on_event(Time::ZERO, samples::begin(2));
+            }
+            machine.on_event(Time::ZERO, samples::end(2, Boundary::Silence, 1_000));
+            let next = machine.on_event(Time::ZERO, samples::heard(&result("two", true, true)));
+            let Some(Outcome::Final(text)) = samples::told(next).closed else {
+                panic!("{late}");
+            };
+            assert_eq!(&*text.text, "two");
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_dead_line_is_noticed_as_in_python() {
     let server = StandIn::new().await;
@@ -266,8 +314,8 @@ fn every_order_gives_one_result() {
                             Outcome::Final(text) | Outcome::Partial(text, _) => text.text,
                             _ => "".into(),
                         };
-                        let whole = [settled.as_str(), "c"].concat();
-                        assert!(*text == *settled || *text == *whole, "{path}");
+                        let whole = format!("{settled} c");
+                        assert!(*text == *settled || *text == *whole.trim_start(), "{path}");
                     }
                     Effect::News(News::Guess {
                         transcript,

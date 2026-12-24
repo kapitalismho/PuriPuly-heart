@@ -241,6 +241,32 @@ async fn a_session_that_must_go_is_replaced_with_the_next_speech() {
     let mut korean = talk.call().await;
     korean.hears_speech().await;
     korean
+        .tell(json!({ "goAway": { "timeLeft": "50s" } }))
+        .await;
+    korean.translates("네.").await;
+    let leaves = async { while korean.read().await["left"].is_null() {} };
+    tokio::select! {
+        biased;
+        () = leaves => {}
+        () = talk.sound(false, 1_000) => panic!("the session stayed until its time was up"),
+    }
+    assert_eq!(talk.ends().await, (VoiceEnd::Complete, vec!["네.".into()]));
+    drop(korean);
+    talk.sound(true, 4).await;
+    let mut korean = talk.call().await;
+    korean.hears_speech().await;
+    korean.translates("네.").await;
+    assert!(talk.direct.troubles().borrow().is_empty());
+    talk.direct.stop().await;
+}
+
+#[tokio::test]
+async fn a_session_whose_time_runs_out_in_a_sentence_is_a_failure() {
+    let mut talk = Talk::new(&["ko"]).await;
+    talk.sound(true, 4).await;
+    let mut korean = talk.call().await;
+    korean.hears_speech().await;
+    korean
         .tell(json!({ "goAway": { "timeLeft": "0.2s" } }))
         .await;
     let troubles = talk.troubles(1).await;

@@ -70,6 +70,7 @@ pub enum LaneNews {
         language: Option<String>,
     },
     Translation(String),
+    MustGo,
     Released(Option<Failure>),
 }
 
@@ -137,6 +138,7 @@ struct Lane {
     tail: u32,
     tail_at: Time,
     used: bool,
+    must_go: bool,
     has_speech: bool,
     speech_sent: Option<Time>,
     last_sent: Option<Time>,
@@ -244,6 +246,7 @@ impl Lane {
             tail: 0,
             tail_at: Time::ZERO,
             used: false,
+            must_go: false,
             has_speech: false,
             speech_sent: None,
             last_sent: None,
@@ -417,6 +420,7 @@ impl Machine {
             Event::Stop => self.stop(now, &mut effects),
             Event::Tick => {}
         }
+        self.let_go(now, &mut effects);
         effects
     }
 
@@ -468,6 +472,24 @@ impl Machine {
         }
     }
 
+    fn let_go(&mut self, now: Time, effects: &mut Vec<Effect>) {
+        if self.voice_active(now) {
+            return;
+        }
+        for index in 0..self.places.len() {
+            let lane = self.places[index].lane.as_ref();
+            if lane.is_some_and(|lane| lane.must_go && !self.awaits(lane)) {
+                self.leave(index, effects);
+            }
+        }
+    }
+
+    fn awaits(&self, lane: &Lane) -> bool {
+        lane.has_speech && self.turn.voice.is_some()
+            || lane.writing.is_some_and(|writing| writing.speech)
+            || lane.queue.iter().any(|packet| packet.speech)
+    }
+
     fn rests(&self, lane: &Lane) -> bool {
         (self.paused || self.quiet)
             && lane.stage == Stage::Open
@@ -475,7 +497,7 @@ impl Machine {
             && lane.tail == 0
             && lane.writing.is_none()
             && lane.queue.is_empty()
-            && !(lane.has_speech && self.turn.voice.is_some())
+            && !self.awaits(lane)
     }
 
     fn leaves_at(&self, lane: &Lane) -> Option<Time> {
@@ -762,6 +784,7 @@ impl Machine {
                     self.translation_heard(now, index, text, effects);
                 }
             }
+            LaneNews::MustGo => lane.must_go = true,
             LaneNews::Released(_) => {}
         }
     }

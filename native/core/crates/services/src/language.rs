@@ -88,3 +88,30 @@ pub(crate) fn custom(code: &str) -> Option<String> {
         matches!(primary.len(), 2 | 3) && primary.bytes().all(|byte| byte.is_ascii_lowercase());
     known.then_some(primary)
 }
+
+pub(crate) fn space_between(left: &str, right: &str) -> &'static str {
+    let (Some(last), Some(first)) = (left.chars().next_back(), right.chars().next()) else {
+        return "";
+    };
+    let closes = ",.!?;:)]}%”’…".contains(first);
+    if closes
+        || [last, first]
+            .into_iter()
+            .any(|side| side.is_whitespace() || is_unspaced(side))
+    {
+        ""
+    } else {
+        " "
+    }
+}
+
+fn is_unspaced(letter: char) -> bool {
+    matches!(letter,
+        '\u{e00}'..='\u{e7f}'
+        | '\u{3000}'..='\u{312f}'
+        | '\u{31a0}'..='\u{31ff}'
+        | '\u{3400}'..='\u{9fff}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{ff00}'..='\u{ff9f}'
+        | '\u{20000}'..='\u{3ffff}')
+}

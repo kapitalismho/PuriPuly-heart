@@ -133,3 +133,43 @@ impl HttpClients {
         self.extension.as_ref().map_err(|error| *error)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_tunnel_the_proxy_does_not_open_is_a_proxy_error() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let client = Client::builder()
+            .tls_backend_preconfigured(route::system_trust().unwrap())
+            .proxy(Proxy::all(proxy).unwrap())
+            .build()
+            .unwrap();
+        for answer in [
+            "HTTP/1.1 502 Bad Gateway\r\n\r\n",
+            "HTTP/1.1 503 Service Unavailable\r\n\r\n",
+            "HTTP/1.1 504 Gateway Timeout\r\n\r\n",
+            "HTTP/1.1 407 Proxy Authentication Required\r\n\r\n",
+            "",
+        ] {
+            let refusing = async {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut asked = Vec::new();
+                while !asked.ends_with(b"\r\n\r\n") {
+                    asked.push(stream.read_u8().await.unwrap());
+                }
+                assert!(asked.starts_with(b"CONNECT service.test:443 "));
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            };
+            let asking = client.get("https://service.test/").send();
+            let (answered, ()) = tokio::join!(asking, refusing);
+            let error = TransportError::of(&answered.unwrap_err(), true);
+            assert_eq!(error, TransportError::Proxy, "{answer:?}");
+        }
+    }
+}

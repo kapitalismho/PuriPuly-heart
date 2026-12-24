@@ -194,6 +194,14 @@ fn failures_are_judged_as_python_judges_them() {
 }
 
 #[test]
+fn an_outage_behind_a_proxy_is_passing() {
+    let error = SocketError::Transport(TransportError::Proxy);
+    let refused = Event::Wire(WireEvent::Refused(error));
+    let told = told(Machine::new(false).on_event(Time::ZERO, refused));
+    assert!(told.lost.unwrap().again);
+}
+
+#[test]
 fn at_most_thirty_seconds_of_sound_wait_for_one_commit() {
     let mut machine = opened(false);
     let committed = |index: u64| {

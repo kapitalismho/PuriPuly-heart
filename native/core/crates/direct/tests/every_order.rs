@@ -6,7 +6,7 @@ use std::sync::Arc;
 use puripuly_base::voice::{VoiceEnd, VoiceId, Voiced};
 use puripuly_base::{Channel, Time};
 use puripuly_direct::Languages;
-use puripuly_direct::machine::{Effect, Event, LaneId, LaneNews, Machine};
+use puripuly_direct::machine::{Effect, Event, LaneId, LaneNews, Machine, Sound};
 
 const LONGEST_MS: u64 = 30_000;
 
@@ -21,6 +21,7 @@ enum Input {
     Written(usize),
     Source(usize),
     Translation(usize),
+    MustGo(usize),
     Break(usize),
     Gone(usize),
     Wait(u64),
@@ -36,6 +37,11 @@ struct Connection {
     source: usize,
     translation: usize,
     failed: bool,
+    must_go: bool,
+    awaited: bool,
+    left: bool,
+    last: Option<f32>,
+    owed: Option<Vec<f32>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -52,6 +58,37 @@ struct Talk {
     turn: Turn,
     finished: Vec<Vec<String>>,
     stopped: bool,
+    pieces: f32,
+    spoke: Option<Time>,
+}
+
+impl Connection {
+    fn hears(&mut self, pieces: &[Arc<[f32]>], newest: f32) {
+        for piece in pieces {
+            let number = piece[0];
+            assert!(
+                number == 0.0 || self.last.is_none_or(|last| number > last),
+                "sound was sent twice"
+            );
+            if number > 0.0 {
+                self.last = Some(number);
+            }
+            match &mut self.owed {
+                Some(owed) => {
+                    if owed.first() == Some(&number) {
+                        owed.remove(0);
+                        self.awaited = true;
+                    }
+                    assert!(
+                        owed.first().is_none_or(|next| *next > number),
+                        "speech was skipped"
+                    );
+                }
+                None if number == newest => self.owed = Some(Vec::new()),
+                None => {}
+            }
+        }
+    }
 }
 
 impl Talk {
@@ -66,10 +103,18 @@ impl Talk {
         Self {
             now: Time::ZERO,
             machine: Machine::new(channel, languages),
-            connections: vec![Connection::default(); targets],
+            connections: vec![
+                Connection {
+                    owed: Some(Vec::new()),
+                    ..Connection::default()
+                };
+                targets
+            ],
             turn: Turn::default(),
             finished: Vec::new(),
             stopped: false,
+            pieces: 1.0,
+            spoke: None,
         }
     }
 
@@ -77,19 +122,39 @@ impl Talk {
         let mut talk = self.clone();
         for connection in &mut talk.connections {
             connection.failed = false;
+            connection.left = false;
         }
         let news = |lane, news| Event::Lane { lane, news };
         let event = match input {
             Input::Speak | Input::Hush | Input::MutedZeros if self.stopped => return None,
-            Input::Speak => Event::Sound {
-                samples: Arc::from([0.5]),
-                voiced: true,
-            },
-            Input::Hush | Input::MutedZeros => Event::Sound {
-                samples: Arc::from([if input == Input::Hush { 0.01 } else { 0.0 }]),
+            Input::Speak => {
+                talk.pieces += 1.0;
+                talk.spoke = Some(talk.now);
+                for owed in talk.connections.iter_mut().filter_map(|c| c.owed.as_mut()) {
+                    owed.push(talk.pieces);
+                }
+                Event::Sound {
+                    samples: Arc::from([talk.pieces]),
+                    voiced: true,
+                }
+            }
+            Input::Hush => {
+                talk.pieces += 1.0;
+                Event::Sound {
+                    samples: Arc::from([talk.pieces]),
+                    voiced: false,
+                }
+            }
+            Input::MutedZeros => Event::Sound {
+                samples: Arc::from([0.0]),
                 voiced: false,
             },
-            Input::Mute => Event::Paused,
+            Input::Mute => {
+                for connection in &mut talk.connections {
+                    connection.owed = None;
+                }
+                Event::Paused
+            }
             Input::Stop => {
                 talk.stopped = true;
                 Event::Stop
@@ -131,9 +196,18 @@ impl Talk {
                 let text = format!("t{index}{}. ", connection.translation);
                 news(connection.live?, LaneNews::Translation(text))
             }
+            Input::MustGo(index) => {
+                let connection = &mut talk.connections[index];
+                let lane = connection
+                    .live
+                    .filter(|_| connection.open && !connection.must_go)?;
+                connection.must_go = true;
+                news(lane, LaneNews::MustGo)
+            }
             Input::Break(index) => {
                 let connection = &mut talk.connections[index];
                 let lane = connection.live.take()?;
+                connection.owed = None;
                 news(lane, LaneNews::Released(None))
             }
             Input::Gone(index) => {
@@ -186,6 +260,25 @@ impl Talk {
             assert!(!quiet, "{effect:?} after the stop");
             self.carry_out(effect);
         }
+        if self.stopped {
+            return;
+        }
+        let speaking = self.spoke.is_some_and(|at| self.now.since(at) <= 500);
+        for connection in &mut self.connections {
+            connection.awaited &= self.turn.voice.is_some();
+            let unsent = connection.owed.as_ref().is_none_or(|owed| !owed.is_empty());
+            if std::mem::take(&mut connection.left) {
+                let known = connection.owed.is_some();
+                assert!(!speaking, "left while somebody spoke");
+                assert!(!connection.awaited, "left before the translation");
+                assert!(!known || !unsent, "speech was lost with the old session");
+            }
+            let idle = !speaking && !unsent && !connection.writing && self.turn.voice.is_none();
+            assert!(
+                !(idle && connection.must_go && connection.live.is_some()),
+                "a session that must go stayed"
+            );
+        }
     }
 
     fn of(&mut self, lane: LaneId) -> (usize, &mut Connection) {
@@ -208,22 +301,32 @@ impl Talk {
                     live: Some(lane),
                     source: connection.source,
                     translation: connection.translation,
+                    last: connection.last,
+                    owed: connection.owed.take(),
                     ..Connection::default()
                 };
             }
-            Effect::Send { lane, .. } => {
+            Effect::Send { lane, sound } => {
+                let newest = self.pieces;
                 let (_, connection) = self.of(lane);
                 assert!(connection.open && !connection.writing);
                 connection.writing = true;
                 connection.spoken = true;
+                if let Sound::Heard(pieces) = sound {
+                    connection.hears(&pieces, newest);
+                }
             }
             Effect::Close { lane } => {
                 let (_, connection) = self.of(lane);
                 connection.closing = connection.live.take();
                 connection.writing = false;
+                connection.left = connection.must_go && connection.spoken;
             }
             Effect::Failed { target, .. } => {
-                self.connections[usize::from(&*target == "de")].failed = true;
+                let connection = &mut self.connections[usize::from(&*target == "de")];
+                connection.failed = true;
+                connection.left = false;
+                connection.owed = None;
             }
             Effect::Working { .. } => {}
             Effect::Voiced(Voiced::Began { voice, .. }) => {
@@ -251,6 +354,9 @@ impl Talk {
             }
             Effect::Voiced(Voiced::Ended { voice, end, .. }) => {
                 let turn = std::mem::take(&mut self.turn);
+                for connection in &mut self.connections {
+                    connection.awaited = false;
+                }
                 assert_eq!(turn.voice, Some(voice));
                 assert_eq!(turn.lines.is_empty(), end == VoiceEnd::Nothing);
                 assert_eq!(
@@ -298,6 +404,7 @@ impl Talk {
     fn key(&self) -> u64 {
         let mut print = Fingerprint {
             now: self.now.0 as i64,
+            pieces: self.pieces,
             hasher: DefaultHasher::new(),
             time: false,
         };
@@ -313,6 +420,7 @@ impl Talk {
 
 struct Fingerprint {
     now: i64,
+    pieces: f32,
     hasher: DefaultHasher,
     time: bool,
 }
@@ -323,7 +431,13 @@ impl Write for Fingerprint {
             Ok(number) if self.time => (number - self.now)
                 .max(-(LONGEST_MS as i64))
                 .hash(&mut self.hasher),
-            _ => piece.hash(&mut self.hasher),
+            Ok(_) => piece.hash(&mut self.hasher),
+            Err(_) => match piece.parse::<f32>() {
+                Ok(number) if number > 0.0 => {
+                    ((self.pieces - number) as i64).hash(&mut self.hasher);
+                }
+                _ => piece.hash(&mut self.hasher),
+            },
         }
         if piece.starts_with(char::is_alphabetic) {
             self.time = piece == "Time";
@@ -348,6 +462,7 @@ fn explore(first: Talk, depth: usize, waits: &[u64]) {
             Input::Written(index),
             Input::Source(index),
             Input::Translation(index),
+            Input::MustGo(index),
             Input::Break(index),
             Input::Gone(index),
         ]);

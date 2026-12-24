@@ -235,6 +235,15 @@ fn failures_are_judged_as_python_judges_them() {
 }
 
 #[test]
+fn an_outage_behind_a_proxy_is_passing() {
+    let error = SocketError::Transport(TransportError::Proxy);
+    let mut room = Room::new(Channel::Own);
+    let refusal = lost(room.event(Event::Wire(room.line, WireEvent::Refused(error))));
+    assert!(refusal.again);
+    assert_eq!(refusal.failure.fields["qwen_failure_kind"], "proxy");
+}
+
+#[test]
 fn a_connection_older_than_the_reuse_time_is_replaced() {
     for (idle, reused) in [(REUSE_MS - 1, true), (REUSE_MS, false)] {
         let mut room = Room::new(Channel::Peer);

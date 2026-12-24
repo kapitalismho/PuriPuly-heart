@@ -222,6 +222,7 @@ impl Driver for Talk {
                 let text = if t == 1 { "Good." } else { "はい。" };
                 self.news(t, LaneNews::Translation(text.into()));
             },
+            serverMustGo(t: usize) => self.news(t, LaneNews::MustGo),
             sessionBreaks(t: usize) => self.news(t, LaneNews::Released(None)),
             sessionIsGone(t: usize) => self.news(t, LaneNews::Released(None)),
             timePasses(seconds: u64) => self.pass(seconds),
@@ -250,6 +251,18 @@ fn direct_voice_follows_the_spec() -> impl Driver {
 )]
 #[cfg_attr(not(quint), ignore = "quint is not on PATH")]
 fn busy_direct_voice_follows_the_spec() -> impl Driver {
+    Talk::new()
+}
+
+#[quint_run(
+    spec = "spec/direct.qnt",
+    main = "real",
+    step = "goodbyeStep",
+    max_samples = 400,
+    max_steps = 60
+)]
+#[cfg_attr(not(quint), ignore = "quint is not on PATH")]
+fn direct_voice_with_goodbyes_follows_the_spec() -> impl Driver {
     Talk::new()
 }
 
