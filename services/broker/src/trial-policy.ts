@@ -2,6 +2,7 @@ export const MANAGED_TRANSLATION_START_MODELS: readonly string[] = [
   'google/gemma-4-26b-a4b-it',
   'google/gemma-4-31b-it',
   'deepseek/deepseek-v4.1-flash-1214',
+  'deepseek/deepseek-v4.1-flash-1017',
 ];
 
 const MANAGED_FREE_TRIAL_POLICY = {
