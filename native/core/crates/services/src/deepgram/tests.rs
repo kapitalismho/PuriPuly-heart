@@ -44,7 +44,7 @@ fn spaced(text: &Value) -> &str {
 #[test]
 fn answers_become_the_text_python_makes_of_them() {
     for case in values("deepgram/text.json") {
-        let mut machine = machine::Deepgram::new(samples::channel(&case));
+        let mut machine = machine::Deepgram::new(samples::channel(&case), false);
         machine.on_event(Time::ZERO, Event::Wire(WireEvent::Opened));
         let mut last = String::new();
         told_at(&mut machine, &case, |step, expected, told| {

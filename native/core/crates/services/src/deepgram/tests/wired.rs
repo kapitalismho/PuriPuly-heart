@@ -179,29 +179,43 @@ fn closed(code: Option<u16>) -> Event {
 
 #[test]
 fn a_missing_answer_is_asked_for_once_more() {
-    let closing = |told: samples::Told| match told.closed {
-        Some(Outcome::Final(text)) => (true, text.text.to_string()),
-        Some(Outcome::Partial(text, _)) => (false, text.text.to_string()),
+    let closing = |told: samples::Told| match (told.closed, told.lost) {
+        (Some(Outcome::Final(text)), None) => (true, text.text.to_string()),
+        (Some(Outcome::Partial(text, _)), None) => (false, text.text.to_string()),
+        (None, Some(_)) => (false, "half".to_owned()),
         outcome => panic!("{outcome:?}"),
     };
-    for polite in [true, false] {
-        let mut machine = machine::Deepgram::new(Channel::Own);
+    let summary = json!({"type": "Metadata", "duration": 1.0});
+    for (command, summed_up, polite) in [
+        (false, false, true),
+        (false, false, false),
+        (true, true, true),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let mut machine = machine::Deepgram::new(Channel::Own, command);
         machine.on_event(Time::ZERO, Event::Wire(WireEvent::Opened));
         machine.on_event(Time::ZERO, samples::begin(1));
         machine.on_event(Time(100), samples::heard(&result("half", true, false)));
         machine.on_event(Time(200), samples::end(1, Boundary::Silence, 1_000));
+        machine.on_event(Time(300), samples::heard(&summary));
         assert_eq!(machine.wake(), Some(Time(1_700)));
         let asked = machine.on_event(Time(1_700), Event::Tick);
         let ending = Frame::Text(json!({"type": "CloseStream"}).to_string());
         assert_eq!(asked, [Effect::Say(ending)]);
         assert_eq!(machine.wake(), Some(Time(3_200)));
+        if summed_up {
+            assert_eq!(machine.on_event(Time(1_900), samples::heard(&summary)), []);
+        }
         let told = samples::told(if polite {
             machine.on_event(Time(2_000), closed(Some(1000)))
         } else {
             machine.on_event(Time(3_200), Event::Tick)
         });
-        assert!(told.leaving && told.lost.is_none());
-        assert_eq!(closing(told), (polite, "half".to_owned()));
+        assert!(told.leaving);
+        assert_eq!(told.lost.is_some(), command && polite && !summed_up);
+        let whole = polite && (!command || summed_up);
+        assert_eq!(closing(told), (whole, "half".to_owned()));
     }
 }
 
@@ -209,7 +223,8 @@ fn a_missing_answer_is_asked_for_once_more() {
 fn an_outage_behind_a_proxy_is_passing() {
     let error = SocketError::Transport(TransportError::Proxy);
     let refused = Event::Wire(WireEvent::Refused(error));
-    let told = samples::told(machine::Deepgram::new(Channel::Own).on_event(Time::ZERO, refused));
+    let mut machine = machine::Deepgram::new(Channel::Own, false);
+    let told = samples::told(machine.on_event(Time::ZERO, refused));
     assert!(told.lost.unwrap().again);
 }
 
@@ -222,7 +237,7 @@ fn a_late_result_never_ends_the_channel_for_good() {
         (result("late", true, false), false, true),
         (result("late", true, true), true, true),
     ] {
-        let mut machine = machine::Deepgram::new(Channel::Own);
+        let mut machine = machine::Deepgram::new(Channel::Own, false);
         machine.on_event(Time::ZERO, Event::Wire(WireEvent::Opened));
         machine.on_event(Time::ZERO, samples::begin(1));
         machine.on_event(Time::ZERO, samples::sound(1, 0, &[0.0; 8_000]));
@@ -257,14 +272,16 @@ fn a_late_result_never_ends_the_channel_for_good() {
 async fn a_dead_line_is_noticed_as_in_python() {
     let server = StandIn::new().await;
     let source = SourceLanguage::Fixed("en".into());
-    let (_, line, _) = service(&server).prepare(Channel::Own, &source).unwrap();
+    let (_, line, _) = service(&server)
+        .prepare(Channel::Own, false, &source)
+        .unwrap();
     let noticed = notices_silence(&line).await.unwrap();
     assert_eq!(noticed.as_secs(), 40);
 }
 
 #[test]
 fn a_silent_line_is_kept_alive_every_five_seconds() {
-    let mut machine = machine::Deepgram::new(Channel::Own);
+    let mut machine = machine::Deepgram::new(Channel::Own, false);
     machine.on_event(Time(100), Event::Wire(WireEvent::Opened));
     let alive = Effect::Say(Frame::Text(json!({"type": "KeepAlive"}).to_string()));
     for due in [5_100, 10_100, 15_100, 20_100] {
@@ -293,7 +310,7 @@ fn every_order_gives_one_result() {
     let mut endings = [0; 4];
     for path in 0..happenings.len().pow(depth) {
         let order = (0..depth).map(|place| path / happenings.len().pow(place) % happenings.len());
-        let mut machine = machine::Deepgram::new(Channel::Peer);
+        let mut machine = machine::Deepgram::new(Channel::Peer, false);
         let mut now = Time::ZERO;
         let ended: Cell<Option<Time>> = Cell::new(None);
         let (mut done, mut lost, mut left) = (0, 0, 0);

@@ -84,7 +84,20 @@ pub type Keys = Vec<(&'static str, Option<Secret>)>;
 
 impl Plan {
     pub async fn new(settings: &Settings, channel: Channel, secrets: &SecretStore) -> Self {
-        let hearer = Hearer::new(settings, channel);
+        Self::hearing_with(Hearer::new(settings, channel), settings, channel, secrets).await
+    }
+
+    pub async fn recognizing(settings: &Settings, channel: Channel, secrets: &SecretStore) -> Self {
+        let hearer = Hearer::Recognizer(Box::new(Description::new(settings, channel)));
+        Self::hearing_with(hearer, settings, channel, secrets).await
+    }
+
+    async fn hearing_with(
+        hearer: Hearer,
+        settings: &Settings,
+        channel: Channel,
+        secrets: &SecretStore,
+    ) -> Self {
         Self {
             keys: hearer.read_keys(channel, secrets).await.map_err(Arc::new),
             ear: ear(settings, channel, &hearer),

@@ -1,3 +1,4 @@
+mod command;
 mod live;
 mod transcribe;
 mod translate;

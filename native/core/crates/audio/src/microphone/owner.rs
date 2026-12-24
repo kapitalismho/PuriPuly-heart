@@ -7,7 +7,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::sleep_until;
 
-use super::audience::Audience;
+use super::audience::{Audience, Hold};
 use super::choice::{Choice, Way};
 use super::listing::{Found, Listing};
 use super::opener::{Attempt, Call, Effect, Ending, Event, Opener, STALLED, Stage};
@@ -60,6 +60,7 @@ enum Request {
     },
     Leave(u64),
     DevicesChanged,
+    Released(oneshot::Sender<()>),
     Close(oneshot::Sender<()>),
 }
 
@@ -99,6 +100,7 @@ impl Microphone {
             opening: Vec::new(),
             state,
             devices,
+            releasing: Vec::new(),
             closing: Vec::new(),
         };
         tokio::spawn(owner.run(inbox, requests.downgrade()));
@@ -138,6 +140,10 @@ impl Microphone {
         self.join(purpose, None)
     }
 
+    pub fn hold(&self) -> Hold {
+        self.audience.hold()
+    }
+
     pub fn state(&self) -> State {
         self.state.borrow().clone()
     }
@@ -152,6 +158,12 @@ impl Microphone {
 
     pub fn level(&self) -> f32 {
         self.audience.level()
+    }
+
+    pub async fn released(&self) {
+        let (released, answer) = oneshot::channel();
+        self.ask(Request::Released(released));
+        let _ = answer.await;
     }
 
     pub async fn close(&self) {
@@ -196,6 +208,7 @@ struct Owner {
     opening: Vec<Opening>,
     state: watch::Sender<State>,
     devices: watch::Sender<Arc<Listing>>,
+    releasing: Vec<oneshot::Sender<()>>,
     closing: Vec<oneshot::Sender<()>>,
 }
 
@@ -243,6 +256,13 @@ impl Owner {
                     self.apply(Event::Tick);
                 }
             }
+            if !self.releasing.is_empty()
+                && (self.opener.released() || self.opener.status().stage == Stage::Failed)
+            {
+                for released in self.releasing.drain(..) {
+                    let _ = released.send(());
+                }
+            }
             if !self.closing.is_empty() && self.opener.released() {
                 for closed in self.closing {
                     let _ = closed.send(());
@@ -278,6 +298,7 @@ impl Owner {
                 self.want();
             }
             Request::DevicesChanged => self.apply(Event::DevicesChanged),
+            Request::Released(released) => self.releasing.push(released),
             Request::Close(closed) => {
                 self.closing.push(closed);
                 self.audience.end(None);

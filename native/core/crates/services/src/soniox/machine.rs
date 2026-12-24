@@ -32,6 +32,7 @@ const FIRST_PONG_MS: u64 = 5_000;
 #[derive(Clone)]
 pub(super) struct Setup {
     pub channel: Channel,
+    pub command: bool,
     pub scope: Arc<str>,
     pub hearing: Hearing,
     pub endpoint: Url,
@@ -232,12 +233,13 @@ impl Soniox {
     }
 
     fn padded(&self, boundary: Boundary, length_ms: u64) -> bool {
-        self.setup.channel == Channel::Peer
-            && match boundary {
-                Boundary::Deadline => true,
-                Boundary::Pause => PADDED_PAUSE_MS.contains(&length_ms),
-                Boundary::Silence | Boundary::Interrupted | Boundary::SourceEnded => false,
-            }
+        self.setup.command
+            || self.setup.channel == Channel::Peer
+                && match boundary {
+                    Boundary::Deadline => true,
+                    Boundary::Pause => PADDED_PAUSE_MS.contains(&length_ms),
+                    Boundary::Silence | Boundary::Interrupted | Boundary::SourceEnded => false,
+                }
     }
 
     fn finish(&mut self, effects: &mut Vec<Effect>) {

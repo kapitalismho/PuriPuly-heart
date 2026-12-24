@@ -122,6 +122,14 @@ pub(super) fn end_of_stream() -> Frame {
     Frame::Text(r#"{"realtime_input":{"audioStreamEnd":true}}"#.to_owned())
 }
 
+pub(super) fn activity_start() -> Frame {
+    Frame::Text(r#"{"realtime_input":{"activityStart":{}}}"#.to_owned())
+}
+
+pub(super) fn activity_end() -> Frame {
+    Frame::Text(r#"{"realtime_input":{"activityEnd":{}}}"#.to_owned())
+}
+
 pub(super) fn line(http: &HttpClients, key: &Secret, trouble: Trouble) -> Result<Line, Failure> {
     let client = http.outside().map_err(|error| trouble.unreachable(error))?;
     let mut key = HeaderValue::from_str(key.expose()).map_err(|_| {

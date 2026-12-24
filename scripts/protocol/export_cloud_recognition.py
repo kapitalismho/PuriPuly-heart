@@ -196,7 +196,12 @@ def source_of(channel: str, settings: AppSettingsVNext, mode: str) -> dict[str, 
     return {"expected": list(expected)}
 
 
-async def request(channel: str, provider: str, change: dict[str, Any]) -> dict[str, Any]:
+async def request(
+    channel: str,
+    provider: str,
+    change: dict[str, Any],
+    projection: STTSessionProjection = EPOCH,
+) -> dict[str, Any]:
     settings = settings_of(channel, provider, change)
     intent = (
         self_stt_runtime_intent_from_vnext(settings)
@@ -236,7 +241,7 @@ async def request(channel: str, provider: str, change: dict[str, Any]) -> dict[s
         patch.object(network_clients, "external_websocket_connect", connect),
         patch.object(websockets, "connect", connect),
     ):
-        session = await backend.open_session(projection=EPOCH)
+        session = await backend.open_session(projection=projection)
         if hasattr(session, "_request_transcription"):
             await session._request_transcription(bytearray(SOUND))
         await session.close()
@@ -247,6 +252,7 @@ async def request(channel: str, provider: str, change: dict[str, Any]) -> dict[s
     stored = getattr(settings.intent.stt, section)
     return {
         "channel": channel,
+        **({"command": True} if projection.command else {}),
         "provider": provider,
         "settings": {name: getattr(stored, name) for name in type(stored).__dataclass_fields__},
         "vocabulary": {
@@ -286,6 +292,7 @@ async def soniox_requests() -> list[dict[str, Any]]:
         {"soniox": {"model": "stt-rt-v9", "endpoint": "wss://example.test:8443/soniox"}},
     ):
         cases += [await request(channel, "soniox", change) for channel in ("self", "peer")]
+    cases.append(await request("self", "soniox", {}, replace(EPOCH, command=True)))
     return cases
 
 
@@ -552,7 +559,8 @@ async def soniox_text() -> list[dict[str, Any]]:
 async def soniox_padding() -> list[dict[str, Any]]:
     cases = []
     for channel in ("self", "peer"):
-        for boundary in ("silence", "delivery_pause", "delivery_deadline", "source_eof"):
+        ends = ("silence", "delivery_pause", "delivery_deadline", "source_eof")
+        for boundary in (*ends, *(("command_release",) if channel == "self" else ())):
             for length_ms in (1000, 3999, 4000, 6999, 7000, 10000):
                 session = _SonioxSession(
                     api_key=KEY,

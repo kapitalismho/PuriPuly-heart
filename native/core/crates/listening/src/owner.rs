@@ -7,13 +7,12 @@ use puripuly_audio::loopback::Captured;
 use puripuly_audio::microphone::{Microphone, Purpose};
 use puripuly_base::speech::{Heard, Recognized, SegmentId};
 use puripuly_base::voice::Voiced;
-use puripuly_base::{Channel, Clock, Failure};
+use puripuly_base::{Channel, Clock, Failure, Time};
 use puripuly_direct::{Direct, Trouble as VoiceTrouble};
 use puripuly_local::Local;
 use puripuly_models::ModelsHandle;
 use puripuly_network::{HttpClients, Secret};
 use puripuly_recognition::{self as recognition, Stop};
-use puripuly_services::FreeTier;
 use puripuly_speech::{self as speech, Cutting, Ear, EarState, Level, Mute, Presence};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, watch};
@@ -23,9 +22,9 @@ use tokio::time::sleep_until;
 use crate::callers::Callers;
 use crate::machine::{Effect, Event, Machine, Standing};
 use crate::meter::{Meter, reading};
-use crate::plan::{Description, Hearer, Plan, Service};
+use crate::plan::{Description, Hearer, Keys, Plan};
 use crate::recognizing::Recognizing;
-use crate::service::{free_tier, hand_keys, recognizer, service};
+use crate::service::{FreeTiers, recognizer, service};
 use crate::sound::{Ears, Opened};
 use crate::state::{Phase, Reading, State, Trouble};
 use crate::{lines, sound};
@@ -38,6 +37,19 @@ pub struct Tools {
     pub http: HttpClients,
     pub microphone: Microphone,
     pub ears: Ears,
+    pub free_tiers: FreeTiers,
+}
+
+impl Tools {
+    pub fn service(
+        &self,
+        channel: Channel,
+        description: &Description,
+        keys: &Keys,
+    ) -> Arc<dyn recognition::Service> {
+        let (http, local) = (&self.http, &self.local);
+        service(channel, description, keys, http, local, &self.free_tiers)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +71,9 @@ enum Request {
     Measure(bool),
     EarlyUseful(bool),
     Holding(Vec<SegmentId>),
+    FreshSince(Option<Time>),
+    ShareSegments(bool),
+    Direct(speech::Direct),
     Close(oneshot::Sender<()>),
 }
 
@@ -84,11 +99,12 @@ impl Switch {
             held: None,
             ear: None,
             mute: Mute::Open,
+            shares_segments: false,
+            direct: false,
             standing: recognition.watch(),
             recognition,
             connected: false,
             timeline: speech::Timeline::new(channel, tools.ears.numbers.clone(), tools.clock),
-            free_tier: None,
             voice: None,
             measuring: false,
             meter: None,
@@ -133,6 +149,18 @@ impl Switch {
 
     pub fn holding(&self, segments: Vec<SegmentId>) {
         self.send(Request::Holding(segments));
+    }
+
+    pub fn fresh_since(&self, since: Option<Time>) {
+        self.send(Request::FreshSince(since));
+    }
+
+    pub fn share_segments(&self, shared: bool) {
+        self.send(Request::ShareSegments(shared));
+    }
+
+    pub fn direct(&self, direct: speech::Direct) {
+        self.send(Request::Direct(direct));
     }
 
     pub async fn close(&self) {
@@ -183,11 +211,12 @@ struct Owner {
     held: Option<Box<Opened>>,
     ear: Option<Hearing>,
     mute: Mute,
+    shares_segments: bool,
+    direct: bool,
     recognition: Recognizing,
     standing: watch::Receiver<recognition::Status>,
     connected: bool,
     timeline: speech::Timeline,
-    free_tier: Option<(Box<Description>, Arc<FreeTier>)>,
     voice: Option<Voice>,
     measuring: bool,
     meter: Option<AbortHandle>,
@@ -351,6 +380,25 @@ impl Owner {
             }
             Request::EarlyUseful(early) => self.recognition.early_useful(early),
             Request::Holding(segments) => self.recognition.holding(segments),
+            Request::FreshSince(since) => self.recognition.fresh_since(since),
+            Request::ShareSegments(shared) => {
+                self.shares_segments = shared;
+                if let Some(ear) = self.ear.as_ref().and_then(|ear| ear.ear.as_ref()) {
+                    ear.share_segments(shared);
+                }
+            }
+            Request::Direct(direct) => {
+                match direct {
+                    speech::Direct::Route(on) => self.direct = on,
+                    speech::Direct::RoomLeft(at) => self.recognition.fresh_since(Some(at)),
+                    speech::Direct::Received { .. } => {}
+                }
+                if self.voice.is_none()
+                    && let Some(ear) = self.ear.as_ref().and_then(|ear| ear.ear.as_ref())
+                {
+                    ear.direct(direct);
+                }
+            }
             Request::Close(_) => unreachable!("closing ends the loop"),
         }
     }
@@ -424,20 +472,7 @@ impl Owner {
         let Ok(keys) = &plan.keys else {
             unreachable!("a plan without its keys is refused before it is served");
         };
-        let (http, local) = (&self.tools.http, &self.tools.local);
-        let service: Arc<dyn recognition::Service> = match &description.service {
-            Service::FreeTier { .. } => {
-                let known = self.free_tier.take();
-                let service = match known.filter(|(known, _)| known == description) {
-                    Some((_, service)) => service,
-                    None => Arc::new(free_tier(description, http)),
-                };
-                hand_keys(&service, keys);
-                self.free_tier = Some((description.clone(), service.clone()));
-                service
-            }
-            _ => service(description, keys, http, local),
-        };
+        let service = self.tools.service(self.channel, description, keys);
         self.recognition
             .serve(recognizer(description, number), service);
     }
@@ -493,6 +528,10 @@ impl Owner {
             }
         };
         let (state, level) = (ear.state(), ear.level());
+        ear.share_segments(self.shares_segments);
+        if matches!(plan.hearer, Hearer::Recognizer(_)) {
+            ear.direct(speech::Direct::Route(self.direct));
+        }
         let heard = match &plan.hearer {
             Hearer::Recognizer(_) => Some(heard),
             Hearer::Voice(languages) => {

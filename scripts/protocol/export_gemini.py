@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from export_cloud_recognition import turn
 from google.genai import errors, types
 from google.genai.live import AsyncSession
 from websockets.datastructures import Headers
@@ -20,12 +21,17 @@ from websockets.exceptions import InvalidStatus
 from websockets.http11 import Response
 
 from puripuly_heart.config.provider_values import GEMINI_TRANSCRIBE_STT_MODEL
+from puripuly_heart.core.audio.format import AudioCaptureSpan
 from puripuly_heart.core.error_messages import provider_http_status
 from puripuly_heart.core.language import (
     SUPPORTED_LANGUAGES,
     gemini_transcribe_language_hints,
 )
-from puripuly_heart.core.stt.backend import STTSessionProjection
+from puripuly_heart.core.stt.backend import (
+    STTProviderEpochEnded,
+    STTProviderTurnTerminal,
+    STTSessionProjection,
+)
 from puripuly_heart.domain.recognition import RecognitionStreamIdentity
 from puripuly_heart.providers.stt import gemini_live_translate as translate
 from puripuly_heart.providers.stt import gemini_transcribe as transcribe
@@ -202,6 +208,114 @@ def transcripts() -> list[dict[str, Any]]:
     return rows
 
 
+class Speaking(Socket):
+    """A far end that says what it is told to after the setup."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.said: asyncio.Queue[bytes] = asyncio.Queue()
+        self.said.put_nowait(b'{"setupComplete":{}}')
+
+    async def recv(self, decode: bool = False) -> bytes:
+        return await self.said.get()
+
+
+def text(words: str | None, **more: Any) -> dict[str, Any]:
+    said = {} if words is None else {"text": words}
+    return {"serverContent": {"inputTranscription": {**said, **more}}}
+
+
+COMMANDS: list[list[Any]] = [
+    ["begin", "sound", "sound", "end", text(" Turn on talk. ")],
+    ["begin", "sound", "end", text(", Turn on talk"), text("and turn off captions")],
+    ["begin", "sound", text("Turn on talk"), "sound", "end", text("and turn off captions")],
+    ["begin", "sound", text("Turn on talk"), "end"],
+    ["begin", "sound", "end", text("Turn on", finished=False), text("Turn on talk", finished=True)],
+    ["begin", "sound", text("Turn", finished=False), "end", text("Turn on talk")],
+    [
+        "begin",
+        "sound",
+        {"serverContent": {"interimInputTranscription": {"text": "Turn"}}},
+        "end",
+        {"serverContent": {"interimInputTranscription": {"text": "Turn on"}}},
+        text("Turn on talk"),
+    ],
+    ["begin", "sound", "end", {"serverContent": {"turnComplete": True}}],
+    ["begin", "sound", "end", text("")],
+    ["begin", "sound", "end", text(None)],
+    ["begin", "sound", "end", text(" . ")],
+    ["begin", "sound", {"goAway": {"timeLeft": "10s"}}, "end", text("Turn on talk")],
+]
+
+
+def span(start: int, end: int) -> AudioCaptureSpan:
+    rate = 16_000
+    seconds = (start / rate, end / rate)
+    return AudioCaptureSpan(0, 0, rate, start, end, *seconds, None, rate, start, end)
+
+
+async def command(steps: list[Any]) -> dict[str, Any]:
+    socket = Speaking()
+
+    @asynccontextmanager
+    async def connect(_uri: str, **_options: Any):
+        yield socket
+
+    session = transcribe._GeminiTranscribeLiveSession(
+        api_key=KEY,
+        language_codes=["en"],
+        custom_vocabulary=["VRChat"],
+        model=GEMINI_TRANSCRIBE_STT_MODEL,
+        sample_rate_hz=16_000,
+        connect_timeout_s=5.0,
+        drain_timeout_s=1.0,
+        projection=STTSessionProjection(mode="scoped", provider_epoch_id="epoch", command=True),
+    )
+    asked = turn(1, "self")
+    told = []
+    with patch("google.genai.live.ws_connect", connect):
+        await session.start()
+        setup = socket.sent.pop()
+        written = 0
+        for step in steps:
+            if step == "begin":
+                await session.begin_turn(asked)
+            elif step == "sound":
+                written += 1
+                await session.send_turn_audio(
+                    asked.identity,
+                    b"\x01\x00\xff\x7f",
+                    payload_sequence=written,
+                    source_ranges=(span(written * 2 - 2, written * 2),),
+                    context_only=False,
+                )
+            elif step == "end":
+                await session.seal_turn(
+                    asked.identity,
+                    sealed_content_ranges=(span(0, written * 2),),
+                    seal_reason="command_release",
+                    observed_trailing_silence_ms=0,
+                )
+            else:
+                socket.said.put_nowait(json.dumps(step).encode())
+            for _ in range(20):
+                await asyncio.sleep(0)
+            seen: dict[str, Any] = {"sent": socket.sent[:]}
+            socket.sent.clear()
+            events = session._event_projection._scoped_events
+            while events.depth:
+                event = await anext(session.turn_events())
+                if isinstance(event, STTProviderTurnTerminal):
+                    seen["closed"] = [event.outcome, event.text, event.text_authority]
+                elif isinstance(event, STTProviderEpochEnded):
+                    seen["ended"] = event.reason
+            told.append(seen)
+            if "closed" in seen or "ended" in seen:
+                break
+        await session.close()
+    return {"setup": setup, "steps": steps[: len(told)], "told": told}
+
+
 def failures() -> list[dict[str, Any]]:
     closes = [
         (1000, ""),
@@ -255,6 +369,7 @@ async def gather() -> dict[str, Any]:
         "sounds": await sounds(),
         "graces": graces(),
         "transcripts": transcripts(),
+        "command": [await command(steps) for steps in COMMANDS],
         "failures": failures(),
     }
 

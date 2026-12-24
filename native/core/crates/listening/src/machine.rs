@@ -257,8 +257,16 @@ impl Machine {
         }
         self.refused = None;
         self.repaired = false;
-        if self.wanted {
-            self.failed = None;
+        let failed = self.failed.take().is_some();
+        if failed
+            && !self.wanted
+            && self.channel == Channel::Own
+            && let Err(failure) = &plan.keys
+        {
+            self.failed = Some(Trouble {
+                reason: Reason::ProviderFailed,
+                failure: failure.clone(),
+            });
         }
     }
 

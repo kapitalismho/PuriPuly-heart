@@ -15,9 +15,10 @@ use tokio::time::timeout;
 
 use crate::owner::Tools;
 use crate::plan::{Hearer, Plan, Source};
-use crate::service::{recognizer, service};
+use crate::service::recognizer;
 
 const READY_WITHIN: Duration = Duration::from_secs(120);
+const CLOSED_WITHIN: Duration = Duration::from_secs(1);
 const ENDS_AFTER_MS: u64 = 60_000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,8 +34,12 @@ pub async fn try_microphone(
     settings: Settings,
     limit: Duration,
 ) -> Tried {
-    let microphone = tools.microphone.trial(choice);
     let mut tried = Tried::default();
+    let released = timeout(CLOSED_WITHIN, tools.microphone.released()).await;
+    if released.is_err() {
+        return tried;
+    }
+    let microphone = tools.microphone.trial(choice);
     let trying = async {
         let opening = tools.ears.clone().open(
             Channel::Own,
@@ -107,7 +112,7 @@ pub async fn probe(
         .as_ref()
         .map_err(|failure| Failure::clone(failure))?;
     let (recognition, recognized) = recognition::start(channel, tools.clock);
-    let service = service(description, keys, &tools.http, &tools.local);
+    let service = tools.service(channel, description, keys);
     recognition.choose(Arc::new(recognizer(description, 0)), service);
     recognition.start();
     let blocks = blocks(sound, rate, tools.clock.now());

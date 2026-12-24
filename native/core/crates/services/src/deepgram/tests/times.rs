@@ -12,7 +12,7 @@ use crate::wire::WireEvent;
 const CHUNK: usize = 1_600;
 
 fn opened(channel: Channel) -> Deepgram {
-    let mut machine = Deepgram::new(channel);
+    let mut machine = Deepgram::new(channel, false);
     machine.on_event(Time::ZERO, Event::Wire(WireEvent::Opened));
     machine
 }

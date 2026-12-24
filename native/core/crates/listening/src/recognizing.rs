@@ -2,7 +2,7 @@ use std::future::pending;
 use std::sync::Arc;
 
 use puripuly_base::speech::{Heard, Recognized, Recognizer, SegmentId};
-use puripuly_base::{Channel, Clock};
+use puripuly_base::{Channel, Clock, Time};
 use puripuly_recognition::{self as recognition, Recognition, Service, Status, Stop};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
@@ -66,6 +66,10 @@ impl Recognizing {
 
     pub fn holding(&self, segments: Vec<SegmentId>) {
         self.recognition.holding(segments);
+    }
+
+    pub fn fresh_since(&self, since: Option<Time>) {
+        self.recognition.fresh_since(since);
     }
 
     pub fn watch(&self) -> watch::Receiver<Status> {

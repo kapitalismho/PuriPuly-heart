@@ -6,12 +6,13 @@ use puripuly_network::{Closed, Frame, HttpClients, Secret, SocketError};
 use puripuly_recognition::{News, Order, Speech};
 use serde_json::{Value, json};
 
+use super::command::{self, Command};
 use super::live::{self, GoAway, Trouble};
 use super::transcribe::{self, GeminiTranscribe, Stream};
 use super::translate;
 use crate::failure::category_text;
 use crate::language;
-use crate::samples::values;
+use crate::samples::{begin, end, heard, sound, told, values};
 use crate::session::{Effect, Event, Machine};
 use crate::stand_in::{Caller, StandIn, notices_silence};
 use crate::wire::WireEvent;
@@ -66,6 +67,63 @@ fn sound_and_its_end_look_as_in_python() {
         row["sound"]
     );
     assert_eq!(read(&live::end_of_stream()), row["end"]);
+}
+
+#[test]
+fn a_voice_command_is_heard_as_in_python() {
+    for row in values("gemini/command.json") {
+        let model = puripuly_settings::GEMINI_TRANSCRIBE_MODEL;
+        let setup = transcribe::setup(model, &["en".to_owned()], &["VRChat".to_owned()]);
+        let mut machine = Command::new(Time::ZERO, command::by_hand(setup));
+        let opened = machine.on_event(Time::ZERO, Event::Wire(WireEvent::Opened));
+        let [Effect::Say(setup)] = &opened[..] else {
+            panic!("{opened:?}");
+        };
+        assert_eq!(read(setup), row["setup"]);
+        machine.on_event(Time::ZERO, Event::Wire(WireEvent::Said));
+        let ready = machine.on_event(Time::ZERO, heard(&json!({ "setupComplete": {} })));
+        assert!(
+            matches!(&ready[..], [Effect::News(News::Ready(manners))] if !manners.continuous),
+            "{ready:?}"
+        );
+        let steps = row["steps"].as_array().unwrap();
+        for (step, expected) in steps.iter().zip(row["told"].as_array().unwrap()) {
+            let mut effects = machine.on_event(
+                Time::ZERO,
+                match step.as_str() {
+                    Some("begin") => begin(1),
+                    Some("sound") => sound(1, 0, &[1.0 / 32_767.0, 1.0]),
+                    Some("end") => end(1, Boundary::SourceEnded, 1_000),
+                    _ => heard(step),
+                },
+            );
+            let mut sent = Vec::new();
+            for effect in &effects {
+                if let Effect::Say(frame) = effect {
+                    sent.push(read(frame));
+                }
+            }
+            for _ in 0..sent.len() {
+                effects.extend(machine.on_event(Time::ZERO, Event::Wire(WireEvent::Said)));
+            }
+            assert_eq!(json!(sent), expected["sent"], "{row}");
+            let told = told(effects);
+            assert!(told.lost.is_none() && !told.leaving, "{row}");
+            let ended = &expected["ended"];
+            match told.closed {
+                None => assert!(expected["closed"].is_null() && ended.is_null(), "{row}"),
+                Some(Outcome::Final(said)) => {
+                    let whole = json!(["final", &*said.text, "authoritative"]);
+                    assert_eq!(whole, expected["closed"], "{row}");
+                }
+                Some(Outcome::Empty) => assert_eq!(expected["closed"][0], "empty", "{row}"),
+                Some(Outcome::Failed(failure)) => {
+                    assert_eq!(failure.code, format!("stt.{}", ended.as_str().unwrap()));
+                }
+                outcome => panic!("{outcome:?}"),
+            }
+        }
+    }
 }
 
 #[test]
@@ -468,6 +526,45 @@ async fn talking(server: &StandIn) -> (crate::stand_in::Talk, Caller) {
         News::Sent { segment: None, .. }
     ));
     (talk, caller)
+}
+
+#[tokio::test]
+async fn a_command_says_itself_where_it_begins_and_ends() {
+    for parts in [
+        &["Turn on talk and turn off captions"][..],
+        &["Turn on talk", "and turn off captions"][..],
+    ] {
+        let server = StandIn::new().await;
+        let mut talk = crate::stand_in::Talk::open_command(&service(&server));
+        let mut caller = server.answer().await;
+        let setup = caller.read().await;
+        let input = &setup["setup"]["realtimeInputConfig"];
+        assert_eq!(input["automatic_activity_detection"]["disabled"], true);
+        caller.tell(json!({ "setupComplete": {} })).await;
+        talk.is_ready().await;
+        talk.begin(1);
+        talk.sound(1);
+        assert!(caller.read().await["realtime_input"]["activityStart"].is_object());
+        assert!(caller.read().await["realtime_input"]["audio"].is_object());
+        assert!(matches!(talk.news().await, News::Sent { .. }));
+        let part =
+            |text: &str| json!({ "serverContent": { "inputTranscription": { "text": text } } });
+        let (last, earlier) = parts.split_last().unwrap();
+        for text in earlier {
+            caller.tell(part(text)).await;
+            talk.is_quiet().await;
+        }
+        talk.end(1);
+        assert!(caller.read().await["realtime_input"]["activityEnd"].is_object());
+        caller.tell(part(last)).await;
+        let News::Closed { outcome, .. } = talk.news().await else {
+            panic!("the command did not end");
+        };
+        match outcome {
+            Outcome::Final(text) => assert_eq!([&*text.text], parts),
+            outcome => assert!(!earlier.is_empty(), "{outcome:?}"),
+        }
+    }
 }
 
 #[tokio::test]

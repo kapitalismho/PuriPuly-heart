@@ -241,6 +241,7 @@ async fn talk_and_a_voice_command_share_one_open_microphone() {
     assert!(sounds > 5 && interruptions.is_empty());
 
     let asked = Instant::now();
+    let hold = microphone.hold();
     let mut command = microphone.open(Purpose::Command).await.unwrap();
     assert!(matches!(
         command.next(Duration::from_secs(1)),
@@ -253,6 +254,10 @@ async fn talk_and_a_voice_command_share_one_open_microphone() {
     assert!(hear(&mut command, short).0 > 5);
 
     drop(command);
+    assert_eq!(hear(&mut talk, short), (0, Vec::new(), Vec::new()));
+    let mut late = microphone.open(Purpose::Talk).await.unwrap();
+    assert_eq!(hear(&mut late, short).0, 0);
+    drop((late, hold));
     let (sounds, interruptions, _) = hear(&mut talk, short);
     assert!(sounds > 5 && interruptions.is_empty());
 

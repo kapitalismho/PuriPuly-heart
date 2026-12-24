@@ -204,7 +204,10 @@ module listening {
     nondet plan = PLANS.oneOf()
     happens(
       if (plan == c.plan) c.quiet()
-      else { ...c.quiet(), waits: c.waits.union(Set("plan")), plan: plan, refused: NONE, repaired: false, failed: c.failed and not(c.wanted) },
+      else {
+        ...c.quiet(), waits: c.waits.union(Set("plan")), plan: plan, refused: NONE, repaired: false,
+        failed: c.failed and not(c.wanted) and not(EARLY) and service(plan) == "keyless",
+      },
       wish)
   }
 

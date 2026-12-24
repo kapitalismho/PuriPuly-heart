@@ -91,6 +91,7 @@ impl Deepgram {
     fn prepare(
         &self,
         channel: Channel,
+        command: bool,
         source: &SourceLanguage,
     ) -> Result<(machine::Deepgram, Line, Url), Failure> {
         let mut headers = headers(&self.key).ok_or_else(|| {
@@ -110,7 +111,7 @@ impl Deepgram {
             pings: Some(PINGS),
         };
         Ok((
-            machine::Deepgram::new(channel),
+            machine::Deepgram::new(channel, command),
             line,
             self.url(channel, source),
         ))
@@ -127,7 +128,11 @@ impl Service for Deepgram {
     }
 
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
-        start(self.prepare(channel, &recognizer.source), clock)
+        start(self.prepare(channel, false, &recognizer.source), clock)
+    }
+
+    fn open_command(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
+        start(self.prepare(channel, true, &recognizer.source), clock)
     }
 }
 

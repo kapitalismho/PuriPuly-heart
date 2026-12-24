@@ -8,6 +8,7 @@ use puripuly_recognition::{Manners, News, Order, Refusal, Service, Session, Spee
 use serde_json::{Value, json};
 use url::Url;
 
+use super::command::{self, Command};
 use super::live::{self, Content, GoAway, Transcription, Trouble};
 use crate::language;
 use crate::session::{self, Effect, Event, Machine, Mark, Outbox};
@@ -19,24 +20,24 @@ mod every_order;
 pub(super) const PROVIDER: &str = "gemini_transcribe";
 const MOST_LANGUAGES: usize = 32;
 const MOST_TERMS: usize = 1_000;
-const LONGEST_MS: u64 = 9 * 60_000;
+pub(super) const LONGEST_MS: u64 = 9 * 60_000;
 const LAST_WORDS_MS: u64 = 2_000;
 const LATEST_WORDS_MS: u64 = 10_000;
 const TURN_ENDS_SAMPLES: u64 = 6_400;
 const PREVIEW_PAUSE_MS: u64 = 500;
 const PREVIEW_GRACE_MS: u64 = 600;
 
-const OPENING: Trouble = Trouble {
+pub(super) const OPENING: Trouble = Trouble {
     provider: PROVIDER,
     operation: "readiness",
     cause: "provider_not_ready",
 };
-const HEARING: Trouble = Trouble {
+pub(super) const HEARING: Trouble = Trouble {
     provider: PROVIDER,
     operation: "receive",
     cause: "gemini_receive_failed",
 };
-const WRITING: Trouble = Trouble {
+pub(super) const WRITING: Trouble = Trouble {
     provider: PROVIDER,
     operation: "write",
     cause: "gemini_write_failed",
@@ -71,6 +72,17 @@ impl GeminiTranscribe {
         self.address = address.to_owned();
         self
     }
+
+    fn setup(&self, recognizer: &Recognizer) -> Value {
+        let languages = language::hints(&recognizer.source, MOST_LANGUAGES, language::gemini);
+        setup(&self.model, &languages, &self.vocabulary)
+    }
+
+    fn start<M: Machine>(&self, clock: Clock, machine: M) -> Session {
+        let line = live::line(&self.http, &self.key, OPENING);
+        let address = Url::parse(&self.address).expect("the address is constant");
+        session::start(line.map(|line| (machine, line, address)), clock)
+    }
 }
 
 impl Service for GeminiTranscribe {
@@ -86,22 +98,18 @@ impl Service for GeminiTranscribe {
     }
 
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
-        let line = live::line(&self.http, &self.key, OPENING);
-        let address = Url::parse(&self.address);
-        let languages = language::hints(&recognizer.source, MOST_LANGUAGES, language::gemini);
-        let setup = setup(&self.model, &languages, &self.vocabulary);
-        Session::start(move |orders, news| async move {
-            let line = match line {
-                Ok(line) => line,
-                Err(failure) => {
-                    let _ = news.send(News::Lost(refusal(failure)));
-                    return;
-                }
-            };
-            let address = address.expect("the address is constant");
-            let stream = Stream::new(clock.now(), channel, setup);
-            session::run(stream, line, address, orders, news, clock).await;
-        })
+        let stream = Stream::new(clock.now(), channel, self.setup(&recognizer));
+        self.start(clock, stream)
+    }
+
+    fn open_command(
+        &self,
+        _channel: Channel,
+        recognizer: Arc<Recognizer>,
+        clock: Clock,
+    ) -> Session {
+        let setup = command::by_hand(self.setup(&recognizer));
+        self.start(clock, Command::new(clock.now(), setup))
     }
 }
 
@@ -128,7 +136,7 @@ pub(super) fn setup(model: &str, languages: &[String], vocabulary: &[String]) ->
     })
 }
 
-fn refusal(failure: Failure) -> Refusal {
+pub(super) fn refusal(failure: Failure) -> Refusal {
     let again = !matches!(
         failure.category,
         FailureCategory::Authentication

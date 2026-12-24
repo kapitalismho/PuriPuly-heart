@@ -1,0 +1,44 @@
+[package]
+name = "puripuly-voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-accounts.workspace = true
+puripuly-audio.workspace = true
+puripuly-base.workspace = true
+puripuly-child = { path = "../child" }
+puripuly-listening.workspace = true
+puripuly-messages.workspace = true
+puripuly-network.workspace = true
+puripuly-recognition.workspace = true
+puripuly-secrets.workspace = true
+puripuly-settings.workspace = true
+caseless = "0.2"
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+log.workspace = true
+regex = "1"
+reqwest = { workspace = true, features = ["json"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+unicode-normalization = "0.1"
+uuid.workspace = true
+windows = { workspace = true, features = ["Win32_System_Performance"] }
+
+[dev-dependencies]
+puripuly-local.workspace = true
+puripuly-models.workspace = true
+anyhow.workspace = true
+puripuly-view.workspace = true
+quint-connect = "=0.1.2"
+tempfile.workspace = true
+
+[[test]]
+name = "voice_process"
+harness = false

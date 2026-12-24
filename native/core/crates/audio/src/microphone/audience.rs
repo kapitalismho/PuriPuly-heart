@@ -17,6 +17,8 @@ pub(super) struct Entrance {
     number: u64,
 }
 
+pub struct Hold(Arc<Shared>);
+
 #[derive(Default)]
 struct Shared {
     hall: Mutex<Hall>,
@@ -26,6 +28,7 @@ struct Shared {
 #[derive(Default)]
 struct Hall {
     members: Vec<Member>,
+    holds: usize,
     admitted: Option<u64>,
     next: u64,
     heard: Option<Time>,
@@ -62,14 +65,6 @@ impl Audience {
 
     pub fn join(&self, number: u64, purpose: Purpose, outlet: Outlet) {
         let mut hall = self.hall();
-        if purpose == Purpose::Command && !hall.held() {
-            for member in &mut hall.members {
-                if member.purpose == Purpose::Talk {
-                    let _ = member.outlet.interrupted(Interruption::HandedOver);
-                    member.interrupted = true;
-                }
-            }
-        }
         let joined = hall.next;
         hall.members.push(Member {
             number,
@@ -78,6 +73,20 @@ impl Audience {
             joined,
             interrupted: true,
         });
+    }
+
+    pub fn hold(&self) -> Hold {
+        let mut hall = self.hall();
+        if hall.holds == 0 {
+            for member in &mut hall.members {
+                if member.purpose == Purpose::Talk {
+                    let _ = member.outlet.interrupted(Interruption::HandedOver);
+                    member.interrupted = true;
+                }
+            }
+        }
+        hall.holds += 1;
+        Hold(self.0.clone())
     }
 
     pub fn leave(&self, number: u64) {
@@ -107,6 +116,12 @@ impl Audience {
     }
 }
 
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.0.hall().holds -= 1;
+    }
+}
+
 impl Entrance {
     fn hall(&self) -> Option<MutexGuard<'_, Hall>> {
         Some(self.shared.hall()).filter(|hall| hall.admitted == Some(self.number))
@@ -129,7 +144,7 @@ impl Entrance {
         if let Some(level) = hall.measure(&piece.samples) {
             self.shared.level.store(level.to_bits(), Ordering::Relaxed);
         }
-        let held = hall.held();
+        let held = hall.holds > 0;
         hall.members.retain_mut(|member| {
             if held && member.purpose == Purpose::Talk {
                 return true;
@@ -152,12 +167,6 @@ impl Entrance {
 }
 
 impl Hall {
-    fn held(&self) -> bool {
-        self.members
-            .iter()
-            .any(|member| member.purpose == Purpose::Command)
-    }
-
     fn interrupted(&mut self, interruption: Interruption) {
         for member in &mut self.members {
             if !member.interrupted {

@@ -54,6 +54,8 @@ struct Turn {
 #[derive(Clone)]
 pub(super) struct Deepgram {
     channel: Channel,
+    command: bool,
+    summed_up: bool,
     state: State,
     finishing: bool,
     outbox: Outbox,
@@ -120,9 +122,11 @@ impl Reading<'_> {
 }
 
 impl Deepgram {
-    pub(super) fn new(channel: Channel) -> Self {
+    pub(super) fn new(channel: Channel, command: bool) -> Self {
         Self {
             channel,
+            command,
+            summed_up: false,
             state: State::Opening,
             finishing: false,
             outbox: Outbox::default(),
@@ -285,7 +289,7 @@ impl Deepgram {
                 ..
             })
         );
-        if polite && asked {
+        if polite && asked && (!self.command || self.summed_up) {
             self.close_turn(None, effects);
             self.leave(effects);
             return Ok(());
@@ -309,6 +313,11 @@ impl Deepgram {
                 Some(result) => self.result(now, &result, effects),
                 None => Ok(()),
             },
+            Some("Metadata") => {
+                let asked = self.turn.as_ref().map(|turn| turn.asked);
+                self.summed_up |= matches!(asked, Some(Asked::Close { .. }));
+                Ok(())
+            }
             _ => Ok(()),
         }
     }

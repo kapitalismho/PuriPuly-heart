@@ -89,11 +89,33 @@ impl Service for FreeTier {
     }
 
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
+        let known = is_known(&recognizer);
+        self.start(known, move |service| {
+            service.open(channel, recognizer.clone(), clock)
+        })
+    }
+
+    fn open_command(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
+        let known = is_known(&recognizer);
+        self.start(known, move |service| {
+            service.open_command(channel, recognizer.clone(), clock)
+        })
+    }
+}
+
+fn is_known(recognizer: &Recognizer) -> bool {
+    matches!(recognizer.source, SourceLanguage::Fixed(_))
+}
+
+impl FreeTier {
+    fn start(
+        &self,
+        language_known: bool,
+        open: impl Fn(&dyn Service) -> Session + Send + Sync + 'static,
+    ) -> Session {
         let inner = Arc::clone(&self.inner);
         Session::start(async move |orders, news| {
-            let open = |service: &dyn Service| service.open(channel, recognizer.clone(), clock);
-            let known = matches!(recognizer.source, SourceLanguage::Fixed(_));
-            inner.serve(open, known, orders, &news).await;
+            inner.serve(open, language_known, orders, &news).await;
         })
     }
 }

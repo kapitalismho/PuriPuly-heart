@@ -77,6 +77,24 @@ async fn a_missing_key_is_reported_once_and_only_listen_stays_wanted() {
 }
 
 #[tokio::test]
+async fn another_recognizer_after_a_failed_start_does_not_open_the_microphone() {
+    let (mut talk, _) = Switch::turned_on(Channel::Own, SttProvider::Soniox).await;
+    talk.settings.intent.stt.provider = SttProvider::Deepgram;
+    talk.plan().await;
+    let state = talk.machine.state();
+    assert_eq!((state.wanted, &state.phase), (false, &Phase::Failed));
+    talk.settings.intent.stt.provider = SttProvider::LocalCpuAuto;
+    let plan = Plan::new(&talk.settings, Channel::Own, &talk.secrets).await;
+    let effects = talk
+        .machine
+        .on_event(Time::ZERO, Event::Planned(Arc::new(plan)));
+    assert_eq!(effects, []);
+    let state = talk.machine.state();
+    assert_eq!((state.wanted, state.phase), (false, Phase::Off));
+    assert_eq!(state.trouble, None);
+}
+
+#[tokio::test]
 async fn the_free_services_without_any_key_are_refused_to_talk_only() {
     let (talk, reported) = Switch::turned_on(Channel::Own, SttProvider::RollingFree).await;
     assert_eq!(reported.len(), 1);

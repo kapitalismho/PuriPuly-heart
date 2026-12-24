@@ -1,5 +1,6 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use puripuly_base::Channel;
 use puripuly_base::speech::Recognizer;
 use puripuly_local::Local;
 use puripuly_network::{HttpClients, Secret};
@@ -11,6 +12,31 @@ use puripuly_settings::SttProvider;
 
 use crate::plan::{Description, Keys, Service, member_key};
 
+type Known = Option<(Description, Arc<FreeTier>)>;
+
+#[derive(Clone, Default)]
+pub struct FreeTiers(Arc<Mutex<[Known; 2]>>);
+
+impl FreeTiers {
+    pub(crate) fn of(
+        &self,
+        channel: Channel,
+        description: &Description,
+        make: impl FnOnce() -> FreeTier,
+    ) -> Arc<FreeTier> {
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = &mut known[channel as usize];
+        match known {
+            Some((of, service)) if of == description => service.clone(),
+            _ => {
+                let service = Arc::new(make());
+                *known = Some((description.clone(), service.clone()));
+                service
+            }
+        }
+    }
+}
+
 pub fn recognizer(description: &Description, revision: u64) -> Recognizer {
     Recognizer {
         provider: description.provider.as_str().into(),
@@ -20,10 +46,12 @@ pub fn recognizer(description: &Description, revision: u64) -> Recognizer {
 }
 
 pub fn service(
+    channel: Channel,
     description: &Description,
     keys: &Keys,
     http: &HttpClients,
     local: &Local,
+    free_tiers: &FreeTiers,
 ) -> Arc<dyn recognition::Service> {
     let words = description.vocabulary.clone();
     let key = || {
@@ -50,9 +78,10 @@ pub fn service(
             Arc::new(Qwen::new(http.clone(), host, key(), words))
         }
         Service::FreeTier { .. } => {
-            let service = free_tier(description, http);
+            let make = || free_tier(description, http);
+            let service = free_tiers.of(channel, description, make);
             hand_keys(&service, keys);
-            Arc::new(service)
+            service
         }
         Service::Custom(settings) => Arc::new(Custom::new(
             description.provider.clone(),
@@ -64,7 +93,7 @@ pub fn service(
     }
 }
 
-pub(crate) fn free_tier(description: &Description, http: &HttpClients) -> FreeTier {
+fn free_tier(description: &Description, http: &HttpClients) -> FreeTier {
     let Service::FreeTier {
         members,
         gemini_model,
@@ -97,7 +126,7 @@ pub(crate) fn free_tier(description: &Description, http: &HttpClients) -> FreeTi
     FreeTier::new(members, builds)
 }
 
-pub(crate) fn hand_keys(service: &FreeTier, keys: &Keys) {
+fn hand_keys(service: &FreeTier, keys: &Keys) {
     for provider in [
         SttProvider::ElevenlabsScribe,
         SttProvider::GeminiTranscribe,
@@ -108,5 +137,33 @@ pub(crate) fn hand_keys(service: &FreeTier, keys: &Keys) {
             .find(|(name, _)| member_key(&provider) == Some(*name));
         let key = named.and_then(|(_, key)| key.as_ref());
         service.set_key(&provider, key.map(|key| Secret::new(key.expose())));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use puripuly_settings::Settings;
+
+    use super::*;
+    use crate::plan::Hearer;
+
+    #[test]
+    fn a_channel_has_one_free_tier_until_its_settings_change() {
+        let (tiers, http) = (FreeTiers::default(), HttpClients::new());
+        let get = |channel, language: &str| {
+            let mut settings = Settings::default();
+            settings.intent.stt.provider = SttProvider::RollingFree;
+            settings.intent.peer_stt.provider = SttProvider::RollingFree;
+            settings.intent.languages.source_language = language.to_owned();
+            let Hearer::Recognizer(description) = Hearer::new(&settings, channel) else {
+                panic!("a direct voice has no free tier");
+            };
+            tiers.of(channel, &description, || free_tier(&description, &http))
+        };
+        let (own, peer) = (get(Channel::Own, "en"), get(Channel::Peer, "en"));
+        assert!(!Arc::ptr_eq(&own, &peer));
+        assert!(Arc::ptr_eq(&own, &get(Channel::Own, "en")));
+        assert!(!Arc::ptr_eq(&own, &get(Channel::Own, "ja")));
+        assert!(Arc::ptr_eq(&peer, &get(Channel::Peer, "en")));
     }
 }

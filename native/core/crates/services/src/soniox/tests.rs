@@ -15,8 +15,13 @@ use crate::session::{Effect, Event, Machine};
 use crate::wire::WireEvent;
 
 fn unopened(channel: Channel, hearing: Hearing) -> machine::Soniox {
+    made(channel, false, hearing)
+}
+
+fn made(channel: Channel, command: bool, hearing: Hearing) -> machine::Soniox {
     machine::Soniox::new(Setup {
         channel,
+        command,
         scope: "scope".into(),
         hearing,
         endpoint: Url::parse("wss://example.test").unwrap(),
@@ -28,9 +33,13 @@ fn unopened(channel: Channel, hearing: Hearing) -> machine::Soniox {
 
 fn opened(channel: Channel, hearing: Hearing) -> machine::Soniox {
     let mut machine = unopened(channel, hearing);
+    open(&mut machine);
+    machine
+}
+
+fn open(machine: &mut machine::Soniox) {
     machine.on_event(Time::ZERO, Event::Wire(WireEvent::Opened));
     machine.on_event(Time::ZERO, Event::Wire(WireEvent::Said));
-    machine
 }
 
 #[test]
@@ -44,7 +53,8 @@ fn requests_are_those_of_python() {
         );
         let sent = &case["sent"];
         let source = samples::source(&case);
-        let greeting = service.greeting(samples::channel(&case), &source);
+        let command = case["command"] == true;
+        let greeting = service.greeting(samples::channel(&case), command, &source);
         assert_eq!(greeting, sent["first"], "{case}");
         assert_eq!(service.endpoint(), sent["url"]);
         let headers = headers(&service.key).unwrap();
@@ -135,7 +145,9 @@ fn silence_is_added_only_where_python_adds_it() {
             languages: false,
             speakers: false,
         };
-        let mut machine = opened(samples::channel(&case), speakers);
+        let command = case["boundary"] == "command_release";
+        let mut machine = made(samples::channel(&case), command, speakers);
+        open(&mut machine);
         machine.on_event(Time::ZERO, begin(1));
         let boundary = match case["boundary"].as_str().unwrap() {
             "silence" => Boundary::Silence,

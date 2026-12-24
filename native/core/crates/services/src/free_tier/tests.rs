@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use puripuly_base::speech::Transcript;
 use puripuly_base::{Failure, FailureCategory};
@@ -19,6 +20,7 @@ struct Member {
     key: Secret,
     plan: Plan,
     opened: Opened,
+    commands: Arc<AtomicUsize>,
     told: UnboundedSender<UnboundedSender<News>>,
 }
 
@@ -53,6 +55,11 @@ impl Service for Member {
             while !matches!(orders.recv().await, None | Some(Order::Close)) {}
         })
     }
+
+    fn open_command(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
+        self.commands.fetch_add(1, Ordering::SeqCst);
+        self.open(channel, recognizer, clock)
+    }
 }
 
 fn refusal(failure: Failure) -> Refusal {
@@ -85,6 +92,7 @@ struct House {
     tier: FreeTier,
     plan: Plan,
     opened: Opened,
+    commands: Arc<AtomicUsize>,
     serving: UnboundedReceiver<UnboundedSender<News>>,
 }
 
@@ -92,15 +100,18 @@ impl House {
     fn new(chosen: &[&str]) -> Self {
         let plan = Plan::default();
         let opened = Opened::default();
+        let commands: Arc<AtomicUsize> = Arc::default();
         let (told, serving) = unbounded_channel();
         let build = |name: Name| -> Build {
             let (plan, opened, told) = (plan.clone(), opened.clone(), told.clone());
+            let commands = commands.clone();
             Box::new(move |key| {
                 Arc::new(Member {
                     name: name.provider(),
                     key,
                     plan: plan.clone(),
                     opened: opened.clone(),
+                    commands: commands.clone(),
                     told: told.clone(),
                 })
             })
@@ -115,6 +126,7 @@ impl House {
             tier: FreeTier::new(&chosen, builds),
             plan,
             opened,
+            commands,
             serving,
         }
     }
@@ -217,6 +229,23 @@ async fn a_key_refused_after_it_was_replaced_does_not_leave_the_new_one_out() {
     Talk::open(&house.tier, Channel::Peer).is_ready().await;
     let opened = house.opened.lock().unwrap();
     assert_eq!(opened.last().unwrap().1, Secret::new("new"));
+}
+
+#[tokio::test]
+async fn talk_and_a_command_learn_from_each_other() {
+    let house = House::new(&["elevenlabs_scribe", "gemini_transcribe"]);
+    house.key("elevenlabs_scribe", "key");
+    house.key("gemini_transcribe", "key");
+    house.plans("elevenlabs_scribe", Some(failed("auth")));
+    house.plans("gemini_transcribe", None);
+    Talk::open_command(&house.tier).is_ready().await;
+    assert_eq!(house.opened(), ["elevenlabs_scribe", "gemini_transcribe"]);
+    Talk::open(&house.tier, Channel::Own).is_ready().await;
+    assert_eq!(house.opened(), ["gemini_transcribe"]);
+    assert_eq!(house.commands.load(Ordering::SeqCst), 2);
+    Talk::open_command(&house.tier).is_ready().await;
+    assert_eq!(house.opened(), ["gemini_transcribe"]);
+    assert_eq!(house.commands.load(Ordering::SeqCst), 3);
 }
 
 #[tokio::test]

@@ -60,7 +60,7 @@ impl Soniox {
         }
     }
 
-    fn greeting(&self, channel: Channel, source: &SourceLanguage) -> Value {
+    fn greeting(&self, channel: Channel, command: bool, source: &SourceLanguage) -> Value {
         let model = match self.settings.model.as_str() {
             "" => MODEL,
             model => model,
@@ -73,7 +73,7 @@ impl Soniox {
             "enable_endpoint_detection": false,
             "enable_language_identification": detects(source),
             "enable_speaker_diarization": self.settings.enable_speaker_diarization,
-            "enable_reconnect": true,
+            "enable_reconnect": !command,
         });
         let hints = language::hints(source, usize::MAX, language::soniox);
         if !hints.is_empty() {
@@ -91,6 +91,7 @@ impl Soniox {
     fn prepare(
         &self,
         channel: Channel,
+        command: bool,
         source: &SourceLanguage,
     ) -> Result<(machine::Soniox, Line, Url), Failure> {
         let unusable = || {
@@ -111,13 +112,14 @@ impl Soniox {
         })?;
         let setup = Setup {
             channel,
+            command,
             scope: Uuid::new_v4().simple().to_string().into(),
             hearing: Hearing {
                 languages: detects(source),
                 speakers: self.settings.enable_speaker_diarization,
             },
             endpoint,
-            greeting: self.greeting(channel, source).to_string(),
+            greeting: self.greeting(channel, command, source).to_string(),
             ping_ms: (pause.min(LONGEST_PING_S) * 1000.0) as u64,
             manners: Manners {
                 longest_session: Some(LONGEST_SESSION),
@@ -153,7 +155,11 @@ impl Service for Soniox {
     }
 
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
-        start(self.prepare(channel, &recognizer.source), clock)
+        start(self.prepare(channel, false, &recognizer.source), clock)
+    }
+
+    fn open_command(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
+        start(self.prepare(channel, true, &recognizer.source), clock)
     }
 }
 

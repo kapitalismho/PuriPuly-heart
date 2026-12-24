@@ -156,14 +156,23 @@ pub(crate) struct Talk {
     session: Session,
 }
 
+fn recognizer(service: &impl Service) -> Arc<Recognizer> {
+    Arc::new(Recognizer {
+        provider: service.provider().into(),
+        revision: 1,
+        source: SourceLanguage::Fixed("en".into()),
+    })
+}
+
 impl Talk {
     pub(crate) fn open(service: &impl Service, channel: Channel) -> Self {
-        let recognizer = Recognizer {
-            provider: service.provider().into(),
-            revision: 1,
-            source: SourceLanguage::Fixed("en".into()),
-        };
-        let session = service.open(channel, Arc::new(recognizer), Clock::default());
+        let session = service.open(channel, recognizer(service), Clock::default());
+        Self { session }
+    }
+
+    pub(crate) fn open_command(service: &impl Service) -> Self {
+        let clock = Clock::default();
+        let session = service.open_command(Channel::Own, recognizer(service), clock);
         Self { session }
     }
 
