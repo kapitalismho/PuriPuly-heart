@@ -936,7 +936,7 @@
   "voice.feedback.control.translation.off": "번역 꺼짐",
   "voice.feedback.control.captions.on": "자막 켜짐",
   "voice.feedback.control.captions.off": "자막 꺼짐",
-  "voice.feedback.reason.desktop_peer_consent_required": "동의 필요",
+  "voice.feedback.reason.desktop_peer_consent_required": "데스크톱에서 동의 필요",
   "voice.feedback.reason.configuration_unavailable": "설정을 사용할 수 없음",
   "voice.feedback.reason.empty_preset": "빈 프리셋",
   "voice.feedback.reason.invalid_snapshot_resave": "프리셋 다시 저장 필요",
