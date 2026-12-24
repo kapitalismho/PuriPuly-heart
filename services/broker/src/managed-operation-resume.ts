@@ -3,6 +3,7 @@ import type { Context } from 'hono';
 import type { BrokerEnv } from './contract';
 import { readJsonBody } from './public-input';
 import { executeDiscordResumeIssuance } from './discord-managed-issue';
+import { withManagedIssueTiming, type ManagedIssueTiming } from './issue-timing';
 import {
   authenticateManagedOperationRequest,
   authorizeManagedOperationRequest,
@@ -70,6 +71,13 @@ async function expireOperationDelivery(
 }
 
 export async function handleManagedOperationResume(c: Context<BrokerEnv>): Promise<Response> {
+  return withManagedIssueTiming(c, 'resume', (timing) => resumeManagedOperation(c, timing));
+}
+
+async function resumeManagedOperation(
+  c: Context<BrokerEnv>,
+  timing: ManagedIssueTiming,
+): Promise<Response> {
   const body = await readJsonBody(c);
   if (!body.ok) {
     return c.json({ ok: false, code: 'invalid_request', message: 'request body must be a JSON object' }, 400);
@@ -224,6 +232,7 @@ export async function handleManagedOperationResume(c: Context<BrokerEnv>): Promi
   }
   if (operation.issue_source === 'discord' && devicePublicKey) {
     return executeDiscordResumeIssuance(c, {
+      timing,
       operation,
       devicePublicKey,
       attemptIndex: attempt.attempt_index,

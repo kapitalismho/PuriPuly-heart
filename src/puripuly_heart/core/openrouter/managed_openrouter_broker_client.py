@@ -43,6 +43,10 @@ from .openrouter_credentials import (
     normalize_managed_openrouter_user_identifier,
 )
 
+CONNECT_TIMEOUT_SECONDS = 10.0
+KEY_ISSUING_OPERATIONS = frozenset(
+    {"issue", "discord_issue", "qq_assert", "managed_operation_resume"}
+)
 RETRYABLE_ERROR_CODE = "trial_unavailable"
 RETRYABLE_ERROR_CLASS = "retryable"
 PUBLIC_ERROR_CODES = frozenset(
@@ -71,7 +75,8 @@ class _BrokerPayload(dict[str, object]):
 @dataclass(slots=True)
 class HttpManagedOpenRouterBrokerClient:
     base_url: str
-    timeout: float = 10.0
+    timeout: float = 30.0
+    issue_timeout: float = 60.0
     transport: httpx.AsyncBaseTransport | None = None
     _client: httpx.AsyncClient | None = field(init=False, default=None, repr=False)
     _client_lock: asyncio.Lock = field(init=False, default_factory=asyncio.Lock, repr=False)
@@ -565,7 +570,9 @@ class HttpManagedOpenRouterBrokerClient:
     async def _request(self, method: str, *, path: str, operation: str, **kwargs):
         try:
             client = await self._get_http_client()
-            return await client.request(method, path, **kwargs)
+            return await client.request(
+                method, path, timeout=self._request_timeout(operation), **kwargs
+            )
         except NetworkConfigurationError as exc:
             raise _broker_error(
                 operation=operation,
@@ -586,6 +593,10 @@ class HttpManagedOpenRouterBrokerClient:
                 http_status=fields.get("http_status"),
                 fields=fields,
             ) from None
+
+    def _request_timeout(self, operation: str) -> httpx.Timeout:
+        seconds = self.issue_timeout if operation in KEY_ISSUING_OPERATIONS else self.timeout
+        return httpx.Timeout(seconds, connect=min(seconds, CONNECT_TIMEOUT_SECONDS))
 
     async def _get_http_client(self) -> httpx.AsyncClient:
         if self._client is not None:
