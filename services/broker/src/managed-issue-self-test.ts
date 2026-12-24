@@ -17,7 +17,9 @@ export const MANAGED_ISSUE_SELF_TEST_EVENT_KIND = 'managed_issue_self_test';
 
 const PASS_INTERVAL_MS = 6 * 60 * 60_000;
 const RETRY_INTERVAL_MS = 10 * 60_000;
-const RELEASED_CLIENT_TIMEOUT_MS = 10_000;
+const ISSUE_TIME_LIMIT_MS = 8_000;
+export const SELF_TEST_PATH = '/internal/managed-issue-self-test';
+const SELF_TEST_TOKEN_HEADER = 'x-self-test-token';
 const ACCOUNT_AGE_MS = 365 * 24 * 60 * 60_000;
 const ISSUE_PATH = '/v1/providers/openrouter/discord/issue';
 const APP_VERSION = 'managed-issue-self-test';
@@ -30,6 +32,7 @@ interface SelfTestResult {
   subcode: string | null;
   issue_ms: number | null;
   cleaned: boolean;
+  placement?: string | null;
 }
 
 export async function runManagedIssueSelfTestIfDue(
@@ -43,7 +46,7 @@ export async function runManagedIssueSelfTestIfDue(
   const interval = previous?.reason === 'ok' ? PASS_INTERVAL_MS : RETRY_INTERVAL_MS;
   if (previous && Date.now() - Date.parse(previous.created_at) < interval) return null;
 
-  const result = await runManagedIssueSelfTest(env, ctx);
+  const result = await runPlacedSelfTest(env, ctx);
   await appendRuntimeAuditBestEffort(env.BROKER_DB, {
     eventKind: MANAGED_ISSUE_SELF_TEST_EVENT_KIND,
     reason: result.ok ? 'ok' : 'failed',
@@ -63,6 +66,38 @@ export async function runManagedIssueSelfTestIfDue(
     });
   }
   return result;
+}
+
+async function runPlacedSelfTest(env: BrokerBindings, ctx: ExecutionContext): Promise<SelfTestResult> {
+  if (!env.SELF) return runManagedIssueSelfTest(env, ctx);
+  const response = await env.SELF.fetch(`https://broker.internal${SELF_TEST_PATH}`, {
+    method: 'POST',
+    headers: { [SELF_TEST_TOKEN_HEADER]: await selfTestToken(env) },
+  });
+  if (!response.ok) {
+    return { ok: false, step: 'start', status: response.status, subcode: null, issue_ms: null, cleaned: true };
+  }
+  return { ...await response.json<SelfTestResult>(), placement: response.headers.get('cf-placement') };
+}
+
+export async function handleManagedIssueSelfTest(
+  request: Request,
+  env: BrokerBindings,
+  ctx: ExecutionContext,
+): Promise<Response> {
+  const token = request.headers.get(SELF_TEST_TOKEN_HEADER);
+  if (!token || await sha256Base64Url(token) !== await sha256Base64Url(await selfTestToken(env))) {
+    return new Response(null, { status: 404 });
+  }
+  return Response.json(await runManagedIssueSelfTest(env, ctx));
+}
+
+async function selfTestToken(env: BrokerBindings): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(env.DISCORD_USER_REF_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
+  );
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode('puripuly-heart:managed-issue-self-test:v1'));
+  return encodeBase64Url(new Uint8Array(signature));
 }
 
 async function runManagedIssueSelfTest(env: BrokerBindings, ctx: ExecutionContext): Promise<SelfTestResult> {
@@ -182,7 +217,7 @@ async function issueAndAcknowledge(
       WHERE e.installation_id = ? AND e.status = 'active' AND o.state = 'ACTIVE'`,
   ).bind(installationId).first();
   if (!active) return;
-  result.step = result.issue_ms < RELEASED_CLIENT_TIMEOUT_MS ? 'done' : 'response_time';
+  result.step = result.issue_ms < ISSUE_TIME_LIMIT_MS ? 'done' : 'response_time';
 }
 
 async function removeSelfTestIssue(env: BrokerBindings, installationId: string): Promise<boolean> {

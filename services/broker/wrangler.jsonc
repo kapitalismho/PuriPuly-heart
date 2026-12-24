@@ -19,6 +19,9 @@
       "migrations_dir": "../agent-relay/migrations"
     }
   ],
+  "services": [
+    { "binding": "SELF", "service": "puripuly-heart-broker" }
+  ],
   "triggers": {
     "crons": ["* * * * *"]
   },
