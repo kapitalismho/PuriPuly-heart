@@ -5,6 +5,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
+use jiff::{SignedDuration, Zoned};
 use puripuly_scene::{Report, SceneHandle, Setup, Sight, Wanted, start};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::timeout;
@@ -19,9 +20,9 @@ struct Game {
 }
 
 impl Game {
-    fn start(program: &Path, logs: &Path, second: u32) -> Result<Self> {
-        let now = chrono::Local::now() + chrono::Duration::seconds(second.into());
-        let name = now.format("output_log_%Y-%m-%d_%H-%M-%S.txt").to_string();
+    fn start(program: &Path, logs: &Path, second: i64) -> Result<Self> {
+        let now = Zoned::now() + SignedDuration::from_secs(second);
+        let name = now.strftime("output_log_%Y-%m-%d_%H-%M-%S.txt").to_string();
         let path = logs.join(name);
         let mut log = OpenOptions::new()
             .append(true)
@@ -95,6 +96,7 @@ async fn room(
             match report {
                 Report::Room(sight) if fits(&sight) => return Some(sight),
                 Report::Failed(failure) => panic!("{failure}"),
+                Report::Screenshot(path) => panic!("{path:?} once more"),
                 _ => {}
             }
         }
@@ -139,11 +141,6 @@ async fn a_growing_log_serves_all_three_uses() -> Result<()> {
     })?;
     let nobody = room(&mut reports, |sight| !sight.vrchat_required).await?;
     ensure!(nobody.room.is_none());
-    OpenOptions::new()
-        .append(true)
-        .open(&old)?
-        .write_all(picture(r"C:\without-a-game.png").as_bytes())?;
-    ensure!(taken(&mut reports).await? == Path::new(r"C:\without-a-game.png"));
 
     let mut game = Game::start(&executable, &logs, 0)?;
     let private = format!("{ROOM}~private({SELF})");
@@ -167,6 +164,13 @@ async fn a_growing_log_serves_all_three_uses() -> Result<()> {
     people(&scene, Some(1)).await?;
     game.write(&picture(r"C:\one.png"))?;
     ensure!(taken(&mut reports).await? == Path::new(r"C:\one.png"));
+    scene.configure(Wanted {
+        room: false,
+        ..wanted.clone()
+    });
+    room(&mut reports, |sight| sight.room.is_none()).await?;
+    scene.configure(wanted.clone());
+    room(&mut reports, |sight| sight.room.is_some()).await?;
 
     game.write(&line(&format!("Joining {ROOM}")))?;
     game.write(&joined("Self", SELF))?;
@@ -178,6 +182,7 @@ async fn a_growing_log_serves_all_three_uses() -> Result<()> {
 
     game.write(&picture(r"C:\last.png"))?;
     drop(game);
+    ensure!(taken(&mut reports).await? == Path::new(r"C:\last.png"));
     people(&scene, None).await?;
     room(&mut reports, |sight| sight.room.is_none()).await?;
     scene.configure(Wanted {

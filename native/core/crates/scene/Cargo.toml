@@ -13,7 +13,7 @@ puripuly-audio.workspace = true
 puripuly-base.workspace = true
 puripuly-settings.workspace = true
 puripuly-vrchat.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 log.workspace = true
 regex = "1"
 serde_json.workspace = true

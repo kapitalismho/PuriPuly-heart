@@ -6,7 +6,7 @@ use puripuly_base::{Failure, FailureCategory};
 use tokio::sync::{mpsc, oneshot, watch};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::{
-    AddClipboardFormatListener, RemoveClipboardFormatListener,
+    AddClipboardFormatListener, GetClipboardSequenceNumber, RemoveClipboardFormatListener,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, GetMessageW, HWND_MESSAGE, MSG, PostMessageW, WINDOW_EX_STYLE,
@@ -34,7 +34,10 @@ enum Wanted {
 #[derive(Clone)]
 pub struct ClipboardHandle(Arc<watch::Sender<Wanted>>);
 
-struct Window(HWND);
+struct Window {
+    handle: HWND,
+    read_at: Option<u32>,
+}
 
 struct Watching {
     window: isize,
@@ -105,9 +108,9 @@ async fn begin(
     let (ready, begun) = oneshot::channel();
     let (stopping, stopped) = oneshot::channel();
     let watch = move || {
-        let window = match Window::listening() {
+        let mut window = match Window::listening() {
             Ok(window) => {
-                let _ = ready.send(Ok(window.0.0 as isize));
+                let _ = ready.send(Ok(window.handle.0 as isize));
                 window
             }
             Err(error) => {
@@ -115,7 +118,7 @@ async fn begin(
                 return;
             }
         };
-        if let Err(failure) = follow(&window, &wishes, &reports) {
+        if let Err(failure) = follow(&mut window, &wishes, &reports) {
             let _ = reports.send(Report::Failed(failure));
         }
         drop((window, wishes));
@@ -137,7 +140,7 @@ async fn begin(
 
 impl Window {
     fn listening() -> windows::core::Result<Self> {
-        let window = Self(unsafe {
+        let handle = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
                 w!("STATIC"),
@@ -152,15 +155,19 @@ impl Window {
                 None,
                 None,
             )
-        }?);
-        unsafe { AddClipboardFormatListener(window.0) }?;
+        }?;
+        let window = Self {
+            handle,
+            read_at: None,
+        };
+        unsafe { AddClipboardFormatListener(handle) }?;
         Ok(window)
     }
 
     fn next(&self) -> windows::core::Result<bool> {
         loop {
             let mut message = MSG::default();
-            if unsafe { GetMessageW(&mut message, Some(self.0), 0, 0) }.0 == -1 {
+            if unsafe { GetMessageW(&mut message, Some(self.handle), 0, 0) }.0 == -1 {
                 return Err(windows::core::Error::from_thread());
             }
             match message.message {
@@ -171,25 +178,33 @@ impl Window {
         }
     }
 
-    fn read(&self) -> Result<Option<String>, ErrorCode> {
-        let text = || is_format_avail(formats::CF_UNICODETEXT);
-        if !text() {
+    fn read(&mut self) -> Result<Option<String>, ErrorCode> {
+        let is_new_text = |read_at| {
+            read_at != Some(unsafe { GetClipboardSequenceNumber() })
+                && is_format_avail(formats::CF_UNICODETEXT)
+        };
+        if !is_new_text(self.read_at) {
             return Ok(None);
         }
-        let _open = Clipboard::new_attempts_for(self.0.0.cast(), ATTEMPTS)?;
-        text().then(|| get(formats::Unicode)).transpose()
+        let _open = Clipboard::new_attempts_for(self.handle.0.cast(), ATTEMPTS)?;
+        if !is_new_text(self.read_at) {
+            return Ok(None);
+        }
+        let text = get(formats::Unicode)?;
+        self.read_at = Some(unsafe { GetClipboardSequenceNumber() });
+        Ok(Some(text))
     }
 }
 
 impl Drop for Window {
     fn drop(&mut self) {
-        let _ = unsafe { RemoveClipboardFormatListener(self.0) };
-        let _ = unsafe { DestroyWindow(self.0) };
+        let _ = unsafe { RemoveClipboardFormatListener(self.handle) };
+        let _ = unsafe { DestroyWindow(self.handle) };
     }
 }
 
 fn follow(
-    window: &Window,
+    window: &mut Window,
     wishes: &watch::Receiver<Wanted>,
     reports: &mpsc::UnboundedSender<Report>,
 ) -> Result<(), Failure> {

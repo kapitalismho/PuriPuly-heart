@@ -3,7 +3,8 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{Local, NaiveDateTime, TimeZone};
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
 
 const NAME_AHEAD_S: f64 = 120.0;
 const NAME_BEFORE_START_S: f64 = 5.0;
@@ -40,11 +41,12 @@ pub fn seconds(time: SystemTime) -> f64 {
 
 pub fn written(name: &str) -> Option<f64> {
     let stamp = name.strip_prefix("output_log_")?.strip_suffix(".txt")?;
-    let moment = NaiveDateTime::parse_from_str(stamp, NAME_TIME).ok()?;
-    if moment.format(NAME_TIME).to_string() != stamp {
+    let moment = DateTime::strptime(NAME_TIME, stamp).ok()?;
+    if moment.strftime(NAME_TIME).to_string() != stamp {
         return None;
     }
-    let seconds = Local.from_local_datetime(&moment).earliest()?.timestamp();
+    let moment = moment.to_zoned(TimeZone::system()).ok()?;
+    let seconds = moment.timestamp().as_second();
     (seconds > 0).then_some(seconds as f64)
 }
 
@@ -73,16 +75,6 @@ fn found<T>(outcome: io::Result<T>) -> io::Result<Option<T>> {
 
 pub fn paths(directory: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(logs(directory)?.iter().map(DirEntry::path).collect())
-}
-
-pub fn newest(directory: &Path) -> io::Result<Option<PathBuf>> {
-    let mut newest = None;
-    for path in paths(directory)? {
-        if let Some(metadata) = found(fs::metadata(&path))? {
-            newest = newest.max(Some((metadata.modified()?, path)));
-        }
-    }
-    Ok(newest.map(|(_, path)| path))
 }
 
 pub fn candidates(directory: &Path, started: f64) -> io::Result<Vec<Candidate>> {

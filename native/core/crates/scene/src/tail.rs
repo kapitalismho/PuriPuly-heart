@@ -1,22 +1,14 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use windows::Win32::Foundation::HANDLE;
-use windows::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+use puripuly_base::FileId;
 
 const CHUNK_BYTES: usize = 65_536;
 const ANCHOR_BYTES: usize = 64;
 const LONGEST_LINE_BYTES: usize = 1 << 20;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FileId {
-    volume: u32,
-    index: u64,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spot {
@@ -40,15 +32,6 @@ pub struct Tail {
     owned: bool,
 }
 
-fn identity(file: &File) -> io::Result<FileId> {
-    let mut found = BY_HANDLE_FILE_INFORMATION::default();
-    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut found) }?;
-    Ok(FileId {
-        volume: found.dwVolumeSerialNumber,
-        index: u64::from(found.nFileIndexHigh) << 32 | u64::from(found.nFileIndexLow),
-    })
-}
-
 impl Tail {
     pub fn open(
         path: &Path,
@@ -59,7 +42,7 @@ impl Tail {
         let mut file = File::open(path)?;
         let mut tail = Self {
             path: path.to_owned(),
-            file: identity(&file)?,
+            file: FileId::of(&file)?,
             offset: from,
             pending: Vec::new(),
             anchor: Vec::new(),
@@ -89,7 +72,7 @@ impl Tail {
         let metadata = file.metadata()?;
         let length = metadata.len();
         if newly_owned
-            || identity(&file)? != self.file
+            || FileId::of(&file)? != self.file
             || length < self.offset
             || !self.continues(&mut file)?
             || length == self.offset && metadata.modified()? != self.modified
@@ -166,7 +149,7 @@ impl Shutter {
         let end = |path: &Path| {
             let file = File::open(path).ok()?;
             Some(Spot {
-                file: identity(&file).ok()?,
+                file: FileId::of(&file).ok()?,
                 end: file.metadata().ok()?.len(),
             })
         };
@@ -178,19 +161,16 @@ impl Shutter {
         }
     }
 
-    pub fn start(&self, path: &Path) -> u64 {
-        let start = || {
-            let seen = self.seen.get(path)?;
-            let file = File::open(path).ok()?;
-            let same =
-                identity(&file).ok()? == seen.file && file.metadata().ok()?.len() >= seen.end;
-            same.then_some(seen.end)
-        };
-        start().unwrap_or(0)
-    }
-
     pub fn restart(&mut self, path: &Path) {
-        if self.start(path) == 0 {
+        let goes_on = |seen: &Spot| {
+            let file = File::open(path)?;
+            Ok::<_, io::Error>(
+                FileId::of(&file)? == seen.file && file.metadata()?.len() >= seen.end,
+            )
+        };
+        if let Some(seen) = self.seen.get(path)
+            && !goes_on(seen).unwrap_or(false)
+        {
             self.seen.remove(path);
         }
     }

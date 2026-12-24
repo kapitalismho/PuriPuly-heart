@@ -1,6 +1,8 @@
 module controls {
   const PATIENCE: int
   const TIMES: Set[int]
+  const NAMES: Set[str]
+  const CHOICES: Set[int]
 
   type Value = { name: str, value: int }
   type Command = { ticket: int, name: str, value: int }
@@ -22,9 +24,8 @@ module controls {
     sent: Set[Value],
   }
 
-  pure val NAMES = Set("talk", "mute", "language", "preset")
   pure val UNKNOWN = -1
-  pure def values(name: str): Set[int] = if (name == "talk" or name == "mute") Set(0, 1) else Set(0, 1, 2)
+  pure def values(name: str): Set[int] = if (name == "talk" or name == "mute") Set(0, 1) else CHOICES
 
   var c: App
 
@@ -201,6 +202,13 @@ module controls {
     avatarChanges, vrchatSendsNonsense, networkChanges, userSwitches,
   }
 
+  action rests = becomes(c.quiet(), "rest")
+
+  action boundedStep = any {
+    all { c.given < 3, step },
+    all { c.given >= 3, any { commandSettles, avatarIsReady, timePasses, rests } },
+  }
+
   action calmStep = any { vrchatSends, vrchatSends, commandSettles, windowSets, avatarChanges, avatarIsReady, avatarIsReady, timePasses }
 
   val runningIsNotPublished = c.sent.forall(v => not(c.isOpen(v.name)))
@@ -231,5 +239,14 @@ module controls {
 }
 
 module real {
-  import controls(PATIENCE = 1500, TIMES = Set(100, 700, 1499, 1500)).*
+  import controls(
+    PATIENCE = 1500, TIMES = Set(100, 700, 1499, 1500), NAMES = Set("talk", "mute", "language", "preset"),
+    CHOICES = Set(0, 1, 2)
+  ).*
+}
+
+module bounded {
+  import controls(
+    PATIENCE = 2, TIMES = Set(1), NAMES = Set("talk", "language", "preset"), CHOICES = Set(0, 1)
+  ).*
 }

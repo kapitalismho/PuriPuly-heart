@@ -13,7 +13,7 @@ use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleO
 use windows::core::Owned;
 
 use crate::crowd::CrowdTracker;
-use crate::files::{self, Candidate, candidates, newest, seconds, select};
+use crate::files::{self, Candidate, candidates, seconds, select};
 use crate::game::{Found, Game, Scout};
 use crate::line::{Line, screenshot};
 use crate::room::RoomTracker;
@@ -108,7 +108,6 @@ pub fn start(setup: Setup) -> io::Result<(SceneHandle, mpsc::UnboundedReceiver<R
                 room: None,
                 sight: Sight::NOTHING,
                 shutter: None,
-                film: None,
                 reports,
                 people,
                 status,
@@ -178,7 +177,6 @@ struct Reader {
     room: Option<RoomTracker>,
     sight: Sight,
     shutter: Option<Shutter>,
-    film: Option<Tail>,
     reports: mpsc::UnboundedSender<Report>,
     people: watch::Sender<Option<u32>>,
     status: watch::Sender<Status>,
@@ -240,10 +238,9 @@ impl Reader {
             } else {
                 self.follow();
             }
-            self.watch_film();
             self.tell();
             let pause = survey_at.saturating_duration_since(Instant::now());
-            let pause = if self.shutter.is_some() {
+            let pause = if self.shutter.is_some() && self.log.is_some() {
                 pause.min(PHOTO_EVERY)
             } else {
                 pause
@@ -287,7 +284,6 @@ impl Reader {
         }
         if !self.wanted.photos {
             self.shutter = None;
-            self.film = None;
         } else if self.shutter.is_none() {
             let logs = files::paths(&self.directory).unwrap_or_default();
             self.shutter = Some(Shutter::from_now(logs));
@@ -458,6 +454,7 @@ impl Reader {
     }
 
     fn end_game(&mut self) {
+        self.leave_log();
         self.game = None;
         self.replay();
         self.crowd = CrowdTracker::default();
@@ -488,7 +485,6 @@ impl Reader {
                     only,
                     tail,
                 });
-                self.film = None;
                 self.take_pictures(&path, reading.pictures);
                 self.apply(&reading.lines, true);
             }
@@ -574,29 +570,6 @@ impl Reader {
             self.status
                 .send_modify(|status| status.log_failure = Some(failure.id.clone()));
             let _ = self.reports.send(Report::Failed(failure));
-        }
-    }
-
-    fn watch_film(&mut self) {
-        if self.shutter.is_none() || self.log.is_some() {
-            return;
-        }
-        let mut reading = Reading::default();
-        let nobody = |_: &File| false;
-        if let Some(mut film) = self.film.take() {
-            let followed = film.follow(nobody, reading.each());
-            self.take_pictures(film.path(), std::mem::take(&mut reading.pictures));
-            self.film = matches!(followed, Ok(Followed::Read)).then_some(film);
-        }
-        if let Ok(Some(path)) = newest(&self.directory)
-            && self.film.as_ref().is_none_or(|film| film.path() != path)
-        {
-            let from = self.shutter.as_mut().map_or(0, |shutter| {
-                shutter.restart(&path);
-                shutter.start(&path)
-            });
-            self.film = Tail::open(&path, from, nobody, reading.each()).ok();
-            self.take_pictures(&path, reading.pictures);
         }
     }
 

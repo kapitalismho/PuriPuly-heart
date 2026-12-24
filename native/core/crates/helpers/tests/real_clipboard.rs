@@ -125,10 +125,17 @@ async fn copied_texts_arrive_only_while_it_is_on() {
     assert_eq!(next().await, line("first"));
     copy("first");
     assert_eq!(next().await, line("first"));
-    copy(&"x".repeat(301));
-    sleep(Duration::from_millis(200)).await;
-    copy("second");
-    assert_eq!(next().await, line("second"));
+    for round in 0..50 {
+        copy(&"x".repeat(301));
+        let (first, second) = (format!("{round} one"), format!("{round} two"));
+        copy(&first);
+        copy(&second);
+        let mut heard = next().await;
+        if heard == line(&first) {
+            heard = next().await;
+        }
+        assert_eq!(heard, line(&second));
+    }
     clipboard.configure(false);
     sleep(Duration::from_millis(200)).await;
     copy("off again");
