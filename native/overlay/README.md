@@ -6,6 +6,8 @@ One Windows executable serves SteamVR captions and photo translation. The Flutte
 
 The authenticated bridge sends current captions and expiry deadlines. The native runtime animates and submits frames to OpenVR. Smooth motion defaults to Wide Max (3072 pixels wide with corrected texel aspect) and falls back to H2 (1536 pixels wide with square texels) if SteamVR cannot apply the correction. **VR (Compatibility Mode)** can resubmit the settled image once without extending caption lifetime.
 
+The [Rust core](../../docs/architecture.md#rust-core) starts the same executable without a bridge or manifest file. It exchanges one JSON message per line over standard input and output; the shared [renderer messages](../core/crates/messages/src/renderer.rs) define them and [pipe.rs](src/pipe.rs) reads them.
+
 For a wire change, compare the [Python protocol](../../src/puripuly_heart/core/overlay/protocol.py) with the [native bridge](src/bridge.rs). For a startup change, compare the [Python manifest](../../src/puripuly_heart/core/overlay/manifest.py) with the [native manifest](src/manifest.rs). The default caption manifest can run without the compatibility option; explicitly requesting it requires a child that understands it.
 
 ## Photo Runtime Boundary

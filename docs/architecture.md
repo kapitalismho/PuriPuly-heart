@@ -20,7 +20,9 @@ flowchart LR
     accounts --> broker["Broker"]
 ```
 
-Python decides which results are current and where they go. Native workers handle local inference, gesture input and SteamVR rendering. The [cloud services](../services/README.md) have distinct roles: Broker issues credentials without proxying speech traffic; Relay owns Puri's instructions and model requests; Homepage identifies the app to OpenRouter and returns OpenRouter sign-in to the app. See the [Privacy Policy](../PRIVACY.md) for what leaves the device.
+**Two cores exist for now.** Releases start the Python core. The [Rust core](#rust-core) that will [replace it](https://github.com/kapitalismho/PuriPuly-heart/issues/716) grows beside it and is not packaged yet. Both follow this guide's model; outside the Rust section, file links name the Python owners. Never run both on the same settings.
+
+The core decides which results are current and where they go. Native workers handle local inference, gesture input and SteamVR rendering. The [cloud services](../services/README.md) have distinct roles: Broker issues credentials without proxying speech traffic; Relay owns Puri's instructions and model requests; Homepage identifies the app to OpenRouter and returns OpenRouter sign-in to the app. See the [Privacy Policy](../PRIVACY.md) for what leaves the device.
 
 ## Runtime Ownership
 
@@ -35,10 +37,11 @@ Python decides which results are current and where they go. Native workers handl
 | Only one destination is wrong | [Routing, caption state or rendering?](#output-and-context) |
 | Old work reappears or a resource stays busy | [Publication or cleanup?](#lifecycle-and-concurrency) |
 | Only the installed app fails | [Bundled, user or executable-relative files?](#diagnostics-and-runtime-layout) |
+| Only the Rust core fails | [The same symptoms with their Rust owners](#rust-core) |
 
 ### Clients
 
-The [client protocol schema](../src/puripuly_heart/data/protocol/client.schema.json) is the only definition of what a client can see and do. The [client service](../src/puripuly_heart/app/services/client_state/service.py) turns application state into versioned sections and lists; each [session](../src/puripuly_heart/cli/session.py) sends all of it on connection and then only what changed. A client that misses a version asks for everything again.
+The [messages crate](../native/core/crates/messages/src/lib.rs) is the only definition of what a client can see and do. The [client protocol schema](../src/puripuly_heart/data/protocol/client.schema.json) and the Python and Dart types are generated from it. The [client service](../src/puripuly_heart/app/services/client_state/service.py) turns application state into versioned sections and lists; each [session](../src/puripuly_heart/cli/session.py) sends all of it on connection and then only what changed. A client that misses a version asks for everything again.
 
 | Symptom | Start here |
 | --- | --- |
@@ -59,7 +62,7 @@ In the Flutter app, [the link](../src/puripuly_heart/client/lib/core/link.dart) 
 
 [Self capture](../src/puripuly_heart/core/runtime/self_capture.py) and [Peer capture](../src/puripuly_heart/core/runtime/peer_channel.py) own audio ordering, timing and segmentation. The [scoped recognizer](../src/puripuly_heart/core/stt/scoped_engine.py) adapts provider events. An audio segment ending does not guarantee that its text has arrived, and a provider's final text need not end a conversation turn.
 
-Microphone and loopback use two native audio libraries in one process, so [every native open and close takes one lock](../src/puripuly_heart/core/audio/native_audio.py). [Level meters](../src/puripuly_heart/app/services/audio_levels.py) read a running capture's own audio and open the device themselves only while capture is off.
+In the Python core, microphone and loopback use two native audio libraries in one process, so [every native open and close takes one lock](../src/puripuly_heart/core/audio/native_audio.py). [Level meters](../src/puripuly_heart/app/services/audio_levels.py) read a running capture's own audio and open the device themselves only while capture is off.
 
 For correct words grouped into the wrong utterance, inspect [Self draft merging and closure](../src/puripuly_heart/core/orchestrator/self_translation_channel.py) or [Peer caption grouping](../src/puripuly_heart/core/orchestrator/peer_caption.py). For an input reserved by a test, inspect [audio diagnosis](../src/puripuly_heart/app/services/audio_test.py) instead.
 
@@ -125,7 +128,35 @@ A [secret change](../src/puripuly_heart/app/services/secret_settings_transaction
 
 **Work can lose permission to publish before it finishes.** For a late result, check the request, turn revision or session generation at publication. For a busy worker or port, follow its owner through [pipeline startup](../src/puripuly_heart/app/wiring/wiring_runtime_pipeline.py) and [shutdown](../src/puripuly_heart/app/adapters/application_runtime_shutdown.py). Shared resources such as the [local translation server](../src/puripuly_heart/core/local_translation/runtime.py) can outlive individual requests.
 
-A core started for a window follows that window. It stops at once when the window says goodbye. If the connection is lost instead, Talk and Listen turn off after 3 seconds and the core stops 30 seconds later. A core started on its own turns Talk and Listen off when an attending window leaves, but keeps running.
+A core started for a window follows that window. It stops at once when the window says goodbye. If the connection is lost instead, Talk and Listen turn off after 3 seconds and the core stops 30 seconds later; the Rust core stops at once when the window that started it disappears. A core started on its own turns Talk and Listen off when an attending window leaves, but keeps running.
+
+## Rust Core
+
+[native/core](../native/core/) is one Rust workspace. [core.rs](../native/core/crates/app/src/core.rs) connects its parts, and each part owns its state. Decisions about order sit in state machines without I/O, usually the `machine.rs` of a crate; a `spec/` folder beside them holds the models they are checked against. To start this core with the window, see [Windows source GUI](verification.md#shared-entrypoints-and-evidence).
+
+| Symptom | Start here |
+| --- | --- |
+| A client shows a wrong value, option or reason | [view](../native/core/crates/view/src/), which builds the sections and choices |
+| A command or operation never finishes | [work.rs](../native/core/crates/control/src/work.rs) |
+| A client cannot connect, or the core outlives its window | [host](../native/core/crates/host/src/) |
+| A microphone does not open or stays silent | [opener.rs](../native/core/crates/audio/src/microphone/opener.rs) tries WASAPI, WASAPI with Windows' conversion and MME until sound arrives. Each try is one `microphone_attempt` line in the log |
+| PC sound is missing | [loopback](../native/core/crates/audio/src/loopback/) |
+| One app is not heard | [program.rs](../native/core/crates/audio/src/program.rs) |
+| Speech is cut at the wrong place | [cut.rs](../native/core/crates/speech/src/cut.rs) |
+| Recognized text is missing, late or doubled | [recognition](../native/core/crates/recognition/src/machine.rs) owns order and one result per segment, then the service in [services](../native/core/crates/services/src/) |
+| Talk or Listen hangs while starting or stopping | [listening](../native/core/crates/listening/src/machine.rs) |
+| Correct words land in the wrong line | [own.rs](../native/core/crates/conversation/src/own.rs) or [peer.rs](../native/core/crates/conversation/src/peer.rs); late speaker corrections in [revision.rs](../native/core/crates/conversation/src/revision.rs) |
+| Direct voice translation misbehaves | [direct](../native/core/crates/direct/src/machine.rs) |
+| A shared recognition model stays busy or loaded | [desk.rs](../native/core/crates/local/src/desk.rs) |
+| A model is reported missing or its download hangs | [models](../native/core/crates/models/src/machine.rs) |
+| Gemma does not start or stop | [gemma](../native/core/crates/gemma/src/machine.rs); [demand.rs](../native/core/crates/app/src/demand.rs) decides when it is needed |
+| A translation is late, stale or lacks context | [translation](../native/core/crates/translation/src/translator.rs) and [context.rs](../native/core/crates/conversation/src/context.rs) |
+| Captions have the wrong order, slot or lifetime | [stage.rs](../native/core/crates/captions/src/stage.rs); the renderer process in [machine.rs](../native/core/crates/captions/src/machine.rs) |
+| Chatbox pages or typing are wrong | [chatbox.rs](../native/core/crates/vrchat/src/chatbox.rs) |
+| Reading aids are missing | [readings](../native/core/crates/readings/src/) |
+| A setting or key is lost | [settings](../native/core/crates/settings/src/) or [secrets](../native/core/crates/secrets/src/) |
+
+Managed accounts, Puri, voice input, VRChat controls, photo translation and Direct Link [still need the Python core](https://github.com/kapitalismho/PuriPuly-heart/issues/720).
 
 ## Diagnostics and Runtime Layout
 

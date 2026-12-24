@@ -31,6 +31,8 @@ puripuly.exe run-headless --config $config --attended
 
 It prints one JSON line. `ready` or `running` carries the `port`, `token` and `instance_id` to connect to; `running` means a host already owns these settings and this process exits. `failed` carries a reason. The window then speaks the [client protocol](../src/puripuly_heart/data/protocol/client.schema.json) on that port, the same one CLI clients use. The core stops when its window leaves, or after 30 seconds if none connects. See [client checks](verification.md#clients) for a ready-made client.
 
+The [Rust core](architecture.md#rust-core) takes the same arguments: `PuriPulyHeartCore.exe run-headless` and `PuriPulyHeartCore.exe cli`. Its line carries no `port` or `token`. The window that started it speaks on its standard input and output, and other clients use a named pipe.
+
 `PuriPulyHeart.exe` opens the window. It starts its own core, or joins one that already runs with the same settings. To open the window from a checkout, see [Windows source GUI](verification.md#shared-entrypoints-and-evidence). Restart source hosts after code changes; installed builds need a rebuilt payload.
 
 ## Discover Before Acting
@@ -93,11 +95,21 @@ Both accept `self` or `peer`; translation defaults to Self. Success establishes 
 
 With a custom photo route and `photo.coordinates` set to `auto` for a model without a known convention, `command photo.test_coordinates` sends a synthetic calibration image to that server and saves the coordinate format.
 
+### Recognizing WAV Files
+
+The [Rust core](architecture.md#rust-core) can cut and recognize recordings without a host:
+
+```powershell
+.\PuriPulyHeartCore.exe recognize .\speech.wav --channel peer --language en --provider local_gigaam
+```
+
+It prints one JSON line per event. `self` cuts speech as Talk does, `peer` as Listen does. `--segments` only cuts; `--whole` recognizes each file as one segment. Local models are taken from your normal installation unless `--models` names another folder. Cloud services hear the file at normal speed, may charge for it and need their key in an environment variable such as `SONIOX_API_KEY`; saved keys are never used. `--help` lists every option. Exit code `1` means the run failed and a `failed` line says why.
+
 ### Peer Capture and Audio Tests
 
 `capture set self on` starts Self capture. Read `capture terms` before enabling Peer. Use `capture set peer on --accept-peer-terms` only with explicit user consent. Peer speech never reaches the chatbox.
 
-`audio test on` checks input and voice activity without recognition or translation; `audio test off` ends it. `audio diagnose` compares microphone routes and suggests a separate settings change. Both pause normal capture and restore still-valid intent. `audio retry` retries an unavailable process target. Finding a device alone does not establish speech input.
+`audio test on` checks input and voice activity without recognition or translation; `audio test off` ends it. `audio diagnose` compares microphone routes and suggests a separate settings change. The Rust core opens each route the way Talk does, including its fallbacks, and `device` names the microphone and access method that answered. Both pause normal capture and restore still-valid intent. `audio retry` retries an unavailable process target. Finding a device alone does not establish speech input.
 
 ### Manual Text
 
@@ -159,7 +171,7 @@ For pending managed delivery, correct the cause and retry the same source's logi
 
 ## Events and Privacy
 
-The local loopback endpoint requires same-user authentication. Results are UTF-8 JSON on stdout with `output_version: 1`; errors use stderr. Follow commands emit one JSON event per line.
+The local endpoint admits only the same Windows user: the Python core uses a loopback port with a token, the Rust core a named pipe. Results are UTF-8 JSON on stdout with `output_version: 1`; errors use stderr. Follow commands emit one JSON event per line.
 
 ```powershell
 puripuly.exe events follow --topic operation --topic settings
