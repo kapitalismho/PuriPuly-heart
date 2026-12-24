@@ -9,7 +9,10 @@
   ],
   "translations": {
     "nice to meet you": "안녕, 만나서 반가워.",
-    "visit another world": "같이 다른 월드에 가자."
+    "visit another world": {
+      "text": "같이 다른 월드에 가자.",
+      "after": 1.2
+    }
   },
   "steps": [
     {
