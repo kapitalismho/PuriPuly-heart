@@ -148,7 +148,7 @@ impl Resampling {
             chunk,
             1,
             1,
-            WindowFunction::BlackmanHarris2,
+            WindowFunction::Blackman,
             FixedSync::Both,
         )
         .expect("a sample rate above zero");

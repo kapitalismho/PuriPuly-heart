@@ -123,7 +123,7 @@ fn sound_is_resampled_as_in_python() {
         assert_eq!(best, 0, "{name}: samples late");
 
         let length = heard.len().min(expected.len());
-        let highest = (f64::from(rate) * 0.4).min(6_500.0);
+        let highest = (f64::from(rate) * 0.46875).min(7_500.0);
         for (index, (heard, expected)) in bands(&heard[..length])
             .into_iter()
             .zip(bands(&expected[..length]))
