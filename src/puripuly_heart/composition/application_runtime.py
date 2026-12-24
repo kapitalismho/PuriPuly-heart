@@ -931,7 +931,6 @@ def compose_application_runtime(
                 refresh_peer_dependencies=refresh_overlay_runtime_dependencies,
                 presentation_sink=presentation.refresh_overlay_peer_contract,
                 state_sink=report_overlay_state,
-                fallback_notice_sink=(presentation.set_dashboard_overlay_session_fallback_notice),
                 cancel_bounds_persistence=desktop_owner.bounds_owner.cancel,
                 clear_bounds_suppressed=desktop_owner.bounds_owner.clear_suppressed,
                 calibration_provider=lambda: calibration_owner.current.copy(),

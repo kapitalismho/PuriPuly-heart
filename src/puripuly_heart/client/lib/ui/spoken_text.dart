@@ -7,6 +7,7 @@ import 'entry_menu.dart';
 import 'fit_text.dart';
 import 'fonts.dart';
 import 'kit.dart';
+import 'marked_lines.dart';
 import 'slab.dart';
 import 'tokens.dart';
 
@@ -20,6 +21,7 @@ class SpokenText extends StatelessWidget {
     this.color,
     this.cap,
     this.onSized,
+    this.mark,
   });
 
   final String text;
@@ -29,6 +31,7 @@ class SpokenText extends StatelessWidget {
   final Color? color;
   final double? cap;
   final ValueChanged<double>? onSized;
+  final Animation<double>? mark;
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +55,7 @@ class SpokenText extends StatelessWidget {
         final lines = fitted > smallestText || !box.hasBoundedHeight
             ? null
             : math.max(1, (box.maxHeight / (fitted * height)).floor());
-        return Text(
+        final shown = Text(
           words,
           style: style.copyWith(fontSize: fitted),
           maxLines: lines,
@@ -60,6 +63,9 @@ class SpokenText extends StatelessWidget {
           textWidthBasis: TextWidthBasis.parent,
           semanticsLabel: text,
         );
+        return mark == null
+            ? shown
+            : MarkedLines(fill: mark!, size: fitted, child: shown);
       },
     );
   }

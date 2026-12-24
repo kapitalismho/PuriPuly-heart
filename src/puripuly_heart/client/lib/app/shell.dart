@@ -5,18 +5,22 @@ import 'package:flutter/widgets.dart';
 
 import '../core/link.dart';
 import '../first_run/first_run.dart';
+import '../first_run/loading.dart';
+import '../screens/hub.dart';
 import '../screens/screens.dart';
 import '../ui/fit_text.dart';
 import '../ui/fonts.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
 import '../ui/press.dart';
+import '../ui/rise.dart';
 import '../ui/slab.dart';
 import '../ui/tokens.dart';
 import 'covers.dart';
 import 'keys.dart';
 import 'model.dart';
 import 'nav.dart';
+import 'passage.dart';
 import 'preview.dart';
 import 'stage.dart';
 import 'toasts.dart';
@@ -153,22 +157,42 @@ class _Window extends StatefulWidget {
   State<_Window> createState() => _WindowState();
 }
 
-class _WindowState extends State<_Window> {
+class _WindowState extends State<_Window> with SingleTickerProviderStateMixin {
   final _dashboard = GlobalKey();
   final _stage = GlobalKey<StageState>();
+  late final _passage = Passage(
+    vsync: this,
+    open: context.app.intro.value != null,
+  );
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: context.app.intro,
-    builder: (context, intro, child) => Stack(
-      fit: StackFit.expand,
-      children: [
-        Shut(shut: intro != null, child: child!),
-        if (intro != null)
-          FirstRun(dashboard: _dashboard, returning: intro == Intro.returning),
-        _OverBar(raised: intro == null),
-      ],
-    ),
+  void dispose() {
+    _passage.shown.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      PassageScope(passage: _passage, child: _layers(context));
+
+  Widget _layers(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([context.app.intro, context.app.waiting]),
+    builder: (context, child) {
+      final intro = context.app.intro.value;
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Shut(shut: context.app.shut, child: child!),
+          const LoadingCover(),
+          if (intro != null)
+            FirstRun(
+              dashboard: _dashboard,
+              returning: intro == Intro.returning,
+            ),
+          _OverBar(raised: intro == null),
+        ],
+      );
+    },
     child: RepaintBoundary(
       key: _dashboard,
       child: Listener(
@@ -197,10 +221,21 @@ class _WindowState extends State<_Window> {
                     left: 0,
                     right: 0,
                     top: 0,
-                    height: 48,
+                    height: titleKeySize,
                     child: DragArea(),
                   ),
-                  const _Bar(child: _BottomBar()),
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    child: _SettingsKeys(
+                      onNext: (place) => _stage.currentState!.slideTo(
+                        place,
+                        const Offset(120, 0),
+                        Time.turn,
+                      ),
+                    ),
+                  ),
+                  const _Bar(child: _SinkAway(child: _BottomBar())),
                   const _Bar(child: ToastBar(over: false)),
                 ],
               ),
@@ -260,6 +295,31 @@ class _Behind extends StatelessWidget {
   }
 }
 
+class _SinkAway extends StatelessWidget {
+  const _SinkAway({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final nav = context.app.nav;
+    final passage = Passage.of(context);
+    return AnimatedBuilder(
+      animation: Listenable.merge([passage.shown, nav]),
+      child: child,
+      builder: (context, child) => Transform.translate(
+        offset: Offset(
+          0,
+          nav.place == Place.about
+              ? (barHeight + 10) * passage.part(60, 200, Curves.easeIn)
+              : 0,
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
 class _FoldAway extends StatelessWidget {
   const _FoldAway({required this.child});
 
@@ -289,6 +349,55 @@ class _Mask extends StatelessWidget {
           )
         : const SizedBox(),
   );
+}
+
+class _SettingsKeys extends StatelessWidget {
+  const _SettingsKeys({required this.onNext});
+
+  final ValueChanged<Place> onNext;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = context.app;
+    final nav = app.nav;
+    return ListenableBuilder(
+      listenable: nav,
+      builder: (context, _) {
+        if (!nav.place.inSettings || nav.top != null) {
+          return const SizedBox.shrink();
+        }
+        final index = hubPlaces.indexWhere((tile) => tile.$1 == nav.place);
+        final (next, label, _) = hubPlaces[(index + 1) % hubPlaces.length];
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Rise(
+              duration: Time.hover,
+              curve: Curve$.cubic,
+              child: TitleKey(
+                Icons$.back,
+                label: app.text('nav.settings'),
+                onTap: () => nav.go(Place.hub),
+              ),
+            ),
+            Rise(
+              duration: Time.hover,
+              delay: const Duration(milliseconds: 22),
+              curve: Curve$.cubic,
+              child: RotatedBox(
+                quarterTurns: 2,
+                child: TitleKey(
+                  Icons$.back,
+                  label: app.text(label),
+                  onTap: () => onNext(next),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 }
 
 class _TitleKeys extends StatelessWidget {
@@ -331,7 +440,7 @@ class _PreviewKeys extends StatelessWidget {
           label: word,
           ink: ink ?? (on ? tones.primary : tones.label),
           builder: (context, hover, down) => Container(
-            height: 48,
+            height: titleKeySize,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             alignment: Alignment.center,
             child: FitText(word, size: 16),
@@ -396,8 +505,7 @@ class TitleKey extends StatelessWidget {
     required this.onTap,
     this.ink,
     this.hoverInk,
-    this.size = 18,
-    this.label,
+    required this.label,
     this.leave = false,
   });
 
@@ -405,8 +513,7 @@ class TitleKey extends StatelessWidget {
   final VoidCallback onTap;
   final Color? ink;
   final Color? hoverInk;
-  final double size;
-  final String? label;
+  final String label;
   final bool leave;
 
   @override
@@ -419,8 +526,8 @@ class TitleKey extends StatelessWidget {
       builder: (context, hover, down) => AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         curve: Curves.easeOut,
-        width: 46,
-        height: 48,
+        width: titleKeySize,
+        height: titleKeySize,
         alignment: Alignment.center,
         color: leave && hover
             ? tones.primary
@@ -444,7 +551,7 @@ class TitleKey extends StatelessWidget {
                   child: child,
                 ),
               ),
-              child: Glyph(icon, key: ValueKey(icon), size: size),
+              child: Glyph(icon, key: ValueKey(icon), size: 20),
             ),
           ),
         ),
@@ -580,12 +687,8 @@ class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
       focusable: false,
       label: widget.name,
       selected: widget.chosen,
-      builder: (context, hover, down) => AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
+      builder: (context, hover, down) => Container(
         decoration: BoxDecoration(
-          color: widget.back
-              ? (hover ? tones.skin : tones.container)
-              : tones.bg.withValues(alpha: 0),
           border: widget.first
               ? null
               : Border(left: BorderSide(color: tones.line)),
@@ -594,9 +697,7 @@ class _TabState extends State<_Tab> with SingleTickerProviderStateMixin {
         child: ScaleTransition(
           scale: _pop.drive(widget.back ? _settle : _bounce),
           child: InkFade(
-            color: widget.back
-                ? tones.onContainer
-                : (widget.chosen || hover ? tones.primary : tones.label),
+            color: widget.chosen || hover ? tones.primary : tones.label,
             child: Glyph(widget.icon, size: widget.back ? 34 : 30),
           ),
         ),

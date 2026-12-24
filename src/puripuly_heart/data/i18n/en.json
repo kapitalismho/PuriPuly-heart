@@ -627,7 +627,6 @@
   "settings.photo.remaining.promotion": "Double limit through 2026",
   "settings.photo.delete_translated.title": "Delete photos after translation",
   "settings.photo.sample_sign": "Welcome",
-  "dashboard.overlay_session_fallback_desktop": "SteamVR isn't on. Ran the desktop overlay instead.",
   "settings.http_extension.none": "None",
   "settings.http_extension.path": "JSON Path",
   "settings.http_extension.open": "Open",

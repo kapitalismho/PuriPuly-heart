@@ -85,7 +85,9 @@ class _BoardState extends State<Board> {
 
 Rect? growthOrigin() {
   final origin = PressOrigin.current?.rect;
-  if (origin == null || origin.top >= designHeight - barHeight) {
+  if (origin == null ||
+      origin.bottom <= contentTop ||
+      origin.top >= designHeight - barHeight) {
     return null;
   }
   return origin.shift(const Offset(-contentLeft, -contentTop));
@@ -408,12 +410,16 @@ class StageState extends State<Stage> with TickerProviderStateMixin {
       setState(() => _arriving = true);
       return;
     }
+    slideTo(to, Offset(0, direction * 170), const Duration(milliseconds: 340));
+  }
+
+  void slideTo(Place to, Offset from, Duration duration) {
     _nav.go(to, arrival: Arrival.still);
     _arriving = true;
-    _from = Offset(0, direction * 170);
+    _from = from;
     _to = Offset.zero;
-    _swipe.duration = const Duration(milliseconds: 340);
-    await _swipe.forward(from: 0);
+    _swipe.duration = duration;
+    _swipe.forward(from: 0);
   }
 
   @override

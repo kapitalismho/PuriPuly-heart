@@ -35,12 +35,20 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
+  static const _hints = [
+    'display.input_hint',
+    'display.input_hint_tip.cloud_stt',
+    'display.input_hint_tip.tab_swap',
+    'display.input_hint_tip.earmuffs',
+    'display.input_hint_tip.puri_help',
+  ];
+  static final _random = math.Random();
+  static int _hint = _random.nextInt(_hints.length);
+
   late final AppModel _app = context.app;
   final _entry = FocusNode(debugLabel: 'chat entry');
-  late String _spoken;
+  late Talk _talk = _app.nav.talk;
   late bool _covered;
-  bool _dictating = false;
-  bool _stopping = false;
 
   bool get _carded => _app.core.chat.value?.cards.isNotEmpty ?? false;
 
@@ -48,107 +56,56 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _app.entryFocus = _entry;
+    _entry.addListener(_focused);
     _app.core.chat.addListener(_changed);
-    _spoken = _app.core.chat.value?.dictation.text ?? '';
+    _app.nav.addListener(_turned);
     _covered = _carded;
-    _heard();
+    _nextHint();
     unawaited(_app.core.run(const ChatPrepareCommand()));
   }
 
   @override
   void dispose() {
     _app.core.chat.removeListener(_changed);
-    if (_dictating) {
-      unawaited(_stop());
-    }
+    _app.nav.removeListener(_turned);
     if (_app.entryFocus == _entry) {
       _app.entryFocus = null;
     }
-    _entry.dispose();
+    _entry
+      ..removeListener(_focused)
+      ..dispose();
+    _app.typing('');
     super.dispose();
   }
 
+  static void _nextHint() =>
+      _hint = (_hint + 1 + _random.nextInt(_hints.length - 1)) % _hints.length;
+
+  void _focused() {
+    if (!_entry.hasFocus) {
+      _app.typing('');
+    }
+  }
+
+  void _turned() {
+    if (_app.nav.place != Place.chat || _app.nav.talk == _talk) {
+      return;
+    }
+    _app.typing('');
+    _nextHint();
+    setState(() => _talk = _app.nav.talk);
+  }
+
   void _changed() {
-    _heard();
     if (_covered && !_carded) {
       _app.focusEntry();
     }
     _covered = _carded;
   }
 
-  void _heard() {
-    final dictation = _app.core.chat.value?.dictation;
-    if (dictation == null || _stopping) {
-      return;
-    }
-    if (dictation.active || _dictating) {
-      _take(dictation.text);
-    }
-    if (dictation.active != _dictating) {
-      setState(() => _dictating = dictation.active);
-    }
-  }
-
-  void _take(String heard) {
-    final before = _spoken;
-    if (heard == before) {
-      return;
-    }
-    _spoken = heard;
-    final written = _app.chatText.text.trim();
-    final text = written == before || !heard.startsWith(before)
-        ? heard
-        : [
-            written,
-            heard.substring(before.length).trim(),
-          ].where((part) => part.isNotEmpty).join(' ');
-    _app.chatText.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _entry.context
-            ?.findAncestorStateOfType<EditableTextState>()
-            ?.bringIntoView(TextPosition(offset: _app.chatText.text.length));
-      }
-    });
-  }
-
-  Future<void> _voice() async {
-    if (_dictating) {
-      await _send(_app.chatText.text);
-      return;
-    }
-    final base = _app.chatText.text;
-    _spoken = base.trim();
-    final started = await _app.run(ChatDictationStartCommand(base: base));
-    if (started && !mounted) {
-      await _stop();
-    }
-  }
-
-  Future<void> _stop() async {
-    _stopping = true;
-    _dictating = false;
-    final reply = await _app.core.run(
-      const ChatDictationStopCommand(send: false),
-    );
-    _stopping = false;
-    if (reply.result case final result?) {
-      _take(DictationResult.fromJson(result).text);
-    }
-    if (mounted) {
-      _heard();
-    }
-  }
-
-  Future<void> _send(String typed) async {
-    if (_dictating) {
-      unawaited(_stop());
-      setState(() {});
-    }
-    await _app.ask(typed);
+  void _reset() {
+    _app.nav.setTalk(Talk.puri);
+    unawaited(_app.run(const ChatResetCommand()));
   }
 
   @override
@@ -156,13 +113,14 @@ class _ChatScreenState extends State<ChatScreen> {
     final app = _app;
     final tones = Tones.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([app.core.chat, app.nav]),
+      listenable: Listenable.merge([app.core.chat, app.core.catalog]),
       builder: (context, _) {
         final chat = app.core.chat.value;
         final ready = chat?.enabled ?? false;
-        final card = chat?.cards.firstOrNull;
-        final history = card == null && app.nav.aside == Aside.history;
-        final covered = card != null || history;
+        final history = _talk == Talk.history;
+        final card = history ? null : chat?.cards.firstOrNull;
+        final covered = card != null;
+        final open = history || ready;
         PanelSpec tile(
           int index,
           String label,
@@ -188,30 +146,29 @@ class _ChatScreenState extends State<ChatScreen> {
           panels: [
             tile(
               0,
-              'HISTORY',
-              const DrawnIcon(Drawn.history, size: 80),
-              () => app.nav.setAside(Aside.history),
+              'NEW',
+              const DrawnIcon(Drawn.fresh, size: 80),
+              ready ? _reset : null,
             ),
             tile(
               1,
+              'PURI',
+              const Glyph(Icons$.chat, size: 80),
+              () => app.nav.setTalk(Talk.puri),
+              on: !history,
+            ),
+            tile(
+              2,
               'FOLDER',
               const DrawnIcon(Drawn.folder, size: 80),
               () => app.openFolder(app.logFolder),
             ),
             tile(
-              2,
-              'NEW',
-              const DrawnIcon(Drawn.fresh, size: 80),
-              ready ? () => app.run(const ChatResetCommand()) : null,
-            ),
-            tile(
               3,
-              _dictating ? 'STOP' : 'VOICE',
-              _dictating
-                  ? const Glyph(Icons$.stop, size: 80)
-                  : const Glyph(Icons$.mic, size: 80),
-              ready ? _voice : null,
-              on: _dictating,
+              'HISTORY',
+              const DrawnIcon(Drawn.history, size: 80),
+              () => app.nav.setTalk(Talk.history),
+              on: history,
             ),
             PanelSpec(
               id: 'card',
@@ -230,9 +187,6 @@ class _ChatScreenState extends State<ChatScreen> {
                       }),
                       card,
                     ),
-                    null when history => const HistoryCard(
-                      key: ValueKey('history'),
-                    ),
                     null => const SizedBox.shrink(key: ValueKey('none')),
                   },
                 ),
@@ -245,12 +199,15 @@ class _ChatScreenState extends State<ChatScreen> {
               clip: true,
               child: Stack(
                 children: [
-                  const Positioned(
+                  Positioned(
                     left: 24,
                     right: 24,
                     top: 24,
                     bottom: 108,
-                    child: _Talk(),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      child: history ? const _History() : const _Puri(),
+                    ),
                   ),
                   Positioned(
                     left: 24,
@@ -258,17 +215,21 @@ class _ChatScreenState extends State<ChatScreen> {
                     bottom: 24,
                     child: AnimatedOpacity(
                       duration: Time.hover,
-                      opacity: ready ? 1 : .45,
+                      opacity: open ? 1 : .45,
                       child: IgnorePointer(
-                        ignoring: !ready,
+                        ignoring: !open,
                         child: Well(
                           height: 66,
-                          lit: _dictating,
                           child: Entry(
-                            controller: app.chatText,
+                            controller: history
+                                ? app.historyText
+                                : app.chatText,
                             focusNode: _entry,
-                            readOnly: !ready,
-                            onSubmitted: _send,
+                            hint: app.text(_hints[_hint]),
+                            hintSize: 24,
+                            readOnly: !open,
+                            onChanged: history ? app.typing : null,
+                            onSubmitted: history ? app.submit : app.ask,
                           ),
                         ),
                       ),
@@ -335,14 +296,14 @@ final class _Line {
 
 enum _LineKind { me, puri, status, system }
 
-class _Talk extends StatefulWidget {
-  const _Talk();
+class _Puri extends StatefulWidget {
+  const _Puri();
 
   @override
-  State<_Talk> createState() => _TalkState();
+  State<_Puri> createState() => _PuriState();
 }
 
-class _TalkState extends State<_Talk> {
+class _PuriState extends State<_Puri> {
   static const _cadence = Duration(milliseconds: 150);
 
   late final AppModel _app = context.app;
@@ -1183,16 +1144,27 @@ class _Pair extends StatelessWidget {
   );
 }
 
-class HistoryCard extends StatefulWidget {
-  const HistoryCard({super.key});
+class _History extends StatefulWidget {
+  const _History();
 
   @override
-  State<HistoryCard> createState() => _HistoryCardState();
+  State<_History> createState() => _HistoryState();
 }
 
-class _HistoryCardState extends State<HistoryCard> {
-  late final _known = context.app.core.conversation.ids.toSet();
+class _HistoryState extends State<_History> {
+  late final AppModel _app = context.app;
+  late final _known = _app.core.conversation.ids.toSet();
   final _fresh = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _reached(newest: true, oldest: true);
+  }
+
+  void _reached({required bool newest, required bool oldest}) => _app
+    ..chatNewest = newest
+    ..chatOldest = oldest;
 
   void _meet(List<String> ids) {
     _fresh.addAll(ids.where(_known.add));
@@ -1202,51 +1174,25 @@ class _HistoryCardState extends State<HistoryCard> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final app = context.app;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: Tones.of(context).surface,
-        borderRadius: BorderRadius.circular(panelRadius),
-      ),
-      child: Stack(
-        children: [
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 92,
-            bottom: 0,
-            child: PickableText(
-              onPicked: app.pick,
-              child: ListenableBuilder(
-                listenable: Listenable.merge([
-                  app.core.conversation,
-                  app.core.catalog,
-                ]),
-                builder: (context, _) {
-                  final records = app.core.conversation;
-                  _meet(records.ids);
-                  return AnchoredList(
-                    ids: records.ids,
-                    gap: 14,
-                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
-                    builder: (context, id) {
-                      final entry = records.find(id)!;
-                      return Rise(
-                        animate: _fresh.contains(id),
-                        child: _Record(entry),
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
+  Widget build(BuildContext context) => PickableText(
+    onPicked: _app.pick,
+    child: ListenableBuilder(
+      listenable: Listenable.merge([_app.core.conversation, _app.core.catalog]),
+      builder: (context, _) {
+        final records = _app.core.conversation;
+        _meet(records.ids);
+        return AnchoredList(
+          ids: records.ids,
+          gap: 14,
+          onReached: _reached,
+          builder: (context, id) => Rise(
+            animate: _fresh.contains(id),
+            child: _Record(records.find(id)!),
           ),
-          _BackWord(onTap: () => app.nav.setAside(null)),
-        ],
-      ),
-    );
-  }
+        );
+      },
+    ),
+  );
 }
 
 class _Record extends StatelessWidget {
@@ -1293,7 +1239,7 @@ class _Record extends StatelessWidget {
           : CrossAxisAlignment.start,
       children: [
         Container(
-          constraints: const BoxConstraints(maxWidth: 380),
+          constraints: const BoxConstraints(maxWidth: 480),
           padding: const EdgeInsets.fromLTRB(20, 13, 20, 12),
           decoration: BoxDecoration(
             color: mine ? tones.container : tones.bg,

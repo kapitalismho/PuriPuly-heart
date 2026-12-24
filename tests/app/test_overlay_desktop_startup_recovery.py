@@ -134,7 +134,6 @@ class Harness:
             refresh_peer_dependencies=self.refresh_peer,
             presentation_sink=self.presentations.append,
             state_sink=lambda state, reason: self.states.append((state, reason)),
-            fallback_notice_sink=lambda _active: None,
             cancel_bounds_persistence=_noop_async,
             clear_bounds_suppressed=lambda: None,
             calibration_provider=lambda: cast(OverlayCalibration, object()),
@@ -306,7 +305,6 @@ async def test_recovery_never_reprobes_steamvr_and_preserves_fallback(monkeypatc
     harness.configured_target = "steamvr"
     harness.owner.output_provider = object
     harness.owner.fallback_owner.activate("steamvr_not_running")
-    harness.owner.publish_fallback(True)
     manager_a = RecoveryManager(evidence=_evidence(), instance_id="overlay-A")
     runtime_a = harness.attach_failed_manager(manager_a, "overlay-A")
 

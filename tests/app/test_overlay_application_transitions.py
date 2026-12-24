@@ -215,7 +215,6 @@ class PeerOverlayHarness:
         self.peer_intent_enabled = False
         self.states: list[tuple[str, str | None]] = []
         self.peer_surface_states: list[str] = []
-        self.fallback_notices: list[bool] = []
         self.logs: list[str] = []
         self.capture_runtime = CaptureRuntime()
         self.refresh_error: Exception | None = None
@@ -260,7 +259,6 @@ class PeerOverlayHarness:
             refresh_peer_dependencies=self.refresh_peer,
             presentation_sink=self.presentation_sink,
             state_sink=self.state_sink,
-            fallback_notice_sink=self.fallback_notices.append,
             cancel_bounds_persistence=_noop_async,
             clear_bounds_suppressed=lambda: None,
             calibration_provider=lambda: cast(OverlayCalibration, object()),
@@ -316,7 +314,6 @@ class PeerOverlayHarness:
     def assert_terminal_fallback_failure(
         self,
         *,
-        expected_notices: list[bool] | None = None,
         expected_surfaces: list[str] | None = None,
     ) -> None:
         assert self.overlay.state == "failed"
@@ -325,9 +322,6 @@ class PeerOverlayHarness:
         assert self.peer.snapshot().activation_starting is False
         assert self.peer_surface_states == (
             ["starting", "warning"] if expected_surfaces is None else expected_surfaces
-        )
-        assert self.fallback_notices == (
-            [True, False] if expected_notices is None else expected_notices
         )
 
 
@@ -482,7 +476,6 @@ def make_owner(recorder: Recorder) -> OverlayApplicationOwner:
         refresh_peer_dependencies=_noop_async,
         presentation_sink=recorder.presentation_sink,
         state_sink=recorder.state_sink,
-        fallback_notice_sink=lambda _active: None,
         cancel_bounds_persistence=_noop_async,
         clear_bounds_suppressed=lambda: None,
         calibration_provider=lambda: cast(OverlayCalibration, object()),
@@ -670,8 +663,6 @@ async def test_overlay_selects_target_from_one_snapshot_per_enable(
 ) -> None:
     owner, settings, _sink = compatibility_process_owner
     owner.desktop_controls_factory = lambda _config: [{"mode": "edit"}]
-    notices: list[bool] = []
-    owner.fallback_owner.publish_notice = notices.append
     launches: list[tuple[str | None, type, str | None]] = []
     probes = 0
 
@@ -720,12 +711,10 @@ async def test_overlay_selects_target_from_one_snapshot_per_enable(
             expected = (
                 [desktop_launch] if first_snapshot == "absent" else [vr_launch, desktop_launch]
             )
-            assert notices == [True]
         else:
             assert first["effective_target"] == "steamvr"
             assert first["fallback_active"] is False
             expected = [vr_launch]
-            assert notices == []
         assert launches == expected
 
         await owner.set_enabled(True)
@@ -739,7 +728,6 @@ async def test_overlay_selects_target_from_one_snapshot_per_enable(
         assert second["effective_target"] == "steamvr"
         assert second["presentation_ready"] is True
         assert second["fallback_active"] is False
-        assert notices == ([True, False] if desktop_fallback else [])
     finally:
         await owner.close()
 
@@ -749,8 +737,6 @@ async def test_disable_while_steamvr_probe_is_pending_discards_late_absence(
 ) -> None:
     owner, _settings, _sink = compatibility_process_owner
     entered = asyncio.Event()
-    notices: list[bool] = []
-    owner.fallback_owner.publish_notice = notices.append
     starts = []
 
     async def late_absence() -> bool:
@@ -776,7 +762,7 @@ async def test_disable_while_steamvr_probe_is_pending_discards_late_absence(
         assert owner.runtime is None
         assert runtime.is_closed and not runtime.has_resources()
         assert not owner.fallback_owner.active
-        assert starts == notices == []
+        assert starts == []
     finally:
         await owner.close()
 

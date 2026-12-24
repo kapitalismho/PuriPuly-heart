@@ -15,10 +15,8 @@ def _owner(
     start_overlay=None,
 ) -> tuple[
     OverlaySessionFallbackOwner,
-    list[bool],
     list[tuple[str, dict[str, object], BaseException | None]],
 ]:
-    notices: list[bool] = []
     diagnostics: list[tuple[str, dict[str, object], BaseException | None]] = []
 
     async def default_start() -> None:
@@ -27,16 +25,15 @@ def _owner(
     owner = OverlaySessionFallbackOwner(
         can_start=can_start,
         start_overlay=start_overlay or default_start,
-        publish_notice=notices.append,
         diagnostics_sink=lambda event, metadata, exception: diagnostics.append(
             (event, dict(metadata), exception)
         ),
     )
-    return owner, notices, diagnostics
+    return owner, diagnostics
 
 
 def test_owner_applies_session_fallback_policy_without_changing_configured_target() -> None:
-    owner, _, _ = _owner()
+    owner, _ = _owner()
 
     assert owner.should_fallback(
         reason="steamvr_not_running",
@@ -79,9 +76,8 @@ async def test_owner_schedules_one_generation_checked_fallback_start() -> None:
     async def start() -> None:
         starts.append("desktop")
 
-    owner, notices, _ = _owner(start_overlay=start)
+    owner, _ = _owner(start_overlay=start)
     owner.activate()
-    owner.publish(True)
     assert owner.schedule() is True
     task = owner.task
 
@@ -90,20 +86,18 @@ async def test_owner_schedules_one_generation_checked_fallback_start() -> None:
     await task
 
     assert starts == ["desktop"]
-    assert notices == [True]
     assert owner.task is None
 
 
 @pytest.mark.asyncio
-async def test_owner_clear_cancels_stale_start_and_notice() -> None:
+async def test_owner_clear_cancels_stale_start() -> None:
     starts: list[str] = []
 
     async def start() -> None:
         starts.append("desktop")
 
-    owner, notices, _ = _owner(start_overlay=start)
+    owner, _ = _owner(start_overlay=start)
     owner.activate()
-    owner.publish(True)
     assert owner.schedule() is True
 
     owner.clear()
@@ -111,13 +105,12 @@ async def test_owner_clear_cancels_stale_start_and_notice() -> None:
 
     assert starts == []
     assert owner.active is False
-    assert notices == [True, False]
 
 
 @pytest.mark.asyncio
 async def test_owner_reports_task_factory_failure_and_closes_coroutine() -> None:
     error = RuntimeError("closed")
-    owner, _, diagnostics = _owner()
+    owner, diagnostics = _owner()
 
     def fail(_coroutine, _name):
         raise error
@@ -143,9 +136,8 @@ async def test_owner_close_cancels_task_and_clears_session_state() -> None:
     async def start() -> None:
         await release.wait()
 
-    owner, notices, _ = _owner(start_overlay=start)
+    owner, _ = _owner(start_overlay=start)
     owner.activate()
-    owner.publish(True)
     assert owner.schedule() is True
     await asyncio.sleep(0)
 
@@ -153,7 +145,6 @@ async def test_owner_close_cancels_task_and_clears_session_state() -> None:
 
     assert owner.task is None
     assert owner.active is False
-    assert notices == [True, False]
 
     owner.activate()
     assert owner.schedule() is False
@@ -170,7 +161,7 @@ async def test_owner_clear_invalidates_pending_start_without_freezing_ingress() 
     async def start() -> None:
         starts.append("desktop")
 
-    owner, _, _ = _owner(start_overlay=start)
+    owner, _ = _owner(start_overlay=start)
     owner.activate()
     assert owner.schedule() is True
     owner.clear()

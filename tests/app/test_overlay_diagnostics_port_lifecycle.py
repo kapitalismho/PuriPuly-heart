@@ -150,7 +150,6 @@ def make_application(
         refresh_peer_dependencies=_noop_async,
         presentation_sink=lambda _state: None,
         state_sink=lambda _state, _reason: None,
-        fallback_notice_sink=lambda _active: None,
         cancel_bounds_persistence=_noop_async,
         clear_bounds_suppressed=lambda: None,
         calibration_provider=lambda: cast(OverlayCalibration, object()),

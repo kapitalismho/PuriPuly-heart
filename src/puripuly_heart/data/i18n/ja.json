@@ -627,7 +627,6 @@
   "settings.photo.remaining.promotion": "2026年まで上限2倍",
   "settings.photo.delete_translated.title": "翻訳後に写真を削除",
   "settings.photo.sample_sign": "いらっしゃいませ",
-  "dashboard.overlay_session_fallback_desktop": "SteamVRが起動していません。代わりにデスクトップオーバーレイを実行しました。",
   "settings.http_extension.none": "なし",
   "settings.http_extension.path": "JSONパス",
   "settings.http_extension.open": "開く",
