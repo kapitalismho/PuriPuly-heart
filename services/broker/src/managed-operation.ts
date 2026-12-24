@@ -1027,6 +1027,46 @@ async function cleanLegacyManagedAttempt(
   }
 }
 
+export async function releaseFailedDiscordReservations(db: D1Database, now: Date): Promise<void> {
+  await db.batch([
+    db.prepare(
+      `DELETE FROM openrouter_entitlements AS e
+        WHERE e.status = 'pending_release'
+          AND e.discord_issue_status IN ('issuing', 'cleanup_required')
+          AND e.managed_credential_ref IS NULL
+          AND e.discord_issue_delivered_at IS NULL
+          AND e.discord_legacy_quarantined_at IS NULL
+          AND EXISTS (
+            SELECT 1 FROM managed_operations o
+             WHERE o.issue_source = 'discord' AND o.subject_ref = e.discord_user_ref
+               AND o.installation_id = e.installation_id AND o.state = 'FAILED' AND o.attempt_count > 0
+               AND julianday(o.created_at) <= julianday(e.discord_issue_reserved_at)
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM managed_operations o
+              LEFT JOIN managed_operation_attempts a ON a.operation_id = o.operation_id
+             WHERE o.issue_source = 'discord' AND o.subject_ref = e.discord_user_ref
+               AND (o.state <> 'FAILED' OR a.outcome <> 'cleaned' OR a.create_in_flight = 1
+                 OR a.cleanup_token IS NOT NULL OR a.legacy_cleanup_state <> 'resolved')
+          )`,
+    ),
+    db.prepare(
+      `DELETE FROM discord_identities
+        WHERE status IN ('issuing', 'cleanup_required') AND updated_at < ?
+          AND NOT EXISTS (
+            SELECT 1 FROM openrouter_entitlements e WHERE e.discord_user_ref = discord_identities.discord_user_ref
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM managed_operations o
+              LEFT JOIN managed_operation_attempts a ON a.operation_id = o.operation_id
+             WHERE o.issue_source = 'discord' AND o.subject_ref = discord_identities.discord_user_ref
+               AND (o.state <> 'FAILED' OR a.outcome <> 'cleaned' OR a.create_in_flight = 1
+                 OR a.cleanup_token IS NOT NULL OR a.legacy_cleanup_state <> 'resolved')
+          )`,
+    ).bind(new Date(now.getTime() - STALE_CREATING_THRESHOLD_MS).toISOString()),
+  ]);
+}
+
 export async function sweepStaleManagedOperations(
   env: Pick<BrokerBindings, 'BROKER_DB' | 'OPENROUTER_MANAGEMENT_API_KEY'>,
   now: Date,

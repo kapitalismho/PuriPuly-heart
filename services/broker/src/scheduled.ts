@@ -19,7 +19,13 @@ import type {
   ManagedKeyDeliveryRecord,
 } from './persistence';
 
-import { hasOtherLiveOperation, markOperationActiveOnAck, sweepStaleManagedOperations } from './managed-operation';
+import {
+  hasOtherLiveOperation,
+  markOperationActiveOnAck,
+  releaseFailedDiscordReservations,
+  sweepStaleManagedOperations,
+} from './managed-operation';
+import { MANAGED_ISSUE_TIMING_EVENT_KIND } from './issue-timing';
 import { runNetworkIdentityBackfill } from './network-identity-migration';
 import { resolveNetworkIdentitySecrets } from './network-identity';
 import { deleteExpiredInstallationRotationState } from './installation-rotation';
@@ -133,6 +139,7 @@ async function applyScheduledRetention(db: D1Database, now: Date): Promise<void>
   await runScheduledPhase(failures, () =>
     deleteExpiredChallengePreflightInstallations(db, { now }),
   );
+  await runScheduledPhase(failures, () => releaseFailedDiscordReservations(db, now));
   await runScheduledPhase(failures, () => deleteExpiredPuriProofNonces(db, now));
   await runScheduledPhase(failures, () => deleteExpiredInstallationRotationState(db, now));
   throwFirstScheduledFailure(failures);
@@ -634,7 +641,7 @@ async function buildDailySummaryPacketForWindow(
   env: Pick<BrokerBindings, 'BROKER_DB' | 'AGENT_USAGE_DB'>,
   window: DailyReportWindow,
 ): Promise<DailyReportPayload> {
-  const [sourceCountsResult, appUsage, modelUsage] = await Promise.all([
+  const [sourceCountsResult, discordIssue, appUsage, modelUsage] = await Promise.all([
     env.BROKER_DB
       .prepare(
         `SELECT issue_source,
@@ -649,6 +656,7 @@ async function buildDailySummaryPacketForWindow(
       )
       .bind(window.windowStart, window.windowEnd)
       .all<SourceCountRow>(),
+    getDiscordIssueDailyMetrics(env.BROKER_DB, window),
     getAppUsageDailyMetrics(env.BROKER_DB, window.reportDateUtc),
     getRelayDailyUsage(env.AGENT_USAGE_DB, window.reportDateUtc),
   ]);
@@ -667,9 +675,47 @@ async function buildDailySummaryPacketForWindow(
       keys_delivered_total: keysDeliveredDiscord + keysDeliveredQq,
       keys_delivered_discord: keysDeliveredDiscord,
       keys_delivered_qq: keysDeliveredQq,
+      discord_issue: discordIssue,
       ...appUsage,
       model_usage: modelUsage,
     },
+  };
+}
+
+async function getDiscordIssueDailyMetrics(
+  db: BrokerBindings['BROKER_DB'],
+  window: DailyReportWindow,
+): Promise<DailyReportPayload['summary']['discord_issue']> {
+  const [counts, slowest] = await Promise.all([
+    db
+      .prepare(
+        `SELECT COUNT(*) AS started, COALESCE(SUM(state = 'ACTIVE'), 0) AS delivered
+           FROM managed_operations
+          WHERE issue_source = 'discord' AND created_at >= ? AND created_at < ?`,
+      )
+      .bind(window.windowStart, window.windowEnd)
+      .first<{ started: number; delivered: number }>(),
+    db
+      .prepare(
+        `SELECT payload_json
+           FROM broker_abuse_runtime_audit
+          WHERE event_kind = ? AND created_at >= ? AND created_at < ?
+          ORDER BY json_extract(payload_json, '$.total_ms') DESC
+          LIMIT 1`,
+      )
+      .bind(MANAGED_ISSUE_TIMING_EVENT_KIND, window.windowStart, window.windowEnd)
+      .first<{ payload_json: string }>(),
+  ]);
+  const timing = slowest
+    ? (JSON.parse(slowest.payload_json) as { total_ms: number; stages: Record<string, number> })
+    : null;
+  const [stage, stageMs] = Object.entries(timing?.stages ?? {}).sort((a, b) => b[1] - a[1])[0] ?? [null, null];
+  return {
+    started: Number(counts?.started ?? 0),
+    delivered: Number(counts?.delivered ?? 0),
+    slowest_ms: timing?.total_ms ?? null,
+    slowest_stage: stage,
+    slowest_stage_ms: stageMs,
   };
 }
 
