@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from functools import partial
 
+import pytest
+
 from puripuly_heart.app.services.voice_feedback import (
     ResultLine,
     VoiceFeedbackOwner,
@@ -134,6 +136,44 @@ def test_settings_result_stays_quiet_for_deliberate_cancels_and_explains_missing
     assert missing.lines[0].reason == "needs an OpenRouter or Gemini key"
     unclear = voice_result({**decision, "reason": "no_intent"}, None, localize)
     assert unclear.lines == (ResultLine("Didn't get that", "failed"),)
+
+
+def _toggle(key, requested, status="applied"):
+    return {
+        "intent": f"toggle_{key}",
+        "argument": requested,
+        "status": status,
+        "controls": {key: {"status": status, "requested": requested}},
+    }
+
+
+@pytest.mark.parametrize(
+    "status, goals, cue",
+    [
+        ("applied", [_toggle("talk", True)], "applied"),
+        ("applied", [_toggle("talk", False)], "turned_off"),
+        ("noop", [_toggle("talk", True, "noop")], "applied"),
+        ("noop", [_toggle("talk", False, "noop")], "turned_off"),
+        ("applied", [_toggle("talk", False), _toggle("listen", True)], "applied"),
+        (
+            "applied",
+            [{"intent": "set_self_dst2", "argument": None, "status": "applied"}],
+            "turned_off",
+        ),
+        (
+            "applied",
+            [{"intent": "set_self_dst2", "argument": "ja", "status": "applied"}],
+            "applied",
+        ),
+        ("partial", [_toggle("talk", False), _toggle("listen", False, "failed")], "check"),
+        ("failed", [_toggle("talk", False, "failed")], "check"),
+    ],
+)
+def test_the_cue_tells_on_off_and_problems_apart_with_and_without_a_line(status, goals, cue):
+    receipt = _execution(status, goals)
+    for line_visible in (True, False):
+        feedback = execution_feedback(receipt, line_visible=line_visible, localize=localize)
+        assert feedback.cue == cue
 
 
 def test_status_without_line_uses_check_cue_and_line_shows_summary() -> None:

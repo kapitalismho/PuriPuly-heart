@@ -8,7 +8,7 @@ from typing import Literal, Protocol
 
 logger = logging.getLogger(__name__)
 
-Cue = Literal["ready", "applied", "check"]
+Cue = Literal["ready", "applied", "turned_off", "check"]
 Localize = Callable[..., str]
 
 DELIBERATE_CANCEL_REASONS = frozenset({"outside"})
@@ -261,6 +261,19 @@ def voice_result(
     return VoiceResult((_failure(reason, localize),))
 
 
+def _done_cue(receipt: Mapping[str, object]) -> Cue:
+    requested: list[bool] = []
+    for row in receipt.get("goals", ()):
+        if row["intent"] == "status":
+            continue
+        controls = row.get("controls")
+        if isinstance(controls, Mapping):
+            requested.extend(bool(fact.get("requested")) for fact in controls.values())
+        else:
+            requested.append(row["intent"] != "set_self_dst2" or bool(row.get("argument")))
+    return "applied" if not requested or any(requested) else "turned_off"
+
+
 def execution_feedback(
     receipt: Mapping[str, object], *, line_visible: bool, localize: Localize
 ) -> Feedback:
@@ -275,11 +288,7 @@ def execution_feedback(
             return Feedback(None, notice, STATUS_NOTICE_TTL_S)
         return Feedback("check", None)
     text = outcome_summary(receipt, localize) if line_visible else None
-    if status == "applied":
-        return Feedback("applied", text)
-    if status == "noop":
-        return Feedback(None, text) if line_visible else Feedback("applied", None)
-    return Feedback("check", text)
+    return Feedback(_done_cue(receipt) if status in _SUCCESS else "check", text)
 
 
 def capture_feedback(
