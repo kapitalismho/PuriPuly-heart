@@ -138,9 +138,7 @@ def backend_for(log: Log, count: int = 0, insists: bool = False) -> Any:
             kind = (
                 "final"
                 if prompt.startswith("whole")
-                else "continuation"
-                if "continu" in prompt.lower()
-                else "preview"
+                else "continuation" if "continu" in prompt.lower() else "preview"
             )
             log.add(
                 "ask",

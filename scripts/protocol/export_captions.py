@@ -639,15 +639,17 @@ class Room:
                         "en",
                         own["changes"],
                         state,
-                        Translation(
-                            UUID(int=line),
-                            text,
-                            source_language="ko",
-                            target_language="en",
-                            channel="self",
-                        )
-                        if text
-                        else None,
+                        (
+                            Translation(
+                                UUID(int=line),
+                                text,
+                                source_language="ko",
+                                target_language="en",
+                                channel="self",
+                            )
+                            if text
+                            else None
+                        ),
                     ),
                 ),
                 created_at=0.0,

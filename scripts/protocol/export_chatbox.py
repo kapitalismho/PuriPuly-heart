@@ -347,9 +347,11 @@ class Player:
                 language,
                 0,
                 target["state"],
-                Translation(utterance_id=UUID(int=line.turn), translated_text=target["text"])
-                if target["state"] == "ready"
-                else None,
+                (
+                    Translation(utterance_id=UUID(int=line.turn), translated_text=target["text"])
+                    if target["state"] == "ready"
+                    else None
+                ),
             )
             for language, target in zip(("en", "ja"), line.targets, strict=False)
         )
@@ -749,8 +751,7 @@ class _Game:
         body = json.dumps(payload).encode()
         writer.write(
             f"HTTP/1.1 {status} Answer\r\nContent-Length: {len(body)}\r\n"
-            "Connection: close\r\n\r\n".encode()
-            + body
+            "Connection: close\r\n\r\n".encode() + body
         )
         await writer.drain()
         writer.close()
