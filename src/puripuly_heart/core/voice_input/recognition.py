@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -30,12 +31,26 @@ from puripuly_heart.core.stt.backend import (
 from puripuly_heart.core.stt.scoped_engine import ScopedRecognitionEngine
 
 
+def _decibels(amplitude: float) -> float:
+    return round(20 * math.log10(max(amplitude, 1e-5)), 1)
+
+
+@dataclass(frozen=True, slots=True)
+class CommandAudio:
+    provider: str
+    duration_ms: int
+    level_db: float
+    peak_db: float
+
+
 @dataclass(slots=True)
 class CommandRecording:
     rate: int
     pending: deque[np.ndarray] = field(default_factory=deque)
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     samples: int = 0
+    energy: float = 0.0
+    peak: float = 0.0
     sealed: bool = False
     retired: bool = False
     resampler: MonoFirstStreamingResampler | None = None
@@ -45,8 +60,18 @@ class CommandRecording:
             if self.samples + samples.size > self.rate * 6:
                 raise OverflowError("command hold limit")
             self.samples += samples.size
+            self.energy += float(np.dot(samples, samples))
+            self.peak = max(self.peak, float(samples.max()), -float(samples.min()))
             self.pending.append(samples)
             self.changed.set()
+
+    def measured(self, provider: str) -> CommandAudio:
+        return CommandAudio(
+            provider,
+            self.samples * 1000 // self.rate,
+            _decibels(math.sqrt(self.energy / max(self.samples, 1))),
+            _decibels(self.peak),
+        )
 
     def capture(self, frame: AudioFrameF32) -> None:
         if frame.discontinuity_before or (frame.capture and frame.capture.discontinuity_before):

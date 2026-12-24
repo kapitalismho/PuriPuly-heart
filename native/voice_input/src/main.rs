@@ -83,14 +83,14 @@ impl Feedback {
     }
 
     fn present<'a>(
-        &mut self, session: &'a Session, panel: &mut Option<Panel<'a>>, hand: Hand,
+        &mut self, session: &'a Session, panel: &mut Option<Panel<'a>>,
         view: Option<(u32, Pose, Pose)>,
     ) -> NativeResult<()> {
         let now = Instant::now();
         let alpha = self.notice.as_ref().and_then(|notice| notice.alpha(now));
         if alpha.is_none() { self.notice = None; }
         if let (Some(notice), Some(alpha), Some((device, head, controller))) = (&mut self.notice, alpha, view) {
-            if let Some(placement) = place(hand, &head, &controller, text::HEIGHT_M) {
+            if let Some(placement) = place(&head, &controller, text::HEIGHT_M) {
                 notice.look(now, placement.looking);
                 let panel = match panel {
                     Some(panel) => panel,
@@ -190,7 +190,7 @@ fn poll(
                 };
                 if !observing { feedback.schedule.clear(); }
                 let view = if observing { device.view() } else { None };
-                if feedback.present(&session, &mut panel, hand, view).is_err() {
+                if feedback.present(&session, &mut panel, view).is_err() {
                     feedback.notice = None;
                     panel = None;
                 }

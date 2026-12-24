@@ -1,4 +1,4 @@
-use crate::{gesture::{Hand, Pose}, text::Image};
+use crate::{gesture::Pose, text::Image};
 use std::time::{Duration, Instant};
 
 pub const MAX_LINES: usize = 2;
@@ -7,7 +7,6 @@ pub const SEEN: Duration = Duration::from_secs(5);
 const GLANCE: Duration = Duration::from_millis(300);
 const FADE: Duration = Duration::from_millis(200);
 const LOOKING_DEG: f32 = 25.0;
-const WRIST: [f32; 3] = [0.05, 0.032, 0.166];
 const GAP_M: f32 = 0.04;
 
 pub struct Notice {
@@ -59,20 +58,16 @@ pub struct Placement {
     pub looking: bool,
 }
 
-pub fn place(hand: Hand, head: &Pose, controller: &Pose, height_m: f32) -> Option<Placement> {
-    let mirror = match hand { Hand::Left => -1.0, Hand::Right => 1.0 };
-    let local = [WRIST[0] * mirror, WRIST[1], WRIST[2]];
-    let wrist: Vector = std::array::from_fn(|row| {
-        dot([controller[row][0], controller[row][1], controller[row][2]], local) + controller[row][3]
-    });
+pub fn place(head: &Pose, controller: &Pose, height_m: f32) -> Option<Placement> {
+    let fingertips = column(controller, 3);
     let eyes = column(head, 3);
     let head_up = column(head, 1);
-    let toward = unit(sum(eyes, wrist, -1.0))?;
+    let toward = unit(sum(eyes, fingertips, -1.0))?;
     let up = unit(sum(head_up, toward, -dot(head_up, toward)))?;
-    let center = sum(wrist, up, GAP_M + height_m / 2.0);
+    let center = sum(fingertips, up, GAP_M + height_m / 2.0);
     let normal = unit(sum(eyes, center, -1.0))?;
     let right = unit(cross(head_up, normal))?;
-    let axes = [right, cross(normal, right), normal, sum(center, column(controller, 3), -1.0)];
+    let axes = [right, cross(normal, right), normal, sum(center, fingertips, -1.0)];
     let transform = std::array::from_fn(|row| axes.map(|axis| dot(column(controller, row), axis)));
     let looking = dot(column(head, 2), normal) >= LOOKING_DEG.to_radians().cos();
     Some(Placement { transform, looking })
@@ -92,27 +87,24 @@ mod tests {
     }
 
     #[test]
-    fn text_sits_above_either_wrist_upright_and_facing_the_eyes_however_the_hand_is_turned() {
+    fn text_sits_above_the_fingertips_upright_and_facing_the_eyes_however_the_hand_is_turned() {
         let head = at(0., 1.6, 0.);
         let turned = [[0., 0., 1., 0.1], [1., 0., 0., 1.3], [0., 1., 0., -0.4]];
         for controller in [at(0., 1.3, -0.4), turned] {
-            for hand in [Hand::Left, Hand::Right] {
-                let placed = place(hand, &head, &controller, 0.03).unwrap();
-                let panel = world(&controller, &placed.transform);
-                let center = column(&panel, 3);
-                let normal = column(&panel, 2);
-                let expected = unit(sum([0., 1.6, 0.], center, -1.0)).unwrap();
-                assert!(dot(normal, expected) > 0.999);
-                assert!(column(&panel, 0)[0] > 0.7 && column(&panel, 1)[1] > 0.0);
-                assert!(dot(cross(column(&panel, 0), column(&panel, 1)), normal) > 0.999);
-            }
+            let placed = place(&head, &controller, 0.03).unwrap();
+            let panel = world(&controller, &placed.transform);
+            let center = column(&panel, 3);
+            let normal = column(&panel, 2);
+            let expected = unit(sum([0., 1.6, 0.], center, -1.0)).unwrap();
+            assert!(dot(normal, expected) > 0.999);
+            assert!(column(&panel, 0)[0] > 0.7 && column(&panel, 1)[1] > 0.0);
+            assert!(dot(cross(column(&panel, 0), column(&panel, 1)), normal) > 0.999);
+            let lift = sum(center, column(&controller, 3), -1.0);
+            assert!(lift[1] > 0.0 && (dot(lift, lift).sqrt() - 0.055).abs() < 0.001);
         }
-        assert!(place(Hand::Left, &head, &at(0., 1.55, -0.6), 0.03).unwrap().looking);
-        assert!(!place(Hand::Left, &head, &at(0., 1.0, -0.4), 0.03).unwrap().looking);
-        let left = place(Hand::Left, &head, &at(0., 1.3, -0.4), 0.03).unwrap().transform;
-        let right = place(Hand::Right, &head, &at(0., 1.3, -0.4), 0.03).unwrap().transform;
-        assert!(left[0][3] < 0.0 && (left[0][3] + right[0][3]).abs() < 0.001);
-        assert!(place(Hand::Left, &head, &at(0.05, 1.568, -0.166), 0.03).is_none());
+        assert!(place(&head, &at(0., 1.55, -0.6), 0.03).unwrap().looking);
+        assert!(!place(&head, &at(0., 1.0, -0.4), 0.03).unwrap().looking);
+        assert!(place(&head, &at(0., 1.6, 0.), 0.03).is_none());
     }
 
     #[test]

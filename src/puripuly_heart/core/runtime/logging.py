@@ -148,6 +148,8 @@ class RuntimeLoggingAdapterPort(Protocol):
         segment_index: int | None = None,
     ) -> None: ...
 
+    def record_voice_command(self, *, heard: str | None, facts: str) -> None: ...
+
     def close_terminal_owner(self) -> None: ...
 
 
@@ -402,6 +404,10 @@ class RuntimeLoggingService:
             context_texts=context_texts,
             segment_index=segment_index,
         )
+
+    def record_voice_command(self, *, heard: str | None, facts: str) -> None:
+        if not self._closed:
+            self._session.record_voice_command(heard=heard, facts=facts)
 
     def close_after_producers_stop(
         self,

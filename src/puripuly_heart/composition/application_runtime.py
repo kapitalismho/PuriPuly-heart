@@ -155,6 +155,7 @@ from puripuly_heart.app.services.settings.settings_runtime_effects import (
 from puripuly_heart.app.services.settings_secrets import SettingsSecretsOwner
 from puripuly_heart.app.services.ui_application import UiApplicationBoundary
 from puripuly_heart.app.services.ui_application_state import UiApplicationStateOwner
+from puripuly_heart.app.services.voice_command_log import VoiceCommandLog
 from puripuly_heart.app.services.voice_feedback import VoiceFeedbackOwner
 from puripuly_heart.app.wiring import (
     LocalASRProviderRuntimeFactory,
@@ -2804,7 +2805,14 @@ def compose_application_runtime(
         control.sync_voice_input_preferences()
         publish_osc_state_from_runtime()
 
+    voice_log = VoiceCommandLog(
+        runtime_logging.record_voice_command,
+        lambda operation: control.operation_receipt(operation),
+    )
+    control_events.observe("voice_input", voice_log.execution)
+
     def on_decision(outcome: VoiceDecisionOutcome) -> None:
+        voice_log.decision(outcome)
         control_events.publish({"topic": "voice_input", **outcome.metadata()})
         control.voice_execution.decision(outcome)
         if voice_decision_sink is not None:
@@ -2822,6 +2830,7 @@ def compose_application_runtime(
         def on_command(event: VoiceCommandOutcome) -> None:
             if event.kind == "transcript_ready" and event.text:
                 control.hear_voice_command(event.identity, event.text)
+            voice_log.capture(event)
             decisions.capture_outcome(event)
             control_events.publish({"topic": "voice_input", **event.metadata()})
             if voice_command_sink is not None:
