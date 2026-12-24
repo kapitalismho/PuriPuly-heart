@@ -13,6 +13,10 @@ path = "src/lib.rs"
 name = "PuriPulyHeartOverlay"
 path = "src/main.rs"
 
+[[example]]
+name = "null_controllers"
+crate-type = ["cdylib"]
+
 [dependencies]
 crossbeam-channel = "0.5.15"
 futures-util = "0.3"
