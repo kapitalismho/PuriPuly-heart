@@ -4,8 +4,10 @@ mod extensions;
 mod ids;
 mod intent;
 mod json;
+mod keeper;
 mod languages;
 mod migrate;
+mod photo;
 mod presets;
 mod private;
 mod prompts;
@@ -20,8 +22,10 @@ pub use capture::{CaptureTarget, ProcessTarget, executable_identity};
 pub use choices::{CONNECTION_PRIORITY, llm_provider, secondary_source_languages};
 pub use ids::*;
 pub use intent::*;
-pub use json::{same, to_text};
+pub use json::{python_float, same, to_text};
+pub use keeper::{Edit, Keep, Keeper};
 pub use languages::{LANGUAGES, Language, language_info};
+pub use photo::inferred_coordinates;
 pub use presets::{PresetConfiguration, PresetError, PresetSlot, Presets, alias_key, clean_alias};
 pub use private::{
     Url, contains_private_provider_options, contains_private_transport_value, private_options,

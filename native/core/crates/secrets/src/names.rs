@@ -15,6 +15,11 @@ pub const OPENROUTER_MANAGED_BINDING: &str = "openrouter_managed_discord_credent
 pub const OPENROUTER_MANAGED_QQ_BINDING: &str = "openrouter_managed_qq_credential_binding";
 pub const OPENROUTER_MANAGED_USER: &str = "openrouter_managed_user_id";
 pub const OPENROUTER_MANAGED_USER_INSTALLATION: &str = "openrouter_managed_user_installation_id";
+pub const OPENROUTER_MANAGED_RESUME_TOKEN: &str = "openrouter_managed_operation_resume_token";
+pub const OPENROUTER_MANAGED_DELIVERY_ACK: &str = "openrouter_managed_delivery_ack_token";
+pub const OPENROUTER_MANAGED_QQ_DELIVERY_ACK: &str = "openrouter_managed_qq_delivery_ack_token";
+pub const OPENROUTER_MANAGED_QQ_STATUS_AUTH: &str = "openrouter_managed_qq_status_auth";
+pub const OPENROUTER_MANAGED_QQ_OPERATION_AUTH: &str = "openrouter_managed_qq_operation_auth";
 
 pub(crate) const GEMINI_TRANSCRIBE: &str = "gemini_transcribe_api_key";
 pub(crate) const GOOGLE: &str = "google_api_key";

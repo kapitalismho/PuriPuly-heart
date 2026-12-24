@@ -6,6 +6,7 @@ pub mod names;
 mod secret;
 mod store;
 
+pub use identity::rotation::{Rotation, RotationRequest};
 pub use identity::{IdentityState, ManagedIdentity, Proof, SavedIdentity};
 pub use secret::Secret;
 pub use store::{Backend, Presence, Previous, SecretStore};

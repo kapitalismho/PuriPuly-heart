@@ -247,6 +247,19 @@ section!(TelemetryState {
     last_sent_date_utc: Option<String> = None,
 });
 
+section!(PhotoState {
+    helium_day: Option<String> = None,
+    helium_used: i64 = 0,
+    coordinates: Option<String> = None,
+    coordinates_identity: Option<String> = None,
+});
+
+impl PhotoState {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -258,4 +271,6 @@ pub struct State {
     pub integrated_context: IntegratedContextState,
     pub main_input_hint: MainInputHint,
     pub telemetry: TelemetryState,
+    #[serde(skip_serializing_if = "PhotoState::is_default")]
+    pub photo: PhotoState,
 }

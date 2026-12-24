@@ -45,6 +45,7 @@ pub struct Target {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Origin {
     Typed,
+    Copied,
     Spoken,
     Direct,
 }
@@ -101,9 +102,15 @@ pub enum Seen {
     Over,
 }
 
+impl Origin {
+    pub fn typed(self) -> bool {
+        matches!(self, Self::Typed | Self::Copied)
+    }
+}
+
 impl Turn {
     pub fn typed(&self) -> bool {
-        self.origin == Origin::Typed
+        self.origin.typed()
     }
 
     pub fn settled(&self) -> bool {

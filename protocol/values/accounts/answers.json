@@ -1,0 +1,5187 @@
+{
+ "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+ "operation_id": "ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "resume_token": "ttttttttttttttttttttttttttttttttttttttttttt",
+ "answers": [
+  {
+   "status": 400,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"invalid_request\",\"class\":\"terminal\",\"subcode\":null,\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "invalid_request",
+     "class": "terminal",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.stop",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 400,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"invalid_request\",\"class\":\"terminal\",\"subcode\":\"operation_unknown\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "invalid_request",
+     "class": "terminal",
+     "subcode": "operation_unknown",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.stop",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 400,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"code\":\"invalid_request\",\"message\":\"flat\"}",
+   "discord": {
+    "rejection": {
+     "code": "invalid_request",
+     "class": "terminal",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.stop",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 401,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"challenge_invalid\",\"class\":\"security_fail\",\"subcode\":null,\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "challenge_invalid",
+     "class": "security_fail",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.restart",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 401,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"challenge_invalid\",\"class\":\"security_fail\",\"subcode\":\"timestamp_skew\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "challenge_invalid",
+     "class": "security_fail",
+     "subcode": "timestamp_skew",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.restart",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 401,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"challenge_invalid\",\"class\":\"security_fail\",\"subcode\":\"discord_oauth_session_consumed\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 401,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"invalid_request\",\"class\":\"security_fail\",\"subcode\":\"qq_credential_invalid\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "invalid_request",
+     "class": "security_fail",
+     "subcode": "qq_credential_invalid",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.credential_mismatch"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.restart",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 403,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"security_fail\",\"subcode\":\"discord_session_binding_mismatch\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 403,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":\"discord_account_too_new\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 403,
+   "headers": {
+    "content-type": "text/html"
+   },
+   "body": "<html><body>blocked</body></html>",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 403,
+   "headers": {
+    "content-type": "application/json",
+    "cf-mitigated": "challenge"
+   },
+   "body": "",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 404,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":null,\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.not_eligible",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":\"discord_lifetime_used\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": "discord_lifetime_used",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.lifetime_used"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.lifetime_used",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":\"discord_account_too_new\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": "discord_account_too_new",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.account_too_new"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.account_too_new",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":\"discord_email_unverified\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": "discord_email_unverified",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.email_unverified"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.email_unverified",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":\"hardware_duplicate\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": "hardware_duplicate",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.hardware_duplicate"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.hardware_duplicate",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":\"installation_binding_mismatch\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": "installation_binding_mismatch",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.action_required"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.credential_mismatch"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.action_required",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":\"device_public_key_registered\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": "device_public_key_registered",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.action_required"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.credential_mismatch"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.action_required",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":\"installation_upgrade_required\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": "installation_upgrade_required",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.action_required"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.action_required",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":\"discord_legacy_cleanup_required\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": "discord_legacy_cleanup_required",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.action_required"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.action_required",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":\"qq_lifetime_used\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": "qq_lifetime_used",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": true,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.lifetime_used"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.not_eligible",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":\"qq_identity_mismatch\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": "qq_identity_mismatch",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.credential_mismatch"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.not_eligible",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_unavailable\",\"class\":\"retryable\",\"subcode\":\"discord_oauth_session_processing\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": "discord_oauth_session_processing",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_unavailable\",\"class\":\"retryable\",\"subcode\":\"discord_installation_already_issuing\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": "discord_installation_already_issuing",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_unavailable\",\"class\":\"retryable\",\"subcode\":\"qq_already_issuing\",\"retry_after_ms\":9000,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": "qq_already_issuing",
+     "retry_after_ms": 9000,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": true,
+    "unknown": false,
+    "retry_after_ms": 9000,
+    "text": "qq_auth.error.rate_limited"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry_after_ms",
+    "spent": false,
+    "wait_ms": 9000
+   }
+  },
+  {
+   "status": 410,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"challenge_expired\",\"class\":\"retryable\",\"subcode\":\"discord_oauth_session_expired\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "challenge_expired",
+     "class": "retryable",
+     "subcode": "discord_oauth_session_expired",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.expired"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.expired",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 410,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"challenge_expired\",\"class\":\"retryable\",\"subcode\":\"discord_oauth_failed\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "challenge_expired",
+     "class": "retryable",
+     "subcode": "discord_oauth_failed",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.restart",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 410,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"challenge_expired\",\"class\":\"terminal\",\"subcode\":\"release_token_expired\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "challenge_expired",
+     "class": "terminal",
+     "subcode": "release_token_expired",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.restart",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 410,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"code\":\"authorization_expired\"}",
+   "discord": {
+    "rejection": {
+     "code": "authorization_expired",
+     "class": "terminal",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.expired"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "FAILED",
+    "action": "action_required",
+    "expired": true,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "FAILED",
+    "action": "action_required",
+    "expired": true,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.expired",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 410,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"code\":\"resume_issuance_unavailable\"}",
+   "discord": {
+    "rejection": {
+     "code": "resume_issuance_unavailable",
+     "class": "terminal",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.stop",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 429,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"rate_limited\",\"class\":\"retryable\",\"subcode\":null,\"retry_after_ms\":1500,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "rate_limited",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": 1500,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": 1500,
+    "text": "qq_auth.error.rate_limited"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry_after_ms",
+    "spent": false,
+    "wait_ms": 1500
+   }
+  },
+  {
+   "status": 429,
+   "headers": {
+    "content-type": "application/json",
+    "retry-after": "7"
+   },
+   "body": "{\"error\":{\"code\":\"rate_limited\",\"class\":\"retryable\",\"subcode\":null,\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "rate_limited",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": 7000,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": 7000,
+    "text": "qq_auth.error.rate_limited"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry_after_ms",
+    "spent": false,
+    "wait_ms": 7000
+   }
+  },
+  {
+   "status": 429,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "",
+   "discord": {
+    "rejection": {
+     "code": "rate_limited",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.rate_limited"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 429,
+   "headers": {
+    "content-type": "application/json",
+    "retry-after": "99999999999"
+   },
+   "body": "",
+   "discord": {
+    "rejection": {
+     "code": "rate_limited",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": 86400000,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": 86400000,
+    "text": "qq_auth.error.rate_limited"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry_after_ms",
+    "spent": false,
+    "wait_ms": 86400000
+   }
+  },
+  {
+   "status": 500,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"internal_error\",\"class\":\"retryable\",\"subcode\":null,\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "internal_error",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 500,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"internal_error\",\"class\":\"terminal\",\"subcode\":null,\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "internal_error",
+     "class": "terminal",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.stop",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 503,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_unavailable\",\"class\":\"retryable\",\"subcode\":null,\"retry_after_ms\":90000000,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": 86400000,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": 86400000,
+    "text": "qq_auth.error.rate_limited"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry_after_ms",
+    "spent": false,
+    "wait_ms": 86400000
+   }
+  },
+  {
+   "status": 503,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_unavailable\",\"class\":\"retryable\",\"subcode\":\"entitlement_reservation_failed\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": "entitlement_reservation_failed",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": true,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 503,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"issuance_suspended\",\"class\":\"retryable\",\"subcode\":\"global_cap_reached\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "issuance_suspended",
+     "class": "retryable",
+     "subcode": "global_cap_reached",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.daily_cap"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": true,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.rate_limited"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.daily_cap",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 503,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"issuance_suspended\",\"class\":\"retryable\",\"subcode\":null,\"retry_after_ms\":60000,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "issuance_suspended",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": 60000,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": 60000,
+    "text": "qq_auth.error.rate_limited"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.brake",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 503,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"something_new\",\"class\":\"retryable\",\"subcode\":null,\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 503,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_unavailable\",\"class\":\"unheard_of\",\"subcode\":null,\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 503,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_unavailable\",\"class\":\"retryable\",\"subcode\":7,\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 503,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"code\":\"trial_unavailable\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 502,
+   "headers": {
+    "content-type": "text/html"
+   },
+   "body": "<!doctype html><title>bad gateway</title>",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 500,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "not json",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 403,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"challenge_invalid\",\"class\":\"security_fail\",\"subcode\":null,\"retry_after_ms\":null,\"message\":\"refused\"},\"managed_state\":{\"lifecycle\":\"revoked\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":null,\"retry_after_ms\":null,\"message\":\"refused\"},\"managed_state\":{\"lifecycle\":\"revoked\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.revoked_contact",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "not json",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "[1]",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"AUTHENTICATED\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "AUTHENTICATED",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "AUTHENTICATED",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"ISSUE_READY\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "ISSUE_READY",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "ISSUE_READY",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"CREATING\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "CREATING",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "CREATING",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"CREATE_UNKNOWN\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"RECONCILING\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "RECONCILING",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "RECONCILING",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"CLEAN\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "CLEAN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "CLEAN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"CLEANUP_REQUIRED\",\"client_action\":\"action_required\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.action_required"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "CLEANUP_REQUIRED",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "CLEANUP_REQUIRED",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"RETRY_READY\",\"client_action\":\"retry_authorized\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "RETRY_READY",
+    "action": "retry_authorized",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "RETRY_READY",
+    "action": "retry_authorized",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"RETRY_READY\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "RETRY_READY",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "RETRY_READY",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"FAILED\",\"client_action\":\"action_required\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.action_required"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "FAILED",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "FAILED",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"FAILED\",\"client_action\":\"action_required\",\"failure_reason\":\"authorization_expired\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.expired"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "FAILED",
+    "action": "action_required",
+    "expired": true,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "FAILED",
+    "action": "action_required",
+    "expired": true,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"FAILED\",\"client_action\":\"action_required\",\"failure_reason\":\"terminal_provider_failure\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.action_required"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "FAILED",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "FAILED",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"ACTIVE\",\"client_action\":\"wait\",\"attempts\":[{\"attempt_index\":1,\"managed_credential_ref\":\"reference-0\",\"outcome\":\"cleaned\"},{\"attempt_index\":2,\"managed_credential_ref\":\"reference-1\",\"outcome\":\"created\"}]}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "ACTIVE",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "ACTIVE",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"DELIVERY_PENDING\",\"client_action\":\"acknowledge_delivery\",\"attempts\":[{\"managed_credential_ref\":\"reference-1\",\"outcome\":\"created\"}],\"delivery\":{\"delivery_id\":\"delivery-1\",\"status\":\"pending\"}}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": false,
+    "reference": "reference-1",
+    "delivery_id": "delivery-1",
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": false,
+    "reference": "reference-1",
+    "delivery_id": "delivery-1",
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"DELIVERY_PENDING\",\"client_action\":\"acknowledge_delivery\",\"openrouter_api_key\":\"sk-or-v1-synthetic\",\"expires_at\":\"2026-06-01T00:00:00.000Z\",\"delivery_ack_required\":true,\"delivery_id\":\"delivery-1\",\"managed_credential_ref\":\"reference-1\",\"delivery_ack_token\":\"ack-token-1\",\"delivery_ack_expires_at\":\"2026-01-01T00:10:00.000Z\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": true,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": true,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.action_required",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"openrouter_api_key\":\"sk-or-v1-synthetic\",\"expires_at\":\"2026-06-01T00:00:00.000Z\",\"delivery_ack_required\":true,\"delivery_id\":\"delivery-1\",\"managed_credential_ref\":\"reference-1\",\"delivery_ack_token\":\"ack-token-1\",\"delivery_ack_expires_at\":\"2026-01-01T00:10:00.000Z\"}",
+   "discord": {
+    "key": true,
+    "delivery_id": "delivery-1"
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": true,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": true,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.action_required",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"openrouter_api_key\":\"sk-or-v1-synthetic\",\"expires_at\":\"2026-06-01T00:00:00.000Z\",\"delivery_ack_required\":false,\"delivery_id\":\"delivery-1\",\"managed_credential_ref\":\"reference-1\",\"delivery_ack_token\":\"ack-token-1\",\"delivery_ack_expires_at\":\"2026-01-01T00:10:00.000Z\"}",
+   "discord": {
+    "key": false,
+    "delivery_id": "delivery-1"
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "key": "sk-or-v1-synthetic",
+    "reference": "reference-1"
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"openrouter_api_key\":\"sk-or-v1-synthetic\",\"expires_at\":\"2026-06-01T00:00:00.000Z\",\"delivery_ack_required\":true,\"delivery_id\":null,\"managed_credential_ref\":\"reference-1\",\"delivery_ack_token\":\"ack-token-1\",\"delivery_ack_expires_at\":\"2026-01-01T00:10:00.000Z\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.action_required",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"openrouter_api_key\":\"sk-or-v1-synthetic\"}",
+   "discord": {
+    "key": false,
+    "delivery_id": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "key": "sk-or-v1-synthetic",
+    "reference": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"CREATING\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": false
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"not-an-operation\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"CREATING\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"someone else\",\"state\":\"CREATING\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"ACTIVE\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.action_required"
+    },
+    "same_operation": false
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"DELIVERY_PENDING\",\"client_action\":\"acknowledge_delivery\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.action_required"
+    },
+    "same_operation": false
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"FAILED\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.action_required"
+    },
+    "same_operation": false
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"FAILED\",\"client_action\":\"action_required\",\"failure_reason\":\"authorization_expired\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.expired"
+    },
+    "same_operation": false
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"SOMETHING_NEW\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"CREATING\",\"client_action\":\"dance\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"CREATING\",\"client_action\":\"wait\",\"attempts\":\"many\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"ACTIVE\",\"client_action\":\"wait\",\"managed_credential_ref\":\"reference-2\",\"attempts\":[{\"managed_credential_ref\":\"reference-1\"}]}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 404,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"code\":\"invalid_request\"}",
+   "discord": {
+    "rejection": {
+     "code": "invalid_request",
+     "class": "terminal",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "UNKNOWN_OPERATION",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "UNKNOWN_OPERATION",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.stop",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 404,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"invalid_request\",\"class\":\"terminal\",\"subcode\":null,\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "invalid_request",
+     "class": "terminal",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.stop",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"CREATING\",\"client_action\":\"wait\",\"code\":\"operation_conflict\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "CREATING",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "CREATING",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"FAILED\",\"client_action\":\"action_required\",\"failure_reason\":\"authorization_expired\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "FAILED",
+    "action": "action_required",
+    "expired": true,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "FAILED",
+    "action": "action_required",
+    "expired": true,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 410,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"code\":\"authorization_expired\"}",
+   "discord": {
+    "rejection": {
+     "code": "authorization_expired",
+     "class": "terminal",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.expired"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "FAILED",
+    "action": "action_required",
+    "expired": true,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "FAILED",
+    "action": "action_required",
+    "expired": true,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.expired",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"RETRY_READY\",\"client_action\":\"wait\",\"code\":\"resume_issuance_unavailable\"}",
+   "discord": {
+    "rejection": {
+     "code": "resume_issuance_unavailable",
+     "class": "terminal",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "RETRY_READY",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "RETRY_READY",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.stop",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"code\":\"resume_issuance_unavailable\"}",
+   "discord": {
+    "rejection": {
+     "code": "resume_issuance_unavailable",
+     "class": "terminal",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.stop",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":true,\"status\":\"acknowledged\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "yes",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":true,\"status\":\"already_acknowledged\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "yes",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":true,\"status\":\"unheard_of\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"ok\":false,\"status\":\"acknowledged\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 410,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":\"delivery_ack_expired\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": "delivery_ack_expired",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "void",
+   "exchanged": {
+    "text": "managed_release.not_eligible",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 400,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"invalid_request\",\"class\":\"terminal\",\"subcode\":\"delivery_ack_invalid\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "invalid_request",
+     "class": "terminal",
+     "subcode": "delivery_ack_invalid",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "void",
+   "exchanged": {
+    "text": "managed_release.stop",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"terminal\",\"subcode\":\"delivery_ack_mismatched\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "terminal",
+     "subcode": "delivery_ack_mismatched",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "action_required",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "void",
+   "exchanged": {
+    "text": "managed_release.not_eligible",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 409,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_not_eligible\",\"class\":\"retryable\",\"subcode\":\"delivery_ack_mismatched\",\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_not_eligible",
+     "class": "retryable",
+     "subcode": "delivery_ack_mismatched",
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": true,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.broker_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 503,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":{\"code\":\"trial_unavailable\",\"class\":\"retryable\",\"subcode\":null,\"retry_after_ms\":null,\"message\":\"refused\"}}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": true,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": true
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"status\":\"issued\",\"qq_subject_ref\":\"subject\",\"openrouter_api_key\":\"sk-or-v1-synthetic\",\"expires_at\":\"2026-06-01T00:00:00.000Z\",\"delivery_ack_required\":true,\"delivery_id\":\"delivery-1\",\"managed_credential_ref\":\"reference-1\",\"delivery_ack_token\":\"ack-token-1\",\"delivery_ack_expires_at\":\"2026-01-01T00:10:00.000Z\"}",
+   "discord": {
+    "key": true,
+    "delivery_id": "delivery-1"
+   },
+   "qq": {
+    "key": true
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": true,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": true,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.action_required",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"status\":\"delivery_pending\",\"qq_subject_ref\":\"subject\",\"openrouter_api_key\":\"sk-or-v1-synthetic\",\"expires_at\":\"2026-06-01T00:00:00.000Z\",\"delivery_ack_required\":true,\"delivery_id\":\"delivery-1\",\"managed_credential_ref\":\"reference-1\",\"delivery_ack_token\":\"ack-token-1\",\"delivery_ack_expires_at\":\"2026-01-01T00:10:00.000Z\"}",
+   "discord": {
+    "key": true,
+    "delivery_id": "delivery-1"
+   },
+   "qq": {
+    "key": true
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": true,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": true,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.action_required",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"status\":\"issued\",\"openrouter_api_key\":\"sk-or-v1-synthetic\",\"expires_at\":\"2026-06-01T00:00:00.000Z\",\"delivery_ack_required\":true,\"delivery_id\":\"delivery-1\",\"managed_credential_ref\":\"reference-1\",\"delivery_ack_token\":\"ack-token-1\",\"delivery_ack_expires_at\":\"2026-01-01T00:10:00.000Z\"}",
+   "discord": {
+    "key": true,
+    "delivery_id": "delivery-1"
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": true,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": true,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.action_required",
+    "spent": true,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"status\":\"waiting\",\"qq_subject_ref\":\"subject\"}",
+   "discord": {
+    "rejection": {
+     "code": "trial_unavailable",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"state\":\"CREATING\",\"client_action\":\"wait\"}",
+   "discord": {
+    "rejection": {
+     "code": "discord_operation_state",
+     "class": "retryable",
+     "subcode": null,
+     "retry_after_ms": null,
+     "before_a_key": false,
+     "text": "discord_auth.error.retry"
+    },
+    "same_operation": true
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "CREATING",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "CREATING",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "managed_release.retry",
+    "spent": false,
+    "wait_ms": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"openrouter_api_key\":\"sk-or-v1-synthetic\"}",
+   "discord": {
+    "key": false,
+    "delivery_id": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "key": "sk-or-v1-synthetic",
+    "reference": null
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"openrouter_api_key\":\"sk-or-v1-synthetic\",\"managed_credential_ref\":\"reference-1\"}",
+   "discord": {
+    "key": false,
+    "delivery_id": null
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": false,
+    "state": "CREATE_UNKNOWN",
+    "action": "wait",
+    "expired": false,
+    "key": false,
+    "reference": null,
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "key": "sk-or-v1-synthetic",
+    "reference": "reference-1"
+   }
+  },
+  {
+   "status": 200,
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": "{\"openrouter_api_key\":\"sk-or-v1-synthetic\",\"expires_at\":\"2026-06-01T00:00:00.000Z\",\"delivery_ack_required\":true,\"delivery_id\":\"delivery-1\",\"managed_credential_ref\":\"reference-1\",\"delivery_ack_token\":\"ack-token-1\",\"delivery_ack_expires_at\":\"2026-01-01T00:10:00.000Z\"}",
+   "discord": {
+    "key": true,
+    "delivery_id": "delivery-1"
+   },
+   "qq": {
+    "before_a_key": false,
+    "unknown": false,
+    "retry_after_ms": null,
+    "text": "qq_auth.error.key_unavailable"
+   },
+   "asked": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": true,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "resumed": {
+    "succeeded": true,
+    "state": "DELIVERY_PENDING",
+    "action": "acknowledge_delivery",
+    "expired": false,
+    "key": true,
+    "reference": "reference-1",
+    "delivery_id": null,
+    "before_a_key": false
+   },
+   "acknowledged": "later",
+   "exchanged": {
+    "text": "discord_auth.error.action_required",
+    "spent": true,
+    "wait_ms": null
+   }
+  }
+ ]
+}

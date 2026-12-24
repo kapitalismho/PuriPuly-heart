@@ -187,3 +187,129 @@ fn numbers_are_written_as_in_python() {
         assert_eq!(ryu_js::Buffer::new().format(number), expected, "{bits}");
     }
 }
+
+#[derive(Deserialize)]
+struct Rotations {
+    starts: BTreeMap<String, Secrets>,
+    request: BTreeMap<String, String>,
+    text: String,
+    stops: Vec<Stop>,
+}
+
+#[derive(Deserialize)]
+struct Stop {
+    start: String,
+    provisional_for: Option<String>,
+    writes: usize,
+    stopped: bool,
+    secrets: Secrets,
+    then: Then,
+}
+
+#[derive(Deserialize)]
+struct Then {
+    public_key: String,
+    asked: BTreeMap<String, bool>,
+    secrets: Secrets,
+}
+
+struct Interrupted {
+    secrets: Secrets,
+    writes: usize,
+}
+
+impl Interrupted {
+    fn count(&mut self) -> Result<(), Failure> {
+        self.writes = self
+            .writes
+            .checked_sub(1)
+            .ok_or_else(|| failure("test", "interrupted", FailureCategory::Internal))?;
+        Ok(())
+    }
+}
+
+impl Entries for Interrupted {
+    fn get(&mut self, name: &str) -> Result<Option<Secret>, Failure> {
+        Entries::get(&mut self.secrets, name)
+    }
+
+    fn set(&mut self, name: &str, value: &Secret) -> Result<(), Failure> {
+        self.count()?;
+        Entries::set(&mut self.secrets, name, value)
+    }
+
+    fn delete(&mut self, name: &str) -> Result<(), Failure> {
+        self.count()?;
+        Entries::delete(&mut self.secrets, name)
+    }
+}
+
+fn exported_rotations() -> (SavedIdentity, Rotations) {
+    let raw = include_str!("../../../../../../protocol/values/identity/rotations.json");
+    let rotations: Rotations = serde_json::from_str(raw).unwrap();
+    let saved = SavedIdentity {
+        installation_id: rotations.request["installation_id"].clone(),
+        ..SavedIdentity::default()
+    };
+    (saved, rotations)
+}
+
+#[test]
+fn a_rotation_stopped_at_any_write_goes_on_as_in_python() {
+    let (saved, rotations) = exported_rotations();
+    for stop in rotations.stops {
+        let case = (&stop.start, &stop.provisional_for, stop.writes);
+        let mut store = Interrupted {
+            secrets: rotations.starts[&stop.start].clone(),
+            writes: stop.writes,
+        };
+        let mut turn = || {
+            create(&saved, &mut store)?;
+            let begun = rotation::begin(&saved, "https://other.example", &mut store)?;
+            let provisional = stop.provisional_for.as_deref();
+            rotation::finish(&saved, begun.unwrap(), provisional, &mut store)?;
+            Ok::<_, Failure>(())
+        };
+        assert_eq!(turn().is_err(), stop.stopped, "{case:?}");
+        assert_eq!(store.secrets, stop.secrets, "{case:?}");
+        let mut secrets = store.secrets;
+        let identity = create(&saved, &mut secrets).unwrap();
+        assert_eq!(identity.public_key(), stop.then.public_key, "{case:?}");
+        for (broker, asked) in stop.then.asked {
+            let begun = rotation::begin(&saved, &broker, &mut secrets);
+            let begun = begun.map_err(Failure::from).unwrap();
+            assert_eq!(begun.is_some(), asked, "{case:?} {broker}");
+        }
+        assert_eq!(secrets, stop.then.secrets, "{case:?}");
+    }
+}
+
+#[test]
+fn both_keys_sign_the_rotation() {
+    let (saved, rotations) = exported_rotations();
+    let mut secrets = rotations.starts["staged"].clone();
+    let begun = rotation::begin(&saved, "https://broker.example", &mut secrets);
+    let begun = begun.map_err(Failure::from).unwrap().unwrap();
+    let asked = rotations.request;
+    let request = begun.request(&asked["nonce"], &asked["signed_at"]);
+    let text = begun.signed_text(&request.operation_id, &request.nonce, &request.signed_at);
+    assert_eq!(text, rotations.text);
+    assert!(verifies(begun.replacement(), &text, &request.new_signature));
+    let mut sent = serde_json::to_value(&request).unwrap();
+    sent.as_object_mut().unwrap().remove("new_signature");
+    assert_eq!(sent, serde_json::json!(asked));
+    assert_eq!(begun.into_legacy().unwrap().algorithm(), ED25519);
+}
+
+#[test]
+fn a_new_stage_is_found_again() {
+    let (saved, rotations) = exported_rotations();
+    let mut secrets = rotations.starts["staged"].clone();
+    secrets.remove(STAGED);
+    let mut staged = || {
+        let begun = rotation::begin(&saved, "https://broker.example", &mut secrets);
+        let begun = begun.map_err(Failure::from).unwrap().unwrap();
+        begun.replacement().public_key().to_owned()
+    };
+    assert_eq!(staged(), staged());
+}

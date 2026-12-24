@@ -10,6 +10,8 @@ use zeroize::Zeroizing;
 
 use crate::{Secret, entries::Entries, failure, names};
 
+pub(crate) mod rotation;
+
 const ACTIVE: &str = "managed_identity_ml_dsa_44_active";
 const STAGED: &str = "managed_identity_ml_dsa_44_stage";
 const ROTATION_INTENT: &str = "managed_identity_rotation_intent";
@@ -105,7 +107,7 @@ struct Local {
     retired_public_key: String,
 }
 
-enum Trouble {
+pub(crate) enum Trouble {
     NeedsRecovery,
     Store(Failure),
 }
@@ -176,10 +178,11 @@ impl ManagedIdentity {
 
     pub fn sign(&self, proof: &Proof<'_>) -> String {
         let text = self.signed_text(proof);
-        match &self.key {
-            Key::Ed25519(key) => encode(&key.sign(text.as_bytes()).to_bytes()),
-            Key::MlDsa44(key) => encode(&key.sign(text.as_bytes()).encode()),
-        }
+        self.key.sign(&text)
+    }
+
+    fn is(&self, other: &Self) -> bool {
+        self.installation_id == other.installation_id && self.public_key == other.public_key
     }
 
     fn signed_text(&self, proof: &Proof<'_>) -> String {
@@ -278,6 +281,15 @@ impl ManagedIdentity {
     }
 }
 
+impl Key {
+    fn sign(&self, text: &str) -> String {
+        match self {
+            Self::Ed25519(key) => encode(&key.sign(text.as_bytes()).to_bytes()),
+            Self::MlDsa44(key) => encode(&key.sign(text.as_bytes()).encode()),
+        }
+    }
+}
+
 impl Proof<'_> {
     fn route(&self) -> (&'static str, &'static str) {
         match self {
@@ -292,18 +304,11 @@ impl Proof<'_> {
 
 impl Local {
     fn matches(&self, other: &Self) -> bool {
-        self.identity.installation_id == other.identity.installation_id
-            && self.identity.public_key == other.identity.public_key
-            && self.retired_public_key == other.retired_public_key
+        self.identity.is(&other.identity) && self.retired_public_key == other.retired_public_key
     }
 
     fn rotation_marker(&self) -> String {
-        let operation = digest(&lines(&[
-            "puripuly-heart:installation-rotation-id:v1",
-            &self.identity.installation_id,
-            &self.retired_public_key,
-            &self.identity.public_key,
-        ]));
+        let operation = rotation::operation_id(&self.identity, &self.retired_public_key);
         format!("pph-rotate:1:{operation}")
     }
 }
@@ -325,11 +330,24 @@ pub(crate) fn create(
     saved: &SavedIdentity,
     entries: &mut dyn Entries,
 ) -> Result<ManagedIdentity, Failure> {
-    match read(saved, entries)? {
-        IdentityState::Ready(identity) => return Ok(identity),
-        IdentityState::NeedsRecovery => return Err(Trouble::NeedsRecovery.into()),
-        IdentityState::Absent => {}
+    if let Some(local) = find(saved, entries)? {
+        rotation::resume_retirement(&local, entries)?;
+        return Ok(local.identity);
     }
+    if has_traces(saved, entries)? {
+        return Err(Trouble::NeedsRecovery.into());
+    }
+    let seed = new_seed()?;
+    let identity = ManagedIdentity::ml_dsa_44(Uuid::now_v7().to_string(), &seed);
+    let record = seed_record(ACTIVE, &identity, "", &seed);
+    entries.set(ACTIVE, &record)?;
+    if entries.get(ACTIVE)?.as_ref() != Some(&record) {
+        return Err(Trouble::NeedsRecovery.into());
+    }
+    Ok(identity)
+}
+
+fn new_seed() -> Result<Zeroizing<[u8; 32]>, Failure> {
     let mut seed = Zeroizing::new([0; 32]);
     getrandom::fill(&mut *seed).map_err(|_| {
         failure(
@@ -338,13 +356,7 @@ pub(crate) fn create(
             FailureCategory::Internal,
         )
     })?;
-    let identity = ManagedIdentity::ml_dsa_44(Uuid::now_v7().to_string(), &seed);
-    let record = seed_record(ACTIVE, &identity, "", &seed);
-    entries.set(ACTIVE, &record)?;
-    if entries.get(ACTIVE)?.as_ref() != Some(&record) {
-        return Err(Trouble::NeedsRecovery.into());
-    }
-    Ok(identity)
+    Ok(seed)
 }
 
 fn has_traces(saved: &SavedIdentity, entries: &mut dyn Entries) -> Result<bool, Failure> {

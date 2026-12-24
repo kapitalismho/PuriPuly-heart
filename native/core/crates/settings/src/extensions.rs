@@ -1,9 +1,9 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
-use crate::{Invalid, Settings};
+use crate::{Invalid, PhotoState, Settings};
 
 const SECRET_FRAGMENTS: [&str; 12] = [
     "api_key",
@@ -69,7 +69,10 @@ const REFERRAL: [&str; 7] = [
 
 static KNOWN: LazyLock<Map<String, Value>> =
     LazyLock::new(|| match Settings::default().to_json() {
-        Value::Object(known) => known,
+        Value::Object(mut known) => {
+            known["state"]["photo"] = json!(PhotoState::default());
+            known
+        }
         _ => Map::new(),
     });
 

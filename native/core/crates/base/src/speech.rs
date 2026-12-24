@@ -1,3 +1,4 @@
+use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,6 +8,7 @@ use crate::{Channel, Failure, Time};
 pub const RATE: usize = 16_000;
 pub const BLOCK: usize = 512;
 pub const BLOCK_MS: u64 = 32;
+pub const PEER_SHARING: &str = "peer_sharing";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Position(pub u64);
@@ -160,10 +162,31 @@ pub enum SpeakerChange {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Server {
+    pub service: Arc<str>,
+    pub stream: Option<ServedStream>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ServedStream {
+    pub from_number: u64,
+    pub heard_from: Option<Time>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Recognized {
+    Serving {
+        channel: Channel,
+        server: Option<Server>,
+    },
+    Interrupted {
+        channel: Channel,
+        at: Time,
+    },
     Began {
         segment: SegmentId,
+        heard_from: Time,
         at: Time,
         onset: bool,
         recognizer: Arc<Recognizer>,
@@ -193,7 +216,31 @@ pub enum Recognized {
         recognizer: Arc<Recognizer>,
         outcome: Outcome,
         joined: Vec<SegmentId>,
+        voiced_to: Option<Time>,
         at: Time,
     },
     Speakers(SpeakerChange),
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Original {
+    pub id: u64,
+    pub speaker: u32,
+    pub color: Option<u8>,
+    pub run: Arc<str>,
+    pub text: Arc<str>,
+    pub spoken_to: Time,
+    pub gap_ms: Option<u64>,
+    pub at_pause: bool,
+    pub estimated: bool,
+}
+
+impl fmt::Debug for Original {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Original")
+            .field("id", &self.id)
+            .field("speaker", &self.speaker)
+            .finish_non_exhaustive()
+    }
 }

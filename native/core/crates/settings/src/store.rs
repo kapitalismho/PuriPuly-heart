@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use puripuly_base::{Failure, FailureCategory};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -177,7 +177,9 @@ pub fn load_with(path: &Path, loading: Loading) -> Result<Loaded, LoadError> {
         )
     };
     let label = version_label(&raw);
-    let time = DateTime::<Utc>::from(loading.now).format("%Y%m%dT%H%M%SZ");
+    let time = Timestamp::try_from(loading.now)
+        .unwrap_or_default()
+        .strftime("%Y%m%dT%H%M%SZ");
     if let Some(prompt) = own_prompt(&raw) {
         let name = format!("system_prompt.pre-v{label}.{time}");
         back_up(path, &name, ".txt", prompt.as_bytes()).map_err(LoadError::Backup)?;

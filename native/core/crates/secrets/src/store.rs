@@ -9,11 +9,13 @@ use puripuly_base::{Failure, FailureCategory};
 use tokio::sync::oneshot;
 
 use crate::{
-    IdentityState, ManagedIdentity, SavedIdentity, Secret,
+    IdentityState, ManagedIdentity, Rotation, SavedIdentity, Secret,
     credentials::{CredentialManager, ServiceLock},
     encrypted_file::{EncryptedFile, FileLock},
     entries::{self, Entries},
-    failure, identity, names,
+    failure,
+    identity::{self, rotation},
+    names,
 };
 
 const SERVICE: &str = "puripuly-heart";
@@ -174,6 +176,38 @@ impl SecretStore {
     pub async fn create_identity(&self, saved: SavedIdentity) -> Result<ManagedIdentity, Failure> {
         self.run(move |keeper| keeper.with_identity(|entries| identity::create(&saved, entries)))
             .await
+    }
+
+    pub async fn begin_rotation(
+        &self,
+        saved: SavedIdentity,
+        broker: &str,
+    ) -> Result<Option<Rotation>, Failure> {
+        let broker = broker.to_owned();
+        self.run(move |keeper| {
+            keeper.with_identity(|entries| Ok(rotation::begin(&saved, &broker, entries)?))
+        })
+        .await
+    }
+
+    pub async fn finish_rotation(
+        &self,
+        saved: SavedIdentity,
+        rotation: Rotation,
+        provisional_for: Option<&str>,
+    ) -> Result<ManagedIdentity, Failure> {
+        let broker = provisional_for.map(str::to_owned);
+        self.run(move |keeper| {
+            keeper.with_identity(|entries| {
+                Ok(rotation::finish(
+                    &saved,
+                    rotation,
+                    broker.as_deref(),
+                    entries,
+                )?)
+            })
+        })
+        .await
     }
 
     async fn run<R: Send + 'static>(

@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -342,9 +342,9 @@ pub(crate) fn iso_date(text: &str) -> Option<String> {
         _ => return None,
     };
     Some(
-        NaiveDate::parse_from_str(text, format)
+        Date::strptime(format, text)
             .ok()?
-            .format("%Y-%m-%d")
+            .strftime("%Y-%m-%d")
             .to_string(),
     )
 }

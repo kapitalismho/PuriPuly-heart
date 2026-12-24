@@ -317,6 +317,96 @@ def still_valid(bundle: identity.ManagedIdentityBundle, signature: str, payload:
     return True
 
 
+class Interrupted(Exception): ...
+
+
+class InterruptedStore(InMemorySecretStore):
+    def __init__(self, items: dict[str, str], writes: int) -> None:
+        super().__init__()
+        self._items.update(items)
+        self.writes = writes
+
+    def _count(self) -> None:
+        if self.writes == 0:
+            raise Interrupted
+        self.writes -= 1
+
+    def set(self, key: str, value: str) -> None:
+        self._count()
+        super().set(key, value)
+
+    def delete(self, key: str) -> None:
+        self._count()
+        super().delete(key)
+
+
+def rotations() -> dict:
+    saved = replace(UNSAVED, installation_id=ID)
+    other = "https://other.example"
+
+    def judged(secrets: dict[str, str]) -> dict:
+        store = store_of(secrets)
+        bundle = identity.ensure_managed_identity_bundle(State(saved), store)
+        asked = {}
+        for broker in (BROKER, other):
+            pair = identity.prepare_managed_identity_rotation_for_broker(
+                State(saved), store, bundle, broker_scope=broker
+            )
+            asked[broker] = pair is not None
+        return {"public_key": bundle.device_public_key, "asked": asked, "secrets": store._items}
+
+    stops = []
+    for provisional in (None, BROKER, other):
+        for start in ("staged", "provisional"):
+            for writes in range(20):
+                store = InterruptedStore(rotated(start), writes)
+                state = State(saved)
+                try:
+                    bundle = identity.ensure_managed_identity_bundle(state, store)
+                    pair = identity.prepare_managed_identity_rotation_for_broker(
+                        state, store, bundle, broker_scope=other
+                    )
+                    identity.finish_managed_identity_rotation(
+                        state, store, *pair, provisional_broker_scope=provisional
+                    )
+                    stopped = False
+                except Interrupted:
+                    stopped = True
+                stops.append(
+                    {
+                        "start": start,
+                        "provisional_for": provisional,
+                        "writes": writes,
+                        "stopped": stopped,
+                        "secrets": dict(store._items),
+                        "then": judged(store._items),
+                    }
+                )
+                if not stopped:
+                    break
+
+    state, store = State(saved), store_of(rotated("staged"))
+    pair = identity.prepare_managed_identity_rotation_for_broker(
+        state,
+        store,
+        identity.ensure_managed_identity_bundle(state, store),
+        broker_scope=BROKER,
+    )
+    asked = {
+        "nonce": identity.encode_base64url(bytes(range(32))),
+        "signed_at": "2026-12-04T08:00:00.000Z",
+    }
+    with mock.patch.object(identity, "_sign_payload", wraps=identity._sign_payload) as observed:
+        request = identity.build_managed_identity_rotation_request(*pair, **asked)
+    del request["new_signature"]
+    return {
+        "starts": {start: rotated(start) for start in ("staged", "provisional")},
+        "request": request,
+        "text": observed.call_args.args[1].decode(),
+        "stops": stops,
+    }
+
+
 def numbers() -> list[list[str]]:
     chosen = [0.0, -0.0, 1.0, -1.5, 0.07, 0.1, 0.3, 1 / 3, 5e-324, 1.7976931348623157e308]
     chosen += [sign * 10.0**power for power in range(-9, 25) for sign in (1, -1)]
@@ -473,6 +563,7 @@ def main() -> None:
     for name, values in {
         "states": states(),
         "signatures": signatures(earlier),
+        "rotations": rotations(),
         "numbers": numbers(),
         "encrypted-file": encrypted_file(),
         "credential-manager": credential_manager(),

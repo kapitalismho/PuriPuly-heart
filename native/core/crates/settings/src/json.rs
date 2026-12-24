@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 struct Python<'a>(PrettyFormatter<'a>);
 
-fn float(value: f64) -> String {
+pub fn python_float(value: f64) -> String {
     let text = format!("{value:?}");
     match text.split_once('e') {
         None => text,
@@ -22,7 +22,7 @@ fn float(value: f64) -> String {
 
 impl Formatter for Python<'_> {
     fn write_f64<W: ?Sized + io::Write>(&mut self, writer: &mut W, value: f64) -> io::Result<()> {
-        writer.write_all(float(value).as_bytes())
+        writer.write_all(python_float(value).as_bytes())
     }
 
     fn begin_array<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {

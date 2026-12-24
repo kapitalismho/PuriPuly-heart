@@ -1,3 +1,5 @@
+mod answer;
+pub mod first_party;
 mod route;
 mod secret;
 mod socket;
@@ -8,6 +10,7 @@ use std::time::Duration;
 use puripuly_base::{Failure, FailureCategory};
 use reqwest::{Client, Proxy, redirect};
 
+pub use answer::Answer;
 pub use route::proxy_for;
 pub use secret::Secret;
 pub use socket::{Closed, Frame, Listener, Sender, Socket, SocketError};
@@ -18,8 +21,10 @@ const USER_AGENT: &str = concat!("PuriPulyHeart/", env!("CARGO_PKG_VERSION"));
 #[derive(Clone)]
 pub struct HttpClients {
     outside: Result<Client, TransportError>,
+    first_party: Result<Client, TransportError>,
     nearby: Result<Client, TransportError>,
     own_server: Result<Client, TransportError>,
+    photo_server: Result<Client, TransportError>,
     extension: Result<Client, TransportError>,
 }
 
@@ -111,8 +116,10 @@ impl HttpClients {
             };
         Self {
             outside: build(route::environment_trust(), seconds(30), seconds(30), true),
+            first_party: build(route::environment_trust(), seconds(20), seconds(240), true),
             nearby: build(route::system_trust(), seconds(5), seconds(30), false),
             own_server: build(route::system_trust(), seconds(5), seconds(120), false),
+            photo_server: build(route::system_trust(), seconds(20), seconds(300), false),
             extension: build(route::system_trust(), seconds(10), seconds(10), false),
         }
     }
@@ -127,6 +134,10 @@ impl HttpClients {
 
     pub fn own_server(&self) -> Result<&Client, TransportError> {
         self.own_server.as_ref().map_err(|error| *error)
+    }
+
+    pub fn photo_server(&self) -> Result<&Client, TransportError> {
+        self.photo_server.as_ref().map_err(|error| *error)
     }
 
     pub fn extension(&self) -> Result<&Client, TransportError> {

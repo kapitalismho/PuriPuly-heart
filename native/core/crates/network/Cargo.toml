@@ -16,6 +16,7 @@ reqwest-websocket = "0.6"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 rustls-platform-verifier = "0.7"
+serde_json.workspace = true
 tokio.workspace = true
 url = "2"
 windows-registry = "0.6"

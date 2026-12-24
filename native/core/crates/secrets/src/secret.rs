@@ -1,5 +1,6 @@
-use std::fmt;
+use std::fmt::{self, Write};
 
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -12,6 +13,14 @@ impl Secret {
 
     pub fn is_blank(&self) -> bool {
         self.0.trim().is_empty()
+    }
+
+    pub fn fingerprint(&self) -> String {
+        let mut text = "sha256:".to_owned();
+        for byte in Sha256::digest(self.0.as_bytes()) {
+            let _ = write!(text, "{byte:02x}");
+        }
+        text
     }
 }
 
