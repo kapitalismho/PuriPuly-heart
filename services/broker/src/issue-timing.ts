@@ -6,6 +6,7 @@ import type { BrokerEnv } from './contract';
 export const MANAGED_ISSUE_TIMING_EVENT_KIND = 'managed_issue_timing';
 
 export type ManagedIssueStage =
+  | 'reclaim'
   | 'preflight'
   | 'discord_token'
   | 'discord_user'

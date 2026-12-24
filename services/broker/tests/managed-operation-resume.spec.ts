@@ -445,6 +445,81 @@ describe('managed operation resume issuance', () => {
     expect(readOperation(env, operationId)).toMatchObject({ state: 'ACTIVE' });
   });
 
+  it('replaces an undelivered Discord key within minutes of a lost response, up to a limit', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW_ISO));
+
+    const env = createTestBrokerEnv();
+    const started = await startDiscordSession('install-discord-lost-response', env);
+    const provider = mockProviderPlane();
+    const discord = mockDiscordPlane({ id: discordSnowflakeForAgeDays(31), verified: true });
+    stubFetch([
+      (input, init) => (String(input).startsWith('https://discord.com/') ? discord.fetchMock(input, init) : null),
+      (input, init) => provider.fetchMock(input, init),
+    ]);
+    const authority = {
+      operation_id: buildManagedOperationId(),
+      resume_token: buildManagedOperationResumeToken(),
+    };
+    const signed = await signCanonicalDiscordIssueRequest(started.keyPair.privateKey, {
+      installation_id: started.installationId,
+      device_public_key: started.keyPair.devicePublicKey,
+      state: started.state,
+      code: 'discord-oauth-code-lost-response',
+      redirect_uri: started.redirectUri,
+      hardware_hash: 'hardware-hash-lost-response',
+      hardware_hash_salt_version: started.fingerprintSaltVersion,
+      app_version: started.appVersion,
+      reason: 'llm_start',
+      budget_usd: 0.07,
+      model: MODEL,
+      issue_nonce: started.issueNonce,
+      signed_at: SIGNED_AT_ISO,
+    });
+    const lost = await postDiscordIssue(env, { ...signed, ...authority, delivery_ack_supported: true });
+    let lostPayload = (await lost.json()) as Record<string, unknown>;
+    expect(typeof lostPayload.openrouter_api_key).toBe('string');
+
+    const resume = async () => {
+      const response = await postResume(env, { ...authority, installation_id: started.installationId });
+      expect(response.status).toBe(200);
+      return (await response.json()) as Record<string, unknown>;
+    };
+    const acknowledge = (delivery: Record<string, unknown>) => app.request(
+      ACK_URL,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          delivery_id: delivery.delivery_id,
+          managed_credential_ref: delivery.managed_credential_ref,
+          delivery_ack_token: delivery.delivery_ack_token,
+        }),
+      },
+      env,
+    );
+
+    expect(await resume()).toMatchObject({ state: 'DELIVERY_PENDING' });
+    for (let attempt = 1; attempt < 5; attempt += 1) {
+      vi.advanceTimersByTime(240_000);
+      expect(await resume()).toMatchObject({ state: 'RETRY_READY', client_action: 'retry_authorized' });
+      expect(provider.keys.size).toBe(0);
+      expect((await acknowledge(lostPayload)).ok).toBe(false);
+      lostPayload = await resume();
+      expect(typeof lostPayload.openrouter_api_key).toBe('string');
+      expect(provider.keys.size).toBe(1);
+    }
+
+    vi.advanceTimersByTime(10_000);
+    expect(await resume()).toMatchObject({ state: 'DELIVERY_PENDING', attempt_count: 5 });
+    expect((await acknowledge(lostPayload)).status).toBe(200);
+    expect(readOperation(env, authority.operation_id)).toMatchObject({ state: 'ACTIVE' });
+    expect(discord.calls).toHaveLength(2);
+    vi.advanceTimersByTime(10_000);
+    expect(await resume()).toMatchObject({ state: 'ACTIVE' });
+    expect(provider.keys.size).toBe(1);
+  });
+
   it('records per-stage issuance timing without credentials', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(NOW_ISO));
