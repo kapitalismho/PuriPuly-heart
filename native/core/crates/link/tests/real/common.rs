@@ -10,10 +10,14 @@ use puripuly_base::speech::{
     Boundary, Outcome, Recognized, Recognizer, SegmentId, SourceLanguage, SpeechId, Transcript,
 };
 use puripuly_base::{Channel, Clock, Room, Time};
-use puripuly_link::{Link, Listening, Original, Program, Report, Route, Setup, start};
+use puripuly_link::{
+    Addresses, Link, Listening, Original, Program, Report, Route, Setup, addresses, start,
+};
 use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::{Instant, timeout};
+
+use crate::router::{NODES, Router};
 
 pub const PATIENCE: Duration = Duration::from_secs(40);
 
@@ -63,12 +67,40 @@ impl Network {
         }
     }
 
+    pub async fn behind(router: &Router) -> Self {
+        let mut ports = Vec::new();
+        let mut nodes = Vec::new();
+        for _ in 0..4 {
+            let port = router.add_node().await;
+            let mut config = SwarmConfig::default();
+            config.dht.dht.host = NODES.to_string();
+            config.dht.dht.port = port;
+            config.dht.dht.firewalled = false;
+            config.dht.dht.ephemeral = Some(false);
+            config.dht.dht.public_host = Some("127.0.0.1".to_owned());
+            config.dht.dht.bootstrap = ports
+                .first()
+                .map(|first| format!("127.0.0.1:{first}"))
+                .into_iter()
+                .collect();
+            let (_, node, _) = peeroxide::spawn(config).await.expect("a private node");
+            nodes.push(node);
+            ports.push(port);
+        }
+        Self {
+            port: ports[0],
+            _nodes: nodes,
+            node: None,
+        }
+    }
+
     pub fn ours_program(&self) -> Program {
-        Program::Other(vec![
-            env!("CARGO_BIN_EXE_carry-direct-link").to_owned(),
-            "--bootstrap".to_owned(),
-            format!("127.0.0.1:{}", self.port),
-        ])
+        self.program(env!("CARGO_BIN_EXE_carry-direct-link").to_owned())
+    }
+
+    fn program(&self, path: String) -> Program {
+        let bootstrap = format!("127.0.0.1:{}", self.port);
+        Program::Other(vec![path, "--bootstrap".to_owned(), bootstrap])
     }
 
     pub fn of_node() -> Self {
@@ -100,19 +132,17 @@ pub struct Copied(PathBuf);
 
 #[cfg(windows)]
 impl Copied {
-    pub fn new() -> Self {
-        let name = format!("carry-direct-link-{}.exe", std::process::id());
-        let path = std::env::temp_dir().join(name);
-        std::fs::copy(env!("CARGO_BIN_EXE_carry-direct-link"), &path).expect("a copy");
-        Self(path)
+    pub fn missing(what: &str) -> Self {
+        let name = format!("carry-direct-link-{what}-{}.exe", std::process::id());
+        Self(std::env::temp_dir().join(name))
+    }
+
+    pub fn put(&self) {
+        std::fs::copy(env!("CARGO_BIN_EXE_carry-direct-link"), &self.0).expect("a copy");
     }
 
     pub fn program(&self, network: &Network) -> Program {
-        Program::Other(vec![
-            self.0.to_string_lossy().into_owned(),
-            "--bootstrap".to_owned(),
-            format!("127.0.0.1:{}", network.port),
-        ])
+        network.program(self.0.to_string_lossy().into_owned())
     }
 
     pub fn kill(&self) {
@@ -172,8 +202,16 @@ pub fn room(instance: &str, own: &str, members: &[&str]) -> Arc<Room> {
 
 impl Person {
     pub async fn new(name: &str, program: Program) -> Self {
+        Self::at(name, program, addresses).await
+    }
+
+    pub async fn at(name: &str, program: Program, addresses: fn() -> Option<Addresses>) -> Self {
         let clock = Clock::default();
-        let (link, reports) = start(Setup { clock, program });
+        let (link, reports) = start(Setup {
+            clock,
+            program,
+            addresses,
+        });
         link.talk(Some("deepgram".into()));
         link.listening(Listening {
             wanted: true,

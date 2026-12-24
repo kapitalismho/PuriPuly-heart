@@ -9,9 +9,9 @@ use tokio::time::sleep;
 const SAMPLE_EVERY: Duration = Duration::from_secs(2);
 const GAP: Duration = Duration::from_secs(3);
 
-type Addresses = BTreeSet<(String, IpAddr)>;
+pub type Addresses = BTreeSet<(String, IpAddr)>;
 
-fn addresses() -> Option<Addresses> {
+pub fn addresses() -> Option<Addresses> {
     let interfaces = if_addrs::get_if_addrs().ok()?;
     let up = interfaces
         .into_iter()
@@ -22,7 +22,7 @@ fn addresses() -> Option<Addresses> {
     )
 }
 
-pub async fn tell_changes(changed: UnboundedSender<()>) {
+pub async fn tell_changes(addresses: fn() -> Option<Addresses>, changed: UnboundedSender<()>) {
     let mut known = None;
     while !changed.is_closed() {
         let now = spawn_blocking(addresses).await.ok().flatten();

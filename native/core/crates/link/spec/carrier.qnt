@@ -313,6 +313,7 @@ module carrier {
 
   action networkChanges = becomes(
     if (c.stage == "running") c.quiet().failing("rebind")
+    else if (c.stage == "failing" and c.why != "cutoff") { ...c.quiet(), why: "rebind" }
     else if (c.stage == "gone") c.quiet().tryAgain()
     else c.quiet(),
     "network")
@@ -369,6 +370,7 @@ module carrier {
   observation givesUp = c.stage == "gone" and c.why == "broken"
   observation aSpentPermissionStays = c.links.indices().exists(i => c.links[i].spent != 0 and c.links[i].grant != 0)
   observation triesAgainAfterGivingUp = what == "start" and c.why == "broken" and c.does.indices().exists(i => c.does[i].op == "restart")
+  observation theNetworkChangesWhileFailing = what == "network" and c.why == "rebind" and c.stage == "failing" and c.does.length() == 0
   observation farewellTakesTime = c.stage == "farewell"
   observation startsAgainAtOnce = what == "ended" and c.stage == "running"
 }

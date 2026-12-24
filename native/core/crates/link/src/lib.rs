@@ -23,6 +23,7 @@ mod tests;
 
 pub use invitation::contains_invitation;
 pub use machine::{Listening, Report, Speech};
+pub use network::{Addresses, addresses};
 pub use owner::{Link, Setup, Stopped, start};
 pub use program::{Program, SUBCOMMAND};
 pub use puripuly_base::speech::Original;

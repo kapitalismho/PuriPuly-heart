@@ -138,6 +138,10 @@ impl Machine {
         &self.status
     }
 
+    pub fn on(&self) -> bool {
+        self.stage != Stage::Off
+    }
+
     pub fn stopping(&self) -> bool {
         self.stage == Stage::Stopping
     }
@@ -372,7 +376,7 @@ impl Machine {
 
     fn tell(&mut self, now: Time) {
         self.follow(now);
-        let on = self.stage != Stage::Off;
+        let on = self.on();
         if self.told.follow_room != on {
             self.told.follow_room = on;
             self.report(Report::FollowRoom(on));

@@ -16,7 +16,7 @@ use crate::grants::Grants;
 use crate::helper::{Command, Event as Said, Init, LONGEST_LINE};
 use crate::invitation::Group;
 use crate::machine::{Effect, Event, Listening, Machine, Report};
-use crate::network::{Pulse, tell_changes};
+use crate::network::{Addresses, Pulse, tell_changes};
 use crate::program::Program;
 use crate::status::Status;
 use crate::wire::Secret;
@@ -31,6 +31,7 @@ const PULSE: Duration = Duration::from_secs(1);
 pub struct Setup {
     pub clock: Clock,
     pub program: Program,
+    pub addresses: fn() -> Option<Addresses>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,9 +72,11 @@ pub fn start(setup: Setup) -> (Link, UnboundedReceiver<Report>) {
     let owner = Owner {
         clock: setup.clock,
         program: setup.program,
+        addresses: setup.addresses,
         machine: Machine::new(random()),
         seed: random(),
         carried: None,
+        network: None,
         pulse: Pulse::now(),
         changes,
         waiting: VecDeque::new(),
@@ -170,15 +173,16 @@ impl Link {
 struct Running {
     child: Child<std::io::Error>,
     grants: Grants,
-    _network: JoinSet<()>,
 }
 
 struct Owner {
     clock: Clock,
     program: Program,
+    addresses: fn() -> Option<Addresses>,
     machine: Machine,
     seed: Secret,
     carried: Option<Running>,
+    network: Option<JoinSet<()>>,
     pulse: Pulse,
     changes: UnboundedSender<()>,
     waiting: VecDeque<Order>,
@@ -211,7 +215,7 @@ impl Owner {
                     None => std::future::pending().await,
                 }
             };
-            let runs = self.carried.is_some();
+            let on = self.machine.on();
             tokio::select! {
                 request = inbox.recv() => match request {
                     Some(Request::Order(order)) if closing.is_empty() => {
@@ -229,7 +233,7 @@ impl Owner {
                 },
                 news = next_news(&mut self.carried) => self.news(news),
                 Some(()) = changed.recv() => self.apply(Event::Carrier(Carried::Rebind)),
-                _ = pulse.tick(), if runs => {
+                _ = pulse.tick(), if on => {
                     self.check_gap();
                     self.pulse = Pulse::now();
                 }
@@ -288,9 +292,20 @@ impl Owner {
     }
 
     fn check_gap(&mut self) {
-        if self.carried.is_some() && self.pulse.missed() {
+        if self.machine.on() && self.pulse.missed() {
             self.pulse = Pulse::now();
             self.apply(Event::Carrier(Carried::Rebind));
+        }
+    }
+
+    fn watch_network(&mut self) {
+        if !self.machine.on() {
+            self.network = None;
+        } else if self.network.is_none() {
+            let mut network = JoinSet::new();
+            network.spawn(tell_changes(self.addresses, self.changes.clone()));
+            self.network = Some(network);
+            self.pulse = Pulse::now();
         }
     }
 
@@ -310,6 +325,7 @@ impl Owner {
                 }
             }
         }
+        self.watch_network();
         self.status.send_if_modified(|shown| {
             let changed = shown != self.machine.status();
             if changed {
@@ -372,14 +388,7 @@ impl Owner {
                 first_line: Some(first_line),
             })
         });
-        let mut network = JoinSet::new();
-        network.spawn(tell_changes(self.changes.clone()));
-        self.pulse = Pulse::now();
-        self.carried = Some(Running {
-            child,
-            grants,
-            _network: network,
-        });
+        self.carried = Some(Running { child, grants });
         Ok(())
     }
 

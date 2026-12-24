@@ -1,10 +1,15 @@
 mod common;
+mod router;
 
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use common::{Network, PATIENCE, Person, Python};
-use puripuly_link::{Program, Route};
+use puripuly_link::{Addresses, Program, Route};
+use router::{FORGETS, Router};
 use serde_json::json;
+use tokio::time::sleep;
 
 const SOON: Duration = Duration::from_secs(5);
 const LONG_ENOUGH: Duration = Duration::from_secs(2);
@@ -87,7 +92,8 @@ async fn two_node_helpers_share() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_killed_helper_is_noticed_and_comes_back() {
     let network = Network::ours().await;
-    let copy = common::Copied::new();
+    let copy = common::Copied::missing("killed");
+    copy.put();
     let pair = ["usr_ada", "usr_bob"];
     let mut ada = Person::new("usr_ada", copy.program(&network)).await;
     let mut bob = Person::new("usr_bob", network.ours_program()).await;
@@ -114,6 +120,117 @@ async fn a_killed_helper_is_noticed_and_comes_back() {
     assert_eq!(&*heard.text, "Here again.");
     bob.says("Good.");
     assert!(ada.hears(SOON).await.is_some());
+    ada.link.close().await;
+    bob.link.close().await;
+}
+
+#[cfg(windows)]
+async fn gives_up_and_comes_back(
+    name: &str,
+    addresses: fn() -> Option<Addresses>,
+    returns: impl FnOnce(),
+) {
+    let network = Network::ours().await;
+    let copy = common::Copied::missing(name);
+    let pair = ["usr_ada", "usr_bob"];
+    let ada = Person::at("usr_ada", copy.program(&network), addresses).await;
+    ada.link.start().await.expect("started");
+    ada.enters("one", &pair);
+    ada.until("gives up", |status| {
+        status.fallback_reason == Some("network_unavailable")
+    })
+    .await;
+    copy.put();
+    sleep(LONG_ENOUGH).await;
+    assert_eq!(ada.link.status().route, Route::Off);
+    returns();
+    let bob = Person::new("usr_bob", network.ours_program()).await;
+    bob.link.start().await.expect("started");
+    bob.enters("one", &pair);
+    ada.direct().await;
+    bob.direct().await;
+    ada.link.close().await;
+    bob.link.close().await;
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_network_that_returns_after_giving_up_brings_direct_link_back() {
+    static RETURNED: AtomicBool = AtomicBool::new(false);
+    fn addresses() -> Option<Addresses> {
+        let address = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        let returned = RETURNED.load(Ordering::Relaxed);
+        Some(
+            returned
+                .then(|| ("wifi".to_owned(), address))
+                .into_iter()
+                .collect(),
+        )
+    }
+    gives_up_and_comes_back("returned", addresses, || {
+        RETURNED.store(true, Ordering::Relaxed);
+    })
+    .await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn waking_up_after_giving_up_brings_direct_link_back() {
+    fn addresses() -> Option<Addresses> {
+        Some(Addresses::new())
+    }
+    gives_up_and_comes_back("woken", addresses, || {
+        std::thread::sleep(Duration::from_millis(3_500));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_who_waits_is_found_behind_a_router_that_forgets() {
+    let router = Router::default();
+    let network = Network::behind(&router).await;
+    let pair = ["usr_ada", "usr_bob"];
+    let ada = Person::new("usr_ada", network.ours_program()).await;
+    ada.link.start().await.expect("started");
+    ada.enters("one", &pair);
+    sleep(FORGETS * 4).await;
+    let bob = Person::new("usr_bob", network.ours_program()).await;
+    let began = Instant::now();
+    bob.link.start().await.expect("started");
+    bob.enters("one", &pair);
+    ada.direct().await;
+    bob.direct().await;
+    println!("found after {:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_secs(8));
+    ada.link.close().await;
+    bob.link.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_helper_lives_through_lookups_without_answers() {
+    let router = Router::default();
+    let network = Network::behind(&router).await;
+    let pair = ["usr_ada", "usr_bob"];
+    let ada = Person::new("usr_ada", network.ours_program()).await;
+    ada.link.start().await.expect("started");
+    ada.enters("one", &pair);
+    ada.until("waits", |status| status.route == Route::Waiting)
+        .await;
+    sleep(LONG_ENOUGH).await;
+    let helpers = router.helpers();
+    assert!(!helpers.is_empty());
+    router.unplug(true);
+    sleep(Duration::from_secs(12)).await;
+    router.unplug(false);
+    let bob = Person::new("usr_bob", network.ours_program()).await;
+    sleep(LONG_ENOUGH).await;
+    assert_eq!(router.helpers(), helpers);
+    let began = Instant::now();
+    bob.link.start().await.expect("started");
+    bob.enters("one", &pair);
+    ada.direct().await;
+    bob.direct().await;
+    println!("shared after {:?}", began.elapsed());
     ada.link.close().await;
     bob.link.close().await;
 }

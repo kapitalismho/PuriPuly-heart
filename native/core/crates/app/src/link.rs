@@ -31,7 +31,11 @@ pub struct Parties {
 impl DirectLink {
     pub fn start(clock: Clock) -> (Self, UnboundedReceiver<Report>) {
         let program = Program::from_environment();
-        let (link, reports) = puripuly_link::start(Setup { clock, program });
+        let (link, reports) = puripuly_link::start(Setup {
+            clock,
+            program,
+            addresses: puripuly_link::addresses,
+        });
         let listening = Arc::new(watch::channel(Listening::default()).0);
         (Self { link, listening }, reports)
     }

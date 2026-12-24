@@ -213,10 +213,6 @@ impl Carrier {
         }
     }
 
-    fn running(&self) -> bool {
-        matches!(self.stage, Stage::Running { .. })
-    }
-
     fn fail(&mut self, now: Time, why: Failure) {
         let Stage::Running { progress, .. } = self.stage else {
             if let Stage::Farewell(_) = self.stage {
@@ -356,13 +352,12 @@ impl Carrier {
                     self.drop(now, key);
                 }
             }
-            Event::Rebind => {
-                if self.stage == Stage::GivenUp {
-                    self.try_again(now);
-                } else if self.running() {
-                    self.fail(now, Failure::Rebind);
-                }
-            }
+            Event::Rebind => match &mut self.stage {
+                Stage::GivenUp => self.try_again(now),
+                Stage::Failing { why, .. } if *why != Failure::Cutoff => *why = Failure::Rebind,
+                Stage::Running { .. } => self.fail(now, Failure::Rebind),
+                _ => {}
+            },
         }
     }
 
