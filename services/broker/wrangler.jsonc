@@ -4,7 +4,7 @@
   "compatibility_date": "2026-04-08",
   "compatibility_flags": ["webcrypto_modern_algorithms"],
   "placement": {
-    "mode": "smart"
+    "region": "aws:ap-southeast-1"
   },
   "d1_databases": [
     {
