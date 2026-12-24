@@ -22,6 +22,14 @@
   "services": [
     { "binding": "SELF", "service": "puripuly-heart-broker" }
   ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "US_EGRESS", "class_name": "UsEgress" }
+    ]
+  },
+  "migrations": [
+    { "tag": "us-egress-v1", "new_sqlite_classes": ["UsEgress"] }
+  ],
   "triggers": {
     "crons": ["* * * * *"]
   },

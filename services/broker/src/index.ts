@@ -7,6 +7,8 @@ import {
 } from './managed-issue-self-test';
 import { handleScheduled } from './scheduled';
 
+export { UsEgress } from './us-egress';
+
 app.post(SELF_TEST_PATH, (c) => handleManagedIssueSelfTest(c.req.raw, c.env, c.executionCtx));
 
 const worker = {
