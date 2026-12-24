@@ -139,7 +139,9 @@ async function applyScheduledRetention(db: D1Database, now: Date): Promise<void>
   await runScheduledPhase(failures, () =>
     deleteExpiredChallengePreflightInstallations(db, { now }),
   );
-  await runScheduledPhase(failures, () => releaseFailedDiscordReservations(db, now));
+  if (now.getUTCHours() === 0) {
+    await runScheduledPhase(failures, () => releaseFailedDiscordReservations(db, now));
+  }
   await runScheduledPhase(failures, () => deleteExpiredPuriProofNonces(db, now));
   await runScheduledPhase(failures, () => deleteExpiredInstallationRotationState(db, now));
   throwFirstScheduledFailure(failures);
