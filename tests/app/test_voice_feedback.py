@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from functools import partial
 
+import pytest
+
 from puripuly_heart.app.services.voice_feedback import (
     ResultLine,
     VoiceFeedbackOwner,
@@ -62,12 +64,12 @@ PRESET_FAILED_LANGUAGE_APPLIED = [
 
 
 def test_partial_preset_failure_names_effects_blocker_and_fallback() -> None:
-    receipt = _execution("applied", PRESET_FAILED_LANGUAGE_APPLIED)
+    receipt = _execution("partial", PRESET_FAILED_LANGUAGE_APPLIED)
     summary = outcome_summary(receipt, localize)
     assert summary.startswith("Speaking Japanese · Listen on · Preset 2: ")
     assert summary.endswith(" · using current settings")
     hidden = execution_feedback(receipt, line_visible=False, localize=localize)
-    assert hidden.cue == "applied" and hidden.notice is None
+    assert hidden.cue == "check" and hidden.notice is None
 
 
 def test_noop_items_are_not_reported_as_effects() -> None:
@@ -136,6 +138,44 @@ def test_settings_result_stays_quiet_for_deliberate_cancels_and_explains_missing
     assert unclear.lines == (ResultLine("Didn't get that", "failed"),)
 
 
+def _toggle(key, requested, status="applied"):
+    return {
+        "intent": f"toggle_{key}",
+        "argument": requested,
+        "status": status,
+        "controls": {key: {"status": status, "requested": requested}},
+    }
+
+
+@pytest.mark.parametrize(
+    "status, goals, cue",
+    [
+        ("applied", [_toggle("talk", True)], "applied"),
+        ("applied", [_toggle("talk", False)], "turned_off"),
+        ("noop", [_toggle("talk", True, "noop")], "applied"),
+        ("noop", [_toggle("talk", False, "noop")], "turned_off"),
+        ("applied", [_toggle("talk", False), _toggle("listen", True)], "applied"),
+        (
+            "applied",
+            [{"intent": "set_self_dst2", "argument": None, "status": "applied"}],
+            "turned_off",
+        ),
+        (
+            "applied",
+            [{"intent": "set_self_dst2", "argument": "ja", "status": "applied"}],
+            "applied",
+        ),
+        ("partial", [_toggle("talk", False), _toggle("listen", False, "failed")], "check"),
+        ("failed", [_toggle("talk", False, "failed")], "check"),
+    ],
+)
+def test_the_cue_tells_on_off_and_problems_apart_with_and_without_a_line(status, goals, cue):
+    receipt = _execution(status, goals)
+    for line_visible in (True, False):
+        feedback = execution_feedback(receipt, line_visible=line_visible, localize=localize)
+        assert feedback.cue == cue
+
+
 def test_status_without_line_uses_check_cue_and_line_shows_summary() -> None:
     observation = {
         "presets": [{"slot": 1, "active": True, "state": "matching"}],
@@ -160,14 +200,29 @@ def test_owner_ignores_older_turns_and_only_outside_cancel_is_spoken() -> None:
     owner.observe(_execution("applied", PRESET_FAILED_LANGUAGE_APPLIED, turn=1))
     assert cues == ["ready"] and notices.shown == ["Listening..."]
 
-    owner.observe({"kind": "cancelled", "reason": "brush", "session": "s", "epoch": 1, "turn": 2})
-    assert notices.shown == ["Listening..."] and notices.cleared == 1
+    owner.observe({"kind": "cancelled", "reason": "brush", "session": "s", "epoch": 1, "turn": 3})
+    owner.observe(_execution("applied", [_toggle("talk", False)], turn=2))
+    assert cues == ["ready", "turned_off"] and notices.shown[-1] == "Talk off"
     owner.observe({"kind": "cancelled", "reason": "outside", "session": "s", "epoch": 1, "turn": 3})
-    assert notices.shown[-1] == "Canceled" and cues == ["ready"]
+    assert notices.shown[-1] == "Canceled" and cues == ["ready", "turned_off"]
 
     notices.available = False
     owner.observe({"kind": "cancelled", "reason": "outside", "session": "s", "epoch": 1, "turn": 4})
     owner.observe(
         {"kind": "failed", "reason": "recognition_failed", "session": "s", "epoch": 1, "turn": 5}
     )
-    assert notices.shown[-1] == "Canceled" and cues == ["ready", "check"]
+    assert notices.shown[-1] == "Canceled" and cues == ["ready", "turned_off", "check"]
+
+
+def test_a_command_ended_by_lost_input_is_reported_but_a_deliberate_end_is_not() -> None:
+    cues = []
+    owner = VoiceFeedbackOwner(
+        receipt=lambda _operation: None, notices=None, cues=(cues.append,), localize=localize
+    )
+    decision = {"kind": "decision", "status": "cancelled", "session": "s", "epoch": 1}
+    owner.observe({**decision, "turn": 1, "reason": "input_retired"})
+    owner.observe(_execution("cancelled", [], turn=2, reason="input_retired"))
+    assert cues == []
+    owner.observe({**decision, "turn": 3, "reason": "input_lost"})
+    owner.observe(_execution("cancelled", [], turn=4, reason="input_lost"))
+    assert cues == ["check", "check"]

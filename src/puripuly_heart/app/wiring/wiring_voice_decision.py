@@ -156,7 +156,7 @@ def compose_decisions(
     settings: Callable[[], AppSettingsVNext | None],
     config_path: Path,
     observe: Callable[[VoiceDecisionOutcome], None],
-    native_authority: Callable[[VoiceInputIdentity | None], None] | None = None,
+    native_authority: Callable[[VoiceInputIdentity | None, str], None] | None = None,
 ) -> DecisionOwner:
     def current_settings() -> AppSettingsVNext:
         current = settings()

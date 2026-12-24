@@ -55,7 +55,7 @@ class DecisionOwner:
         context: Callable[[], DecisionContext],
         routes: Callable[[], Sequence[DecisionRoute]],
         *,
-        native_authority: Callable[[VoiceInputIdentity | None], None] | None = None,
+        native_authority: Callable[[VoiceInputIdentity | None, str], None] | None = None,
         observe: Callable[[VoiceDecisionOutcome], None] | None = None,
         budget: float = 3.5,
     ):
@@ -101,11 +101,13 @@ class DecisionOwner:
             if attempt.driver is not None:
                 attempt.driver.cancel()
 
-    def _authorize(self, identity: VoiceInputIdentity | None) -> None:
+    def _authorize(
+        self, identity: VoiceInputIdentity | None, reason: str = "input_retired"
+    ) -> None:
         if identity != self._native:
             self._native = identity
             if self._native_authority is not None:
-                self._native_authority(identity)
+                self._native_authority(identity, reason)
 
     def input_event(self, event: VoiceInputEvent) -> None:
         if self._closed:
@@ -115,6 +117,8 @@ class DecisionOwner:
             self._authorize(self._admitted)
             self._retire("superseded")
         elif event.kind in {"cancelled", "lost"}:
+            unexpected = event.kind == "lost" and event.reason not in {"disabled", "hand_changed"}
+            reason = "input_lost" if unexpected else "input_retired"
 
             def matches(identity):
                 return identity is not None and (
@@ -127,9 +131,9 @@ class DecisionOwner:
             if matches(self._admitted):
                 self._admitted = None
             if matches(self._native):
-                self._authorize(None)
+                self._authorize(None, reason)
             if self._current and matches(self._current.identity):
-                self._retire("input_lost" if event.kind == "lost" else "cancelled")
+                self._retire(reason)
 
     def session_ended(self, session: str) -> None:
         if self._native and self._native.session == session:

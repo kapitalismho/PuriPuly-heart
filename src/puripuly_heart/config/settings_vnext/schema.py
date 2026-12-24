@@ -889,7 +889,7 @@ class VoiceInputIntent:
     hand: str = "left"
     sound_volume: int = 70
     sound_muted: bool = False
-    haptics: bool = False
+    haptics: bool = True
     guide_seen: bool = False
 
     def __post_init__(self) -> None:
