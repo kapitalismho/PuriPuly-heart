@@ -119,7 +119,7 @@ class GeneralSettingsSnapshot:
     voice_input_hand: str = "left"
     voice_input_sound_volume: int = 70
     voice_input_sound_muted: bool = False
-    voice_input_haptics: bool = False
+    voice_input_haptics: bool = True
     voice_input_guide_seen: bool = False
 
 

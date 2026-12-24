@@ -8,12 +8,20 @@ from typing import Literal, Protocol
 
 logger = logging.getLogger(__name__)
 
-Cue = Literal["ready", "applied", "check"]
+Cue = Literal["ready", "applied", "turned_off", "check"]
 Localize = Callable[..., str]
 
 DELIBERATE_CANCEL_REASONS = frozenset({"outside"})
 SILENT_TERMINATION_REASONS = frozenset(
-    {"outside", "brush", "superseded", "disabled", "input_retired", "host_stopping"}
+    {
+        "outside",
+        "brush",
+        "superseded",
+        "disabled",
+        "hand_changed",
+        "input_retired",
+        "host_stopping",
+    }
 )
 PENDING_NOTICE_DELAY_S = 1.0
 READY_NOTICE_TTL_S = 8.0
@@ -251,7 +259,7 @@ def voice_result(
     kind, reason = event.get("kind"), event.get("reason")
     if kind == "execution":
         return _receipt_result(receipt or event, localize)
-    if kind == "decision":
+    if kind == "decision" and reason != "input_lost":
         if event.get("status") not in {"rejected", "unavailable"}:
             return None
         why = _known_reason(reason, localize) if reason in _EXPLAINED_DECISIONS else None
@@ -259,6 +267,19 @@ def voice_result(
     if reason in SILENT_TERMINATION_REASONS:
         return None
     return VoiceResult((_failure(reason, localize),))
+
+
+def _done_cue(receipt: Mapping[str, object]) -> Cue:
+    requested: list[bool] = []
+    for row in receipt.get("goals", ()):
+        if row["intent"] == "status":
+            continue
+        controls = row.get("controls")
+        if isinstance(controls, Mapping):
+            requested.extend(bool(fact.get("requested")) for fact in controls.values())
+        else:
+            requested.append(row["intent"] != "set_self_dst2" or bool(row.get("argument")))
+    return "applied" if not requested or any(requested) else "turned_off"
 
 
 def execution_feedback(
@@ -275,11 +296,7 @@ def execution_feedback(
             return Feedback(None, notice, STATUS_NOTICE_TTL_S)
         return Feedback("check", None)
     text = outcome_summary(receipt, localize) if line_visible else None
-    if status == "applied":
-        return Feedback("applied", text)
-    if status == "noop":
-        return Feedback(None, text) if line_visible else Feedback("applied", None)
-    return Feedback("check", text)
+    return Feedback(_done_cue(receipt) if status in _SUCCESS else "check", text)
 
 
 def capture_feedback(
@@ -301,7 +318,9 @@ def capture_feedback(
         return Feedback(
             "check", reason_text(reason, localize) if line_visible else None, OUTCOME_NOTICE_TTL_S
         )
-    if kind == "decision" and event.get("status") in {"rejected", "unavailable"}:
+    if kind == "decision" and (
+        reason == "input_lost" or event.get("status") in {"rejected", "unavailable"}
+    ):
         return Feedback(
             "check", reason_text(reason, localize) if line_visible else None, OUTCOME_NOTICE_TTL_S
         )
@@ -352,9 +371,10 @@ class VoiceFeedbackOwner:
 
     def _observe(self, event: dict) -> None:
         key = self._key(event)
-        if key is None or not self._accept(key):
-            return
         kind = event.get("kind")
+        brushed = kind == "cancelled" and event.get("reason") == "brush"
+        if key is None or brushed or not self._accept(key):
+            return
         if kind == "capture_ended":
             self._schedule_pending(key)
             return

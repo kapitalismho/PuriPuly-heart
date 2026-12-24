@@ -330,6 +330,7 @@ from puripuly_heart.core.translation_policy import FIXED_TRANSLATION_POLICY
 from puripuly_heart.core.voice_input import VoiceInputRuntime
 from puripuly_heart.core.voice_input.capture import VoiceCommandCapture, VoiceCommandOutcome
 from puripuly_heart.core.voice_input.decision import VoiceDecisionOutcome
+from puripuly_heart.core.voice_input.sounds import CommandSounds
 from puripuly_heart.domain.models import ChannelId
 from puripuly_heart.runtime_layout import current_runtime_layout
 
@@ -2813,7 +2814,7 @@ def compose_application_runtime(
         settings=lambda: settings.committed_settings,
         config_path=config_path,
         observe=on_decision,
-        native_authority=lambda identity: control.voice_execution.authorize(identity),
+        native_authority=lambda *change: control.voice_execution.authorize(*change),
     )
 
     if voice_input is None:
@@ -2907,14 +2908,23 @@ def compose_application_runtime(
     managed_account.translation.intent_recorded = translation_intent_recorded
     application.attach_control(control)
 
+    command_sounds = CommandSounds(
+        current_runtime_layout().package_resource("data", "voice_input", "sounds")
+    )
+
+    def sound_cue(cue: str) -> None:
+        voice = settings.require_committed().intent.voice_input
+        if not voice.sound_muted:
+            command_sounds.play(cue, voice.sound_volume)
+
     def haptic_cue(cue: str) -> None:
         if settings.require_committed().intent.voice_input.haptics:
-            control.voice_input.pulse(cue)
+            control.voice_input.pulse("applied" if cue == "turned_off" else cue)
 
     voice_feedback = VoiceFeedbackOwner(
         receipt=control.operation_receipt,
         notices=overlay_owner,
-        cues=(haptic_cue,),
+        cues=(sound_cue, haptic_cue),
         localize=presentation.localize,
     )
     control_events.observe("voice_input", voice_feedback.observe)
