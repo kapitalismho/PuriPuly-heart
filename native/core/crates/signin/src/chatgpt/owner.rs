@@ -274,3 +274,6 @@ impl Owner {
 fn unreadable(cause: Failure) -> Failure {
     failure::storage(Phase::SecretRead, "secret_read_failed", cause)
 }
+
+#[cfg(test)]
+mod tests;

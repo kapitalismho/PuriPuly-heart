@@ -51,6 +51,11 @@ impl Deepgram {
         }
     }
 
+    pub fn at(mut self, endpoint: Url) -> Self {
+        self.endpoint = endpoint;
+        self
+    }
+
     fn url(&self, channel: Channel, source: &SourceLanguage) -> Url {
         let model = match self.settings.model.as_str() {
             "" => MODEL,

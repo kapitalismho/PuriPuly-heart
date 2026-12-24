@@ -39,6 +39,7 @@ fn is_told<'de, D: Deserializer<'de>>(told: D) -> std::result::Result<bool, D::E
 struct Told {
     card: Card,
     used: u8,
+    untold: bool,
     renderer_starts: u64,
     questions: u64,
     buzzes: u64,
@@ -56,7 +57,7 @@ struct Room {
     renderer_starts: u64,
     questions: u64,
     buzzes: u64,
-    shown: u64,
+    shown: Option<u64>,
 }
 
 fn number(id: &str) -> u64 {
@@ -98,6 +99,7 @@ impl State<Room> for Told {
         Ok(Self {
             card,
             used: 20 - room.machine.helium_left(),
+            untold: room.shown != Some(room.machine.revision()),
             renderer_starts: room.renderer_starts,
             questions: room.questions,
             buzzes: room.buzzes,
@@ -156,16 +158,23 @@ impl Room {
             renderer_starts: 0,
             questions: 0,
             buzzes: 0,
-            shown: 0,
+            shown: Some(0),
         };
         room.route(plan);
         room
     }
 
     fn send(&mut self, event: Event) {
-        for effect in self.machine.on_event(self.now, event) {
+        let effects = self.machine.on_event(self.now, event);
+        let closes = effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::CloseRenderer));
+        for effect in effects {
             match effect {
-                Effect::StartRenderer => self.renderer_starts += 1,
+                Effect::StartRenderer => {
+                    self.renderer_starts += 1;
+                    self.shown = None;
+                }
                 Effect::Ask(_) => {
                     self.questions += 1;
                     self.blocks = 0;
@@ -173,7 +182,7 @@ impl Room {
                 }
                 Effect::Open(model) => self.google = model.is_google(),
                 Effect::Buzz { .. } => self.buzzes += 1,
-                Effect::Show => self.shown = self.machine.revision(),
+                Effect::Show if !closes => self.shown = Some(self.machine.revision()),
                 _ => {}
             }
         }
@@ -320,7 +329,7 @@ impl Driver for Room {
             pictureComes(usable: bool) => self.prepare(usable),
             pictureIsReady => self.prepare(true),
             rendererIsReady => self.send(Event::Ready),
-            rendererAnswers => self.send(Event::Seen(self.shown)),
+            rendererAnswers => self.send(Event::Seen(self.shown.unwrap())),
             rendererEnds => self.send(Event::Ended),
             blockIsDrawn(attempt: u8) => {
                 let (photo, _) = self.current().unwrap();

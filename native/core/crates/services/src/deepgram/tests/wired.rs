@@ -16,14 +16,13 @@ use crate::stand_in::{StandIn, Talk, notices_silence};
 use crate::wire::WireEvent;
 
 fn service(server: &StandIn) -> Deepgram {
-    let mut service = Deepgram::new(
+    Deepgram::new(
         DeepgramStt::default(),
         Vec::new(),
         Secret::new("test-key"),
         HttpClients::new(),
-    );
-    service.endpoint = Url::parse(&format!("ws://127.0.0.1:{}", server.port)).unwrap();
-    service
+    )
+    .at(Url::parse(&format!("ws://127.0.0.1:{}", server.port)).unwrap())
 }
 
 fn result(text: &str, settled: bool, finished: bool) -> Value {

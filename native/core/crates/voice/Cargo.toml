@@ -34,10 +34,13 @@ windows = { workspace = true, features = ["Win32_System_Performance"] }
 [dev-dependencies]
 puripuly-local.workspace = true
 puripuly-models.workspace = true
+puripuly-services.workspace = true
 anyhow.workspace = true
 puripuly-view.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 quint-connect = "=0.1.2"
 tempfile.workspace = true
+tokio-tungstenite = "0.29"
 
 [[test]]
 name = "voice_process"

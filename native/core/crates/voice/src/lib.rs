@@ -11,6 +11,8 @@ mod plan;
 mod program;
 mod questions;
 mod recognize;
+#[cfg(test)]
+mod recognize_tests;
 mod status;
 #[cfg(test)]
 mod tests;

@@ -24,6 +24,7 @@ struct Heard {
     messages: Vec<(usize, String)>,
     echoed: usize,
     open: usize,
+    ready: usize,
 }
 
 struct Service {
@@ -111,10 +112,15 @@ impl Service {
             return;
         };
         self.heard(|heard| heard.open += 1);
+        let _ = socket.send(Frame::Ping(Default::default())).await;
         while let Some(Ok(frame)) = socket.next().await {
             let message = match frame {
                 Frame::Text(message) => message,
                 Frame::Ping(_) => continue,
+                Frame::Pong(_) => {
+                    self.heard(|heard| heard.ready += 1);
+                    continue;
+                }
                 _ => break,
             };
             self.heard(|heard| heard.messages.push((number, message.to_string())));
@@ -272,7 +278,7 @@ async fn six_warm(scripts: Vec<Value>) -> (Arc<Service>, Translator) {
         Translator::on_chatgpt_at(&url, HttpClients::new(), Tokens::new(None), nobody_hears());
     translator.keep_ready(Readiness::Active);
     service
-        .until("six are ready", |heard| heard.open == 6)
+        .until("six are ready", |heard| heard.ready == 6)
         .await;
     (service, translator)
 }
@@ -319,4 +325,29 @@ async fn a_slow_answer_on_a_living_connection_is_waited_for() {
     let (answer, ()) = tokio::join!(translator.translate(plain()), asking);
     answer.unwrap();
     assert_eq!(service.heard(|heard| heard.messages.len()), 2);
+}
+
+#[tokio::test]
+async fn idle_connections_are_replaced_after_the_computer_slept() {
+    let answered = values("chatgpt.json")["answers"][0]["connections"][0].clone();
+    let (service, _translator) = six_warm(vec![answered]).await;
+    let_time_pass(31).await;
+    service
+        .until("six new ones", |heard| {
+            heard.tokens.len() == 12 && heard.open == 6
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_line_right_after_a_sleep_is_asked_on_new_connections() {
+    let answered = values("chatgpt.json")["answers"][0]["connections"][0].clone();
+    let (service, translator) = six_warm(vec![answered]).await;
+    let ((), answer) = tokio::join!(let_time_pass(31), translator.translate(plain()));
+    answer.unwrap();
+    service.heard(|heard| {
+        let numbers: Vec<usize> = heard.messages.iter().map(|(number, _)| *number).collect();
+        assert!(!numbers.is_empty());
+        assert!(numbers.iter().all(|number| *number >= 6), "{numbers:?}");
+    });
 }

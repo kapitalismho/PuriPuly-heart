@@ -56,18 +56,22 @@ pub async fn recognize(
     else {
         return Err(UNUSABLE);
     };
-    let (recognition, recognized) = recognition::start(Channel::Own, tools.clock);
-    let service = ForCommand(tools.service(Channel::Own, description, keys));
-    recognition.choose(Arc::new(recognizer(description, 0)), Arc::new(service));
+    let service = tools.service(Channel::Own, description, keys);
+    let recognizer = Arc::new(recognizer(description, 0));
+    recognize_with(service, recognizer, sound, tools.clock, plan.hearer.loads()).await
+}
+
+pub(crate) async fn recognize_with(
+    service: Arc<dyn Service>,
+    recognizer: Arc<Recognizer>,
+    sound: UnboundedReceiver<Piece>,
+    clock: Clock,
+    loads: bool,
+) -> Result<Said, Reason> {
+    let (recognition, recognized) = recognition::start(Channel::Own, clock);
+    recognition.choose(recognizer, Arc::new(ForCommand(service)));
     recognition.start();
-    let text = transcribe(
-        &recognition,
-        recognized,
-        sound,
-        tools.clock,
-        plan.hearer.loads(),
-    )
-    .await;
+    let text = transcribe(&recognition, recognized, sound, clock, loads).await;
     tokio::spawn(recognition.close());
     text
 }

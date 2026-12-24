@@ -350,7 +350,12 @@ impl World {
     }
 
     fn happens(&mut self, event: Event) {
-        for effect in self.machine.on_event(self.now, event) {
+        let mut effects = self
+            .machine
+            .on_event(self.now, event)
+            .into_iter()
+            .peekable();
+        while let Some(effect) = effects.next() {
             match effect {
                 Effect::Open(model) => {
                     self.service = Service::Opening;
@@ -401,6 +406,14 @@ impl World {
                 }
                 Effect::Show => {
                     assert!(self.renderer && !self.leaving);
+                    let urgent = matches!(
+                        effects.peek(),
+                        Some(Effect::Prepare { .. } | Effect::Buzz { .. } | Effect::CloseRenderer)
+                    );
+                    assert!(
+                        urgent || self.unanswered.is_none(),
+                        "states pile up at a silent renderer"
+                    );
                     self.seen = self.machine.shown();
                     self.unanswered = Some(self.machine.revision());
                 }

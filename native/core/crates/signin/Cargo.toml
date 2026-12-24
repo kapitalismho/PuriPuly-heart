@@ -34,3 +34,4 @@ serde_json.workspace = true
 [dev-dependencies]
 anyhow.workspace = true
 quint-connect = "=0.1.2"
+tempfile.workspace = true

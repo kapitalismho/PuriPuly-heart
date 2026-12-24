@@ -383,7 +383,7 @@ module photo {
 
   action appCloses = all {
     not(c.closing), still,
-    happens({ ...c, closing: true, card: NOTHING, waiting: 0, waitingLeft: OFF }.stopRenderer(), false),
+    happens({ ...c, closing: true, untold: c.untold or c.card.id != 0, card: NOTHING, waiting: 0, waitingLeft: OFF }.stopRenderer(), false),
   }
 
   action timePasses = {
