@@ -6,11 +6,16 @@ python scripts/protocol/two_homes.py --scene evening             the friend come
                                                                  line fails twice, the address changes
 python scripts/protocol/two_homes.py --scene room                they meet in a VRChat room instead
 
-It needs WSL with a Linux that has ip, nft, python3, node and cargo, and `npm ci` done in
-native/p2p. The cores run on Windows as usual. Only their helper for Direct Link runs in Linux, in a
-network of its own that has no way to the real one, see homes/lab.py. "rust" is this repository's
-helper built for Linux, "node" is native/p2p/helper.cjs. The first name in --who is Ada's, who
-invites and waits, the second is Bob's, who joins.
+It needs WSL with a Linux that has ip, nft, python3, node and cargo, `npm ci` done in native/p2p, and
+scripts/ci/stage-p2p-helper.ps1 run once, unless --core lies in the folder of an installed app. The
+cores run on Windows as usual. Only their helper for Direct Link runs in Linux, in a network of its
+own that has no way to the real one, see homes/lab.py. The first name in --who is Ada's, who invites
+and waits, the second is Bob's, who joins.
+
+"node" is native/p2p/helper.cjs. The core gets no setting for it: it runs from a folder laid out
+like an installed app and starts what is packaged there, p2p\\node.exe with p2p\\helper.cjs. Only
+that script is another one, homes/packaged_helper.cjs, which starts the real one in the home. "rust"
+is this repository's own helper built for Linux, which the core has to be told to use.
 
 Ada and Bob each say their sentence every few seconds. Their speakers play another sentence, which
 stands for the game's sound: it must be translated while Direct Link is down, and must not be while
@@ -19,8 +24,8 @@ it is up.
 More than 15 s until both hear each other directly is wrong, except behind a random router, where
 the helpers have to guess the port.
 
-Some homes cannot be joined at all. Where node-node ran too and never connected, a pair that never
-connects is told as "impossible" and does not count as wrong.
+No helper can join random-random and provider-closed. Where node-node ran too and never connected
+there, a pair that never connects is told as "impossible" and does not count as wrong.
 
 The homes, by what their routers do:
 
@@ -54,6 +59,7 @@ from replay import Play, no_internet
 ROOT = Path(__file__).resolve().parents[2]
 HOMES_FOLDER = ROOT / "scripts/protocol/homes"
 CORE = ROOT / "native/core/target/debug/PuriPulyHeartCore.exe"
+STAGED = ROOT / "build/p2p"
 WSL = str(Path(os.environ.get("SYSTEMROOT", "")) / "System32/wsl.exe")
 FOLDER = "/var/tmp/puripuly-homes"
 
@@ -71,9 +77,12 @@ HOMES: dict[str, dict[str, Any]] = {
     "provider-closed": {"ada": ORDINARY, "bob": ORDINARY, "provider": ORDINARY},
     "one-home": {"ada": ORDINARY, "bob": "with ada"},
 }
+UNJOINABLE = ("random-random", "provider-closed")
 PAIRS = ("rust-rust", "rust-node", "node-rust", "node-node")
 
 APART = ["direct: never"]
+ADDRESSES = {"ada": "192.168.1.10", "bob": "192.168.1.11"}
+ENTERS = 10.0
 CONNECTS = 60.0
 SLOW = 15.0
 RETURNS = 90.0
@@ -106,6 +115,13 @@ def linux(command: list[str], *, root: bool = False, **options: Any) -> subproce
 def in_linux(path: Path) -> str:
     drive, rest = path.resolve().as_posix().split(":", 1)
     return f"/mnt/{drive.lower()}{rest}"
+
+
+def build_core() -> None:
+    manifest, target = ROOT / "native/core/Cargo.toml", CORE.parents[1]
+    command = ["cargo", "build", "--quiet", "--locked", "-p", "puripuly-heart-core"]
+    where = ["--manifest-path", str(manifest), "--target-dir", str(target)]
+    subprocess.run([*command, *where], check=True)
 
 
 def prepare() -> None:
@@ -146,6 +162,24 @@ cp -r '{in_linux(ROOT / "native/p2p")}' {FOLDER}/p2p
         raise SystemExit("the helper could not be built for Linux")
 
 
+def lay_out(core: Path, folder: Path, way: list[str]) -> Path:
+    """The app's folder as Setup leaves it, without copying it, and with a p2p that leads home."""
+    packaged = core.parent / "p2p"
+    if packaged.is_dir():
+        others = shutil.ignore_patterns(packaged.name)
+        shutil.copytree(core.parent, folder, ignore=others, copy_function=os.link)
+    else:
+        packaged = STAGED
+        folder.mkdir()
+        os.link(core, folder / core.name)
+    helper = folder / "p2p"
+    helper.mkdir()
+    os.link(packaged / "node.exe", helper / "node.exe")
+    shutil.copy(HOMES_FOLDER / "packaged_helper.cjs", helper / "helper.cjs")
+    (helper / "home.json").write_text(json.dumps(way), encoding="utf-8")
+    return folder / core.name
+
+
 class Lab:
     def __init__(self, homes: str, number: int) -> None:
         self.homes = HOMES[homes]
@@ -175,10 +209,10 @@ class Lab:
             await self._process.stdin.drain()
             return json.loads(await self._process.stdout.readline())
 
-    def helper(self, who: str, kind: str) -> str:
+    def helper(self, who: str, kind: str) -> list[str]:
         script = in_linux(HOMES_FOLDER / "lab.py")
         words = ["python3", script, "--enter", self.name, who, FOLDER, kind]
-        return json.dumps([WSL, "-u", "root", "--cd", "/", "--exec", *words])
+        return [WSL, "-u", "root", "--cd", "/", "--exec", *words]
 
     async def another_address(self) -> None:
         """What a provider does at night: Ada's line is reached at another address afterwards."""
@@ -192,10 +226,18 @@ class Lab:
         outer = "outer-ada" if "outer" in self.homes["ada"] else "ada"
         await self.order(outer, cable=not away)
 
+    @property
+    def routers(self) -> list[str]:
+        return ["ada"] if self.homes["bob"] == "with ada" else ["ada", "bob"]
+
+    async def helper_of(self, who: str) -> bool:
+        router = who if who in self.routers else "ada"
+        return ADDRESSES[who] in (await self.order(router))["inside"]
+
     async def reached(self) -> tuple[set[str], set[str]]:
         reached: set[str] = set()
         strange: set[str] = set()
-        for router in ("ada", *(["bob"] if self.homes["bob"] != "with ada" else [])):
+        for router in self.routers:
             report = await self.order(router)
             reached |= set(report["reached"])
             strange |= set(report["strange"])
@@ -203,7 +245,11 @@ class Lab:
 
 
 class Person(Play):
-    def __init__(self, who: str, core: list[str], directory: Path, helper: str) -> None:
+    def __init__(
+        self, who: str, core: list[str], directory: Path, kind: str, helper: list[str]
+    ) -> None:
+        if kind == "node":
+            core = [str(lay_out(Path(core[0]), directory / "app", helper)), *core[1:]]
         mine, game = SENTENCES[who]
         recording = {
             "microphone": [3.0, mine, 5.0] * 80,
@@ -219,7 +265,9 @@ class Person(Play):
         self.chatbox: list[tuple[float, str]] = []
         self._packets = 0
         self._known: set[str] = set()
-        self._environment["PURIPULY_STAND_IN_LINK"] = helper
+        self._environment.pop("PURIPULY_STAND_IN_LINK", None)
+        if kind != "node":
+            self._environment["PURIPULY_STAND_IN_LINK"] = json.dumps(helper)
 
     @asynccontextmanager
     async def living(self) -> AsyncIterator[Person]:
@@ -391,12 +439,28 @@ async def falls_back(ada: Person, bob: Person, found: Findings, when: str) -> No
             found.time(f"{when}, {person.who} reads the game's sound", await heard)
 
 
+async def at_home(lab: Lab, person: Person, found: Findings) -> bool:
+    """A helper anywhere else would be on the real network, so it is stopped at once."""
+    began = time.monotonic()
+    while not await lab.helper_of(person.who):
+        if time.monotonic() - began > ENTERS:
+            await person.tell("direct_link.stop")
+            found.must(f"{person.who}'s helper is not in the home", False)
+            return False
+        await asyncio.sleep(0.05)
+    return True
+
+
 async def connect(lab: Lab, ada: Person, bob: Person, wait: float, found: Findings) -> bool:
     await ada.turn_on()
+    if not await at_home(lab, ada, found):
+        return False
     invitation = await ada.invite()
     await asyncio.sleep(wait)
     await bob.turn_on()
     began = time.monotonic()
+    if not await at_home(lab, bob, found):
+        return False
     await bob.tell("direct_link.join", invitation=invitation)
     direct = await after(began, lambda: ada.direct and bob.direct, CONNECTS)
     if RANDOM not in lab.homes.values():
@@ -457,6 +521,8 @@ async def stop(lab: Lab, ada: Person, bob: Person, found: Findings) -> None:
 async def room(lab: Lab, ada: Person, bob: Person, wait: float, found: Findings) -> None:
     for person in (ada, bob):
         await person.turn_on()
+        if not await at_home(lab, person, found):
+            return
     began = time.monotonic()
     ada.enter_room(1, ["bob"])
     bob.enter_room(1, ["ada"])
@@ -491,14 +557,19 @@ async def run(
 ) -> Findings:
     found = Findings()
     kinds = who.split("-")
-    folder = tempfile.TemporaryDirectory(prefix="two-homes-", ignore_cleanup_errors=True)
+    installed = (Path(core[0]).parent / "p2p").is_dir()
+    folder = tempfile.TemporaryDirectory(
+        prefix="two-homes-",
+        dir=None if installed else ROOT / "build",
+        ignore_cleanup_errors=True,
+    )
     with folder as directory:
         async with Lab(homes, number) as lab:
             people = []
             for name, kind in zip(("ada", "bob"), kinds, strict=True):
                 (Path(directory) / name).mkdir()
                 helper = lab.helper(name, kind)
-                people.append(Person(name, core, Path(directory) / name, helper))
+                people.append(Person(name, core, Path(directory) / name, kind, helper))
             ada, bob = people
             try:
                 async with ada.living(), bob.living():
@@ -550,8 +621,9 @@ async def run_all(arguments: argparse.Namespace) -> bool:
     await asyncio.gather(*(in_turn(n, *one) for n, one in enumerate(runs)))
     if arguments.report:
         arguments.report.write_text(json.dumps(results, ensure_ascii=False, indent=1), "utf-8")
-    apart = [one["homes"] for one in results if one["who"] == "node-node" and one["wrong"] == APART]
-    impossible = [one for one in results if one["homes"] in apart and one["wrong"] == APART]
+    never = [one for one in results if one["homes"] in UNJOINABLE and one["wrong"] == APART]
+    apart = [one["homes"] for one in never if one["who"] == "node-node"]
+    impossible = [one for one in never if one["homes"] in apart]
     wrong = [one for one in results if one["wrong"] and one not in impossible]
     for told, ones in (("impossible", impossible), ("wrong", wrong)):
         for one in ones:
@@ -563,7 +635,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--core", help="the core to run, by default this repository's debug build")
+    parser.add_argument(
+        "--core", help="the core to run, by default a debug build of this repository"
+    )
     parser.add_argument("--scene", choices=SCENES, default="friend")
     parser.add_argument("--homes", nargs="+", choices=HOMES, default=list(HOMES))
     parser.add_argument("--who", nargs="+", default=list(PAIRS), metavar="ADA-BOB")
@@ -575,6 +649,8 @@ def main() -> int:
     arguments = parser.parse_args()
     if not arguments.prepared:
         prepare()
+    if not arguments.core:
+        build_core()
     with contextlib.suppress(KeyboardInterrupt):
         return 0 if asyncio.run(run_all(arguments)) else 1
     return 1

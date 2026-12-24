@@ -5,7 +5,7 @@ one bridge with the nodes of a private HyperDHT on it, and each home hangs on it
 
 lab.py NAME FOLDER HOMES       builds the homes, prints {"ready": true} and takes orders, one JSON
                                object per line: {"router": "ada", ...} is passed to that router
-lab.py --enter NAME WHO FOLDER HELPER
+lab.py --enter NAME WHO FOLDER HELPER ARGUMENTS
                                runs the helper of Direct Link in the home of ada or bob
 
 HOMES is one of the names in two_homes.py, written as what each router does.
@@ -166,11 +166,11 @@ def in_linux(path: str) -> str:
     return f"/mnt/{drive[1].lower()}/" + drive[2].replace("\\", "/")
 
 
-def enter(name: str, who: str, folder: Path, helper: str) -> int:
+def enter(name: str, who: str, folder: Path, helper: str, arguments: list[str]) -> int:
     if helper == "node":
-        command = ["node", str(HERE / "node_helper.cjs"), str(folder), FIRST_NODE]
+        command = ["node", str(HERE / "node_helper.cjs"), str(folder), FIRST_NODE, *arguments]
     else:
-        command = [str(folder / "helpers" / helper), "--bootstrap", FIRST_NODE]
+        command = [str(folder / "helpers" / helper), "--bootstrap", FIRST_NODE, *arguments]
     first = json.loads(sys.stdin.buffer.readline() or b"{}")
     if "grants" in first:
         first["grants"] = in_linux(first["grants"])
@@ -190,8 +190,8 @@ def enter(name: str, who: str, folder: Path, helper: str) -> int:
 
 def main() -> int:
     if sys.argv[1] == "--enter":
-        name, who, folder, helper = sys.argv[2:]
-        return enter(name, who, Path(folder), helper)
+        name, who, folder, helper, *arguments = sys.argv[2:]
+        return enter(name, who, Path(folder), helper, arguments)
     for ending in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
         signal.signal(ending, lambda *_: sys.exit(1))
     lab = Lab(sys.argv[1], Path(sys.argv[2]), json.loads(sys.argv[3]))

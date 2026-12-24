@@ -74,6 +74,7 @@ class Router:
         self.sent = 0
         self.refused = 0
         self.last_sent: float | None = None
+        self.inside: set[str] = set()
         self.reached: set[str] = set()
         self.strange: set[str] = set()
 
@@ -116,6 +117,7 @@ class Router:
         source_port, target_port, length = struct.unpack("!HHH", data[start : start + 6])
         inside = (socket.inet_ntoa(data[12:16]), source_port)
         target = (target_ip, target_port)
+        self.inside.add(inside[0])
         self.sent += 1
         self.last_sent = time.monotonic()
         self.reached.add(target_ip)
@@ -159,6 +161,7 @@ class Router:
             "sent": self.sent,
             "refused": self.refused,
             "quiet_for": None if self.last_sent is None else time.monotonic() - self.last_sent,
+            "inside": sorted(self.inside),
             "reached": sorted(self.reached),
             "strange": sorted(self.strange),
         }
