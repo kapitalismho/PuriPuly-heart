@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { releaseFailedDiscordReservations } from '../src/managed-operation';
-import { runDailyReport } from '../src/scheduled';
+import { handleScheduled, runDailyReport } from '../src/scheduled';
 import { createTestBrokerEnv, insertEntitlement } from './test-support/sqlite-d1';
 
 const RESERVED_AT = '2026-04-29T06:00:00.000Z';
@@ -63,6 +63,20 @@ describe('failed Discord reservations', () => {
     expect(env.__db.prepare('SELECT COUNT(*) AS n FROM discord_identities').get()?.n).toBe(remaining);
     expect(env.__db.prepare('SELECT COUNT(*) AS n FROM openrouter_entitlements').get()?.n)
       .toBe(remaining ? entitlementsBefore : 0);
+  });
+
+  it('releases accounts once a day at 00:00 UTC', async () => {
+    const env = seedFailedReservation();
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 204 }));
+    const remaining = () => env.__db.prepare('SELECT COUNT(*) AS n FROM discord_identities').get()?.n;
+    try {
+      await handleScheduled({ scheduledTime: Date.parse('2026-04-30T23:00:00.000Z') }, env, {});
+      expect(remaining()).toBe(1);
+      await handleScheduled({ scheduledTime: Date.parse('2026-05-01T00:00:00.000Z') }, env, {});
+      expect(remaining()).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('reports sign-ins that started without a delivered key and the slowest stage', async () => {
