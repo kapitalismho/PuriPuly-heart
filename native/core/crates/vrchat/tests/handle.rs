@@ -7,9 +7,9 @@ use std::time::Duration;
 use puripuly_base::{Channel, Origin, Target, TargetState, Text, Time, Turn, TurnId, TurnPhase};
 use puripuly_vrchat::machine::parameter_packet;
 use puripuly_vrchat::{
-    Availability, AvatarState, ChatboxSettings, ConnectionMode, ConnectionSettings, LanguageId,
-    OwnTurn, Parameter, PresetSlot, RecognizerId, RediscoveryReason, TranslatorId, TypingReason,
-    Value as Published, VrchatEvent, VrchatHandle,
+    Availability, AvatarState, ChatboxSettings, ConnectionMode, ConnectionSettings, Control,
+    LanguageId, OwnTurn, Parameter, PresetSlot, RecognizerId, RediscoveryReason, TranslatorId,
+    TypingReason, Value as Published, VrchatEvent, VrchatHandle, Wish,
 };
 use rosc::{OscMessage, OscPacket, OscType, decoder, encoder};
 use serde_json::{Value, json};
@@ -205,16 +205,13 @@ async fn refused_control_is_corrected_and_mute_is_reported() {
     send(parameter_packet(Parameter::Talk, Published::Bool(false)).unwrap()).await;
     send(vec![0xff; 4_096]).await;
     send(parameter_packet(Parameter::Talk, Published::Bool(true)).unwrap()).await;
-    let control = until(&mut events, |event| match event {
-        VrchatEvent::Control(control) => Some(control),
+    let (ticket, wish) = until(&mut events, |event| match event {
+        VrchatEvent::Wish { ticket, wish } => Some((ticket, wish)),
         _ => None,
     })
     .await;
-    assert_eq!(
-        (control.parameter(), control.value()),
-        (Parameter::Talk, Published::Bool(true))
-    );
-    handle.decided(Parameter::Talk);
+    assert_eq!(wish, Wish::Talk(true));
+    handle.decided(ticket, false);
     assert_eq!(
         vrchat.next().await,
         ("/avatar/parameters/PuriPuly_Talk".to_owned(), json!(false))
@@ -236,5 +233,70 @@ async fn refused_control_is_corrected_and_mute_is_reported() {
         refused.reason,
         Some(RediscoveryReason::AutomaticModeRequired)
     );
+    handle.close().await;
+}
+
+#[tokio::test]
+async fn a_new_avatar_takes_the_values_of_the_app() {
+    let vrchat = Vrchat::start().await.unwrap();
+    let (handle, mut events) = manual(&vrchat).await;
+    handle.publish(AvatarState {
+        talk: true,
+        ..first_state()
+    });
+    vrchat.collect(18, &mut BTreeMap::new()).await;
+    let port = until(&mut events, |event| match event {
+        VrchatEvent::Status(status) => status.receive_port,
+        _ => None,
+    })
+    .await;
+    let send = async |address: &str, value: OscType| {
+        let message = OscMessage {
+            addr: address.to_owned(),
+            args: vec![value],
+        };
+        let packet = encoder::encode(&OscPacket::Message(message)).unwrap();
+        let to = ("127.0.0.1", port);
+        vrchat.socket.send_to(&packet, to).await.unwrap();
+    };
+    let talk = "/avatar/parameters/PuriPuly_Talk";
+    let language = "/avatar/parameters/PuriPuly_SelfSrcLang";
+
+    send(talk, OscType::Bool(true)).await;
+    send("/avatar/change", OscType::String("avtr_other".to_owned())).await;
+    send(talk, OscType::Bool(false)).await;
+    send(language, OscType::Int(0)).await;
+    let mut heard = BTreeMap::new();
+    vrchat.collect(17, &mut heard).await;
+    assert_eq!(heard[talk], [json!(true)]);
+    for (address, values) in heard {
+        let value = match values[0] {
+            Value::Bool(on) => OscType::Bool(on),
+            ref number => OscType::Int(number.as_i64().unwrap() as i32),
+        };
+        send(&address, value).await;
+    }
+    send(language, OscType::Int(1)).await;
+    send(language, OscType::Int(2)).await;
+    send(language, OscType::Int(3)).await;
+    send(talk, OscType::Bool(false)).await;
+
+    let mut wishes = Vec::new();
+    for _ in 0..2 {
+        let wish = until(&mut events, |event| match event {
+            VrchatEvent::Wish { ticket, wish } => Some((ticket, wish)),
+            _ => None,
+        });
+        wishes.push(wish.await);
+    }
+    let code = |id| Control::new(Parameter::OwnSource, Published::Int(id)).unwrap();
+    assert_eq!(Some(wishes[0].1), code(1).wish());
+    assert_eq!(wishes[1].1, Wish::Talk(false));
+    handle.decided(wishes[0].0, true);
+    let last = until(&mut events, |event| match event {
+        VrchatEvent::Wish { wish, .. } => Some(wish),
+        _ => None,
+    });
+    assert_eq!(Some(last.await), code(3).wish());
     handle.close().await;
 }

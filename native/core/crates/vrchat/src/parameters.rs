@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 pub const ADDRESS_PREFIX: &str = "/avatar/parameters/";
 pub const MUTE_ADDRESS: &str = "/avatar/parameters/MuteSelf";
 pub const AVATAR_CHANGE_ADDRESS: &str = "/avatar/change";
@@ -37,6 +35,30 @@ pub enum Value {
 pub struct Control {
     parameter: Parameter,
     value: Value,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Wish {
+    Talk(bool),
+    Listen(bool),
+    Translation(bool),
+    Captions(bool),
+    PeerSourceAuto(bool),
+    MuteSync(bool),
+    ChatboxSource(bool),
+    OwnSource(&'static str),
+    OwnSecondSource(Option<&'static str>),
+    OwnTarget(&'static str),
+    OwnSecondTarget(Option<&'static str>),
+    PeerSource(&'static str),
+    PeerTarget(&'static str),
+    OwnRecognizer(&'static str),
+    PeerRecognizer(&'static str),
+    Translator {
+        model: &'static str,
+        connection: Option<&'static str>,
+    },
+    Preset(PresetSlot),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -214,6 +236,17 @@ impl Parameter {
         self <= Self::ChatboxSource
     }
 
+    pub(crate) fn at_once(self) -> bool {
+        matches!(
+            self,
+            Self::Talk | Self::Listen | Self::Translation | Self::Captions
+        )
+    }
+
+    pub(crate) fn last_only(self) -> bool {
+        !self.is_bool()
+    }
+
     pub fn from_address(address: &str) -> Option<Self> {
         let name = address.strip_prefix(ADDRESS_PREFIX)?;
         Self::ALL
@@ -247,6 +280,13 @@ fn language(value: Value) -> Option<&'static str> {
     LANGUAGES.get(usize::try_from(id).ok()?).copied()
 }
 
+fn recognizer(id: i32) -> Option<&'static str> {
+    RECOGNIZERS
+        .iter()
+        .find(|(known, _)| *known == id)
+        .map(|(_, name)| *name)
+}
+
 impl Control {
     pub fn new(parameter: Parameter, value: Value) -> Option<Self> {
         parameter
@@ -261,10 +301,45 @@ impl Control {
     pub fn value(self) -> Value {
         self.value
     }
+
+    pub fn wish(self) -> Option<Wish> {
+        Some(match self.value {
+            Value::Bool(on) => match self.parameter {
+                Parameter::Talk => Wish::Talk(on),
+                Parameter::Listen => Wish::Listen(on),
+                Parameter::Translation => Wish::Translation(on),
+                Parameter::Captions => Wish::Captions(on),
+                Parameter::PeerSourceAuto => Wish::PeerSourceAuto(on),
+                Parameter::MuteSync => Wish::MuteSync(on),
+                Parameter::ChatboxSource => Wish::ChatboxSource(on),
+                _ => return None,
+            },
+            Value::Int(id) => match self.parameter {
+                Parameter::OwnSource => Wish::OwnSource(language(self.value)?),
+                Parameter::OwnSecondSource => Wish::OwnSecondSource(language(self.value)),
+                Parameter::OwnTarget => Wish::OwnTarget(language(self.value)?),
+                Parameter::OwnSecondTarget => Wish::OwnSecondTarget(language(self.value)),
+                Parameter::PeerSource => Wish::PeerSource(language(self.value)?),
+                Parameter::PeerTarget => Wish::PeerTarget(language(self.value)?),
+                Parameter::OwnRecognizer => Wish::OwnRecognizer(recognizer(id)?),
+                Parameter::PeerRecognizer => Wish::PeerRecognizer(recognizer(id)?),
+                Parameter::Translator => {
+                    let (_, model, connection) =
+                        TRANSLATORS.iter().find(|(known, _, _)| *known == id)?;
+                    Wish::Translator {
+                        model,
+                        connection: *connection,
+                    }
+                }
+                Parameter::Preset => Wish::Preset(PresetSlot::from_number(id.try_into().ok()?)?),
+                _ => return None,
+            },
+        })
+    }
 }
 
 impl AvatarState {
-    fn value(&self, parameter: Parameter) -> Value {
+    pub fn value(&self, parameter: Parameter) -> Value {
         let second = |language: Option<LanguageId>| {
             Value::Int(language.map_or(NO_LANGUAGE, |language| language.0))
         };
@@ -287,62 +362,5 @@ impl AvatarState {
             Parameter::OwnSecondSource => second(self.own_second_source),
             Parameter::Preset => Value::Int(self.preset.map_or(0, |slot| slot.number().into())),
         }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Publisher {
-    state: Option<AvatarState>,
-    known: [Option<Value>; Parameter::ALL.len()],
-    undecided: BTreeSet<Parameter>,
-}
-
-impl Publisher {
-    pub fn set(&mut self, state: AvatarState) {
-        self.state = Some(state);
-    }
-
-    pub fn restart(&mut self) {
-        *self = Self {
-            state: self.state,
-            ..Self::default()
-        };
-    }
-
-    pub fn repeat(&mut self) {
-        self.known = [None; Parameter::ALL.len()];
-    }
-
-    pub fn unpublished(&self) -> Vec<(Parameter, Value)> {
-        self.state
-            .iter()
-            .flat_map(|state| Parameter::ALL.map(|parameter| (parameter, state.value(parameter))))
-            .filter(|(parameter, value)| {
-                !self.undecided.contains(parameter)
-                    && self.known[*parameter as usize] != Some(*value)
-            })
-            .collect()
-    }
-
-    pub fn published(&mut self, parameter: Parameter, value: Value) {
-        self.known[parameter as usize] = Some(value);
-    }
-
-    pub fn received(&mut self, control: Control) -> bool {
-        let Control { parameter, value } = control;
-        let echo = self.known[parameter as usize] == Some(value)
-            && self
-                .state
-                .is_some_and(|state| state.value(parameter) == value)
-            && !self.undecided.contains(&parameter);
-        self.known[parameter as usize] = Some(value);
-        if !echo {
-            self.undecided.insert(parameter);
-        }
-        !echo
-    }
-
-    pub fn decided(&mut self, parameter: Parameter) {
-        self.undecided.remove(&parameter);
     }
 }

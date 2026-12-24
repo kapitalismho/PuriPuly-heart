@@ -20,7 +20,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use crate::owner::VrchatEvent;
 use crate::status::ListenerStatus;
 
-const VRCHAT_PROCESS: &str = "vrchat.exe";
+pub const VRCHAT_PROCESS: &str = "vrchat.exe";
 const PROBE_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +46,7 @@ impl Drop for Snapshot {
     }
 }
 
-fn vrchat_processes() -> windows::core::Result<BTreeSet<u32>> {
+pub fn running(program: &str) -> windows::core::Result<BTreeSet<u32>> {
     let snapshot = Snapshot(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)? });
     let mut entry = PROCESSENTRY32W {
         dwSize: size_of::<PROCESSENTRY32W>() as u32,
@@ -57,7 +57,7 @@ fn vrchat_processes() -> windows::core::Result<BTreeSet<u32>> {
     while step.is_ok() {
         let end = entry.szExeFile.iter().position(|unit| *unit == 0);
         let name = String::from_utf16_lossy(&entry.szExeFile[..end.unwrap_or_default()]);
-        if name.eq_ignore_ascii_case(VRCHAT_PROCESS) {
+        if name.eq_ignore_ascii_case(program) {
             found.insert(entry.th32ProcessID);
         }
         step = unsafe { Process32NextW(snapshot.0, &mut entry) };
@@ -165,7 +165,7 @@ pub fn probe(host: IpAddr, port: u16) -> Presence {
             listener: ListenerStatus::NotApplicable,
         };
     }
-    let Ok(vrchat) = vrchat_processes() else {
+    let Ok(vrchat) = running(VRCHAT_PROCESS) else {
         return Presence {
             vrchat_running: None,
             listener: ListenerStatus::Unknown,

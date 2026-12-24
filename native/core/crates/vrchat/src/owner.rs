@@ -12,8 +12,9 @@ use tokio::task::JoinHandle;
 use tokio::time::sleep_until;
 
 use crate::chatbox::{Chatbox, ChatboxSettings, Effect, Event, OwnTurn, TypingReason};
+use crate::controls::{ControlEvent, Controls, Ticket};
 use crate::discovery::{Discovery, Found, Request, ServiceTypes, VRCHAT_SERVICES, unreachable};
-use crate::parameters::{AvatarState, Control, Parameter, Publisher};
+use crate::parameters::{AvatarState, Wish};
 use crate::presence;
 use crate::status::{
     Availability, ConnectionMode, DestinationSource, ListenerObservation, Observation, Rediscovery,
@@ -58,7 +59,7 @@ enum Fault {
 #[derive(Clone, Debug, PartialEq)]
 pub enum VrchatEvent {
     Status(Box<Status>),
-    Control(Control),
+    Wish { ticket: Ticket, wish: Wish },
     Muted(Option<bool>),
     Sent(TurnId),
     OscDisabled(bool),
@@ -69,7 +70,7 @@ enum Command {
     Chatbox(Event),
     Connect(ConnectionSettings),
     Publish(AvatarState),
-    Decided(Parameter),
+    Decided { ticket: Ticket, applied: bool },
     Rediscover(oneshot::Sender<Rediscovery>),
     Close(oneshot::Sender<()>),
 }
@@ -154,8 +155,8 @@ impl VrchatHandle {
         self.send(Command::Publish(avatar));
     }
 
-    pub fn decided(&self, parameter: Parameter) {
-        self.send(Command::Decided(parameter));
+    pub fn decided(&self, ticket: Ticket, applied: bool) {
+        self.send(Command::Decided { ticket, applied });
     }
 
     pub fn status(&self) -> Status {
@@ -202,7 +203,7 @@ struct Owner {
     connection: ConnectionSettings,
     chatbox: Chatbox,
     chatbox_settings: Arc<ChatboxSettings>,
-    publisher: Publisher,
+    controls: Controls,
     sender: Option<Sender>,
     destination: Destination,
     resolving: Option<JoinHandle<Option<IpAddr>>>,
@@ -304,7 +305,7 @@ impl Owner {
             connection,
             chatbox: Chatbox::new(Arc::clone(&chatbox_settings)),
             chatbox_settings,
-            publisher: Publisher::default(),
+            controls: Controls::default(),
             sender: None,
             resolving: None,
             receiver: None,
@@ -379,12 +380,10 @@ impl Owner {
             }
             Command::Connect(settings) => self.connect(settings).await,
             Command::Publish(avatar) => {
-                self.publisher.set(avatar);
-                self.publish();
+                self.control(ControlEvent::State(avatar));
             }
-            Command::Decided(parameter) => {
-                self.publisher.decided(parameter);
-                self.publish();
+            Command::Decided { ticket, applied } => {
+                self.control(ControlEvent::Decided { ticket, applied });
             }
             Command::Rediscover(reply) => self.rediscover(reply),
             Command::Close(_) => {}
@@ -494,10 +493,10 @@ impl Owner {
         {
             return;
         }
-        let values = self.publisher.unpublished();
+        let values = self.controls.unpublished();
         for (completed, (parameter, value)) in values.iter().enumerate() {
             match self.send(parameter_packet(*parameter, *value)) {
-                Ok(()) => self.publisher.published(*parameter, *value),
+                Ok(()) => self.controls.published(*parameter, *value),
                 Err(error) => {
                     let failure = publication("osc_state_send_failed", completed, values.len())
                         .with("reason", error.kind().to_string());
@@ -525,9 +524,20 @@ impl Owner {
         }
     }
 
-    fn publish_all(&mut self) {
-        self.publisher.restart();
+    fn control(&mut self, event: ControlEvent) {
+        for (ticket, wish) in self.controls.on_event(self.clock.now(), event) {
+            let _ = self.events.send(VrchatEvent::Wish { ticket, wish });
+        }
         self.publish();
+    }
+
+    fn announce(&mut self) {
+        self.control(ControlEvent::Announced);
+    }
+
+    fn greet(&mut self) {
+        self.control(ControlEvent::AvatarChanged);
+        self.announce();
     }
 
     fn aim(&mut self, host: String, port: u16) {
@@ -585,13 +595,15 @@ impl Owner {
     async fn open(&mut self) {
         self.bind().await;
         match self.connection.mode {
-            ConnectionMode::Off => {}
+            ConnectionMode::Off => self.control(ControlEvent::SwitchedOff),
             ConnectionMode::Manual => {
-                self.publisher.restart();
                 self.aim(self.connection.host.clone(), self.connection.send_port);
-                self.publish();
+                self.greet();
             }
-            ConnectionMode::Automatic => self.discover(),
+            ConnectionMode::Automatic => {
+                self.control(ControlEvent::AvatarChanged);
+                self.discover();
+            }
         }
     }
 
@@ -675,7 +687,7 @@ impl Owner {
                     self.aim(host.to_string(), port.unwrap_or(self.types.port));
                 }
                 if announce {
-                    self.publish_all();
+                    self.greet();
                 }
             }
             Some(Found::Avatar {
@@ -696,9 +708,9 @@ impl Owner {
                 self.starting = false;
                 self.status.query_running = true;
                 self.status.advertised_port = self.receiver.as_ref().map(|receiver| receiver.port);
-                self.publish_all();
+                self.announce();
             }
-            Some(Found::Answered(Request::Avatar)) => self.publish_all(),
+            Some(Found::Answered(Request::Avatar)) => self.announce(),
             Some(Found::Answered(Request::Retry)) => {
                 self.status.query_failed = false;
                 self.status.query_failure = None;
@@ -738,10 +750,13 @@ impl Owner {
                 self.status.query_failure = Some(failure.clone());
                 self.failed_anew(Fault::DiscoveryStart, Incident::degraded(failure));
                 self.aim(self.connection.host.clone(), self.types.port);
-                self.publish_all();
+                self.announce();
                 self.finish_retry(Some(RediscoveryReason::OscqueryUnavailable));
             }
-            None => self.lose_discovery(),
+            None => {
+                self.lose_discovery();
+                self.announce();
+            }
         }
     }
 
@@ -826,24 +841,26 @@ impl Owner {
                 }
             }
             Incoming::Control(control) if active => {
-                if self.publisher.received(control) {
-                    let _ = self.events.send(VrchatEvent::Control(control));
+                self.control(ControlEvent::Received(control));
+            }
+            Incoming::Unreadable(parameter) if active => {
+                log::warn!("[OSC Control] unreadable value for {}", parameter.name());
+                self.control(ControlEvent::Unreadable);
+            }
+            Incoming::AvatarChanged if active => {
+                self.control(ControlEvent::AvatarChanged);
+                if self.starting {
+                    return;
                 }
-            }
-            Incoming::Unreadable if active => {
-                self.publisher.repeat();
-                self.publish();
-            }
-            Incoming::AvatarChanged if active && !self.starting => {
                 let asked = self
                     .discovery
                     .as_ref()
                     .is_some_and(|discovery| discovery.ask(Request::Avatar));
                 if !asked {
-                    self.publish_all();
+                    self.announce();
                 }
             }
-            Incoming::Control(_) | Incoming::Unreadable | Incoming::AvatarChanged => {}
+            Incoming::Control(_) | Incoming::Unreadable(_) | Incoming::AvatarChanged => {}
         }
     }
 
@@ -932,7 +949,7 @@ mod tests {
 
     use super::*;
     use crate::discovery::tests::{Scout, TEST_SERVICES};
-    use crate::parameters::{LanguageId, RecognizerId, TranslatorId};
+    use crate::parameters::{LanguageId, Parameter, RecognizerId, TranslatorId};
 
     const CONFIGURED_SEND_PORT: u16 = 9_100;
     const GAME_SEND_PORT: u16 = 9_123;
@@ -1206,11 +1223,13 @@ mod tests {
             .await;
         now.note("port in use");
         now.owner.set_address(None);
-        now.owner.publisher.set(avatar());
-        now.owner.publish_all();
+        now.owner
+            .controls
+            .on_event(Time::ZERO, ControlEvent::State(avatar()));
+        now.owner.announce();
         now.note("nothing could be sent");
         now.owner.set_address(literal("127.0.0.1"));
-        now.owner.publish_all();
+        now.owner.announce();
         now.note("sending works again");
         now.owner.close().await;
         now.note("closed");
@@ -1300,7 +1319,9 @@ mod tests {
         now.owner.set_address(None);
         assert_eq!(announce(&mut now), 1);
 
-        now.owner.publisher.set(avatar());
+        now.owner
+            .controls
+            .on_event(Time::ZERO, ControlEvent::State(avatar()));
         now.owner.connect(fixed.clone()).await;
         assert_eq!(codes(&mut now), 1);
         now.owner.connect(fixed.clone()).await;

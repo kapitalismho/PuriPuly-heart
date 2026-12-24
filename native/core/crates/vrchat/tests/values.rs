@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use puripuly_base::{Channel, Origin, Target, TargetState, Text, Time, Turn, TurnId, TurnPhase};
 use puripuly_vrchat::machine::{
-    Chatbox, Effect, Event, Incoming, Publisher, chatbox_packet, compose, incoming, pages,
-    parameter_packet, respond, retention, slices, stack, typing_packet,
+    Chatbox, ControlEvent, Controls, Effect, Event, Incoming, chatbox_packet, compose, incoming,
+    pages, parameter_packet, respond, retention, slices, stack, typing_packet,
 };
 use puripuly_vrchat::{
     AvatarState, ChatboxSettings, Control, LanguageId, OwnTurn, Parameter, PresetSlot,
-    RecognizerId, TranslatorId, TypingReason, Value as Published, valid_source_format,
+    RecognizerId, TranslatorId, TypingReason, Value as Published, Wish, valid_source_format,
 };
 use serde_json::{Value, json};
 
@@ -245,7 +245,7 @@ fn encodes_packets_like_python() {
         let read = incoming(&packet);
         assert_eq!(json!(hex(packet)), row["packet"], "{row}");
         let expected = Control::new(parameter, published(&row["value"]))
-            .map_or(Incoming::Unreadable, Incoming::Control);
+            .map_or(Incoming::Unreadable(parameter), Incoming::Control);
         assert_eq!(read, [expected], "{row}");
     }
 }
@@ -287,9 +287,10 @@ fn fresh() -> AvatarState {
 }
 
 fn values_of(state: AvatarState) -> Value {
-    let mut publisher = Publisher::default();
-    publisher.set(state);
-    publisher
+    let mut controls = Controls::default();
+    controls.on_event(Time::ZERO, ControlEvent::State(state));
+    controls.on_event(Time::ZERO, ControlEvent::Announced);
+    controls
         .unpublished()
         .into_iter()
         .map(|(parameter, value)| {
@@ -366,5 +367,47 @@ fn answers_oscquery_like_python() {
         let (status, body) = respond(text(&row["target"]), 49_152);
         assert_eq!(json!(status), row["status"], "{row}");
         assert_eq!(body.to_string(), text(&row["body"]), "{row}");
+    }
+}
+
+fn wished(wish: Wish) -> Value {
+    let code = |language: Option<&str>| language.unwrap_or_default().to_owned();
+    match wish {
+        Wish::Talk(on) => json!(["set_self_capture", on]),
+        Wish::Listen(on) => json!(["set_peer_capture", on]),
+        Wish::Translation(on) => json!(["set_translation", on]),
+        Wish::Captions(on) => json!(["set_captions", on]),
+        Wish::PeerSourceAuto(on) => json!(["set_peer_auto_detect", on]),
+        Wish::MuteSync(on) => json!(["set_mute_sync", on]),
+        Wish::ChatboxSource(on) => json!(["set_chatbox_source", on]),
+        Wish::OwnSource(language) => json!(["self_source", language]),
+        Wish::OwnTarget(language) => json!(["self_target", language]),
+        Wish::PeerSource(language) => json!(["peer_source", language]),
+        Wish::PeerTarget(language) => json!(["peer_target", language]),
+        Wish::OwnSecondSource(language) => {
+            json!(["set_secondary_source_language", code(language)])
+        }
+        Wish::OwnSecondTarget(language) => {
+            json!(["set_secondary_target_language", code(language)])
+        }
+        Wish::OwnRecognizer(name) => json!(["set_self_asr", name]),
+        Wish::PeerRecognizer(name) => json!(["set_peer_asr", name]),
+        Wish::Translator { model, connection } => {
+            json!(["set_translation_model", model, connection])
+        }
+        Wish::Preset(slot) => json!(["apply_preset", slot.number()]),
+    }
+}
+
+#[test]
+fn a_number_from_vrchat_means_what_it_means_in_python() {
+    let exported = exported("controls/wishes.json");
+    let parameters = exported.as_object().unwrap();
+    assert_eq!(parameters.len(), Parameter::ALL.len());
+    for (name, rows) in parameters {
+        for row in rows.as_array().unwrap() {
+            let control = Control::new(parameter(name), published(&row[0])).unwrap();
+            assert_eq!(json!(control.wish().map(wished)), row[1], "{name} {row}");
+        }
     }
 }

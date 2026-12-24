@@ -14,7 +14,7 @@ pub enum Incoming {
     Muted(bool),
     AvatarChanged,
     Control(Control),
-    Unreadable,
+    Unreadable(Parameter),
 }
 
 fn packet(address: String, arguments: Vec<OscType>) -> io::Result<Vec<u8>> {
@@ -83,7 +83,7 @@ fn read_message(message: &OscMessage) -> Option<Incoming> {
             Some(
                 value
                     .and_then(|value| Control::new(parameter, value))
-                    .map_or(Incoming::Unreadable, Incoming::Control),
+                    .map_or(Incoming::Unreadable(parameter), Incoming::Control),
             )
         }
     }
