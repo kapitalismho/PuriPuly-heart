@@ -31,6 +31,7 @@ import {
   internalErrorResponseWithEntitlement,
   installationUpgradeRequired,
 } from './broker-error';
+import { usEgressFetch } from './us-egress';
 import type { BrokerEnv } from './contract';
 import {
   assertRedirectAllowed,
@@ -696,6 +697,7 @@ async function issueDiscordOpenRouterKey(
       releaseSessionRef: stateHash,
       expiresAt,
       limitUsd: issueLimitUsd,
+      fetchImpl: usEgressFetch(c.env),
       ...(boundOperation && boundAttemptIndex !== null
         ? {
             keyName: providerKeyNameForOperationAttempt(
@@ -718,6 +720,7 @@ async function issueDiscordOpenRouterKey(
       managementApiKey: c.env.OPENROUTER_MANAGEMENT_API_KEY,
       guardrailId: c.env.OPENROUTER_MANAGED_GUARDRAIL_ID,
       keyHash: childKey.hash,
+      fetchImpl: usEgressFetch(c.env),
     });
     timing.mark('assign_guardrail');
 
@@ -3011,6 +3014,7 @@ export async function executeDiscordResumeIssuance(
       expiresAt,
       limitUsd: issueLimitUsd,
       keyName: providerKeyNameForOperationAttempt(operation.operation_id, 'discord', input.attemptIndex),
+      fetchImpl: usEgressFetch(c.env),
     });
     timing.mark('create_key');
     if (!(await recordAttemptCredential(db, operation.operation_id, input.attemptIndex, childKey.hash, input.now))) throw new Error('managed attempt is no longer owned');
@@ -3019,6 +3023,7 @@ export async function executeDiscordResumeIssuance(
       managementApiKey: c.env.OPENROUTER_MANAGEMENT_API_KEY,
       guardrailId: c.env.OPENROUTER_MANAGED_GUARDRAIL_ID,
       keyHash: childKey.hash,
+      fetchImpl: usEgressFetch(c.env),
     });
     timing.mark('assign_guardrail');
     const pending = await markDiscordRetryDeliveryPending(db, {

@@ -103,6 +103,26 @@ describe('managed issue self-test', () => {
     expect(provider.keys.size).toBe(0);
   });
 
+  it('creates and restricts the key from the United States', async () => {
+    const env = createTestBrokerEnv();
+    stubProvider();
+    const sent: string[] = [];
+    const US_EGRESS = {
+      idFromName: (name: string) => name,
+      get: (_id: string, options: { locationHint: string }) => ({
+        fetch: (input: string, init: RequestInit) => {
+          sent.push(`${options.locationHint} ${init.method} ${new URL(input).pathname}`);
+          return fetch(input, init);
+        },
+      }),
+    } as unknown as DurableObjectNamespace;
+    expect(await runManagedIssueSelfTestIfDue({ ...env, US_EGRESS }, ctx)).toMatchObject({ ok: true });
+    expect(sent).toEqual([
+      'enam POST /api/v1/keys',
+      'enam POST /api/v1/guardrails/test-managed-guardrail-id/assignments/keys',
+    ]);
+  });
+
   it('keeps its records for later cleanup when the key cannot be deleted', async () => {
     const env = createTestBrokerEnv();
     stubProvider({ deleteStatus: 500 });
