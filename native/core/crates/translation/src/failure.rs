@@ -2,12 +2,14 @@ use puripuly_base::{Failure, FailureCategory};
 use puripuly_messages::Message;
 use serde_json::Value;
 
+use crate::openrouter_auth;
 use crate::service::Provider;
 use puripuly_network::TransportError;
 
 const COMPONENT: &str = "provider.llm";
 const COMPOUND: &str = "provider.compound_failure";
-pub(crate) const OPENROUTER_AUTH: &str = "provider.openrouter.auth";
+pub(crate) const CHATGPT_CODE: &str = "chatgpt_error_code";
+const SIGN_IN_REQUIRED: &str = "sign_in_required";
 const UNKNOWN_PROVIDER: &str = "llm";
 
 pub(crate) fn category_text(category: FailureCategory) -> &'static str {
@@ -61,6 +63,24 @@ pub(crate) fn status(
 
 pub(crate) fn unusable(provider: Provider, reason: &str) -> Failure {
     failure(provider.label(), "translate", FailureCategory::Provider).with("reason", reason)
+}
+
+pub(crate) fn sign_in_required(failure: Failure) -> Failure {
+    failure
+        .with("provider", Provider::ChatGpt.label())
+        .with("reason", SIGN_IN_REQUIRED)
+}
+
+pub(crate) fn no_token(failure: &Failure) -> Failure {
+    let status_code = failure.status.unwrap_or(503);
+    status(
+        Provider::ChatGpt,
+        "translate",
+        status_code,
+        FailureCategory::Provider,
+    )
+    .with(CHATGPT_CODE, "session")
+    .with("session_error", failure.code.as_str())
 }
 
 pub(crate) fn missing_credential(provider: Provider, credential: &str) -> Failure {
@@ -168,7 +188,7 @@ fn text<'a>(failure: &'a Failure, field: &str) -> Option<&'a str> {
 }
 
 pub fn message(failure: &Failure) -> Message {
-    if failure.component == OPENROUTER_AUTH {
+    if failure.component == openrouter_auth::COMPONENT {
         let reason = failure.code.rsplit('.').next().unwrap_or("unknown");
         return Message::new(format!("error.openrouter_auth.{reason}"));
     }
@@ -183,6 +203,7 @@ fn message_id(failure: &Failure, provider: &str) -> &'static str {
     match (provider, failure.status) {
         ("openai", _) => openai(failure),
         ("openrouter", Some(402)) => openrouter_payment(failure),
+        ("chatgpt", _) => chatgpt(failure),
         _ => "provider.failure",
     }
 }
@@ -204,6 +225,34 @@ fn openai(failure: &Failure) -> &'static str {
             FailureCategory::Connectivity => "error.network_error",
             _ => "error.openai.request_failed",
         },
+    }
+}
+
+fn chatgpt(failure: &Failure) -> &'static str {
+    const PLAIN: &str = "provider.failure";
+    if failure.code == COMPOUND {
+        let mut told = failure.causes.iter().map(chatgpt);
+        let first = told.next().unwrap_or(PLAIN);
+        return if told.all(|id| id == first) {
+            first
+        } else {
+            PLAIN
+        };
+    }
+    if text(failure, "reason") == Some(SIGN_IN_REQUIRED) {
+        return "provider.chatgpt.reauth_required";
+    }
+    match (text(failure, CHATGPT_CODE), failure.status) {
+        (Some("subscription_sharing_usage_limit_exceeded"), _) | (None, Some(429)) => {
+            "provider.chatgpt.usage_limit"
+        }
+        (
+            Some("subscription_sharing_user_not_eligible" | "chatpass_v2_scope_not_authorized"),
+            _,
+        )
+        | (None, Some(403)) => "provider.chatgpt.not_eligible",
+        (_, Some(401)) => "provider.chatgpt.reauth_required",
+        _ => PLAIN,
     }
 }
 

@@ -7,7 +7,7 @@ use serde_json::Value;
 use url::Url;
 
 use crate::text;
-use puripuly_network::{HttpClients, Secret, TransportError, proxy_for};
+use puripuly_network::{Answer, HttpClients, Secret, TransportError, proxy_for};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reach {
@@ -19,7 +19,7 @@ pub(crate) enum Reach {
 pub(crate) async fn exchange(
     clients: &HttpClients,
     outgoing: Outgoing,
-) -> Result<Incoming, TransportError> {
+) -> Result<Answer, TransportError> {
     let client = match outgoing.reach {
         Reach::Outside => clients.outside(),
         Reach::Nearby => clients.nearby(),
@@ -30,24 +30,9 @@ pub(crate) async fn exchange(
         .request(outgoing.method, outgoing.url)
         .headers(outgoing.headers)
         .body(outgoing.body);
-    let exchange = async {
-        let response = request.send().await?;
-        let (status, headers) = (response.status().as_u16(), response.headers().clone());
-        let body = response.bytes().await?.to_vec();
-        Ok(Incoming {
-            status,
-            headers,
-            body,
-        })
-    };
-    let result = match outgoing.deadline {
-        Some(deadline) => tokio::time::timeout(deadline, exchange)
-            .await
-            .map_err(|_| TransportError::Timeout)?,
-        None => exchange.await,
-    };
-    result.map_err(|error: reqwest::Error| TransportError::of(&error, proxied))
+    Answer::of(request, proxied, outgoing.deadline).await
 }
+
 #[derive(Clone, Debug)]
 pub(crate) struct Outgoing {
     pub(crate) method: Method,
@@ -56,13 +41,6 @@ pub(crate) struct Outgoing {
     pub(crate) body: Vec<u8>,
     pub(crate) reach: Reach,
     pub(crate) deadline: Option<Duration>,
-}
-
-#[derive(Debug)]
-pub(crate) struct Incoming {
-    pub(crate) status: u16,
-    pub(crate) headers: HeaderMap,
-    pub(crate) body: Vec<u8>,
 }
 
 fn invalid(what: &str) -> Failure {

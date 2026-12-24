@@ -6,8 +6,10 @@ use tokio::sync::Semaphore;
 
 use crate::answer::Read;
 use crate::body::Prepared;
+use crate::chatgpt::pool::Readiness;
+use crate::chatgpt::{AccessTokens, Asked, ChatGpt, RESPONSES, wire};
 use crate::http::exchange;
-use crate::race::{Outcome, Racing, RouteOwner};
+use crate::race::{self, Outcome, Racing, RouteOwner};
 use crate::service::{Provider, ServiceConfig};
 use crate::{answer, body, failure, language};
 use puripuly_network::HttpClients;
@@ -37,6 +39,7 @@ pub struct Request {
     pub source: Text,
     pub target_language: Arc<str>,
     pub context: Vec<ContextEntry>,
+    pub speaker: Option<Arc<str>>,
     pub prompt: Option<Arc<str>>,
     pub participants: Option<u32>,
 }
@@ -70,6 +73,7 @@ struct Shared {
 enum Way {
     Web(HttpClients),
     Gemma(Gemma),
+    ChatGpt(ChatGpt),
 }
 
 impl Translator {
@@ -80,6 +84,26 @@ impl Translator {
     pub fn on_gemma(gemma: Gemma, report: Reporter) -> Self {
         let service = ServiceConfig::Gemma(gemma.selection().clone());
         Self::over(Way::Gemma(gemma), service, report)
+    }
+
+    pub fn on_chatgpt(http: HttpClients, tokens: Arc<dyn AccessTokens>, report: Reporter) -> Self {
+        Self::on_chatgpt_at(RESPONSES, http, tokens, report)
+    }
+
+    pub(crate) fn on_chatgpt_at(
+        url: &str,
+        http: HttpClients,
+        tokens: Arc<dyn AccessTokens>,
+        report: Reporter,
+    ) -> Self {
+        let chatgpt = ChatGpt::new(url, http, tokens, Arc::clone(&report));
+        Self::over(Way::ChatGpt(chatgpt), ServiceConfig::ChatGpt, report)
+    }
+
+    pub fn keep_ready(&self, readiness: Readiness) {
+        if let Way::ChatGpt(chatgpt) = &self.shared.way {
+            chatgpt.keep(readiness);
+        }
     }
 
     fn over(way: Way, service: ServiceConfig, report: Reporter) -> Self {
@@ -122,12 +146,22 @@ impl Translator {
             .expect("the semaphore is never closed");
         let started = tokio::time::Instant::now();
         let shared = Arc::clone(&self.shared);
+        let mut routes = Arc::clone(&self.shared.routes);
+        let mut asked = None;
+        if let (Way::ChatGpt(chatgpt), Prepared::Chat { system, user }) = (&shared.way, &*prepared)
+        {
+            let exchanges = chatgpt.ask(wire::question(system, user)).await?;
+            if !exchanges.twice {
+                routes = Arc::new(RouteOwner::new(race::IN_TURN));
+            }
+            asked = Some(Arc::new(exchanges));
+        }
         let attempt = move |endpoint| {
             let shared = Arc::clone(&shared);
             let prepared = Arc::clone(&prepared);
-            async move { shared.attempt(endpoint, &prepared).await }
+            let asked = asked.clone();
+            async move { shared.attempt(endpoint, &prepared, asked.as_deref()).await }
         };
-        let routes = Arc::clone(&self.shared.routes);
         let report = Arc::clone(&self.shared.report);
         let outcome = Racing::start(routes, permit, report, attempt)
             .finish()
@@ -168,7 +202,12 @@ impl Shared {
         answer::read(&self.service, &incoming)
     }
 
-    async fn attempt(&self, endpoint: usize, prepared: &Prepared) -> Result<String, Failure> {
+    async fn attempt(
+        &self,
+        endpoint: usize,
+        prepared: &Prepared,
+        asked: Option<&Asked>,
+    ) -> Result<String, Failure> {
         let provider = self.service.provider();
         let started = tokio::time::Instant::now();
         let result = match (&self.way, prepared) {
@@ -184,6 +223,11 @@ impl Shared {
                 .await
                 .map(|reply| Read::from(&*reply)),
             (Way::Web(http), prepared) => self.over_the_web(http, endpoint, prepared).await,
+            (Way::ChatGpt(chatgpt), _) => {
+                chatgpt
+                    .answer(asked.expect("the question was asked before the race"))
+                    .await
+            }
             (Way::Gemma(_), _) => unreachable!("prepared for another service"),
         };
         let (status, usage) = match &result {
@@ -228,6 +272,7 @@ impl Request {
             },
             target_language: target_language.into(),
             context: Vec::new(),
+            speaker: None,
             prompt: Some(prompt.into()),
             participants: None,
         })

@@ -14,13 +14,15 @@ use crate::alibaba::{self, Region};
 use crate::body::{self, Prepared};
 use crate::extension::{Extension, Extensions, secret_key};
 use crate::failure::{self, category_text};
-use crate::http::{Incoming, Outgoing};
+use crate::http::Outgoing;
 use crate::race::{self, Effect, Outcome, Racing, RouteOwner, Routes, Runner};
 use crate::service::{CompatibleServer, OpenRouterKey, OpenRouterModel, Provider, ServiceConfig};
 use crate::translator::{Disposition, Kind, Neighbours, Reporter, Request, gemma_prefix};
 use crate::verify::{KeyCheck, verification_message};
-use crate::{answer, language, prompt};
-use puripuly_network::{Secret, TransportError};
+use crate::{answer, context, language, prompt};
+use puripuly_network::{Answer, Secret, TransportError};
+
+mod chatgpt;
 
 const KEY: &str = "test-key";
 const TRANSPORT_ERRORS: [TransportError; 5] = [
@@ -176,6 +178,7 @@ fn request(value: &Value) -> Request {
                 at: Time(0),
             })
             .collect(),
+        speaker: None,
         prompt: value["prompt"].as_str().map(Into::into),
         participants: value["participants"].as_u64().map(|people| people as u32),
     }
@@ -269,6 +272,7 @@ fn gemma_gets_the_prompt_python_gives_it() {
             },
             target_language: text(&case["target"]).into(),
             context: Vec::new(),
+            speaker: None,
             prompt: case["prompt"].as_str().map(Arc::from),
             participants: None,
         });
@@ -294,7 +298,7 @@ fn a_probe_asks_what_python_asks() {
     }
 }
 
-fn incoming(answer: &Value) -> Incoming {
+fn incoming(answer: &Value) -> Answer {
     let headers = answer["headers"]
         .as_object()
         .unwrap()
@@ -307,7 +311,7 @@ fn incoming(answer: &Value) -> Incoming {
         Value::String(body) => body.clone().into_bytes(),
         body => serde_json::from_value(body.clone()).unwrap(),
     };
-    Incoming {
+    Answer {
         status: answer["status"].as_u64().unwrap() as u16,
         headers: HeaderMap::from_iter(headers),
         body,
@@ -679,7 +683,7 @@ fn keys_are_checked_as_python_checks_them() {
             "{case:#}"
         );
         for answer in list(&case["answers"]) {
-            let incoming = Incoming {
+            let incoming = Answer {
                 status: answer["status"].as_u64().unwrap() as u16,
                 headers: HeaderMap::new(),
                 body: b"{\"data\":{}}".to_vec(),
@@ -728,4 +732,29 @@ fn addresses_and_languages_are_read_as_in_python() {
     for (code, name) in values["languages"].as_object().unwrap() {
         assert_eq!(language::name(code), name, "{code}");
     }
+}
+
+#[test]
+fn the_context_names_who_speaks_now() {
+    let entry = ContextEntry {
+        channel: Channel::Peer,
+        origin: "peer 1".into(),
+        source: Text {
+            text: "same words".into(),
+            language: "en".into(),
+        },
+        translations: Vec::new(),
+        at: Time::ZERO,
+    };
+    let with = |entries: &[ContextEntry], speaker| {
+        let mut context = context::render(entries, "ko");
+        context::add_speaker(&mut context, speaker);
+        context
+    };
+    assert_eq!(with(&[], Some("peer 1")), "Current speaker: peer 1");
+    assert_eq!(
+        with(std::slice::from_ref(&entry), Some("peer 2")),
+        "- [peer 1] \"same words\"\nCurrent speaker: peer 2"
+    );
+    assert_eq!(with(&[entry], None), "- [peer 1] \"same words\"");
 }

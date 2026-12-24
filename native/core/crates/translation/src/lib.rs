@@ -1,11 +1,13 @@
 pub mod alibaba;
 mod answer;
 mod body;
+pub mod chatgpt;
 mod context;
 pub mod extension;
 mod failure;
 mod http;
 mod language;
+pub mod openrouter_auth;
 mod prompt;
 pub mod race;
 mod service;
@@ -15,6 +17,7 @@ mod text;
 mod translator;
 mod verify;
 
+pub use chatgpt::Readiness;
 pub use failure::message;
 pub use puripuly_network::{HttpClients, Secret};
 pub use service::{CompatibleServer, InvalidServer, OpenRouterKey, OpenRouterModel, ServiceConfig};

@@ -9,9 +9,9 @@ use reqwest::header::{HeaderMap, RETRY_AFTER};
 use serde_json::Value;
 
 use crate::failure;
-use crate::http::Incoming;
 use crate::service::{Provider, ServiceConfig};
 use crate::text::strip;
+use puripuly_network::Answer;
 
 const LONGEST_RETRY_AFTER: Duration = Duration::from_secs(86_400);
 
@@ -41,7 +41,7 @@ impl From<&Reply> for Read {
     }
 }
 
-pub(crate) fn read(service: &ServiceConfig, incoming: &Incoming) -> Result<Read, Failure> {
+pub(crate) fn read(service: &ServiceConfig, incoming: &Answer) -> Result<Read, Failure> {
     let provider = service.provider();
     if let ServiceConfig::Extension { extension, .. } = service {
         if !(200..300).contains(&incoming.status) {
@@ -82,7 +82,7 @@ pub(crate) fn json(body: &[u8]) -> Option<Value> {
     serde_json::from_slice(body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body)).ok()
 }
 
-pub(crate) fn refusal(provider: Provider, operation: &str, incoming: &Incoming) -> Failure {
+pub(crate) fn refusal(provider: Provider, operation: &str, incoming: &Answer) -> Failure {
     match provider {
         Provider::OpenAi => openai_refusal(operation, incoming),
         Provider::OpenRouter => openrouter_refusal(operation, incoming),
@@ -109,7 +109,7 @@ pub(crate) fn refusal(provider: Provider, operation: &str, incoming: &Incoming) 
     }
 }
 
-fn openrouter_refusal(operation: &str, incoming: &Incoming) -> Failure {
+fn openrouter_refusal(operation: &str, incoming: &Answer) -> Failure {
     let mut failure = failure::status(
         Provider::OpenRouter,
         operation,
@@ -209,7 +209,7 @@ const OPENAI_PARAMETERS: &[&str] = &[
     "prompt_cache_options.ttl",
 ];
 
-fn openai_refusal(operation: &str, incoming: &Incoming) -> Failure {
+fn openai_refusal(operation: &str, incoming: &Answer) -> Failure {
     let data = json(&incoming.body).unwrap_or_default();
     let detail = |name: &str, known: &[&str]| {
         let value = data

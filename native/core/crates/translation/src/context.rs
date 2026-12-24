@@ -49,6 +49,17 @@ pub fn add_neighbours(context: &mut String, neighbours: &Neighbours) {
     }
 }
 
+pub fn add_speaker(context: &mut String, speaker: Option<&str>) {
+    let Some(speaker) = speaker else {
+        return;
+    };
+    if !context.is_empty() {
+        context.push('\n');
+    }
+    context.push_str("Current speaker: ");
+    context.push_str(speaker);
+}
+
 fn label(entry: &ContextEntry) -> &str {
     let numbered = entry.origin.strip_prefix("peer ").is_some_and(|number| {
         !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit())

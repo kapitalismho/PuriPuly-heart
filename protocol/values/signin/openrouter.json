@@ -1,0 +1,25 @@
+{
+"authorization": {"verifier": "random-64_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "state": "random-24_xxxxxxxxxxxxxxxxxxxxxxxx", "url": "https://openrouter.ai/auth?callback_url=https%3A%2F%2Fpuripulyheart.salee.sarl&code_challenge=D2PVh4traLcxa-wYSIJp5bck0vEZMLfJfAk2wpokgE8&code_challenge_method=S256&state=random-24_xxxxxxxxxxxxxxxxxxxxxxxx"},
+"asked": [
+{"method": "POST", "url": "https://openrouter.ai/api/v1/auth/keys", "type": "application/json", "body": "{\"code\":\"a code\",\"code_verifier\":\"random-64_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"code_challenge_method\":\"S256\"}"}
+],
+"answers": [
+{"status": 200, "body": "{\"key\": \" a key \"}", "result": {"key": " a key "}},
+{"status": 200, "body": "{\"key\": \" \"}", "result": {"reason": "invalid_response", "stage": "code_exchange", "status": null, "message": "error.openrouter_auth.invalid_response"}},
+{"status": 200, "body": "{\"key\": 3}", "result": {"reason": "invalid_response", "stage": "code_exchange", "status": null, "message": "error.openrouter_auth.invalid_response"}},
+{"status": 200, "body": "{}", "result": {"reason": "invalid_response", "stage": "code_exchange", "status": null, "message": "error.openrouter_auth.invalid_response"}},
+{"status": 200, "body": "[]", "result": {"reason": "invalid_response", "stage": "code_exchange", "status": null, "message": "error.openrouter_auth.invalid_response"}},
+{"status": 200, "body": "nonsense", "result": {"reason": "invalid_response", "stage": "code_exchange", "status": null, "message": "error.openrouter_auth.invalid_response"}},
+{"status": 201, "body": "{\"key\": \"k\"}", "result": {"key": "k"}},
+{"status": 302, "body": "{\"key\": \"k\"}", "result": {"reason": "http", "stage": "code_exchange", "status": 302, "message": "error.openrouter_auth.http"}},
+{"status": 400, "body": "{\"key\": \"k\"}", "result": {"reason": "http", "stage": "code_exchange", "status": 400, "message": "error.openrouter_auth.http"}},
+{"status": 401, "body": "{\"key\": \"k\"}", "result": {"reason": "credential_rejected", "stage": "code_exchange", "status": 401, "message": "error.openrouter_auth.credential_rejected"}},
+{"status": 403, "body": "{\"key\": \"k\"}", "result": {"reason": "access_denied", "stage": "code_exchange", "status": 403, "message": "error.openrouter_auth.access_denied"}},
+{"status": 404, "body": "{\"key\": \"k\"}", "result": {"reason": "http", "stage": "code_exchange", "status": 404, "message": "error.openrouter_auth.http"}},
+{"status": 408, "body": "{\"key\": \"k\"}", "result": {"reason": "timeout", "stage": "code_exchange", "status": 408, "message": "error.openrouter_auth.timeout"}},
+{"status": 429, "body": "{\"key\": \"k\"}", "result": {"reason": "rate_limit", "stage": "code_exchange", "status": 429, "message": "error.openrouter_auth.rate_limit"}},
+{"status": 500, "body": "{\"key\": \"k\"}", "result": {"reason": "service_unavailable", "stage": "code_exchange", "status": 500, "message": "error.openrouter_auth.service_unavailable"}},
+{"status": 503, "body": "{\"key\": \"k\"}", "result": {"reason": "service_unavailable", "stage": "code_exchange", "status": 503, "message": "error.openrouter_auth.service_unavailable"}},
+{"status": 504, "body": "{\"key\": \"k\"}", "result": {"reason": "timeout", "stage": "code_exchange", "status": 504, "message": "error.openrouter_auth.timeout"}}
+]
+}

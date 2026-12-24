@@ -38,6 +38,7 @@ fn request() -> Request {
         },
         target_language: "en".into(),
         context: Vec::new(),
+        speaker: None,
         prompt: Some("Translate.".into()),
         participants: None,
     }

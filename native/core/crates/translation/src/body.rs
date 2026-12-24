@@ -65,6 +65,7 @@ impl Prepared {
         };
         let mut context = context::render(&request.context, &request.target_language);
         context::add_neighbours(&mut context, &request.neighbours);
+        context::add_speaker(&mut context, request.speaker.as_deref());
         let user = context::user_message(&request.source.text, &context, request.participants);
         Ok(match service {
             ServiceConfig::Gemma(_) => Self::Gemma {
@@ -186,8 +187,8 @@ pub(crate) fn outgoing(
             )?
             .through(Reach::Nearby))
         }
-        ServiceConfig::Gemma(_) | ServiceConfig::Extension { .. } => {
-            unreachable!("neither is asked as a chat service")
+        ServiceConfig::ChatGpt | ServiceConfig::Gemma(_) | ServiceConfig::Extension { .. } => {
+            unreachable!("none of them is asked over HTTP as a chat service")
         }
     }
 }

@@ -33,6 +33,7 @@ struct Step {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum After {
+    Failure,
     Request(u64),
     Step { index: usize, delay: u64 },
 }
@@ -76,6 +77,18 @@ pub const SINGLE: Plan = Plan {
 };
 pub const HEDGED: Plan = Plan {
     routes: &[&[first(0), again(0)]],
+};
+pub const TOGETHER: Plan = Plan {
+    routes: &[&[first(0), first(0)]],
+};
+pub const IN_TURN: Plan = Plan {
+    routes: &[&[
+        first(0),
+        Step {
+            after: After::Failure,
+            ..again(0)
+        },
+    ]],
 };
 pub const PATIENT: Plan = Plan {
     routes: &[&[
@@ -382,6 +395,7 @@ impl Race {
 
     fn due(&self, index: usize) -> Option<Time> {
         match self.steps[index].after {
+            After::Failure => None,
             After::Request(delay) => Some(self.started.after(delay)),
             After::Step { index, delay } => match self.progress[index] {
                 Progress::Running { since } => Some(since.after(delay)),

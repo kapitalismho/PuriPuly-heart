@@ -111,6 +111,7 @@ class Companies:
         self.access_tokens: set[str] = set()
         self.token_seconds = 3600
         self.scopes: str | None = None
+        self.refuses_next_code = False
         self.used: list[str] = []
         self._signing = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         companies = self
@@ -309,6 +310,9 @@ class Companies:
         issued: dict[str, Any] = {}
         if form["grant_type"] == "authorization_code":
             grant = self._grant(form["code"], form["code_verifier"], form["redirect_uri"])
+            if self.refuses_next_code:
+                self.refuses_next_code = False
+                return 400, {"error": "invalid_grant"}
             issued["id_token"] = self._identity(form["client_id"], grant["nonce"])
         elif form["refresh_token"] in self.refresh_tokens:
             self.refresh_tokens.remove(form["refresh_token"])
@@ -609,10 +613,24 @@ class World:
         await asyncio.wait({page, finished}, return_when=asyncio.FIRST_COMPLETED)
         if not finished.done():
             url = page.result()["accounts"]["sign_in"]["authorization_url"]
+            again = self.companies.refuses_next_code
             with contextlib.suppress(urllib.error.HTTPError):
                 await self.browse(self.companies.consent(url, decline=decline))
+            if again:
+                await self.next_page(app, url)
         page.cancel()
         return outcome(await asyncio.wait_for(finished, 60))
+
+    async def next_page(self, app: CoreClient, first: str) -> None:
+        shown = await app.wait(
+            lambda state: (
+                (url := (state["accounts"]["sign_in"] or {}).get("authorization_url"))
+                and url != first
+                and url
+            )
+        )
+        url = shown["accounts"]["sign_in"]["authorization_url"]
+        await self.browse(self.companies.consent(url))
 
     async def translated(self, app: CoreClient) -> str:
         if not app.sections["dashboard"]["translation"]["on"]:
@@ -796,6 +814,10 @@ async def openrouter(world: World) -> None:
         expect(await world.translated(app) == "Through OpenRouter.", "wrong after restart")
 
 
+def asks_for_chatgpt(app: CoreClient) -> bool:
+    return "availability.chatgpt_sign_in" in json.dumps(app.sections, ensure_ascii=False)
+
+
 async def chatgpt(world: World) -> None:
     companies = world.companies
     computer = world.profile()
@@ -814,11 +836,14 @@ async def chatgpt(world: World) -> None:
         companies.scopes = None
         companies.refresh_tokens.clear()
         companies.token_seconds = 1
+        companies.refuses_next_code = True
+        expect(asks_for_chatgpt(app), "the sign-in is not asked for")
         told(
             await world.sign_in(app, "chatgpt", select_translation=True, enable_translation=True),
             "applied",
             "chatgpt_auth.success",
         )
+        expect(not asks_for_chatgpt(app), "the sign-in is still asked for")
         account = app.sections["accounts"]["chatgpt"]
         expect(account["email"] == "stand-in@example.test", "the account is not shown")
         companies.token_seconds = 3600

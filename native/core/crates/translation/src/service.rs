@@ -27,6 +27,7 @@ pub enum OpenRouterModel {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ServiceConfig {
     IndexTranslate,
+    ChatGpt,
     OpenRouter {
         key: OpenRouterKey,
         model: OpenRouterModel,
@@ -139,6 +140,7 @@ impl CompatibleServer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Provider {
     IndexTranslate,
+    ChatGpt,
     OpenRouter,
     OpenAi,
     DeepSeek,
@@ -152,6 +154,7 @@ impl Provider {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::IndexTranslate => "index_translate",
+            Self::ChatGpt => "chatgpt",
             Self::OpenRouter => "openrouter",
             Self::OpenAi => "openai",
             Self::DeepSeek => "deepseek",
@@ -170,6 +173,7 @@ impl ServiceConfig {
     pub(crate) fn provider(&self) -> Provider {
         match self {
             Self::IndexTranslate => Provider::IndexTranslate,
+            Self::ChatGpt => Provider::ChatGpt,
             Self::OpenRouter { .. } => Provider::OpenRouter,
             Self::OpenAi { .. } => Provider::OpenAi,
             Self::DeepSeek { .. } => Provider::DeepSeek,
@@ -183,6 +187,7 @@ impl ServiceConfig {
     pub(crate) fn plan(&self) -> Plan {
         match self {
             Self::IndexTranslate => race::PATIENT,
+            Self::ChatGpt => race::TOGETHER,
             Self::OpenRouter { model, .. } => match model {
                 OpenRouterModel::Gemma | OpenRouterModel::GemmaKorea => race::TWO_ROUTES,
                 OpenRouterModel::DeepSeek => race::THREE_ROUTES,
@@ -196,7 +201,8 @@ impl ServiceConfig {
     pub(crate) fn uses_luna(&self) -> bool {
         matches!(
             self,
-            Self::OpenAi { .. }
+            Self::ChatGpt
+                | Self::OpenAi { .. }
                 | Self::OpenRouter {
                     model: OpenRouterModel::Gpt6Luna,
                     ..
@@ -210,7 +216,8 @@ impl ServiceConfig {
                 key: OpenRouterKey::Managed { .. },
                 ..
             } => "managed",
-            Self::OpenRouter { .. }
+            Self::ChatGpt
+            | Self::OpenRouter { .. }
             | Self::OpenAi { .. }
             | Self::DeepSeek { .. }
             | Self::Qwen { .. } => "secret_store",
@@ -225,7 +232,7 @@ impl ServiceConfig {
         match self {
             Self::IndexTranslate => INDEX_TRANSLATE_MODEL,
             Self::OpenRouter { model, .. } => model.route(endpoint).models[0],
-            Self::OpenAi { .. } => OPENAI_LUNA,
+            Self::ChatGpt | Self::OpenAi { .. } => OPENAI_LUNA,
             Self::DeepSeek { model, .. } | Self::Qwen { model, .. } => model,
             Self::Compatible(server) => &server.model,
             Self::Gemma(selection) => selection.model().alias(),

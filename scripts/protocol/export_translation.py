@@ -21,6 +21,10 @@ from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import httpx
+from websockets.datastructures import Headers
+from websockets.exceptions import ConnectionClosedError, InvalidStatus
+from websockets.frames import Close
+from websockets.http11 import Response
 
 from puripuly_heart.app.adapters.provider_verifier import ProviderVerifierAdapter
 from puripuly_heart.app.ports.provider_verifier import ProviderVerificationRequest
@@ -43,6 +47,8 @@ from puripuly_heart.config.runtime_resolution import (
     normalize_openrouter_runtime_intent,
 )
 from puripuly_heart.core import network_clients
+from puripuly_heart.core.chatgpt.oauth import ChatGptAuthError, ChatGptReauthRequired
+from puripuly_heart.core.chatgpt.session import _session_diagnostics
 from puripuly_heart.core.error_messages import provider_failure_report
 from puripuly_heart.core.external_network import NetworkConfigurationError
 from puripuly_heart.core.http_extensions import HttpExtensionRegistry
@@ -1338,6 +1344,178 @@ def connections() -> dict[str, Any]:
     }
 
 
+def delta(text: object) -> str:
+    return json.dumps({"type": "response.output_text.delta", "delta": text})
+
+
+def completed(usage: dict[str, Any] | None = None) -> str:
+    return json.dumps({"type": "response.completed", "response": {"usage": usage}})
+
+
+def refusal(code: object, status: object = None) -> list[str]:
+    event = {"type": "error", "error": {"code": code, "message": "private"}}
+    return [json.dumps(event if status is None else event | {"status": status})]
+
+
+def ended(kind: str, response: object) -> list[str]:
+    return [json.dumps({"type": f"response.{kind}", "response": response})]
+
+
+ANSWERED = {"frames": [delta("ok"), completed()]}
+SUBSCRIPTION_CODES = [
+    "subscription_sharing_usage_limit_exceeded",
+    "subscription_sharing_user_not_eligible",
+    "subscription_sharing_invalid_user",
+    "subscription_sharing_usage_unavailable",
+    "subscription_sharing_user_unavailable",
+    "subscription_sharing_unsupported_capability",
+    "subscription_sharing_route_not_supported",
+    "chatpass_v2_scope_not_authorized",
+    "something_new",
+]
+SESSION_FAILURES = {
+    "signed_out": ChatGptReauthRequired("signed_out"),
+    "refresh_rejected": ChatGptReauthRequired("invalid_grant", status_code=400),
+    "server": ChatGptAuthError("server_error", status_code=503),
+    "throttled": ChatGptAuthError("refresh_failed", status_code=429),
+    "offline": ChatGptAuthError("refresh_network_error"),
+}
+
+
+class ChatGptService:
+    def __init__(self, scripts: list[dict[str, Any]]) -> None:
+        self.scripts = scripts
+        self.opened: list[dict[str, Any]] = []
+        self.sent: list[str] = []
+        self.token_generation = 1
+
+    async def access_token(self) -> str:
+        if failure := self.scripts[0].get("session"):
+            error = SESSION_FAILURES[failure]
+            error.diagnostics = _session_diagnostics(
+                error.code, "refresh_request", error, status_code=error.status_code
+            )
+            raise error
+        return f"token {self.token_generation}"
+
+    def invalidate_access_token(self, token: str) -> None:
+        if token == f"token {self.token_generation}":
+            self.token_generation += 1
+
+    async def connect(self, url: str, headers: dict[str, str]) -> Any:
+        script = self.scripts[min(len(self.opened), len(self.scripts) - 1)]
+        self.opened.append({"url": url, "headers": sorted(headers.items())})
+        await asyncio.sleep(0.01)
+        if status := script.get("refused"):
+            raise InvalidStatus(Response(status, "", Headers()))
+        frames = iter(script["frames"])
+
+        async def send(message: str) -> None:
+            self.sent.append(message)
+
+        async def recv() -> str:
+            await asyncio.sleep(0.001)
+            for frame in frames:
+                return frame
+            raise ConnectionClosedError(Close(1011, ""), None)
+
+        async def close() -> None:
+            pass
+
+        return SimpleNamespace(send=send, recv=recv, close=close, close_code=None)
+
+
+async def ask_chatgpt(service: ChatGptService, request: dict[str, Any]) -> dict[str, Any]:
+    store = InMemorySecretStore()
+    store.set("chatgpt_refresh_token", KEY)
+    provider = create_llm_provider(
+        RuntimeResolutionInput(
+            translation=TranslationRuntimeIntent(model="gpt_6_luna", connection="chatgpt"),
+            openrouter=normalize_openrouter_runtime_intent(
+                model=None, selected_source=None, managed_credential_kind="standard"
+            ),
+            direct=DirectProviderRuntimeIntent(),
+        ),
+        secrets=store,
+        extras=LlmFactoryResolvedExtras(
+            managed_identity=LlmFactoryManagedIdentity(installation_id=INSTALLATION)
+        ),
+        managed_release_service=Release(),
+        chatgpt_session=service,
+    )
+    provider.inner.primary.connector = service.connect
+    try:
+        translation = await provider.translate(**arguments("luna", request))
+    except Exception as error:
+        return failed(error)
+    finally:
+        await provider.close()
+    return {"text": translation.text}
+
+
+def chatgpt() -> dict[str, Any]:
+    sent = []
+    for name, value in REQUESTS.items():
+        service = ChatGptService([ANSWERED])
+        run(ask_chatgpt(service, value))
+        sent.append({"case": name, "opened": service.opened, "messages": service.sent})
+    limit = refusal(SUBSCRIPTION_CODES[0])
+    scripts: list[list[dict[str, Any]]] = [
+        [{"frames": [delta(" 안녕"), delta("하세요 🎀\n"), completed()]}],
+        [{"frames": ["[1]", '{"type": "response.new"}', delta(3), delta("ok"), completed()]}],
+        [{"frames": [delta("x" * 1999 + "🎀"), completed()]}],
+        [{"frames": [delta("x" * 2000 + "🎀"), completed()]}],
+        [{"frames": [delta(" \n"), completed()]}],
+        [{"frames": ["{nonsense"]}],
+        [{"frames": []}],
+        [{"frames": [delta("half")]}],
+        [{"frames": []}, ANSWERED],
+        [{"frames": limit}, {"frames": refusal(SUBSCRIPTION_CODES[1])}],
+        [{"frames": limit}, {"frames": []}],
+        [{"frames": refusal(None, 401)}, ANSWERED],
+        [{"frames": refusal(None, 401)}, {"refused": 401}],
+        [{"frames": refusal(None, 401)}, {"frames": refusal(None, 403)}],
+        [{"refused": 401}, ANSWERED],
+        [{"refused": 401}, {"frames": refusal(None, 401)}],
+        [{"frames": refusal("", 429)}],
+        [{"frames": refusal(3, 500)}],
+        [{"frames": refusal(None)}],
+        [{"frames": refusal("something_new", 429)}],
+        [{"frames": refusal("something_new", 401)}],
+        [{"frames": refusal(SUBSCRIPTION_CODES[0], 500)}],
+        [{"frames": ended("failed", {"error": {"code": SUBSCRIPTION_CODES[0]}})}],
+        [{"frames": ended("failed", None)}],
+        [{"frames": ended("incomplete", {"incomplete_details": {"reason": "length"}})}],
+        [{"frames": ended("incomplete", {"error": {}, "incomplete_details": {"code": "x"}})}],
+        *[[{"frames": refusal(code)}] for code in SUBSCRIPTION_CODES],
+        *[[{"refused": status}] for status in (400, 401, 402, 403, 404, 408, 429, 500, 503)],
+        *[[{"session": name}] for name in SESSION_FAILURES],
+    ]
+    answers = []
+    for script in scripts:
+        service = ChatGptService(script)
+        result = run(ask_chatgpt(service, REQUESTS["plain"]))
+        answers.append(
+            {
+                "connections": script,
+                "opened": len(service.opened),
+                "asked": len(service.sent),
+                "tokens": [dict(item["headers"])["Authorization"] for item in service.opened],
+                "result": result,
+            }
+        )
+    return {
+        "sent": sent,
+        "session": [
+            {"name": name, "code": error.code, "status": error.status_code}
+            | {"category": _session_diagnostics(error.code, "refresh_request", error).category}
+            | {"sign_in": isinstance(error, ChatGptReauthRequired)}
+            for name, error in SESSION_FAILURES.items()
+        ],
+        "answers": answers,
+    }
+
+
 def write(name: str, value: object) -> None:
     def lines(value: object) -> str:
         if isinstance(value, list):
@@ -1366,6 +1544,7 @@ def main() -> None:
     write("extensions", extensions())
     write("verifications", verifications())
     write("connections", connections())
+    write("chatgpt", chatgpt())
 
 
 if __name__ == "__main__":

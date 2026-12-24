@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="{locale}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{title}</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    html, body { min-height: 100%; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 32px;
+      background: #FFF8F6;
+      color: #5C4D4C;
+      font-family: {font};
+    }
+    main {
+      max-width: 46rem;
+      text-align: center;
+      font-size: clamp(24px, 4vw, 32px);
+      line-height: 1.6;
+      font-weight: 600;
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    p { margin: 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <p>{lines}</p>
+  </main>
+</body>
+</html>

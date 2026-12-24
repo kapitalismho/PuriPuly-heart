@@ -4,11 +4,10 @@ use puripuly_base::{Failure, FailureCategory};
 use puripuly_messages::Message;
 use serde_json::json;
 
-use crate::answer;
-use crate::failure::{self, OPENROUTER_AUTH};
-use crate::http::{Incoming, Outgoing, exchange};
+use crate::http::{Outgoing, exchange};
 use crate::service::{OPENAI_LUNA, Provider};
-use puripuly_network::{HttpClients, Secret, TransportError};
+use crate::{answer, failure, openrouter_auth};
+use puripuly_network::{Answer, HttpClients, Secret, TransportError};
 
 const DEADLINE: Duration = Duration::from_secs(10);
 const OPERATION: &str = "key_verification";
@@ -76,24 +75,12 @@ impl KeyCheck {
         }
     }
 
-    pub(crate) fn read(&self, incoming: &Incoming) -> Result<(), Failure> {
+    pub(crate) fn read(&self, incoming: &Answer) -> Result<(), Failure> {
         let status = incoming.status;
         match self {
             Self::Qwen { .. } if (200..300).contains(&status) => Ok(()),
             _ if status == 200 => Ok(()),
-            Self::OpenRouter => {
-                let (reason, category) = match status {
-                    401 => ("credential_rejected", FailureCategory::Authentication),
-                    403 => ("access_denied", FailureCategory::Provider),
-                    429 => ("rate_limit", FailureCategory::RateLimit),
-                    408 | 504 => ("timeout", FailureCategory::Timeout),
-                    500..=599 => ("service_unavailable", FailureCategory::Unavailable),
-                    _ => ("http", FailureCategory::Provider),
-                };
-                let mut failure = openrouter(reason, category);
-                failure.status = Some(status);
-                Err(failure)
-            }
+            Self::OpenRouter => Err(openrouter_auth::refused(OPERATION, status)),
             Self::OpenAi => Err(answer::refusal(Provider::OpenAi, OPERATION, incoming)),
             Self::DeepSeek => Err(failure::status(
                 Provider::DeepSeek,
@@ -111,26 +98,11 @@ impl KeyCheck {
     }
 
     pub(crate) fn unreachable(&self, error: TransportError) -> Failure {
-        let Self::OpenRouter = self else {
-            return failure::transport(self.provider(), OPERATION, &error);
-        };
-        match error {
-            TransportError::Timeout => openrouter("timeout", FailureCategory::Timeout),
-            TransportError::Misconfigured(_) => openrouter("unknown", FailureCategory::Unknown),
-            error => openrouter(error.reason(), FailureCategory::Connectivity),
+        match self {
+            Self::OpenRouter => openrouter_auth::unreachable(OPERATION, &error),
+            _ => failure::transport(self.provider(), OPERATION, &error),
         }
-        .with("transport_error", error.reason())
     }
-}
-
-fn openrouter(reason: &str, category: FailureCategory) -> Failure {
-    Failure::new(
-        OPENROUTER_AUTH,
-        OPERATION,
-        &format!("openrouter.auth.{reason}"),
-        category,
-    )
-    .with("provider", "openrouter")
 }
 
 pub fn verification_message(failure: &Failure) -> Message {
