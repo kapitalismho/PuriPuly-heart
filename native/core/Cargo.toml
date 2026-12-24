@@ -63,6 +63,9 @@ tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 windows = "0.62"
 
+[patch.crates-io]
+mio = { path = "../../third_party/mio" }
+
 [profile.release]
 lto = "thin"
 panic = "abort"

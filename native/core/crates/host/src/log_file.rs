@@ -95,6 +95,13 @@ pub(crate) enum Trouble {
     Overflow,
 }
 
+fn os_error(panic: &str) -> Option<i32> {
+    let (_, code) = panic
+        .rsplit_once("Os { code: ")
+        .or_else(|| panic.rsplit_once("(os error "))?;
+    code.split([',', ')']).next()?.parse().ok()
+}
+
 impl Log {
     pub(crate) fn open(
         directory: &Path,
@@ -144,11 +151,15 @@ impl Log {
             log::set_max_level(log::LevelFilter::Info);
             let log = self.clone();
             std::panic::set_hook(Box::new(move |panic| {
+                let code = panic.payload_as_str().and_then(os_error);
+                let code = code.map_or_else(|| "none".to_owned(), |code| code.to_string());
                 match panic.location() {
-                    Some(at) => {
-                        log::error!("[Lifecycle] panicked at={}:{}", at.file(), at.line());
-                    }
-                    None => log::error!("[Lifecycle] panicked"),
+                    Some(at) => log::error!(
+                        "[Lifecycle] panicked at={}:{} os_error={code}",
+                        at.file(),
+                        at.line()
+                    ),
+                    None => log::error!("[Lifecycle] panicked os_error={code}"),
                 }
                 log.flush();
             }));
@@ -623,5 +634,20 @@ mod tests {
         assert!(std::fs::metadata(&older).unwrap().len() > LARGEST_FILE);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("three\r\n") && text.ends_with("four\r\n") && !text.contains("two"));
+    }
+
+    #[test]
+    fn a_panic_gives_the_error_of_windows_and_nothing_else() {
+        let refused = io::Error::from_raw_os_error(1450);
+        assert_eq!(os_error(&format!("poll: {refused:?}")), Some(1450));
+        assert_eq!(os_error(&format!("thread: {refused}")), Some(1450));
+        for said in [
+            "안녕하세요 (os error",
+            "Os { code: hello,",
+            "(os error 안녕)",
+            "",
+        ] {
+            assert_eq!(os_error(said), None);
+        }
     }
 }

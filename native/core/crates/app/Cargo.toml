@@ -54,6 +54,7 @@ windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_Shell", 
 
 [dev-dependencies]
 tempfile.workspace = true
+windows = { workspace = true, features = ["Win32_System_LibraryLoader", "Win32_System_Memory"] }
 
 [[test]]
 name = "demand"
