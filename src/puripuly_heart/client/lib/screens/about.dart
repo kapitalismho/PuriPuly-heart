@@ -473,7 +473,11 @@ class _Die extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shade = Tones.of(context).shade;
-    final pixels = friend.size * MediaQuery.devicePixelRatioOf(context);
+    final pixels =
+        friend.size *
+        MediaQuery.sizeOf(context).width *
+        MediaQuery.devicePixelRatioOf(context) /
+        designWidth;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 200),
       padding: const EdgeInsets.all(7),
