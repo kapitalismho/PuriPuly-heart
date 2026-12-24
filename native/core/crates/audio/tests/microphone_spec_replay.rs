@@ -141,7 +141,7 @@ impl House {
                 Effect::NothingOpened { more: true } => "nothing yet",
                 Effect::NothingOpened { more: false } => "nothing",
                 Effect::Failed => "failed",
-                Effect::Tried(_) | Effect::OnlyZeros(_) => continue,
+                Effect::Tried(_) | Effect::OnlyZeros(_) | Effect::Forget(_) => continue,
             };
             self.orders.push(Order {
                 what: what.to_owned(),
@@ -163,14 +163,20 @@ impl House {
         self.send(Event::Wanted(Some(choice)));
     }
 
-    fn pass(&mut self, milliseconds: u64) {
+    fn pass(&mut self, milliseconds: u64, talking: bool) {
         self.orders.clear();
         let until = self.now.after(milliseconds);
         while let Some(wake) = self.opener.next_wake().filter(|wake| *wake <= until) {
             self.now = wake;
+            if talking {
+                self.happens(Event::HeardUntil(wake));
+            }
             self.happens(Event::Tick);
         }
         self.now = until;
+        if talking {
+            self.happens(Event::HeardUntil(until));
+        }
         self.happens(Event::Tick);
     }
 }
@@ -225,7 +231,8 @@ impl Driver for House {
                 let call = Call { device: call.device.as_str().into(), way };
                 self.send(Event::Returned { call, works: false });
             },
-            timePasses(milliseconds: u64) => self.pass(milliseconds),
+            timePasses(milliseconds: u64) => self.pass(milliseconds, false),
+            talksOn(milliseconds: u64) => self.pass(milliseconds, true),
         })
     }
 }
@@ -250,5 +257,17 @@ fn the_microphone_follows_the_spec() -> impl Driver {
 )]
 #[cfg_attr(not(quint), ignore = "quint is not on PATH")]
 fn the_microphone_follows_the_spec_while_talking() -> impl Driver {
+    House::default()
+}
+
+#[quint_run(
+    spec = "spec/microphone.qnt",
+    main = "real",
+    step = "returningStep",
+    max_samples = 600,
+    max_steps = 60
+)]
+#[cfg_attr(not(quint), ignore = "quint is not on PATH")]
+fn the_microphone_follows_the_spec_while_it_returns() -> impl Driver {
     House::default()
 }

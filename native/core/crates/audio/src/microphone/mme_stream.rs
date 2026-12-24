@@ -2,9 +2,8 @@ use std::sync::atomic::{Ordering, fence};
 use std::time::Instant;
 
 use windows::Win32::Media::Audio::{
-    CALLBACK_NULL, HWAVEIN, WAVE_FORMAT_PCM, WAVEFORMATEX, WAVEHDR, WAVERR_BADFORMAT, WHDR_DONE,
-    waveInAddBuffer, waveInClose, waveInOpen, waveInPrepareHeader, waveInReset, waveInStart,
-    waveInUnprepareHeader,
+    CALLBACK_NULL, HWAVEIN, WAVE_FORMAT_PCM, WAVEFORMATEX, WAVEHDR, WHDR_DONE, waveInAddBuffer,
+    waveInClose, waveInOpen, waveInPrepareHeader, waveInReset, waveInStart, waveInUnprepareHeader,
 };
 use windows::Win32::Media::MMSYSERR_BADDEVICEID;
 use windows::core::PSTR;
@@ -48,14 +47,7 @@ impl Mme {
         let mut channels = device.own.map_or(1, |own| own.channels.max(1));
         let mut opened = open_with(index, channels);
         for fewer in FEWER_CHANNELS {
-            let refused = matches!(
-                opened,
-                Err(Ending {
-                    code: WAVERR_BADFORMAT,
-                    ..
-                })
-            );
-            if refused && fewer < channels {
+            if opened.is_err() && fewer < channels {
                 channels = fewer;
                 opened = open_with(index, channels);
             }

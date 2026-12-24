@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use puripuly_base::{Clock, Failure};
@@ -9,7 +10,7 @@ use tokio::time::sleep_until;
 use super::audience::Audience;
 use super::choice::{Choice, Way};
 use super::listing::{Found, Listing};
-use super::opener::{Attempt, Effect, Ending, Event, Opener, STALLED, Stage};
+use super::opener::{Attempt, Call, Effect, Ending, Event, Opener, STALLED, Stage};
 use super::report;
 use super::stream::{Caller, News, Reading};
 use super::system::Microphones;
@@ -92,6 +93,7 @@ impl Microphone {
             news,
             calls: 0,
             reading: None,
+            away: BTreeMap::new(),
             ending: None,
             looking: None,
             opening: Vec::new(),
@@ -188,6 +190,7 @@ struct Owner {
     news: UnboundedReceiver<News>,
     calls: u64,
     reading: Option<Reading>,
+    away: BTreeMap<u64, Call>,
     ending: Option<Ending>,
     looking: Option<JoinHandle<Result<Listing, u32>>>,
     opening: Vec<Opening>,
@@ -289,18 +292,18 @@ impl Owner {
     }
 
     fn hear(&mut self, news: News) {
-        let News {
-            number,
-            call,
-            event,
-        } = news;
+        let News { number, event } = news;
         let current = self
             .reading
             .as_ref()
             .is_some_and(|reading| reading.number == number);
         match event {
-            Event::Returned { .. } => self.apply(event),
-            Event::Ended(_) if !current => self.apply(Event::Returned { call, works: false }),
+            Event::Returned { .. } if self.away.remove(&number).is_some() => self.apply(event),
+            Event::Ended(_) if !current => {
+                if let Some(call) = self.away.remove(&number) {
+                    self.apply(Event::Returned { call, works: false });
+                }
+            }
             _ if !current => {}
             Event::Broke(ending) => {
                 self.ending = Some(ending);
@@ -377,6 +380,7 @@ impl Owner {
                 }
                 Effect::Probe { device, way } => {
                     let number = self.numbered();
+                    self.away.insert(number, Call::new(&device, way));
                     self.caller.probe(number, device, way);
                 }
                 Effect::Close => {
@@ -385,7 +389,12 @@ impl Owner {
                         reading.close();
                     }
                 }
-                Effect::Abandon => self.reading = None,
+                Effect::Abandon => {
+                    if let Some(reading) = self.reading.take() {
+                        self.away.insert(reading.number, reading.call);
+                    }
+                }
+                Effect::Forget(call) => self.away.retain(|_, away| *away != call),
                 Effect::Stalled => self.ending = Some(STALLED),
                 Effect::NothingOpened { more } => self.give_up_opening(more),
                 Effect::Tried(attempt) => report::attempt(&attempt),

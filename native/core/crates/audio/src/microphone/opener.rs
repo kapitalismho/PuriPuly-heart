@@ -15,6 +15,8 @@ pub const RETRY_MS: u64 = 2_000;
 pub const STALL_MS: u64 = 3_000;
 pub const PATIENCE_MS: u64 = 6_000;
 pub const RETURN_MS: [u64; 3] = [2_000, 10_000, 60_000];
+const SLOWEST_RETURN_MS: u64 = RETURN_MS[RETURN_MS.len() - 1];
+pub const DEAF_RETURNS: usize = 3;
 
 pub const STALLED: Ending = Ending {
     step: Step::Stalled,
@@ -66,6 +68,7 @@ pub enum Effect {
     Probe { device: Found, way: Way },
     Close,
     Abandon,
+    Forget(Call),
     Stalled,
     NothingOpened { more: bool },
     Tried(Attempt),
@@ -118,6 +121,7 @@ pub struct Status {
 struct Stream {
     device: Found,
     way: Way,
+    saved: bool,
     asked: Time,
     opened: Option<(Time, Format)>,
     heard: Option<Time>,
@@ -143,10 +147,11 @@ enum Look {
     Outdated,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Fault {
     Refused,
-    Unheard,
+    Silent,
+    Hung,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -161,6 +166,8 @@ pub struct Opener {
     worked: bool,
     patient_until: Option<Time>,
     returns: usize,
+    returning: bool,
+    deaf_returns: usize,
     attempts: Vec<Attempt>,
 }
 
@@ -177,6 +184,8 @@ impl Default for Opener {
             worked: false,
             patient_until: None,
             returns: 0,
+            returning: false,
+            deaf_returns: 0,
             attempts: Vec::new(),
         }
     }
@@ -271,6 +280,7 @@ impl Opener {
         if self.wanted.is_some() {
             self.patient_until = None;
             self.returns = 0;
+            self.deaf_returns = 0;
             self.start_over();
         }
         match &self.phase {
@@ -315,6 +325,17 @@ impl Opener {
         self.look = Look::Idle;
         if let Some(listing) = listing {
             self.tried.retain(|call, _| listing.lists(&call.device));
+            let gone = |call: &Call| !listing.lists(&call.device);
+            let forgotten = self.stuck.extract_if(.., gone);
+            let probed = self.probing.take_if(|(call, _)| gone(call));
+            effects.extend(
+                forgotten
+                    .chain(probed.map(|(call, _)| call))
+                    .map(Effect::Forget),
+            );
+            if self.listing != listing {
+                self.deaf_returns = 0;
+            }
             self.listing = listing;
         }
         if outdated {
@@ -324,7 +345,10 @@ impl Opener {
         match &self.phase {
             Phase::Looking { .. } => self.open_next(now, effects),
             Phase::Waiting { .. } if self.aim(now).is_some() => self.open_next(now, effects),
-            Phase::Streaming(_) => self.prefer(now, effects),
+            Phase::Streaming(_) => {
+                self.prefer(now, effects);
+                self.plan_probe(now);
+            }
             _ => {}
         }
     }
@@ -395,6 +419,7 @@ impl Opener {
                 way,
             });
             self.phase = Phase::Streaming(Stream {
+                saved: !self.falls_back(&device),
                 device,
                 way,
                 asked: now,
@@ -436,81 +461,119 @@ impl Opener {
     }
 
     fn sound(&mut self, now: Time, effects: &mut Vec<Effect>) {
-        let probe_at = self
-            .refusals()
-            .next()
-            .map(|_| now.after(RETURN_MS[self.returns]));
         if let Phase::Streaming(stream) = &mut self.phase
             && stream.heard.is_none()
         {
             stream.heard = Some(now);
             stream.heard_until = now;
-            stream.probe_at = probe_at;
             self.worked = true;
+            self.returning = false;
             let attempt = stream.attempt(now, Outcome::Sound);
             self.report(attempt, effects);
+            self.plan_probe(now);
         }
     }
 
-    fn refusals(&self) -> impl Iterator<Item = (Found, Way)> {
+    fn questions(&self) -> impl Iterator<Item = (Found, Way, Fault)> {
         let stream = match &self.phase {
             Phase::Streaming(stream) => Some(stream),
             _ => None,
         };
-        let refusing = stream
+        let asked = stream
             .zip(self.wanted.as_ref())
+            .filter(|_| self.deaf_returns < DEAF_RETURNS)
             .and_then(|(stream, choice)| {
                 let saved = self.listing.find(&choice.device)?;
                 (saved.id != stream.device.id).then_some((saved, choice))
             });
         let tried = &self.tried;
-        refusing.into_iter().flat_map(move |(device, choice)| {
+        asked.into_iter().flat_map(move |(device, choice)| {
             choice.ways.iter().filter_map(move |way| {
-                let fault = tried.get(&Call::new(&device, *way));
-                (fault == Some(&Fault::Refused)).then(|| (device.clone(), *way))
+                let fault = *tried.get(&Call::new(&device, *way))?;
+                (fault != Fault::Hung).then(|| (device.clone(), *way, fault))
             })
         })
     }
 
-    fn next_probe(&self, after: Option<Way>) -> Option<(Found, Way)> {
+    fn next_question(&self, earliest: Time) -> Option<Time> {
+        let Phase::Streaming(stream) = &self.phase else {
+            return None;
+        };
+        let pause = match self.questions().map(|(.., fault)| fault).min()? {
+            Fault::Refused => RETURN_MS[self.returns],
+            _ => SLOWEST_RETURN_MS,
+        };
+        Some(stream.heard?.after(pause).max(earliest))
+    }
+
+    fn plan_probe(&mut self, now: Time) {
+        let next = self.next_question(now);
+        if let Phase::Streaming(stream) = &mut self.phase {
+            stream.probe_at = stream.probe_at.or(next);
+        }
+    }
+
+    fn next_probe(&self, now: Time, after: Option<Way>) -> Option<(Found, Way)> {
         let ways = &self.wanted.as_ref()?.ways;
         let place = |way: Way| ways.iter().position(|known| *known == way);
-        self.refusals().find(|(device, way)| {
-            after.is_none_or(|after| place(*way) > place(after))
-                && !self.hangs(&Call::new(device, *way))
-        })
+        self.questions()
+            .find(|(device, way, fault)| {
+                after.is_none_or(|after| place(*way) > place(after))
+                    && !self.hangs(&Call::new(device, *way))
+                    && (*fault == Fault::Refused || self.asks_silent_ways(now))
+            })
+            .map(|(device, way, _)| (device, way))
+    }
+
+    fn asks_silent_ways(&self, now: Time) -> bool {
+        matches!(&self.phase, Phase::Streaming(Stream { heard: Some(heard), .. })
+            if now.since(*heard) >= SLOWEST_RETURN_MS)
     }
 
     fn probe(&mut self, now: Time, after: Option<Way>, effects: &mut Vec<Effect>) {
-        let next = self.next_probe(after).filter(|_| self.probing.is_none());
+        let next = self
+            .next_probe(now, after)
+            .filter(|_| self.probing.is_none());
+        let again = self.next_question(now.after(RETRY_MS));
         let Phase::Streaming(stream) = &mut self.phase else {
             return;
         };
+        stream.probe_at = again.filter(|_| next.is_none());
         if let Some((device, way)) = next {
-            stream.probe_at = None;
             self.probing = Some((Call::new(&device, way), now.after(CALL_MS)));
             effects.push(Effect::Probe { device, way });
-        } else {
-            stream.probe_at = Some(now.after(RETRY_MS));
         }
     }
 
     fn returned(&mut self, now: Time, call: &Call, works: bool, effects: &mut Vec<Effect>) {
         let hung = self.stuck.remove(call);
         let probed = self.probing.take_if(|(probed, _)| probed == call);
+        if hung {
+            self.came_back(call);
+        }
         if hung || !self.stands_in_for(&call.device) {
             match self.phase {
                 Phase::Waiting { .. } if self.aim(now).is_some() => self.go_on(now, effects),
                 Phase::Streaming(_) if self.look == Look::Idle => self.prefer(now, effects),
                 _ => {}
             }
+            self.plan_probe(now);
         } else if probed.is_some() && works {
             self.returns = (self.returns + 1).min(RETURN_MS.len() - 1);
             self.tried.remove(call);
             self.part(now, Outcome::Dismissed, effects);
+            self.returning = true;
         } else if probed.is_some() {
             self.tried.insert(call.clone(), Fault::Refused);
             self.probe(now, Some(call.way), effects);
+        }
+    }
+
+    fn came_back(&mut self, call: &Call) {
+        if let Some(fault) = self.tried.get_mut(call)
+            && *fault == Fault::Hung
+        {
+            *fault = Fault::Refused;
         }
     }
 
@@ -538,7 +601,19 @@ impl Opener {
                 let attempt = stream.attempt(now, outcome);
                 self.report(attempt, effects);
             }
+            self.forgive(now);
+            self.returning = false;
             self.close(now, effects);
+        }
+    }
+
+    fn forgive(&mut self, now: Time) {
+        if let Phase::Streaming(stream) = &self.phase
+            && stream.saved
+            && stream.settled(now)
+        {
+            self.returns = 0;
+            self.deaf_returns = 0;
         }
     }
 
@@ -553,18 +628,14 @@ impl Opener {
     }
 
     fn lose(&mut self, now: Time, ending: Ending, effects: &mut Vec<Effect>) -> bool {
+        self.forgive(now);
+        self.returning = false;
         let Phase::Streaming(stream) = &self.phase else {
             return false;
         };
-        let settled = stream
-            .heard
-            .is_some_and(|heard| now.since(heard) >= SETTLED_MS);
-        if stream.heard.is_some()
-            && !self.falls_back(&stream.device)
-            && (settled || self.patient_until.is_none())
-        {
+        let settled = stream.settled(now);
+        if stream.heard.is_some() && stream.saved && (settled || self.patient_until.is_none()) {
             self.patient_until = Some(now.after(PATIENCE_MS));
-            self.returns = if settled { 0 } else { self.returns };
         }
         if settled {
             self.start_over();
@@ -582,7 +653,11 @@ impl Opener {
     }
 
     fn ended(&mut self, now: Time, ending: Ending, effects: &mut Vec<Effect>) {
-        if self.lose(now, ending, effects) || matches!(self.phase, Phase::Closing { .. }) {
+        if let Phase::Closing { call, .. } = &self.phase {
+            let call = call.clone();
+            self.came_back(&call);
+            self.go_on(now, effects);
+        } else if self.lose(now, ending, effects) {
             self.go_on(now, effects);
         }
     }
@@ -612,8 +687,16 @@ impl Opener {
                 Some(Due::Probe) => self.probe(now, None, effects),
                 Some(Due::Failure(outcome)) => {
                     let failed = Call::new(&stream.device, stream.way);
+                    let fault = if outcome == Outcome::Stuck {
+                        Fault::Hung
+                    } else {
+                        Fault::Silent
+                    };
+                    if std::mem::take(&mut self.returning) {
+                        self.deaf_returns += 1;
+                    }
                     self.part(now, outcome, effects);
-                    self.tried.insert(failed, Fault::Unheard);
+                    self.tried.insert(failed, fault);
                 }
             },
             Phase::Closing { until, call } if *until <= now => {
@@ -656,6 +739,11 @@ impl Attempt {
 }
 
 impl Stream {
+    fn settled(&self, now: Time) -> bool {
+        self.heard
+            .is_some_and(|heard| now.since(heard) >= SETTLED_MS)
+    }
+
     fn deadline(&self) -> Time {
         match (self.opened, self.heard) {
             (_, Some(_)) => {

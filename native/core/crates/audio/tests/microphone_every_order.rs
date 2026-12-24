@@ -3,7 +3,8 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use puripuly_audio::Format;
 use puripuly_audio::microphone::opener::{
-    CALL_MS, Call, Effect, Event, Opener, PATIENCE_MS, RETRY_MS, SETTLED_MS, SOUND_MS, STALL_MS,
+    CALL_MS, Call, DEAF_RETURNS, Effect, Event, Opener, PATIENCE_MS, RETRY_MS, RETURN_MS,
+    SETTLED_MS, SOUND_MS, STALL_MS,
 };
 use puripuly_audio::microphone::{Choice, Ending, Endpoint, Listing, Stage, Step, Way};
 use puripuly_base::Time;
@@ -30,6 +31,7 @@ enum Happening {
     Opened,
     Sound,
     Works,
+    StaysSilent,
     Hangs,
     Breaks,
     Ended,
@@ -42,6 +44,7 @@ enum Happening {
 struct Device {
     name: String,
     way: Way,
+    saved: bool,
     opened: bool,
     due: Time,
     heard: Option<Time>,
@@ -65,19 +68,28 @@ struct World {
     device: Option<Device>,
     failed: BTreeSet<(String, Way)>,
     refused: BTreeSet<(String, Way)>,
+    silent: BTreeSet<(String, Way)>,
+    returns: usize,
+    returning: bool,
+    deaf_returns: usize,
     stuck: BTreeSet<(String, Way)>,
     probing: Option<((String, Way), Time)>,
+    asks_on: bool,
     patient_until: Option<Time>,
     waiting: Option<Time>,
     worked: bool,
     answers_at_once: bool,
 }
 
-fn choices() -> [Choice; 2] {
+fn choices() -> [Choice; 3] {
     [
         Choice::saved("Windows WASAPI", "saved"),
         Choice {
             ways: [Way::Wasapi, Way::Mme].into(),
+            ..Choice::saved("Windows WASAPI", "saved")
+        },
+        Choice {
+            ways: [Way::Wasapi].into(),
             ..Choice::saved("Windows WASAPI", "saved")
         },
     ]
@@ -107,7 +119,7 @@ fn call(name: &str, way: Way) -> Call {
 
 use Happening::{
     Appears, Breaks, DefaultIs, Disappears, Ended, Frees, Hangs, Listed, NotListed, Opened,
-    ProbeAnswers, Sound, Stop, ToNextWake, Want, Works,
+    ProbeAnswers, Sound, StaysSilent, Stop, ToNextWake, Want, Works,
 };
 
 impl World {
@@ -126,8 +138,13 @@ impl World {
             device: None,
             failed: BTreeSet::new(),
             refused: BTreeSet::new(),
+            silent: BTreeSet::new(),
+            returns: 0,
+            returning: false,
+            deaf_returns: 0,
             stuck: BTreeSet::new(),
             probing: None,
+            asks_on: false,
             patient_until: None,
             waiting: None,
             worked: false,
@@ -183,16 +200,56 @@ impl World {
         })
     }
 
-    fn way_failed(&mut self, refused: bool) {
+    fn nothing_happens_on_the_fallback(&self) -> bool {
+        self.on_fallback()
+            && self.probing.is_none()
+            && self.device.as_ref().is_some_and(|device| {
+                !device.hangs
+                    && device
+                        .heard
+                        .is_some_and(|heard| self.now.since(heard) >= SETTLED_MS)
+            })
+    }
+
+    fn way_refused(&mut self) {
         let device = self.device.as_ref().unwrap();
         let call = (device.name.clone(), device.way);
-        if refused {
-            self.refused.insert(call.clone());
-        }
+        self.refused.insert(call.clone());
         self.failed.insert(call);
     }
 
+    fn way_unheard(&mut self) {
+        let device = self.device.as_ref().unwrap();
+        let call = (device.name.clone(), device.way);
+        if device.opened {
+            self.silent.insert(call.clone());
+        }
+        self.failed.insert(call);
+        self.deaf_returns += usize::from(std::mem::take(&mut self.returning));
+    }
+
+    fn call_came_back(&mut self, call: &(String, Way)) {
+        if self.failed.contains(call) && !self.silent.contains(call) {
+            self.refused.insert(call.clone());
+        }
+    }
+
+    fn left(&mut self) {
+        let settled = self.device.as_ref().is_some_and(|device| {
+            device.saved
+                && device
+                    .heard
+                    .is_some_and(|heard| self.now.since(heard) >= SETTLED_MS)
+        });
+        if settled {
+            self.returns = 0;
+            self.deaf_returns = 0;
+        }
+    }
+
     fn lost(&mut self) {
+        self.left();
+        self.returning = false;
         let device = self.device.clone().unwrap();
         let settled = device
             .heard
@@ -200,10 +257,9 @@ impl World {
         if settled {
             self.forget();
         } else {
-            self.way_failed(true);
+            self.way_refused();
         }
-        let saved = device.heard.is_some() && self.saved() == Some(&*device.name);
-        if saved && (settled || self.patient_until.is_none()) {
+        if device.heard.is_some() && device.saved && (settled || self.patient_until.is_none()) {
             self.patient_until = Some(self.now.after(PATIENCE_MS));
         }
     }
@@ -211,14 +267,23 @@ impl World {
     fn forget(&mut self) {
         self.failed.clear();
         self.refused.clear();
+        self.silent.clear();
     }
 
     fn next(&self, happening: Happening) -> Option<Self> {
-        let mut world = if happening == Happening::Works {
-            self.step(Happening::Opened)?.step(Happening::Sound)?
-        } else {
-            self.step(happening)?
+        let mut world = match happening {
+            Happening::Works => self.step(Happening::Opened)?.step(Happening::Sound)?,
+            Happening::StaysSilent => self.step(Happening::Opened)?.step(Happening::ToNextWake)?,
+            _ => self.step(happening)?,
         };
+        if happening == Happening::ToNextWake {
+            for _ in 0..RETURN_MS[RETURN_MS.len() - 1] / STALL_MS {
+                if !world.nothing_happens_on_the_fallback() {
+                    break;
+                }
+                world = world.step(happening)?;
+            }
+        }
         while world.answers_at_once && world.looks > 0 {
             world = world.step(Happening::Listed)?;
         }
@@ -227,6 +292,7 @@ impl World {
 
     fn step(&self, happening: Happening) -> Option<Self> {
         let mut world = self.clone();
+        world.asks_on = false;
         let mut waited = false;
         let event = match happening {
             Happening::Want(choice) => {
@@ -237,6 +303,9 @@ impl World {
                 world.forget();
                 world.patient_until = None;
                 world.worked = false;
+                world.returns = 0;
+                world.returning = false;
+                world.deaf_returns = 0;
                 Event::Wanted(Some(choices()[choice].clone()))
             }
             Happening::Stop => {
@@ -248,10 +317,18 @@ impl World {
                 world.looks = world.looks.checked_sub(1)?;
                 let seen = std::mem::take(&mut world.seen);
                 if happening == Happening::Listed {
+                    if (&world.known, world.known_default) != (&seen.0, seen.1) {
+                        world.deaf_returns = 0;
+                    }
                     (world.known, world.known_default) = seen.clone();
                     let known = world.known.clone();
                     world.failed.retain(|(name, _)| known.contains(&**name));
                     world.refused.retain(|(name, _)| known.contains(&**name));
+                    world.silent.retain(|(name, _)| known.contains(&**name));
+                    world.stuck.retain(|(name, _)| known.contains(&**name));
+                    world.probing = world
+                        .probing
+                        .filter(|((name, _), _)| known.contains(&**name));
                 }
                 world.unread = happening == Happening::NotListed;
                 Event::Listed((happening == Happening::Listed).then(|| listing(&seen)))
@@ -294,10 +371,11 @@ impl World {
                     .filter(|device| device.opened && device.heard.is_none())?;
                 device.heard = Some(now);
                 device.heard_until = now;
+                world.returning &= device.closing;
                 world.worked = !device.closing || world.worked;
                 Event::Sound
             }
-            Happening::Works => unreachable!("two happenings"),
+            Happening::Works | Happening::StaysSilent => unreachable!("two happenings"),
             Happening::Hangs => {
                 let device = world.device.as_mut()?;
                 if device.heard.is_none() || device.closing || device.hangs {
@@ -314,7 +392,11 @@ impl World {
                 Event::Broke(LOST)
             }
             Happening::Ended => {
-                if !world.device.as_ref()?.closing {
+                let device = world.device.as_ref()?;
+                if device.closing {
+                    let call = (device.name.clone(), device.way);
+                    world.call_came_back(&call);
+                } else {
                     world.lost();
                 }
                 world.device = None;
@@ -322,12 +404,17 @@ impl World {
             }
             Happening::ProbeAnswers(works) => {
                 let ((name, way), _) = world.probing.take()?;
+                world.asks_on = true;
                 if works && world.on_fallback() && world.saved() == Some(&*name) {
                     world.failed.remove(&(name.clone(), way));
                     world.refused.remove(&(name.clone(), way));
+                    world.silent.remove(&(name.clone(), way));
+                    world.returns = (world.returns + 1).min(RETURN_MS.len() - 1);
+                    world.returning = true;
                 } else if world.on_fallback() && world.saved() == Some(&*name) {
                     world.failed.insert((name.clone(), way));
                     world.refused.insert((name.clone(), way));
+                    world.silent.remove(&(name.clone(), way));
                 }
                 world.waiting = world.waiting.filter(|_| world.next_attempt().is_none());
                 let call = call(&name, way);
@@ -335,6 +422,7 @@ impl World {
             }
             Happening::Frees => {
                 let (name, way) = world.stuck.pop_first()?;
+                world.call_came_back(&(name.clone(), way));
                 world.waiting = world.waiting.filter(|_| world.next_attempt().is_none());
                 let call = call(&name, way);
                 Event::Returned { call, works: false }
@@ -344,6 +432,7 @@ impl World {
                 waited = true;
                 if let Some((call, _)) = world.probing.take_if(|(_, until)| *until <= world.now) {
                     world.stuck.insert(call);
+                    world.asks_on = true;
                 }
                 if let Some(device) = world.device.as_mut()
                     && device.heard.is_some()
@@ -372,7 +461,7 @@ impl World {
             .as_ref()
             .is_some_and(|device| device.heard.is_none() && device.due <= world.now)
         {
-            world.way_failed(false);
+            world.way_unheard();
         }
         if live.is_some_and(|device| {
             device.heard.is_some() && world.now.since(device.heard_until) >= STALL_MS
@@ -396,6 +485,7 @@ impl World {
         {
             panic!("time stands still");
         }
+        world.asks_on = false;
         world.check(happening);
         Some(world)
     }
@@ -417,6 +507,7 @@ impl World {
                         "after {happening:?}"
                     );
                     self.device = Some(Device {
+                        saved: self.saved() == Some(&*device.name),
                         name: device.name.to_string(),
                         way,
                         opened: false,
@@ -427,7 +518,13 @@ impl World {
                         closing: false,
                     });
                 }
+                Effect::Forget(call) => {
+                    let gone = |name: &&str| call.device != (*name).into();
+                    assert!(self.known.iter().all(gone), "forgot {call:?}");
+                }
                 Effect::Close => {
+                    self.left();
+                    self.returning &= happening == Happening::ProbeAnswers(true);
                     let device = self.device.as_mut().expect("a stream to close");
                     assert!(!device.closing, "closed twice");
                     device.closing = true;
@@ -441,7 +538,24 @@ impl World {
                     let call = (device.name.to_string(), way);
                     assert!(self.on_fallback(), "asked in vain after {happening:?}");
                     assert_eq!(self.saved(), Some(&*device.name));
-                    assert!(self.refused.contains(&call) && !self.stuck.contains(&call));
+                    let heard = self
+                        .device
+                        .as_ref()
+                        .and_then(|device| device.heard)
+                        .unwrap();
+                    let pause = if self.silent.contains(&call) {
+                        RETURN_MS[RETURN_MS.len() - 1]
+                    } else {
+                        assert!(self.refused.contains(&call));
+                        if self.asks_on {
+                            0
+                        } else {
+                            RETURN_MS[self.returns]
+                        }
+                    };
+                    assert!(self.now.since(heard) >= pause, "asked too soon");
+                    assert!(self.deaf_returns < DEAF_RETURNS, "asked once too often");
+                    assert!(!self.stuck.contains(&call));
                     assert!(self.probing.is_none(), "asked twice at once");
                     self.probing = Some((call, self.now.after(CALL_MS)));
                 }
@@ -572,10 +686,8 @@ impl World {
         }
         assert_eq!(end.opener.status().stage, Stage::Open, "never came back");
         if end.on_fallback() {
-            assert!(
-                end.failed.iter().all(|call| call.0 != "saved"
-                    || !end.refused.contains(call)
-                    || end.stuck.contains(call)),
+            assert_eq!(
+                end.deaf_returns, DEAF_RETURNS,
                 "stayed on another microphone"
             );
         }
@@ -597,6 +709,8 @@ impl World {
             let time: i64 = number[..end].parse().unwrap();
             let oldest = if before.ends_with("patient_until: Some(Time(") {
                 0
+            } else if before.ends_with("heard: Some(Time(") && !self.silent.is_empty() {
+                -(RETURN_MS[RETURN_MS.len() - 1] as i64)
             } else {
                 -(SETTLED_MS as i64)
             };
@@ -702,6 +816,25 @@ fn a_saved_microphone_refuses_and_comes_back_in_every_order() {
             Want(1),
             Works,
             Ended,
+            ProbeAnswers(true),
+            ProbeAnswers(false),
+            ToNextWake,
+        ],
+    );
+}
+
+#[test]
+fn a_saved_microphone_hangs_or_stays_silent_and_comes_back_in_every_order() {
+    explore(
+        World::new(&["saved", "windows"]).answering_at_once(),
+        &[
+            Want(2),
+            Appears("saved"),
+            Disappears("saved"),
+            Works,
+            StaysSilent,
+            Ended,
+            Frees,
             ProbeAnswers(true),
             ProbeAnswers(false),
             ToNextWake,

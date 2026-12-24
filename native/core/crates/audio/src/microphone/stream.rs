@@ -24,12 +24,12 @@ const CLOSED: Ending = Ending {
 
 pub(super) struct News {
     pub number: u64,
-    pub call: Call,
     pub event: Event,
 }
 
 pub(super) struct Reading {
     pub number: u64,
+    pub call: Call,
     stop: Arc<AtomicBool>,
     heard_until: Arc<AtomicU64>,
 }
@@ -46,7 +46,6 @@ struct Reader {
     clock: Clock,
     news: UnboundedSender<News>,
     number: u64,
-    call: Call,
     stop: Arc<AtomicBool>,
     heard_until: Arc<AtomicU64>,
 }
@@ -81,7 +80,6 @@ impl Caller {
             clock: self.clock,
             news: self.news.clone(),
             number,
-            call: call.clone(),
             stop: stop.clone(),
             heard_until: heard_until.clone(),
         };
@@ -94,12 +92,12 @@ impl Caller {
         if let Err(ending) = spawned {
             let _ = self.news.send(News {
                 number,
-                call,
                 event: Event::Ended(ending),
             });
         }
         Reading {
             number,
+            call,
             stop,
             heard_until,
         }
@@ -109,7 +107,6 @@ impl Caller {
         let call = Call::new(&device, way);
         let answer = move |call: Call, works| News {
             number,
-            call: call.clone(),
             event: Event::Returned { call, works },
         };
         let (microphones, news) = (self.microphones.clone(), self.news.clone());
@@ -143,7 +140,6 @@ impl Reader {
     fn tell(&self, event: Event) {
         let _ = self.news.send(News {
             number: self.number,
-            call: self.call.clone(),
             event,
         });
     }

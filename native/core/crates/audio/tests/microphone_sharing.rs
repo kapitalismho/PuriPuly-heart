@@ -49,6 +49,8 @@ const REFUSING: Play = Play {
 struct Fake {
     plays: Mutex<VecDeque<Play>>,
     ways: Mutex<Vec<Way>>,
+    present: Mutex<Vec<&'static str>>,
+    changed: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     open: Arc<AtomicUsize>,
 }
 
@@ -64,6 +66,8 @@ impl Fake {
         Arc::new(Self {
             plays: Mutex::new(plays.iter().copied().collect()),
             ways: Mutex::default(),
+            present: Mutex::new(vec!["one"]),
+            changed: Mutex::default(),
             open: Arc::default(),
         })
     }
@@ -71,19 +75,28 @@ impl Fake {
     fn opened(&self) -> Vec<Way> {
         self.ways.lock().unwrap().clone()
     }
+
+    fn has(&self, present: &[&'static str]) {
+        *self.present.lock().unwrap() = present.to_vec();
+        if let Some(changed) = &*self.changed.lock().unwrap() {
+            changed();
+        }
+    }
 }
 
 impl Microphones for Fake {
     fn list(&self) -> Result<Listing, u32> {
+        let present = self.present.lock().unwrap();
+        let endpoint = |name: &&str| Endpoint {
+            id: (*name).into(),
+            name: (*name).into(),
+            label: "".into(),
+            adapter: "".into(),
+            own: None,
+        };
         Ok(Listing {
-            endpoints: vec![Endpoint {
-                id: "one".into(),
-                name: "one".into(),
-                label: "".into(),
-                adapter: "".into(),
-                own: None,
-            }],
-            default: Some("one".into()),
+            endpoints: present.iter().map(endpoint).collect(),
+            default: present.last().map(|name| (*name).into()),
             ..Listing::default()
         })
     }
@@ -108,7 +121,8 @@ impl Microphones for Fake {
         }))
     }
 
-    fn watch(&self, _: Box<dyn Fn() + Send + Sync>) -> Result<Box<dyn Send>, u32> {
+    fn watch(&self, changed: Box<dyn Fn() + Send + Sync>) -> Result<Box<dyn Send>, u32> {
+        *self.changed.lock().unwrap() = Some(changed);
         Ok(Box::new(()))
     }
 }
@@ -394,4 +408,64 @@ async fn a_voice_command_is_answered_while_talk_waits_for_a_lost_microphone() {
     assert_eq!(failure.causes.len(), 3);
     let told = Told::during(&mut talk, 2_500);
     assert_eq!(told.order.last(), Some(&Ok(25)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_microphone_is_asked_beside_the_other_one_and_returned_to() {
+    let other = Play {
+        value: 0.5,
+        ..STEADY
+    };
+    let fake = Fake::new(&[REFUSING, REFUSING, REFUSING, other, REFUSING, STEADY]);
+    fake.has(&["one", "windows"]);
+    let microphone = Microphone::start(Setup {
+        choice: Choice::saved("Windows WASAPI", "one"),
+        clock: Clock::default(),
+        microphones: fake.clone(),
+    });
+    let mut talk = microphone.open(Purpose::Talk).await.unwrap();
+    assert!(microphone.state().fallback);
+    let told = Told::during(&mut talk, 3_000);
+    assert_eq!(told.order, [Ok(50), Err(LOST), Ok(25)]);
+    assert!(!microphone.state().fallback);
+    let (all, again) = (
+        [Way::Wasapi, Way::Converted, Way::Mme],
+        [Way::Wasapi, Way::Wasapi, Way::Converted, Way::Converted],
+    );
+    assert_eq!(fake.opened(), [&all[..], &again[..]].concat());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_from_before_the_replugging_says_nothing_about_the_new_one() {
+    let hung_before = Play {
+        hangs: Some(300),
+        hangs_for: 11_000,
+        ..STEADY
+    };
+    let hangs_after = Play {
+        hangs: Some(2_300),
+        ..STEADY
+    };
+    let breaks = Play {
+        breaks: Some(1_500),
+        ..STEADY
+    };
+    let fake = Fake::new(&[hung_before, STEADY, hangs_after, breaks, STEADY]);
+    let microphone = started(&fake);
+    let mut talk = microphone.open(Purpose::Talk).await.unwrap();
+    Told::during(&mut talk, 4_400);
+    fake.has(&[]);
+    Told::during(&mut talk, 300);
+    fake.has(&["one"]);
+    Told::during(&mut talk, 8_300);
+    assert_eq!(
+        fake.opened(),
+        [
+            Way::Wasapi,
+            Way::Converted,
+            Way::Wasapi,
+            Way::Converted,
+            Way::Mme
+        ]
+    );
 }
