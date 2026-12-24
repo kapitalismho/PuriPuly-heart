@@ -100,8 +100,6 @@ export interface BrokerBindings {
   PHOTO_OPENROUTER_ENABLED?: string;
   PHOTO_OPENROUTER_LIMIT_USD?: string;
   OPENROUTER_PHOTO_GUARDRAIL_ID?: string;
-  DISCORD_FETCH?: typeof fetch;
-  SELF?: Fetcher;
   US_EGRESS?: DurableObjectNamespace;
 }
 
