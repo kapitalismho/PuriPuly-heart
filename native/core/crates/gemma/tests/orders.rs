@@ -82,13 +82,15 @@ fn prepare(gemma: &GemmaHandle, selection: Selection) {
 }
 
 async fn all_heard(gemma: &GemmaHandle) {
-    gemma.vacate(Package::LlamaCuda).await;
+    let heard = gemma.vacate(Package::LlamaCuda);
+    let heard = tokio::time::timeout(Duration::from_secs(5), heard).await;
+    assert_eq!(heard, Ok(true));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_last_order_given_counts() {
     type Order = (&'static str, fn(&GemmaHandle), Option<Selection>);
-    let orders: [Order; 5] = [
+    let orders: [Order; 6] = [
         (
             "cpu",
             |gemma| prepare(gemma, Selection::cpu()),
@@ -98,6 +100,7 @@ async fn the_last_order_given_counts() {
         ("cancel", |gemma| drop(gemma.cancel()), None),
         ("linger", |gemma| gemma.release(true), None),
         ("release", |gemma| gemma.release(false), None),
+        ("call off", |gemma| gemma.call_off(), None),
     ];
     let mut sequences = vec![Vec::new()];
     for _ in 0..4 {
@@ -212,6 +215,26 @@ async fn the_models_stop_loading_what_was_called_off() {
     prepare(&gemma, Selection::gpu(Model::E4b, "auto"));
     all_heard(&gemma).await;
     until(&models, Package::GemmaE4b, true).await;
+    gemma.call_off();
+    until(&models, Package::GemmaE4b, false).await;
+
+    let users = models.clone();
+    let download = tokio::spawn(async move { users.download(Package::GemmaE4b, None).await });
+    until(&models, Package::GemmaE4b, true).await;
+    for let_go in [|gemma| gemma.release(false), GemmaHandle::call_off] as [fn(&GemmaHandle); 2] {
+        prepare(&gemma, Selection::cpu());
+        while !matches!(gemma.status().stage, Stage::Downloading { .. }) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let_go(&gemma);
+        all_heard(&gemma).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        until(&models, Package::GemmaE4b, true).await;
+        assert!(!download.is_finished());
+    }
+    assert!(models.cancel(Package::GemmaE4b).await);
+    let ended = download.await.expect("an answer");
+    assert_eq!(ended.expect_err("cancelled").code, "cancelled");
     models.close().await;
 }
 
@@ -255,6 +278,7 @@ impl Orders {
             "large" => prepare(&self.gemma, large()),
             "cancel" => drop(self.gemma.cancel()),
             "stop" => self.gemma.release(false),
+            "call off" => self.gemma.call_off(),
             _ => self.gemma.release(true),
         }
     }

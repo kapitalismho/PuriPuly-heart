@@ -17,7 +17,7 @@ enum Input {
     Want(Choice, char),
     Unwant(bool),
     Cancel,
-    Vacate,
+    Vacate(Package),
     Close,
     Ask(Choice, char),
     Preview(char),
@@ -93,6 +93,8 @@ struct World {
     machine: Machine,
     work: Option<Work>,
     download: Option<Package>,
+    model: Option<Package>,
+    vacating: Vec<Package>,
     child: Option<Child>,
     jobs: BTreeMap<JobId, Job>,
     asked: u64,
@@ -122,6 +124,8 @@ impl World {
             machine: Machine::default(),
             work: None,
             download: None,
+            model: None,
+            vacating: Vec::new(),
             child: None,
             jobs: BTreeMap::new(),
             asked: 0,
@@ -187,7 +191,13 @@ impl World {
             }
             Input::Unwant(linger) => Event::Unwant { linger },
             Input::Cancel => Event::Cancel,
-            Input::Vacate => Event::Vacate,
+            Input::Vacate(package) => {
+                if self.vacating.contains(&package) {
+                    return None;
+                }
+                self.vacating.push(package);
+                Event::Vacate(package)
+            }
             Input::Close => {
                 self.closed = true;
                 Event::Close
@@ -323,6 +333,7 @@ impl World {
                 Effect::Fetch { model, download } => {
                     assert!(self.work.is_none() && self.child.is_none(), "{trail:?}");
                     self.work = Some(Work::Model);
+                    self.model = Some(model.package());
                     self.download = download.then(|| model.package());
                 }
                 Effect::Examine => self.work = Some(Work::Gpu),
@@ -381,6 +392,11 @@ impl World {
                 Effect::Prepared(_) => {
                     assert!(std::mem::take(&mut self.preparing), "{trail:?}");
                 }
+                Effect::Vacated(package, free) => {
+                    let asked = self.vacating.iter().position(|asked| *asked == package);
+                    self.vacating.remove(asked.expect("somebody who asked"));
+                    assert!(!(free && self.uses(package)), "{trail:?}: still in use");
+                }
                 Effect::Recovered { .. } => {}
             }
         }
@@ -429,6 +445,16 @@ impl World {
         assert!(busy <= at_once, "{trail:?}: {busy} at once");
     }
 
+    fn uses(&self, package: Package) -> bool {
+        let child = self.child.as_ref();
+        if package == Package::LlamaCuda {
+            return child.is_some_and(|child| child.route == Route::Cuda)
+                || self.work == Some(Work::Cuda);
+        }
+        child.is_some_and(|child| child.selection.model().package() == package)
+            || self.work.is_some() && self.model == Some(package)
+    }
+
     fn check(&self, input: Input) {
         let trail = &self.trail;
         let wake = self.machine.next_wake();
@@ -449,8 +475,9 @@ impl World {
             assert!(!alive, "{trail:?}: a released server stays");
             assert!(self.jobs.is_empty(), "{trail:?}");
         }
-        if input == Input::Vacate && !self.machine.is_needed() {
-            assert!(!alive && self.jobs.is_empty(), "{trail:?}: still in use");
+        for package in &self.vacating {
+            assert!(self.uses(*package), "{trail:?}: {package:?} is free");
+            assert!(!alive, "{trail:?}: nobody ends the server");
         }
         if self.machine.progress() == puripuly_gemma::machine::Progress::Off {
             assert!(self.child.is_none(), "{trail:?}: off with a server");
@@ -465,7 +492,7 @@ impl World {
     fn drain(mut self) {
         let slots = || 0..SLOTS;
         for _ in 0..DRAIN {
-            if self.jobs.is_empty() && !self.preparing {
+            if self.jobs.is_empty() && !self.preparing && self.vacating.is_empty() {
                 return;
             }
             let killed = self.child.as_ref().is_some_and(|child| child.killed);
@@ -530,7 +557,9 @@ fn starting_changing_and_stopping_in_every_order() {
             Unwant(true),
             Unwant(false),
             Cancel,
-            Vacate,
+            Vacate(Package::GemmaE4b),
+            Vacate(Package::Gemma26b),
+            Vacate(Package::LlamaCuda),
             Close,
             Ask(Gpu, 'a'),
             Withdraw,
@@ -622,7 +651,9 @@ fn long_random_runs_answer_everybody() {
             Want(Large, 'a'),
             Unwant(true),
             Cancel,
-            Vacate,
+            Vacate(Package::GemmaE4b),
+            Vacate(Package::Gemma26b),
+            Vacate(Package::LlamaCuda),
             Ask(Gpu, 'a'),
             Ask(Gpu, 'b'),
             Ask(Gpu, 'c'),

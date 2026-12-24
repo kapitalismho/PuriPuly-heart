@@ -306,6 +306,8 @@ impl Runtime for Runner {
 
     async fn prepare_gemma(&self, download: bool) -> Result<Arc<gemma::Status>, Failure> {
         self.note(format!("prepare gemma {download}"));
+        let mut open = self.0.model_open.subscribe();
+        let _ = open.wait_for(|open| *open).await;
         match self.0.model_failure.lock().unwrap().take() {
             Some(failure) => Err(failure),
             None => Ok(Arc::default()),
@@ -471,6 +473,16 @@ impl Core {
 
     fn settings_file(&self) -> std::path::PathBuf {
         self.folder.path().join("settings.json")
+    }
+
+    async fn until_recognized_by(&self, provider: &str) {
+        for _ in 0..400 {
+            if self.saved()["intent"]["stt"]["provider"] == provider {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("{} still recognizes", self.saved()["intent"]["stt"]);
     }
 
     fn saved(&self) -> Value {
@@ -1849,22 +1861,11 @@ async fn a_recognizer_that_cannot_run_gives_way_to_the_old_one_with_its_gpu() {
     )
     .await;
     assert_eq!(core.saved()["intent"]["stt"]["gpu_device_id"], "Vulkan1");
-    let kept = listening::State {
-        wanted: true,
-        phase: listening::Phase::On,
-        kept: true,
-        ..listening::State::default()
-    };
+    let kept = refused(&core.saved());
     core.control
         .notice(Notice::Listening(Channel::Own, kept.clone()));
-    for _ in 0..400 {
-        if core.saved()["intent"]["stt"]["provider"] == "local_qwen_gpu" {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    core.until_recognized_by("local_qwen_gpu").await;
     let saved = core.saved();
-    assert_eq!(saved["intent"]["stt"]["provider"], "local_qwen_gpu");
     assert_eq!(saved["intent"]["stt"]["gpu_device_id"], "Vulkan0");
     assert_eq!(saved["intent"]["overlay"]["show_translation"], false);
 
@@ -1874,6 +1875,88 @@ async fn a_recognizer_that_cannot_run_gives_way_to_the_old_one_with_its_gpu() {
     core.submit("settings.apply", shows(false), "last").await;
     let saved = core.saved();
     assert_eq!(saved["intent"]["stt"]["provider"], "local_qwen_gpu");
+}
+
+fn refused(settings: &Value) -> listening::State {
+    let settings = Settings::from_json(settings.as_object().unwrap()).unwrap();
+    let hearer = listening::Hearer::new(&settings, Channel::Own);
+    let plan = listening::Plan {
+        keys: Ok(Vec::new()),
+        ear: listening::ear(&settings, Channel::Own, &hearer),
+        source: listening::Source::new(&settings, Channel::Own),
+        hearer,
+    };
+    listening::State {
+        wanted: true,
+        phase: listening::Phase::On,
+        refused: Some(Arc::new(plan)),
+        ..listening::State::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_recognizers_that_cannot_run_give_way_to_the_first_and_the_new_language_stays() {
+    let old = local(puripuly_settings::SttProvider::LocalQwenGpu, "Vulkan0");
+    let core = Core::start(old, Some(KEY)).await;
+    core.submit("capture.set", capture("self", true), "talk")
+        .await;
+    let first = core.saved();
+    let mut refusals = Vec::new();
+    for (number, change) in [
+        changes("stt.provider", "local_cohere_gpu"),
+        changes("languages", json!({ "source": "ja" })),
+        changes("stt.provider", "local_cpu_auto"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let changed = core
+            .submit("settings.apply", change, &number.to_string())
+            .await;
+        assert_eq!(changed["status"], "applied", "{changed}");
+        refusals.push(refused(&core.saved()));
+    }
+    let last = refusals.pop().unwrap();
+    for state in refusals {
+        core.control.notice(Notice::Listening(Channel::Own, state));
+    }
+    core.submit(
+        "settings.apply",
+        changes("overlay.translation.enabled", false),
+        "other",
+    )
+    .await;
+    let provider = |saved: &Value| saved["intent"]["stt"]["provider"].clone();
+    assert_eq!(provider(&core.saved()), "local_cpu_auto");
+    core.control.notice(Notice::Listening(Channel::Own, last));
+    core.until_recognized_by("local_qwen_gpu").await;
+    let saved = core.saved();
+    assert_eq!(saved["intent"]["languages"]["source_language"], "ja");
+    assert_eq!(saved["intent"]["overlay"]["show_translation"], false);
+
+    core.control
+        .notice(Notice::Listening(Channel::Own, refused(&saved)));
+    let language = |saved: &Value| saved["intent"]["languages"]["source_language"].clone();
+    for _ in 0..400 {
+        if language(&core.saved()) == language(&first) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let ends = core.saved();
+    assert_eq!(language(&ends), language(&first));
+    assert_eq!(provider(&ends), "local_qwen_gpu");
+    core.control
+        .notice(Notice::Listening(Channel::Own, refused(&ends)));
+    core.submit(
+        "settings.apply",
+        changes("overlay.translation.enabled", true),
+        "last",
+    )
+    .await;
+    let last = core.saved();
+    assert_eq!(last["intent"]["stt"], ends["intent"]["stt"]);
+    assert_eq!(last["intent"]["languages"], ends["intent"]["languages"]);
 }
 
 fn heard(level: f64) -> listening::Reading {
@@ -2287,6 +2370,15 @@ async fn a_probe_never_starts_gemma() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancelled_preparation_of_gemma_is_no_failure() {
     let core = Core::start(gemma_on_the_cpu(), Some(KEY)).await;
+    core.runner.0.model_open.send_replace(false);
+    let asked = json!({ "name": "gemma.prepare", "values": {}, "request_id": "early" });
+    let accepted = core.ask("submit", asked).await["result"].clone();
+    core.runner.until_called("prepare gemma true").await;
+    let operation = json!({ "operation_id": accepted["operation_id"] });
+    let told = core.ask("cancel", operation).await["result"].clone();
+    assert_eq!(told["status"], "cancelled", "{told}");
+    assert!(told.get("cancellation").is_none(), "{told}");
+    core.runner.0.model_open.send_replace(true);
     *core.runner.0.model_failure.lock().unwrap() = Some(failure("model_assets.cancelled"));
     let told = core.submit("gemma.prepare", json!({}), "prepare").await;
     assert_eq!(told["status"], "cancelled", "{told}");

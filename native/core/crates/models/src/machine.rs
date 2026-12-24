@@ -40,6 +40,7 @@ pub enum Event {
     Work(Package, Job),
     Cancel(Package),
     Pause(Package),
+    Abandon(Package),
     Delete(Package),
     Damaged(Package),
     Refresh,
@@ -143,6 +144,7 @@ struct Item {
     failure: Option<Arc<Failure>>,
     doing: Doing,
     next: Option<Next>,
+    by_user: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -160,6 +162,7 @@ impl Machine {
             failure: None,
             doing: Doing::Checking,
             next: None,
+            by_user: false,
         };
         Self {
             items: packages
@@ -212,12 +215,14 @@ impl Machine {
                 );
                 if !joins && item.next.is_none() {
                     item.next = Some(Next::Obtain);
+                    item.by_user = false;
                 }
             }
             Event::Work(package, job) => {
                 let item = self.item(package);
                 item.failure = None;
                 item.next = Some(Next::Work(job));
+                item.by_user = true;
                 self.queue.push_back(package);
             }
             Event::Delete(package) => {
@@ -227,11 +232,8 @@ impl Machine {
                 self.queue.push_back(package);
             }
             Event::Cancel(package) => self.cancel(package, Partial::Discard, &mut effects),
-            Event::Pause(package) => {
-                if self.items[&package].cancellable() {
-                    self.cancel(package, Partial::Keep, &mut effects);
-                }
-            }
+            Event::Pause(package) => self.let_go(package, Partial::Keep, &mut effects),
+            Event::Abandon(package) => self.let_go(package, Partial::Discard, &mut effects),
             Event::Damaged(package) => {
                 let item = self.item(package);
                 if item.found == Found::Whole {
@@ -314,6 +316,13 @@ impl Machine {
         self.items
             .get_mut(&package)
             .expect("the machine knows every package")
+    }
+
+    fn let_go(&mut self, package: Package, partial: Partial, effects: &mut Vec<Effect>) {
+        let item = &self.items[&package];
+        if item.cancellable() && !item.by_user {
+            self.cancel(package, partial, effects);
+        }
     }
 
     fn cancel(&mut self, package: Package, partial: Partial, effects: &mut Vec<Effect>) {

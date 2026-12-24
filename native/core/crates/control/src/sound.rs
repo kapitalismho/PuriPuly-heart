@@ -122,16 +122,22 @@ impl Sound {
         }
     }
 
-    pub fn set(&mut self, channel: Channel, state: State) {
-        match channel {
-            Channel::Own => {
-                if state.settled() {
-                    self.told_talk = state.wanted;
-                }
-                self.talk = state;
-            }
-            Channel::Peer => self.listen = state,
+    pub fn set(&mut self, channel: Channel, state: State) -> bool {
+        let state = State {
+            serving: None,
+            refused: None,
+            ..state
+        };
+        if channel == Channel::Own && state.settled() {
+            self.told_talk = state.wanted;
         }
+        let known = match channel {
+            Channel::Own => &mut self.talk,
+            Channel::Peer => &mut self.listen,
+        };
+        let moved = *known != state;
+        *known = state;
+        moved
     }
 
     fn never_restore(&mut self, channel: Channel) {

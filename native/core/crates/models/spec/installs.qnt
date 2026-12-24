@@ -7,6 +7,7 @@ module installs {
     doing: str,
     stopping: str,
     wants: bool,
+    byUser: bool,
     closing: bool,
     known: str,
     told: str,
@@ -56,7 +57,7 @@ module installs {
   action init = all {
     c' = {
       installed: "none", staged: "none", backup: "none", doomed: false, doing: "off", stopping: "no",
-      wants: false, closing: false, known: "none", told: "off",
+      wants: false, byUser: false, closing: false, known: "none", told: "off",
     },
     hadWhole' = false,
     hurt' = false,
@@ -81,9 +82,14 @@ module installs {
   action someoneAsks = all {
     Set("starting", "idle", "working").contains(c.doing), not(c.closing),
     becomes(
-      if (c.doing == "idle") { ...c, wants: true }.rest()
-      else if (c.doing == "working" and c.stopping == "no") c
-      else { ...c, wants: true }),
+      if (c.doing == "idle") { ...c, wants: true, byUser: false }.rest()
+      else if (c.doing == "working" and c.stopping == "no" or c.wants) c
+      else { ...c, wants: true, byUser: false }),
+  }
+
+  action userDownloads = all {
+    c.doing == "idle", c.installed != "whole",
+    becomes({ ...c, doing: "working", byUser: true }),
   }
 
   action partArrives = all {
@@ -116,9 +122,15 @@ module installs {
     becomes({ ...c, wants: false, stopping: if (c.doing == "working" and c.stopping == "no") "discard" else c.stopping }),
   }
 
-  action nobodyNeedsItNow = all {
-    c.doing == "working" and c.stopping == "no" or c.wants,
-    becomes({ ...c, wants: false, stopping: if (c.doing == "working" and c.stopping == "no") "keep" else c.stopping }),
+  action nobodyNeedsItNow = {
+    nondet forever = Set(true, false).oneOf()
+    val how = if (forever) "discard" else "keep"
+    all {
+      c.doing == "working" and c.stopping == "no" or c.wants,
+      becomes(
+        if (c.byUser) c
+        else { ...c, wants: false, stopping: if (c.doing == "working" and c.stopping == "no") how else c.stopping }),
+    }
   }
 
   action userCloses = all {
@@ -182,7 +194,7 @@ module installs {
     all {
       c.doing != "off",
       c' = {
-        ...c, doing: "off", told: "off", stopping: "no", wants: false, closing: false,
+        ...c, doing: "off", told: "off", stopping: "no", wants: false, byUser: false, closing: false,
         backup: if (halved and c.nextMove() == "drop backup") "part" else c.backup,
       },
       hadWhole' = hadWhole, hurt' = hurt, released' = false,
@@ -190,13 +202,13 @@ module installs {
   }
 
   action step = any {
-    appStarts, startEnds, filesMove, someoneAsks, partArrives, lastPartArrives, workSucceeds, workFails, workStops,
+    appStarts, startEnds, filesMove, someoneAsks, userDownloads, partArrives, lastPartArrives, workSucceeds, workFails, workStops,
     userCancels, nobodyNeedsItNow, userCloses, userDeletes, modelIsReleased, folderIsRemoved, removalEnds, userLooksAgain, filesAreHurt,
     stagingIsHurt, processDies,
   }
 
   action downloadStep = any {
-    appStarts, startEnds, filesMove, someoneAsks, partArrives, lastPartArrives, workSucceeds, workStops,
+    appStarts, startEnds, filesMove, someoneAsks, userDownloads, partArrives, lastPartArrives, workSucceeds, workStops,
     nobodyNeedsItNow, filesAreHurt, stagingIsHurt, processDies,
   }
 
@@ -208,7 +220,8 @@ module installs {
     val end = range(0, 4).foldl(c, (w, _) => if (w.nextMove() == "none") w else w.moved())
     end.nextMove() == "none" and end.backup == "none"
   }
-  val safe = and { installedIsWhole, wholeIsNeverLost, nothingIsLeft, removedOnlyWhenReleased, movesEnd }
+  val theUsersWorkGoesOn = c.byUser and c.stopping == "keep" implies c.closing
+  val safe = and { theUsersWorkGoesOn, installedIsWhole, wholeIsNeverLost, nothingIsLeft, removedOnlyWhenReleased, movesEnd }
 
   val replacedAfterCrash = c.doing == "starting" and c.staged == "whole" and c.backup != "none"
   val restored = c.doing == "starting" and c.nextMove() == "restore"

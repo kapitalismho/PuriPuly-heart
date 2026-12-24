@@ -31,7 +31,8 @@ impl<R: Runtime> Shared<R> {
             }
             Notice::ReadingsChanged => core.redraw = true,
             Notice::Listening(channel, state) => {
-                let kept = state.kept;
+                let refused = state.refused.clone();
+                let replaced = core.replaced.moved(channel, &state, &core.settings);
                 let circumstances = Circumstances {
                     channel: Some(channel),
                     ..Circumstances::default()
@@ -40,12 +41,11 @@ impl<R: Runtime> Shared<R> {
                 for failure in troubles.chain(state.voices.iter().map(|voice| &voice.failure)) {
                     self.failures.report_as(failure, &circumstances);
                 }
-                if *core.sound.of(channel) != state {
-                    core.sound.set(channel, state);
+                if core.sound.set(channel, state) {
                     core.events.publish(Happened::Capture { channel });
                 }
-                if kept {
-                    core.put_back_replaced();
+                if let Some(refused) = refused.filter(|_| replaced) {
+                    core.put_back(channel, refused);
                 }
             }
             Notice::Level(..) => {}

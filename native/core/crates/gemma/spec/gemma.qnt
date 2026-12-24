@@ -34,6 +34,8 @@ module gemma {
     wanted: int,
     wantedModel: int,
     pending: bool,
+    failed: bool,
+    vacating: Set[int],
     queue: List[Job],
     slots: int -> Slot,
     uses: int,
@@ -91,7 +93,7 @@ module gemma {
   }
   pure def disappoint(s: Core): Core = {
     val refused = s.refuse()
-    if (s.pending) { ...refused.tell("not prepared", -1), pending: false } else refused
+    if (s.pending) { ...refused.tell("not prepared", -1), pending: false, failed: true } else refused
   }
 
   pure def start(s: Core, route: str): Core =
@@ -119,7 +121,7 @@ module gemma {
 
   pure def release(s: Core, partial: str): Core = {
     val refused = s.disappoint()
-    { ...refused, wanted: -1 }.abandon(partial)
+    { ...refused, wanted: -1, failed: false }.abandon(partial)
   }
 
   pure def doubt(s: Core, at: int): Core = {
@@ -257,7 +259,14 @@ module gemma {
       { ...s.tell("fetch", model), phase: "model", model: model, loading: if (s.pending) model else -1 }
     else s
 
-  pure def settle(before: Core): Core = {
+  pure def turnAway(s: Core): Core = {
+    val leaves = s.vacating.filter(model => not(s.needs(model)))
+    val told = s.queue.foldl(s, (t, job) => if (leaves.contains(job.model)) t.tell("failed", job.id) else t)
+    { ...told, queue: s.queue.select(job => not(leaves.contains(job.model))) }
+  }
+
+  pure def settle(asked: Core): Core = {
+    val before = asked.turnAway()
     val aim = before.target()
     val stale = before.queue.select(job => job.model != aim)
     val s = {
@@ -275,8 +284,18 @@ module gemma {
       }
       else if (s.phase == "up") s.handOut()
       else s
-    moved.linger()
+    moved.linger().vacate()
   }
+
+  pure def needs(s: Core, model: int): bool = s.wanted >= 0 and not(s.failed) and s.wantedModel == model
+  pure def vacate(s: Core): Core = Set(SMALL, LARGE).fold(s, (t, model) => {
+    val uses = t.phase != "off" and t.model == model
+    val rest = { ...t, vacating: t.vacating.exclude(Set(model)) }
+    if (not(t.vacating.contains(model))) t
+    else if (t.needs(model) or uses and t.phase == "stuck") rest.tell("in use", model)
+    else if (uses) t
+    else rest.tell("free", model)
+  })
 
   pure def least(times: Set[int]): int =
     times.filter(time => time >= 0).fold(-1, (best, time) => if (best < 0 or time < best) time else best)
@@ -355,7 +374,7 @@ module gemma {
   action init = all {
     c' = {
       phase: "off", left: -1, route: "vulkan", after: "", leaving: "", model: -1, loading: -1,
-      wanted: -1, wantedModel: -1, pending: false,
+      wanted: -1, wantedModel: -1, pending: false, failed: false, vacating: Set(),
       queue: [], slots: SLOTS.mapBy(_ => EMPTY), uses: 0, unused: -1, told: Set(),
     },
     seen' = { phase: "off", wakes: -1, preparing: false, serves: false, owed: Set(), told: Set() },
@@ -380,17 +399,24 @@ module gemma {
     all {
       chosen' = model,
       numbered' = numbered,
-      happens({ ...begun, wanted: who, wantedModel: model, pending: true }, lives, works, looks),
+      happens({ ...begun, wanted: who, wantedModel: model, pending: true, failed: false }, lives, works, looks),
     }
   }
 
   action userStops = {
     nondet waits = Set(true, false).oneOf()
     val released = if (not(waits) or c.pending) c.quiet().release("keep") else c.quiet()
-    all { c.wanted >= 0, event({ ...released, wanted: -1 }) }
+    all { c.wanted >= 0, event({ ...released, wanted: -1, failed: false }) }
   }
 
   action userCancels = all { c.pending, event(c.quiet().release("discard")) }
+
+  action userDeletes = {
+    nondet model = Set(SMALL, LARGE).oneOf()
+    val unneeded = c.phase != "off" and c.model == model and (c.wanted < 0 or c.failed)
+    val left = if (unneeded) c.quiet().abandon("keep") else c.quiet()
+    all { not(c.vacating.contains(model)), event({ ...left, vacating: left.vacating.union(Set(model)) }) }
+  }
 
   action sentenceEnds = {
     nondet who = CHANNELS.oneOf()
@@ -512,7 +538,7 @@ module gemma {
   }
 
   action step = any {
-    userPrepares, userStops, userCancels, sentenceEnds, requestIsDropped, filesCome, serverStarts, serverDies,
+    userPrepares, userStops, userCancels, userDeletes, sentenceEnds, requestIsDropped, filesCome, serverStarts, serverDies,
     serverTakes, serverAnswers, serverLeaves, serverShows, timePasses,
   }
 
@@ -544,11 +570,15 @@ module gemma {
     SLOTS.exists(at => c.slots.get(at).doing == "free" and c.slots.get(at).holds == job.who)).length() == 0
   val onlyTheWantedLoads = loads.forall(model => c.phase == "model" and model == c.model and c.wanted >= 0)
   val oneModelIsAsked = c.owedOf().forall(job => job.model == c.target() or c.wanted < 0 and job.model == c.model)
+  val aDeleteWaitsOnlyForTheEnd = c.vacating.forall(model => c.model == model and Set("model", "gpu", "starting", "stopping").contains(c.phase))
+  val freedAfterTheEnd = Set(SMALL, LARGE).forall(model =>
+    c.told.contains(("free", model)) implies c.phase == "off" or c.model != model)
   val doubtEnds = c.leaving != "" implies SLOTS.exists(at => c.slots.get(at).isBusy())
 
   val safe = and {
     oneServer, slotsAreAlone, notTooMany, requestsWaitForSomething, servedFromItsPrefix, unusedEnds, offIsOff,
     aFreeSlotIsUsed, aReadySlotIsUsed, onlyTheWantedLoads, oneModelIsAsked, doubtEnds,
+    aDeleteWaitsOnlyForTheEnd, freedAfterTheEnd,
   }
 
   val answersTwo = SLOTS.filter(at => c.slots.get(at).doing == "answering").size() == 2
@@ -557,6 +587,7 @@ module gemma {
   val fellBack = c.phase == "up" and c.route == "cpu"
   val drains = c.phase == "up" and c.leaving != ""
   val loadsAgain = c.told.exists(word => word._1 == "keep") and c.told.exists(word => word._1 == "fetch")
+  val goesOnWithTheOther = c.told.exists(word => word._1 == "free") and c.told.exists(word => word._1 == "fetch")
   val getsStuck = c.phase == "stuck"
 }
 
@@ -570,7 +601,7 @@ module real {
 module orders {
   type Seen = { wanted: str }
 
-  pure val ORDERS = Set("small", "large", "cancel", "stop", "leave")
+  pure val ORDERS = Set("small", "large", "cancel", "call off", "stop", "leave")
 
   var given: List[str]
   var seen: Seen

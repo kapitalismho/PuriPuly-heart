@@ -44,7 +44,7 @@ pub enum Event {
     Want(Wanted),
     Unwant { linger: bool },
     Cancel,
-    Vacate,
+    Vacate(Package),
     Ask(Job),
     Withdraw(JobId),
     Fetched(Result<(), Trouble>),
@@ -79,6 +79,7 @@ pub enum Effect {
     Look(SlotId),
     Answer(JobId, Result<Arc<Reply>, Trouble>),
     Prepared(Result<(), Trouble>),
+    Vacated(Package, bool),
     Recovered {
         trouble: Trouble,
         route: Route,
@@ -150,6 +151,7 @@ pub struct Machine {
     cuda_broke: Option<Selection>,
     demand: Option<Demand>,
     queue: VecDeque<Job>,
+    vacating: Vec<Package>,
     unused_since: Option<Time>,
     outcome: Outcome,
     closing: bool,
@@ -169,6 +171,7 @@ impl Default for Machine {
             cuda_broke: None,
             demand: None,
             queue: VecDeque::new(),
+            vacating: Vec::new(),
             unused_since: None,
             outcome: Outcome::None,
             closing: false,
@@ -220,10 +223,6 @@ impl Machine {
         &self.outcome
     }
 
-    pub fn is_off(&self) -> bool {
-        self.phase == Phase::Off
-    }
-
     pub fn is_closed(&self) -> bool {
         self.closing && matches!(self.phase, Phase::Off | Phase::Stopping { until: None, .. })
     }
@@ -256,12 +255,12 @@ impl Machine {
                     self.outcome = Outcome::Cancelled;
                 }
             }
-            Event::Vacate => {
-                if !self.is_needed() {
-                    self.refuse(|_| true, &Trouble::Released, &mut effects);
+            Event::Vacate(package) => {
+                if self.uses(package) && !self.is_needed() {
                     self.abandon(now, &Trouble::Released, &mut effects);
                     self.cuda_broke = None;
                 }
+                self.vacating.push(package);
             }
             Event::Ask(job) => {
                 let before = self
@@ -312,7 +311,41 @@ impl Machine {
         }
         self.overdue(now, &mut effects);
         self.settle(now, &mut effects);
+        self.vacate(&mut effects);
         effects
+    }
+
+    fn uses(&self, package: Package) -> bool {
+        match (package, &self.phase) {
+            (Package::LlamaCuda, Phase::Off) => false,
+            (Package::LlamaCuda, Phase::Getting(work)) => *work == Work::Cuda,
+            (Package::LlamaCuda, _) => self.route == Route::Cuda,
+            _ => self
+                .setup()
+                .is_some_and(|setup| setup.model().package() == package),
+        }
+    }
+
+    fn needs(&self, package: Package) -> bool {
+        let wanted = self.wanted().filter(|_| self.is_needed());
+        wanted.is_some_and(|wanted| match package {
+            Package::LlamaCuda => self.uses(package) && wanted.selection.device().is_some(),
+            _ => wanted.selection.model().package() == package,
+        })
+    }
+
+    fn vacate(&mut self, effects: &mut Vec<Effect>) {
+        let stuck = matches!(self.phase, Phase::Stopping { until: None, .. });
+        for package in std::mem::take(&mut self.vacating) {
+            let uses = self.uses(package);
+            if self.needs(package) || uses && stuck {
+                effects.push(Effect::Vacated(package, false));
+            } else if uses {
+                self.vacating.push(package);
+            } else {
+                effects.push(Effect::Vacated(package, true));
+            }
+        }
     }
 
     fn want(&mut self, wanted: Wanted, effects: &mut Vec<Effect>) {
@@ -444,6 +477,13 @@ impl Machine {
     }
 
     fn settle(&mut self, now: Time, effects: &mut Vec<Effect>) {
+        let leaving = self.vacating.iter().copied();
+        for package in leaving.collect::<Vec<_>>() {
+            if !self.needs(package) {
+                let uses = |job: &Job| job.selection.model().package() == package;
+                self.refuse(uses, &Trouble::Released, effects);
+            }
+        }
         let target = self.target().cloned();
         if let Some(current) = &target {
             self.refuse(

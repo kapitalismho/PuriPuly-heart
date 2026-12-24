@@ -1,6 +1,5 @@
 use std::path::PathBuf;
-use std::pin::{Pin, pin};
-use std::task::{Context, Waker};
+use std::pin::Pin;
 
 use puripuly_base::{Failure, FailureCategory};
 use puripuly_models::{ModelsHandle, Package, Status};
@@ -56,8 +55,7 @@ impl Files for ModelsHandle {
 
     fn stop(&self, package: Package, for_good: bool) {
         if for_good {
-            let mut asked = pin!(self.cancel(package));
-            let _ = asked.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+            self.abandon(package);
         } else {
             self.pause(package);
         }
@@ -66,7 +64,7 @@ impl Files for ModelsHandle {
     fn progress(&self, package: Package) -> Option<Found> {
         match self.snapshot().of(package).status {
             Status::Downloading { percent } => Some(Found::Downloading { percent }),
-            Status::Preparing => Some(Found::Working),
+            Status::Preparing | Status::Importing { .. } => Some(Found::Working),
             _ => None,
         }
     }

@@ -172,6 +172,10 @@ impl ModelsHandle {
         let _ = self.requests.send(Request::Tell(Event::Pause(package)));
     }
 
+    pub fn abandon(&self, package: Package) {
+        let _ = self.requests.send(Request::Tell(Event::Abandon(package)));
+    }
+
     pub fn damaged(&self, package: Package) {
         let _ = self.requests.send(Request::Tell(Event::Damaged(package)));
     }

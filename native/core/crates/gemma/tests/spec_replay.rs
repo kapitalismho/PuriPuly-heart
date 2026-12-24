@@ -119,6 +119,9 @@ impl Room {
                 Effect::Prepared(Ok(())) => ("prepared", -1),
                 Effect::Prepared(Err(Trouble::Superseded)) => ("superseded", -1),
                 Effect::Prepared(Err(_)) => ("not prepared", -1),
+                Effect::Vacated(package, free) => {
+                    (if free { "free" } else { "in use" }, number(package))
+                }
                 Effect::Recovered { .. } => continue,
             };
             self.told.insert((what.to_owned(), whom));
@@ -172,6 +175,7 @@ impl Driver for Room {
             },
             userStops(waits: bool) => self.send(Event::Unwant { linger: waits }),
             userCancels => self.send(Event::Cancel),
+            userDeletes(model: u64) => self.send(Event::Vacate(selection(model).model().package())),
             sentenceEnds(who: u64) => {
                 let id = self.numbered;
                 self.numbered += 1;

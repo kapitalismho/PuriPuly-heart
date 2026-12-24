@@ -118,22 +118,6 @@ pub(crate) fn moves_gpus(before: &Settings, after: &Settings) -> bool {
     needs_gpus(after) && of(before) != of(after)
 }
 
-pub(crate) fn moves_local_recognition(
-    before: &Settings,
-    after: &Settings,
-    channel: Channel,
-) -> bool {
-    let (Hearer::Recognizer(old), Hearer::Recognizer(new)) =
-        (Hearer::new(before, channel), Hearer::new(after, channel))
-    else {
-        return false;
-    };
-    let local = |hearer: &puripuly_listening::Description| {
-        matches!(hearer.service, puripuly_listening::Service::Local { .. })
-    };
-    old != new && (local(&old) || local(&new))
-}
-
 fn percent(status: Kept) -> Option<u8> {
     match status {
         Kept::Downloading { percent } | Kept::Importing { percent } => Some(percent),
@@ -812,6 +796,7 @@ pub(crate) fn prepare_gemma<R: Runtime>() -> Plan<R> {
             }
         })
     })
+    .cancellable()
 }
 
 pub(crate) fn cancel_gemma<R: Runtime>() -> Plan<R> {

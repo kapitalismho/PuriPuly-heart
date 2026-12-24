@@ -102,6 +102,7 @@ enum Request {
     Prepare(Wanted, Preparing),
     Release { linger: bool },
     Cancel(oneshot::Sender<bool>),
+    CallOff,
     Ask(Asked),
     Withdraw(JobId),
     Vacate(Package, oneshot::Sender<bool>),
@@ -222,6 +223,10 @@ impl GemmaHandle {
         async { answer.await.unwrap_or(false) }
     }
 
+    pub fn call_off(&self) {
+        let _ = self.requests.send(Request::CallOff);
+    }
+
     pub fn vacate(&self, package: Package) -> impl Future<Output = bool> + Send + use<> {
         let (reply, answer) = oneshot::channel();
         let _ = self.requests.send(Request::Vacate(package, reply));
@@ -330,7 +335,7 @@ struct Owner {
     asked: BTreeMap<JobId, Asked>,
     preparing: Vec<Preparing>,
     arriving: Option<Preparing>,
-    vacating: Vec<oneshot::Sender<bool>>,
+    vacating: Vec<(Package, oneshot::Sender<bool>)>,
     closing: Vec<oneshot::Sender<()>>,
     replies: Vec<Box<dyn FnOnce() + Send>>,
     failure: Option<Arc<Failure>>,
@@ -430,33 +435,17 @@ impl Owner {
                 self.asked.remove(&job);
                 self.apply(Event::Withdraw(job));
             }
-            Request::Vacate(package, reply) => self.vacate(package, reply),
+            Request::CallOff if self.machine.is_preparing() => self.apply(Event::Cancel),
+            Request::CallOff => self.apply(Event::Unwant { linger: false }),
+            Request::Vacate(package, reply) => {
+                self.vacating.push((package, reply));
+                self.apply(Event::Vacate(package));
+            }
             Request::Close(reply) => {
                 self.closing.push(reply);
                 self.apply(Event::Close);
             }
         }
-    }
-
-    fn vacate(&mut self, package: Package, reply: oneshot::Sender<bool>) {
-        let needed = |selection: &Selection| match package {
-            Package::LlamaCuda => self.uses_cuda(),
-            package => selection.model().package() == package,
-        };
-        let wanted = self.machine.wanted().filter(|_| self.machine.is_needed());
-        if wanted.is_some_and(|wanted| needed(&wanted.selection)) {
-            self.reply(reply, false);
-        } else if self.machine.setup().is_some_and(needed) {
-            self.vacating.push(reply);
-            self.apply(Event::Vacate);
-        } else {
-            self.reply(reply, true);
-        }
-    }
-
-    fn uses_cuda(&self) -> bool {
-        self.machine.progress() == Progress::Getting(Work::Cuda)
-            || !self.machine.is_off() && self.machine.route() == Route::Cuda
     }
 
     fn hear(&mut self, news: News) {
@@ -555,11 +544,6 @@ impl Owner {
         for effect in self.machine.on_event(self.clock.now(), event) {
             self.carry_out(effect);
         }
-        if self.machine.is_off() {
-            for reply in std::mem::take(&mut self.vacating) {
-                self.reply(reply, true);
-            }
-        }
     }
 
     fn carry_out(&mut self, effect: Effect) {
@@ -620,6 +604,17 @@ impl Owner {
                 let waiting = std::mem::take(&mut self.preparing);
                 for reply in waiting.into_iter().chain(newest.flatten()) {
                     self.reply(reply, result.clone());
+                }
+            }
+            Effect::Vacated(package, free) => {
+                let waiting = std::mem::take(&mut self.vacating);
+                let (told, waiting) = waiting
+                    .into_iter()
+                    .partition(|(asked, _)| *asked == package);
+                self.vacating = waiting;
+                let told: Vec<_> = told;
+                for (_, reply) in told {
+                    self.reply(reply, free);
                 }
             }
             Effect::Recovered {

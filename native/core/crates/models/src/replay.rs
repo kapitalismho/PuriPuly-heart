@@ -8,7 +8,7 @@ use serde::Deserialize;
 use tempfile::TempDir;
 
 use crate::catalog::{Asset, Item, Kind, Model, Package, Source};
-use crate::machine::{Effect, End, Event, Found, Machine, Partial, Settled, Status};
+use crate::machine::{Effect, End, Event, Found, Job, Machine, Partial, Settled, Status};
 use crate::place::{Move, Place, inspect, next_move};
 use crate::receipt;
 
@@ -181,7 +181,15 @@ impl Driver for Room {
                 self.ends(End::Stopped)?;
             },
             userCancels => { self.send(Event::Cancel(PACKAGE))?; },
-            nobodyNeedsItNow => { self.send(Event::Pause(PACKAGE))?; },
+            userDownloads => {
+                let job = Job::Fetch { source: None };
+                let effects = self.send(Event::Work(PACKAGE, job.clone()))?;
+                anyhow::ensure!(effects == [Effect::Start(PACKAGE, job)]);
+            },
+            nobodyNeedsItNow(forever: bool) => {
+                let event = if forever { Event::Abandon(PACKAGE) } else { Event::Pause(PACKAGE) };
+                self.send(event)?;
+            },
             userCloses => { self.send(Event::Close)?; },
             userDeletes => {
                 let effects = self.send(Event::Delete(PACKAGE))?;

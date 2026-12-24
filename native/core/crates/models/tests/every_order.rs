@@ -20,6 +20,7 @@ struct World {
     checks: BTreeSet<Package>,
     outside: BTreeMap<Package, Outside>,
     waiting: BTreeSet<Package>,
+    users: BTreeSet<Package>,
     closing: bool,
 }
 
@@ -38,6 +39,7 @@ impl World {
             checks: packages.iter().copied().collect(),
             outside: BTreeMap::new(),
             waiting: BTreeSet::new(),
+            users: BTreeSet::new(),
             closing: false,
         }
     }
@@ -83,6 +85,9 @@ impl World {
             Event::Close => world.closing = true,
             _ => {}
         }
+        if let Event::Work(package, _) = event {
+            world.users.insert(*package);
+        }
         for effect in world.machine.on_event(event.clone()) {
             world.does(&effect, event);
         }
@@ -106,8 +111,8 @@ impl World {
                 self.outside.insert(*package, work);
             }
             Effect::Stop(package, partial) => {
-                let by_the_user = matches!(event, Event::Cancel(_));
-                assert_eq!(*partial == Partial::Discard, by_the_user, "{context}");
+                let for_good = matches!(event, Event::Cancel(_) | Event::Abandon(_));
+                assert_eq!(*partial == Partial::Discard, for_good, "{context}");
                 let before = self
                     .outside
                     .insert(*package, Outside::Works { stopping: true });
@@ -127,6 +132,9 @@ impl World {
             }
             Effect::Settle(package, _) => {
                 assert!(self.waiting.remove(package), "nobody waits: {context}");
+                let users = self.users.remove(package);
+                let let_go = matches!(event, Event::Pause(_) | Event::Abandon(_));
+                assert!(!(users && let_go), "the user's own work: {context}");
             }
         }
     }
@@ -158,7 +166,9 @@ impl World {
         if let Event::Cancel(package) = event {
             assert!(!self.waiting.contains(package), "{package:?} still waits");
         }
-        if let Event::Pause(package) = event {
+        if let Event::Pause(package) | Event::Abandon(package) = event
+            && !self.users.contains(package)
+        {
             let goes_on = Some(&Outside::Works { stopping: false });
             assert_ne!(self.outside.get(package), goes_on, "{package:?} goes on");
         }
@@ -173,6 +183,7 @@ fn explore(packages: &[Package]) {
             Event::Work(package, Job::Fetch { source: None }),
             Event::Cancel(package),
             Event::Pause(package),
+            Event::Abandon(package),
             Event::Damaged(package),
             Event::Delete(package),
             Event::Checked(package, Found::Missing),
