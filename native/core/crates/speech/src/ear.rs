@@ -21,32 +21,20 @@ const LOOK_MS: u64 = 50;
 const GAP_MS: u64 = 200;
 const QUIET_MS: u64 = 10_000;
 
-#[derive(Clone, Debug, Default)]
-pub struct Timeline(Arc<AtomicU64>);
-
-impl Timeline {
-    fn resume(&self) -> Position {
-        match self.0.load(Ordering::Acquire) {
-            0 => Position(0),
-            reached => Position(reached + BLOCK as u64),
-        }
-    }
-
-    fn reached(&self, position: Position) {
-        self.0.fetch_max(position.0, Ordering::AcqRel);
-    }
+#[derive(Debug)]
+pub struct Timeline {
+    channel: Channel,
+    numbers: Numbers,
+    clock: Clock,
+    reached: Arc<AtomicU64>,
 }
 
 pub struct Setup {
-    pub channel: Channel,
     pub source: Box<dyn SoundSource>,
     pub settings: Settings,
     pub mute: Mute,
     pub silero: Silero,
     pub smart_turn: Option<SmartTurn>,
-    pub numbers: Numbers,
-    pub timeline: Timeline,
-    pub clock: Clock,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -107,45 +95,63 @@ impl Ear {
     }
 }
 
-pub fn listen(setup: Setup) -> std::io::Result<(Ear, UnboundedReceiver<Heard>)> {
-    let (requests, inbox) = mpsc::channel();
-    let (heard, outbox) = unbounded_channel();
-    let (state, watching) = watch::channel(EarState::default());
-    let (level, levels) = watch::channel(Level::default());
-    let hearing = Hearing::new(
-        setup.channel,
-        setup.settings,
-        setup.mute,
-        setup.silero,
-        Judge::beside(setup.smart_turn),
-        setup.numbers,
-    );
-    let listener = Listener {
-        name: match setup.channel {
-            Channel::Own => "self",
-            Channel::Peer => "peer",
-        },
-        clock: setup.clock,
-        source: setup.source,
-        from: setup.timeline.resume(),
-        timeline: setup.timeline,
-        hearing,
-        requests: inbox,
-        heard,
-        state,
-        level,
-        presence: Presence::Awaited,
-        last_sound: setup.clock.now(),
-    };
-    thread::Builder::new()
-        .name(format!("ear-{}", listener.name))
-        .spawn(move || listener.run())?;
-    let ear = Ear {
-        requests,
-        state: watching,
-        level: levels,
-    };
-    Ok((ear, outbox))
+impl Timeline {
+    pub fn new(channel: Channel, numbers: Numbers, clock: Clock) -> Self {
+        Self {
+            channel,
+            numbers,
+            clock,
+            reached: Arc::default(),
+        }
+    }
+
+    pub fn listen(&self, setup: Setup) -> std::io::Result<(Ear, UnboundedReceiver<Heard>)> {
+        let (requests, inbox) = mpsc::channel();
+        let (heard, outbox) = unbounded_channel();
+        let (state, watching) = watch::channel(EarState::default());
+        let (level, levels) = watch::channel(Level::default());
+        let hearing = Hearing::new(
+            self.channel,
+            setup.settings,
+            setup.mute,
+            setup.silero,
+            Judge::beside(setup.smart_turn),
+            self.numbers.clone(),
+        );
+        let listener = Listener {
+            name: match self.channel {
+                Channel::Own => "self",
+                Channel::Peer => "peer",
+            },
+            clock: self.clock,
+            source: setup.source,
+            from: self.resume(),
+            reached: self.reached.clone(),
+            hearing,
+            requests: inbox,
+            heard,
+            state,
+            level,
+            presence: Presence::Awaited,
+            last_sound: self.clock.now(),
+        };
+        thread::Builder::new()
+            .name(format!("ear-{}", listener.name))
+            .spawn(move || listener.run())?;
+        let ear = Ear {
+            requests,
+            state: watching,
+            level: levels,
+        };
+        Ok((ear, outbox))
+    }
+
+    fn resume(&self) -> Position {
+        match self.reached.load(Ordering::Acquire) {
+            0 => Position(0),
+            reached => Position(reached + BLOCK as u64),
+        }
+    }
 }
 
 struct Listener {
@@ -153,7 +159,7 @@ struct Listener {
     clock: Clock,
     source: Box<dyn SoundSource>,
     from: Position,
-    timeline: Timeline,
+    reached: Arc<AtomicU64>,
     hearing: Hearing,
     requests: Receiver<Request>,
     heard: UnboundedSender<Heard>,
@@ -204,7 +210,7 @@ impl Listener {
                     self.arrived(now);
                     piece.at.0 += self.from.0;
                     let end = piece.at.0 + piece.samples.len() as u64;
-                    self.timeline.reached(Position(end));
+                    self.reached.fetch_max(end, Ordering::AcqRel);
                     if let Err(failure) = self.hearing.piece(&piece, &mut out) {
                         break Some(failure);
                     }

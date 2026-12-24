@@ -4,7 +4,7 @@ use std::time::Duration;
 use puripuly_audio::loopback::Captured;
 use puripuly_audio::microphone::{Microphone, Purpose};
 use puripuly_base::{Channel, Clock, Failure, FailureCategory};
-use puripuly_speech::{Cutting, Level, Mute, Presence, Settings, Setup, Timeline, listen};
+use puripuly_speech::{Cutting, Level, Mute, Presence, Settings, Setup, Timeline};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
 use tokio::time::sleep;
@@ -74,8 +74,8 @@ impl Meter {
             threshold: self.settings.onset,
             ..Reading::default()
         });
-        let ear = listen(Setup {
-            channel: self.channel,
+        let timeline = Timeline::new(self.channel, self.ears.numbers.clone(), self.clock);
+        let ear = timeline.listen(Setup {
             source: opened.source,
             settings: Settings {
                 cutting: Cutting::Never,
@@ -84,9 +84,6 @@ impl Meter {
             mute: Mute::Open,
             silero: opened.silero,
             smart_turn: None,
-            numbers: self.ears.numbers.clone(),
-            timeline: Timeline::default(),
-            clock: self.clock,
         });
         let (ear, mut heard) = match ear {
             Ok(ear) => ear,

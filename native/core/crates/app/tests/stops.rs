@@ -1,8 +1,9 @@
+use std::net::UdpSocket;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use puripuly_settings::{Settings, SttProvider};
+use puripuly_settings::{OscMode, OverlayTarget, Settings, SttProvider};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -12,6 +13,7 @@ struct Core {
     child: Child,
     pipe: String,
     asked: u32,
+    vrchat: UdpSocket,
     _folder: tempfile::TempDir,
 }
 
@@ -33,7 +35,15 @@ impl Core {
         settings.intent.peer_stt.provider = SttProvider::CustomOffline;
         settings.intent.stt.custom.endpoint = "http://127.0.0.1:9/v1".to_owned();
         settings.intent.stt.custom.model = "stand-in".to_owned();
-        settings.intent.overlay.target = puripuly_settings::OverlayTarget::Desktop;
+        settings.intent.overlay.target = OverlayTarget::Desktop;
+        let [vrchat, ours] = [(); 2].map(|()| UdpSocket::bind("127.0.0.1:0").unwrap());
+        let [vrchat_port, our_port] =
+            [&vrchat, &ours].map(|socket| socket.local_addr().unwrap().port());
+        drop(ours);
+        settings.intent.osc.connection_mode = OscMode::Manual;
+        settings.intent.osc.port = vrchat_port;
+        settings.intent.osc.send_port = vrchat_port;
+        settings.intent.osc.receive_port = our_port;
         puripuly_settings::save(&settings_path, &settings).unwrap();
         let keys = std::env::vars().map(|(name, _)| name);
         let sound = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -52,6 +62,7 @@ impl Core {
             .env("PURIPULY_STAND_IN_MICROPHONE", &sound)
             .env("PURIPULY_STAND_IN_MICROPHONE_SCRIPT", "0-60 stuck")
             .env("PURIPULY_STAND_IN_LOOPBACK", &sound)
+            .env("PURIPULY_STAND_IN_RENDERER", "[]")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -72,6 +83,7 @@ impl Core {
             child,
             pipe,
             asked: 0,
+            vrchat,
             _folder: folder,
         }
     }
@@ -114,6 +126,17 @@ impl Core {
         let ended = tokio::time::timeout(SOON, self.ask("wait", wait)).await;
         let ended = ended.unwrap_or_else(|_| panic!("{what} waits for a microphone nobody wants"));
         ended["status"].clone()
+    }
+
+    fn vrchat_hears(&self, address: &str) {
+        self.vrchat.set_read_timeout(Some(SOON)).unwrap();
+        let mut packet = [0; 2048];
+        loop {
+            let length = self.vrchat.recv(&mut packet).expect("VRChat heard nothing");
+            if packet[..length].starts_with(address.as_bytes()) {
+                return;
+            }
+        }
     }
 
     async fn state(&self, channel: &str) -> Value {
@@ -159,4 +182,5 @@ async fn talk_stops_while_listen_starts() {
     assert_eq!(core.soon(&listen, "listen").await, "applied");
     assert_eq!(core.state("self").await, "stopped");
     assert_eq!(core.state("peer").await, "running");
+    core.vrchat_hears("/chatbox/input");
 }

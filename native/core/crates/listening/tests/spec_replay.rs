@@ -121,6 +121,7 @@ impl Switch {
                 Effect::StopEar => "stop ear",
                 Effect::LeaveEar => "leave ear",
                 Effect::Report(_) => "report",
+                Effect::Alert(_) => "alert",
             };
             self.orders.push(order.to_owned());
         }

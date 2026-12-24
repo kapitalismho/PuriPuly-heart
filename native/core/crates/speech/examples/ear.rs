@@ -6,9 +6,7 @@ use anyhow::{Context, Result};
 use log::{LevelFilter, Log, Metadata, Record};
 use puripuly_base::speech::{Arrival, Heard, Piece, Position, SoundSource};
 use puripuly_base::{Channel, Clock, Time};
-use puripuly_speech::{
-    Mute, Numbers, Runtime, Settings, Setup, Silero, SmartTurn, Timeline, listen,
-};
+use puripuly_speech::{Mute, Numbers, Runtime, Settings, Setup, Silero, SmartTurn, Timeline};
 
 const PIECE: usize = 160;
 
@@ -83,8 +81,8 @@ async fn main() -> Result<()> {
         let model = data.join("models/smart-turn-v3.2-cpu.onnx");
         SmartTurn::new(runtime.clone(), model, clock)
     });
-    let (ear, mut heard) = listen(Setup {
-        channel,
+    let timeline = Timeline::new(channel, Numbers::default(), clock);
+    let (ear, mut heard) = timeline.listen(Setup {
         source: Box::new(Played {
             clock,
             began: clock.now(),
@@ -95,9 +93,6 @@ async fn main() -> Result<()> {
         mute: Mute::Open,
         silero,
         smart_turn,
-        numbers: Numbers::default(),
-        timeline: Timeline::default(),
-        clock,
     })?;
     let mut late = Vec::new();
     while let Some(event) = heard.recv().await {

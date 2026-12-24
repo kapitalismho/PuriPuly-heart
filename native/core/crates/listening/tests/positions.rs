@@ -10,7 +10,7 @@ use puripuly_base::speech::{
 use puripuly_base::{Channel, Clock};
 use puripuly_recognition::stand_in::{Opened, StandIn, words};
 use puripuly_recognition::{Manners, News, Order, Recognition, Speech, Stop, Terms, start};
-use puripuly_speech::{Cutting, Mute, Numbers, Runtime, Settings, Setup, Silero, Timeline, listen};
+use puripuly_speech::{Cutting, Mute, Numbers, Runtime, Settings, Setup, Silero, Timeline};
 
 const CONNECTS_AFTER: Duration = Duration::from_millis(700);
 const ANSWERS_AFTER: Duration = Duration::from_millis(400);
@@ -77,7 +77,6 @@ struct Channels {
     clock: Clock,
     recognition: Recognition,
     timeline: Timeline,
-    numbers: Numbers,
     spoken: BTreeSet<Position>,
     taken: Seen,
 }
@@ -89,8 +88,7 @@ impl Channels {
         Self {
             clock,
             recognition,
-            timeline: Timeline::default(),
-            numbers: Numbers::default(),
+            timeline: Timeline::new(Channel::Peer, Numbers::default(), clock),
             spoken: BTreeSet::new(),
             taken: Seen::default(),
         }
@@ -114,21 +112,19 @@ impl Channels {
 
     async fn hear(&mut self, sentences: usize, starts_at: u64) {
         let model = repository().join("src/puripuly_heart/data/vad/silero_vad.onnx");
-        let (_ear, mut heard) = listen(Setup {
-            channel: Channel::Peer,
-            source: Box::new(Played::new(sentences, starts_at, self.clock)),
-            settings: Settings {
-                cutting: Cutting::AtSilence,
-                ..Settings::PEER
-            },
-            mute: Mute::Open,
-            silero: Silero::load(&RUNTIME, &model, Channel::Peer).unwrap(),
-            smart_turn: None,
-            numbers: self.numbers.clone(),
-            timeline: self.timeline.clone(),
-            clock: self.clock,
-        })
-        .unwrap();
+        let (_ear, mut heard) = self
+            .timeline
+            .listen(Setup {
+                source: Box::new(Played::new(sentences, starts_at, self.clock)),
+                settings: Settings {
+                    cutting: Cutting::AtSilence,
+                    ..Settings::PEER
+                },
+                mute: Mute::Open,
+                silero: Silero::load(&RUNTIME, &model, Channel::Peer).unwrap(),
+                smart_turn: None,
+            })
+            .unwrap();
         let mut last = self.spoken.last().copied();
         while let Some(event) = heard.recv().await {
             if let Heard::Sound { segment, block } = &event {

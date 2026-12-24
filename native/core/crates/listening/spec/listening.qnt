@@ -15,6 +15,7 @@ module listening {
     repaired: bool,
     line: int,
     ready: bool,
+    proven: bool,
     lineLeft: int,
     earlier: int,
     leaving: bool,
@@ -60,12 +61,12 @@ module listening {
     if (s.line == NONE) s.giveUp(admission) else { ...s.order("report"), refused: s.plan }
 
   pure def release(s: Core, how: str): Core =
-    { ...s.order(how), line: NONE, ready: false, lineLeft: NONE, leaving: false, earlier: NONE, outage: false }
+    { ...s.order(how), line: NONE, ready: false, proven: false, lineLeft: NONE, leaving: false, earlier: NONE, outage: false }
 
   pure def serve(s: Core, plan: int): Core = {
     val ready = service(plan) != "local"
     {
-      ...s.order("serve"), line: plan, ready: ready, outage: false,
+      ...s.order("serve"), line: plan, ready: ready, proven: ready, outage: false,
       lineLeft: if (ready) NONE else LOADING, earlier: if (ready) NONE else s.earlier,
     }
   }
@@ -90,7 +91,7 @@ module listening {
     else if (service(s.plan) == "local" and s.here != "local")
       if (s.asked == "local") s else { ...s.leaveModels().order("obtain"), asked: "local" }
     else if (s.line != NONE and recognizes(s.line) and recognizes(s.plan))
-      { ...s, earlier: if (s.ready) s.line else s.earlier }.serve(s.plan)
+      { ...s, earlier: if (s.proven) s.line else s.earlier }.serve(s.plan)
     else {
       val quiet = s.stopEar()
       if (quiet.ear != 0) quiet
@@ -118,7 +119,7 @@ module listening {
     if (not(s.failed))
       if (quiet.line != NONE or quiet.leaving) quiet.release("release now") else quiet
     else if (quiet.line != NONE)
-      { ...quiet, line: NONE, ready: false, lineLeft: NONE, leaving: true }.letGo()
+      { ...quiet, line: NONE, ready: false, proven: false, lineLeft: NONE, leaving: true }.letGo()
     else quiet
   }
 
@@ -141,10 +142,13 @@ module listening {
     else "sound"
 
   pure def givenUp(s: Core, damaged: bool): Core =
-    if (s.earlier != NONE) { ...s.decline(false), earlier: NONE }.serve(s.earlier)
+    if (s.earlier != NONE) { ...{ ...(if (s.alike()) s.decline(false) else s), earlier: NONE }.serve(s.earlier), proven: true }
     else if (damaged and service(s.line) == "local" and not(s.repaired))
       { ...s, repaired: true, here: "", asked: "" }.release("release now")
-    else s.giveUp(false)
+    else {
+      val told = s.giveUp(false)
+      if (not(EARLY) and s.phase == "on") told.order("alert") else told
+    }
 
   pure def STARTS: Set[str] = Set("obtain", "serve", "open", "listen", "change")
   pure def orders(s: Core, what: Set[str]): bool = s.orders.indices().exists(i => what.contains(s.orders[i]))
@@ -173,7 +177,7 @@ module listening {
   action init = all {
     c' = {
       wanted: false, failed: false, plan: 0, refused: NONE, asked: "", here: "", repaired: false,
-      line: NONE, ready: false, lineLeft: NONE, earlier: NONE, leaving: false, outage: false,
+      line: NONE, ready: false, proven: false, lineLeft: NONE, earlier: NONE, leaving: false, outage: false,
       opening: 0, openingLeft: NONE, held: 0, ear: 0, earFor: "", earLeft: NONE, orders: [], phase: "off",
       waits: Set(),
     },
@@ -210,7 +214,7 @@ module listening {
       c.asked != "",
       happens({
         val s = { ...c.quiet(), asked: "", here: if (good) c.asked else "" }
-        if (good) s else s.decline(true)
+        if (good or service(s.plan) != "local") s else s.decline(true)
       }, wish),
     }
   }
@@ -228,7 +232,7 @@ module listening {
 
   action serviceIsReady = all {
     c.line != NONE,
-    happens({ ...c.quiet(), ready: true, lineLeft: NONE, earlier: NONE, outage: false }, wish),
+    happens({ ...c.quiet(), ready: true, proven: true, lineLeft: NONE, earlier: NONE, outage: false }, wish),
   }
 
   action serviceHasTrouble = all {

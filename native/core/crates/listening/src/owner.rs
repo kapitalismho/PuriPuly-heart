@@ -12,7 +12,7 @@ use puripuly_direct::{Direct, Trouble as VoiceTrouble};
 use puripuly_local::Local;
 use puripuly_models::ModelsHandle;
 use puripuly_network::{HttpClients, Secret};
-use puripuly_recognition::{self as recognition, Recognition, Stop};
+use puripuly_recognition::{self as recognition, Stop};
 use puripuly_services::FreeTier;
 use puripuly_speech::{self as speech, Cutting, Ear, EarState, Level, Mute, Presence};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -24,9 +24,10 @@ use crate::callers::Callers;
 use crate::machine::{Effect, Event, Machine, Standing};
 use crate::meter::{Meter, reading};
 use crate::plan::{Description, Hearer, Plan, Service};
+use crate::recognizing::Recognizing;
 use crate::service::{free_tier, hand_keys, recognizer, service};
 use crate::sound::{Ears, Opened};
-use crate::state::{Phase, Reading, Reason, State, Trouble};
+use crate::state::{Phase, Reading, State, Trouble};
 use crate::{lines, sound};
 
 #[derive(Clone)]
@@ -71,7 +72,7 @@ impl Switch {
     pub fn start(channel: Channel, tools: Tools, news: UnboundedSender<News>) -> Self {
         let (requests, inbox) = mpsc::unbounded_channel();
         let (shown, watched) = watch::channel(State::default());
-        let (recognition, recognized) = recognition::start(channel, tools.clock);
+        let recognition = Recognizing::start(channel, tools.clock);
         let owner = Owner {
             channel,
             machine: Machine::new(channel),
@@ -85,10 +86,8 @@ impl Switch {
             mute: Mute::Open,
             standing: recognition.watch(),
             recognition,
-            recognized,
             connected: false,
-            silenced: 0,
-            timeline: speech::Timeline::default(),
+            timeline: speech::Timeline::new(channel, tools.ears.numbers.clone(), tools.clock),
             free_tier: None,
             voice: None,
             measuring: false,
@@ -184,11 +183,9 @@ struct Owner {
     held: Option<Box<Opened>>,
     ear: Option<Hearing>,
     mute: Mute,
-    recognition: Recognition,
-    recognized: UnboundedReceiver<Recognized>,
+    recognition: Recognizing,
     standing: watch::Receiver<recognition::Status>,
     connected: bool,
-    silenced: u64,
     timeline: speech::Timeline,
     free_tier: Option<(Box<Description>, Arc<FreeTier>)>,
     voice: Option<Voice>,
@@ -299,11 +296,7 @@ impl Owner {
                 Next::Level(level) => {
                     self.tell(News::Level(self.channel, reading(level)));
                 }
-                Next::Recognized(recognized) => {
-                    if !self.is_silenced(&recognized) {
-                        self.tell(News::Recognized(recognized));
-                    }
-                }
+                Next::Recognized(recognized) => self.tell(News::Recognized(recognized)),
                 Next::Standing => self.served(),
                 Next::Voiced(Some(voiced)) => self.tell(News::Voiced(self.channel, voiced)),
                 Next::Voiced(None) => self.voice = None,
@@ -327,7 +320,7 @@ impl Owner {
             result = result(&mut self.obtaining) => Next::Obtained(result),
             result = result(&mut self.opening) => Next::Opened(result),
             next = from_ear(&mut self.ear, self.measuring) => next,
-            Some(recognized) = self.recognized.recv() => Next::Recognized(recognized),
+            recognized = self.recognition.next() => Next::Recognized(recognized),
             Ok(()) = self.standing.changed() => Next::Standing,
             next = from_voice(&mut self.voice) => next,
             () = alarm => Next::Wake,
@@ -420,6 +413,7 @@ impl Owner {
             }
             Effect::LeaveEar => self.ear = None,
             Effect::Report(trouble) => self.report(&trouble),
+            Effect::Alert(failure) => self.tell(News::Failed(self.channel, failure)),
         }
     }
 
@@ -444,16 +438,14 @@ impl Owner {
             }
             _ => service(description, keys, http, local),
         };
-        let recognizer = Arc::new(recognizer(description, number));
-        self.recognition.choose(recognizer, service);
-        self.recognition.start();
+        self.recognition
+            .serve(recognizer(description, number), service);
     }
 
     fn release(&mut self, stop: Stop) {
         let voice = self.voice.take();
         match stop {
             Stop::Now => {
-                self.silenced = self.machine.served();
                 self.tell(News::Stopped(self.channel));
                 if let Some(voice) = voice {
                     tokio::spawn(voice.direct.stop());
@@ -484,16 +476,12 @@ impl Owner {
             }
             _ => None,
         };
-        let made = speech::listen(speech::Setup {
-            channel: self.channel,
+        let made = self.timeline.listen(speech::Setup {
             source: opened.source,
             settings,
             mute: self.mute,
             silero: opened.silero,
             smart_turn,
-            numbers: self.tools.ears.numbers.clone(),
-            timeline: self.timeline.clone(),
-            clock: self.tools.clock,
         });
         let (ear, heard) = match made {
             Ok(made) => made,
@@ -586,25 +574,12 @@ impl Owner {
         });
     }
 
-    fn is_silenced(&self, recognized: &Recognized) -> bool {
-        match recognized {
-            Recognized::Began { recognizer, .. }
-            | Recognized::Guess { recognizer, .. }
-            | Recognized::Closed { recognizer, .. } => recognizer.revision <= self.silenced,
-            _ => false,
-        }
-    }
-
     fn report(&self, trouble: &Trouble) {
         let Some(plan) = &self.plan else {
             return;
         };
-        let goes_on = self.machine.state().kept;
+        let goes_on = self.machine.state().kept();
         lines::failed(self.channel, trouble, plan, goes_on);
-        let talked = self.channel == Channel::Own && self.shown.borrow().phase == Phase::On;
-        if talked && !goes_on && trouble.reason == Reason::ProviderFailed {
-            self.tell(News::Failed(self.channel, trouble.failure.clone()));
-        }
     }
 
     fn show(&mut self) {

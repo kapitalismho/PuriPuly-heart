@@ -312,7 +312,7 @@ impl Trial {
                 assert!(!std::mem::replace(&mut ear.stopping, true));
             }
             Effect::LeaveEar => assert!(world.ear.take().is_some_and(|ear| ear.stopping)),
-            Effect::Report(_) => {}
+            Effect::Report(_) | Effect::Alert(_) => {}
         }
     }
 

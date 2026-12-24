@@ -13,7 +13,7 @@ mod silero;
 mod smart_turn;
 mod tape;
 
-pub use ear::{Ear, EarState, Presence, Setup, Timeline, listen};
+pub use ear::{Ear, EarState, Presence, Setup, Timeline};
 pub use hearing::{Level, Numbers};
 pub use mute::Mute;
 pub use runtime::Runtime;

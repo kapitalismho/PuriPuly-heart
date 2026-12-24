@@ -49,6 +49,7 @@ pub enum Effect {
     StopEar,
     LeaveEar,
     Report(Trouble),
+    Alert(Arc<Failure>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,6 +64,7 @@ struct Line {
     number: u64,
     plan: Arc<Plan>,
     ready: bool,
+    proven: bool,
     until: Time,
 }
 
@@ -177,6 +179,7 @@ impl Machine {
 
     pub fn state(&self) -> State {
         let line = self.line.as_ref();
+        let ready = line.filter(|line| line.ready).map(|line| &line.plan);
         State {
             wanted: self.wanted,
             phase: self.phase(),
@@ -187,13 +190,14 @@ impl Machine {
                 .or(self.refused.as_ref().map(|(_, trouble)| trouble))
                 .or(self.outage.as_ref())
                 .cloned(),
-            kept: self.refused.is_some() && line.is_some(),
+            serving: self.earlier.as_ref().or(ready).cloned(),
+            refused: self
+                .refused
+                .as_ref()
+                .filter(|_| line.is_some())
+                .map(|(plan, _)| plan.clone()),
             voices: Vec::new(),
         }
-    }
-
-    pub fn served(&self) -> u64 {
-        self.served
     }
 
     pub fn changing(&self) -> bool {
@@ -264,7 +268,12 @@ impl Machine {
         };
         match result {
             Ok(()) => self.models = Models::Here(packages),
-            Err(failure) => self.decline(Reason::AdmissionRejected, failure),
+            Err(failure) => {
+                let needs = |plan: &Arc<Plan>| plan.hearer.packages() == packages;
+                if self.plan.as_ref().is_some_and(needs) {
+                    self.decline(Reason::AdmissionRejected, failure);
+                }
+            }
         }
     }
 
@@ -287,7 +296,7 @@ impl Machine {
         };
         if standing != Standing::GivenUp {
             if standing == Standing::Ready {
-                line.ready = true;
+                (line.ready, line.proven) = (true, true);
                 self.earlier = None;
             }
             self.outage = failure.map(|failure| Trouble {
@@ -303,8 +312,15 @@ impl Machine {
 
     fn given_up(&mut self, now: Time, failure: Arc<Failure>) {
         if let Some(earlier) = self.earlier.take() {
-            self.decline(Reason::ProviderFailed, failure);
-            self.serve(now, earlier);
+            let gave_up = |line: &Line| {
+                self.plan
+                    .as_ref()
+                    .is_some_and(|plan| line.plan.heard_alike(plan))
+            };
+            if self.line.as_ref().is_some_and(gave_up) {
+                self.decline(Reason::ProviderFailed, failure);
+            }
+            self.serve(now, earlier, true);
             return;
         }
         let damaged = matches!(failure.code.as_str(), "model_missing" | "model_invalid");
@@ -318,7 +334,11 @@ impl Machine {
             self.release(Stop::Now);
             return;
         }
-        self.fail(Reason::ProviderFailed, failure);
+        let talked = self.channel == Channel::Own && self.phase() == Phase::On;
+        self.fail(Reason::ProviderFailed, failure.clone());
+        if talked {
+            self.effects.push(Effect::Alert(failure));
+        }
     }
 
     fn decline(&mut self, reason: Reason, failure: Arc<Failure>) {
@@ -412,10 +432,10 @@ impl Machine {
         }
         match &self.line {
             Some(line) if line.plan.hearer.recognizes() && plan.hearer.recognizes() => {
-                if line.ready {
+                if line.proven {
                     self.earlier = Some(line.plan.clone());
                 }
-                self.serve(now, plan.clone());
+                self.serve(now, plan.clone(), false);
             }
             line => {
                 let served = line.is_some();
@@ -424,13 +444,13 @@ impl Machine {
                     if served {
                         self.release(Stop::WhenFinished);
                     }
-                    self.serve(now, plan.clone());
+                    self.serve(now, plan.clone(), false);
                 }
             }
         }
     }
 
-    fn serve(&mut self, now: Time, plan: Arc<Plan>) {
+    fn serve(&mut self, now: Time, plan: Arc<Plan>, proven: bool) {
         self.served += 1;
         self.outage = None;
         let ready = !plan.hearer.loads();
@@ -441,6 +461,7 @@ impl Machine {
             number: self.served,
             plan: plan.clone(),
             ready,
+            proven: proven || ready,
             until: now.after(READY_WITHIN_MS),
         });
         self.effects.push(Effect::Serve {

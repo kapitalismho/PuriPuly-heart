@@ -5,9 +5,7 @@ use std::time::Duration;
 
 use puripuly_base::speech::{Arrival, Boundary, Heard, Piece, Position, RATE, SoundSource};
 use puripuly_base::{Channel, Clock, Time};
-use puripuly_speech::{
-    Mute, Numbers, Replay, Segment, Settings, Setup, Timeline, listen, segments,
-};
+use puripuly_speech::{Mute, Numbers, Replay, Segment, Settings, Setup, Timeline, segments};
 
 const PIECE: usize = RATE / 100;
 
@@ -49,18 +47,15 @@ fn pieces(until_ms: usize) -> VecDeque<Piece> {
 
 async fn first_segment(left: VecDeque<Piece>, ends: bool) -> Segment {
     let source = Box::new(Pieces { left, ends });
+    let timeline = Timeline::new(Channel::Peer, Numbers::default(), Clock::default());
     let setup = Setup {
-        channel: Channel::Peer,
         source,
         settings: Settings::PEER,
         mute: Mute::Open,
         silero: common::silero(Channel::Peer),
         smart_turn: None,
-        numbers: Numbers::default(),
-        timeline: Timeline::default(),
-        clock: Clock::default(),
     };
-    let (_ear, mut outbox) = listen(setup).unwrap();
+    let (_ear, mut outbox) = timeline.listen(setup).unwrap();
     let mut heard = Vec::new();
     while !matches!(heard.last(), Some(Heard::Ended { .. })) {
         heard.push(outbox.recv().await.expect("the ear ended"));

@@ -9,6 +9,7 @@ use puripuly_captions as captions;
 use puripuly_catalog::{Commit, Diagnostic, Event as Happened, EventLog, Outcome, Status};
 use puripuly_conversation::History;
 use puripuly_host::{Circumstances, Client, Disposition, Failures};
+use puripuly_listening::Plan as Heard;
 use puripuly_messages::renderer::Calibration;
 use puripuly_messages::{Finished, LaunchState, Message, Verification};
 use puripuly_readings::DictionaryState;
@@ -27,6 +28,7 @@ use crate::answer::Answer;
 use crate::machines::{self, Machines};
 use crate::operations::{Ended, Name, Operations, Refusal, Request, Submitted};
 use crate::publish::Shown;
+use crate::replaced::Replaced;
 use crate::runtime::{Configuration, Configured, Part, Runtime};
 use crate::schedule::{
     Author, Base, Effect, End, Event, KeyStore, Lane, OpId, Save, Schedule, SessionId, Submission,
@@ -55,6 +57,7 @@ pub(crate) struct Held<'a> {
     pub placement: Option<Calibration>,
     pub on_desktop: bool,
     pub survey: Arc<Survey>,
+    pub replaced: &'a Replaced,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -69,7 +72,7 @@ pub(crate) enum Then {
     Nothing,
     Recentre,
     ApplyPlacement,
-    KeepPutBack,
+    PutBack(Channel),
 }
 
 pub(crate) struct Plan<R> {
@@ -142,7 +145,7 @@ pub(crate) struct Core<R> {
     pub dictionary: DictionaryState,
     pub sound: Sound,
     pub machines: Machines,
-    replaced: Option<Replaced>,
+    pub replaced: Replaced,
     pub alerts: AlertLog,
     pub notices: NoticeOrder,
     pub launch: LaunchState,
@@ -160,11 +163,6 @@ pub(crate) struct Core<R> {
     pub shown: Option<Shown>,
     pub avatar: Option<vrchat::AvatarState>,
     announced: u64,
-}
-
-struct Replaced {
-    before: Arc<Settings>,
-    after: Arc<Settings>,
 }
 
 pub(crate) struct Shared<R> {
@@ -492,6 +490,7 @@ impl<R: Runtime> Core<R> {
             placement: self.captions.draft.clone(),
             on_desktop: self.captions.effective == Some(captions::Target::Desktop),
             survey,
+            replaced: &self.replaced,
         }
     }
 }
@@ -524,7 +523,7 @@ impl<R: Runtime> Shared<R> {
             dictionary: DictionaryState::default(),
             sound: Sound::default(),
             machines: Machines::default(),
-            replaced: None,
+            replaced: Replaced::default(),
             alerts: AlertLog::default(),
             notices: NoticeOrder::default(),
             launch,
@@ -861,9 +860,14 @@ impl<R: Runtime> Shared<R> {
             Ok(Ok(())) => {
                 let visible = project_settings(&before) != project_settings(&settings);
                 self.look(|core| {
-                    let job = core.jobs.get(&op);
-                    if job.is_some_and(|job| job.then != Then::KeepPutBack) {
-                        core.remember_replaced(&before, &settings);
+                    if let Some(Then::PutBack(channel)) = core.jobs.get(&op).map(|job| job.then) {
+                        core.replaced.put_back(channel);
+                        return;
+                    }
+                    for channel in [Channel::Own, Channel::Peer] {
+                        if core.sound.of(channel).wanted {
+                            core.replaced.saved(channel, &before, &settings);
+                        }
                     }
                 });
                 return (Save::Done { visible }, Some(settings));
@@ -905,7 +909,7 @@ impl<R: Runtime> Shared<R> {
         let work = async {
             let configured = self.activate(renew).await;
             match then {
-                Then::Nothing | Then::KeepPutBack => {}
+                Then::Nothing | Then::PutBack(_) => {}
                 Then::Recentre => self.runtime.recentre_captions().await,
                 Then::ApplyPlacement => {
                     let edit = captions::CalibrationEdit::Apply;
@@ -1190,53 +1194,18 @@ impl<R: Runtime> Shared<R> {
 }
 
 impl<R: Runtime> Core<R> {
-    fn remember_replaced(&mut self, before: &Arc<Settings>, after: &Arc<Settings>) {
-        let moved = [Channel::Own, Channel::Peer].into_iter().any(|channel| {
-            self.sound.of(channel).wanted
-                && machines::moves_local_recognition(before, after, channel)
-        });
-        if moved {
-            self.replaced = Some(Replaced {
-                before: before.clone(),
-                after: after.clone(),
-            });
-        }
-    }
-
-    pub fn put_back_replaced(&mut self) {
-        let Some(Replaced { before, after }) = self.replaced.take() else {
-            return;
-        };
+    pub fn put_back(&mut self, channel: Channel, refused: Arc<Heard>) {
         let plan = Plan::change(move |held| {
-            let mut current = held.settings.to_json();
-            put_back(&mut current, &after.to_json(), &before.to_json());
-            let serde_json::Value::Object(current) = current else {
-                unreachable!("settings are an object")
-            };
-            match Settings::from_json(&current) {
-                Ok(settings) if settings != *held.settings => Edited::save(settings),
-                _ => Edited::Answer(Answer::noop()),
+            let before = held
+                .replaced
+                .before(channel, &refused.hearer, held.settings);
+            match before {
+                Some(settings) => Edited::save(settings),
+                None => Edited::Answer(Answer::noop()),
             }
         })
-        .then(Then::KeepPutBack);
+        .then(Then::PutBack(channel));
         self.submit_own("settings.apply", plan);
-    }
-}
-
-fn put_back(
-    current: &mut serde_json::Value,
-    after: &serde_json::Value,
-    before: &serde_json::Value,
-) {
-    use serde_json::Value::Object;
-    if let (Object(current), Object(after), Object(before)) = (&mut *current, after, before) {
-        for (name, value) in current {
-            if let (Some(after), Some(before)) = (after.get(name), before.get(name)) {
-                put_back(value, after, before);
-            }
-        }
-    } else if after != before && current == after {
-        current.clone_from(before);
     }
 }
 

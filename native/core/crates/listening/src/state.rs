@@ -3,6 +3,8 @@ use std::sync::Arc;
 use puripuly_base::Failure;
 use puripuly_direct::Trouble as VoiceTrouble;
 
+use crate::plan::Plan;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Phase {
     #[default]
@@ -44,7 +46,8 @@ pub struct State {
     pub phase: Phase,
     pub provider: Option<Arc<str>>,
     pub trouble: Option<Trouble>,
-    pub kept: bool,
+    pub serving: Option<Arc<Plan>>,
+    pub refused: Option<Arc<Plan>>,
     pub voices: Vec<VoiceTrouble>,
 }
 
@@ -110,6 +113,10 @@ impl Trouble {
 }
 
 impl State {
+    pub fn kept(&self) -> bool {
+        self.refused.is_some()
+    }
+
     pub fn settled(&self) -> bool {
         !matches!(self.phase, Phase::Starting(_) | Phase::Stopping)
     }

@@ -26,6 +26,17 @@ struct Greeting {
     due: bool,
 }
 
+impl Greeting {
+    fn moved(&mut self, state: &State) {
+        self.due = state.wanted && (self.due || !self.wanted);
+        self.wanted = state.wanted;
+    }
+
+    fn is_said(&mut self, state: &State) -> bool {
+        state.phase == Phase::On && std::mem::take(&mut self.due)
+    }
+}
+
 impl Greetings {
     pub fn new(
         vrchat: VrchatHandle,
@@ -47,10 +58,8 @@ impl Greetings {
             Channel::Own => &mut self.talks,
             Channel::Peer => &mut self.listens,
         };
-        greeting.due = state.wanted && (greeting.due || !greeting.wanted);
-        greeting.wanted = state.wanted;
-        let settled = matches!(state.phase, Phase::On | Phase::Failed);
-        if channel == Channel::Peer && settled && std::mem::take(&mut greeting.due) {
+        greeting.moved(state);
+        if channel == Channel::Peer && greeting.is_said(state) {
             let text = match self.settings.borrow().intent.ui.locale.as_str() {
                 "ru" => LISTENS_IN_RUSSIAN,
                 _ => LISTENS,
@@ -72,5 +81,38 @@ impl Greetings {
         }
         self.said = Some(now);
         self.vrchat.announce(TALKS);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use puripuly_listening::Waiting;
+
+    use super::*;
+
+    fn says(greeting: &mut Greeting, wanted: bool, phase: Phase) -> bool {
+        let state = State {
+            wanted,
+            phase,
+            ..State::default()
+        };
+        greeting.moved(&state);
+        greeting.is_said(&state)
+    }
+
+    #[test]
+    fn others_are_told_once_and_only_when_they_are_really_heard() {
+        let mut listens = Greeting::default();
+        let starting = || Phase::Starting(Waiting::Sound);
+        assert!(!says(&mut listens, true, starting()));
+        assert!(!says(&mut listens, true, Phase::Failed));
+        assert!(!says(&mut listens, true, starting()));
+        assert!(says(&mut listens, true, Phase::On));
+        assert!(!says(&mut listens, true, starting()));
+        assert!(!says(&mut listens, true, Phase::On));
+        assert!(!says(&mut listens, false, Phase::Off));
+        assert!(!says(&mut listens, true, Phase::Failed));
+        assert!(!says(&mut listens, false, Phase::Off));
+        assert!(says(&mut listens, true, Phase::On));
     }
 }

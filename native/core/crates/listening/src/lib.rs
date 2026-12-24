@@ -4,6 +4,7 @@ pub mod machine;
 mod meter;
 mod owner;
 mod plan;
+mod recognizing;
 mod service;
 mod sound;
 mod state;

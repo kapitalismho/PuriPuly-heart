@@ -72,6 +72,8 @@ struct World {
     status: Vec<Status>,
     waits_for: Vec<Vec<Channel>>,
     sides: [Side; 2],
+    talk_as: Hears,
+    changed_by: Option<usize>,
 }
 
 fn side(channel: Channel) -> usize {
@@ -116,6 +118,8 @@ impl World {
             status: vec![Status::Unsent; commands.len()],
             waits_for: vec![Vec::new(); commands.len()],
             sides,
+            talk_as: Hears::Cloud,
+            changed_by: None,
         }
     }
 
@@ -189,6 +193,9 @@ impl World {
             (Step::Activate, command) => {
                 if let Command::TalkWith(hears) = command {
                     self.waits_for[index] = CHANNELS.to_vec();
+                    if std::mem::replace(&mut self.talk_as, hears) != hears {
+                        self.changed_by = Some(index);
+                    }
                     let plan = machine::Event::Planned(plan(Channel::Own, hears));
                     self.call(commands, index, Channel::Own, plan);
                     let same = machine::Event::Planned(self::plan(Channel::Peer, Hears::Cloud));
@@ -312,8 +319,14 @@ impl World {
         if self.status.iter().any(works) || self.sides.iter().any(|side| side.ear_stops) {
             return Ok(());
         }
-        for (command, status) in commands.iter().zip(&self.status) {
+        for (index, (command, status)) in commands.iter().zip(&self.status).enumerate() {
             match status {
+                Status::Awaits { on, .. }
+                    if matches!(command, Command::TalkWith(_))
+                        && (self.changed_by != Some(index) || on.contains(&Channel::Peer)) =>
+                {
+                    return Err(format!("{command:?} waits for a start that is not its own"));
+                }
                 Status::Waiting => return Err(format!("{command:?} waits behind another")),
                 Status::Awaits { on, .. } => {
                     for channel in on {

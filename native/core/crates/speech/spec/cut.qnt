@@ -90,7 +90,7 @@ module cut {
     else if (not(voiced)) { ...s, proved: 0 }
     else {
       val first = if (s.proved == 0) { ...s, opened: s.now - BLOCK } else s
-      if (s.proved == 2) first.begin("began", first.opened) else { ...first, proved: s.proved + 1 }
+      if (s.proved == 2) first.begin("began", first.opened).judge() else { ...first, proved: s.proved + 1 }
     }
   }
 

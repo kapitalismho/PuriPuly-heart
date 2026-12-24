@@ -937,7 +937,7 @@ mod tests {
     const CONFIGURED_SEND_PORT: u16 = 9_100;
     const GAME_SEND_PORT: u16 = 9_123;
 
-    fn comparable(value: &Value, ports: &[(Value, &str)]) -> Value {
+    fn comparable(value: &Value, ports: &[(Value, Value)]) -> Value {
         match value {
             Value::Object(object) if object.contains_key("component") => {
                 let mut fields = object["fields"].as_object().unwrap().clone();
@@ -972,7 +972,7 @@ mod tests {
             _ => ports
                 .iter()
                 .find(|(port, _)| port == value)
-                .map_or_else(|| value.clone(), |(_, name)| json!(name)),
+                .map_or_else(|| value.clone(), |(_, name)| name.clone()),
         }
     }
 
@@ -982,10 +982,16 @@ mod tests {
         names
     }
 
-    fn ports(output: &Value) -> Vec<(Value, &'static str)> {
-        let mut ports = vec![(output["configured_receive_port"].clone(), "configured")];
+    fn ports(owner: &Owner, output: &Value) -> Vec<(Value, Value)> {
+        let mut ports = vec![
+            (json!(owner.types.port), json!(VRCHAT_SERVICES.port)),
+            (
+                output["configured_receive_port"].clone(),
+                json!("configured"),
+            ),
+        ];
         if !output["effective_receive_port"].is_null() {
-            ports.push((output["effective_receive_port"].clone(), "bound"));
+            ports.push((output["effective_receive_port"].clone(), json!("bound")));
         }
         ports
     }
@@ -1053,6 +1059,7 @@ mod tests {
         events: mpsc::UnboundedReceiver<VrchatEvent>,
         scout: Scout,
         taken: Vec<Value>,
+        _fallback: std::net::UdpSocket,
     }
 
     impl Pictures {
@@ -1060,14 +1067,14 @@ mod tests {
             let output = self.owner.snapshot().output();
             self.taken.push(json!({
                 "name": name,
-                "output": comparable(&output, &ports(&output)),
+                "output": comparable(&output, &ports(&self.owner, &output)),
                 "reports": reports(&mut self.events),
             }));
         }
 
         fn note_answer(&mut self, name: &str, answer: &Rediscovery) {
             let result = answer.output();
-            let ports = ports(&result["output"]);
+            let ports = ports(&self.owner, &result["output"]);
             self.taken.push(json!({
                 "name": name,
                 "result": comparable(&result, &ports),
@@ -1121,8 +1128,9 @@ mod tests {
     }
 
     async fn pictures() -> Pictures {
+        let fallback = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let types = ServiceTypes {
-            port: VRCHAT_SERVICES.port,
+            port: fallback.local_addr().unwrap().port(),
             ..TEST_SERVICES
         };
         let (sender, events) = mpsc::unbounded_channel();
@@ -1143,6 +1151,7 @@ mod tests {
             events,
             scout: Scout::new(),
             taken: Vec::new(),
+            _fallback: fallback,
         }
     }
 

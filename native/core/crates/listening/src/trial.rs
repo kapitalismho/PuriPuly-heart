@@ -8,7 +8,7 @@ use puripuly_base::speech::{
 };
 use puripuly_base::{Channel, Failure, FailureCategory, Time};
 use puripuly_recognition::{self as recognition, Phase, Status, Stop};
-use puripuly_speech::{Cutting, Level, Mute, Settings, Setup, Timeline, listen};
+use puripuly_speech::{Cutting, Level, Mute, Settings, Setup, Timeline};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
 use tokio::time::timeout;
@@ -46,8 +46,8 @@ pub async fn try_microphone(
             return;
         };
         tried.opened = true;
-        let ear = listen(Setup {
-            channel: Channel::Own,
+        let timeline = Timeline::new(Channel::Own, tools.ears.numbers.clone(), tools.clock);
+        let ear = timeline.listen(Setup {
             source: opened.source,
             settings: Settings {
                 cutting: Cutting::Never,
@@ -56,9 +56,6 @@ pub async fn try_microphone(
             mute: Mute::Open,
             silero: opened.silero,
             smart_turn: None,
-            numbers: tools.ears.numbers.clone(),
-            timeline: Timeline::default(),
-            clock: tools.clock,
         });
         let Ok((_ear, mut heard)) = ear else {
             return;

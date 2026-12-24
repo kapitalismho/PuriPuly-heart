@@ -12,7 +12,7 @@ use puripuly_recognition::{self as recognition, News, Phase, Recognition, Servic
 use puripuly_settings::Settings;
 use puripuly_speech::{
     self as speech, Cutting, Mute, Numbers, Presence, Replay, Runtime, Setup, Silero, SmartTurn,
-    SmartTurnModel, Timeline, listen,
+    SmartTurnModel, Timeline,
 };
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -303,23 +303,21 @@ impl Listener {
         sound: Arc<[f32]>,
         hearing: &mut Option<Hearing>,
     ) -> Result<(), Failure> {
-        let (ear, mut heard) = listen(Setup {
-            channel: self.channel,
-            source: Box::new(Spoken {
-                sound,
-                at: 0,
-                began: self.clock.now(),
-                clock: self.clock,
-            }),
-            settings: cut.settings,
-            mute: Mute::Open,
-            silero: cut.silero(self.channel)?,
-            smart_turn: (self.channel == Channel::Peer).then(|| cut.tools.smart_turn.clone()),
-            numbers: Numbers::default(),
-            timeline: Timeline::default(),
-            clock: self.clock,
-        })
-        .map_err(|error| defect("recognize.ear_failed", &error))?;
+        let timeline = Timeline::new(self.channel, Numbers::default(), self.clock);
+        let (ear, mut heard) = timeline
+            .listen(Setup {
+                source: Box::new(Spoken {
+                    sound,
+                    at: 0,
+                    began: self.clock.now(),
+                    clock: self.clock,
+                }),
+                settings: cut.settings,
+                mute: Mute::Open,
+                silero: cut.silero(self.channel)?,
+                smart_turn: (self.channel == Channel::Peer).then(|| cut.tools.smart_turn.clone()),
+            })
+            .map_err(|error| defect("recognize.ear_failed", &error))?;
         let mut shown = Shown::default();
         loop {
             let hears = async {
