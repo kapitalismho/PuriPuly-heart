@@ -1,7 +1,13 @@
 import { app } from './app';
 import type { BrokerBindings } from './contract';
-import { runManagedIssueSelfTestIfDue } from './managed-issue-self-test';
+import {
+  handleManagedIssueSelfTest,
+  runManagedIssueSelfTestIfDue,
+  SELF_TEST_PATH,
+} from './managed-issue-self-test';
 import { handleScheduled } from './scheduled';
+
+app.post(SELF_TEST_PATH, (c) => handleManagedIssueSelfTest(c.req.raw, c.env, c.executionCtx));
 
 const worker = {
   fetch: app.fetch.bind(app),

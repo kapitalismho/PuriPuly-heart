@@ -1,7 +1,8 @@
 import type { ExecutionContext } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { runManagedIssueSelfTestIfDue } from '../src/managed-issue-self-test';
+import worker from '../src/index';
+import { runManagedIssueSelfTestIfDue, SELF_TEST_PATH } from '../src/managed-issue-self-test';
 import { createTestBrokerEnv, type TestBrokerEnv } from './test-support/sqlite-d1';
 
 const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
@@ -81,6 +82,25 @@ describe('managed issue self-test', () => {
     vi.setSystemTime(Date.now() + 10 * 60_000);
     expect(await runManagedIssueSelfTestIfDue(env, ctx)).toMatchObject({ ok: true });
     expect(provider.alerts).toEqual(['Managed trial issuance is failing', 'Managed trial issuance recovered']);
+  });
+
+  it('runs through the Worker request path and rejects callers without its token', async () => {
+    const env = createTestBrokerEnv();
+    const provider = stubProvider();
+    const url = `https://puripuly-broker.salee.sarl${SELF_TEST_PATH}`;
+    for (const headers of [{}, { 'x-self-test-token': 'guess' }] as HeadersInit[]) {
+      expect((await worker.fetch(new Request(url, { method: 'POST', headers }), env, ctx)).status).toBe(404);
+    }
+    const SELF = {
+      fetch: async (input: string, init: RequestInit) => {
+        const response = await worker.fetch(new Request(input, init), env, ctx);
+        response.headers.set('cf-placement', 'remote-SIN');
+        return response;
+      },
+    } as unknown as Fetcher;
+    expect(await runManagedIssueSelfTestIfDue({ ...env, SELF }, ctx))
+      .toMatchObject({ ok: true, step: 'done', placement: 'remote-SIN' });
+    expect(provider.keys.size).toBe(0);
   });
 
   it('keeps its records for later cleanup when the key cannot be deleted', async () => {
