@@ -231,22 +231,22 @@ class Outputs:
         self._socket.setblocking(False)
         self.port: int = self._socket.getsockname()[1]
         self._scenes = scenes
-        self._packets: list[tuple[str, list[Any]]] = []
+        self.packets: list[tuple[str, list[Any]]] = []
         self._avatars: list[int] = []
         self.count = 0
 
     def poll(self) -> int:
         with contextlib.suppress(BlockingIOError):
             while True:
-                self._packets.append(osc_message(self._socket.recv(65535)))
+                self.packets.append(osc_message(self._socket.recv(65535)))
         written = self._scenes.stat().st_size if self._scenes.is_file() else 0
-        self.count = len(self._packets) + written
+        self.count = len(self.packets) + written
         return self.count
 
     def osc(self) -> dict[str, list[Any]]:
         messages: dict[str, list[Any]] = {}
         repeated: set[str] = set()
-        for number, (address, values) in enumerate(self._packets):
+        for number, (address, values) in enumerate(self.packets):
             if number in self._avatars:
                 repeated.clear()
             value = values[0] if len(values) == 1 else values
@@ -259,11 +259,11 @@ class Outputs:
     def avatar(self) -> None:
         """A new avatar knows nothing yet, so whatever it is told counts again."""
         self.poll()
-        self._avatars.append(len(self._packets))
+        self._avatars.append(len(self.packets))
 
     def told(self, address: str) -> Any:
         self.poll()
-        known = [values for sent_to, values in self._packets if sent_to == address]
+        known = [values for sent_to, values in self.packets if sent_to == address]
         return known[-1][0] if known else None
 
     def scenes(self) -> list[list[dict[str, Any]]]:

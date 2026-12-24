@@ -328,6 +328,8 @@ async fn spawn(bootstrap: &[String], keys: &KeyPair, first_address: bool) -> Res
     config.write_buffer_limit = Some(BUFFER_BYTES);
     if !bootstrap.is_empty() {
         config.dht.dht.bootstrap = bootstrap.to_vec();
+    }
+    if bootstrap.iter().any(|node| node.starts_with("127.")) {
         config.dht.dht.host = "127.0.0.1".to_owned();
         config.dht.dht.firewalled = false;
         config.dht.dht.ephemeral = Some(true);
