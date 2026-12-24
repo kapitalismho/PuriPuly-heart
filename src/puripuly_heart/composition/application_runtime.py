@@ -2814,7 +2814,7 @@ def compose_application_runtime(
         settings=lambda: settings.committed_settings,
         config_path=config_path,
         observe=on_decision,
-        native_authority=lambda identity: control.voice_execution.authorize(identity),
+        native_authority=lambda *change: control.voice_execution.authorize(*change),
     )
 
     if voice_input is None:

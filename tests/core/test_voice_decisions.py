@@ -423,6 +423,28 @@ async def test_revocation_does_not_wait_for_resistant_transport_or_authorize_a_n
         await owner.close()
 
 
+@pytest.mark.parametrize(
+    "loss, reason",
+    [
+        ("tracking", "input_lost"),
+        ("pipe_eof", "input_lost"),
+        ("disabled", "input_retired"),
+        ("hand_changed", "input_retired"),
+    ],
+)
+async def test_the_native_authority_learns_why_its_input_ended(loss, reason):
+    changes = []
+    owner = DecisionOwner(
+        lambda: CATALOG, lambda: [], native_authority=lambda *change: changes.append(change)
+    )
+    turn = VoiceInputIdentity("session", 1, 1)
+    owner.input_event(VoiceInputEvent("admitted", turn, 1, 1))
+    owner.input_event(VoiceInputEvent("lost", VoiceInputIdentity("session", 1, 0), 2, 2, loss))
+    assert [change[0] for change in changes] == [turn, None]
+    assert changes[-1][1] == reason
+    await owner.close()
+
+
 async def test_total_budget_returns_before_late_wire_without_authorizing_fallback(monkeypatch):
     blocked = asyncio.Event()
     cancelled = asyncio.Event()

@@ -13,7 +13,15 @@ Localize = Callable[..., str]
 
 DELIBERATE_CANCEL_REASONS = frozenset({"outside"})
 SILENT_TERMINATION_REASONS = frozenset(
-    {"outside", "brush", "superseded", "disabled", "input_retired", "host_stopping"}
+    {
+        "outside",
+        "brush",
+        "superseded",
+        "disabled",
+        "hand_changed",
+        "input_retired",
+        "host_stopping",
+    }
 )
 PENDING_NOTICE_DELAY_S = 1.0
 READY_NOTICE_TTL_S = 8.0
@@ -251,7 +259,7 @@ def voice_result(
     kind, reason = event.get("kind"), event.get("reason")
     if kind == "execution":
         return _receipt_result(receipt or event, localize)
-    if kind == "decision":
+    if kind == "decision" and reason != "input_lost":
         if event.get("status") not in {"rejected", "unavailable"}:
             return None
         why = _known_reason(reason, localize) if reason in _EXPLAINED_DECISIONS else None
@@ -310,7 +318,9 @@ def capture_feedback(
         return Feedback(
             "check", reason_text(reason, localize) if line_visible else None, OUTCOME_NOTICE_TTL_S
         )
-    if kind == "decision" and event.get("status") in {"rejected", "unavailable"}:
+    if kind == "decision" and (
+        reason == "input_lost" or event.get("status") in {"rejected", "unavailable"}
+    ):
         return Feedback(
             "check", reason_text(reason, localize) if line_visible else None, OUTCOME_NOTICE_TTL_S
         )
@@ -361,9 +371,10 @@ class VoiceFeedbackOwner:
 
     def _observe(self, event: dict) -> None:
         key = self._key(event)
-        if key is None or not self._accept(key):
-            return
         kind = event.get("kind")
+        brushed = kind == "cancelled" and event.get("reason") == "brush"
+        if key is None or brushed or not self._accept(key):
+            return
         if kind == "capture_ended":
             self._schedule_pending(key)
             return
