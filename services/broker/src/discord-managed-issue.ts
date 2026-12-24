@@ -516,10 +516,12 @@ async function issueDiscordOpenRouterKey(
       code: input.value.code,
       redirectUri: session.redirect_uri,
       codeVerifier: session.pkce_code_verifier!,
+      fetcher: c.env.DISCORD_FETCH,
     });
     timing.mark('discord_token');
     discordUser = await fetchDiscordUser({
       accessToken: discordTokenResponse.access_token,
+      fetcher: c.env.DISCORD_FETCH,
     });
     timing.mark('discord_user');
   } catch {
