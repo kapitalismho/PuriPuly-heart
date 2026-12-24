@@ -16,7 +16,6 @@ import asyncio
 import copy
 import json
 import os
-import shutil
 import sys
 import tempfile
 import uuid
@@ -1698,7 +1697,9 @@ async def export_core() -> dict[str, Any]:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
         profile = Path(directory)
         config = profile / "settings.json"
-        shutil.copyfile(SETTINGS, config)
+        settings = json.loads(SETTINGS.read_text(encoding="utf-8"))
+        settings["intent"]["osc"]["connection_mode"] = "off"
+        config.write_text(json.dumps(settings, ensure_ascii=False), encoding="utf-8")
         command = [sys.executable, str(Path(__file__).resolve()), "serve"]
         command += ["--config", str(config), "run-headless", "--attended"]
         async with (
