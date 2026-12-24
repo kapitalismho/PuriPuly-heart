@@ -496,12 +496,7 @@ fn translation_model(model: TranslationModel) -> Edit {
         let connection = if translation.model == model {
             Some(translation.connection.clone())
         } else {
-            translation
-                .connection_history
-                .get(&model)
-                .filter(|saved| model.connections().contains(saved))
-                .cloned()
-                .or_else(|| model.default_connection())
+            translation.saved_connection(&model)
         };
         select(settings, model, connection.ok_or(COMBINATION)?)
     })
@@ -515,13 +510,7 @@ fn select(
     if !model.connections().contains(&connection) {
         return Err(COMBINATION);
     }
-    let translation = &mut settings.intent.translation;
-    translation
-        .connection_history
-        .insert(model.clone(), connection.clone());
-    translation.model = model;
-    translation.connection = connection;
-    settings.materialize_translation();
+    settings.intent.translation.choose(model, connection);
     Ok(())
 }
 

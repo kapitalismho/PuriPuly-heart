@@ -63,7 +63,7 @@ pub struct Plan {
 pub fn connected(evidence: &Evidence, model: &TranslationModel, connection: &Connection) -> bool {
     match connection {
         Connection::Managed | Connection::ManagedChina => evidence.accounts.managed,
-        Connection::Chatgpt => evidence.accounts.chatgpt,
+        Connection::Chatgpt => evidence.accounts.chatgpt == Some(true),
         _ => llm_provider(model, connection)
             .is_some_and(|provider| evidence.keys.usable(&format!("{provider}_api_key"))),
     }
@@ -531,12 +531,7 @@ impl Draft<'_> {
         if translation.model == model {
             return Ok(());
         }
-        let wanted = translation
-            .connection_history
-            .get(&model)
-            .filter(|saved| supported.contains(saved))
-            .cloned()
-            .unwrap_or(default);
+        let wanted = translation.saved_connection(&model).unwrap_or(default);
         let working = std::iter::once(&wanted)
             .chain(CONNECTION_PRIORITY)
             .chain(supported)
@@ -574,12 +569,7 @@ impl Draft<'_> {
             (TranslationModel::CustomHttp, current) => Some(current.clone()),
             _ => None,
         };
-        translation
-            .connection_history
-            .insert(model.clone(), connection.clone());
-        translation.model = model;
-        translation.connection = connection;
-        translation.materialize();
+        translation.choose(model, connection);
         self.settle(field)
     }
 

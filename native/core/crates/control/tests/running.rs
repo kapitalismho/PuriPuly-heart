@@ -1,33 +1,47 @@
-use std::collections::BTreeMap;
+#[path = "running/link.rs"]
+mod link;
+#[path = "running/spoken.rs"]
+mod spoken;
+
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
+use puripuly_accounts::{self as accounts, Refusal, Refused, Source};
 use puripuly_audio::program::Program;
 use puripuly_audio::{loopback, microphone};
 use puripuly_base::speech::LanguageRun;
 use puripuly_base::{
-    Channel, Failure, FailureCategory, Origin, Target, TargetState, Text, Time, Turn, TurnId,
-    TurnPhase,
+    Channel, Failure, FailureCategory, Origin, PhotoStatus, Target, TargetState, Text, Time, Turn,
+    TurnId, TurnPhase,
 };
 use puripuly_captions as captions;
 use puripuly_control::{
     Configuration, Configured, Control, DictionaryAction, Heard, KeyCheck, LineSubmission,
-    ModelAction, Notice, Opening, Part, Recognized, Runtime, Trial,
+    LinkAnswer, LinkOrder, ModelAction, Notice, Opening, Part, Recognized, Runtime, Trial,
+    runtime::{MayStore, Show},
 };
 use puripuly_gemma as gemma;
 use puripuly_host::{Claim, Host, HostConfig, Launch};
 use puripuly_listening as listening;
 use puripuly_local as local;
-use puripuly_models::Package;
+use puripuly_models::{Package, machine as models};
+use puripuly_photo::Calibration;
+use puripuly_puri::{self as puri, Puri};
 use puripuly_readings as readings;
-use puripuly_secrets::{Backend, Secret, SecretStore};
-use puripuly_settings::Settings;
+use puripuly_relay::{Access, Answering, Installation, Relay};
+use puripuly_scene as scene;
+use puripuly_secrets::{Backend, ManagedIdentity, SavedIdentity, Secret, SecretStore};
+use puripuly_settings::{Keeper, ProcessTarget, Settings};
+use puripuly_signin::chatgpt;
 use puripuly_translation as translation;
+use puripuly_voice as voice;
 use puripuly_vrchat as vrchat;
 use serde_json::{Map, Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
 use tokio::net::windows::named_pipe::NamedPipeClient;
 use tokio::sync::{oneshot, watch};
 
@@ -46,6 +60,8 @@ static SANDBOX: LazyLock<tempfile::TempDir> = LazyLock::new(|| {
     folder
 });
 
+type Checked = Box<dyn FnOnce() + Send>;
+
 struct Fake {
     calls: Mutex<Vec<String>>,
     failing: Mutex<bool>,
@@ -61,8 +77,52 @@ struct Fake {
     troubles: Mutex<Vec<(Channel, listening::Trouble)>>,
     trial: Mutex<Trial>,
     gpus: Mutex<local::Status>,
+    adapters_open: watch::Sender<bool>,
     model_open: watch::Sender<bool>,
     model_failure: Mutex<Option<Failure>>,
+    key_open: watch::Sender<bool>,
+    avatar: Mutex<Vec<Avatar>>,
+    secrets: Mutex<Option<SecretStore>>,
+    sign_in_open: watch::Sender<bool>,
+    sign_in_cancelled: watch::Sender<bool>,
+    stores_open: watch::Sender<bool>,
+    not_prepared: Mutex<Option<Refusal>>,
+    chatgpt_failure: Mutex<Option<String>>,
+    chatgpt: Mutex<chatgpt::Status>,
+    revoking: watch::Sender<bool>,
+    puri: OnceLock<Puri>,
+    coordinates: Mutex<Option<&'static str>>,
+    recognizer: Mutex<Option<Arc<str>>>,
+    programs_checked: Mutex<VecDeque<Checked>>,
+    receipts: Mutex<Vec<(voice::Turn, voice::Receipt)>>,
+    microphone: Mutex<Vec<bool>>,
+    link_orders: Mutex<Vec<String>>,
+    link_open: watch::Sender<bool>,
+    link: Mutex<puripuly_link::Status>,
+}
+
+struct Nobody;
+
+impl Installation for Nobody {
+    fn identity<'a>(&'a self, _: &'a url::Url) -> Answering<'a, Arc<ManagedIdentity>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+fn unreachable_relay() -> Option<Relay> {
+    let http = translation::HttpClients::new();
+    let nowhere = "http://127.0.0.1:9";
+    let access = Access::new(http, Arc::new(Nobody), nowhere.to_owned(), true);
+    Relay::new(access, &format!("{nowhere}/v1/respond"), true)
+}
+
+const PAGE: &str = "https://example.test/authorize";
+const NEXT_PAGE: &str = "https://example.test/authorize-again";
+
+#[derive(Clone, Debug, PartialEq)]
+enum Avatar {
+    Shows(vrchat::AvatarState),
+    Decided(u64, bool),
 }
 
 #[derive(Clone)]
@@ -92,8 +152,31 @@ impl Runner {
                 device: None,
                 failure: None,
             }),
+            adapters_open: watch::channel(true).0,
             model_open: watch::channel(true).0,
             model_failure: Mutex::default(),
+            key_open: watch::channel(true).0,
+            avatar: Mutex::default(),
+            secrets: Mutex::default(),
+            sign_in_open: watch::channel(true).0,
+            sign_in_cancelled: watch::channel(false).0,
+            stores_open: watch::channel(true).0,
+            not_prepared: Mutex::default(),
+            chatgpt_failure: Mutex::default(),
+            chatgpt: Mutex::new(chatgpt::Status {
+                signed_in: Some(false),
+                email: None,
+            }),
+            revoking: watch::channel(false).0,
+            puri: OnceLock::new(),
+            coordinates: Mutex::default(),
+            recognizer: Mutex::new(Some("deepgram".into())),
+            programs_checked: Mutex::default(),
+            receipts: Mutex::default(),
+            microphone: Mutex::default(),
+            link_orders: Mutex::default(),
+            link_open: watch::channel(true).0,
+            link: Mutex::default(),
         }))
     }
 
@@ -103,6 +186,24 @@ impl Runner {
 
     fn calls(&self) -> Vec<String> {
         std::mem::take(&mut self.0.calls.lock().unwrap())
+    }
+
+    async fn store(&self, name: &str, value: Option<&str>) {
+        let secrets = self.0.secrets.lock().unwrap().clone().unwrap();
+        let value = value.map(|value| Secret::from(value.to_owned()));
+        let _ = secrets.replace(name, value).await.unwrap();
+    }
+
+    async fn authorized(&self) -> bool {
+        let (mut open, mut cancelled) = (
+            self.0.sign_in_open.subscribe(),
+            self.0.sign_in_cancelled.subscribe(),
+        );
+        tokio::select! {
+            biased;
+            _ = cancelled.wait_for(|cancelled| *cancelled) => false,
+            _ = open.wait_for(|open| *open) => true,
+        }
     }
 
     async fn until_called(&self, call: &str) {
@@ -128,6 +229,28 @@ impl Runner {
             effective: on.then_some(captions::Target::SteamVr),
             ..captions::Status::default()
         }
+    }
+}
+
+fn refusal(refused: Refused, code: &'static str) -> Refusal {
+    Refusal {
+        refused,
+        code,
+        message: None,
+        failure: None,
+    }
+}
+
+fn managed(remaining_percent: Option<u8>) -> accounts::Status {
+    accounts::Status {
+        provider: Some(Source::Discord),
+        available: true,
+        key_present: true,
+        trial: accounts::Trial::Active,
+        remaining_percent,
+        percent_is_stale: false,
+        usage_failure: None,
+        sign_in: None,
     }
 }
 
@@ -180,6 +303,8 @@ impl Runtime for Runner {
 
     async fn verify(&self, _: KeyCheck, _: translation::Secret) -> Result<(), Failure> {
         self.note("verify");
+        let mut open = self.0.key_open.subscribe();
+        let _ = open.wait_for(|open| *open).await;
         if *self.0.key_works.lock().unwrap() {
             return Ok(());
         }
@@ -224,6 +349,7 @@ impl Runtime for Runner {
                 (true, Some(_)) => listening::Phase::Failed,
             },
             trouble,
+            provider: self.0.recognizer.lock().unwrap().clone().filter(|_| on),
             ..listening::State::default()
         }
     }
@@ -266,6 +392,14 @@ impl Runtime for Runner {
         Vec::new()
     }
 
+    async fn missing_program(&self, _: &ProcessTarget) -> Option<&'static str> {
+        let checked = self.0.programs_checked.lock().unwrap().pop_front();
+        if let Some(checked) = checked {
+            checked();
+        }
+        None
+    }
+
     async fn model(&self, package: Package, action: ModelAction) -> Result<(), Failure> {
         self.note(format!("model {} {action:?}", package.id()));
         let mut open = self.0.model_open.subscribe();
@@ -290,17 +424,18 @@ impl Runtime for Runner {
 
     async fn check_models(&self) {}
 
-    async fn look_for_gpus(&self) -> local::Status {
-        self.note("look for gpus");
+    fn gpu_status(&self) -> local::Status {
         self.0.gpus.lock().unwrap().clone()
     }
 
-    async fn restart_gpu(&self) -> local::Status {
-        self.note("restart gpu");
-        self.0.gpus.lock().unwrap().clone()
+    async fn look_for_gpus(&self) {
+        self.0.gpus.lock().unwrap().failure = None;
+        self.note("look for gpus");
     }
 
     async fn gemma_adapters(&self) -> Vec<gemma::Adapter> {
+        let mut open = self.0.adapters_open.subscribe();
+        let _ = open.wait_for(|open| *open).await;
         Vec::new()
     }
 
@@ -370,7 +505,14 @@ impl Runtime for Runner {
         }
     }
 
-    fn show_avatar(&self, _: vrchat::AvatarState) {}
+    fn show_avatar(&self, state: vrchat::AvatarState) {
+        self.0.avatar.lock().unwrap().push(Avatar::Shows(state));
+    }
+
+    fn avatar_decided(&self, ticket: vrchat::Ticket, applied: bool) {
+        let decided = Avatar::Decided(ticket.0, applied);
+        self.0.avatar.lock().unwrap().push(decided);
+    }
 
     async fn dictionary(&self, action: DictionaryAction) -> Result<(), Failure> {
         self.note(format!("dictionary {action:?}"));
@@ -385,6 +527,192 @@ impl Runtime for Runner {
 
     fn check_dictionary(&self) {}
 
+    fn open_page(&self, url: &str) -> bool {
+        self.note(format!("open {url}"));
+        true
+    }
+
+    async fn sign_in_managed(&self, request: accounts::SignIn) -> Result<(), Refusal> {
+        self.note("sign in");
+        if !self.authorized().await {
+            return Err(refusal(Refused::Cancelled, "cancelled"));
+        }
+        if let Some(refusal) = self.0.not_prepared.lock().unwrap().clone() {
+            return Err(refusal);
+        }
+        let name = match request {
+            accounts::SignIn::Discord { .. } => "openrouter_managed_api_key",
+            accounts::SignIn::Qq { .. } => return Err(refusal(Refused::Rejected, "refused")),
+        };
+        self.store(name, Some("sk-or-managed")).await;
+        Ok(())
+    }
+
+    fn cancel_managed_sign_in(&self) -> bool {
+        self.0.sign_in_cancelled.send_replace(true);
+        true
+    }
+
+    async fn sign_out_managed(&self, _: Source) -> Result<(), Refusal> {
+        self.note("sign out");
+        self.store("openrouter_managed_api_key", None).await;
+        Ok(())
+    }
+
+    async fn prepare_managed(&self) -> Result<(), Refusal> {
+        self.note("prepare");
+        self.0
+            .not_prepared
+            .lock()
+            .unwrap()
+            .clone()
+            .map_or(Ok(()), Err)
+    }
+
+    async fn refresh_managed(&self) -> (accounts::Status, Result<(), Refusal>) {
+        self.note("refresh");
+        (managed(Some(62)), Ok(()))
+    }
+
+    async fn sign_in_openrouter(&self, show: Show) -> Result<Secret, Failure> {
+        assert!(show(PAGE));
+        self.authorized().await;
+        if let Some(reason) = self.0.chatgpt_failure.lock().unwrap().as_deref() {
+            return Err(translation::openrouter_auth::failed(
+                "callback_wait",
+                reason,
+            ));
+        }
+        Ok(Secret::from(OTHER_KEY.to_owned()))
+    }
+
+    fn chatgpt(&self) -> chatgpt::Status {
+        self.0.chatgpt.lock().unwrap().clone()
+    }
+
+    async fn sign_in_chatgpt(
+        &self,
+        show: Show,
+        may_store: MayStore,
+    ) -> Result<chatgpt::SignedIn, chatgpt::SignInFailed> {
+        assert!(show(PAGE) && show(NEXT_PAGE));
+        self.authorized().await;
+        if let Some(code) = self.0.chatgpt_failure.lock().unwrap().clone() {
+            let failure = failure(&code);
+            return Err(chatgpt::SignInFailed { code, failure });
+        }
+        if !may_store() {
+            let failure = failure("cancelled");
+            let code = failure.code.clone();
+            return Err(chatgpt::SignInFailed { code, failure });
+        }
+        self.note("store the sign-in");
+        let mut open = self.0.stores_open.subscribe();
+        let _ = open.wait_for(|open| *open).await;
+        self.store(chatgpt::REFRESH_TOKEN, Some("refresh")).await;
+        *self.0.chatgpt.lock().unwrap() = chatgpt::Status {
+            signed_in: Some(true),
+            email: Some("someone@example.test".to_owned()),
+        };
+        Ok(chatgpt::SignedIn { first: true })
+    }
+
+    async fn sign_out_chatgpt(&self) -> chatgpt::SignedOut {
+        self.store(chatgpt::REFRESH_TOKEN, None).await;
+        *self.0.chatgpt.lock().unwrap() = chatgpt::Status {
+            signed_in: Some(false),
+            email: None,
+        };
+        self.note("sign out of chatgpt");
+        let _ = self.0.revoking.subscribe().wait_for(|busy| !busy).await;
+        chatgpt::SignedOut {
+            remote_revoked: false,
+            local_credentials_removed: true,
+            failure: None,
+        }
+    }
+
+    fn key_changed(&self) {}
+
+    fn photo(&self) -> PhotoStatus {
+        let coordinates = self.0.coordinates.lock().unwrap();
+        PhotoStatus {
+            route: coordinates.map(|_| "custom"),
+            coordinates: *coordinates,
+            ..PhotoStatus::default()
+        }
+    }
+
+    async fn photo_status(&self, refresh: bool) -> PhotoStatus {
+        self.note(format!("photo {refresh}"));
+        self.photo()
+    }
+
+    async fn test_photo(&self) -> Result<&'static str, Calibration> {
+        let coordinates = *self.0.coordinates.lock().unwrap();
+        coordinates.ok_or(Calibration::Unavailable)
+    }
+
+    fn scene(&self) -> Option<scene::Status> {
+        Some(scene::Status {
+            processes_seen: Some(true),
+            vrchat_present: Some(false),
+            ..scene::Status::default()
+        })
+    }
+
+    fn chat(&self) -> Option<Puri> {
+        self.0.puri.get().cloned()
+    }
+
+    fn voice_status(&self) -> voice::Status {
+        voice::machine::Machine::new(uuid::Uuid::nil()).status()
+    }
+
+    async fn apply_voice_input(&self) -> voice::Status {
+        self.voice_status()
+    }
+
+    async fn interpret(&self, _: String) -> voice::Decision {
+        voice::Decision {
+            verdict: voice::Verdict::Unavailable("not_ready".into()),
+            route: None,
+        }
+    }
+
+    fn carried_out(&self, turn: voice::Turn, receipt: voice::Receipt) {
+        self.note(format!("carried out {}", turn.number));
+        self.0.receipts.lock().unwrap().push((turn, receipt));
+    }
+
+    fn reserve_microphone(&self, reserved: bool) -> impl Future<Output = ()> + Send {
+        let mut known = self.0.microphone.lock().unwrap();
+        if known.last() != Some(&reserved) {
+            known.push(reserved);
+            self.note(format!("microphone reserved {reserved}"));
+        }
+        drop(known);
+        async move { self.note(format!("microphone given {reserved}")) }
+    }
+
+    fn link_status(&self) -> puripuly_link::Status {
+        self.0.link.lock().unwrap().clone()
+    }
+
+    async fn direct_link(&self, order: LinkOrder) -> Result<LinkAnswer, puripuly_link::Stopped> {
+        let (name, answer) = match order {
+            LinkOrder::Start => ("start", LinkAnswer::Done),
+            LinkOrder::Stop => ("stop", LinkAnswer::Done),
+            LinkOrder::Invite => ("invite", LinkAnswer::Invitation("PURI-one".to_owned())),
+            LinkOrder::Join(given) => ("join", LinkAnswer::Joined(given == "PURI-one")),
+        };
+        self.0.link_orders.lock().unwrap().push(name.to_owned());
+        let mut open = self.0.link_open.subscribe();
+        let _ = open.wait_for(|open| *open).await;
+        self.0.link.lock().unwrap().active = name != "stop";
+        Ok(answer)
+    }
+
     async fn close(&self, part: Part) -> Result<(), Failure> {
         self.note(format!("close {}", part.as_str()));
         Ok(())
@@ -397,6 +725,7 @@ struct Core {
     host: Host,
     folder: tempfile::TempDir,
     pipe: String,
+    settings: watch::Receiver<Arc<Settings>>,
 }
 
 struct Window {
@@ -453,9 +782,11 @@ impl Core {
                 .unwrap();
         }
         let runner = Runner::new();
+        *runner.0.secrets.lock().unwrap() = Some(store.clone());
         let claim = claim(folder.path()).await;
         let extensions = folder.path().join("extensions");
-        let opening = Opening::of(&claim, settings, false, store, extensions);
+        let (saved, settings) = watch::channel(Arc::new(settings));
+        let opening = Opening::of(&claim, saved, false, store, extensions);
         let control = Control::start(opening, runner.clone()).await;
         let host = claim.serve(Arc::new(control.clone())).await.unwrap();
         let found = puripuly_host::discover(&folder.path().join("settings.json"))
@@ -468,6 +799,45 @@ impl Core {
             host,
             folder,
             pipe: found.unwrap().pipe,
+            settings,
+        }
+    }
+
+    fn gpus_move(&self, status: local::Status) {
+        *self.runner.0.gpus.lock().unwrap() = status.clone();
+        self.control.notice(Notice::Gpu(status));
+    }
+
+    fn chat(&self, relay: Option<Relay>) -> Puri {
+        let (puri, _) = puri::start(puri::Setup {
+            app: Arc::new(self.control.clone()),
+            relay,
+            clock: puripuly_base::Clock::default(),
+        });
+        let _ = self.runner.0.puri.set(puri.clone());
+        let (mut changes, control) = (puri.watch(), self.control.clone());
+        control.notice(Notice::ChatMoved);
+        tokio::spawn(async move {
+            while changes.changed().await.is_ok() {
+                changes.mark_unchanged();
+                control.notice(Notice::ChatMoved);
+            }
+        });
+        puri
+    }
+
+    async fn hears_a_test(&self) {
+        self.runner.until_called("measure Own true").await;
+        self.runner.until_called("measure Peer true").await;
+        for notice in [
+            Notice::Loopback(loopback::Captured::Output {
+                name: "Speakers".to_owned(),
+                fallback: true,
+            }),
+            Notice::Level(Channel::Peer, heard(0.5)),
+            Notice::Level(Channel::Own, heard(0.25)),
+        ] {
+            self.control.notice(notice);
         }
     }
 
@@ -475,14 +845,20 @@ impl Core {
         self.folder.path().join("settings.json")
     }
 
-    async fn until_recognized_by(&self, provider: &str) {
+    async fn until_settings(&self, hold: impl Fn(&Settings) -> bool) {
+        let keeper = self.keeper();
         for _ in 0..400 {
-            if self.saved()["intent"]["stt"]["provider"] == provider {
+            if hold(&keeper.keep(|_| {}).await.unwrap()) {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        panic!("{} still recognizes", self.saved()["intent"]["stt"]);
+        panic!("the settings never came to it");
+    }
+
+    async fn until_recognized_by(&self, provider: &str) {
+        self.until_settings(|settings| settings.intent.stt.provider.as_str() == provider)
+            .await;
     }
 
     fn saved(&self) -> Value {
@@ -505,6 +881,10 @@ impl Core {
     }
 
     async fn window(&self) -> Window {
+        self.window_that(false).await
+    }
+
+    async fn window_that(&self, attends: bool) -> Window {
         let mut window = Window {
             pipe: BufReader::new(connect(&self.pipe).await),
             sections: Map::new(),
@@ -514,7 +894,7 @@ impl Core {
         };
         window
             .say(json!({
-                "type": "hello", "protocol": 2, "attend": false,
+                "type": "hello", "protocol": 2, "attend": attends,
                 "client": { "name": "trial", "version": "1" },
             }))
             .await;
@@ -549,6 +929,16 @@ impl Core {
         let wait = json!({ "operation_id": operation, "timeout": 15 });
         self.ask("wait", wait).await["result"].clone()
     }
+}
+
+async fn until(holds: impl Fn() -> bool) {
+    for _ in 0..1_000 {
+        if holds() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("it never came true");
 }
 
 async fn connect(pipe: &str) -> NamedPipeClient {
@@ -1043,6 +1433,416 @@ async fn a_request_with_an_old_revision_changes_nothing() {
     assert_eq!(unknown["error"]["code"], "unknown_or_expired_operation");
 }
 
+fn managed_openrouter() -> Settings {
+    let mut settings = openrouter();
+    settings.intent.translation.connection = puripuly_settings::Connection::Managed;
+    settings.materialize_translation();
+    settings
+}
+
+impl Window {
+    async fn until_section(&mut self, name: &str, pointer: &str, value: Value) {
+        while self.sections[name].pointer(pointer) != Some(&value) {
+            self.read().await;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_in_is_shown_until_it_ends_and_turns_translation_on() {
+    let core = Core::start(managed_openrouter(), None).await;
+    let mut window = core.window().await;
+    let missing = window
+        .run("translation.set", json!({ "enabled": true }))
+        .await;
+    assert_eq!(missing["operation"]["code"], "sign_in_required");
+    assert_eq!(missing["operation"]["needs"]["id"], "discord");
+
+    core.runner.0.sign_in_open.send_replace(false);
+    core.runner.calls();
+    let wanted = json!({ "provider": "discord", "enable_translation": true });
+    let signing = window.send("accounts.sign_in", wanted.clone(), None).await;
+    core.runner.until_called("sign in").await;
+    window
+        .until_section("accounts", "/sign_in/phase", json!("starting"))
+        .await;
+    assert_eq!(window.sections["accounts"]["managed"]["in_progress"], true);
+    let refused = window
+        .run("translation.set", json!({ "enabled": true }))
+        .await;
+    assert_eq!(refused["operation"]["code"], "sign_in_in_progress");
+
+    let mut status = managed(None);
+    status.sign_in = Some(accounts::SigningIn {
+        source: Source::Discord,
+        phase: accounts::Phase::AuthorizationRequired,
+        authorization_url: Some(PAGE.to_owned()),
+    });
+    core.control.notice(Notice::Managed(status));
+    window
+        .until_section("accounts", "/sign_in/authorization_url", json!(PAGE))
+        .await;
+    let asked = json!({ "name": "auth.status", "values": {} });
+    let answer = core.ask("query", asked).await["result"].clone();
+    assert_eq!(answer["action"], "in_progress");
+    assert_eq!(answer["challenge"]["authorization_url"], PAGE);
+
+    let again = window.run("accounts.sign_in", wanted).await;
+    assert_eq!(again["operation"]["status"], "noop");
+    assert_eq!(again["operation"]["code"], "in_progress");
+    core.runner.until_called(&format!("open {PAGE}")).await;
+    let other = json!({ "provider": "chatgpt" });
+    let other = window.run("accounts.sign_in", other).await;
+    assert_eq!(other["operation"]["status"], "rejected");
+    assert_eq!(
+        other["operation"]["message"]["id"],
+        "dashboard.managed_auth_pending"
+    );
+
+    core.runner.0.sign_in_open.send_replace(true);
+    let done = window.until("finished", &signing).await;
+    assert_eq!(done["operation"]["status"], "applied", "{done}");
+    assert_eq!(done["operation"]["message"]["id"], "discord_auth.success");
+    assert_eq!(window.sections["accounts"]["sign_in"], Value::Null);
+    let account = &window.sections["accounts"]["managed"];
+    assert_eq!(account["credential_present"], true);
+    assert_eq!(
+        window.sections["dashboard"]["translation"]["state"], "on",
+        "{}",
+        window.sections["dashboard"]["translation"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_is_cancelled_by_its_name_and_by_the_command() {
+    let core = Core::start(managed_openrouter(), None).await;
+    let mut window = core.window().await;
+    core.runner.0.sign_in_open.send_replace(false);
+    for provider in ["discord", "chatgpt", "openrouter"] {
+        for by_name in [true, false] {
+            core.runner.0.sign_in_cancelled.send_replace(false);
+            let wanted = json!({ "provider": provider, "open_browser": false });
+            let signing = window.send("accounts.sign_in", wanted, None).await;
+            window
+                .until_section("accounts", "/sign_in/provider", json!(provider))
+                .await;
+            if by_name {
+                let cancel = json!({ "type": "cancel", "id": signing });
+                window.say(cancel).await;
+            } else {
+                window
+                    .send("accounts.cancel_sign_in", json!({}), None)
+                    .await;
+            }
+            let done = window.until("finished", &signing).await;
+            assert_eq!(done["operation"]["status"], "cancelled", "{provider}");
+            assert_eq!(window.sections["accounts"]["sign_in"], Value::Null);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_cancelled_while_it_is_stored_says_that_it_is_stored() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let gates = [
+        ("openrouter", "service", &core.runner.0.service_open),
+        ("chatgpt", "store the sign-in", &core.runner.0.stores_open),
+    ];
+    for (provider, storing, gate) in gates {
+        gate.send_replace(false);
+        core.runner.calls();
+        let wanted = json!({ "provider": provider });
+        let signing = window.send("accounts.sign_in", wanted, None).await;
+        core.runner.until_called(storing).await;
+        window.run("accounts.cancel_sign_in", json!({})).await;
+        gate.send_replace(true);
+        let done = window.until("finished", &signing).await;
+        assert_eq!(done["operation"]["status"], "applied", "{done}");
+        assert_eq!(window.sections["accounts"]["sign_in"], Value::Null);
+    }
+    assert_eq!(core.stored_key().await.as_deref(), Some(OTHER_KEY));
+    assert_eq!(
+        window.sections["accounts"]["chatgpt"]["signed_in"],
+        json!(true)
+    );
+}
+
+fn alerts(window: &Window) -> Vec<&str> {
+    let shown = window.sections["alerts"].as_array().unwrap();
+    let message = |alert: &Value| {
+        assert_eq!(alert["tone"], "error", "{alert}");
+    };
+    shown.iter().for_each(message);
+    shown
+        .iter()
+        .map(|alert| alert["message"]["id"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_asks_an_account_that_cannot_start_is_told_in_the_window() {
+    let core = Core::start(managed_openrouter(), None).await;
+    let mut window = core.window().await;
+    let refuses = |id: &str| {
+        let refusal = Refusal {
+            message: Some(puripuly_messages::Message::new(id)),
+            ..refusal(Refused::ActionRequired, "account_not_ready")
+        };
+        *core.runner.0.not_prepared.lock().unwrap() = Some(refusal);
+    };
+    refuses("discord_auth.error.action_required");
+    let on = json!({ "enabled": true });
+    let refused = window.run("translation.set", on.clone()).await;
+    assert_eq!(refused["operation"]["code"], "sign_in_required");
+    assert_eq!(alerts(&window), Vec::<&str>::new());
+
+    core.submit("translation.set", on, "program").await;
+    window
+        .until_section(
+            "alerts",
+            "/0/message/id",
+            json!("discord_auth.error.action_required"),
+        )
+        .await;
+    refuses("discord_auth.error.retry");
+    let (_, applied) = core.wish(1, vrchat::Wish::Translation(true)).await;
+    assert!(!applied);
+    let later = json!("discord_auth.error.retry");
+    window
+        .until_section("alerts", "/1/message/id", later.clone())
+        .await;
+
+    refuses("discord_auth.error.recovery_pending");
+    let sign_in = json!({ "provider": "discord" });
+    window.run("accounts.sign_in", sign_in).await;
+    let last = json!("discord_auth.error.recovery_pending");
+    window.until_section("alerts", "/2/message/id", last).await;
+    *core.runner.0.chatgpt_failure.lock().unwrap() = Some("callback_timeout".to_owned());
+    let sign_in = json!({ "provider": "openrouter" });
+    window.run("accounts.sign_in", sign_in).await;
+    assert_eq!(
+        alerts(&window).last(),
+        Some(&"error.openrouter_auth.callback_timeout")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chosen_recognizer_that_cannot_run_is_degraded_and_an_account_is_not() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let choose = async |name: &str, value: &str, id: &str| {
+        let told = core
+            .submit("settings.apply", changes(name, value), id)
+            .await;
+        told["status"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(
+        choose("translation.connection", "managed", "1").await,
+        "applied"
+    );
+    assert_eq!(choose("peer_stt.provider", "soniox", "2").await, "applied");
+    assert_eq!(choose("stt.provider", "soniox", "3").await, "degraded");
+    assert_eq!(core.saved()["intent"]["stt"]["provider"], "soniox");
+    assert_eq!(choose("stt.provider", "deepgram", "4").await, "applied");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_recognizer_that_was_tried_in_vain_degrades_later_changes() {
+    let status = async |core: &Core, name: &str, value: Value, id: &str| {
+        let changes = changes(name, value);
+        let told = core.submit("settings.apply", changes, id).await;
+        told["status"].as_str().unwrap().to_owned()
+    };
+    let mut settings = openrouter();
+    settings.intent.stt.provider = puripuly_settings::SttProvider::LocalQwenGpu;
+    let core = Core::start(settings, Some(KEY)).await;
+    let gpu_models = [Package::QwenGpu, Package::CohereGpu];
+    let mut models = models::Machine::new(gpu_models);
+    for package in gpu_models {
+        models.on_event(models::Event::Checked(package, models::Found::Missing));
+    }
+    let missing = Arc::new(models.snapshot());
+    core.control.notice(Notice::Models(missing));
+    assert_eq!(status(&core, "locale", "ko".into(), "1").await, "applied");
+    let other = "local_cohere_gpu".into();
+    assert_eq!(status(&core, "stt.provider", other, "2").await, "degraded");
+    assert_eq!(status(&core, "locale", "en".into(), "3").await, "degraded");
+
+    let mut settings = openrouter();
+    settings.intent.stt.provider = puripuly_settings::SttProvider::Deepgram;
+    let core = Core::start(settings.clone(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let key = json!({ "credential": "deepgram_api_key" });
+    window.run("credentials.clear", key).await;
+    assert_eq!(status(&core, "locale", "ko".into(), "4").await, "applied");
+    let core = Core::start(settings, None).await;
+    assert_eq!(status(&core, "locale", "ko".into(), "5").await, "degraded");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_names_nothing_known_is_refused_as_python_refuses_it() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let unheard = changes("audio.loopback_target", "");
+    let done = window.run("settings.apply", unheard).await;
+    assert_eq!(done["operation"]["status"], "action_required", "{done}");
+    assert_eq!(done["operation"]["code"], "capture_target_unavailable");
+    let model = json!({ "model": "local_qwen_cpu", "source": "nowhere" });
+    let done = window.run("models.download", model).await;
+    assert_eq!(done["operation"]["status"], "rejected", "{done}");
+    assert_eq!(done["operation"]["code"], "invalid_arguments");
+    let done = window.run("direct_link.start", json!({})).await;
+    assert_eq!(done["operation"]["code"], "consent_required", "{done}");
+    assert_eq!(done["operation"]["message"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chatgpt_plan_translates_after_its_sign_in_and_stops_before_its_sign_out() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    *core.runner.0.chatgpt_failure.lock().unwrap() = Some("plan_scope_missing".to_owned());
+    let wanted = json!({
+        "provider": "chatgpt", "select_translation": true, "enable_translation": true,
+    });
+    let refused = window.run("accounts.sign_in", wanted.clone()).await;
+    assert_eq!(refused["operation"]["status"], "rejected");
+    assert_eq!(refused["operation"]["code"], "plan_scope_missing");
+    let message = &refused["operation"]["message"]["id"];
+    assert_eq!(message, "chatgpt_auth.error.plan_not_enabled");
+    assert!(refused["operation"]["diagnostic_id"].is_string());
+
+    *core.runner.0.chatgpt_failure.lock().unwrap() = None;
+    let done = window.run("accounts.sign_in", wanted).await;
+    assert_eq!(done["operation"]["status"], "applied", "{done}");
+    assert_eq!(done["operation"]["message"]["id"], "chatgpt_auth.success");
+    assert_eq!(
+        core.saved()["intent"]["translation"]["connection"],
+        "chatgpt"
+    );
+    assert_eq!(
+        *core.runner.0.service.lock().unwrap(),
+        Some(translation::ServiceConfig::ChatGpt)
+    );
+    let account = &window.sections["accounts"]["chatgpt"];
+    assert_eq!(account["email"], "someone@example.test");
+    let asked = |window: &Window| {
+        let dashboard = window.sections["dashboard"].to_string();
+        dashboard.contains("availability.chatgpt_sign_in")
+    };
+    assert!(!asked(&window), "still asks for the sign-in");
+
+    core.runner.calls();
+    let left = json!({ "provider": "chatgpt" });
+    let left = window.run("accounts.sign_out", left).await;
+    assert_eq!(left["operation"]["status"], "degraded");
+    let message = &left["operation"]["message"]["id"];
+    assert_eq!(message, "chatgpt_auth.signed_out_local_only");
+    assert_eq!(
+        core.runner.calls(),
+        [
+            "configure translating=false",
+            "sign out of chatgpt",
+            "no service"
+        ]
+    );
+    let missing = window
+        .run("translation.set", json!({ "enabled": true }))
+        .await;
+    assert_eq!(missing["operation"]["code"], "sign_in_required");
+    assert_eq!(missing["operation"]["needs"]["id"], "chatgpt");
+    assert!(asked(&window));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_page_of_a_sign_in_replaces_the_first() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let mut pipe = BufReader::new(connect(&core.pipe).await);
+    let follow = json!({
+        "protocol": 1, "request_id": "f", "method": "subscribe",
+        "arguments": { "topics": ["auth"] },
+    });
+    let follow = format!("{follow}\n");
+    pipe.get_mut().write_all(follow.as_bytes()).await.unwrap();
+    let mut lines = pipe.lines();
+    let subscribed = lines.next_line().await.unwrap().unwrap();
+    assert!(subscribed.contains("subscribed"), "{subscribed}");
+    core.runner.0.sign_in_open.send_replace(false);
+    let wanted = json!({ "provider": "chatgpt", "open_browser": false });
+    let signing = window.send("accounts.sign_in", wanted, None).await;
+    window
+        .until_section("accounts", "/sign_in/authorization_url", json!(NEXT_PAGE))
+        .await;
+    for page in [PAGE, NEXT_PAGE] {
+        let line = tokio::time::timeout(Duration::from_secs(5), lines.next_line()).await;
+        let line = line.unwrap().unwrap().unwrap();
+        assert!(line.contains(page), "{line}");
+    }
+    core.runner.0.sign_in_open.send_replace(true);
+    window.until("finished", &signing).await;
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_sign_out_does_not_undo_a_newer_sign_in() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let chatgpt = json!({ "provider": "chatgpt" });
+    window.run("accounts.sign_in", chatgpt.clone()).await;
+    core.runner.0.revoking.send_replace(true);
+    let leaving = window
+        .send("accounts.sign_out", chatgpt.clone(), None)
+        .await;
+    core.runner.until_called("sign out of chatgpt").await;
+    let done = window.run("accounts.sign_in", chatgpt).await;
+    assert_eq!(done["operation"]["status"], "applied", "{done}");
+    core.runner.0.revoking.send_replace(false);
+    window.until("finished", &leaving).await;
+    let account = &window.sections["accounts"]["chatgpt"];
+    assert_eq!(account["signed_in"], true, "{account}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_from_openrouter_is_kept_with_its_proof_and_replaces_only_a_trial() {
+    let core = Core::start(managed_openrouter(), None).await;
+    let mut window = core.window().await;
+    let wanted = json!({ "provider": "openrouter" });
+    let done = window.run("accounts.sign_in", wanted).await;
+    let message = &done["operation"]["message"]["id"];
+    assert_eq!(message, "openrouter.pkce.connected");
+    assert_eq!(core.stored_key().await.as_deref(), Some(OTHER_KEY));
+    let connection = |core: &Core| core.saved()["intent"]["translation"]["connection"].clone();
+    assert_eq!(connection(&core), "managed");
+    assert!(core.saved().to_string().contains("openrouter_pkce"));
+
+    let wanted = json!({ "provider": "openrouter" });
+    let told = core.submit("auth.login", wanted, "cli").await;
+    assert_eq!(told["status"], "applied", "{told}");
+    assert_eq!(told["authorization"], "complete");
+    assert_eq!(connection(&core), "openrouter");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_used_up_trial_turns_translation_off_and_shows_the_letter() {
+    let core = Core::start(managed_openrouter(), None).await;
+    let wanted = json!({ "provider": "discord" });
+    core.submit("auth.login", wanted, "sign in").await;
+    let mut window = core.window().await;
+    let on = json!({ "enabled": true });
+    let done = window.run("translation.set", on.clone()).await;
+    assert_eq!(done["operation"]["status"], "applied", "{done}");
+    core.control.notice(Notice::TrialUsedUp);
+    window
+        .until_section("launch", "/founder_letter", json!(true))
+        .await;
+    while window.sections["dashboard"]["translation"]["state"] == "on" {
+        window.read().await;
+    }
+    let used_up = refusal(Refused::ActionRequired, "managed_trial_exhausted");
+    *core.runner.0.not_prepared.lock().unwrap() = Some(used_up);
+    let refused = window.run("translation.set", on).await;
+    assert_eq!(refused["operation"]["status"], "degraded");
+    assert_eq!(refused["operation"]["code"], "managed_trial_exhausted");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_followed_request_is_told_once() {
     let core = Core::start(Settings::default(), None).await;
@@ -1087,6 +1887,7 @@ async fn every_client_command_ends() {
     let mut settings = openrouter();
     settings.intent.overlay.target = puripuly_settings::OverlayTarget::Desktop;
     let core = Core::start(settings, Some(KEY)).await;
+    core.chat(None);
     let mut window = core.window().await;
     let line = core.runner.clone();
     tokio::spawn(async move {
@@ -1114,6 +1915,7 @@ async fn every_client_command_ends() {
         "credentials.set" => json!({ "credential": "openrouter_api_key", "value": OTHER_KEY }),
         "credentials.verify" | "credentials.reveal" | "credentials.clear" => key.clone(),
         "accounts.sign_in" | "accounts.sign_out" => json!({ "provider": "discord" }),
+        "direct_link.start" => json!({ "accept_notice": true }),
         "direct_link.join" => json!({ "invitation": "x" }),
         "chat.send" => json!({ "text": "hi" }),
         "chat.confirm" | "chat.dismiss" | "chat.send_report" => json!({ "card": "x" }),
@@ -1137,7 +1939,7 @@ async fn every_client_command_ends() {
     assert_eq!(found, CLIENT_ANSWERS);
 }
 
-const CLIENT_ANSWERS: [&str; 58] = [
+const CLIENT_ANSWERS: [&str; 59] = [
     "app.stop applied -",
     "capture.set action_required accept_peer_translation_terms",
     "translation.set applied -",
@@ -1169,29 +1971,30 @@ const CLIENT_ANSWERS: [&str; 58] = [
     "credentials.clear degraded -",
     "credentials.verify rejected credential_missing",
     "credentials.reveal rejected credential_missing",
-    "accounts.sign_in rejected unavailable",
+    "accounts.sign_in applied -",
     "accounts.cancel_sign_in noop -",
-    "accounts.sign_out rejected unavailable",
+    "accounts.sign_out applied -",
     "accounts.refresh applied -",
     "extensions.reload applied -",
-    "photo.test_coordinates rejected unavailable",
+    "photo.test_coordinates failed photo_calibration_failed",
     "photo.refresh applied -",
     "audio.retry rejected no_faulted_process_capture",
     "audio.refresh_devices applied -",
     "osc.retry applied -",
-    "direct_link.start rejected unavailable",
-    "direct_link.stop rejected unavailable",
-    "direct_link.leave rejected unavailable",
-    "direct_link.invite rejected unavailable",
-    "direct_link.join rejected unavailable",
+    "direct_link.start applied -",
+    "direct_link.stop applied -",
+    "direct_link.leave applied -",
+    "direct_link.invite applied -",
+    "direct_link.join rejected invalid_invitation",
+    "chat.prepare applied -",
     "chat.send rejected unavailable",
     "chat.cancel applied -",
     "chat.reset applied -",
-    "chat.confirm rejected unavailable",
+    "chat.confirm rejected -",
     "chat.dismiss rejected stale_card",
-    "chat.enter_key rejected unavailable",
+    "chat.enter_key rejected stale_request",
     "chat.send_report rejected unavailable",
-    "chat.open_setup rejected unavailable",
+    "chat.open_setup rejected stale_action",
     "chat.dictation.start rejected unavailable",
     "chat.dictation.stop noop -",
     "launch.dismiss applied -",
@@ -1268,14 +2071,14 @@ async fn every_request_command_and_query_ends() {
 }
 
 const REQUEST_ANSWERS: [&str; 39] = [
-    "accounts.managed.refresh rejected unavailable",
+    "accounts.managed.refresh applied -",
     "app.stop applied -",
     "audio.diagnose action_required -",
     "audio.retry rejected no_faulted_process_capture",
     "audio.target.set rejected invalid_arguments",
     "audio.test applied -",
-    "auth.login rejected unavailable",
-    "auth.logout rejected unavailable",
+    "auth.login applied -",
+    "auth.logout applied -",
     "capture.set applied -",
     "gemma.cancel rejected no_active_preparation",
     "gemma.prepare applied -",
@@ -1293,7 +2096,7 @@ const REQUEST_ANSWERS: [&str; 39] = [
     "overlay.position.reset applied -",
     "overlay.set applied -",
     "overlay.size applied -",
-    "photo.test_coordinates rejected unavailable",
+    "photo.test_coordinates failed photo_calibration_failed",
     "presets.apply noop -",
     "presets.rename applied -",
     "presets.save applied -",
@@ -1331,6 +2134,168 @@ fn turn(id: u64, text: &str, state: TargetState, phase: TurnPhase) -> Notice {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_photo_test_tells_its_coordinates_or_that_it_failed() {
+    let core = Core::start(Settings::default(), None).await;
+    let mut window = core.window().await;
+    let failed = window.run("photo.test_coordinates", json!({})).await;
+    assert_eq!(failed["operation"]["status"], "failed");
+    assert_eq!(failed["operation"]["code"], "photo_calibration_failed");
+    assert_eq!(
+        failed["operation"]["message"]["id"],
+        "settings.photo.test_failed"
+    );
+    core.runner.calls();
+    *core.runner.0.coordinates.lock().unwrap() = Some("pixel");
+    let done = window.run("photo.test_coordinates", json!({})).await;
+    assert_eq!(done["operation"]["status"], "applied");
+    assert_eq!(window.sections["photo"]["coordinates"], "pixel");
+    assert_eq!(core.runner.calls(), ["photo true"]);
+
+    let asked = core
+        .submit("photo.test_coordinates", json!({}), "test")
+        .await;
+    assert_eq!(asked["coordinates"], "pixel", "{asked}");
+    let query = |refresh| json!({ "name": "photo.status", "values": { "refresh": refresh } });
+    core.ask("query", query(false)).await;
+    core.ask("query", query(true)).await;
+    assert_eq!(core.runner.calls(), ["photo false", "photo true"]);
+    let status = core.ask("query", json!({ "name": "app.status" })).await;
+    let scene = &status["result"]["scene_observation"];
+    assert_eq!(scene["observation_succeeded"], true);
+    assert_eq!(scene["process_present"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dictation_ends_with_the_window_that_started_it() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let puri = core.chat(unreachable_relay());
+    let mut window = core.window().await;
+    let mut other = core.window().await;
+    window
+        .say(json!({ "type": "watch", "feeds": ["chat"] }))
+        .await;
+    core.runner.calls();
+    let started = window
+        .run("chat.dictation.start", json!({ "base": "hello" }))
+        .await;
+    assert_eq!(started["operation"]["status"], "applied", "{started}");
+    assert_eq!(core.runner.calls().last().unwrap(), "capture Own true");
+    while window.sections["chat"]["dictation"]["active"] != true {
+        window.read().await;
+    }
+    drop(other);
+    other = core.window().await;
+    assert!(puri.watch().borrow().state.dictation.active);
+    drop(window);
+    core.runner.until_called("capture Own false").await;
+    assert!(!puri.watch().borrow().state.dictation.active);
+
+    let started = other
+        .run("chat.dictation.start", json!({ "base": "bye" }))
+        .await;
+    assert_eq!(started["operation"]["status"], "applied", "{started}");
+    let stopped = other.run("chat.dictation.stop", json!({})).await;
+    assert_eq!(stopped["result"]["text"], "bye");
+    let again = other.run("chat.dictation.stop", json!({})).await;
+    assert_eq!(again["operation"]["status"], "noop");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chat_commands_reach_puri_in_the_order_they_were_given() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    core.chat(unreachable_relay());
+    let mut window = core.window().await;
+    for _ in 0..40 {
+        let sent = window
+            .send("chat.send", json!({ "text": "hello" }), None)
+            .await;
+        window.send("chat.cancel", json!({}), None).await;
+        let done = window.until("finished", &sent).await;
+        assert_eq!(done["operation"]["status"], "cancelled", "{done}");
+        window.run("chat.reset", json!({})).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn puri_opens_settings_only_where_someone_sees_the_chat() {
+    use puripuly_puri::App;
+    let core = Core::start(Settings::default(), None).await;
+    let mut window = core.window().await;
+    let feeds = json!({ "type": "watch", "feeds": ["chat"] });
+    window.say(feeds.clone()).await;
+    window.run("typing.set", json!({ "active": false })).await;
+    assert!(!core.control.open_settings("api", None), "it only looks on");
+    let mut person = core.window_that(true).await;
+    person.run("typing.set", json!({ "active": false })).await;
+    assert!(!core.control.open_settings("api", None), "no chat is shown");
+    person.say(feeds).await;
+    person.run("typing.set", json!({ "active": false })).await;
+    assert!(core.control.open_settings("api", Some("openrouter")));
+    while person.sections["navigation"]["sequence"] != 1 {
+        person.read().await;
+    }
+    assert_eq!(
+        person.sections["navigation"],
+        json!({ "sequence": 1, "section": "api", "provider": "openrouter" })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_asks_for_a_star_while_something_else_is_shown() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    assert!(core.control.is_quiet());
+    core.runner.0.sign_in_open.send_replace(false);
+    let signing = window
+        .send(
+            "accounts.sign_in",
+            json!({ "provider": "openrouter" }),
+            None,
+        )
+        .await;
+    until(|| !core.control.is_quiet()).await;
+    core.runner.0.sign_in_open.send_replace(true);
+    window.until("finished", &signing).await;
+    assert!(core.control.is_quiet());
+
+    core.control.offer_update(puripuly_messages::UpdateInfo {
+        version: "9.0.0".to_owned(),
+        url: PAGE.to_owned(),
+        notes: "notes".to_owned(),
+    });
+    assert!(!core.control.is_quiet());
+    while window.sections["launch"]["update"].is_null() {
+        window.read().await;
+    }
+    window
+        .run("launch.dismiss", json!({ "item": "update" }))
+        .await;
+    assert!(core.control.is_quiet());
+    core.control.ask_for_star();
+    while window.sections["launch"]["star_prompt"] != true {
+        window.read().await;
+    }
+    core.control.notice(Notice::Failed {
+        failure: failure("trouble"),
+        channel: None,
+        turn: None,
+    });
+    assert!(!core.control.is_quiet());
+}
+
+impl Window {
+    async fn next_entry(&mut self) -> Value {
+        loop {
+            let message = self.read().await;
+            let put = &message["collections"]["conversation"]["put"];
+            if let Some(entry) = put.as_array().and_then(|put| put.first()) {
+                return entry.clone();
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_line_reaches_a_watching_window_and_leaves_with_its_turn() {
     let core = Core::start(Settings::default(), None).await;
     let mut window = core.window().await;
@@ -1343,17 +2308,21 @@ async fn a_line_reaches_a_watching_window_and_leaves_with_its_turn() {
         TargetState::Ready("Hello".into()),
         TurnPhase::Complete,
     ));
-    let shown = loop {
-        let message = window.read().await;
-        let put = &message["collections"]["conversation"]["put"];
-        if let Some(entry) = put.as_array().and_then(|put| put.first()) {
-            break entry.clone();
-        }
-    };
+    let shown = window.next_entry().await;
     assert_eq!(shown["id"], "self:4");
     assert_eq!(shown["origin"]["id"], "source.you");
     assert_eq!(shown["translations"][0]["text"], "Hello");
     assert_eq!(shown["time"].as_str().unwrap().len(), 5);
+    let ready = TargetState::Ready("Hi".into());
+    let Notice::Turn(copied) = turn(5, "안녕", ready, TurnPhase::Complete) else {
+        unreachable!();
+    };
+    core.control.notice(Notice::Turn(Arc::new(Turn {
+        origin: Origin::Copied,
+        ..Turn::clone(&copied)
+    })));
+    let copied = window.next_entry().await;
+    assert_eq!(copied["origin"]["id"], "source.clipboard");
     core.control.notice(Notice::Withdrawn(TurnId(4)));
     loop {
         let message = window.read().await;
@@ -1397,14 +2366,19 @@ async fn closing_answers_running_work_and_closes_owners_in_order() {
     assert_eq!(
         core.runner.calls()[1..],
         [
+            "close chat",
+            "close voice_input",
+            "close direct_link",
             "close listening",
             "close typing",
             "close captions",
+            "close photos",
             "close readings",
             "close conversation",
             "close translation",
             "close models",
             "close vrchat",
+            "close accounts",
         ]
     );
     core.host.finish().await;
@@ -1483,7 +2457,7 @@ async fn a_line_given_up_keeps_what_was_shown() {
         line(3, true, &[TargetState::SourceOnly], TurnPhase::Expired),
         line(4, false, &[pending, ready()], TurnPhase::Closed),
         line(4, false, &[cancelled, ready()], TurnPhase::Cancelled),
-        line(5, true, &[ready()], TurnPhase::Complete),
+        line(5, false, &[ready()], TurnPhase::Complete),
         Notice::Withdrawn(TurnId(5)),
         line(6, true, &[ready()], TurnPhase::Complete),
     ] {
@@ -1512,9 +2486,10 @@ async fn a_line_given_up_keeps_what_was_shown() {
             ("self:6", 1),
         ]
     );
-    let live = &window.sections["live"]["self"];
-    assert_eq!(live["status"], "cancelled");
-    assert_eq!(live["translations"], json!([]));
+    let live = &window.sections["live"];
+    assert_eq!(live["latest"], "self");
+    assert_eq!(live["self"]["status"], "complete");
+    assert_eq!(live["self"]["translations"][0]["text"], "Hello");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1845,13 +2820,13 @@ async fn a_recognizer_that_cannot_run_gives_way_to_the_old_one_with_its_gpu() {
         id: id.into(),
         name: id.into(),
         description: "Example GPU".into(),
-        runs_cuda: false,
+        ..local::Gpu::default()
     });
     let status = local::Status {
         gpus: Some(Arc::from(gpus)),
         ..core.runner.0.gpus.lock().unwrap().clone()
     };
-    core.control.notice(Notice::Gpu(status));
+    core.gpus_move(status);
     let changed = core.submit("settings.apply", new, "new").await;
     assert_eq!(changed["status"], "applied", "{changed}");
     core.submit(
@@ -1937,12 +2912,9 @@ async fn two_recognizers_that_cannot_run_give_way_to_the_first_and_the_new_langu
     core.control
         .notice(Notice::Listening(Channel::Own, refused(&saved)));
     let language = |saved: &Value| saved["intent"]["languages"]["source_language"].clone();
-    for _ in 0..400 {
-        if language(&core.saved()) == language(&first) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    let spoken = language(&first);
+    core.until_settings(|settings| settings.intent.languages.source_language.as_str() == spoken)
+        .await;
     let ends = core.saved();
     assert_eq!(language(&ends), language(&first));
     assert_eq!(provider(&ends), "local_qwen_gpu");
@@ -1977,20 +2949,7 @@ async fn an_audio_test_pauses_talk_and_brings_it_back() {
     core.runner.calls();
     let test = |enabled: bool| json!({ "enabled": enabled });
     let asked = core.submit("audio.test", test(true), "on");
-    let hears = async {
-        core.runner.until_called("measure Own true").await;
-        core.runner.until_called("measure Peer true").await;
-        core.control
-            .notice(Notice::Loopback(loopback::Captured::Output {
-                name: "Speakers".to_owned(),
-                fallback: true,
-            }));
-        core.control
-            .notice(Notice::Level(Channel::Peer, heard(0.5)));
-        core.control
-            .notice(Notice::Level(Channel::Own, heard(0.25)));
-    };
-    let (started, ()) = tokio::join!(asked, hears);
+    let (started, ()) = tokio::join!(asked, core.hears_a_test());
     assert_eq!(started["status"], "applied", "{started}");
     let told = &started["audio_test"];
     assert_eq!(told["channels"]["peer"]["meter_level"], 0.5);
@@ -1999,7 +2958,13 @@ async fn an_audio_test_pauses_talk_and_brings_it_back() {
         "kind": "output_device", "name": "Speakers", "default_fallback": true,
     });
     assert_eq!(told["channels"]["peer"]["device"], speakers);
-    assert_eq!(core.runner.calls()[0], "capture Own false");
+    let calls = core.runner.calls();
+    let before = [
+        "microphone reserved true",
+        "microphone given true",
+        "capture Own false",
+    ];
+    assert_eq!(calls[..3], before);
 
     let stopped = core.submit("audio.test", test(false), "off").await;
     assert_eq!(stopped["audio_test"]["state"], "off");
@@ -2048,6 +3013,11 @@ async fn the_microphone_check_tries_every_microphone_and_brings_talk_back() {
     core.control.notice(microphones(&["Desk", "Headset"]));
     core.submit("capture.set", capture("self", true), "talk")
         .await;
+    let mut window = core.window().await;
+    window
+        .say(json!({ "type": "watch", "feeds": ["levels.self"] }))
+        .await;
+    core.runner.until_called("measure Own true").await;
     core.runner.calls();
     *core.runner.0.trial.lock().unwrap() = Trial {
         microphone: microphone::State {
@@ -2076,8 +3046,19 @@ async fn the_microphone_check_tries_every_microphone_and_brings_talk_back() {
     assert_eq!(diagnosis["candidates"][0]["current_route"], true);
     assert_eq!(diagnosis["candidates"][0]["device"]["way"], "mme");
     let calls = core.runner.calls();
-    assert_eq!(calls.first().unwrap(), "capture Own false");
-    assert_eq!(calls.last().unwrap(), "capture Own true");
+    let before = [
+        "measure Own false",
+        "microphone reserved true",
+        "microphone given true",
+        "capture Own false",
+    ];
+    assert_eq!(calls[..4], before);
+    let after = [
+        "capture Own true",
+        "measure Own true",
+        "microphone reserved false",
+    ];
+    assert_eq!(calls[calls.len() - 3..], after);
     let tried: Vec<_> = calls
         .iter()
         .filter(|call| call.starts_with("try"))
@@ -2172,7 +3153,7 @@ async fn a_gpu_that_broke_is_shown_and_starts_again_only_when_asked() {
         id: "Vulkan0".into(),
         name: "Vulkan0".into(),
         description: "Example GPU".into(),
-        runs_cuda: false,
+        ..local::Gpu::default()
     };
     let healthy = local::Status {
         gpus: Some(Arc::from([gpu])),
@@ -2183,10 +3164,17 @@ async fn a_gpu_that_broke_is_shown_and_starts_again_only_when_asked() {
         .run("gpu.act", json!({ "action": "rediscover" }))
         .await;
     window.run("gpu.act", again.clone()).await;
-    core.control.notice(Notice::Gpu(local::Status {
+    core.runner.calls();
+    core.runner.0.adapters_open.send_replace(false);
+    let looking = json!({ "action": "rediscover" });
+    let looking = window.send("gpu.act", looking, None).await;
+    core.runner.until_called("look for gpus").await;
+    core.gpus_move(local::Status {
         failure: Some(local::Trouble::new("load_failed")),
         ..healthy
-    }));
+    });
+    core.runner.0.adapters_open.send_replace(true);
+    window.until("finished", &looking).await;
     let shown = |window: &Window| {
         let notices = window.sections["notices"].as_array().unwrap().clone();
         notices.into_iter().find(|notice| notice["id"] == "gpu")
@@ -2196,10 +3184,9 @@ async fn a_gpu_that_broke_is_shown_and_starts_again_only_when_asked() {
     }
     let notice = shown(&window).unwrap();
     assert_eq!(notice["action"]["id"], "restart");
-    let calls = core.runner.calls();
-    assert!(!calls.contains(&"restart gpu".to_owned()), "{calls:?}");
+    core.runner.calls();
     window.run("gpu.act", again).await;
-    assert_eq!(core.runner.calls(), ["restart gpu"]);
+    assert_eq!(core.runner.calls(), ["look for gpus"]);
     assert_eq!(shown(&window), None);
     let alerts = window.sections["alerts"].to_string();
     assert!(
@@ -2334,6 +3321,223 @@ async fn a_recognizer_that_refuses_a_change_is_told_with_it_and_raises_no_alert(
     assert_eq!(alert["message"]["id"], "stt.failure");
 }
 
+impl Core {
+    fn keeper(&self) -> Keeper {
+        let (keeper, mut keeps) = Keeper::new();
+        let control = self.control.clone();
+        tokio::spawn(async move {
+            while let Some(keep) = keeps.recv().await {
+                control.keep(keep);
+            }
+        });
+        keeper
+    }
+}
+
+async fn shown(keeper: &Keeper, count: i64) -> Result<Arc<Settings>, Failure> {
+    let kept = keeper.keep(move |state| state.github_star_prompt.show_count = count);
+    tokio::time::timeout(Duration::from_secs(10), kept)
+        .await
+        .expect("a part is answered while a command waits for it")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_saves_while_a_command_waits_for_it_and_nothing_restarts() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let keeper = core.keeper();
+    let mut window = core.window().await;
+    let revision = window.revision();
+    core.runner.0.captions_open.send_replace(false);
+    let captions = window
+        .send("overlay.set", json!({ "enabled": true }), None)
+        .await;
+    core.runner.until_called("captions true").await;
+
+    let kept = shown(&keeper, 3).await.unwrap();
+    assert_eq!(kept.state.github_star_prompt.show_count, 3);
+    let counted = |core: &Core| core.saved()["state"]["github_star_prompt"]["show_count"].clone();
+    assert_eq!(counted(&core), 3);
+    core.runner.0.captions_open.send_replace(true);
+    window.until("finished", &captions).await;
+    let same = changes("overlay.translation.enabled", true);
+    let told = window.send("settings.apply", same, Some(revision)).await;
+    let told = window.until("finished", &told).await;
+    assert_eq!(told["operation"]["status"], "noop", "{told}");
+    let restarted = |call: &String| call.starts_with("configure") || call.ends_with("service");
+    assert!(!core.runner.calls().iter().any(restarted));
+
+    core.control.close().await;
+    shown(&keeper, 4).await.unwrap();
+    assert_eq!(counted(&core), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_reads_the_settings_sees_what_a_part_and_a_command_saved() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let count = || core.settings.borrow().state.github_star_prompt.show_count;
+    shown(&core.keeper(), 7).await.unwrap();
+    assert_eq!(count(), 7);
+    let hidden = changes("overlay.translation.enabled", false);
+    core.submit("settings.apply", hidden, "hide").await;
+    assert_eq!(count(), 7);
+    assert!(!core.settings.borrow().intent.overlay.show_translation);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parts_and_commands_save_at_once_without_losing_a_change() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let keeper = core.keeper();
+    let mut window = core.window().await;
+    let part = tokio::spawn(async move {
+        for count in 1..=40 {
+            shown(&keeper, count).await.unwrap();
+        }
+    });
+    for round in 0..20 {
+        let shows = changes("overlay.translation.enabled", round % 2 == 1);
+        window.run("settings.apply", shows).await;
+    }
+    part.await.unwrap();
+    let saved = core.saved();
+    assert_eq!(saved["state"]["github_star_prompt"]["show_count"], 40);
+    assert_eq!(saved["intent"]["overlay"]["show_translation"], true);
+}
+
+impl Core {
+    async fn wish(&self, ticket: u64, wish: vrchat::Wish) -> (Vec<Avatar>, bool) {
+        let ticket = vrchat::Ticket(ticket);
+        self.control.notice(Notice::Wish(ticket, wish));
+        for _ in 0..1_000 {
+            {
+                let mut seen = self.runner.0.avatar.lock().unwrap();
+                if let Some(Avatar::Decided(known, applied)) = seen.last().cloned() {
+                    assert_eq!(known, ticket.0);
+                    seen.pop();
+                    return (std::mem::take(&mut seen), applied);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("{wish:?} was never decided");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_avatar_is_answered_after_it_was_shown_what_became_of_its_wish() {
+    use vrchat::Wish;
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    core.runner.0.avatar.lock().unwrap().clear();
+    let last = |seen: &[Avatar]| match seen.last() {
+        Some(Avatar::Shows(state)) => *state,
+        other => panic!("{other:?}"),
+    };
+    let (seen, applied) = core.wish(1, Wish::Translation(true)).await;
+    assert!(applied && last(&seen).translation, "{seen:?}");
+    let (seen, applied) = core.wish(2, Wish::MuteSync(true)).await;
+    assert!(applied && last(&seen).mute_sync, "{seen:?}");
+    assert_eq!(core.saved()["intent"]["osc"]["vrc_mic_intercept"], true);
+    let (seen, applied) = core.wish(3, Wish::MuteSync(true)).await;
+    assert!(applied && seen.is_empty(), "{seen:?}");
+
+    core.refuse_saving(true);
+    let (seen, applied) = core.wish(4, Wish::ChatboxSource(true)).await;
+    core.refuse_saving(false);
+    assert!(!applied && seen.is_empty(), "{seen:?}");
+
+    let empty = vrchat::PresetSlot::from_number(3).unwrap();
+    let (_, applied) = core.wish(5, Wish::Preset(empty)).await;
+    assert!(!applied);
+
+    core.runner.0.capture_open.send_replace(false);
+    let mut window = core.window().await;
+    let on = json!({ "channel": "self", "enabled": true });
+    let talking = window.send("capture.set", on, None).await;
+    core.runner.until_called("capture Own true").await;
+    let (seen, applied) = core.wish(6, Wish::Captions(true)).await;
+    assert!(
+        applied && last(&seen).captions && !last(&seen).talk,
+        "{seen:?}"
+    );
+    core.runner.0.capture_open.send_replace(true);
+    window.until("finished", &talking).await;
+
+    core.control.close().await;
+    let (_, applied) = core.wish(7, Wish::MuteSync(false)).await;
+    assert!(!applied);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_command_and_a_preset_leave_what_a_part_kept() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let keeper = core.keeper();
+    let mut window = core.window().await;
+    let told = core.submit("presets.save", json!({ "slot": 2 }), "a").await;
+    assert_eq!(told["status"], "applied", "{told}");
+    let target = |code: &str| changes("languages.target", code);
+    window.run("settings.apply", target("ja")).await;
+    shown(&keeper, 3).await.unwrap();
+
+    core.refuse_saving(true);
+    let told = window.run("settings.apply", target("fr")).await;
+    core.refuse_saving(false);
+    assert_eq!(told["operation"]["status"], "persistence_failed", "{told}");
+    let kept = shown(&keeper, 3).await.unwrap();
+    assert_eq!(kept.state.github_star_prompt.show_count, 3);
+    assert_eq!(kept.intent.languages.target_language, "ja");
+
+    let told = core
+        .submit("presets.apply", json!({ "selector": 2 }), "b")
+        .await;
+    assert_eq!(told["status"], "applied", "{told}");
+    let saved = core.saved();
+    assert_eq!(saved["intent"]["languages"]["target_language"], "en");
+    assert_eq!(saved["state"]["github_star_prompt"]["show_count"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_moves_the_revision_only_when_python_would() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let keeper = core.keeper();
+    let window = core.window().await;
+    let seen = window.revision();
+    let revision = async || {
+        let asked = json!({ "name": "accounts.status", "values": {} });
+        core.ask("query", asked).await["result"]["revision"].clone()
+    };
+    shown(&keeper, 1).await.unwrap();
+    let before = revision().await.as_u64().unwrap();
+    keeper
+        .keep(|state| state.photo.helium_used = 7)
+        .await
+        .unwrap();
+    assert_eq!(core.saved()["state"]["photo"]["helium_used"], 7);
+    keeper
+        .keep(|state| state.photo.helium_used = 8)
+        .await
+        .unwrap();
+    assert_eq!(revision().await, before);
+    shown(&keeper, 2).await.unwrap();
+    keeper.keep(|_| {}).await.unwrap();
+    assert_eq!(revision().await, before + 1);
+    let mut window = window;
+    let same = changes("overlay.translation.enabled", false);
+    let told = window.send("settings.apply", same, Some(seen)).await;
+    let told = window.until("finished", &told).await;
+    assert_eq!(told["operation"]["status"], "applied", "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_cannot_be_saved_is_told_to_the_part_and_changes_nothing() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let keeper = core.keeper();
+    core.refuse_saving(true);
+    let refused = shown(&keeper, 3).await.unwrap_err();
+    core.refuse_saving(false);
+    assert_eq!(refused.code, "settings_save_failed");
+    let kept = keeper.keep(|_| {}).await.unwrap();
+    assert_eq!(kept.state.github_star_prompt.show_count, 0);
+}
+
 fn gemma_on_the_cpu() -> Settings {
     let mut settings = openrouter();
     let translation = &mut settings.intent.translation;
@@ -2384,4 +3588,143 @@ async fn a_cancelled_preparation_of_gemma_is_no_failure() {
     assert_eq!(told["status"], "cancelled", "{told}");
     let window = core.window().await;
     assert_eq!(window.sections["alerts"], json!([]));
+}
+
+struct Someone(Arc<ManagedIdentity>);
+
+impl Installation for Someone {
+    fn identity<'a>(&'a self, _: &'a url::Url) -> Answering<'a, Arc<ManagedIdentity>> {
+        Box::pin(std::future::ready(Ok(self.0.clone())))
+    }
+}
+
+fn service_says(path: &str, asked: &AtomicU32) -> (&'static str, String) {
+    let json = "application/json";
+    match path {
+        "/v1/puri/token" => {
+            let token = json!({
+                "access_token": "synthetic",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "expires_at": "2100-01-01T00:00:00Z",
+            });
+            (json, token.to_string())
+        }
+        "/v1/classify" => {
+            let chosen = |name, choice| json!({ "name": name, "type": "choice", "choice": choice });
+            let answers = [chosen("route", "work"), chosen("effort", "low")];
+            (json, json!({ "answers": answers }).to_string())
+        }
+        "/v1/respond" => {
+            let output = match asked.fetch_add(1, Ordering::Relaxed) {
+                0 => json!({
+                    "type": "function_call",
+                    "status": "completed",
+                    "call_id": "call_1",
+                    "name": "open_app",
+                    "arguments": "{\"view\":\"provider_setup\",\"provider\":\"deepgram\"}",
+                }),
+                _ => json!({
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{ "type": "output_text", "text": "Enter the key." }],
+                }),
+            };
+            let response = json!({ "status": "completed", "output": [output] });
+            let event = json!({ "type": "completed", "response": response });
+            ("text/event-stream", format!("data: {event}\n\n"))
+        }
+        path => panic!("{path}"),
+    }
+}
+
+async fn relay_that_offers_a_key_card() -> Option<Relay> {
+    let folder = tempfile::tempdir().unwrap();
+    let store = SecretStore::with_backend(Backend::EncryptedFile {
+        path: folder.path().join("secrets.json"),
+        passphrase: Secret::from("synthetic".to_owned()),
+    });
+    let identity = store.create_identity(SavedIdentity::default()).await;
+    let someone = Someone(Arc::new(identity.unwrap()));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let asked = Arc::new(AtomicU32::new(0));
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let asked = asked.clone();
+            tokio::spawn(async move {
+                let mut stream = BufReader::new(stream);
+                loop {
+                    let (mut path, mut length) = (String::new(), 0);
+                    loop {
+                        let mut line = String::new();
+                        if stream.read_line(&mut line).await.unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let line = line.trim_end().to_ascii_lowercase();
+                        if line.is_empty() {
+                            break;
+                        }
+                        if path.is_empty() {
+                            path = line.split(' ').nth(1).unwrap().to_owned();
+                        }
+                        if let Some(size) = line.strip_prefix("content-length: ") {
+                            length = size.parse().unwrap();
+                        }
+                    }
+                    stream.read_exact(&mut vec![0; length]).await.unwrap();
+                    let (media, body) = service_says(&path, &asked);
+                    let length = body.len();
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: {media}\r\ncontent-length: {length}\r\n\r\n"
+                    );
+                    let said = [head, body].concat();
+                    stream.write_all(said.as_bytes()).await.unwrap();
+                }
+            });
+        }
+    });
+    let http = translation::HttpClients::new();
+    let access = Access::new(http, Arc::new(someone), origin.clone(), true);
+    Relay::new(access, &format!("{origin}/v1/respond"), true)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn puri_hears_of_each_checked_key_once_and_of_none_whose_turn_is_over() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let puri = core.chat(relay_that_offers_a_key_card().await);
+    let mut window = core.window().await;
+    let hello = json!({ "text": "hello" });
+    window.run("chat.send", hello.clone()).await;
+    let card = || match &puri.watch().borrow().state.cards[..] {
+        [puripuly_messages::ChatCard::KeyEntry(card)] => card.clone(),
+        cards => panic!("{cards:?}"),
+    };
+    let heard = async |result: &str| {
+        let archive = puri.archive().await;
+        let told = archive.iter().map(Value::to_string);
+        told.filter(|told| told.contains(&format!("key_verification provider=deepgram {result}")))
+            .count()
+    };
+    let entered = json!({ "card": card().id, "value": "a-key" });
+
+    *core.runner.0.key_works.lock().unwrap() = false;
+    let told = window.run("chat.enter_key", entered.clone()).await;
+    assert_eq!(told["operation"]["code"], "verification_failed", "{told}");
+    assert!(card().failed);
+    assert_eq!(heard("result=failed").await, 1);
+
+    *core.runner.0.key_works.lock().unwrap() = true;
+    core.runner.0.key_open.send_replace(false);
+    core.runner.calls();
+    let sent = window.send("chat.enter_key", entered, None).await;
+    core.runner.until_called("verify").await;
+    window.run("chat.send", hello).await;
+    core.runner.0.key_open.send_replace(true);
+    window.until("finished", &sent).await;
+    assert_eq!(heard("result=success").await, 0);
+
+    let settings = json!({ "credential": "deepgram_api_key", "value": "another-key" });
+    window.run("credentials.set", settings).await;
+    assert_eq!(heard("result=success").await, 1);
 }

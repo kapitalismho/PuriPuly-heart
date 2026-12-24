@@ -2,17 +2,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use puripuly_base::{Channel, Origin, Target, TargetState, Text, Time, Turn};
+use puripuly_base::{Channel, Origin, PhotoStatus, Target, TargetState, Text, Time, Turn};
 use puripuly_base::{TurnId, TurnPhase};
 use puripuly_catalog::*;
 use puripuly_messages::request::Subscription;
 use puripuly_messages::{Need, NeedKind, UnavailableReason};
 use puripuly_settings::Settings;
 use puripuly_view::{
-    Devices, Extension, Gpu, Keys, LOCAL_MODELS, LoopbackName, LoopbackTarget, Microphone,
-    ModelAsset, ModelPurpose, ModelState, ModelStatus, PhotoStatus, TranslationStatus,
+    Devices, Extension, Gpu, Keys, LOCAL_MODELS, LoopbackName, LoopbackTarget, ManagedStatus,
+    Microphone, ModelAsset, ModelPurpose, ModelState, ModelStatus, TranslationStatus,
 };
+use puripuly_voice::machine::Machine;
+use puripuly_voice::{Decision, Verdict};
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 const INSTANCE: &str = "<instance_id>";
 const ANONYMOUS: &str = "<anonymous_id>";
@@ -189,6 +192,100 @@ fn current_settings_hide_private_values() {
 }
 
 #[test]
+fn accounts_answer_as_the_python_core() {
+    let values = values("accounts.json");
+    let base = Base {
+        instance: INSTANCE,
+        revision: 0,
+    };
+    let mut chosen = settings(&crate::values("privacy.json")["settings"]);
+    chosen.intent.local_llm = Default::default();
+    let record = |value: &Value| value.as_object().cloned().map(Diagnostic);
+    for case in values["statuses"].as_array().unwrap() {
+        let (own, managed) = (&case["chatgpt"], &case["managed"]);
+        let failure = record(&case["auth"]["chatgpt"]["diagnostics"]);
+        let chatgpt = ChatGptStatus {
+            signed_in: own[0].as_bool(),
+            in_progress: own[1] == json!(true),
+            sign_in_required: own[2] == json!(true),
+            failure: failure.as_ref(),
+        };
+        let percent = managed["budget"]["remaining_percent"].as_u64();
+        let status = ManagedStatus {
+            provider: managed["provider"].as_str().map(str::to_owned),
+            available: managed["available"] == json!(true),
+            selected: managed["selected"] == json!(true),
+            key_present: managed["credential_present"] == json!(true),
+            in_progress: managed["in_progress"] == json!(true),
+            trial: managed["trial"].as_str().map(str::to_owned),
+            remaining_visible: true,
+            remaining_percent: percent.map(|percent| u8::try_from(percent).unwrap()),
+        };
+        let trouble = record(&case["accounts"]["managed"]["diagnostics"]);
+        let usage = Usage {
+            stale: managed["budget"]["availability"] == json!("stale"),
+            failure: trouble.as_ref(),
+        };
+        let answer = base.accounts_status(chatgpt, &status, usage);
+        assert_exact(&answer, &case["accounts"], "accounts.status");
+        let auth = AuthStatus {
+            action: case["action"].as_str().unwrap(),
+            prompt_kind: "discord",
+            failure_kind: "cancelled",
+            challenge: (case["challenge"] == json!(true)).then_some(Challenge {
+                operation_id: "<operation_id>",
+                provider: Account::Discord,
+                authorization_url: "https://example.test/authorize",
+            }),
+        };
+        let answer = base.auth_status(&chosen, auth, chatgpt);
+        assert_exact(&answer, &case["auth"], "auth.status");
+    }
+    let told = |outcome: Outcome| {
+        let mut told = Map::from_iter([("status".to_owned(), outcome.status.as_str().into())]);
+        told.extend(outcome.details);
+        Value::Object(told)
+    };
+    let chatgpt = &values["chatgpt"];
+    for (name, first) in [("first", true), ("again", false)] {
+        assert_exact(
+            &told(Outcome::chatgpt_signed_in(first)),
+            &chatgpt[name],
+            name,
+        );
+    }
+    for (code, expected) in chatgpt["refused"].as_object().unwrap() {
+        let failure = record(&expected["diagnostics"]).unwrap();
+        let answer = told(Outcome::chatgpt_not_signed_in(code, &failure));
+        assert_exact(&answer, expected, code);
+    }
+    for case in values["chatgpt_out"].as_array().unwrap() {
+        let flag = |index: usize| case[index] == json!(true);
+        let failure = record(&case[2]["diagnostics"]);
+        let answer = Outcome::chatgpt_signed_out(flag(0), flag(1), failure.as_ref());
+        assert_exact(&told(answer), &case[2], "chatgpt out");
+    }
+    let saved = Outcome::committed(Commit::Applied);
+    let answer = told(Outcome::signed_in(saved, Account::Discord));
+    assert_exact(&answer, &values["discord"], "discord");
+    for (name, status, reason) in [
+        (
+            "qq_pending",
+            Status::ActionRequired,
+            "resolve_pending_authorization",
+        ),
+        ("qq_refused", Status::Rejected, "authorization_failed"),
+    ] {
+        let answer = told(Outcome::not_signed_in(status, Account::Qq, reason));
+        assert_exact(&answer, &values[name], name);
+    }
+}
+
+fn no_voice_input() -> Value {
+    Machine::new(Uuid::nil()).status().to_json()
+}
+
+#[test]
 fn a_core_without_an_area_answers_as_the_python_core_without_its_owner() {
     let values = values("absent.json");
     let base = Base {
@@ -197,24 +294,26 @@ fn a_core_without_an_area_answers_as_the_python_core_without_its_owner() {
     };
     let mut chosen = settings(&crate::values("privacy.json")["settings"]);
     chosen.intent.local_llm = Default::default();
+    let undecided = Decision {
+        verdict: Verdict::Unavailable("classifier_not_attached".into()),
+        route: None,
+    };
     let ordinary = &values["ordinary"];
     let photo = PhotoStatus::default();
     let empty = object(&json!({}));
     for (name, expected) in ordinary.as_object().unwrap() {
         let answer = match Query::parse(name, empty.clone()).unwrap() {
-            Query::AccountsStatus => base.accounts_status(),
-            Query::AuthStatus => base.auth_status(&chosen),
             Query::CaptureChannels | Query::ProvidersStatus => base.capture_channels(&chosen, None),
             Query::GpuStatus => base.gpu_status(None),
             Query::ModelsStatus => base.models_status(&[], None, &ModelFailures::new()),
             Query::PhotoStatus { .. } => base.photo_status(&chosen, &photo),
-            Query::VoiceInputStatus => base.voice_input_status(&chosen),
+            Query::VoiceInputStatus => base.voice_input_status(no_voice_input(), None),
             other => panic!("{other:?}"),
         };
         assert_exact(&answer, expected, name);
     }
     assert_exact(
-        &base.voice_interpretation(),
+        &base.voice_interpretation(undecided.to_json()),
         &values["interpret"],
         "interpret",
     );
@@ -341,14 +440,20 @@ fn a_running_session_is_answered_as_the_python_core_answered_it() {
                     }
                     Query::PhotoStatus { .. } => {
                         let status = PhotoStatus {
-                            route: Some("managed".into()),
+                            route: Some("managed"),
                             ..PhotoStatus::default()
                         };
                         base.photo_status(&current, &status)
                     }
                     Query::SecretsPresence => base.secrets_presence(&Keys::default(), [], None),
-                    Query::VoiceInputStatus => base.voice_input_status(&current),
+                    Query::VoiceInputStatus => base.voice_input_status(no_voice_input(), None),
                     Query::AppStatus => {
+                        let seen = &expected["scene_observation"];
+                        let scene = json!({
+                            "process_observation_succeeded": seen["observation_succeeded"],
+                            "process_present": seen["process_present"],
+                            "observation_diagnostic_id": seen["observation_diagnostic_id"],
+                        });
                         let actual = base.app_status(
                             &current,
                             captures,
@@ -357,15 +462,13 @@ fn a_running_session_is_answered_as_the_python_core_answered_it() {
                                 ready: true,
                                 ..TranslationStatus::default()
                             },
-                            1,
                             false,
+                            Some(&scene),
                         );
-                        expected["host_pid"] = 1.into();
+                        expected["host_pid"] = std::process::id().into();
                         for channel in ["self", "peer"] {
                             narrowed_capture(&mut expected["channels"][channel]);
                         }
-                        expected["scene_observation"]["observation_succeeded"] = Value::Null;
-                        expected["scene_observation"]["process_present"] = Value::Null;
                         actual
                     }
                     Query::Presets {
@@ -1208,6 +1311,10 @@ fn a_search_for_gpus_is_answered_as_python_answers_it() {
             id: "Vulkan0".into(),
             name: "Vulkan0".into(),
             description: "Example GPU".into(),
+            registry_index: 0,
+            device_type: "gpu".into(),
+            memory_total_bytes: 1024,
+            memory_free_bytes: 512,
         };
         let found = GpuState {
             state: Some(state),

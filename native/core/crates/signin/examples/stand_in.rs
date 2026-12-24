@@ -32,7 +32,7 @@ fn request(line: &str) -> Request {
 }
 
 async fn chatgpt_in(handle: ChatGptHandle) {
-    match handle.sign_in("ko", show).await {
+    match handle.sign_in("ko", show, || true).await {
         Ok(done) => {
             let email = handle.watch().borrow().email.clone();
             println!("in ok first={} email={email:?}", done.first);

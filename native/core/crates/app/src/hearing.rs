@@ -1,4 +1,5 @@
 use puripuly_base::Channel;
+use puripuly_base::speech::Recognized;
 use puripuly_control::runtime::Notice;
 use puripuly_conversation::Event;
 use puripuly_gemma::GemmaHandle;
@@ -10,6 +11,7 @@ use tokio::sync::watch;
 
 use crate::demand::Demand;
 use crate::greetings::Greetings;
+use crate::link::DirectLink;
 use crate::turns::Turns;
 
 pub async fn tell_news(
@@ -17,11 +19,15 @@ pub async fn tell_news(
     mut greetings: Greetings,
     turns: Turns,
     demand: Demand,
+    link: DirectLink,
     notices: UnboundedSender<Notice>,
 ) {
     while let Some(news) = news.recv().await {
         let notice = match news {
             News::Recognized(recognized) => {
+                if !matches!(recognized, Recognized::Guess { .. }) {
+                    link.link.recognized(recognized.clone());
+                }
                 turns.happened(Event::Recognized(recognized));
                 continue;
             }
@@ -39,6 +45,7 @@ pub async fn tell_news(
             }
             News::State(channel, state) => {
                 greetings.moved(channel, &state);
+                link.captures(channel, &state);
                 match channel {
                     Channel::Own => demand.talks(state.phase == Phase::On),
                     Channel::Peer => demand.listens(state.wanted),

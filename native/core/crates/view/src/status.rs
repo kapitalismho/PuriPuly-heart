@@ -162,16 +162,6 @@ pub struct ManagedStatus {
     pub remaining_percent: Option<u8>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PhotoStatus {
-    pub route: Option<String>,
-    pub remaining: Option<i64>,
-    pub allowance: Option<i64>,
-    pub helium_remaining: Option<i64>,
-    pub coordinates: Option<String>,
-    pub testing: bool,
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ExtensionsStatus {
     pub directory: String,
@@ -266,21 +256,6 @@ impl GpuNoticeAction {
             Self::Reinstall => "reinstall",
             Self::Rediscover => "rediscover",
             Self::Restart => "restart",
-        }
-    }
-}
-
-impl LinkStatus {
-    pub fn unavailable() -> Self {
-        Self {
-            available: false,
-            active: false,
-            mode: DirectLinkMode::Off,
-            receive_route: ReceiveRoute::Off,
-            outgoing_ready: false,
-            notice_accepted: false,
-            participants: Vec::new(),
-            fallback_reason: None,
         }
     }
 }

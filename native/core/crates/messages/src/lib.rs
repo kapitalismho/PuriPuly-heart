@@ -1,6 +1,7 @@
 #[macro_use]
 pub mod schema;
 pub mod command;
+pub mod photo;
 pub mod renderer;
 pub mod request;
 pub mod session;

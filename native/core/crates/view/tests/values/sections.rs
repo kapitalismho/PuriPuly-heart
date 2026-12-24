@@ -1,13 +1,14 @@
+use puripuly_base::PhotoStatus;
 use puripuly_messages::{Calibration, ReceiveRoute, VoicePhase};
-use puripuly_settings::{CaptureTarget, PhotoCoordinates, PhotoRoute};
+use puripuly_settings::{CaptureTarget, PhotoCoordinates, PhotoRoute, inferred_coordinates};
 use puripuly_view::{
     AccountsStatus, DashboardStatus, GemmaFailure, GemmaNotice, GpuNotice, GpuNoticeAction,
     GpuNoticeStatus, LinkParticipant, LinkPresence, LinkStatus, ListenStatus, LoopbackName,
-    ManagedStatus, ModelStatus, NoticeOrder, NoticeStatus, PhotoStatus, Program, RecognitionNotice,
-    Starting, TalkPhase, TalkStatus, TranslationStatus, VoiceStatus, accounts_section,
-    captions_section, credentials_section, dashboard_section, direct_link_section,
-    inferred_coordinates, inspect_availability, loopback_options, loopback_target, loopback_value,
-    models_section, photo_section, voice_control_section,
+    ManagedStatus, ModelStatus, NoticeOrder, NoticeStatus, Program, RecognitionNotice, Starting,
+    TalkPhase, TalkStatus, TranslationStatus, VoiceStatus, accounts_section, captions_section,
+    credentials_section, dashboard_section, direct_link_section, inspect_availability,
+    loopback_options, loopback_target, loopback_value, models_section, photo_section,
+    voice_control_section,
 };
 use serde_json::{Value, json};
 
@@ -116,15 +117,16 @@ fn the_dashboard_reads_as_today() {
                 ready: flag(translation, "ready"),
             },
         };
-        let link = (!case["route"].is_null()).then(|| LinkStatus {
-            available: true,
-            receive_route: parsed::<ReceiveRoute>(&case["route"]),
-            ..LinkStatus::unavailable()
-        });
+        let route = &case["route"];
+        let route = if route.is_null() {
+            ReceiveRoute::Off
+        } else {
+            parsed(route)
+        };
         let shown = captions(&case["captions"]);
         differences.compare(
             case["name"].as_str().unwrap(),
-            dashboard_section(&settings, &status, &shown, link.as_ref(), &blocked),
+            dashboard_section(&settings, &status, &shown, route, &blocked),
             &case["dashboard"],
         );
     }
@@ -264,7 +266,7 @@ fn direct_link_reads_as_today() {
         };
         differences.compare(
             &format!("direct link {place}"),
-            direct_link_section(Some(&status)),
+            direct_link_section(&status),
             &case["section"],
         );
     }
@@ -324,11 +326,11 @@ fn photo_translation_reads_as_today() {
             );
         }
         let status = PhotoStatus {
-            route: text(&status["route"]),
+            route: text(&status["route"]).map(|route| &*route.leak()),
             remaining: status["remaining"].as_i64(),
             allowance: status["allowance"].as_i64(),
             helium_remaining: status["helium_remaining"].as_i64(),
-            coordinates: text(&status["coordinates"]),
+            coordinates: text(&status["coordinates"]).map(|found| &*found.leak()),
             testing: flag(case, "testing"),
         };
         differences.compare(

@@ -228,7 +228,7 @@ impl AccountsHandle {
                 Source::Discord => "discord_auth.error.retry",
                 Source::Qq => "qq_auth.error.configuration_unavailable",
             };
-            let code = "configuration_unavailable";
+            let code = "authorization_failed";
             return Err(Refusal::new(Refused::Rejected, code, Some(message)));
         }
         let cancelled = {
@@ -386,7 +386,7 @@ impl Inner {
         let mut attempt = Attempt::new(self, goal, proving);
         let result = attempt.run(cancelled).await;
         self.observe().await;
-        if attempt.changed {
+        if attempt.changed && result.is_err() {
             let _ = self.reports.send(Report::KeyChanged);
         }
         result
@@ -442,9 +442,6 @@ impl Inner {
             }
         }
         self.observe().await;
-        if result.is_ok() {
-            let _ = self.reports.send(Report::KeyChanged);
-        }
         result.map_err(failed)
     }
 

@@ -20,9 +20,19 @@ module commands {
     frozen: bool,
     revision: int,
     changes: List[int],
+    writer: int,
+    writers: List[int],
+  }
+
+  type Disk = {
+    prepared: Set[int],
+    file: Set[int],
+    saved: Set[int],
   }
 
   var c: Core
+  var disk: Disk
+  var keeps: int
   var looked: int -> int
   var written: Set[int]
   var asItWas: Set[int]
@@ -35,6 +45,7 @@ module commands {
   var listening: bool
 
   pure val MOST = 6
+  pure val NOBODY = 0
   pure val BOTH = Set(1, 2)
   pure val KINDS = Set("edit", "key", "bare", "line", "on", "off", "locale", "listen", "hush", "probe")
 
@@ -70,11 +81,24 @@ module commands {
     hushes: s.hushes.without(id),
   }
 
+  pure def toFile(s: Core, id: int): Core =
+    if (s.writer == NOBODY) { ...s.enter(id, "save"), writer: id }
+    else { ...s.enter(id, "file"), writers: s.writers.append(id) }
+
+  pure def fileFree(s: Core): Core = {
+    if (s.writers.length() == 0) { ...s, writer: NOBODY }
+    else {
+      val after = s.writers.head()
+      val rest = { ...s, writers: s.writers.tail(), writer: after }
+      if (after > 0) rest.enter(after, "save") else rest
+    }
+  }
+
   pure def begin(s: Core, id: int): Core = {
     val o = s.op(id)
     if (s.outdated(o)) s.settle(id, "conflict")
     else if (Set("key", "bare").contains(o.kind)) s.enter(id, "key")
-    else if (o.kind.changesSettings()) s.enter(id, "save")
+    else if (o.kind.changesSettings()) s.toFile(id)
     else s.enter(id, "run")
   }
 
@@ -145,9 +169,11 @@ module commands {
 
   pure def nothingNew(s: Core, id: int): Core = {
     val o = s.op(id)
-    if (o.stage == "key" and o.kind != "bare") s.enter(id, "save")
-    else if (o.rekeyed) s.kept(id)
-    else s.keptAsItWas(id)
+    if (o.stage == "key" and o.kind != "bare") s.toFile(id)
+    else {
+      val after = if (o.rekeyed) s.kept(id) else s.keptAsItWas(id)
+      if (o.stage == "save") after.fileFree() else after
+    }
   }
 
   pure def started(s: Core, id: int, ok: bool): Core = {
@@ -162,12 +188,13 @@ module commands {
     else if (o.stage == "key") {
       if (not(ok)) s.settle(id, "key not stored")
       else if (o.kind == "bare") s.kept(id)
-      else s.having(id, { ...o, rekeyed: true }).enter(id, "save")
+      else s.having(id, { ...o, rekeyed: true }).toFile(id)
     }
     else if (o.stage == "save") {
-      if (ok) s.kept(id)
-      else if (o.kind == "key") s.enter(id, "restore")
-      else s.settle(id, "not saved")
+      val after = if (ok) s.kept(id)
+        else if (o.kind == "key") s.enter(id, "restore")
+        else s.settle(id, "not saved")
+      after.fileFree()
     }
     else if (o.stage == "restore") s.settle(id, if (ok) "not saved" else "key lost")
     else if (o.stage == "start") s.started(id, ok)
@@ -176,13 +203,25 @@ module commands {
     else s.settle(id, if (o.degraded) "degraded" else "applied")
   }
 
+  pure def moved(d: Disk, before: Core, after: Core, ok: bool): Disk = {
+    val written = if (ok) { ...d, file: d.prepared, saved: d.saved.union(Set(before.writer)) } else d
+    if (after.writer == before.writer) d
+    else if (after.writer == NOBODY) written
+    else { ...written, prepared: written.file.union(Set(after.writer)) }
+  }
+
   action outsideStays = all {
     written' = written, asItWas' = asItWas, newKeys' = newKeys, key' = key, proof' = proof, keyBefore' = keyBefore,
     lost' = lost, translating' = translating, listening' = listening,
   }
 
   action init = all {
-    c' = { ops: [], queue: [], passing: [], hushes: [], frozen: false, revision: 1, changes: [] },
+    c' = {
+      ops: [], queue: [], passing: [], hushes: [], frozen: false, revision: 1, changes: [],
+      writer: NOBODY, writers: [],
+    },
+    disk' = { prepared: Set(), file: Set(), saved: Set() },
+    keeps' = 0,
     looked' = Map(1 -> 0, 2 -> 0),
     written' = Set(), asItWas' = Set(), newKeys' = Set(), key' = 0, proof' = 0, keyBefore' = 0, lost' = false, translating' = false,
     listening' = false,
@@ -191,20 +230,26 @@ module commands {
   action submitOf(people: Set[int], kinds: Set[str]): bool = {
     nondet by = people.oneOf()
     nondet kind = kinds.oneOf()
+    val after = c.submitted(by, kind, looked.get(by)).startWaiting()
     all {
       c.ops.length() < MOST,
-      c' = c.submitted(by, kind, looked.get(by)).startWaiting(),
+      c' = after,
+      disk' = disk.moved(c, after, false),
+      keeps' = keeps,
       looked' = looked,
       outsideStays,
     }
   }
 
   action answer = {
-    nondet id = c.ids().filter(id => c.op(id).isWorking()).oneOf()
+    nondet id = c.ids().filter(id => c.op(id).isWorking() and c.op(id).stage != "file").oneOf()
     nondet ok = Set(true, false).oneOf()
     val o = c.op(id)
+    val after = c.answered(id, ok).startWaiting()
     all {
-      c' = c.answered(id, ok).startWaiting(),
+      c' = after,
+      disk' = disk.moved(c, after, ok and o.stage == "save"),
+      keeps' = keeps,
       looked' = looked,
       written' = if (ok and (o.stage == "save" or (o.stage == "key" and o.kind == "bare")))
           written.union(Set(id)) else written,
@@ -227,8 +272,11 @@ module commands {
     nondet id = c.ids().filter(id => Set("key", "save").contains(c.op(id).stage)).oneOf()
     val o = c.op(id)
     val ends = o.stage == "save" or o.kind == "bare"
+    val after = c.nothingNew(id).startWaiting()
     all {
-      c' = c.nothingNew(id).startWaiting(),
+      c' = after,
+      disk' = disk.moved(c, after, false),
+      keeps' = keeps,
       looked' = looked,
       written' = if (ends and newKeys.contains(id)) written.union(Set(id)) else written,
       asItWas' = if (ends and not(newKeys.contains(id))) asItWas.union(Set(id)) else asItWas,
@@ -244,8 +292,11 @@ module commands {
 
   action giveUp = {
     nondet id = c.ids().filter(id => c.op(id).asked).oneOf()
+    val after = c.settle(id, c.op(id).stop).startWaiting()
     all {
-      c' = c.settle(id, c.op(id).stop).startWaiting(),
+      c' = after,
+      disk' = disk.moved(c, after, false),
+      keeps' = keeps,
       looked' = looked,
       written' = written, asItWas' = asItWas, newKeys' = newKeys, key' = key, proof' = proof, keyBefore' = keyBefore,
       lost' = lost, translating' = translating,
@@ -255,17 +306,46 @@ module commands {
 
   action cancel = {
     nondet id = c.ids().oneOf()
-    all { c' = c.takeBack(id, "cancelled").startWaiting(), looked' = looked, outsideStays }
+    val after = c.takeBack(id, "cancelled").startWaiting()
+    all { c' = after, disk' = disk.moved(c, after, false), keeps' = keeps, looked' = looked, outsideStays }
+  }
+
+  action keepAsked = {
+    val keep = -(keeps + 1)
+    val after = if (c.writer == NOBODY) { ...c, writer: keep } else { ...c, writers: c.writers.append(keep) }
+    all {
+      keeps < MOST,
+      c' = after,
+      disk' = disk.moved(c, after, false),
+      keeps' = keeps + 1,
+      looked' = looked,
+      outsideStays,
+    }
+  }
+
+  action keepAnswered = {
+    nondet ok = Set(true, false).oneOf()
+    val after = { ...c, revision: if (ok) c.revision + 1 else c.revision }.fileFree()
+    all {
+      c.writer < 0,
+      c' = after,
+      disk' = disk.moved(c, after, ok),
+      keeps' = keeps,
+      looked' = looked,
+      outsideStays,
+    }
   }
 
   action look = {
     nondet by = Set(1, 2).oneOf()
-    all { looked' = looked.set(by, c.changes.length()), c' = c, outsideStays }
+    all { looked' = looked.set(by, c.changes.length()), c' = c, disk' = disk, keeps' = keeps, outsideStays }
   }
 
   action changeElsewhere = all {
     c.changes.length() < MOST + 2,
     c' = { ...c, revision: c.revision + 1, changes: c.changes.append(0) },
+    disk' = disk,
+    keeps' = keeps,
     looked' = looked,
     outsideStays,
   }
@@ -273,22 +353,26 @@ module commands {
   action shutDown = all {
     not(c.frozen),
     c' = c.ids().fold({ ...c, frozen: true }, (s, id) => s.takeBack(id, "interrupted")),
+    disk' = disk,
+    keeps' = keeps,
     looked' = looked,
     outsideStays,
   }
 
   action step = any {
     submitOf(BOTH, KINDS), submitOf(BOTH, KINDS), answer, answer, answer, unchanged, giveUp, cancel, look, changeElsewhere, shutDown,
+    keepAsked, keepAnswered,
   }
   action crowdedStep = any {
     submitOf(BOTH, Set("edit", "key", "line", "on", "off", "locale")),
     submitOf(BOTH, Set("on", "off", "line", "listen", "hush")),
-    answer, answer, unchanged, giveUp, look,
+    answer, answer, unchanged, giveUp, look, keepAsked, keepAnswered,
   }
   action twoCommands = any {
     all { c.ops.length() < 2, submitOf(BOTH, KINDS) },
     all { c.changes.length() < 1, changeElsewhere },
-    answer, unchanged, giveUp, cancel, look, shutDown,
+    all { keeps < 1, keepAsked },
+    answer, unchanged, giveUp, cancel, look, shutDown, keepAnswered,
   }
 
   action threeCommands = any {
@@ -317,7 +401,7 @@ module commands {
   val keyAndSettingsAgree = or {
     lost and c.ids().exists(id => c.op(id).verdict == "key lost"),
     key == proof,
-    c.ids().exists(id => c.op(id).kind == "key" and Set("save", "restore").contains(c.op(id).stage)),
+    c.ids().exists(id => c.op(id).kind == "key" and Set("file", "save", "restore").contains(c.op(id).stage)),
   }
   val aStartNeverWinsOverALaterStop = c.ids().forall(off =>
     (c.op(off).kind == "off" and c.op(off).verdict == "ran" and translating) implies
@@ -341,8 +425,20 @@ module commands {
       not(c.ids().exists(hush => hush > on and c.op(hush).kind == "hush"))
   })
 
+  val aProbeBeginsWhenItIsGiven =
+    c.ids().forall(id => c.op(id).kind == "probe" implies c.op(id).stage != "waiting")
+
   val revisionCountsWhatWasWritten =
     c.revision == 1 + written.size() + c.changes.select(by => by == 0).length()
+      + disk.saved.filter(writer => writer < 0).size()
+
+  val noSaveLosesAnother = disk.file == disk.saved
+  val aSaveWaitsOnlyForAnother = and {
+    c.writers.length() == 0 or c.writer != NOBODY,
+    c.writer <= 0 or c.op(c.writer).stage == "save",
+    c.ids().forall(id => c.op(id).stage == "save" implies c.writer == id),
+    c.ids().forall(id => (c.op(id).stage == "file") == (c.writers.select(other => other == id).length() == 1)),
+  }
 
   val changesNeverOverlap = and {
     c.lane().size() <= 1,
@@ -354,8 +450,8 @@ module commands {
     everybodyIsAnswered, aHushWaitsOnlyForItsListen, resultsTellTheTruth, keyAndSettingsAgree,
     aStartNeverWinsOverALaterStop, aRunningStartIsToldToStop, nothingStartsAfterCancel,
     aListenNeverWinsOverALaterHush, aHushRunsAfterTheListenItEnds, aRunningListenIsToldToStop,
-    revisionCountsWhatWasWritten,
-    changesNeverOverlap,
+    revisionCountsWhatWasWritten, noSaveLosesAnother, aSaveWaitsOnlyForAnother,
+    changesNeverOverlap, aProbeBeginsWhenItIsGiven,
   }
 
   def ended(kind: str, verdict: str): bool = c.ids().exists(id => c.op(id).kind == kind and c.op(id).verdict == verdict)
@@ -370,6 +466,9 @@ module commands {
   val appliedWithoutWriting = c.ids().exists(id => c.op(id).verdict == "applied" and asItWas.contains(id))
   val newKeyWithOldSettings = c.ids().exists(id => c.op(id).kind == "key" and c.op(id).verdict == "applied"
     and newKeys.contains(id) and c.changes.length() == 0)
+  val commandWaitsForAKeep = c.writer < 0 and c.ids().exists(id => c.op(id).stage == "file")
+  val keepWaitsForACommand = c.writer > 0 and c.writers.select(writer => writer < 0).length() > 0
+  val savedAfterAKeep = disk.saved.exists(writer => writer < 0) and disk.saved.exists(writer => writer > 0)
   val conflicting = ended("edit", "conflict")
   val keyLost = ended("key", "key lost")
   val unverified = ended("key", "unverified")

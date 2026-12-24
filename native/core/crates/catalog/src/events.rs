@@ -4,7 +4,7 @@ use puripuly_base::{Channel, TargetState, Turn, TurnId, TurnPhase};
 use puripuly_messages::request::Subscription;
 use serde_json::{Map, Value, json};
 
-use crate::arguments::{InvalidArguments, blank};
+use crate::arguments::{Account, InvalidArguments, blank};
 use crate::diagnostics::Diagnostic;
 use crate::names::TOPICS;
 use crate::receipt::{Receipt, turn_identity};
@@ -34,6 +34,13 @@ pub enum Event<'a> {
     },
     ChatboxSent {
         turn: Option<TurnId>,
+    },
+    VoiceInput(&'a Value),
+    Auth {
+        operation: &'a str,
+        phase: &'a str,
+        provider: Option<Account>,
+        authorization_url: Option<&'a str>,
     },
 }
 
@@ -119,6 +126,29 @@ impl EventLog {
                     "error": { "code": failure.field("code"), "diagnostics": record },
                     "diagnostic_id": failure.field("diagnostic_id"),
                 })
+            }
+            Event::Auth {
+                operation,
+                phase,
+                provider,
+                authorization_url,
+            } => {
+                let mut entry =
+                    json!({ "topic": "auth", "operation_id": operation, "phase": phase });
+                if let Some(provider) = provider {
+                    entry["provider"] = provider.as_str().into();
+                }
+                if let Some(url) = authorization_url {
+                    entry["authorization_url"] = url.into();
+                }
+                entry
+            }
+            Event::VoiceInput(told) => {
+                let mut entry = json!({ "topic": "voice_input" });
+                if let (Value::Object(entry), Value::Object(told)) = (&mut entry, told) {
+                    entry.extend(told.clone());
+                }
+                entry
             }
             Event::Log { failure } => json!({
                 "topic": "logs",

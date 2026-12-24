@@ -42,8 +42,9 @@ fn main() {
         a_hung_process_is_replaced_in_time_for_the_next_photo().await;
         an_unreadable_key_keeps_the_route().await;
         a_folder_made_again_is_watched_again().await;
+        the_numbers_belong_to_the_chosen_route().await;
     });
-    println!("7 photo process checks passed");
+    println!("8 photo process checks passed");
 }
 
 fn append(path: &Path, line: &str) {
@@ -457,6 +458,25 @@ async fn a_hung_process_is_replaced_in_time_for_the_next_photo() {
     world.act("pull");
     world.until("two.png", PhotoPhase::Completed).await;
     assert_eq!(world.uploads(), 1);
+    world.close().await;
+}
+
+async fn the_numbers_belong_to_the_chosen_route() {
+    let world = World::new("qwen3-vl").await;
+    assert_eq!(world.photos.status(false).await.helium_remaining, None);
+    fs::write(world.folder.path().join("secrets"), "not a key store").unwrap();
+    world.photos.configure(Settings {
+        photo: puripuly_settings::Photo {
+            route: PhotoRoute::Gemini,
+            ..puripuly_settings::Photo::default()
+        },
+        language: "ko".to_owned(),
+        locale: "ko".to_owned(),
+        chatgpt_signed_in: false,
+    });
+    let status = world.photos.status(false).await;
+    assert_eq!(status.route, None);
+    assert_eq!(status.helium_remaining, Some(20));
     world.close().await;
 }
 

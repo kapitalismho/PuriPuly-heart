@@ -1,13 +1,22 @@
+mod accounts;
 mod command_line;
+mod contract;
 mod convert;
 mod core;
 mod demand;
 mod greetings;
 mod hearing;
 mod journal;
+mod launch;
+mod link;
 mod mute;
 mod parts;
+mod photos;
+mod puri;
+mod relay;
+mod surroundings;
 mod turns;
+mod voice;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -48,6 +57,17 @@ enum Command {
     },
     #[command(about = "Turn WAV files into segments and text")]
     Recognize(Box<puripuly_recognize::Arguments>),
+    #[command(hide = true)]
+    Rehearse(puripuly_rehearse::Arguments),
+    #[command(hide = true)]
+    TranslatePhoto(puripuly_translate_photo::Arguments),
+    #[command(name = puripuly_link::SUBCOMMAND, hide = true)]
+    CarryDirectLink {
+        #[arg(long)]
+        bootstrap: Vec<String>,
+    },
+    #[command(about = "Write the files Relay shares with the app", hide = true)]
+    WriteRelayContract { directory: PathBuf },
 }
 
 fn main() -> ExitCode {
@@ -57,7 +77,9 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let code = match arguments.command {
-        Some(Command::Cli { arguments }) => puripuly_cli::run(arguments, command_line::ThisUser),
+        Some(Command::Cli { arguments: words }) if arguments.config.is_none() => {
+            puripuly_cli::run(words, command_line::ThisUser)
+        }
         Some(Command::RunHeadless {
             config,
             ready_file,
@@ -69,7 +91,13 @@ fn main() -> ExitCode {
             ..HostConfig::default()
         }),
         Some(Command::Recognize(arguments)) => puripuly_recognize::run(*arguments),
-        None => {
+        Some(Command::Rehearse(arguments)) => puripuly_rehearse::run(arguments),
+        Some(Command::TranslatePhoto(arguments)) => {
+            puripuly_translate_photo::run(arguments, photos::sign_in)
+        }
+        Some(Command::CarryDirectLink { bootstrap }) => puripuly_link::run_helper(bootstrap),
+        Some(Command::WriteRelayContract { directory }) => contract::write(&directory),
+        Some(Command::Cli { .. }) | None => {
             let _ = Arguments::command().print_help();
             return USAGE.into();
         }

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use puripuly_base::Channel;
 use puripuly_captions::CalibrationEdit;
-use puripuly_catalog::{Area, Command as Catalog, Outcome, Status};
+use puripuly_catalog::{Command as Catalog, Outcome, Status};
 use puripuly_messages::{
     self as messages, Accepted, CalibrationAction, CalibrationField, Command, CommandMessage,
     CommandResult, LaunchItem, OperationStatus, OverlayCalibrateArguments, PresetsSaveArguments,
@@ -18,15 +18,16 @@ use crate::answer::Answer;
 use crate::core::{Core, Edited, Plan, Shared};
 use crate::edits::{self, Snapshot};
 use crate::operations::{Name, Refusal, Submitted};
-use crate::runtime::Runtime;
+use crate::runtime::{LinkOrder, Runtime};
 use crate::schedule::{Author, Base, Lane, SessionId};
-use crate::{machines, service, sound, work};
+use crate::sound::By;
+use crate::{accounts, link, machines, service, sound, work};
 
 const FAILED: &str = "operation.failed";
-const CHAT_UNAVAILABLE: &str = "agent_chat.unavailable";
-const LINK_UNAVAILABLE: &str = "direct_link.error";
 const LOCAL_RECOGNITION: &str = "local_cpu_auto";
 const TRANSFERS: [&str; 2] = ["models.download", "models.import"];
+const SIGN_IN: &str = "accounts.sign_in";
+const CHAT: &str = "chat.send";
 
 fn refusal(code: RefusalCode) -> RefusalError {
     RefusalError { code, detail: None }
@@ -112,15 +113,22 @@ impl<R: Runtime> Shared<R> {
         post: impl FnOnce(Result<Accepted, Refused>),
     ) {
         self.change(|core| {
-            let code = match core
-                .operations
-                .by_client_id(&id)
-                .and_then(|op| core.operations.get(op))
-            {
+            let found = core.operations.by_client_id(&id);
+            let code = match found.and_then(|op| core.operations.get(op)) {
                 None => Some(RefusalCode::NotRunning),
                 Some(record) if record.answer.is_some() => Some(RefusalCode::NotRunning),
                 Some(record) if TRANSFERS.contains(&record.command.as_str()) => {
                     self.cancel_transfer(record.subject.as_deref());
+                    None
+                }
+                Some(record) if record.command == SIGN_IN => {
+                    self.cancel_sign_in(core);
+                    None
+                }
+                Some(record) if record.command == CHAT => {
+                    if let Some(puri) = self.runtime.chat() {
+                        puri.cancel();
+                    }
                     None
                 }
                 Some(_) => Some(RefusalCode::NotCancellable),
@@ -151,24 +159,17 @@ impl<R: Runtime> Shared<R> {
 
     fn client_plan(
         self: &Arc<Self>,
-        core: &Core<R>,
+        core: &mut Core<R>,
         command: Command,
         session: SessionId,
     ) -> Plan<R> {
         match command {
             Command::AppStop => work::stop(),
-            Command::CaptureSet(given) => {
-                let (channel, on) = (side(given.channel), given.enabled);
-                let terms = given.accept_terms.unwrap_or(false);
-                let plan = sound::capture(channel, on, terms, true);
-                if channel == Channel::Own {
-                    return plan.telling(move |answer, core| {
-                        core.sound.tried_talk = on;
-                        explained(answer, channel, core)
-                    });
-                }
-                plan.telling(move |answer, core| explained(answer, channel, core))
-            }
+            Command::CaptureSet(given) => capture(
+                side(given.channel),
+                given.enabled,
+                given.accept_terms.unwrap_or(false),
+            ),
             Command::TranslationSet(given) => work::translate(given.enabled, true),
             Command::OverlaySet(given) => work::show_captions(given.enabled),
             Command::OverlayLock(given) => work::lock_captions(given.locked),
@@ -265,7 +266,10 @@ impl<R: Runtime> Shared<R> {
                         model_id: given.model,
                         source,
                     }),
-                    None => work::refused_model("unsupported_source"),
+                    None => {
+                        let unknown = puripuly_catalog::InvalidArguments("model source");
+                        Plan::answer(Outcome::from(unknown).into())
+                    }
                 }
             }
             Command::ModelsImport(given) => work::run_command(Catalog::ImportModel {
@@ -331,38 +335,49 @@ impl<R: Runtime> Shared<R> {
                 })
                 .quiet()
             }
-            Command::AccountsSignIn(_) | Command::AccountsSignOut(_) => unavailable(Area::Accounts),
-            Command::AccountsCancelSignIn => Plan::answer(Answer::noop()).quiet(),
-            Command::AccountsRefresh | Command::PhotoRefresh => {
-                Plan::answer(Answer::applied()).quiet()
-            }
+            Command::AccountsSignIn(given) => self.sign_in(core, given),
+            Command::AccountsSignOut(given) => accounts::sign_out(given.provider),
+            Command::AccountsCancelSignIn => Plan::answer(if self.cancel_sign_in(core) {
+                Answer::applied()
+            } else {
+                Answer::noop()
+            })
+            .quiet(),
+            Command::AccountsRefresh => Plan::act(Lane::Free, |shared: Arc<Self>| async move {
+                shared.refresh_usage().await;
+                Ok(Answer::applied())
+            })
+            .quiet(),
+            Command::PhotoRefresh => Plan::act(Lane::Free, |shared: Arc<Self>| async move {
+                shared.runtime.photo_status(true).await;
+                Ok(Answer::applied())
+            })
+            .quiet(),
             Command::ExtensionsReload => work::reload_extensions(),
-            Command::PhotoTestCoordinates => work::run_command(Catalog::TestPhotoCoordinates),
+            Command::PhotoTestCoordinates => work::test_photo(true),
             Command::AudioRetry => work::run_command(Catalog::RetryAudio),
             Command::AudioRefreshDevices => sound::refresh_devices(),
             Command::OscRetry => work::rediscover(),
-            Command::DirectLinkStart(_)
-            | Command::DirectLinkStop
-            | Command::DirectLinkLeave
-            | Command::DirectLinkInvite
-            | Command::DirectLinkJoin(_) => {
-                Plan::answer(Answer::unavailable(LINK_UNAVAILABLE)).quiet()
+            Command::DirectLinkStart(given) => {
+                self.start_link(given.accept_notice.unwrap_or(false))
             }
-            Command::ChatCancel | Command::ChatReset => Plan::answer(Answer::applied()).quiet(),
-            Command::ChatDictationStop(_) => Plan::answer(Answer::noop()).quiet(),
-            Command::ChatDismiss(_) => {
-                let mut answer = Answer::rejected("stale_card", FAILED);
-                answer.shown.message = None;
-                Plan::answer(answer).quiet()
+            Command::DirectLinkStop => self.stop_link(),
+            Command::DirectLinkLeave => link::order("leave", LinkOrder::Start),
+            Command::DirectLinkInvite => link::order("invite", LinkOrder::Invite),
+            Command::DirectLinkJoin(given) => {
+                link::order("join", LinkOrder::Join(given.invitation))
             }
-            Command::ChatSend(_)
+            Command::ChatPrepare
+            | Command::ChatSend(_)
+            | Command::ChatCancel
+            | Command::ChatReset
             | Command::ChatConfirm(_)
+            | Command::ChatDismiss(_)
             | Command::ChatEnterKey(_)
             | Command::ChatSendReport(_)
             | Command::ChatOpenSetup(_)
-            | Command::ChatDictationStart(_) => {
-                Plan::answer(Answer::unavailable(CHAT_UNAVAILABLE)).quiet()
-            }
+            | Command::ChatDictationStart(_)
+            | Command::ChatDictationStop(_) => self.chat(command, session),
             Command::LaunchDismiss(given) => dismiss(given.item, given.opened.unwrap_or(false)),
             Command::AlertsDismiss(given) => Plan::act(Lane::Free, move |shared: Arc<Self>| {
                 shared.change(|core| core.alerts.dismiss(&given.alert));
@@ -395,6 +410,15 @@ impl<R: Runtime> Shared<R> {
     }
 }
 
+pub(crate) fn capture<R: Runtime>(channel: Channel, on: bool, accept_terms: bool) -> Plan<R> {
+    sound::capture(channel, on, accept_terms, By::Person).telling(move |answer, core| {
+        if channel == Channel::Own {
+            core.sound.tried_talk = on;
+        }
+        explained(answer, channel, core)
+    })
+}
+
 fn preview<R: Runtime>(core: &mut Core<R>, changes: SettingsChanges, slot: Option<u8>) -> Answer {
     let held = core.held();
     let base = edits::preset_base(held.settings, slot);
@@ -418,10 +442,6 @@ fn side(channel: messages::Channel) -> Channel {
         messages::Channel::Own => Channel::Own,
         messages::Channel::Peer => Channel::Peer,
     }
-}
-
-fn unavailable<R: Runtime>(area: Area) -> Plan<R> {
-    Plan::answer(Outcome::unavailable(area).into())
 }
 
 fn rejected<R: Runtime>(code: &str) -> Plan<R> {

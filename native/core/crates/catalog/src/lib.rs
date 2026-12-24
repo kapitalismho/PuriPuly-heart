@@ -1,3 +1,4 @@
+mod accounts;
 mod arguments;
 mod choices;
 mod diagnostics;
@@ -10,6 +11,7 @@ mod receipt;
 mod sound;
 mod status;
 
+pub use accounts::{AuthStatus, Challenge, ChatGptStatus, Usage};
 pub use arguments::{
     Account, Backend, Calibrate, CalibrationChange, Command, InvalidArguments, LogIn, ModelSource,
     Query, Selector,
@@ -24,7 +26,7 @@ pub use local::{
 };
 pub use names::{SECRETS, capabilities};
 pub use receipt::{
-    Area, Commit, Outcome, PresetRef, PresetRefusal, Receipt, Status, TargetProbe, turn_identity,
+    Commit, Outcome, PresetRef, PresetRefusal, Receipt, Status, TargetProbe, explain, turn_identity,
 };
 pub use sound::{
     AudioTest, CANDIDATE_SECONDS, Candidate, CaptureState, CaptureStatus, DeviceInUse, Diagnosis,

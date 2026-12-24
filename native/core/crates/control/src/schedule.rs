@@ -4,6 +4,9 @@ use std::collections::{BTreeMap, VecDeque};
 pub struct OpId(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct KeepId(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionId(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -82,6 +85,8 @@ pub enum Event {
     KeyRestored { op: OpId, ok: bool },
     Ended { op: OpId, end: End },
     CancelAsked(OpId),
+    KeepAsked(KeepId),
+    Kept { keep: KeepId, save: Save },
     Changed { author: Author, visible: bool },
     Frozen,
 }
@@ -105,6 +110,7 @@ pub enum Effect {
     Run(OpId),
     StoreKey(OpId),
     Save(OpId),
+    Keep(KeepId),
     RestoreKey(OpId),
     Activate(OpId),
     Verify(OpId),
@@ -177,6 +183,12 @@ enum Stage {
     Verifying,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Writer {
+    Command(OpId),
+    Part(KeepId),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Op {
     lane: Lane,
@@ -201,6 +213,8 @@ pub struct Schedule {
     waiting_aside: VecDeque<OpId>,
     aside: Option<OpId>,
     waiting_stops: VecDeque<OpId>,
+    writer: Option<Writer>,
+    waiting_writers: VecDeque<Writer>,
 }
 
 impl Default for Schedule {
@@ -215,6 +229,8 @@ impl Default for Schedule {
             waiting_aside: VecDeque::new(),
             aside: None,
             waiting_stops: VecDeque::new(),
+            writer: None,
+            waiting_writers: VecDeque::new(),
         }
     }
 }
@@ -233,13 +249,23 @@ impl Schedule {
     }
 
     pub fn idle(&self) -> bool {
-        self.ops.is_empty()
+        self.ops.is_empty() && self.writer.is_none()
+    }
+
+    pub fn waits_to_save(&self, op: OpId) -> bool {
+        self.waiting_writers.contains(&Writer::Command(op))
     }
 
     pub fn starting(&self, resource: Resource) -> bool {
         self.ops
             .values()
             .any(|op| op.lane == Lane::Switch { resource, on: true } && op.stop.is_none())
+    }
+
+    pub fn switching(&self, wanted: Resource) -> bool {
+        self.ops
+            .values()
+            .any(|op| matches!(op.lane, Lane::Switch { resource, .. } if resource == wanted))
     }
 
     pub fn on_event(&mut self, event: Event) -> Vec<Effect> {
@@ -253,7 +279,17 @@ impl Schedule {
             Event::KeyStored { op, key } => {
                 self.key_stored(op, key == KeyStore::Changed, &mut effects);
             }
-            Event::Saved { op, save } => self.saved(op, save, &mut effects),
+            Event::Saved { op, save } => {
+                self.saved(op, save, &mut effects);
+                self.file_free(&mut effects);
+            }
+            Event::KeepAsked(keep) => self.write(Writer::Part(keep), &mut effects),
+            Event::Kept { save, .. } => {
+                if let Save::Done { visible } = save {
+                    self.changed(Author::Core, visible);
+                }
+                self.file_free(&mut effects);
+            }
             Event::KeyRestored { op, ok } => {
                 self.settle(op, Verdict::NotSaved { key_lost: !ok }, &mut effects);
             }
@@ -271,6 +307,25 @@ impl Schedule {
         }
         self.advance(&mut effects);
         effects
+    }
+
+    fn write(&mut self, writer: Writer, effects: &mut Vec<Effect>) {
+        if self.writer.is_some() {
+            self.waiting_writers.push_back(writer);
+            return;
+        }
+        self.writer = Some(writer);
+        effects.push(match writer {
+            Writer::Command(op) => Effect::Save(op),
+            Writer::Part(keep) => Effect::Keep(keep),
+        });
+    }
+
+    fn file_free(&mut self, effects: &mut Vec<Effect>) {
+        self.writer = None;
+        if let Some(next) = self.waiting_writers.pop_front() {
+            self.write(next, effects);
+        }
     }
 
     fn submitted(&mut self, submission: Submission, effects: &mut Vec<Effect>) {
@@ -439,14 +494,15 @@ impl Schedule {
             return;
         }
         op.stage = stage;
-        effects.push(match stage {
+        let effect = match stage {
             Stage::Waiting | Stage::Running => Effect::Run(id),
             Stage::StoringKey => Effect::StoreKey(id),
-            Stage::Saving => Effect::Save(id),
+            Stage::Saving => return self.write(Writer::Command(id), effects),
             Stage::RestoringKey => Effect::RestoreKey(id),
             Stage::Activating => Effect::Activate(id),
             Stage::Verifying => Effect::Verify(id),
-        });
+        };
+        effects.push(effect);
     }
 
     fn key_stored(&mut self, id: OpId, changed: bool, effects: &mut Vec<Effect>) {

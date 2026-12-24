@@ -1,8 +1,8 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use puripuly_control::schedule::{
-    Author, Base, Effect, End, Event, KeyStore, Lane, OpId, Resource, Save, Schedule, SessionId,
-    Submission, Verdict, Work,
+    Author, Base, Effect, End, Event, KeepId, KeyStore, Lane, OpId, Resource, Save, Schedule,
+    SessionId, Submission, Verdict, Work,
 };
 
 const A: Author = Author::Session(SessionId(1));
@@ -43,10 +43,25 @@ impl Command {
 enum Asked {
     Run,
     StoreKey,
+    File,
     Save,
     RestoreKey,
     Activate,
     Verify,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Writer {
+    Command(usize),
+    Part(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Kept {
+    Unsent,
+    Waiting,
+    Writing,
+    Answered,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -66,6 +81,8 @@ enum Act {
     Decline(usize),
     Look(Author),
     Cancel(usize),
+    Keep(usize),
+    Kept(usize, Save),
     Elsewhere,
     Freeze,
 }
@@ -90,6 +107,11 @@ struct World {
     elsewhere: bool,
     frozen: bool,
     overtakes: bool,
+    keeps: [Kept; 2],
+    writer: Option<Writer>,
+    prepared: BTreeSet<Writer>,
+    file: BTreeSet<Writer>,
+    told_saved: BTreeSet<Writer>,
 }
 
 type Resources = [Option<bool>; 4];
@@ -129,6 +151,11 @@ impl World {
             elsewhere: false,
             frozen: false,
             overtakes: false,
+            keeps: [Kept::Unsent; 2],
+            writer: None,
+            prepared: BTreeSet::new(),
+            file: BTreeSet::new(),
+            told_saved: BTreeSet::new(),
         }
     }
 
@@ -157,6 +184,7 @@ impl World {
                     (false, _) => End::Degraded,
                 };
                 match asked {
+                    Asked::File => return None,
                     Asked::Run if !ok => return None,
                     Asked::Run => {
                         world.switched(commands[index]);
@@ -257,6 +285,23 @@ impl World {
                 }
                 Event::CancelAsked(OpId(index as u64))
             }
+            Act::Keep(index) => {
+                if self.keeps[index] != Kept::Unsent {
+                    return None;
+                }
+                world.keeps[index] = Kept::Waiting;
+                Event::KeepAsked(KeepId(index as u64))
+            }
+            Act::Kept(index, save) => {
+                if self.keeps[index] != Kept::Writing {
+                    return None;
+                }
+                world.keeps[index] = Kept::Answered;
+                Event::Kept {
+                    keep: KeepId(index as u64),
+                    save,
+                }
+            }
             Act::Elsewhere => {
                 if self.elsewhere {
                     return None;
@@ -276,6 +321,9 @@ impl World {
             }
         };
         let before = self.schedule.ledger().revision();
+        if let Event::Saved { save, .. } | Event::Kept { save, .. } = event {
+            world.written(save);
+        }
         let effects = world.schedule.on_event(event);
         let done = match event {
             Event::Saved {
@@ -302,7 +350,15 @@ impl World {
             }
         );
         let writes = done.is_some_and(|index| saves || world.key_changed[index]);
-        let rises = u64::from(writes || matches!(event, Event::Changed { .. }));
+        let told = matches!(
+            event,
+            Event::Changed { .. }
+                | Event::Kept {
+                    save: Save::Done { .. },
+                    ..
+                }
+        );
+        let rises = u64::from(writes || told);
         if world.schedule.revision() != self.schedule.revision() + rises {
             return Some(Err(format!("the revision did not rise by {rises}")));
         }
@@ -318,6 +374,24 @@ impl World {
             world.changes.push((author, before + 1));
         }
         Some(world.follow(commands, effects).map(|()| world))
+    }
+
+    fn written(&mut self, save: Save) {
+        let prepared = std::mem::take(&mut self.prepared);
+        if let (Some(writer), Save::Done { .. }) = (self.writer.take(), save) {
+            self.file = prepared;
+            self.told_saved.insert(writer);
+        }
+    }
+
+    fn writes(&mut self, writer: Writer) -> Result<(), String> {
+        if let Some(other) = self.writer {
+            return Err(format!("{writer:?} writes beside {other:?}"));
+        }
+        self.writer = Some(writer);
+        self.prepared = self.file.clone();
+        self.prepared.insert(writer);
+        Ok(())
     }
 
     fn author(&self, commands: &[Command], index: usize) -> Author {
@@ -448,7 +522,19 @@ impl World {
             let (OpId(op), asked) = match effect {
                 Effect::Run(op) => (op, Asked::Run),
                 Effect::StoreKey(op) => (op, Asked::StoreKey),
-                Effect::Save(op) => (op, Asked::Save),
+                Effect::Save(op) => {
+                    self.writes(Writer::Command(op.0 as usize))?;
+                    (op, Asked::Save)
+                }
+                Effect::Keep(KeepId(keep)) => {
+                    let index = keep as usize;
+                    if self.keeps[index] != Kept::Waiting {
+                        return Err(format!("keep {keep} runs from {:?}", self.keeps[index]));
+                    }
+                    self.keeps[index] = Kept::Writing;
+                    self.writes(Writer::Part(index))?;
+                    continue;
+                }
                 Effect::RestoreKey(op) => (op, Asked::RestoreKey),
                 Effect::Activate(op) => (op, Asked::Activate),
                 Effect::Verify(op) => (op, Asked::Verify),
@@ -469,6 +555,21 @@ impl World {
                 }
             };
             self.ask(commands, op as usize, asked)?;
+        }
+        for index in 0..commands.len() {
+            let waits = matches!(
+                self.status[index],
+                Status::Running {
+                    asked: Asked::File,
+                    ..
+                }
+            );
+            if !waits && self.schedule.waits_to_save(OpId(index as u64)) {
+                self.ask(commands, index, Asked::File)?;
+            }
+            if commands[index] == Command::Probe && self.status[index] == Status::Waiting {
+                return Err(format!("{index} did not begin when it was given"));
+            }
         }
         Ok(())
     }
@@ -598,7 +699,7 @@ impl World {
                 kept || !matches!(
                     status,
                     Status::Running {
-                        asked: Asked::StoreKey | Asked::Save | Asked::RestoreKey,
+                        asked: Asked::StoreKey | Asked::File | Asked::Save | Asked::RestoreKey,
                         ..
                     }
                 )
@@ -624,6 +725,26 @@ impl World {
     }
 
     fn rules(&self, commands: &[Command]) -> Result<(), String> {
+        if self.file != self.told_saved {
+            return Err(format!(
+                "the file has {:?} of {:?}",
+                self.file, self.told_saved
+            ));
+        }
+        let file = |status: &Status| {
+            matches!(
+                status,
+                Status::Running {
+                    asked: Asked::File,
+                    ..
+                }
+            )
+        };
+        if self.writer.is_none()
+            && (self.keeps.contains(&Kept::Waiting) || self.status.iter().any(file))
+        {
+            return Err("somebody waits for a file nobody writes".to_owned());
+        }
         for (index, command) in commands.iter().enumerate() {
             let Command::Switch(resource, true) = *command else {
                 continue;
@@ -688,7 +809,7 @@ impl World {
         if let Some(stuck) = (0..commands.len()).find(waiting) {
             return Err(format!("{stuck} waits for nothing"));
         }
-        if (0..commands.len()).any(|index| busy(&index)) {
+        if (0..commands.len()).any(|index| busy(&index)) || self.writer.is_some() {
             return Ok(());
         }
         if !self.schedule.idle() {
@@ -921,6 +1042,49 @@ fn a_stop_passes_a_change_and_the_start_of_another() {
             Verdict::Degraded,
             Verdict::Cancelled,
         ],
+    );
+}
+
+const KEEPS: [Act; 9] = [
+    Act::Keep(0),
+    Act::Keep(1),
+    Act::Kept(0, Save::Done { visible: false }),
+    Act::Kept(0, Save::Failed),
+    Act::Kept(1, Save::Done { visible: false }),
+    Act::Kept(1, Save::Unchanged),
+    Act::Same(0),
+    Act::Cancel(0),
+    Act::Freeze,
+];
+
+#[test]
+fn parts_save_beside_commands_and_no_change_is_lost() {
+    explore(
+        &[
+            Command::Key {
+                by: A,
+                settings: true,
+            },
+            Command::Exact,
+        ],
+        &KEEPS,
+        &[
+            Verdict::Applied,
+            Verdict::Conflict,
+            Verdict::NotSaved { key_lost: false },
+            Verdict::NotSaved { key_lost: true },
+            Verdict::Cancelled,
+            Verdict::Interrupted,
+        ],
+    );
+    explore(
+        &[
+            Command::Line,
+            Command::Locale,
+            Command::Switch(Resource::Talk, true),
+        ],
+        &KEEPS,
+        &[Verdict::Ran, Verdict::Applied, Verdict::Interrupted],
     );
 }
 

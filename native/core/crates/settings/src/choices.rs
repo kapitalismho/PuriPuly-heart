@@ -86,6 +86,22 @@ pub fn secondary_source_languages(
 }
 
 impl Translation {
+    pub fn saved_connection(&self, model: &TranslationModel) -> Option<Connection> {
+        self.connection_history
+            .get(model)
+            .filter(|connection| model.connections().contains(connection))
+            .cloned()
+            .or_else(|| model.default_connection())
+    }
+
+    pub fn choose(&mut self, model: TranslationModel, connection: Connection) {
+        self.connection_history
+            .insert(model.clone(), connection.clone());
+        self.model = model;
+        self.connection = connection;
+        self.materialize();
+    }
+
     pub fn set_self_voice_route(&mut self, route: VoiceRoute) {
         let keyboard = self.model == TranslationModel::IndexTranslate35b;
         match (self.self_voice_route, route) {
@@ -97,17 +113,11 @@ impl Translation {
                 self.previous_llm_model = Some(previous);
             }
             (VoiceRoute::GeminiLiveTranslate, VoiceRoute::AsrLlm) if keyboard => {
-                if let Some(previous) = self.previous_llm_model.take() {
-                    let restored = self
-                        .connection_history
-                        .get(&previous)
-                        .filter(|connection| previous.connections().contains(connection))
-                        .cloned()
-                        .or_else(|| previous.default_connection());
-                    if let Some(connection) = restored {
-                        self.model = previous;
-                        self.connection = connection;
-                    }
+                if let Some(previous) = self.previous_llm_model.take()
+                    && let Some(connection) = self.saved_connection(&previous)
+                {
+                    self.model = previous;
+                    self.connection = connection;
                 }
             }
             _ => {}
@@ -245,13 +255,10 @@ impl Settings {
         let mut settings = Self::default();
         settings.intent.ui.locale = locale.unwrap_or("en").into();
         settings.state.telemetry.anonymous_id = Some(telemetry_id);
-        let translation = &mut settings.intent.translation;
-        translation.model = TranslationModel::IndexTranslate35b;
-        translation.connection = Connection::PublicApi;
-        translation.leave_openrouter();
-        translation
-            .connection_history
-            .insert(TranslationModel::IndexTranslate35b, Connection::PublicApi);
+        settings
+            .intent
+            .translation
+            .choose(TranslationModel::IndexTranslate35b, Connection::PublicApi);
         settings
     }
 
@@ -262,14 +269,10 @@ impl Settings {
         settings.state.telemetry.anonymous_id = Some(telemetry_id);
         settings.state.main_input_hint.first_launch_completed = true;
         if locale == "zh-CN" {
-            let translation = &mut settings.intent.translation;
-            translation.model = TranslationModel::DeepseekV4Flash41;
-            translation.connection = Connection::ManagedChina;
-            translation.connection_history.insert(
+            settings.intent.translation.choose(
                 TranslationModel::DeepseekV4Flash41,
                 Connection::ManagedChina,
             );
-            translation.materialize();
         }
         settings
     }

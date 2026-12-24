@@ -32,14 +32,27 @@ puripuly-host.workspace = true
 puripuly-view.workspace = true
 puripuly-catalog.workspace = true
 puripuly-control.workspace = true
+puripuly-accounts.workspace = true
+puripuly-signin.workspace = true
+puripuly-network.workspace = true
+puripuly-relay.workspace = true
+puripuly-puri.workspace = true
+puripuly-rehearse.workspace = true
+puripuly-photo.workspace = true
+puripuly-translate-photo.workspace = true
+puripuly-scene.workspace = true
+puripuly-voice.workspace = true
+puripuly-link.workspace = true
+puripuly-helpers.workspace = true
 puripuly-cli.workspace = true
 puripuly-recognize.workspace = true
 clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 log.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true
 
 [[test]]

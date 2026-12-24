@@ -1,31 +1,33 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use puripuly_accounts::Source;
 use puripuly_base::{Channel, Failure, FailureCategory};
 use puripuly_captions as captions;
 use puripuly_captions::CalibrationEdit;
-use puripuly_catalog::{
-    Area, Base as Place, Command, Diagnostic, Outcome, OverlayOutput, Status, TargetProbe,
+use puripuly_catalog::{Command, Diagnostic, Outcome, OverlayOutput, Status, TargetProbe};
+use puripuly_messages::{
+    Message, Need, NeedKind, OperationStatus, UnavailableReason, Verification,
 };
-use puripuly_messages::{Message, Need, NeedKind, UnavailableReason, Verification};
 use puripuly_models::Package;
 use puripuly_secrets::Secret;
-use puripuly_settings::{Connection, OverlaySize, Settings, VerifiedProvider};
+use puripuly_settings::{Connection, OverlaySize, VerifiedProvider};
 use puripuly_translation::extension::Extensions;
 use puripuly_translation::{Request, Secret as ServiceKey, verification_message};
 use puripuly_view::{Check, KeyCheck, Keys, ManagedKey, Scope, credential, model_failure};
 use puripuly_vrchat::RediscoveryOutcome;
 use serde_json::{Value, json};
 
-use crate::answer::Answer;
+use crate::accounts;
+use crate::answer::{Answer, Shown};
 use crate::core::{Core, Done, Edited, Plan, Shared, Then};
 use crate::edits;
 use crate::machines;
 use crate::publish::{lifecycle, overlay_target};
 use crate::runtime::{Configuration, DictionaryAction, ModelAction, Runtime, Submission};
 use crate::schedule::{Lane, Resource, SessionId};
-use crate::service::{self, Account};
-use crate::sound;
+use crate::service;
+use crate::sound::{self, By};
 
 const LINE_SETTLES_WITHIN: Duration = Duration::from_secs(10);
 const FAILED: &str = "operation.failed";
@@ -45,31 +47,23 @@ pub(crate) fn voice_input<R: Runtime>(
     enabled: bool,
     hand: Option<puripuly_settings::Hand>,
 ) -> Plan<R> {
-    let told = move |settings: &Settings| -> Answer {
-        if enabled {
-            return Outcome::unavailable(Area::VoiceInput).into();
-        }
-        let mut status = Place {
-            instance: "",
-            revision: 0,
-        }
-        .voice_input_status(settings);
-        if let Some(status) = status.as_object_mut() {
-            status.shift_remove("instance_id");
-            status.shift_remove("revision");
-        }
-        Answer::applied().with("voice_input", status)
-    };
     Plan::change(move |held| {
         let mut settings = held.settings.clone();
         let voice = &mut settings.intent.voice_input;
         voice.enabled = enabled;
         voice.hand = hand.unwrap_or(voice.hand);
-        let answer = told(&settings);
-        if settings == *held.settings {
-            return Edited::Answer(answer);
-        }
-        Edited::shaped(settings, |saved| if saved.saved() { answer } else { saved })
+        Edited::save(settings)
+    })
+    .verifying(move |shared: Arc<Shared<R>>| async move {
+        let voice = shared.runtime.apply_voice_input().await;
+        let status = if voice.running == enabled {
+            Status::Applied
+        } else {
+            Status::Failed
+        };
+        Err(Outcome::new(status)
+            .with("voice_input", voice.to_json())
+            .into())
     })
 }
 
@@ -86,6 +80,28 @@ pub(crate) fn translate<R: Runtime>(on: bool, by_person: bool) -> Plan<R> {
         if by_person && let Some(answer) = shared.look(sign_in_needed) {
             return Ok(answer);
         }
+        let direct = shared.look(|core| core.settings.uses_direct_voice(Channel::Own));
+        let managed =
+            |core: &mut Core<R>| service::account(&core.settings.intent.translation.connection);
+        if let Some(account) = shared.look(managed).filter(|_| !direct)
+            && let Err(reason) = shared.prepare_managed().await
+        {
+            shared.set_translating(false).await;
+            return Ok(shared.look(|core| {
+                if core.evidence.managed_key(account) != ManagedKey::Ready {
+                    let outcome = Outcome::new(Status::ActionRequired);
+                    return outcome.with("action", account.as_str()).into();
+                }
+                let Some(reason) = reason else {
+                    return core.untranslatable();
+                };
+                Outcome::new(Status::Degraded)
+                    .with("reason", reason)
+                    .with("translation_enabled", core.translating)
+                    .with("runtime_ready", core.ready())
+                    .into()
+            }));
+        }
         let settings = shared.look(|core| core.settings.clone());
         let renewed = shared.renew_service(&settings).await;
         if renewed.is_err() || !shared.look(|core| core.ready()) {
@@ -93,15 +109,7 @@ pub(crate) fn translate<R: Runtime>(on: bool, by_person: bool) -> Plan<R> {
                 shared.failures.report(failure);
             }
             shared.set_translating(false).await;
-            return Ok(shared.look(|core| {
-                let reasons = Check {
-                    committed: &settings,
-                    evidence: &core.evidence,
-                    doubted: &Default::default(),
-                }
-                .inspect(&settings, Scope::Translation);
-                Outcome::translation_blocked(core.translating, core.ready(), &reasons).into()
-            }));
+            return Ok(shared.look(|core| core.untranslatable()));
         }
         let failures = shared.set_translating(true).await;
         Ok(shared.translation_answer(&failures))
@@ -114,14 +122,27 @@ fn sign_in_needed<R: Runtime>(core: &mut Core<R>) -> Option<Answer> {
             .needing(NeedKind::Account, id)
     };
     let connection = &core.settings.intent.translation.connection;
-    if *connection == Connection::Chatgpt && !core.evidence.accounts.chatgpt {
+    let direct = core.settings.uses_direct_voice(Channel::Own);
+    if *connection == Connection::Chatgpt && !direct && core.evidence.accounts.chatgpt != Some(true)
+    {
         return Some(needed(
             Message::new("availability.chatgpt_sign_in"),
             "chatgpt",
         ));
     }
-    if let Some(account) = Account::of(connection)
-        && core.evidence.managed_key(account) == ManagedKey::Missing
+    if core.accounts.signing_in_managed() {
+        let message = Message::new("dashboard.managed_auth_pending");
+        return Some(Answer::refused(
+            Status::ActionRequired,
+            "sign_in_in_progress",
+            message,
+        ));
+    }
+    if let Some(account) = service::account(connection)
+        && matches!(
+            core.evidence.managed_key(account),
+            ManagedKey::Missing | ManagedKey::Conflict
+        )
     {
         let message = Message::new("availability.managed_account_missing")
             .with("scope", Message::new("availability.scope.translation"));
@@ -143,14 +164,14 @@ pub(crate) fn key_rejected(reasons: &[UnavailableReason], keys: &Keys) -> Option
 }
 
 pub(crate) trait Managed {
-    fn managed_key(&self, account: Account) -> ManagedKey;
+    fn managed_key(&self, account: Source) -> ManagedKey;
 }
 
 impl Managed for puripuly_view::Evidence {
-    fn managed_key(&self, account: Account) -> ManagedKey {
+    fn managed_key(&self, account: Source) -> ManagedKey {
         match account {
-            Account::Discord => self.managed.discord,
-            Account::Qq => self.managed.qq,
+            Source::Discord => self.managed.discord,
+            Source::Qq => self.managed.qq,
         }
     }
 }
@@ -437,6 +458,16 @@ impl<R> Core<R> {
 }
 
 impl<R: Runtime> Core<R> {
+    fn untranslatable(&self) -> Answer {
+        let reasons = Check {
+            committed: &self.settings,
+            evidence: &self.evidence,
+            doubted: &Default::default(),
+        }
+        .inspect(&self.settings, Scope::Translation);
+        Outcome::translation_blocked(self.translating, self.ready(), &reasons).into()
+    }
+
     pub fn end_placement(&mut self, session: SessionId) {
         if self.placing.remove(&session) && self.placing.is_empty() {
             self.submit_own(
@@ -448,19 +479,6 @@ impl<R: Runtime> Core<R> {
 }
 
 impl<R: Runtime> Shared<R> {
-    fn committed(&self, failures: &[Failure]) -> Answer {
-        let recorded: Vec<Diagnostic> = failures
-            .iter()
-            .map(|failure| Diagnostic(self.failures.report(failure)))
-            .collect();
-        Outcome::committed(if recorded.is_empty() {
-            puripuly_catalog::Commit::Applied
-        } else {
-            puripuly_catalog::Commit::Degraded(&recorded)
-        })
-        .into()
-    }
-
     async fn set_translating(self: &Arc<Self>, on: bool) -> Vec<Failure> {
         let settings = self.change(|core| {
             core.translating = on;
@@ -549,6 +567,18 @@ impl<R: Runtime> Shared<R> {
     }
 
     pub async fn verify_saved(self: &Arc<Self>, name: &str) -> Done {
+        let checked = self.check_saved(name).await;
+        let told = match &checked {
+            Ok(answer) => answer.outcome.status == Status::Applied,
+            Err(answer) => answer.failure.is_some(),
+        };
+        if let Some(provider) = known_provider(name).filter(|_| told) {
+            self.key_checked(provider, checked.as_ref().err());
+        }
+        checked
+    }
+
+    pub async fn check_saved(self: &Arc<Self>, name: &str) -> Done {
         let missing = || Answer::rejected("credential_missing", FAILED);
         let Some(provider) = known_provider(name) else {
             return Err(missing());
@@ -572,13 +602,7 @@ impl<R: Runtime> Shared<R> {
         let current = self.saved_key(name).await.ok().flatten();
         if current.as_ref().map(Secret::expose) != Some(key.expose()) {
             self.change(|core| core.set_check(name, None));
-            return Err(Answer {
-                shown: crate::answer::Shown {
-                    code: Some("replaced".to_owned()),
-                    ..crate::answer::Shown::new(puripuly_messages::OperationStatus::Cancelled)
-                },
-                outcome: Outcome::new(Status::Cancelled).with("reason", "replaced"),
-            });
+            return Err(replaced());
         }
         self.record_verification(name, provider, &key, verified.is_ok())
             .await;
@@ -586,23 +610,24 @@ impl<R: Runtime> Shared<R> {
             self.change(|core| core.set_check(name, None));
             return Ok(Answer::applied());
         };
-        let message = verification_message(&failure);
-        let recorded = Diagnostic(self.failures.report(&failure));
+        let mut answer = self.not_verified(&failure);
         self.change(|core| {
             let state = Verification::Failed;
-            core.set_check(
-                name,
-                Some(KeyCheck {
-                    state,
-                    message: Some(message.clone()),
-                }),
-            );
+            let message = answer.shown.message.clone();
+            core.set_check(name, Some(KeyCheck { state, message }));
         });
-        let mut answer = Answer::failed(&recorded, message);
         answer.outcome.status = Status::Degraded;
-        answer.shown.status = puripuly_messages::OperationStatus::Degraded;
-        answer.shown.code = Some("verification_failed".to_owned());
+        answer.shown.status = OperationStatus::Degraded;
         Err(answer)
+    }
+
+    fn not_verified(&self, failure: &Failure) -> Answer {
+        let message = verification_message(failure);
+        let recorded = Diagnostic(self.failures.report(failure));
+        let mut answer = Answer::failed(&recorded, message);
+        answer.shown.code = Some("verification_failed".to_owned());
+        answer.failure = Some(Box::new(failure.clone()));
+        answer
     }
 
     async fn record_verification(
@@ -638,6 +663,35 @@ impl<R: Runtime> Shared<R> {
     }
 }
 
+fn replaced() -> Answer {
+    Answer {
+        shown: Shown {
+            code: Some("replaced".to_owned()),
+            ..Shown::new(OperationStatus::Cancelled)
+        },
+        outcome: Outcome::new(Status::Cancelled).with("reason", "replaced"),
+        failure: None,
+    }
+}
+
+pub(crate) fn test_photo<R: Runtime>(by_person: bool) -> Plan<R> {
+    Plan::act(Lane::Free, move |shared: Arc<Shared<R>>| async move {
+        let Ok(coordinates) = shared.runtime.test_photo().await else {
+            let failed = Outcome::new(Status::Failed)
+                .with("error", json!({ "code": "photo_calibration_failed" }));
+            let mut answer = Answer::from(failed);
+            if by_person {
+                answer.shown.message = Some(Message::new("settings.photo.test_failed"));
+            }
+            return Ok(answer);
+        };
+        if by_person {
+            shared.runtime.photo_status(true).await;
+        }
+        Ok(Answer::applied().with("coordinates", coordinates))
+    })
+}
+
 pub(crate) fn run_command<R: Runtime>(command: Command) -> Plan<R> {
     match command {
         Command::Stop => stop(),
@@ -645,7 +699,7 @@ pub(crate) fn run_command<R: Runtime>(command: Command) -> Plan<R> {
             channel,
             enabled,
             accept_terms,
-        } => sound::capture(channel, enabled, accept_terms, false),
+        } => sound::capture(channel, enabled, accept_terms, By::Program),
         Command::SetVoiceInput { enabled, hand } => voice_input(enabled, hand),
         Command::SetTranslation { enabled } => translate(enabled, false),
         Command::ProbeTranslation { channel } => probe(channel),
@@ -754,10 +808,10 @@ pub(crate) fn run_command<R: Runtime>(command: Command) -> Plan<R> {
         Command::ResetOverlayPosition => recentre_captions(),
         Command::Calibrate(calibrate_as) => calibrate(calibration_edit(calibrate_as), None),
         Command::RetryOscDiscovery => rediscover(),
-        Command::LogIn(_) | Command::LogOut { .. } | Command::RefreshManagedAccount => {
-            Plan::answer(Outcome::unavailable(Area::Accounts).into())
-        }
-        Command::TestPhotoCoordinates => Plan::answer(Outcome::unavailable(Area::Photo).into()),
+        Command::LogIn(given) => accounts::log_in(given),
+        Command::LogOut { provider } => accounts::log_out(provider),
+        Command::RefreshManagedAccount => accounts::refresh(),
+        Command::TestPhotoCoordinates => test_photo(false),
     }
 }
 

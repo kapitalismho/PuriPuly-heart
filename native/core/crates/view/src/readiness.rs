@@ -487,14 +487,14 @@ impl Check<'_> {
     }
 
     fn chatgpt(&self) -> Option<UnavailableReason> {
-        match self.evidence.keys.find_chatgpt() {
-            Found::Present => None,
-            Found::Missing => Some(
+        match self.evidence.accounts.chatgpt {
+            Some(true) => None,
+            Some(false) => Some(
                 reason("chatgpt_sign_in", "Translation: sign in to ChatGPT first.")
                     .about(TRANSLATION)
                     .need(NeedKind::Account, "chatgpt"),
             ),
-            Found::Unreadable => Some(unchecked_translation("chatgpt")),
+            None => Some(unchecked_translation("chatgpt")),
         }
     }
 

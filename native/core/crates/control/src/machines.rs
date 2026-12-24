@@ -69,6 +69,16 @@ impl Default for Machines {
     }
 }
 
+impl Machines {
+    pub fn lacks_gpu_model(&self, packages: &[Package]) -> bool {
+        let lacks = |package: &Package| {
+            let status = self.models.of(*package).status;
+            GPU_MODELS.contains(package) && !matches!(status, Kept::Installed | Kept::Unchecked)
+        };
+        packages.iter().any(lacks)
+    }
+}
+
 fn is_gpu(provider: &str) -> bool {
     GPU_PROVIDERS.contains(&provider)
 }
@@ -82,9 +92,13 @@ fn provider(settings: &Settings, channel: Channel) -> Option<&str> {
 }
 
 fn chosen_gpu_models(settings: &Settings) -> Vec<&'static str> {
+    gpu_models(settings, &CHANNELS)
+}
+
+fn gpu_models(settings: &Settings, channels: &[Channel]) -> Vec<&'static str> {
     let mut chosen: Vec<&'static str> = Vec::new();
-    for channel in CHANNELS {
-        let models = provider(settings, channel)
+    for channel in channels {
+        let models = provider(settings, *channel)
             .filter(|provider| is_gpu(provider))
             .map_or(&[][..], required_models);
         for model in models {
@@ -206,6 +220,25 @@ impl Machines {
         (Some(state), None)
     }
 
+    pub fn gpu_refusal(&self, settings: &Settings, wanted: &[Channel]) -> Option<&'static str> {
+        let models = gpu_models(settings, wanted);
+        if models.len() > 1 {
+            return Some("model_change_requires_quiesce");
+        }
+        if models.is_empty() || !self.looked {
+            return None;
+        }
+        let device = &settings.intent.stt.gpu_device_id;
+        let found = self.gpu.gpus.as_deref().unwrap_or_default();
+        let usable = if device == "auto" {
+            !found.is_empty()
+        } else {
+            let physical = local::gpu::physical(device);
+            found.iter().any(|gpu| &*gpu.id == physical)
+        };
+        (self.look_failure.is_some() || !usable).then_some("gpu_device_unavailable")
+    }
+
     pub fn gpu_notice(&self, settings: &Settings) -> Option<GpuNotice> {
         let (state, percent) = self.gpu_state(settings);
         let percent = percent.unwrap_or_default();
@@ -269,8 +302,12 @@ impl Machines {
                 .flat_map(|gpus| gpus.iter())
                 .map(|gpu| GpuFound {
                     id: gpu.id.to_string(),
+                    registry_index: gpu.registry_index,
                     name: gpu.name.to_string(),
                     description: gpu.description.to_string(),
+                    device_type: gpu.device_type.to_string(),
+                    memory_total_bytes: gpu.memory_total_bytes,
+                    memory_free_bytes: gpu.memory_free_bytes,
                 })
                 .collect(),
             looked: self.looked,
@@ -436,14 +473,19 @@ impl<R: Runtime> Core<R> {
             let ended = matches!(old.status, Kept::Downloading { .. } | Kept::Preparing)
                 && matches!(new.status, Kept::Missing | Kept::Invalid);
             if ended {
-                self.give_up_waiting(package);
+                let failed = new.failure.is_some_and(|known| known.code != CANCELLED);
+                if self.give_up_waiting(package) && failed && !GPU_MODELS.contains(&package) {
+                    let message = Message::new("local_stt.download_failed");
+                    self.alerts.add(message, AlertTone::Error, None);
+                }
             }
         }
         self.list_models();
         self.machines.tell_gpu(&self.settings);
     }
 
-    fn give_up_waiting(&mut self, package: Package) {
+    fn give_up_waiting(&mut self, package: Package) -> bool {
+        let mut waited = false;
         for channel in CHANNELS {
             let state = self.sound.of(channel);
             let waits = matches!(state.phase, Phase::Starting(Waiting::Model) | Phase::Failed);
@@ -453,9 +495,11 @@ impl<R: Runtime> Core<R> {
                     .packages()
                     .contains(&package)
             {
-                self.submit_own("capture.set", sound::capture(channel, false, false, false));
+                self.submit_own("capture.set", sound::stop_capture(channel));
+                waited = true;
             }
         }
+        waited
     }
 
     pub fn list_models(&mut self) {
@@ -562,8 +606,9 @@ impl<R: Runtime> Shared<R> {
             core.machines.origin = Some(origin);
             core.machines.tell_gpu(&core.settings);
         });
-        let (status, ()) = tokio::join!(self.runtime.look_for_gpus(), self.list_translation_gpus());
+        tokio::join!(self.runtime.look_for_gpus(), self.list_translation_gpus());
         self.change(|core| {
+            let status = self.runtime.gpu_status();
             let machines = &mut core.machines;
             machines.looking = false;
             machines.looked = true;
@@ -576,10 +621,10 @@ impl<R: Runtime> Shared<R> {
     }
 
     async fn restart_gpu(self: &Arc<Self>) {
-        let status = self.runtime.restart_gpu().await;
+        self.runtime.look_for_gpus().await;
         let again = self.change(|core| {
             core.machines.origin = Some("manual_retry");
-            core.gpus_moved(status);
+            core.gpus_moved(self.runtime.gpu_status());
             let failed = |channel: &Channel| {
                 let state = core.sound.of(*channel);
                 state.wanted

@@ -1,3 +1,4 @@
+use puripuly_base::Failure;
 use puripuly_catalog::{Diagnostic, Outcome, Status};
 use puripuly_messages::{
     CommandResult, Message, Need, NeedKind, OperationStatus, UnavailableReason,
@@ -20,6 +21,7 @@ pub(crate) struct Shown {
 pub(crate) struct Answer {
     pub outcome: Outcome,
     pub shown: Shown,
+    pub failure: Option<Box<Failure>>,
 }
 
 impl Shown {
@@ -47,6 +49,7 @@ impl Answer {
         Self {
             shown: shown(&outcome, prefix),
             outcome,
+            failure: None,
         }
     }
 
@@ -145,9 +148,12 @@ fn shown(outcome: &Outcome, prefix: Option<&str>) -> Shown {
         ..Shown::new(operation_status(outcome.status))
     };
     match outcome.status {
-        Status::Accepted | Status::Running | Status::Applied | Status::Noop | Status::Cancelled => {
-            return plain;
-        }
+        Status::Accepted
+        | Status::Pending
+        | Status::Running
+        | Status::Applied
+        | Status::Noop
+        | Status::Cancelled => return plain,
         Status::Degraded if problems.is_empty() => return plain,
         _ => {}
     }
@@ -184,7 +190,7 @@ fn shown(outcome: &Outcome, prefix: Option<&str>) -> Shown {
 
 fn operation_status(status: Status) -> OperationStatus {
     match status {
-        Status::Accepted | Status::Running => OperationStatus::Running,
+        Status::Accepted | Status::Pending | Status::Running => OperationStatus::Running,
         Status::Applied => OperationStatus::Applied,
         Status::Noop => OperationStatus::Noop,
         Status::Partial | Status::Degraded => OperationStatus::Degraded,

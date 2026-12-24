@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
-use std::fmt::Write;
 
+use puripuly_accounts::{HeldKey, Source, held_key};
 use puripuly_base::{Failure, FailureCategory};
 use puripuly_gemma::{Model, Selection};
 use puripuly_secrets::{Secret, SecretStore, names};
@@ -8,23 +8,17 @@ use puripuly_settings::{
     CheckOutcome, Connection, EndpointMode, Evidence, OPENAI_GPT_6_LUNA, QwenRegion, Settings,
     Translation, TranslationModel, VerifiedProvider,
 };
+use puripuly_signin::chatgpt;
 use puripuly_translation::alibaba::{self, Region};
 use puripuly_translation::extension::Extensions;
 use puripuly_translation::{
     CompatibleServer, KeyCheck, OpenRouterKey, OpenRouterModel, Secret as ServiceKey, ServiceConfig,
 };
 use puripuly_view::ManagedKey;
+use puripuly_voice as voice;
 use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
 
 const LONGEST_USER: usize = 256;
-const BINDING_FIELDS: usize = 6;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Account {
-    Discord,
-    Qq,
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Unusable {
@@ -38,41 +32,11 @@ impl From<Failure> for Unusable {
     }
 }
 
-impl Account {
-    fn key(self) -> &'static str {
-        match self {
-            Self::Discord => names::OPENROUTER_MANAGED,
-            Self::Qq => names::OPENROUTER_MANAGED_QQ,
-        }
-    }
-
-    fn binding(self) -> &'static str {
-        match self {
-            Self::Discord => names::OPENROUTER_MANAGED_BINDING,
-            Self::Qq => names::OPENROUTER_MANAGED_QQ_BINDING,
-        }
-    }
-
-    fn other(self) -> Self {
-        match self {
-            Self::Discord => Self::Qq,
-            Self::Qq => Self::Discord,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Discord => "discord",
-            Self::Qq => "qq",
-        }
-    }
-
-    pub fn of(connection: &Connection) -> Option<Self> {
-        match connection {
-            Connection::Managed => Some(Self::Discord),
-            Connection::ManagedChina => Some(Self::Qq),
-            _ => None,
-        }
+pub(crate) fn account(connection: &Connection) -> Option<Source> {
+    match connection {
+        Connection::Managed => Some(Source::Discord),
+        Connection::ManagedChina => Some(Source::Qq),
+        _ => None,
     }
 }
 
@@ -96,13 +60,13 @@ pub(crate) fn same_service(before: &Settings, after: &Settings) -> bool {
         TranslationModel::CustomHttp => old.http_extension_id == new.http_extension_id,
         _ => true,
     };
-    let managed = Account::of(&new.connection).is_some();
+    let managed = account(&new.connection).is_some();
     same_details && (!managed || before.state.managed_connection == after.state.managed_connection)
 }
 
 fn own_key(translation: &Translation) -> Option<&'static str> {
     match (&translation.model, &translation.connection) {
-        (_, connection) if Account::of(connection).is_some() => None,
+        (_, connection) if account(connection).is_some() => None,
         (TranslationModel::DeepseekV4Flash41, Connection::OfficialByok) => Some(names::DEEPSEEK),
         (TranslationModel::Gemma4 | TranslationModel::DeepseekV4Flash41, _)
         | (TranslationModel::Gpt6Luna, Connection::Openrouter) => Some(names::OPENROUTER),
@@ -130,7 +94,7 @@ pub(crate) async fn resolve(
     extensions: &Extensions,
 ) -> Result<ServiceConfig, Unusable> {
     let translation = &settings.intent.translation;
-    let account = Account::of(&translation.connection);
+    let account = account(&translation.connection);
     match (&translation.model, &translation.connection) {
         (TranslationModel::IndexTranslate35b, _) => Ok(ServiceConfig::IndexTranslate),
         (TranslationModel::ManagedGemma, Connection::Gpu) => Ok(ServiceConfig::Gemma(
@@ -142,7 +106,7 @@ pub(crate) async fn resolve(
             &translation.gpu_device_id,
         ))),
         (TranslationModel::Gemma4, Connection::Managed) => {
-            managed(settings, secrets, Account::Discord, OpenRouterModel::Gemma).await
+            managed(settings, secrets, Source::Discord, OpenRouterModel::Gemma).await
         }
         (TranslationModel::Gemma4, Connection::OpenrouterKorea) => {
             own_openrouter(translation, secrets, OpenRouterModel::GemmaKorea).await
@@ -162,6 +126,10 @@ pub(crate) async fn resolve(
         },
         (TranslationModel::Gpt6Luna, Connection::Openrouter) => {
             own_openrouter(translation, secrets, OpenRouterModel::Gpt6Luna).await
+        }
+        (TranslationModel::Gpt6Luna, Connection::Chatgpt) => {
+            key(secrets, chatgpt::REFRESH_TOKEN).await?;
+            Ok(ServiceConfig::ChatGpt)
         }
         (TranslationModel::Gpt6Luna, Connection::OfficialByok) => Ok(ServiceConfig::OpenAi {
             api_key: own(translation, secrets).await?,
@@ -229,13 +197,13 @@ async fn own_openrouter(
 async fn managed(
     settings: &Settings,
     secrets: &SecretStore,
-    account: Account,
+    account: Source,
     model: OpenRouterModel,
 ) -> Result<ServiceConfig, Unusable> {
-    if managed_key(settings, secrets, account).await != ManagedKey::Ready {
+    let HeldKey::Usable(key) = account_key(settings, secrets, account).await else {
         return Err(Unusable::NotReady);
-    }
-    let key = key(secrets, account.key()).await?;
+    };
+    let key = ServiceKey::new(key.expose());
     let user = managed_user(settings, secrets).await;
     Ok(ServiceConfig::OpenRouter {
         key: OpenRouterKey::Managed { key, user },
@@ -243,66 +211,45 @@ async fn managed(
     })
 }
 
+async fn account_key(settings: &Settings, secrets: &SecretStore, account: Source) -> HeldKey {
+    let connection = &settings.state.managed_connection;
+    let claims = &connection.local_managed_claim_sources;
+    if claims.contains(&account.other().claim()) {
+        return HeldKey::Conflict;
+    }
+    held_key(account, connection, secrets).await
+}
+
 pub(crate) async fn managed_key(
     settings: &Settings,
     secrets: &SecretStore,
-    account: Account,
+    account: Source,
 ) -> ManagedKey {
-    let read = async {
-        if present(secrets, account.other().key()).await?.is_some() {
-            return Ok(ManagedKey::Conflict);
-        }
-        let Some(key) = present(secrets, account.key()).await? else {
-            return Ok(ManagedKey::Missing);
-        };
-        let bound = match secrets.get(account.binding()).await? {
-            Some(binding) => is_bound(settings, account, &key, &binding),
-            None => true,
-        };
-        Ok::<_, Failure>(if bound {
-            ManagedKey::Ready
-        } else {
-            ManagedKey::Missing
-        })
-    };
-    read.await.unwrap_or(ManagedKey::Unreadable)
+    match account_key(settings, secrets, account).await {
+        HeldKey::Usable(_) => ManagedKey::Ready,
+        HeldKey::Missing => ManagedKey::Missing,
+        HeldKey::Conflict => ManagedKey::Conflict,
+        HeldKey::Unreadable(_) => ManagedKey::Unreadable,
+    }
+}
+
+pub async fn trial_key(
+    settings: &Settings,
+    secrets: &SecretStore,
+    account: Source,
+) -> Result<Option<voice::TrialKey>, Failure> {
+    match account_key(settings, secrets, account).await {
+        HeldKey::Usable(key) => Ok(Some(voice::TrialKey {
+            key,
+            user: managed_user(settings, secrets).await,
+        })),
+        HeldKey::Missing | HeldKey::Conflict => Ok(None),
+        HeldKey::Unreadable(failure) => Err(failure),
+    }
 }
 
 async fn present(secrets: &SecretStore, name: &str) -> Result<Option<Secret>, Failure> {
     Ok(secrets.get(name).await?.filter(|value| !value.is_blank()))
-}
-
-fn is_bound(settings: &Settings, account: Account, key: &Secret, binding: &Secret) -> bool {
-    let Ok(binding) = serde_json::from_str::<Map<String, Value>>(binding.expose()) else {
-        return false;
-    };
-    let connection = &settings.state.managed_connection;
-    let source = account.as_str();
-    let is =
-        |field: &str, expected: &str| binding.get(field).and_then(Value::as_str) == Some(expected);
-    let given = |value: &Value| value.as_str().is_some_and(|value| !value.is_empty());
-    let pending = connection
-        .pending_managed_operation_id
-        .as_deref()
-        .is_some_and(|id| !id.is_empty())
-        && connection
-            .pending_managed_operation_source
-            .as_deref()
-            .is_none_or(|by| by == source)
-        || connection.pending_delivery_ack_source.as_deref() == Some(source);
-    let reference = connection
-        .active_managed_credential_ref
-        .as_deref()
-        .is_some_and(|active| is("managed_credential_ref", active));
-    !pending
-        && reference
-        && is("source", source)
-        && is("installation_id", &connection.installation_id)
-        && binding.len() == BINDING_FIELDS
-        && binding.contains_key("operation_id")
-        && binding.contains_key("delivery_id")
-        && binding.values().all(given)
-        && is("credential_digest", &digest(key.expose().trim()))
 }
 
 async fn managed_user(settings: &Settings, secrets: &SecretStore) -> Option<String> {
@@ -403,23 +350,37 @@ pub(crate) fn proof(
         };
         context.extend(connection);
     }
+    verified(provider, name, key, context)
+}
+
+pub(crate) fn openrouter_proof(key: &Secret) -> Evidence {
+    let context = [("flow", "openrouter_pkce"), ("launch_source", "cli")];
+    verified(
+        VerifiedProvider::Openrouter,
+        names::OPENROUTER,
+        key,
+        context
+            .map(|(name, value)| (name.to_owned(), value.into()))
+            .into_iter()
+            .collect(),
+    )
+}
+
+fn verified(
+    provider: VerifiedProvider,
+    name: &str,
+    key: &Secret,
+    context: Map<String, Value>,
+) -> Evidence {
     Evidence {
         outcome: CheckOutcome::Verified,
         provider: provider.as_str().to_owned(),
         secret_key: name.to_owned(),
         secret_revision: None,
-        secret_fingerprint: Some(format!("sha256:{}", digest(key.expose()))),
+        secret_fingerprint: Some(key.fingerprint()),
         verifier_context: context,
         verifier_evidence: Map::from_iter([("source".to_owned(), "provider_verifier".into())]),
     }
-}
-
-pub(crate) fn digest(text: &str) -> String {
-    let mut digest = String::with_capacity(64);
-    for byte in Sha256::digest(text.as_bytes()) {
-        let _ = write!(digest, "{byte:02x}");
-    }
-    digest
 }
 
 pub(crate) fn untranslatable() -> Failure {
@@ -447,16 +408,6 @@ mod tests {
         managed.installation_id = "here".to_owned();
         managed.active_managed_credential_ref = Some("ref".to_owned());
         settings
-    }
-
-    fn receipt(change: impl FnOnce(&mut Value)) -> String {
-        let mut receipt = json!({
-            "source": "discord", "installation_id": "here", "operation_id": "op",
-            "delivery_id": "delivery", "managed_credential_ref": "ref",
-            "credential_digest": digest(KEY),
-        });
-        change(&mut receipt);
-        receipt.to_string()
     }
 
     async fn store(folder: &tempfile::TempDir, held: &[(&str, &str)]) -> SecretStore {
@@ -493,50 +444,6 @@ mod tests {
         })
     }
 
-    #[test]
-    fn an_issued_key_works_only_with_the_receipt_it_came_with() {
-        let discord = settings(Connection::Managed);
-        let fits = |settings: &Settings, receipt: String| {
-            let key = Secret::from(KEY.to_owned());
-            is_bound(settings, Account::Discord, &key, &Secret::from(receipt))
-        };
-        let good = receipt(|_| {});
-        assert!(fits(&discord, good.clone()));
-        assert!(!fits(&discord, String::new()));
-        for (field, wrong) in [
-            ("source", json!("qq")),
-            ("installation_id", json!("elsewhere")),
-            ("managed_credential_ref", json!("older")),
-            ("credential_digest", json!(digest("another key"))),
-            ("operation_id", json!("")),
-            ("delivery_id", Value::Null),
-            ("unknown", json!("field")),
-        ] {
-            assert!(
-                !fits(&discord, receipt(|receipt| receipt[field] = wrong)),
-                "{field}"
-            );
-        }
-
-        let changed = |change: fn(&mut puripuly_settings::ManagedConnection)| {
-            let mut settings = discord.clone();
-            change(&mut settings.state.managed_connection);
-            settings
-        };
-        for unsettled in [
-            changed(|managed| managed.active_managed_credential_ref = None),
-            changed(|managed| managed.pending_delivery_ack_source = Some("discord".to_owned())),
-            changed(|managed| managed.pending_managed_operation_id = Some("op".to_owned())),
-        ] {
-            assert!(!fits(&unsettled, good.clone()));
-        }
-        let elsewhere = changed(|managed| {
-            managed.pending_managed_operation_id = Some("op".to_owned());
-            managed.pending_managed_operation_source = Some("qq".to_owned());
-        });
-        assert!(fits(&elsewhere, good));
-    }
-
     #[tokio::test]
     async fn two_issued_keys_are_a_conflict_and_the_users_own_key_is_not_an_issued_one() {
         let folder = tempfile::tempdir().unwrap();
@@ -545,7 +452,7 @@ mod tests {
             (names::OPENROUTER_MANAGED_QQ, "other"),
         ];
         let secrets = store(&folder, &both).await;
-        for account in [Account::Discord, Account::Qq] {
+        for account in [Source::Discord, Source::Qq] {
             let found = managed_key(&settings(Connection::Managed), &secrets, account).await;
             assert_eq!(found, ManagedKey::Conflict);
         }

@@ -18,7 +18,18 @@ impl<R: Runtime> Shared<R> {
             self.measured(*channel, reading);
             return;
         }
+        if let Notice::Wish(ticket, wish) = notice {
+            self.avatar_wants(ticket, wish);
+            return;
+        }
+        if let Notice::Command(report) = notice {
+            self.voice_reported(report);
+            return;
+        }
         self.change(|core| match notice {
+            Notice::Voice(status) => core.voice.status = status,
+            Notice::LinkMoved => core.link.moved(self.runtime.link_status()),
+            Notice::LinkSpeech(speech) => core.link.said(speech),
             Notice::Captions(status) => core.captions = status,
             Notice::CaptionsReport(report) => core.captions_reported(report),
             Notice::Vrchat(status) => core.vrchat = status,
@@ -48,7 +59,7 @@ impl<R: Runtime> Shared<R> {
                     core.put_back(channel, refused);
                 }
             }
-            Notice::Level(..) => {}
+            Notice::Level(..) | Notice::Wish(..) | Notice::Command(_) => {}
             Notice::Microphone(state) => core.sound.microphone_moved(&self.failures, state),
             Notice::Loopback(captured) => core.sound.pc_sound_moved(&self.failures, captured),
             Notice::Microphones(listing) => core.list_microphones(listing),
@@ -59,6 +70,17 @@ impl<R: Runtime> Shared<R> {
             Notice::Turn(turn) => self.turn_moved(core, &turn),
             Notice::Withdrawn(turn) => core.withdraw(turn),
             Notice::ChatboxSent(turn) => core.events.publish(Happened::ChatboxSent { turn }),
+            Notice::Managed(status) => core.managed_moved(status),
+            Notice::ManagedKeyChanged => {
+                let shared = self.clone();
+                self.spawn(async move {
+                    shared.account_changed().await;
+                });
+            }
+            Notice::TrialUsedUp => core.trial_used_up(),
+            Notice::ChatGptMoved => core.chatgpt_moved(self.runtime.chatgpt()),
+            Notice::PhotoMoved => {}
+            Notice::ChatMoved => core.chat_moved = true,
             Notice::Failed {
                 failure,
                 channel,
@@ -69,11 +91,12 @@ impl<R: Runtime> Shared<R> {
         });
     }
 
-    fn turn_moved(&self, core: &mut Core<R>, turn: &Turn) {
+    fn turn_moved(&self, core: &mut Core<R>, turn: &Arc<Turn>) {
         core.events.publish_turn(turn);
-        if !turn.typed() {
-            core.live.show(turn, turn.origin == Origin::Direct);
+        if let Some(puri) = self.runtime.chat() {
+            puri.heard(turn);
         }
+        core.live.show(turn, turn.origin == Origin::Direct);
         let before = core.history.entries().len();
         if core.history.apply(self.clock.now(), turn) {
             let newest = core.history.entries().back().map(|entry| entry.id);

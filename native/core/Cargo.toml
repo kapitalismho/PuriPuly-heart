@@ -39,7 +39,19 @@ puripuly-local = { path = "crates/local" }
 puripuly-direct = { path = "crates/direct" }
 puripuly-listening = { path = "crates/listening" }
 puripuly-recognize = { path = "crates/recognize" }
+puripuly-child = { path = "crates/child" }
 puripuly-gemma = { path = "crates/gemma" }
+puripuly-signin = { path = "crates/signin" }
+puripuly-accounts = { path = "crates/accounts" }
+puripuly-relay = { path = "crates/relay" }
+puripuly-puri = { path = "crates/puri" }
+puripuly-rehearse = { path = "crates/rehearse" }
+puripuly-scene = { path = "crates/scene" }
+puripuly-photo = { path = "crates/photo" }
+puripuly-translate-photo = { path = "crates/translate_photo" }
+puripuly-helpers = { path = "crates/helpers" }
+puripuly-voice = { path = "crates/voice" }
+puripuly-link = { path = "crates/link" }
 anyhow = "1"
 log = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["deflate", "gzip", "rustls-no-provider", "socks"] }

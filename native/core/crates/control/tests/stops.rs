@@ -300,7 +300,9 @@ impl World {
                     self.status[op as usize] = Status::Done;
                     continue;
                 }
-                Effect::StoreKey(_) | Effect::RestoreKey(_) => unreachable!("no key changes"),
+                Effect::StoreKey(_) | Effect::RestoreKey(_) | Effect::Keep(_) => {
+                    unreachable!("no key and no part changes anything")
+                }
             };
             self.status[op as usize] = Status::Asked {
                 step,

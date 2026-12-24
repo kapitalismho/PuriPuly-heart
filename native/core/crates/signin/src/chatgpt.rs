@@ -45,6 +45,13 @@ pub struct SignedIn {
     pub first: bool,
 }
 
+#[derive(Clone, Copy)]
+struct Person<'a> {
+    locale: &'a str,
+    show: &'a (dyn Fn(&str) -> bool + Send + Sync),
+    may_store: &'a (dyn Fn() -> bool + Send + Sync),
+}
+
 #[derive(Debug)]
 pub struct SignInFailed {
     pub code: String,
@@ -116,9 +123,17 @@ impl ChatGptHandle {
         &self,
         locale: &str,
         show: impl Fn(&str) -> bool + Send + Sync,
+        may_store: impl Fn() -> bool + Send + Sync,
     ) -> Result<SignedIn, SignInFailed> {
         let result = match self.signing_in.try_lock() {
-            Ok(_only_one) => self.run_sign_in(locale, &show).await,
+            Ok(_only_one) => {
+                let person = Person {
+                    locale,
+                    show: &show,
+                    may_store: &may_store,
+                };
+                self.run_sign_in(person).await
+            }
             Err(_) => Err(failure::account(
                 Phase::AuthorizationWait,
                 "in_progress",
@@ -151,11 +166,7 @@ impl ChatGptHandle {
         let _ = closed.await;
     }
 
-    async fn run_sign_in(
-        &self,
-        locale: &str,
-        show: &(impl Fn(&str) -> bool + Send + Sync),
-    ) -> Result<SignedIn, Failure> {
+    async fn run_sign_in(&self, person: Person<'_>) -> Result<SignedIn, Failure> {
         let mut client_id = self.read(CLIENT_ID).await?;
         let first = client_id.is_none();
         let account = self.read(ACCOUNT).await?;
@@ -163,28 +174,14 @@ impl ChatGptHandle {
         let host_id = self.host_id().await?;
         let deadline = Instant::now() + RETURNS_WITHIN;
         let refused = match self
-            .attempt(
-                locale,
-                show,
-                &host_id,
-                &mut client_id,
-                hint.as_deref(),
-                deadline,
-            )
+            .attempt(person, &host_id, &mut client_id, hint.as_deref(), deadline)
             .await
         {
             Err(failure) if failure.code == "chatgpt_invalid_grant" => failure,
             result => return result.map(|()| SignedIn { first }),
         };
         let result = self
-            .attempt(
-                locale,
-                show,
-                &host_id,
-                &mut client_id,
-                hint.as_deref(),
-                deadline,
-            )
+            .attempt(person, &host_id, &mut client_id, hint.as_deref(), deadline)
             .await;
         let outcome = match &result {
             Ok(_) => "succeeded",
@@ -204,8 +201,7 @@ impl ChatGptHandle {
 
     async fn attempt(
         &self,
-        locale: &str,
-        show: &(impl Fn(&str) -> bool + Send + Sync),
+        person: Person<'_>,
         host_id: &str,
         known: &mut Option<Secret>,
         hint: Option<&str>,
@@ -213,7 +209,7 @@ impl ChatGptHandle {
     ) -> Result<(), Failure> {
         let authentication =
             |phase, code| failure::account(phase, code, FailureCategory::Authentication);
-        let loopback = Loopback::bind(Service::ChatGpt, locale).map_err(|error| {
+        let loopback = Loopback::bind(Service::ChatGpt, person.locale).map_err(|error| {
             let category = FailureCategory::Connectivity;
             failure::account(Phase::LoopbackBind, "loopback_unavailable", category)
                 .with("error", format!("{:?}", error.kind()))
@@ -222,7 +218,7 @@ impl ChatGptHandle {
         let reused = known.is_some();
         let asked = Authorization::new();
         let registered = known.as_ref().map(Secret::expose);
-        show(&asked.url(&redirect_uri, host_id, registered, hint));
+        (person.show)(&asked.url(&redirect_uri, host_id, registered, hint));
         let waiting = loopback.wait(&asked.state);
         let returned = tokio::time::timeout_at(deadline, waiting).await;
         let returned = returned.map_err(|_| {
@@ -284,6 +280,9 @@ impl ChatGptHandle {
             account: account.to_secret(),
             tokens: issued.tokens,
         };
+        if !(person.may_store)() {
+            return Err(authentication(Phase::CredentialStore, "cancelled"));
+        }
         let (done, stored) = oneshot::channel();
         let _ = self.commands.send(Command::Store(grant, done));
         stored.await.unwrap_or_else(|_| Err(closed()))

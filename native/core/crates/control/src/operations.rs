@@ -29,6 +29,8 @@ pub(crate) struct Record {
     pub quiet: bool,
     pub cancellable: bool,
     pub answer: Option<Answer>,
+    pub saved: Option<u64>,
+    begun: Option<Outcome>,
     revision: u64,
     progress: Option<u8>,
     signature: u64,
@@ -82,10 +84,11 @@ impl Record {
             Name::Client(id) | Name::Request(id) => id,
             Name::Core => &self.id,
         };
-        let outcome = self.answer.as_ref().map_or_else(
-            || Outcome::new(Status::Accepted),
-            |answer| answer.outcome.clone(),
-        );
+        let outcome = match (&self.answer, &self.begun) {
+            (Some(answer), _) => answer.outcome.clone(),
+            (None, Some(begun)) => begun.clone(),
+            (None, None) => Outcome::new(Status::Accepted),
+        };
         Receipt {
             instance_id: instance.to_owned(),
             operation_id: self.id.clone(),
@@ -157,6 +160,8 @@ impl Operations {
             quiet,
             cancellable,
             answer: None,
+            saved: None,
+            begun: None,
             revision,
             progress: None,
             signature,
@@ -207,6 +212,12 @@ impl Operations {
         Some(finished)
     }
 
+    pub fn begun(&mut self, op: OpId, outcome: Outcome) {
+        if let Some(record) = self.records.get_mut(&op) {
+            record.begun = Some(outcome);
+        }
+    }
+
     pub fn progress(&mut self, subject: &str, percent: Option<u8>) {
         for record in self.records.values_mut() {
             if record.subject.as_deref() == Some(subject) && record.answer.is_none() {
@@ -216,7 +227,13 @@ impl Operations {
         }
     }
 
-    pub fn finish(&mut self, op: OpId, answer: Answer, revision: u64) -> Option<Ended<'_>> {
+    pub fn finish(
+        &mut self,
+        op: OpId,
+        answer: Answer,
+        saved: Option<u64>,
+        revision: u64,
+    ) -> Option<Ended<'_>> {
         self.records.get(&op)?;
         while self.ended.len() >= RETAINED
             && let Some(oldest) = self.ended.pop_front()
@@ -230,6 +247,7 @@ impl Operations {
         self.ended.push_back(op);
         let record = self.records.get_mut(&op)?;
         record.answer = Some(answer);
+        record.saved = saved;
         record.revision = revision;
         record.ended = Some(self.endings);
         Some(Ended {
@@ -288,7 +306,7 @@ mod tests {
     }
 
     fn finish(operations: &mut Operations, op: OpId) -> bool {
-        let ended = operations.finish(op, Answer::applied(), 1);
+        let ended = operations.finish(op, Answer::applied(), None, 1);
         ended.is_some_and(|ended| ended.record.answer.is_some())
     }
 
@@ -349,7 +367,9 @@ mod tests {
                 assert!(finish(&mut operations, op));
                 short.push(op);
             }
-            let ended = operations.finish(first, Answer::applied(), 1).unwrap();
+            let ended = operations
+                .finish(first, Answer::applied(), None, 1)
+                .unwrap();
             assert_eq!((ended.followers, ended.waiters.len()), (vec![session], 1));
             assert!(finish(&mut operations, second));
 

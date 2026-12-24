@@ -1,8 +1,9 @@
+use puripuly_base::PhotoStatus;
 use puripuly_messages::{Message, UnavailableReason};
 use puripuly_settings::{CaptureTarget, OverlayTarget, PhotoRoute, PresetSlot, Settings};
 use puripuly_view::{
-    CaptionsLifecycle, Devices, Keys, LoopbackName, LoopbackTarget, ModelState, PhotoStatus,
-    Stored, TranslationStatus, loopback_options, loopback_value, photo_availability, render,
+    CaptionsLifecycle, Devices, Keys, LoopbackName, LoopbackTarget, ModelState, Stored,
+    TranslationStatus, loopback_options, loopback_value, photo_availability, render,
 };
 use serde_json::{Map, Value, json};
 
@@ -96,11 +97,12 @@ impl Base<'_> {
         captures: Option<(&CaptureStatus, &CaptureStatus)>,
         test: &AudioTest,
         translation: TranslationStatus,
-        host_pid: u32,
         stopping: bool,
+        scene: Option<&Value>,
     ) -> Value {
+        let seen = |name: &str| scene.and_then(|scene| scene.get(name));
         self.answer(json!({
-            "host_pid": host_pid,
+            "host_pid": std::process::id(),
             "channels": channels(settings, captures),
             "audio_test": test.brief(),
             "translation_enabled": translation.on,
@@ -109,9 +111,9 @@ impl Base<'_> {
             "overlay_target": settings.intent.overlay.target,
             "stopping": stopping,
             "scene_observation": {
-                "observation_succeeded": null,
-                "process_present": null,
-                "observation_diagnostic_id": null,
+                "observation_succeeded": seen("process_observation_succeeded"),
+                "process_present": seen("process_present"),
+                "observation_diagnostic_id": seen("observation_diagnostic_id"),
             },
         }))
     }
@@ -202,7 +204,7 @@ impl Base<'_> {
 
     pub fn photo_status(self, settings: &Settings, status: &PhotoStatus) -> Value {
         let photo = &settings.intent.photo;
-        let connected = status.route.as_deref();
+        let connected = status.route;
         let mut answer = json!({
             "enabled": photo.enabled,
             "route": photo.route,
@@ -220,34 +222,6 @@ impl Base<'_> {
             answer["allowance"] = json!(status.allowance);
         }
         self.answer(answer)
-    }
-
-    pub fn accounts_status(self) -> Value {
-        self.answer(json!({
-            "chatgpt": {
-                "available": false,
-                "signed_in": null,
-                "in_progress": null,
-                "sign_in_required": null,
-            },
-            "managed": {},
-        }))
-    }
-
-    pub fn auth_status(self, settings: &Settings) -> Value {
-        self.answer(json!({
-            "action": "none",
-            "prompt_kind": "none",
-            "failure_kind": "none",
-            "consent_accepted": settings.state.peer_translation.eula_accepted,
-            "challenge": null,
-            "chatgpt": {
-                "signed_in": null,
-                "in_progress": null,
-                "sign_in_required": null,
-                "availability": "unavailable",
-            },
-        }))
     }
 
     pub fn peer_translation_consent(self, settings: &Settings) -> Value {
@@ -295,37 +269,14 @@ impl Base<'_> {
         }))
     }
 
-    pub fn voice_input_status(self, settings: &Settings) -> Value {
-        self.answer(json!({
-            "enabled": false,
-            "hand": settings.intent.voice_input.hand,
-            "generation": 0,
-            "session": null,
-            "seq": 0,
-            "ms": 0,
-            "epoch": 0,
-            "turn": 0,
-            "state": "disabled",
-            "reason": null,
-            "worker_running": false,
-            "available": false,
-            "capture_available": false,
-            "ready": false,
-            "last_command": null,
-            "last_decision": null,
-            "last_terminal": null,
-            "last_loss": null,
-            "last_execution": null,
-        }))
+    pub fn voice_input_status(self, status: Value, last_execution: Option<&Value>) -> Value {
+        let mut answer = self.answer(status);
+        answer["last_execution"] = json!(last_execution);
+        answer
     }
 
-    pub fn voice_interpretation(self) -> Value {
-        self.answer(json!({
-            "status": "unavailable",
-            "route": null,
-            "reason": "classifier_not_attached",
-            "settings": null,
-        }))
+    pub fn voice_interpretation(self, decision: Value) -> Value {
+        self.answer(decision)
     }
 
     pub fn presets(

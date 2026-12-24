@@ -3,21 +3,31 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use puripuly_accounts as accounts;
 use puripuly_audio::program::Program;
 use puripuly_audio::{loopback, microphone};
 use puripuly_base::speech::LanguageRun;
-use puripuly_base::{Channel, Failure, Turn, TurnId};
+use puripuly_base::{Channel, Failure, PhotoStatus, Turn, TurnId};
 use puripuly_captions as captions;
 use puripuly_gemma as gemma;
+use puripuly_link as link;
 use puripuly_listening as listening;
 use puripuly_local as local;
 use puripuly_models as models;
+use puripuly_photo::Calibration;
+use puripuly_puri::Puri;
 use puripuly_readings::{Answer as Reading, DictionaryState};
+use puripuly_scene as scene;
 use puripuly_services as services;
-use puripuly_settings::Settings;
+use puripuly_settings::{ProcessTarget, Settings};
+use puripuly_signin::chatgpt;
 use puripuly_translation::{self as translation, Answer, Request, Secret, ServiceConfig};
+use puripuly_voice as voice;
 use puripuly_vrchat as vrchat;
 use tokio::sync::oneshot;
+
+pub type Show = Box<dyn Fn(&str) -> bool + Send + Sync>;
+pub type MayStore = Box<dyn Fn() -> bool + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Configuration {
@@ -27,38 +37,53 @@ pub struct Configuration {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Part {
+    Chat,
+    Voice,
+    Link,
     Listening,
     Typing,
     Captions,
+    Photos,
     Readings,
     Conversation,
     Translation,
     Models,
     Vrchat,
+    Accounts,
 }
 
 impl Part {
-    pub const CLOSING_ORDER: [Self; 8] = [
+    pub const CLOSING_ORDER: [Self; 13] = [
+        Self::Chat,
+        Self::Voice,
+        Self::Link,
         Self::Listening,
         Self::Typing,
         Self::Captions,
+        Self::Photos,
         Self::Readings,
         Self::Conversation,
         Self::Translation,
         Self::Models,
         Self::Vrchat,
+        Self::Accounts,
     ];
 
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Chat => "chat",
+            Self::Voice => "voice_input",
+            Self::Link => "direct_link",
             Self::Listening => "listening",
             Self::Typing => "typing",
             Self::Captions => "captions",
+            Self::Photos => "photos",
             Self::Readings => "readings",
             Self::Conversation => "conversation",
             Self::Translation => "translation",
             Self::Models => "models",
             Self::Vrchat => "vrchat",
+            Self::Accounts => "accounts",
         }
     }
 }
@@ -86,6 +111,21 @@ pub enum ModelAction {
     Download(Option<models::Source>),
     Import(PathBuf),
     Delete,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum LinkOrder {
+    Start,
+    Stop,
+    Invite,
+    Join(String),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum LinkAnswer {
+    Done,
+    Invitation(String),
+    Joined(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -117,13 +157,14 @@ pub struct Recognized {
     pub text_found: Result<bool, Failure>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum Notice {
     Captions(captions::Status),
     CaptionsReport(captions::Report),
     Vrchat(vrchat::Status),
     OscDisabled(bool),
+    Wish(vrchat::Ticket, vrchat::Wish),
     Dictionary(DictionaryState),
     ReadingsChanged,
     Listening(Channel, listening::State),
@@ -138,6 +179,16 @@ pub enum Notice {
     Turn(Arc<Turn>),
     Withdrawn(TurnId),
     ChatboxSent(Option<TurnId>),
+    Managed(accounts::Status),
+    ManagedKeyChanged,
+    TrialUsedUp,
+    ChatGptMoved,
+    PhotoMoved,
+    ChatMoved,
+    Voice(voice::Status),
+    Command(voice::Report),
+    LinkMoved,
+    LinkSpeech(link::Speech),
     Failed {
         failure: Failure,
         channel: Option<Channel>,
@@ -193,6 +244,11 @@ pub trait Runtime: Send + Sync + 'static {
 
     fn programs(&self) -> impl Future<Output = Vec<Program>> + Send;
 
+    fn missing_program(
+        &self,
+        program: &ProcessTarget,
+    ) -> impl Future<Output = Option<&'static str>> + Send;
+
     fn model(
         &self,
         package: models::Package,
@@ -203,9 +259,9 @@ pub trait Runtime: Send + Sync + 'static {
 
     fn check_models(&self) -> impl Future<Output = ()> + Send;
 
-    fn look_for_gpus(&self) -> impl Future<Output = local::Status> + Send;
+    fn gpu_status(&self) -> local::Status;
 
-    fn restart_gpu(&self) -> impl Future<Output = local::Status> + Send;
+    fn look_for_gpus(&self) -> impl Future<Output = ()> + Send;
 
     fn gemma_adapters(&self) -> impl Future<Output = Vec<gemma::Adapter>> + Send;
 
@@ -236,6 +292,8 @@ pub trait Runtime: Send + Sync + 'static {
 
     fn show_avatar(&self, state: vrchat::AvatarState);
 
+    fn avatar_decided(&self, ticket: vrchat::Ticket, applied: bool);
+
     fn dictionary(
         &self,
         action: DictionaryAction,
@@ -244,6 +302,70 @@ pub trait Runtime: Send + Sync + 'static {
     fn cancel_dictionary(&self) -> bool;
 
     fn check_dictionary(&self);
+
+    fn open_page(&self, url: &str) -> bool;
+
+    fn sign_in_managed(
+        &self,
+        request: accounts::SignIn,
+    ) -> impl Future<Output = Result<(), accounts::Refusal>> + Send;
+
+    fn cancel_managed_sign_in(&self) -> bool;
+
+    fn sign_out_managed(
+        &self,
+        source: accounts::Source,
+    ) -> impl Future<Output = Result<(), accounts::Refusal>> + Send;
+
+    fn prepare_managed(&self) -> impl Future<Output = Result<(), accounts::Refusal>> + Send;
+
+    fn refresh_managed(
+        &self,
+    ) -> impl Future<Output = (accounts::Status, Result<(), accounts::Refusal>)> + Send;
+
+    fn sign_in_openrouter(
+        &self,
+        show: Show,
+    ) -> impl Future<Output = Result<puripuly_secrets::Secret, Failure>> + Send;
+
+    fn chatgpt(&self) -> chatgpt::Status;
+
+    fn sign_in_chatgpt(
+        &self,
+        show: Show,
+        may_store: MayStore,
+    ) -> impl Future<Output = Result<chatgpt::SignedIn, chatgpt::SignInFailed>> + Send;
+
+    fn sign_out_chatgpt(&self) -> impl Future<Output = chatgpt::SignedOut> + Send;
+
+    fn key_changed(&self);
+
+    fn photo(&self) -> PhotoStatus;
+
+    fn photo_status(&self, refresh: bool) -> impl Future<Output = PhotoStatus> + Send;
+
+    fn test_photo(&self) -> impl Future<Output = Result<&'static str, Calibration>> + Send;
+
+    fn scene(&self) -> Option<scene::Status>;
+
+    fn chat(&self) -> Option<Puri>;
+
+    fn voice_status(&self) -> voice::Status;
+
+    fn apply_voice_input(&self) -> impl Future<Output = voice::Status> + Send;
+
+    fn interpret(&self, transcript: String) -> impl Future<Output = voice::Decision> + Send;
+
+    fn carried_out(&self, turn: voice::Turn, receipt: voice::Receipt);
+
+    fn reserve_microphone(&self, reserved: bool) -> impl Future<Output = ()> + Send;
+
+    fn link_status(&self) -> link::Status;
+
+    fn direct_link(
+        &self,
+        order: LinkOrder,
+    ) -> impl Future<Output = Result<LinkAnswer, link::Stopped>> + Send;
 
     fn close(&self, part: Part) -> impl Future<Output = Result<(), Failure>> + Send;
 }

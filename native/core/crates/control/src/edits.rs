@@ -9,12 +9,14 @@ use puripuly_settings::{
     OverlayAnchor, PresetConfiguration, PresetError, PresetSlot, Settings, TranslationModel,
 };
 use puripuly_view::{
-    Rejection, check_listed, loopback_target, plan_settings, preset_problems, supports,
+    Rejection, candidate_problems, check_listed, loopback_target, loopback_value, plan_settings,
+    preset_problems, supports,
 };
 use serde_json::{Map, Number, Value, json};
 
 use crate::answer::Answer;
 use crate::core::{Edited, Held};
+use crate::spoken::Denied;
 
 const PRESETS: &str = "presets.error";
 const UNLISTED: &str = "settings.rejected.choice";
@@ -55,15 +57,27 @@ pub(crate) fn preset_base(settings: &Settings, slot: Option<u8>) -> Settings {
         .map_or_else(|| settings.clone(), |saved| settings.materialize(saved))
 }
 
+fn can_listen_to(held: &Held<'_>, value: &str) -> bool {
+    let offered = &held.evidence.devices.loopback;
+    value == loopback_value(&held.settings.intent.desktop_audio.capture_target)
+        || offered
+            .iter()
+            .any(|target| target.selectable && target.value == value)
+}
+
 pub(crate) fn apply_changes(
     held: &Held<'_>,
     changes: SettingsChanges,
     swap: Option<Channel>,
 ) -> Edited {
+    let target = changes.audio_loopback_target.clone();
     let settings = match planned(held, held.settings, changes, swap) {
         Ok(settings) => settings,
         Err(rejection) => return Edited::Answer(Answer::misplaced(rejection)),
     };
+    if target.is_some_and(|target| !can_listen_to(held, &target)) {
+        return Edited::Answer(Outcome::audio_target_unavailable().into());
+    }
     if settings == *held.settings {
         return Edited::Answer(Answer::noop());
     }
@@ -337,38 +351,54 @@ pub(crate) fn apply_preset(held: &Held<'_>, selector: &Selector, revision: Optio
     }
     let mut candidate = held.settings.materialize(configuration);
     candidate.intent.presets.active_slot = Some(at.slot);
+    adopt(held, candidate, Some(at.slot), move |outcome| {
+        preset(outcome.for_preset(at))
+    })
+}
+
+fn adopt(
+    held: &Held<'_>,
+    candidate: Settings,
+    slot: Option<u8>,
+    told: impl Fn(Outcome) -> Answer + Send + 'static,
+) -> Edited {
+    let told = move |outcome: Outcome, saved: bool| match slot.filter(|_| saved) {
+        Some(slot) => told(outcome.with("active_slot", slot)),
+        None => told(outcome),
+    };
     let converged = held.settings.same_configuration(&candidate)
         && held
             .running
             .is_some_and(|running| running.same_configuration(&candidate));
-    let kept = move || {
-        preset(
-            Outcome::new(Status::Noop)
-                .with("saved", true)
-                .with("runtime_converged", true)
-                .with("active_slot", at.slot)
-                .for_preset(at),
-        )
+    let kept = || {
+        Outcome::new(Status::Noop)
+            .with("saved", true)
+            .with("runtime_converged", true)
     };
     if converged && candidate == *held.settings {
-        return Edited::Answer(kept());
+        return Edited::Answer(told(kept(), true));
     }
     Edited::shaped(candidate, move |answer| {
         let status = answer.outcome.status;
         if converged && status == Status::Applied {
-            return kept();
+            return told(kept(), true);
         }
         let saved = answer.saved();
-        let mut outcome = answer
+        let outcome = answer
             .outcome
             .with("saved", saved)
-            .with("runtime_converged", status == Status::Applied)
-            .for_preset(at);
-        if saved {
-            outcome = outcome.with("active_slot", at.slot);
-        }
-        preset(outcome)
+            .with("runtime_converged", status == Status::Applied);
+        told(outcome, saved)
     })
+}
+
+pub(crate) fn apply_spoken(held: &Held<'_>, candidate: Settings, slot: Option<u8>) -> Edited {
+    let preset = slot.and_then(|slot| held.settings.intent.presets.slot(slot));
+    let reasons = candidate_problems(held.settings, preset, &candidate, held.evidence);
+    match Denied::unless_ready(reasons) {
+        Ok(()) => adopt(held, candidate, slot, Answer::from),
+        Err(denied) => Edited::Answer(denied.into()),
+    }
 }
 
 pub(crate) fn place(settings: &mut Settings, draft: &Calibration) {

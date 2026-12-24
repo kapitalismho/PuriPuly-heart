@@ -34,8 +34,12 @@ pub struct GpuState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GpuFound {
     pub id: String,
+    pub registry_index: i64,
     pub name: String,
     pub description: String,
+    pub device_type: String,
+    pub memory_total_bytes: i64,
+    pub memory_free_bytes: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -74,7 +78,15 @@ fn names(channels: &[Channel]) -> Vec<&'static str> {
 
 impl GpuFound {
     fn to_json(&self) -> Value {
-        json!({ "device_id": self.id, "name": self.name, "description": self.description })
+        json!({
+            "device_id": self.id,
+            "registry_index": self.registry_index,
+            "name": self.name,
+            "description": self.description,
+            "device_type": self.device_type,
+            "memory_total_bytes": self.memory_total_bytes,
+            "memory_free_bytes": self.memory_free_bytes,
+        })
     }
 }
 

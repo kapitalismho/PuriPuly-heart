@@ -341,6 +341,7 @@ commands! {
     DirectLinkLeave = "direct_link.leave",
     DirectLinkInvite = "direct_link.invite",
     DirectLinkJoin(DirectLinkJoinArguments) = "direct_link.join",
+    ChatPrepare = "chat.prepare",
     ChatSend(ChatSendArguments) = "chat.send",
     ChatCancel = "chat.cancel",
     ChatReset = "chat.reset",

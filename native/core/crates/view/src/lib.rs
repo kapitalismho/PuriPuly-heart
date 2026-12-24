@@ -37,7 +37,7 @@ pub use loopback::{Program, loopback_options, loopback_target, loopback_value};
 pub use models::*;
 pub use notices::NoticeOrder;
 pub use plan::{Plan, Rejection, connected, plan_settings};
-pub use presets::{preset_problems, presets_section};
+pub use presets::{candidate_problems, preset_problems, presets_section};
 pub use project::{Projection, project_settings, recognition_choice, translation_choice};
 pub use readiness::{Check, Scope};
 pub use recognition::{GPU_PROVIDERS, is_local, required_models, supports};

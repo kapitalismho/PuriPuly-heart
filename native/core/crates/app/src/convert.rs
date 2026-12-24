@@ -110,6 +110,7 @@ pub fn gemma_request(settings: &Settings, channel: Channel) -> translation::Requ
         },
         target_language: target.into(),
         context: Vec::new(),
+        speaker: None,
         prompt: prompt(settings),
         participants: None,
     }
@@ -130,6 +131,16 @@ pub fn readings(settings: &Settings) -> readings::Languages {
         japanese: wanted.japanese_furigana,
         korean: wanted.korean_romanization,
         chinese: wanted.mandarin_pinyin,
+    }
+}
+
+pub fn readiness(settings: &Settings, translating: bool) -> translation::Readiness {
+    if translating {
+        translation::Readiness::Active
+    } else if settings.uses_direct_voice(Channel::Own) {
+        translation::Readiness::Resting
+    } else {
+        translation::Readiness::Standby
     }
 }
 

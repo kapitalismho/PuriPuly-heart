@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use puripuly_base::{Channel, Clock, Failure, FailureCategory, TurnId};
+use puripuly_base::{Channel, Clock, Failure, FailureCategory, Origin, TargetState, Turn, TurnId};
 use puripuly_captions::{CaptionsHandle, Lifecycle, Status};
 use puripuly_catalog::turn_identity;
 use puripuly_control::runtime::{Notice, Submission};
@@ -18,12 +18,14 @@ use tokio::task::AbortHandle;
 use tokio::time::sleep_until;
 
 use crate::journal::Journal;
+use crate::link::DirectLink;
 
 const EMPTY: &str = "text_not_admitted";
 
 enum Order {
-    Submit(String, oneshot::Sender<Submission>),
+    Submit(Option<TypedLine>, oneshot::Sender<Submission>),
     Composing(bool),
+    People(Option<u32>),
     Configure(Settings),
     Captions(bool),
     Serve(Option<Translator>, oneshot::Sender<()>),
@@ -43,7 +45,9 @@ pub struct Listeners {
     pub vrchat: vrchat::VrchatHandle,
     pub talk: Switch,
     pub listen: Switch,
+    pub link: DirectLink,
     pub control: mpsc::UnboundedSender<Notice>,
+    pub translated: Option<oneshot::Sender<()>>,
 }
 
 impl Turns {
@@ -56,6 +60,7 @@ impl Turns {
             settings,
             listeners,
             translator: None,
+            people: None,
             running: HashMap::new(),
             settling: HashMap::new(),
             orders: orders.downgrade(),
@@ -64,9 +69,9 @@ impl Turns {
         Self(orders)
     }
 
-    pub async fn submit(&self, text: &str) -> Submission {
+    pub async fn submit(&self, line: Option<TypedLine>) -> Submission {
         let (reply, answer) = oneshot::channel();
-        self.send(Order::Submit(text.to_owned(), reply));
+        self.send(Order::Submit(line, reply));
         answer.await.unwrap_or(Submission::Refused {
             turn: None,
             code: EMPTY,
@@ -75,6 +80,10 @@ impl Turns {
 
     pub fn composing(&self, active: bool) {
         self.send(Order::Composing(active));
+    }
+
+    pub fn people(&self, people: Option<u32>) {
+        self.send(Order::People(people));
     }
 
     pub fn configure(&self, settings: Settings) {
@@ -119,6 +128,7 @@ struct Owner {
     settings: Arc<Settings>,
     listeners: Listeners,
     translator: Option<Translator>,
+    people: Option<u32>,
     running: HashMap<Ticket, AbortHandle>,
     settling: HashMap<TurnId, oneshot::Sender<()>>,
     orders: mpsc::WeakUnboundedSender<Order>,
@@ -154,8 +164,8 @@ impl Owner {
 
     fn obey(&mut self, order: Order) {
         match order {
-            Order::Submit(text, reply) => {
-                let submission = match TypedLine::new(&text) {
+            Order::Submit(line, reply) => {
+                let submission = match line {
                     Some(line) => self.submit(line),
                     None => Submission::Refused {
                         turn: None,
@@ -165,6 +175,7 @@ impl Owner {
                 let _ = reply.send(submission);
             }
             Order::Composing(active) => self.apply(Event::Composing(active)),
+            Order::People(people) => self.people = people,
             Order::Configure(settings) => {
                 let captions = self.settings.captions;
                 self.configure(Settings {
@@ -252,6 +263,11 @@ impl Owner {
                 }
             }
             Effect::Turn(turn) => {
+                if counts_as_success(&turn)
+                    && let Some(tell) = self.listeners.translated.take()
+                {
+                    let _ = tell.send(());
+                }
                 self.listeners.journal.moved(&turn);
                 self.listeners.captions.turn(turn.clone());
                 if let Some(own) = vrchat::OwnTurn::new(turn.clone()) {
@@ -316,6 +332,10 @@ impl Owner {
             Effect::EarlyUseful(Channel::Peer, early) => {
                 self.listeners.listen.early_useful(early);
             }
+            Effect::OriginalsTranslated(originals, text) => {
+                self.listeners.link.link.translated(originals, text);
+            }
+            Effect::Originals(originals) => self.listeners.link.originals(originals),
             Effect::Admitted(_) | Effect::Refused(_) => {
                 unreachable!("only a typed line is admitted or refused")
             }
@@ -344,8 +364,9 @@ impl Owner {
             source: request.source,
             target_language: request.target,
             context: request.context.to_vec(),
+            speaker: request.speaker,
             prompt: request.prompt,
-            participants: None,
+            participants: self.people,
         };
         let task = tokio::spawn(async move {
             let result = translator.translate(wanted).await.map(|answer| answer.text);
@@ -365,6 +386,15 @@ impl Owner {
     fn tell(&self, notice: Notice) {
         let _ = self.listeners.control.send(notice);
     }
+}
+
+fn counts_as_success(turn: &Turn) -> bool {
+    let spoken_by_me = turn.channel == Channel::Own && turn.origin == Origin::Spoken;
+    let translated = |state: &TargetState| match state {
+        TargetState::Ready(text) => !text.trim().is_empty(),
+        _ => false,
+    };
+    !spoken_by_me && turn.targets.iter().any(|target| translated(&target.state))
 }
 
 #[cfg(test)]

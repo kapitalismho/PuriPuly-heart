@@ -33,6 +33,7 @@ impl<R: Runtime> Control<R> {
             if let Some(place) = place {
                 let (session, _) = core.sessions.remove(place);
                 core.end_placement(session);
+                self.shared.stop_dictation_of(core, session);
                 self.shared.measure_wanted(core);
             }
         });

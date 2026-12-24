@@ -68,8 +68,21 @@ pub fn preset_problems(
     let Some(configuration) = &slot.configuration else {
         return Vec::new();
     };
-    let candidate = settings.materialize(configuration);
-    if let Some(problem) = extension_problem(slot, &candidate, evidence) {
+    candidate_problems(
+        settings,
+        Some(slot),
+        &settings.materialize(configuration),
+        evidence,
+    )
+}
+
+pub fn candidate_problems(
+    settings: &Settings,
+    slot: Option<&PresetSlot>,
+    candidate: &Settings,
+    evidence: &Evidence,
+) -> Vec<UnavailableReason> {
+    if let Some(problem) = slot.and_then(|slot| extension_problem(slot, candidate, evidence)) {
         return vec![problem];
     }
     Check {
@@ -77,7 +90,7 @@ pub fn preset_problems(
         evidence,
         doubted: &Default::default(),
     }
-    .inspect(&candidate, Scope::Everything)
+    .inspect(candidate, Scope::Everything)
 }
 
 fn extension_problem(

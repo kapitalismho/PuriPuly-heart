@@ -1,12 +1,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use puripuly_base::Channel;
+use puripuly_base::{Channel, PhotoStatus};
 use puripuly_catalog::{
-    Base as Place, Command, Offered, Outcome, PresetState, Query, capabilities, diagnostics_health,
+    Base as Place, Command, Diagnostic, Offered, Outcome, PresetState, Query, capabilities,
+    diagnostics_health,
 };
 use puripuly_messages::request::{Method, RequestError, Subscription};
-use puripuly_view::{PhotoStatus, preset_problems};
+use puripuly_view::preset_problems;
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 
@@ -14,6 +15,7 @@ use crate::core::{Core, Plan, Shared};
 use crate::operations::{Name, Submitted};
 use crate::runtime::Runtime;
 use crate::schedule::{Author, Base, Lane, OpId};
+use crate::voice::EXECUTE;
 use crate::work;
 
 const LONGEST_REQUEST_ID: usize = 128;
@@ -53,10 +55,17 @@ impl<R: Runtime> Shared<R> {
             }
             Method::Query { name, values } => {
                 let query = Query::parse(&name, values).map_err(|_| invalid())?;
+                if let Query::InterpretVoice { transcript } = query {
+                    return Ok(self.interpret(transcript).await);
+                }
                 if lists_devices(&query) {
                     self.look_for_devices().await;
                 }
-                self.query(query)
+                let photo = match query {
+                    Query::PhotoStatus { refresh } => self.runtime.photo_status(refresh).await,
+                    _ => PhotoStatus::default(),
+                };
+                self.query(query, &photo)
             }
             Method::Submit {
                 name,
@@ -86,6 +95,16 @@ impl<R: Runtime> Shared<R> {
             }
             Method::Subscribe(_) => Err(invalid()),
         }
+    }
+
+    async fn interpret(&self, transcript: String) -> Map<String, Value> {
+        let revision = self.look(|core| core.schedule.revision());
+        let decision = self.runtime.interpret(transcript).await;
+        let place = Place {
+            instance: &self.instance,
+            revision,
+        };
+        object(place.voice_interpretation(decision.to_json()))
     }
 
     fn operation(&self, id: &str) -> Result<OpId, RequestError> {
@@ -122,6 +141,11 @@ impl<R: Runtime> Shared<R> {
             let record = core.operations.get(op).ok_or_else(unknown_operation)?;
             if record.answer.is_some() {
                 return Ok(None);
+            }
+            if record.command == EXECUTE {
+                let receipt = record.receipt(&self.instance).to_json();
+                core.cancel_command(op);
+                return Ok(Some(receipt));
             }
             if !record.cancellable {
                 return Ok(Some(record.receipt(&self.instance).cannot_cancel()));
@@ -177,7 +201,7 @@ impl<R: Runtime> Shared<R> {
         })
     }
 
-    fn query(&self, query: Query) -> Reply {
+    fn query(&self, query: Query, photo: &PhotoStatus) -> Reply {
         if let Query::DiagnosticsHistory(given) = &query {
             return self.failures.history(given);
         }
@@ -194,19 +218,24 @@ impl<R: Runtime> Shared<R> {
             let captures = Some((&captures[0], &captures[1]));
             let gpu = core.machines.gpu_answer(&settings, &core.sound);
             Ok(object(match query {
-                Query::AccountsStatus => place.accounts_status(),
+                Query::AccountsStatus => {
+                    let failure = core
+                        .usage_failure()
+                        .map(|failure| Diagnostic(self.failures.report(failure)));
+                    core.accounts_answer(place, failure.as_ref())
+                }
                 Query::AppStatus => place.app_status(
                     &settings,
                     captures,
                     &core.sound.tested(),
                     core.translation(),
-                    std::process::id(),
                     core.schedule.frozen() || *self.stop_asked.borrow(),
+                    self.runtime.scene().map(|scene| scene.output()).as_ref(),
                 ),
                 Query::AudioDevices => place.audio_devices(&settings, Some(&evidence.devices)),
                 Query::AudioProcesses => place.audio_processes(&settings, targets),
                 Query::AudioTarget => place.audio_target(&settings, targets),
-                Query::AuthStatus => place.auth_status(&settings),
+                Query::AuthStatus => core.auth_answer(place),
                 Query::CaptureChannels | Query::ProvidersStatus => {
                     place.capture_channels(&settings, captures)
                 }
@@ -228,7 +257,7 @@ impl<R: Runtime> Shared<R> {
                     let output = self.overlay_output(&core.captions);
                     place.overlay_status(&settings, core.captions.locked, &output)
                 }
-                Query::PhotoStatus { .. } => place.photo_status(&settings, &PhotoStatus::default()),
+                Query::PhotoStatus { .. } => place.photo_status(&settings, photo),
                 Query::Presets {
                     include_configuration,
                 } => place.presets(&settings, include_configuration, |slot| {
@@ -272,8 +301,11 @@ impl<R: Runtime> Shared<R> {
                     )
                 }
                 Query::CurrentSettings => place.current_settings(&settings),
-                Query::InterpretVoice { .. } => place.voice_interpretation(),
-                Query::VoiceInputStatus => place.voice_input_status(&settings),
+                Query::InterpretVoice { .. } => return Err(invalid()),
+                Query::VoiceInputStatus => {
+                    let voice = &core.voice;
+                    place.voice_input_status(voice.status.to_json(), voice.last.as_ref())
+                }
             }))
         })
     }

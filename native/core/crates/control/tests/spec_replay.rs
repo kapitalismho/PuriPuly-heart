@@ -1,6 +1,6 @@
 use puripuly_control::schedule::{
-    Author, Base, Effect, End, Event, KeyStore, Lane, OpId, Resource, Save, Schedule, SessionId,
-    Submission, Verdict, Work,
+    Author, Base, Effect, End, Event, KeepId, KeyStore, Lane, OpId, Resource, Save, Schedule,
+    SessionId, Submission, Verdict, Work,
 };
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, switch};
 use serde::Deserialize;
@@ -18,6 +18,7 @@ struct Op {
 struct Visible {
     ops: Vec<Op>,
     revision: i64,
+    writer: i64,
 }
 
 #[derive(Default)]
@@ -25,6 +26,8 @@ struct World {
     schedule: Schedule,
     looked: [u64; 2],
     ops: Vec<Op>,
+    writer: i64,
+    keeps: u64,
 }
 
 impl State<World> for Visible {
@@ -32,6 +35,7 @@ impl State<World> for Visible {
         Ok(Self {
             ops: world.ops.clone(),
             revision: world.schedule.revision() as i64,
+            writer: world.writer,
         })
     }
 }
@@ -55,11 +59,21 @@ fn verdict(verdict: Verdict) -> &'static str {
 impl World {
     fn send(&mut self, event: Event) {
         let before = self.schedule.revision();
+        if matches!(event, Event::Saved { .. } | Event::Kept { .. }) {
+            self.writer = 0;
+        }
         for effect in self.schedule.on_event(event) {
             let (id, stage) = match effect {
                 Effect::Run(id) => (id, "run"),
                 Effect::StoreKey(id) => (id, "key"),
-                Effect::Save(id) => (id, "save"),
+                Effect::Save(id) => {
+                    self.writer = id.0 as i64;
+                    (id, "save")
+                }
+                Effect::Keep(keep) => {
+                    self.writer = -(keep.0 as i64);
+                    continue;
+                }
                 Effect::RestoreKey(id) => (id, "restore"),
                 Effect::Activate(id) => (id, "start"),
                 Effect::Verify(id) => (id, "check"),
@@ -93,6 +107,28 @@ impl World {
             op.stage = stage.to_owned();
             op.asked = false;
         }
+        for (index, op) in self.ops.iter_mut().enumerate() {
+            if self.schedule.waits_to_save(OpId(index as u64 + 1)) {
+                op.stage = "file".to_owned();
+                op.asked = false;
+            }
+        }
+    }
+
+    fn keep(&mut self) {
+        self.keeps += 1;
+        self.send(Event::KeepAsked(KeepId(self.keeps)));
+    }
+
+    fn keep_answered(&mut self, ok: bool) {
+        let keep = KeepId(self.writer.unsigned_abs());
+        let visible = false;
+        let save = if ok {
+            Save::Done { visible }
+        } else {
+            Save::Failed
+        };
+        self.send(Event::Kept { keep, save });
     }
 
     fn submit(&mut self, by: u64, kind: String) {
@@ -222,6 +258,8 @@ impl Driver for World {
             giveUp(id: u64) => self.send(Event::Ended { op: OpId(id), end: End::Stopped }),
             cancel(id: u64) => self.send(Event::CancelAsked(OpId(id))),
             look(by: u64) => self.look(by),
+            keepAsked => self.keep(),
+            keepAnswered(ok: bool) => self.keep_answered(ok),
             changeElsewhere => self.send(Event::Changed { author: Author::Core, visible: true }),
             shutDown => self.send(Event::Frozen),
         })

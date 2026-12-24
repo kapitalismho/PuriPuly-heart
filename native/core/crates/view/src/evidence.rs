@@ -84,7 +84,7 @@ pub enum ManagedKey {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SignedIn {
-    pub chatgpt: bool,
+    pub chatgpt: Option<bool>,
     pub managed: bool,
 }
 

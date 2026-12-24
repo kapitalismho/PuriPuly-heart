@@ -126,7 +126,9 @@ pub fn check_listed(held: &Settings, plan: &Plan, evidence: &Evidence) -> Result
     let (Ok(before), Ok(mut after)) = (before, after) else {
         unreachable!("settings values are plain JSON");
     };
-    if let Some(target) = &plan.loopback_target {
+    if let Some(target) = &plan.loopback_target
+        && !target.is_empty()
+    {
         after["audio.loopback_target"] = target.as_str().into();
     }
     let rules = build_rules(&plan.settings, evidence, &Availability::default());
@@ -703,7 +705,7 @@ fn photo_route(route: PhotoRoute, evidence: &Evidence) -> Choice {
     let (ready, reason, needs) = match route {
         PhotoRoute::Custom => return option,
         PhotoRoute::Chatgpt => (
-            evidence.accounts.chatgpt,
+            evidence.accounts.chatgpt == Some(true),
             Message::new("availability.chatgpt_sign_in"),
             Need::new(NeedKind::Account, "chatgpt"),
         ),

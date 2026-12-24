@@ -9,9 +9,7 @@ use crate::availability::Availability;
 use crate::captions;
 use crate::project::recognition_choice;
 use crate::recognition;
-use crate::status::{
-    CaptionsLifecycle, CaptionsStatus, DashboardStatus, LinkStatus, ListenStatus, TalkPhase,
-};
+use crate::status::{CaptionsLifecycle, CaptionsStatus, DashboardStatus, ListenStatus, TalkPhase};
 
 const PROCESS_WARNINGS: [&str; 4] = [
     "process_unavailable_no_process",
@@ -24,7 +22,7 @@ pub fn dashboard_section(
     settings: &Settings,
     status: &DashboardStatus,
     captions: &CaptionsStatus,
-    link: Option<&LinkStatus>,
+    link: ReceiveRoute,
     blocked: &Availability,
 ) -> DashboardState {
     DashboardState {
@@ -47,7 +45,7 @@ pub fn dashboard_section(
             message: captions::failure_message(captions),
             needs: None,
         },
-        direct_link_active: link.is_some_and(|link| link.receive_route == ReceiveRoute::Direct),
+        direct_link_active: link == ReceiveRoute::Direct,
     }
 }
 

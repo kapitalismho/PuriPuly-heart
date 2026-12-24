@@ -1,31 +1,28 @@
 use std::sync::Arc;
 
 use puripuly_base::speech::LanguageRun;
-use puripuly_base::{Channel, Text, TurnId};
+use puripuly_base::{self as base, Channel, Text, TurnId};
 use puripuly_captions as captions;
 use puripuly_listening::Phase;
 use puripuly_messages as messages;
-use puripuly_messages::{
-    AppPhase, AppState, ChatGptAccount, ConversationEntry, ExtensionProblem, NavigationState,
-    ReadingSpan, VoicePhase,
-};
+use puripuly_messages::{AppPhase, AppState, ConversationEntry, ExtensionProblem, ReadingSpan};
 use puripuly_models::{Package, Snapshot, Status as Kept};
 use puripuly_readings as readings;
 use puripuly_settings::{OscMode, OverlayTarget, Settings, SttProvider};
 use puripuly_translation::extension::Extensions;
 use puripuly_view::{
-    AccountsStatus, CaptionsLifecycle, CaptionsStatus, DashboardStatus, ExtensionsStatus,
-    ListenStatus, ManagedStatus, ModelState, ModelStatus, NoticeStatus, Origin, OscAvailability,
-    OscStatus, Passage, PhotoStatus, Starting, TalkPhase, TalkStatus, TranslationStatus,
-    VoiceStatus,
+    CaptionsLifecycle, CaptionsStatus, DashboardStatus, ExtensionsStatus, ListenStatus, ManagedKey,
+    ModelState, ModelStatus, NoticeStatus, Origin, OscAvailability, OscStatus, Passage, Starting,
+    TalkPhase, TalkStatus, TranslationStatus, VoiceStatus,
 };
 use puripuly_vrchat as vrchat;
 
 use crate::core::{Core, Shared, Survey};
 use crate::runtime::Runtime;
 use crate::schedule::Resource;
-use crate::service::Account;
+use crate::service;
 use crate::sound;
+use crate::work::Managed;
 
 pub(crate) struct Shown {
     survey: Arc<Survey>,
@@ -48,15 +45,9 @@ impl<R: Runtime> Shared<R> {
             core_version: messages::CORE_VERSION.to_owned(),
             instance_id: self.instance.clone(),
             attended: self.attended,
-            log_directory: self.log_directory.clone(),
-        });
-        state.set(NavigationState {
-            sequence: 0,
-            section: None,
-            provider: None,
+            log_directory: self.log.directory().display().to_string(),
         });
         state.set(puripuly_view::chat_section());
-        state.set(puripuly_view::direct_link_section(None));
         self.publish();
     }
 
@@ -108,25 +99,8 @@ impl<R: Runtime> Shared<R> {
             problems: problems(&core.extensions),
         }));
         state.set(puripuly_view::credentials_section(&settings, &evidence));
-        state.set(puripuly_view::accounts_section(
-            &settings,
-            &accounts(&settings, &evidence),
-        ));
-        state.set(puripuly_view::photo_section(
-            &settings,
-            &PhotoStatus::default(),
-        ));
-        state.set(puripuly_view::voice_control_section(
-            &settings,
-            &VoiceStatus {
-                available: false,
-                capture_available: false,
-                ready: false,
-                phase: VoicePhase::Idle,
-            },
-            None,
-        ));
-        state.set(puripuly_view::consent_section(&settings, false));
+        let accepted = crate::link::notice_accepted(&settings);
+        state.set(puripuly_view::consent_section(&settings, accepted));
         core.shown = Some(Shown {
             survey,
             revision,
@@ -137,7 +111,11 @@ impl<R: Runtime> Shared<R> {
     fn publish_running(&self, core: &mut Core<R>) {
         let state = &self.published;
         let survey = core.survey();
-        let settings = core.settings.clone();
+        let (settings, evidence) = (core.settings.clone(), core.evidence.clone());
+        state.set(puripuly_view::accounts_section(
+            &settings,
+            &core.accounts.status(&settings, evidence.accounts.managed),
+        ));
         let captions = captions_status(&core.captions);
         let dashboard = DashboardStatus {
             starting: Starting {
@@ -149,11 +127,13 @@ impl<R: Runtime> Shared<R> {
             listen: core.listen(),
             translation: core.translation(),
         };
+        let link = core.link_status();
+        state.set(puripuly_view::direct_link_section(&link));
         state.set(puripuly_view::dashboard_section(
             &settings,
             &dashboard,
             &captions,
-            None,
+            link.receive_route,
             &survey.blocked,
         ));
         let notices = NoticeStatus {
@@ -161,7 +141,7 @@ impl<R: Runtime> Shared<R> {
             gpu: core.machines.gpu_notice(&settings),
             gemma: core.machines.gemma_notice(),
             vrchat_osc_disabled: core.osc_disabled,
-            ..NoticeStatus::default()
+            managed_auth_pending: core.accounts.signing_in_managed(),
         };
         state.set::<Vec<messages::Notice>>(core.notices.section(&notices, &captions));
         state.set::<Vec<messages::Alert>>(core.alerts.section());
@@ -173,18 +153,63 @@ impl<R: Runtime> Shared<R> {
             &settings,
             &osc_status(&core.vrchat),
         ));
+        state.set(puripuly_view::photo_section(
+            &settings,
+            &self.runtime.photo(),
+        ));
         state.set(core.launch.clone());
-        state.set(core.live.section());
+        state.set(core.navigation.clone());
+        state.set(messages::LiveState {
+            voice_command: core.voice.heard(),
+            direct_link: core.link.speech.clone(),
+            ..core.live.section()
+        });
+        let voice = &core.voice.status;
+        state.set(puripuly_view::voice_control_section(
+            &settings,
+            &VoiceStatus {
+                available: voice.available,
+                capture_available: voice.capture_available,
+                ready: voice.ready,
+                phase: voice.phase,
+            },
+            voice.result.as_ref().map(|shown| shown.outcome.clone()),
+        ));
+        if std::mem::take(&mut core.chat_moved)
+            && let Some(puri) = self.runtime.chat()
+        {
+            let chat = puri.watch().borrow().clone();
+            state.set::<messages::ChatState>(chat.state.clone());
+            state.replace(chat.messages.iter().cloned());
+        }
         if core.operations.moved() {
             state.replace(core.operations.shown());
         }
         let captures = (core.sound.told_talk, core.sound.listen.wanted);
-        let avatar = avatar(&settings, captures, core.translating, core.captions.wanted);
+        let mut avatar = avatar(&settings, captures, core.translating, core.captions.wanted);
+        if let (Some(now), Some(before)) = (&mut avatar, &core.avatar) {
+            for (resource, now, before) in [
+                (Resource::Talk, &mut now.talk, before.talk),
+                (Resource::Listen, &mut now.listen, before.listen),
+                (
+                    Resource::Translation,
+                    &mut now.translation,
+                    before.translation,
+                ),
+            ] {
+                if core.schedule.switching(resource) {
+                    *now = before;
+                }
+            }
+        }
         if core.avatar != avatar {
             core.avatar.clone_from(&avatar);
             if let Some(avatar) = avatar {
                 self.runtime.show_avatar(avatar);
             }
+        }
+        for (ticket, applied) in core.decided.drain(..) {
+            self.runtime.avatar_decided(ticket, applied);
         }
     }
 
@@ -230,10 +255,10 @@ impl<R: Runtime> Shared<R> {
         puripuly_view::conversation_entry(puripuly_view::Entry {
             id: entry.id,
             channel: entry.channel,
-            origin: if entry.origin == puripuly_base::Origin::Typed {
-                Origin::Typed
-            } else {
-                Origin::Microphone
+            origin: match entry.origin {
+                base::Origin::Typed => Origin::Typed,
+                base::Origin::Copied => Origin::Clipboard,
+                base::Origin::Spoken | base::Origin::Direct => Origin::Microphone,
             },
             time: core.times.get(&entry.id).map_or("", String::as_str),
             active: entry.active,
@@ -303,11 +328,15 @@ impl<R: Runtime> Core<R> {
     }
 
     pub fn translation(&self) -> TranslationStatus {
+        let account = service::account(&self.settings.intent.translation.connection);
+        let on_trial = account
+            .is_some_and(|account| self.evidence.managed_key(account) != ManagedKey::Conflict);
+        let ready = self.ready() || on_trial;
         TranslationStatus {
             on: self.translating,
             starting: false,
-            needs_key: !self.ready(),
-            ready: self.ready(),
+            needs_key: !ready,
+            ready,
         }
     }
 
@@ -353,25 +382,6 @@ fn problems(extensions: &Extensions) -> Vec<ExtensionProblem> {
             detail: refused.reason.clone(),
         })
         .collect()
-}
-
-fn accounts(settings: &Settings, evidence: &puripuly_view::Evidence) -> AccountsStatus {
-    let selected = Account::of(&settings.intent.translation.connection);
-    AccountsStatus {
-        chatgpt: ChatGptAccount {
-            signed_in: false,
-            email: None,
-            in_progress: false,
-            sign_in_required: false,
-        },
-        managed: ManagedStatus {
-            provider: selected.map(|account| account.as_str().to_owned()),
-            selected: selected.is_some(),
-            key_present: evidence.accounts.managed,
-            ..ManagedStatus::default()
-        },
-        sign_in: None,
-    }
 }
 
 pub(crate) fn overlay_target(target: captions::Target) -> OverlayTarget {

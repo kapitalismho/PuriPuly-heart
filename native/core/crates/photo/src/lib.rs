@@ -20,7 +20,7 @@ mod wire;
 pub use answer::{Answer, Block, Found, Naming, Unreadable};
 pub use coordinates::Coordinates;
 pub use file::FileId;
-pub use owner::{Calibration, PhotoHandle, Places, Settings, Setup, Status, start};
+pub use owner::{Calibration, PhotoHandle, Places, Settings, Setup, start};
 pub use picture::Picture;
 pub use problem::Problem;
 pub use program::Program;

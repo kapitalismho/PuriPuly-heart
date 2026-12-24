@@ -1,4 +1,4 @@
-use puripuly_base::{Channel, TargetState, Text, Turn, TurnId, TurnPhase};
+use puripuly_base::{Channel, Target, TargetState, Text, Turn, TurnId, TurnPhase};
 use puripuly_messages::{
     Channel as Side, ConversationEntry, ConversationText, LiveSource, LiveState, LiveStatus,
     LiveTurn, Message, ReadingSpan,
@@ -157,6 +157,25 @@ fn live_turn(turn: &Turn, direct_voice: bool) -> LiveTurn {
         },
         language: language(code),
     };
+    let ready = |target: &Target| match &target.state {
+        TargetState::Ready(text) => Some(source(text, &target.language)),
+        _ => None,
+    };
+    let id = Some(turn.id.0.to_string());
+    let said = Some(source(&turn.source.text, &turn.source.language));
+    if turn.typed() {
+        let translations: Vec<_> = turn.targets.first().and_then(ready).into_iter().collect();
+        return LiveTurn {
+            id,
+            source: said,
+            status: if translations.is_empty() {
+                LiveStatus::Active
+            } else {
+                LiveStatus::Complete
+            },
+            translations,
+        };
+    }
     let status = match turn.phase {
         TurnPhase::Open | TurnPhase::Closed => LiveStatus::Active,
         TurnPhase::Complete => LiveStatus::Complete,
@@ -166,15 +185,12 @@ fn live_turn(turn: &Turn, direct_voice: bool) -> LiveTurn {
     };
     let given_up = matches!(turn.phase, TurnPhase::Cancelled | TurnPhase::Expired);
     LiveTurn {
-        id: Some(turn.id.0.to_string()),
-        source: Some(source(&turn.source.text, &turn.source.language)),
+        id,
+        source: said,
         translations: turn
             .targets
             .iter()
-            .map_while(|target| match &target.state {
-                TargetState::Ready(text) if !given_up => Some(source(text, &target.language)),
-                _ => None,
-            })
+            .map_while(|target| ready(target).filter(|_| !given_up))
             .collect(),
         status,
     }
@@ -192,7 +208,7 @@ fn newest(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use puripuly_base::{Target, Time};
+    use puripuly_base::Time;
 
     use super::*;
 
@@ -250,6 +266,43 @@ mod tests {
         assert_eq!(shown(&live), ["ready"]);
         live.show(&turn(1, vec![ready()], TurnPhase::Cancelled), false);
         assert!(shown(&live).is_empty());
+    }
+
+    #[test]
+    fn a_typed_line_shows_its_first_translation_and_stays_when_given_up() {
+        let ready = || TargetState::Ready("ready".into());
+        let shown = |targets, phase| {
+            let mut live = LiveSpeech::default();
+            let mut typed = turn(1, targets, phase);
+            typed.origin = puripuly_base::Origin::Typed;
+            live.show(&typed, false);
+            let own = live.section().own.unwrap();
+            (own.status, own.translations.len())
+        };
+        let (active, complete) = ((LiveStatus::Active, 0), (LiveStatus::Complete, 1));
+        for (targets, phase, expected) in [
+            (vec![TargetState::Pending], TurnPhase::Closed, active),
+            (vec![TargetState::SourceOnly], TurnPhase::Complete, active),
+            (
+                vec![TargetState::Failed, ready()],
+                TurnPhase::Failed,
+                active,
+            ),
+            (vec![TargetState::Cancelled], TurnPhase::Cancelled, active),
+            (
+                vec![ready(), TargetState::Pending],
+                TurnPhase::Closed,
+                complete,
+            ),
+            (vec![ready(), ready()], TurnPhase::Complete, complete),
+            (
+                vec![ready(), TargetState::Cancelled],
+                TurnPhase::Cancelled,
+                complete,
+            ),
+        ] {
+            assert_eq!(shown(targets, phase), expected);
+        }
     }
 
     #[test]

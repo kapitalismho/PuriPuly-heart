@@ -1,20 +1,22 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use puripuly_accounts::Source;
 use puripuly_base::{Failure, FailureCategory};
 use puripuly_catalog::{Diagnostic, Event as Happened};
-use puripuly_host::{Claim, Failures, State};
+use puripuly_host::{Claim, Failures, Log, State};
 use puripuly_messages::Map;
 use puripuly_secrets::SecretStore;
-use puripuly_settings::Settings;
+use puripuly_settings::{Keep, Settings};
 use puripuly_translation::extension::Extensions;
 use puripuly_view::{Evidence, ManagedKey, ManagedKeys, Stored, environment_names, stored_names};
+use tokio::sync::watch;
 
 use crate::core::{Begin, Shared};
 use crate::edits;
 use crate::publish::{avatar, models};
 use crate::runtime::{Notice, Runtime};
-use crate::service::{self, Account};
+use crate::service;
 use crate::work::Managed;
 
 pub struct Opening {
@@ -22,9 +24,9 @@ pub struct Opening {
     pub attended: bool,
     pub first_run: bool,
     pub settings_path: PathBuf,
-    pub log_directory: PathBuf,
+    pub log: Log,
     pub extensions_directory: PathBuf,
-    pub settings: Settings,
+    pub settings: watch::Sender<Arc<Settings>>,
     pub secrets: SecretStore,
     pub state: State,
     pub failures: Failures,
@@ -45,7 +47,7 @@ impl<R> Clone for Control<R> {
 impl Opening {
     pub fn of(
         claim: &Claim,
-        settings: Settings,
+        settings: watch::Sender<Arc<Settings>>,
         first_run: bool,
         secrets: SecretStore,
         extensions_directory: PathBuf,
@@ -55,7 +57,7 @@ impl Opening {
             attended: claim.attended(),
             first_run,
             settings_path: claim.settings().to_owned(),
-            log_directory: claim.log().directory().to_owned(),
+            log: claim.log(),
             extensions_directory,
             settings,
             secrets,
@@ -72,13 +74,14 @@ impl<R: Runtime> Control<R> {
             attended,
             first_run,
             settings_path,
-            log_directory,
+            log,
             extensions_directory,
-            mut settings,
+            settings: settled,
             secrets,
             state,
             failures,
         } = opening;
+        let settings = settled.borrow().clone();
         if let Some(avatar) = avatar(&settings, (false, false), false, false) {
             runtime.show_avatar(avatar);
         }
@@ -102,7 +105,9 @@ impl<R: Runtime> Control<R> {
             let saved =
                 tokio::task::spawn_blocking(move || puripuly_settings::save(&path, &written)).await;
             match saved {
-                Ok(Ok(())) => settings = seeded,
+                Ok(Ok(())) => {
+                    settled.send_replace(Arc::new(seeded));
+                }
                 Ok(Err(error)) => {
                     failures.report(&error.failure());
                 }
@@ -113,10 +118,10 @@ impl<R: Runtime> Control<R> {
             instance: instance_id,
             attended,
             first_run,
-            log_directory: log_directory.display().to_string(),
+            log,
             settings_path,
             extensions_directory,
-            settings,
+            settled,
             evidence,
             extensions,
             secrets,
@@ -128,6 +133,7 @@ impl<R: Runtime> Control<R> {
             shared.failures.report(&failure);
         }
         shared.publish_first();
+        shared.resume_link();
         let looking = shared.clone();
         shared.spawn(async move { looking.look_for_devices().await });
         shared.spawn(shared.clone().keep_published());
@@ -136,6 +142,14 @@ impl<R: Runtime> Control<R> {
 
     pub fn notice(&self, notice: Notice) {
         self.shared.heard(notice);
+    }
+
+    pub fn settings(&self) -> watch::Receiver<Arc<Settings>> {
+        self.shared.settled.subscribe()
+    }
+
+    pub fn keep(&self, keep: Keep) {
+        self.shared.change(|core| core.keep(keep));
     }
 
     pub fn failure_recorded(&self, record: Map) {
@@ -189,10 +203,10 @@ async fn inspect(
         .map(str::to_owned)
         .collect();
     evidence.managed = ManagedKeys {
-        discord: service::managed_key(settings, secrets, Account::Discord).await,
-        qq: service::managed_key(settings, secrets, Account::Qq).await,
+        discord: service::managed_key(settings, secrets, Source::Discord).await,
+        qq: service::managed_key(settings, secrets, Source::Qq).await,
     };
-    evidence.accounts.managed = Account::of(&settings.intent.translation.connection)
+    evidence.accounts.managed = service::account(&settings.intent.translation.connection)
         .is_some_and(|account| evidence.managed_key(account) == ManagedKey::Ready);
     evidence
 }

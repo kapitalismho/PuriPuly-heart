@@ -226,7 +226,8 @@ pub fn evidence(value: &Value) -> Evidence {
             qq: managed("qq"),
         },
         accounts: SignedIn {
-            chatgpt: signed_in("chatgpt"),
+            chatgpt: (value["keys"]["chatgpt_refresh_token"] != "unreadable")
+                .then(|| signed_in("chatgpt")),
             managed: signed_in("managed"),
         },
         models: models(&value["models"], ModelStatus::Unchecked),

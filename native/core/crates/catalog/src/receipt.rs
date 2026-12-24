@@ -8,6 +8,7 @@ use crate::diagnostics::Diagnostic;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Accepted,
+    Pending,
     Running,
     Applied,
     Noop,
@@ -45,13 +46,6 @@ pub enum Commit<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Area {
-    Accounts,
-    Photo,
-    VoiceInput,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PresetRef {
     pub slot: u8,
     pub revision: u64,
@@ -81,6 +75,7 @@ impl Status {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Accepted => "accepted",
+            Self::Pending => "pending",
             Self::Running => "running",
             Self::Applied => "applied",
             Self::Noop => "noop",
@@ -96,17 +91,7 @@ impl Status {
     }
 
     pub fn terminal(self) -> bool {
-        !matches!(self, Self::Accepted | Self::Running)
-    }
-}
-
-impl Area {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Accounts => "accounts",
-            Self::Photo => "photo",
-            Self::VoiceInput => "voice_input",
-        }
+        !matches!(self, Self::Accepted | Self::Pending | Self::Running)
     }
 }
 
@@ -211,13 +196,6 @@ impl Outcome {
     pub fn audio_target_unavailable() -> Self {
         Self::new(Status::ActionRequired)
             .with("error", json!({ "code": "capture_target_unavailable" }))
-    }
-
-    pub fn unavailable(area: Area) -> Self {
-        Self::new(Status::Rejected).with(
-            "error",
-            json!({ "code": "unavailable", "area": area.as_str() }),
-        )
     }
 
     pub fn committed(commit: Commit<'_>) -> Self {
@@ -532,7 +510,7 @@ pub fn turn_identity(turn: TurnId) -> String {
     )
 }
 
-pub(crate) fn explain(reasons: &[UnavailableReason]) -> Map<String, Value> {
+pub fn explain(reasons: &[UnavailableReason]) -> Map<String, Value> {
     let mut explained = Map::new();
     explained.insert(
         "reasons".into(),

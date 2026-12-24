@@ -8,9 +8,7 @@ const MOST_OTHERS: usize = 3;
 const WAITING: &str = "direct_link.waiting";
 const APART: &str = "direct_link.say.not_together";
 
-pub fn direct_link_section(status: Option<&LinkStatus>) -> DirectLinkState {
-    let unavailable = LinkStatus::unavailable();
-    let status = status.unwrap_or(&unavailable);
+pub fn direct_link_section(status: &LinkStatus) -> DirectLinkState {
     let mut section = DirectLinkState {
         available: status.available,
         active: status.active,

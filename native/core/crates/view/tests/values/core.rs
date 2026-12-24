@@ -1,12 +1,12 @@
-use puripuly_base::Channel;
-use puripuly_messages::VoicePhase;
-use puripuly_settings::PhotoRoute;
+use puripuly_base::{Channel, PhotoStatus};
+use puripuly_messages::{ReceiveRoute, VoicePhase};
+use puripuly_settings::{PhotoRoute, inferred_coordinates};
 use puripuly_view::{
     COHERE_NANO, CaptionsStatus, DashboardStatus, Evidence, ExtensionsStatus, ModelStatus,
-    NoticeOrder, NoticeStatus, PhotoStatus, RecognitionNotice, VoiceStatus, build_choices,
+    NoticeOrder, NoticeStatus, RecognitionNotice, SignedIn, VoiceStatus, build_choices,
     captions_section, consent_section, credentials_section, dashboard_section, extensions_section,
-    inferred_coordinates, inspect_availability, models_section, photo_section, presets_section,
-    project_settings, recognition_choice, settings_section, voice_control_section,
+    inspect_availability, models_section, photo_section, presets_section, project_settings,
+    recognition_choice, settings_section, voice_control_section,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -25,6 +25,10 @@ fn a_running_core_shows_the_same() {
         devices: devices(&values.document["devices"]),
         models: models(&Value::Null, ModelStatus::Missing),
         extensions: Some(Vec::new()),
+        accounts: SignedIn {
+            chatgpt: Some(false),
+            managed: false,
+        },
         ..Evidence::default()
     };
     let mut differences = Differences::default();
@@ -93,8 +97,8 @@ fn a_running_core_shows_the_same() {
         let custom = photo.route == PhotoRoute::Custom;
         let coordinates = custom.then(|| inferred_coordinates(&photo.model)).flatten();
         let status = PhotoStatus {
-            route: Some(photo.route.as_str().to_owned()),
-            coordinates: coordinates.map(|found| found.as_str().to_owned()),
+            route: Some(photo.route.as_str()),
+            coordinates: coordinates.map(|found| &*found.as_str().to_owned().leak()),
             ..PhotoStatus::default()
         };
         compare("photo", written(photo_section(&settings, &status)));
@@ -110,7 +114,8 @@ fn a_running_core_shows_the_same() {
         );
         let mut status = DashboardStatus::default();
         status.translation.ready = true;
-        let dashboard = dashboard_section(&settings, &status, &captions, None, &found);
+        let route = ReceiveRoute::Off;
+        let dashboard = dashboard_section(&settings, &status, &captions, route, &found);
         compare("dashboard", written(dashboard));
     }
     differences.finish();

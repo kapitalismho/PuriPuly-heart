@@ -38,7 +38,7 @@ impl Source {
         Self::ALL.into_iter().find(|source| source.as_str() == text)
     }
 
-    fn other(self) -> Self {
+    pub fn other(self) -> Self {
         match self {
             Self::Discord => Self::Qq,
             Self::Qq => Self::Discord,

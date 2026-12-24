@@ -47,6 +47,7 @@ pub(crate) struct Sound {
     pub outputs: Vec<String>,
     pub programs: Vec<Program>,
     pub test: AudioTest,
+    diagnosing: bool,
     diagnosis: Diagnosis,
     measured: [bool; 2],
 }
@@ -146,6 +147,10 @@ impl Sound {
 
     pub fn testing(&self) -> bool {
         self.test.state() != "off"
+    }
+
+    pub fn reserves_microphone(&self) -> bool {
+        self.testing() || self.diagnosing
     }
 
     pub fn waits_for_test(&self) -> bool {
@@ -462,11 +467,9 @@ impl<R: Runtime> Shared<R> {
 
     pub fn measure_wanted(&self, core: &mut Core<R>) {
         for channel in CHANNELS {
+            let mut clients = core.sessions.iter().map(|(_, client)| client);
             let wanted = core.sound.test.channel(channel).state != TestState::Off
-                || core
-                    .sessions
-                    .iter()
-                    .any(|(_, client)| client.watches(feed(channel)));
+                || !core.sound.diagnosing && clients.any(|client| client.watches(feed(channel)));
             let measured = &mut core.sound.measured[side(channel)];
             if *measured != wanted {
                 *measured = wanted;
@@ -559,26 +562,37 @@ impl<R: Runtime> Shared<R> {
                 );
             }
             for channel in wanted {
-                core.submit_own("capture.set", capture(channel, false, false, false));
+                core.submit_own("capture.set", stop_capture(channel));
             }
         });
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum By {
+    Person,
+    Program,
+    Voice,
+}
+
+pub(crate) fn stop_capture<R: Runtime>(channel: Channel) -> Plan<R> {
+    Plan::act(
+        capture_lane(channel, false),
+        move |shared: Arc<Shared<R>>| async move {
+            shared.change(|core| core.sound.never_restore(channel));
+            Ok(shared.captured(channel, false).await.into())
+        },
+    )
 }
 
 pub(crate) fn capture<R: Runtime>(
     channel: Channel,
     enabled: bool,
     accept_terms: bool,
-    by_person: bool,
+    by: By,
 ) -> Plan<R> {
     if !enabled {
-        return Plan::act(
-            capture_lane(channel, false),
-            move |shared: Arc<Shared<R>>| async move {
-                shared.change(|core| core.sound.never_restore(channel));
-                Ok(shared.captured(channel, false).await.into())
-            },
-        );
+        return stop_capture(channel);
     }
     let consented = Arc::new(AtomicBool::new(false));
     let consenting = consented.clone();
@@ -587,7 +601,9 @@ pub(crate) fn capture<R: Runtime>(
             .survey
             .blocked
             .recognition_blocks(held.settings, channel);
-        if by_person && let Some(answer) = key_rejected(blocked, &held.evidence.keys) {
+        if by == By::Person
+            && let Some(answer) = key_rejected(blocked, &held.evidence.keys)
+        {
             return Edited::Answer(answer);
         }
         let mut settings = held.settings.clone();
@@ -610,7 +626,8 @@ pub(crate) fn capture<R: Runtime>(
     .verifying(move |shared: Arc<Shared<R>>| async move {
         shared.end_test(Some(channel));
         let captions = async {
-            if channel == Channel::Peer && shared.look(|core| core.captions_rest()) {
+            let shows = channel == Channel::Peer && by != By::Voice;
+            if shows && shared.look(|core| core.captions_rest()) {
                 let status = shared.runtime.show_captions(true).await;
                 shared.change(|core| core.captions = status);
             }
@@ -676,6 +693,7 @@ pub(crate) fn test_sound<R: Runtime>(on: bool) -> Plan<R> {
                     core.sound.test.channel(channel).state = TestState::Pending;
                 }
             });
+            shared.runtime.reserve_microphone(true).await;
             if !shared.pause_captures().await {
                 let failure = Failure::new(
                     "audio_test",
@@ -720,10 +738,12 @@ struct Restoring<R: Runtime> {
 
 impl<R: Runtime> Drop for Restoring<R> {
     fn drop(&mut self) {
-        if self.done {
-            return;
-        }
         self.shared.change(|core| {
+            core.sound.diagnosing = false;
+            self.shared.measure_wanted(core);
+            if self.done {
+                return;
+            }
             for channel in std::mem::take(&mut core.sound.test.restore) {
                 self.shared.order_capture(channel, true);
             }
@@ -811,6 +831,11 @@ pub(crate) fn diagnose<R: Runtime>() -> Plan<R> {
             shared: shared.clone(),
             done: false,
         };
+        shared.change(|core| {
+            core.sound.diagnosing = true;
+            shared.measure_wanted(core);
+        });
+        shared.runtime.reserve_microphone(true).await;
         let paused = shared.pause_captures().await;
         let restore = shared.look(|core| core.sound.test.restore.clone());
         if paused {

@@ -11,6 +11,7 @@ const LIMIT: usize = 20;
 pub struct AlertLog {
     alerts: VecDeque<Alert>,
     last: u64,
+    failed: bool,
 }
 
 impl AlertLog {
@@ -18,6 +19,7 @@ impl AlertLog {
         self.alerts
             .retain(|alert| alert.tone != tone || alert.message != message);
         self.last += 1;
+        self.failed |= tone == AlertTone::Error;
         self.alerts.push_back(Alert {
             id: self.last.to_string(),
             message,
@@ -27,6 +29,10 @@ impl AlertLog {
         if self.alerts.len() > LIMIT {
             self.alerts.pop_front();
         }
+    }
+
+    pub fn failed(&self) -> bool {
+        self.failed
     }
 
     pub fn dismiss(&mut self, id: &str) -> bool {

@@ -8,13 +8,13 @@ use puripuly_base::{Channel, Clock, Failure, FailureCategory, TurnId};
 use puripuly_captions as captions;
 use puripuly_catalog::{Commit, Diagnostic, Event as Happened, EventLog, Outcome, Status};
 use puripuly_conversation::History;
-use puripuly_host::{Circumstances, Client, Disposition, Failures};
-use puripuly_listening::Plan as Heard;
+use puripuly_host::{Circumstances, Client, Disposition, Failures, Log};
+use puripuly_listening::{Hearer, Plan as Heard};
 use puripuly_messages::renderer::Calibration;
-use puripuly_messages::{Finished, LaunchState, Message, Verification};
+use puripuly_messages::{Finished, LaunchState, Message, NavigationState, Verification};
 use puripuly_readings::DictionaryState;
 use puripuly_secrets::{Previous, Secret, SecretStore};
-use puripuly_settings::Settings;
+use puripuly_settings::{Audio, Keep, Settings};
 use puripuly_translation::ServiceConfig;
 use puripuly_translation::extension::Extensions;
 use puripuly_view::{
@@ -24,18 +24,21 @@ use puripuly_view::{
 use puripuly_vrchat as vrchat;
 use tokio::sync::{Notify, watch};
 
+use crate::accounts::Accounts;
 use crate::answer::Answer;
+use crate::link::DirectLink;
 use crate::machines::{self, Machines};
 use crate::operations::{Ended, Name, Operations, Refusal, Request, Submitted};
 use crate::publish::Shown;
 use crate::replaced::Replaced;
 use crate::runtime::{Configuration, Configured, Part, Runtime};
 use crate::schedule::{
-    Author, Base, Effect, End, Event, KeyStore, Lane, OpId, Save, Schedule, SessionId, Submission,
-    Verdict, Work,
+    Author, Base, Effect, End, Event, KeepId, KeyStore, Lane, OpId, Save, Schedule, SessionId,
+    Submission, Verdict, Work,
 };
-use crate::service::{self, Account};
+use crate::service;
 use crate::sound::Sound;
+use crate::voice::Voice;
 use crate::work::Managed;
 
 const SETTLED_BY: Duration = Duration::from_secs(30);
@@ -47,8 +50,10 @@ pub(crate) type Tell<R> = Box<dyn FnOnce(Answer, &mut Core<R>) -> Answer + Send>
 pub(crate) type Now<R> = Box<dyn FnOnce(&mut Core<R>) -> Answer + Send>;
 pub(crate) type Done = Result<Answer, Answer>;
 type Waited = Pin<Box<dyn Future<Output = Vec<Failure>> + Send>>;
-pub(crate) type Act<R> =
-    Box<dyn FnOnce(Arc<Shared<R>>) -> Pin<Box<dyn Future<Output = Done> + Send>> + Send>;
+type Working = Pin<Box<dyn Future<Output = Done> + Send>>;
+pub(crate) type Act<R> = Box<dyn FnOnce(Arc<Shared<R>>, OpId) -> Working + Send>;
+pub(crate) type Begun<R> = Box<dyn FnOnce(&mut Core<R>) -> Working + Send>;
+pub(crate) type InTurn<R> = Box<dyn FnOnce(Arc<Shared<R>>, bool) + Send>;
 
 pub(crate) struct Held<'a> {
     pub settings: &'a Settings,
@@ -81,7 +86,9 @@ pub(crate) struct Plan<R> {
     pub key: Option<(String, Option<Secret>)>,
     pub edit: Option<Edit>,
     pub act: Option<Act<R>>,
+    pub begin: Option<Begun<R>>,
     pub now: Option<Now<R>>,
+    pub in_turn: Option<InTurn<R>>,
     pub tell: Option<Tell<R>>,
     pub then: Then,
     pub about: Option<String>,
@@ -93,7 +100,9 @@ struct Job<R> {
     key: Option<(String, Option<Secret>)>,
     edit: Option<Edit>,
     act: Option<Act<R>>,
+    begin: Option<Begun<R>>,
     now: Option<Now<R>>,
+    in_turn: Option<InTurn<R>>,
     tell: Option<Tell<R>>,
     then: Then,
     previous: Option<Previous>,
@@ -131,9 +140,11 @@ pub(crate) struct Core<R> {
     pub schedule: Schedule,
     pub operations: Operations,
     jobs: HashMap<OpId, Job<R>>,
+    pub keeps: BTreeMap<KeepId, Keep>,
+    pub last_keep: u64,
     effects: VecDeque<Effect>,
     pub settings: Arc<Settings>,
-    configured: Option<Arc<Settings>>,
+    pub configured: Option<Arc<Settings>>,
     pub running: Option<Arc<Settings>>,
     pub translating: bool,
     service: Option<ServiceConfig>,
@@ -144,11 +155,17 @@ pub(crate) struct Core<R> {
     pub osc_disabled: bool,
     pub dictionary: DictionaryState,
     pub sound: Sound,
+    pub voice: Voice,
+    pub link: DirectLink,
     pub machines: Machines,
+    pub accounts: Accounts,
     pub replaced: Replaced,
     pub alerts: AlertLog,
     pub notices: NoticeOrder,
     pub launch: LaunchState,
+    pub navigation: NavigationState,
+    pub chat_moved: bool,
+    pub dictating: Option<SessionId>,
     pub live: LiveSpeech,
     pub history: History,
     pub times: BTreeMap<TurnId, String>,
@@ -158,10 +175,12 @@ pub(crate) struct Core<R> {
     pub sessions: Vec<(SessionId, Client)>,
     pub last_session: u64,
     pub placing: HashSet<SessionId>,
+    prepared: Option<Hears>,
     pub replies: Vec<(SessionId, Finished)>,
     survey: Option<Arc<Survey>>,
     pub shown: Option<Shown>,
     pub avatar: Option<vrchat::AvatarState>,
+    pub decided: Vec<(vrchat::Ticket, bool)>,
     announced: u64,
 }
 
@@ -169,19 +188,20 @@ pub(crate) struct Shared<R> {
     pub runtime: R,
     pub instance: String,
     pub attended: bool,
-    pub log_directory: String,
+    pub log: Log,
     pub extensions_directory: PathBuf,
     pub clock: Clock,
     pub secrets: SecretStore,
     pub published: puripuly_host::State,
     pub failures: Failures,
-    settings_path: PathBuf,
+    pub settings_path: PathBuf,
     tokio: tokio::runtime::Handle,
     core: Mutex<Core<R>>,
     pub changed: Notify,
     idle: watch::Sender<bool>,
     pub waits_for_test: watch::Sender<bool>,
     pub happened: watch::Sender<u64>,
+    pub settled: watch::Sender<Arc<Settings>>,
     pub stop_asked: watch::Sender<bool>,
 }
 
@@ -189,10 +209,10 @@ pub(crate) struct Begin {
     pub instance: String,
     pub attended: bool,
     pub first_run: bool,
-    pub log_directory: String,
+    pub log: Log,
     pub settings_path: PathBuf,
     pub extensions_directory: PathBuf,
-    pub settings: Settings,
+    pub settled: watch::Sender<Arc<Settings>>,
     pub evidence: Evidence,
     pub extensions: Extensions,
     pub secrets: SecretStore,
@@ -208,7 +228,9 @@ impl<R> Plan<R> {
             key: None,
             edit: None,
             act: None,
+            begin: None,
             now: None,
+            in_turn: None,
             tell: None,
             then: Then::Nothing,
             about: None,
@@ -221,9 +243,29 @@ impl<R> Plan<R> {
     where
         F: Future<Output = Done> + Send + 'static,
     {
+        Self::known(lane, |shared, _| act(shared))
+    }
+
+    pub fn known<F>(
+        lane: Lane,
+        act: impl FnOnce(Arc<Shared<R>>, OpId) -> F + Send + 'static,
+    ) -> Self
+    where
+        F: Future<Output = Done> + Send + 'static,
+    {
         Self {
             act: Some(boxed(act)),
             ..Self::new(lane)
+        }
+    }
+
+    pub fn begun<F>(begin: impl FnOnce(&mut Core<R>) -> F + Send + 'static) -> Self
+    where
+        F: Future<Output = Done> + Send + 'static,
+    {
+        Self {
+            begin: Some(Box::new(move |core| Box::pin(begin(core)))),
+            ..Self::new(Lane::Free)
         }
     }
 
@@ -261,7 +303,12 @@ impl<R> Plan<R> {
     where
         F: Future<Output = Done> + Send + 'static,
     {
-        self.act = Some(boxed(act));
+        self.act = Some(boxed(|shared, _| act(shared)));
+        self
+    }
+
+    pub fn in_turn(mut self, order: impl FnOnce(Arc<Shared<R>>, bool) + Send + 'static) -> Self {
+        self.in_turn = Some(Box::new(order));
         self
     }
 
@@ -314,11 +361,11 @@ impl<R> Plan<R> {
     }
 }
 
-fn boxed<R, F>(act: impl FnOnce(Arc<Shared<R>>) -> F + Send + 'static) -> Act<R>
+fn boxed<R, F>(act: impl FnOnce(Arc<Shared<R>>, OpId) -> F + Send + 'static) -> Act<R>
 where
     F: Future<Output = Done> + Send + 'static,
 {
-    Box::new(move |shared| Box::pin(act(shared)))
+    Box::new(move |shared, op| Box::pin(act(shared, op)))
 }
 
 impl Edited {
@@ -355,7 +402,7 @@ impl Step {
 }
 
 impl<R: Runtime> Core<R> {
-    fn feed(&mut self, event: Event) {
+    pub fn feed(&mut self, event: Event) {
         self.effects.extend(self.schedule.on_event(event));
     }
 
@@ -381,6 +428,7 @@ impl<R: Runtime> Core<R> {
         let Submitted::New(op) = submitted else {
             return Ok(submitted);
         };
+        self.competes(command);
         let submission = Submission {
             op,
             lane: plan.lane,
@@ -392,7 +440,9 @@ impl<R: Runtime> Core<R> {
             key: plan.key,
             edit: plan.edit,
             act: plan.act,
+            begin: plan.begin,
             now: plan.now,
+            in_turn: plan.in_turn,
             tell: plan.tell,
             then: plan.then,
             previous: None,
@@ -466,8 +516,11 @@ impl<R: Runtime> Core<R> {
         survey
     }
 
-    fn adopt(&mut self, settings: Arc<Settings>) {
-        let account = Account::of(&settings.intent.translation.connection);
+    pub fn adopt(&mut self, by: Option<OpId>, settings: Arc<Settings>) {
+        if settings.intent != self.settings.intent {
+            self.intent_moves(by);
+        }
+        let account = service::account(&settings.intent.translation.connection);
         let ready =
             account.is_some_and(|account| self.evidence.managed_key(account) == ManagedKey::Ready);
         if ready != self.evidence.accounts.managed {
@@ -504,13 +557,17 @@ impl<R: Runtime> Shared<R> {
             star_prompt: false,
         };
         let schedule = Schedule::default();
+        let settings = begin.settled.borrow().clone();
+        let prepared = Some(Hears::new(&settings)).filter(|hears| hears.has_keys(&begin.evidence));
         let mut core = Core {
             announced: schedule.revision(),
             schedule,
             operations: Operations::default(),
             jobs: HashMap::new(),
+            keeps: BTreeMap::new(),
+            last_keep: 0,
             effects: VecDeque::new(),
-            settings: Arc::new(begin.settings),
+            settings,
             configured: None,
             running: None,
             translating: false,
@@ -522,11 +579,21 @@ impl<R: Runtime> Shared<R> {
             osc_disabled: false,
             dictionary: DictionaryState::default(),
             sound: Sound::default(),
+            voice: Voice::new(runtime.voice_status()),
+            link: DirectLink::default(),
             machines: Machines::default(),
+            accounts: Accounts::default(),
             replaced: Replaced::default(),
             alerts: AlertLog::default(),
             notices: NoticeOrder::default(),
             launch,
+            navigation: NavigationState {
+                sequence: 0,
+                section: None,
+                provider: None,
+            },
+            chat_moved: true,
+            dictating: None,
             live: LiveSpeech::default(),
             history: History::default(),
             times: BTreeMap::new(),
@@ -536,17 +603,19 @@ impl<R: Runtime> Shared<R> {
             sessions: Vec::new(),
             last_session: 0,
             placing: HashSet::new(),
+            prepared,
             replies: Vec::new(),
             survey: None,
             shown: None,
             avatar: None,
+            decided: Vec::new(),
         };
         core.list_loopback();
         Arc::new(Self {
             runtime,
             instance: begin.instance,
             attended: begin.attended,
-            log_directory: begin.log_directory,
+            log: begin.log,
             extensions_directory: begin.extensions_directory,
             clock: Clock::default(),
             secrets: begin.secrets,
@@ -559,6 +628,7 @@ impl<R: Runtime> Shared<R> {
             idle: watch::channel(true).0,
             waits_for_test: watch::channel(false).0,
             happened: watch::channel(0).0,
+            settled: begin.settled,
             stop_asked: watch::channel(false).0,
         })
     }
@@ -576,14 +646,18 @@ impl<R: Runtime> Shared<R> {
     pub fn change<T>(self: &Arc<Self>, change: impl FnOnce(&mut Core<R>) -> T) -> T {
         let mut core = self.lock();
         let result = change(&mut core);
-        while let Some(effect) = core.effects.pop_front() {
-            self.carry_out(&mut core, effect);
-        }
-        let revision = core.schedule.revision();
-        if revision != core.announced {
+        loop {
+            while let Some(effect) = core.effects.pop_front() {
+                self.carry_out(&mut core, effect);
+            }
+            let revision = core.schedule.revision();
+            if revision == core.announced {
+                break;
+            }
             core.announced = revision;
             core.events.publish(Happened::Settings { revision });
         }
+        self.reserve_microphone(&mut core);
         self.idle.send_if_modified(|idle| {
             let now = core.schedule.idle();
             std::mem::replace(idle, now) != now
@@ -591,6 +665,13 @@ impl<R: Runtime> Shared<R> {
         self.waits_for_test.send_if_modified(|waits| {
             let now = core.sound.waits_for_test();
             std::mem::replace(waits, now) != now
+        });
+        self.settled.send_if_modified(|told| {
+            let changed = !Arc::ptr_eq(told, &core.settings);
+            if changed {
+                told.clone_from(&core.settings);
+            }
+            changed
         });
         let sequence = core.events.sequence();
         self.happened
@@ -616,10 +697,20 @@ impl<R: Runtime> Shared<R> {
                     core.feed(Event::Ended { op, end });
                     return;
                 }
+                if let Some(begin) = core.jobs.get_mut(&op).and_then(|job| job.begin.take()) {
+                    let working = begin(core);
+                    if let Some(job) = core.jobs.get_mut(&op) {
+                        job.act = Some(Box::new(move |_, _| working));
+                    }
+                }
                 (op, Step::Run)
             }
             Effect::StoreKey(op) => (op, Step::StoreKey),
             Effect::Save(op) => (op, Step::Save),
+            Effect::Keep(keep) => {
+                self.write_kept(core, keep);
+                return;
+            }
             Effect::RestoreKey(op) => (op, Step::RestoreKey),
             Effect::Activate(op) => (op, Step::Activate),
             Effect::Verify(op) => (op, Step::Verify),
@@ -646,7 +737,7 @@ impl<R: Runtime> Shared<R> {
             });
             shared.change(|core| {
                 if let Some(settings) = next.settings {
-                    core.adopt(settings);
+                    core.adopt(Some(op), settings);
                 }
                 core.feed(next.event);
             });
@@ -658,7 +749,13 @@ impl<R: Runtime> Shared<R> {
         let event = match step {
             Step::Run => self.act(op).await,
             Step::Verify => self.verify(op).await,
-            Step::Activate => self.activate_for(op).await,
+            Step::Activate => {
+                let end = self.activate_for(op).await;
+                if end != End::Stopped {
+                    self.order_in_turn(op, true);
+                }
+                Event::Ended { op, end }
+            }
             Step::StoreKey => Event::KeyStored {
                 op,
                 key: self.store_key(op).await,
@@ -670,19 +767,40 @@ impl<R: Runtime> Shared<R> {
             Step::Save => {
                 let (save, saved) = self.save(op).await;
                 settings = saved;
+                if save == Save::Failed {
+                    self.order_in_turn(op, false);
+                }
                 Event::Saved { op, save }
             }
         };
         Next { event, settings }
     }
 
+    fn order_in_turn(self: &Arc<Self>, op: OpId, saved: bool) {
+        if let Some(order) = self.look(|core| core.jobs.get_mut(&op)?.in_turn.take()) {
+            order(self.clone(), saved);
+        }
+    }
+
     async fn until_stopped<T>(&self, op: OpId, work: impl Future<Output = T>) -> Option<T> {
         let mut stop = self.look(|core| Some(core.jobs.get(&op)?.stop.subscribe()))?;
         tokio::select! {
             biased;
-            _ = stop.wait_for(|stop| *stop) => None,
+            Ok(_) = stop.wait_for(|stop| *stop) => None,
             done = work => Some(done),
         }
+    }
+
+    pub fn finishes(&self, op: OpId) -> bool {
+        self.look(|core| {
+            let job = core.jobs.get_mut(&op)?;
+            let goes_on = !*job.stop.borrow();
+            if goes_on {
+                job.stop = watch::Sender::new(false);
+            }
+            Some(goes_on)
+        })
+        .unwrap_or(false)
     }
 
     async fn act(self: &Arc<Self>, op: OpId) -> Event {
@@ -693,7 +811,7 @@ impl<R: Runtime> Shared<R> {
                 end: End::Failed,
             };
         };
-        let end = match self.until_stopped(op, act(self.clone())).await {
+        let end = match self.until_stopped(op, act(self.clone(), op)).await {
             None => End::Stopped,
             Some(done) => {
                 let end = if done.is_ok() {
@@ -828,6 +946,7 @@ impl<R: Runtime> Shared<R> {
                 }
             }
         });
+        self.runtime.key_changed();
     }
 
     async fn save(self: &Arc<Self>, op: OpId) -> (Save, Option<Arc<Settings>>) {
@@ -854,10 +973,8 @@ impl<R: Runtime> Shared<R> {
         if *before == *settings {
             return (Save::Unchanged, None);
         }
-        let (path, written) = (self.settings_path.clone(), settings.clone());
-        let write = tokio::task::spawn_blocking(move || puripuly_settings::save(&path, &written));
-        let failure = match write.await {
-            Ok(Ok(())) => {
+        let failure = match self.write(settings.clone()).await {
+            Ok(()) => {
                 let visible = project_settings(&before) != project_settings(&settings);
                 self.look(|core| {
                     if let Some(Then::PutBack(channel)) = core.jobs.get(&op).map(|job| job.then) {
@@ -872,8 +989,7 @@ impl<R: Runtime> Shared<R> {
                 });
                 return (Save::Done { visible }, Some(settings));
             }
-            Ok(Err(error)) => error.failure(),
-            Err(_) => internal("save"),
+            Err(failure) => failure,
         };
         self.look(|core| {
             if let Some(job) = core.jobs.get_mut(&op) {
@@ -883,7 +999,7 @@ impl<R: Runtime> Shared<R> {
         (Save::Failed, None)
     }
 
-    async fn activate_for(self: &Arc<Self>, op: OpId) -> Event {
+    async fn activate_for(self: &Arc<Self>, op: OpId) -> End {
         let Some((then, renew, current)) = self.look(|core| {
             let job = core.jobs.get(&op)?;
             let renew = job
@@ -897,14 +1013,10 @@ impl<R: Runtime> Shared<R> {
             });
             Some((job.then, renew, current))
         }) else {
-            return Event::Ended {
-                op,
-                end: End::Failed,
-            };
+            return End::Failed;
         };
         if current {
-            let end = End::Completed;
-            return Event::Ended { op, end };
+            return End::Completed;
         }
         let work = async {
             let configured = self.activate(renew).await;
@@ -923,16 +1035,21 @@ impl<R: Runtime> Shared<R> {
             }
             configured
         };
-        let end = match self.until_stopped(op, work).await {
+        match self.until_stopped(op, work).await {
             None => End::Stopped,
-            Some(Configured { failures, taken_up }) => {
-                let degraded = !failures.is_empty();
-                self.look(|core| {
+            Some(Configured {
+                mut failures,
+                taken_up,
+            }) => {
+                let degraded = self.look(|core| {
+                    failures.extend(core.recognition_missing(op));
+                    let degraded = !failures.is_empty();
                     if let Some(job) = core.jobs.get_mut(&op) {
                         job.failures.extend(failures);
                         let switches = job.act.is_some() && job.checking.is_none();
                         job.taken_up = (!switches).then_some(taken_up);
                     }
+                    degraded
                 });
                 if degraded {
                     End::Degraded
@@ -940,8 +1057,7 @@ impl<R: Runtime> Shared<R> {
                     End::Completed
                 }
             }
-        };
-        Event::Ended { op, end }
+        }
     }
 
     pub async fn activate(self: &Arc<Self>, renew: bool) -> Configured {
@@ -965,7 +1081,14 @@ impl<R: Runtime> Shared<R> {
         let mut failures = Vec::new();
         if renew || before.is_none_or(|before| !service::same_service(&before, &settings)) {
             failures.extend(self.renew_service(&settings).await.err());
-            if !starts && self.look(|core| !core.ready()) && failures.is_empty() {
+            let account = service::account(&settings.intent.translation.connection);
+            let fails = self.look(|core| {
+                !core.ready()
+                    && account.is_none_or(|account| {
+                        core.evidence.managed_key(account) == ManagedKey::Conflict
+                    })
+            });
+            if !starts && fails && failures.is_empty() {
                 failures.push(service::untranslatable());
             }
         }
@@ -976,8 +1099,12 @@ impl<R: Runtime> Shared<R> {
         let configured = self.runtime.configure(configuration).await;
         failures.extend(configured.failures);
         self.change(|core| {
-            core.running = failures.is_empty().then(|| settings.clone());
-            core.configured = Some(settings.clone());
+            let same = core.settings.intent == settings.intent
+                && service::same_service(&core.settings, &settings);
+            let held = if same { &core.settings } else { &settings };
+            let configured = Some(held.clone());
+            core.running = configured.clone().filter(|_| failures.is_empty());
+            core.configured = configured;
         });
         if gpus_moved {
             self.look_for_gpus_if_needed(if starts { "startup" } else { "settings" });
@@ -988,7 +1115,7 @@ impl<R: Runtime> Shared<R> {
             if !failures.is_empty() {
                 shared.change(|core| {
                     let latest = core.configured.as_ref();
-                    if latest.is_some_and(|latest| Arc::ptr_eq(latest, &settings)) {
+                    if latest.is_some_and(|latest| latest.intent == settings.intent) {
                         core.running = None;
                     }
                 });
@@ -1115,7 +1242,7 @@ impl<R: Runtime> Shared<R> {
             record,
             followers,
             waiters,
-        }) = core.operations.finish(op, answer, revision)
+        }) = core.operations.finish(op, answer, saved, revision)
         else {
             return;
         };
@@ -1163,6 +1290,18 @@ impl<R: Runtime> Shared<R> {
         Answer::failed(&recorded, Message::new("operation.failed"))
     }
 
+    pub async fn run_own(self: &Arc<Self>, command: &str, plan: Plan<R>) -> Answer {
+        let op = self.change(|core| core.submit_own(command, plan));
+        let answer = match op {
+            Some(op) => {
+                self.finished(op).await;
+                self.look(|core| core.operations.get(op)?.answer.clone())
+            }
+            None => None,
+        };
+        answer.unwrap_or_else(|| self.broken(command))
+    }
+
     pub async fn finished(&self, op: OpId) {
         if let Some(finished) = self.look(|core| core.operations.wait(op)) {
             let _ = finished.await;
@@ -1170,6 +1309,15 @@ impl<R: Runtime> Shared<R> {
     }
 
     pub async fn close(self: &Arc<Self>) {
+        let commands = self.change(Core::close_voice);
+        let ended = async {
+            for op in commands {
+                self.finished(op).await;
+            }
+        };
+        if tokio::time::timeout(SETTLED_BY, ended).await.is_err() {
+            self.failures.report(&late("voice_input"));
+        }
         self.change(|core| core.feed(Event::Frozen));
         let mut idle = self.idle.subscribe();
         if tokio::time::timeout(SETTLED_BY, idle.wait_for(|idle| *idle))
@@ -1194,6 +1342,33 @@ impl<R: Runtime> Shared<R> {
 }
 
 impl<R: Runtime> Core<R> {
+    fn recognition_missing(&mut self, op: OpId) -> Option<Failure> {
+        let job = self.jobs.get(&op)?;
+        let talk = &self.sound.talk;
+        let about_a_key = job.checking.is_some() || job.previous.is_some();
+        let hears = Hears::new(&self.settings);
+        let runs = hears.has_keys(&self.evidence)
+            && !self.machines.lacks_gpu_model(&hears.recognizer.packages());
+        if runs {
+            self.prepared = Some(hears);
+            return None;
+        }
+        let goes_on = talk.trouble.is_none() && self.prepared.as_ref() == Some(&hears);
+        if about_a_key || talk.wanted || goes_on {
+            return None;
+        }
+        self.prepared = None;
+        let failure = Failure::new(
+            "provider.stt",
+            "provider_build",
+            "stt.provider_not_ready",
+            FailureCategory::Unknown,
+        )
+        .with("provider", hears.recognizer.provider())
+        .with("recognition_cause", "provider_not_ready");
+        Some(failure)
+    }
+
     pub fn put_back(&mut self, channel: Channel, refused: Arc<Heard>) {
         let plan = Plan::change(move |held| {
             let before = held
@@ -1206,6 +1381,30 @@ impl<R: Runtime> Core<R> {
         })
         .then(Then::PutBack(channel));
         self.submit_own("settings.apply", plan);
+    }
+}
+
+#[derive(PartialEq)]
+struct Hears {
+    recognizer: Hearer,
+    audio: Audio,
+    onset: f64,
+}
+
+impl Hears {
+    fn new(settings: &Settings) -> Self {
+        Self {
+            recognizer: Hearer::new(settings, Channel::Own),
+            audio: settings.intent.audio.clone(),
+            onset: settings.intent.stt.vad_speech_threshold,
+        }
+    }
+
+    fn has_keys(&self, evidence: &Evidence) -> bool {
+        let needed = self.recognizer.keys();
+        needed
+            .iter()
+            .all(|key| !key.needed || evidence.keys.present(key.name))
     }
 }
 
@@ -1224,7 +1423,7 @@ fn told(command: &str, answer: &Answer, failure: Option<&str>) {
     }
 }
 
-fn internal(operation: &str) -> Failure {
+pub(crate) fn internal(operation: &str) -> Failure {
     Failure::new(
         "control",
         operation,

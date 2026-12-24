@@ -6,13 +6,15 @@ use std::time::Duration;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
-use puripuly_base::{Clock, Failure};
+use puripuly_base::{Clock, Failure, PhotoStatus};
 use puripuly_child::{Child, End, News as ChildNews};
 use puripuly_messages::photo::{FromPhoto, PhotoBackend, PrepareRequest, PreparedFiles, ToPhoto};
 use puripuly_messages::to_line;
 use puripuly_network::HttpClients;
 use puripuly_secrets::SecretStore;
-use puripuly_settings::{Keeper, Photo, PhotoCoordinates, PhotoState, inferred_coordinates};
+use puripuly_settings::{
+    Keeper, Photo, PhotoCoordinates, PhotoFallback, PhotoRoute, PhotoState, inferred_coordinates,
+};
 use serde_json::{Map, Value};
 use tempfile::TempDir;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -26,7 +28,7 @@ use crate::coordinates::Coordinates;
 use crate::file::recycle;
 use crate::fonts;
 use crate::kept::{self, Keep};
-use crate::machine::{Capture, Effect, Event, Machine, Plan, Route};
+use crate::machine::{Capture, Effect, Event, Machine, Route};
 use crate::picture::Picture;
 use crate::problem::Problem;
 use crate::program::{Program, Start};
@@ -77,16 +79,6 @@ pub struct Setup {
     pub places: Places,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Status {
-    pub route: Option<&'static str>,
-    pub remaining: Option<i64>,
-    pub allowance: Option<i64>,
-    pub helium_remaining: Option<i64>,
-    pub coordinates: Option<&'static str>,
-    pub testing: bool,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Calibration {
     Unavailable,
@@ -96,7 +88,7 @@ pub enum Calibration {
 #[derive(Clone)]
 pub struct PhotoHandle {
     requests: UnboundedSender<Request>,
-    status: watch::Receiver<Status>,
+    status: watch::Receiver<PhotoStatus>,
 }
 
 type Tested = Result<&'static str, Calibration>;
@@ -107,7 +99,7 @@ enum Request {
     Took(PathBuf),
     Status {
         refresh: bool,
-        reply: oneshot::Sender<Status>,
+        reply: oneshot::Sender<PhotoStatus>,
     },
     Test(oneshot::Sender<Tested>),
     Close(oneshot::Sender<()>),
@@ -136,7 +128,7 @@ enum Told {
 
 enum For {
     Capture,
-    Status(oneshot::Sender<Status>),
+    Status(oneshot::Sender<PhotoStatus>),
 }
 
 struct Measuring {
@@ -155,7 +147,7 @@ struct Owner {
     machine: Machine,
     today: Date,
     told: UnboundedSender<Told>,
-    status: watch::Sender<Status>,
+    status: watch::Sender<PhotoStatus>,
     asked_way: u64,
     finding: bool,
     unreadable: bool,
@@ -202,7 +194,7 @@ impl PhotoHandle {
         self.tell(Request::Took(path));
     }
 
-    pub async fn status(&self, refresh: bool) -> Status {
+    pub async fn status(&self, refresh: bool) -> PhotoStatus {
         let (reply, answer) = oneshot::channel();
         self.tell(Request::Status { refresh, reply });
         answer
@@ -216,7 +208,7 @@ impl PhotoHandle {
         answer.await.unwrap_or(Err(Calibration::Unavailable))
     }
 
-    pub fn watch(&self) -> watch::Receiver<Status> {
+    pub fn watch(&self) -> watch::Receiver<PhotoStatus> {
         self.status.clone()
     }
 
@@ -233,7 +225,7 @@ impl PhotoHandle {
 
 pub fn start(setup: Setup) -> PhotoHandle {
     let (requests, inbox) = mpsc::unbounded_channel();
-    let (status, watching) = watch::channel(Status::default());
+    let (status, watching) = watch::channel(PhotoStatus::default());
     tokio::spawn(run(setup, inbox, status));
     PhotoHandle {
         requests,
@@ -252,7 +244,11 @@ fn utc_day() -> Date {
     Timestamp::now().to_zoned(TimeZone::UTC).date()
 }
 
-async fn run(mut setup: Setup, inbox: UnboundedReceiver<Request>, status: watch::Sender<Status>) {
+async fn run(
+    mut setup: Setup,
+    inbox: UnboundedReceiver<Request>,
+    status: watch::Sender<PhotoStatus>,
+) {
     let (keeps, keeping) = kept::keeping(setup.keeper.clone());
     if setup.saved == PhotoState::default() {
         let settings = setup.places.settings.clone();
@@ -325,7 +321,7 @@ fn measures(photo: &Photo) -> bool {
 }
 
 fn leads_elsewhere(before: &Photo, now: &Photo) -> bool {
-    use puripuly_settings::PhotoRoute::{Custom, Gemini};
+    use PhotoRoute::{Custom, Gemini};
     before.route != now.route
         || now.route == Gemini && before.gemini_fallback != now.gemini_fallback
         || now.route == Custom
@@ -588,16 +584,11 @@ impl Owner {
     }
 
     fn uses_allowance(&self) -> bool {
-        let plan = self.way.as_ref().map(Way::plan);
-        matches!(
-            plan,
-            Some(
-                Plan::Managed
-                    | Plan::Gemini {
-                        managed_fallback: true
-                    }
-            )
-        )
+        let chosen = &self.setup.settings.photo;
+        match chosen.route {
+            PhotoRoute::Gemini => chosen.gemini_fallback == PhotoFallback::Managed,
+            _ => matches!(self.way, Some(Way::Managed)),
+        }
     }
 
     fn known_allowance(&self) -> Option<Allowance> {
@@ -605,10 +596,10 @@ impl Owner {
         (day == utc_day()).then_some(allowance)
     }
 
-    fn current_status(&self) -> Status {
+    fn current_status(&self) -> PhotoStatus {
         let allowance = self.known_allowance().filter(|_| self.uses_allowance());
-        let gemini = matches!(self.way, Some(Way::Gemini { .. }));
-        Status {
+        let gemini = self.setup.settings.photo.route == PhotoRoute::Gemini;
+        PhotoStatus {
             route: self.way.as_ref().map(Way::name),
             remaining: allowance.map(|allowance| allowance.remaining),
             allowance: allowance.map(|allowance| allowance.daily),
@@ -629,7 +620,7 @@ impl Owner {
         });
     }
 
-    fn tell_status(&mut self, refresh: bool, reply: oneshot::Sender<Status>) {
+    fn tell_status(&mut self, refresh: bool, reply: oneshot::Sender<PhotoStatus>) {
         self.turn_day();
         if refresh && self.uses_allowance() {
             self.ask_allowance(None, For::Status(reply));

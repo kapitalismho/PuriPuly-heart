@@ -152,7 +152,6 @@ pub static CREDENTIALS: [Credential; 12] = [
     },
 ];
 
-pub const CHATGPT_KEYS: [&str; 2] = ["chatgpt_refresh_token", "chatgpt_client_id"];
 const OLDER_GEMINI_KEY: &str = "gemini_transcribe_api_key";
 
 pub fn stored_names() -> impl Iterator<Item = &'static str> {
@@ -160,7 +159,6 @@ pub fn stored_names() -> impl Iterator<Item = &'static str> {
         .iter()
         .map(|credential| credential.id)
         .chain(["alibaba_api_key", OLDER_GEMINI_KEY])
-        .chain(CHATGPT_KEYS)
 }
 
 pub fn environment_names() -> impl Iterator<Item = &'static str> {
@@ -212,13 +210,5 @@ impl Keys {
             Found::Missing if id == "gemini_api_key" => self.find(OLDER_GEMINI_KEY),
             found => found,
         }
-    }
-
-    pub(crate) fn find_chatgpt(&self) -> Found {
-        CHATGPT_KEYS
-            .into_iter()
-            .map(|name| self.find(name))
-            .find(|found| *found != Found::Present)
-            .unwrap_or(Found::Present)
     }
 }

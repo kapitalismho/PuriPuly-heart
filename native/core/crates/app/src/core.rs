@@ -1,15 +1,15 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use puripuly_control::{Configuration, Control, Notice, Opening};
+use puripuly_control::{Control, Notice, Opening};
 use puripuly_host::{Failures, Host, HostConfig, Launch, Refusal};
 use puripuly_messages::Map;
 use puripuly_secrets::SecretStore;
-use puripuly_settings::{LoadError, Settings};
+use puripuly_settings::{Keep, Keeper, LoadError, Settings};
 use puripuly_translation::extension;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
-use crate::parts::Parts;
+use crate::parts::{Parts, Started};
 
 const FAILED: i32 = 1;
 const INTERRUPTED: i32 = 130;
@@ -67,15 +67,27 @@ async fn serve(config: HostConfig) -> i32 {
         location.backend.as_str(),
         &location.encrypted_file_path,
     );
-    let configuration = Configuration {
-        settings: Arc::new(settings.clone()),
-        translating: false,
-    };
-    let (parts, notices) = Parts::start(&configuration, &secrets, failures.clone(), claim.log());
+    let (settings, settings_now) = watch::channel(Arc::new(settings));
+    let (keeper, keeps) = Keeper::new();
+    let Started {
+        parts,
+        notices,
+        chat,
+        launch,
+    } = Parts::start(
+        settings_now,
+        &path,
+        &secrets,
+        &keeper,
+        failures.clone(),
+        claim.log(),
+    );
     let extensions = extension::default_directory();
     let opening = Opening::of(&claim, settings, first_run, secrets, extensions);
+    let attended = claim.attended();
     let control = Control::start(opening, parts).await;
-    tokio::spawn(tell(control.clone(), notices, records));
+    chat.start(control.clone());
+    tokio::spawn(tell(control.clone(), notices, records, keeps));
     let host = match claim.serve(Arc::new(control.clone())).await {
         Ok(host) => host,
         Err(error) => {
@@ -84,11 +96,13 @@ async fn serve(config: HostConfig) -> i32 {
             return FAILED;
         }
     };
+    let mut launching = launch.begin(control.clone(), attended);
     let code = tokio::select! {
         () = control.stop_requested() => 0,
         Ok(()) = tokio::signal::ctrl_c() => INTERRUPTED,
     };
     host.stop_accepting();
+    launching.shutdown().await;
     control.close().await;
     host.finish().await;
     code
@@ -119,11 +133,13 @@ async fn tell(
     control: Control<Parts>,
     mut notices: mpsc::UnboundedReceiver<Notice>,
     mut records: mpsc::UnboundedReceiver<Map>,
+    mut keeps: mpsc::UnboundedReceiver<Keep>,
 ) {
     loop {
         tokio::select! {
             Some(notice) = notices.recv() => control.notice(notice),
             Some(record) = records.recv() => control.failure_recorded(record),
+            Some(keep) = keeps.recv() => control.keep(keep),
             else => return,
         }
     }

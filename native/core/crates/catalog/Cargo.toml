@@ -17,3 +17,5 @@ serde_json.workspace = true
 
 [dev-dependencies]
 pretty_assertions = "1"
+puripuly-voice.workspace = true
+uuid.workspace = true
