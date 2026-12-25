@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 
 import '../app/links.dart';
 import '../app/model.dart';
+import '../app/passage.dart';
 import '../app/stage.dart';
 import '../core/paths.dart';
 import '../ui/fit_text.dart';
@@ -293,7 +294,7 @@ class _AboutScreenState extends State<AboutScreen>
       panels: [
         PanelSpec(
           id: 'about',
-          box: const Rect.fromLTWH(-16, -64, 1136, 770),
+          box: const Rect.fromLTWH(-16, -64, designWidth, designHeight + 10),
           color: tones.active,
           radius: 0,
           still: true,
@@ -302,40 +303,55 @@ class _AboutScreenState extends State<AboutScreen>
             duration: Time.enter,
             child: Stack(
               children: [
-                const Positioned(
-                  left: 34,
-                  top: 40,
-                  child: BigWord('Puri\nPuly'),
-                ),
-                Positioned(
-                  left: 770,
-                  top: 232,
-                  child: BigWord('<3', size: 290, color: tones.soft),
-                ),
+                for (final (word, left, top, size, way, color) in [
+                  ('Puri', 34.0, 39.0, 372.0, -1, tones.onActive),
+                  ('Puly', 34.0, 351.5, 372.0, 1, tones.onActive),
+                  ('<3', 770.0, 231.6, 290.0, 1, tones.soft),
+                ])
+                  Positioned(
+                    left: left,
+                    top: top,
+                    child: _Passing(
+                      at: (passage) => Matrix4.translationValues(
+                        way * 14 * passage.sway * passage.shown.value,
+                        0,
+                        0,
+                      ),
+                      child: BigWord(word, size: size, color: color),
+                    ),
+                  ),
                 Positioned(
                   right: 44,
-                  bottom: 26,
-                  child: ValueListenableBuilder(
-                    valueListenable: app.core.app,
-                    builder: (context, state, _) => state == null
-                        ? const SizedBox.shrink()
-                        : WordButton(
-                            onTap: () => app.open(repositoryUrl),
-                            label: 'v${state.coreVersion}',
-                            ink: tones.onActive,
-                            hoverInk: tones.dark ? tones.primary : tones.soft,
-                            builder: (context, hover, down) => FitText(
-                              'v${state.coreVersion}',
-                              size: 40,
-                              height: 1.2,
+                  bottom: barHeight + 36,
+                  child: _Passing(
+                    at: (passage) => Matrix4.translationValues(
+                      0,
+                      -760 * passage.part(60, 470, Curves.easeInOutCubic),
+                      0,
+                    ),
+                    child: ValueListenableBuilder(
+                      valueListenable: app.core.app,
+                      builder: (context, state, _) => state == null
+                          ? const SizedBox.shrink()
+                          : WordButton(
+                              onTap: () => app.open(repositoryUrl),
+                              label: 'v${state.coreVersion}',
+                              ink: tones.onActive,
+                              hoverInk: tones.dark ? tones.primary : tones.soft,
+                              builder: (context, hover, down) => FitText(
+                                'v${state.coreVersion}',
+                                size: 40,
+                                height: 1.2,
+                              ),
                             ),
-                          ),
+                    ),
                   ),
                 ),
                 for (final index in order)
                   _Sticker(
                     key: ValueKey(index),
                     friend: _crew[index],
+                    leans: index.isOdd ? 7 : -7,
                     delay: 200.0 + index * 7 % _crew.length * 62,
                     clock: _pop,
                     span: _span.toDouble(),
@@ -357,10 +373,32 @@ class _AboutScreenState extends State<AboutScreen>
   }
 }
 
+class _Passing extends StatelessWidget {
+  const _Passing({required this.at, required this.child});
+
+  final Matrix4 Function(Passage passage) at;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final passage = Passage.of(context);
+    return AnimatedBuilder(
+      animation: passage.shown,
+      child: child,
+      builder: (context, child) => Transform(
+        alignment: Alignment.center,
+        transform: at(passage),
+        child: child,
+      ),
+    );
+  }
+}
+
 class _Sticker extends StatelessWidget {
   const _Sticker({
     super.key,
     required this.friend,
+    required this.leans,
     required this.delay,
     required this.clock,
     required this.span,
@@ -369,6 +407,7 @@ class _Sticker extends StatelessWidget {
   });
 
   final Friend friend;
+  final double leans;
   final double delay;
   final Animation<double> clock;
   final double span;
@@ -401,6 +440,21 @@ class _Sticker extends StatelessWidget {
     return const Offset(1, 1);
   }
 
+  Matrix4 _pass(Passage passage) {
+    final near = (friend.size - 98) / 80;
+    final gone = passage.part(
+      (1 - near) * 90,
+      480 - near * 60,
+      Curves.easeInOutCubic,
+    );
+    final lean = leans * passage.part(0, 480, Curve$.cubic);
+    return Matrix4.translationValues(
+      0,
+      -(friend.y + friend.size + 40) * gone,
+      0,
+    )..rotateZ((friend.tilt + lean) * math.pi / 180);
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = context.app;
@@ -430,8 +484,8 @@ class _Sticker extends StatelessWidget {
       top: friend.y - size / 2,
       width: size,
       height: size,
-      child: Transform.rotate(
-        angle: friend.tilt * math.pi / 180,
+      child: _Passing(
+        at: _pass,
         child: MouseRegion(
           onEnter: (_) => onPoint(true),
           onExit: (_) => onPoint(false),
@@ -473,7 +527,11 @@ class _Die extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shade = Tones.of(context).shade;
-    final pixels = friend.size * MediaQuery.devicePixelRatioOf(context);
+    final pixels =
+        friend.size *
+        MediaQuery.sizeOf(context).width *
+        MediaQuery.devicePixelRatioOf(context) /
+        designWidth;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 200),
       padding: const EdgeInsets.all(7),

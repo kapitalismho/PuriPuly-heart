@@ -94,6 +94,7 @@ RECOGNITION_SECTION_BY_PROVIDER: dict[STTProviderName, str] = {
 }
 TRANSLATION_MODEL_LABEL_KEYS = {
     TranslationModel.INDEX_TRANSLATE_35B: "provider.index_translate_35b",
+    TranslationModel.INDEX_TRANSLATE_9B: "provider.index_translate_9b",
     TranslationModel.MANAGED_GEMMA: "provider.managed_gemma",
     TranslationModel.MANAGED_GEMMA_26B: "provider.managed_gemma_26b",
     TranslationModel.GEMMA4_26B_31B: "provider.gemma4_26b_31b",
@@ -128,6 +129,7 @@ TRANSLATION_CONNECTION_DESCRIPTION_KEYS = {
 }
 TRANSLATION_MODELS = (
     TranslationModel.INDEX_TRANSLATE_35B,
+    TranslationModel.INDEX_TRANSLATE_9B,
     TranslationModel.MANAGED_GEMMA,
     TranslationModel.MANAGED_GEMMA_26B,
     TranslationModel.GEMMA4_26B_31B,
@@ -154,6 +156,7 @@ TRANSLATION_SECTION_BY_MODEL: dict[TranslationModel, str] = {
     TranslationModel.LOCAL_LLM: "settings.translation_model.section.user_settings",
     TranslationModel.CUSTOM_HTTP: "settings.translation_model.section.user_settings",
     TranslationModel.QWEN_38_FLASH: "settings.translation_model.section.others",
+    TranslationModel.INDEX_TRANSLATE_9B: "settings.translation_model.section.others",
 }
 
 

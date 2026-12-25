@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
 import '../app/choosing.dart';
@@ -59,9 +60,18 @@ class _LanguageSheet extends StatefulWidget {
 
 class _LanguageSheetState extends State<_LanguageSheet> {
   static const _hints = 'peer_expected_languages';
+  static const _columns = 3;
+  static const _rows = 3;
+  static const _gap = 34.0;
+  static const _margin = 12.0;
+  static const _leaf = 684.0;
 
-  late final List<String> _order = _arrange();
   late final Set<String> _used;
+  late final List<String> _entries = [if (_second) '', ..._arrange()];
+  late final double _head = _source ? 144 : 0;
+  late final double _pitch = (_leaf - _head) / _rows;
+  late final LeafController _leaves;
+  late final OpenCover _cover = CoverScope.of(context);
 
   String get _field => widget.page.field;
   bool get _source => _field == 'languages.peer_source';
@@ -70,6 +80,37 @@ class _LanguageSheetState extends State<_LanguageSheet> {
   bool get _live => widget.page.slot == null;
   bool get _hinting =>
       _auto && _live && (widget.choosing.rule(_hints)?.applies ?? false);
+
+  @override
+  void initState() {
+    super.initState();
+    final chosen = widget.choosing[_field] as String? ?? '';
+    final hints = _hinting
+        ? context.app.core.settings.list(_hints)
+        : const <String>[];
+    final start = _entries.indexWhere(
+      (code) => hints.isEmpty ? code == chosen : hints.contains(code),
+    );
+    _leaves = LeafController(
+      step: _pitch * _rows,
+      leaf: math.max(0, start) ~/ (_columns * _rows),
+    );
+    _cover.onTurn = _leaves.turn;
+  }
+
+  @override
+  void dispose() {
+    _cover.onTurn = null;
+    _leaves.dispose();
+    super.dispose();
+  }
+
+  void _flick(DragEndDetails details) {
+    final speed = details.primaryVelocity ?? 0;
+    if (speed != 0) {
+      _leaves.turn(speed < 0 ? 1 : -1);
+    }
+  }
 
   List<String> _arrange() {
     final app = context.app;
@@ -170,10 +211,8 @@ class _LanguageSheetState extends State<_LanguageSheet> {
       ];
     }
 
-    final entries = [if (_second) '', ..._order];
-    final start = entries.indexWhere(
-      (code) => hints.isEmpty ? code == chosen : hints.contains(code),
-    );
+    final lines = (_entries.length / _columns).ceil();
+    final leaves = (lines / _rows).ceil();
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -229,49 +268,80 @@ class _LanguageSheetState extends State<_LanguageSheet> {
                   ),
                 ),
               Positioned.fill(
-                left: -12,
-                right: -12,
-                top: _source ? 144 : 0,
-                child: Glide(
-                  start: math.max(0, (start ~/ 3 - 3) * 156.0),
-                  builder: (context, controller) => GridView.builder(
-                    controller: controller,
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 40),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
-                          mainAxisExtent: 124,
-                          mainAxisSpacing: 32,
-                          crossAxisSpacing: 20,
-                        ),
-                    itemCount: entries.length,
-                    itemBuilder: (context, at) {
-                      final code = entries[at];
-                      final option = options[code];
-                      final on = _hinting
-                          ? hints.contains(code)
-                          : !_auto && code == chosen;
-                      final open = option?.selectable ?? true;
-                      return KeyCap(
-                        code.isEmpty
-                            ? text('dashboard.language.secondary_target.none')
-                            : text.language(code),
-                        depth: 14,
-                        height: 124,
-                        textSize: 40,
-                        lines: 1,
-                        strong: true,
-                        on: on,
-                        tone: _used.contains(code)
-                            ? KeyTone.tonal
-                            : KeyTone.normal,
-                        enabled: open,
-                        onBlocked: () => option?.reason == null
-                            ? null
-                            : app.tell(option!.reason!),
-                        onTap: () => _pick(code),
-                      );
+                left: -_margin,
+                right: -_margin,
+                top: _head - _margin,
+                child: ClipRect(
+                  child: GestureDetector(
+                    supportedDevices: const {
+                      PointerDeviceKind.touch,
+                      PointerDeviceKind.stylus,
+                      PointerDeviceKind.invertedStylus,
                     },
+                    onVerticalDragEnd: _flick,
+                    child: ValueListenableBuilder(
+                      valueListenable: _cover.pull,
+                      builder: (context, pull, child) => Transform.translate(
+                        offset: Offset(0, pull),
+                        child: child,
+                      ),
+                      child: ScrollConfiguration(
+                        behavior: const PlainScroll(),
+                        child: LayoutBuilder(
+                          builder: (context, box) => GridView.builder(
+                            controller: _leaves,
+                            physics: const NeverScrollableScrollPhysics(),
+                            clipBehavior: Clip.none,
+                            padding: EdgeInsets.fromLTRB(
+                              _margin,
+                              _margin,
+                              _margin,
+                              box.maxHeight -
+                                  _margin +
+                                  _gap +
+                                  ((leaves - 1) * _rows - lines) * _pitch,
+                            ),
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: _columns,
+                                  mainAxisExtent: _pitch - _gap,
+                                  mainAxisSpacing: _gap,
+                                  crossAxisSpacing: 20,
+                                ),
+                            itemCount: _entries.length,
+                            itemBuilder: (context, at) {
+                              final code = _entries[at];
+                              final option = options[code];
+                              final on = _hinting
+                                  ? hints.contains(code)
+                                  : !_auto && code == chosen;
+                              final open = option?.selectable ?? true;
+                              return KeyCap(
+                                code.isEmpty
+                                    ? text(
+                                        'dashboard.language.secondary_target.none',
+                                      )
+                                    : text.language(code),
+                                depth: 16,
+                                height: _pitch - _gap,
+                                textSize: 48,
+                                lines: 1,
+                                strong: true,
+                                on: on,
+                                tone: _used.contains(code)
+                                    ? KeyTone.tonal
+                                    : KeyTone.normal,
+                                enabled: open,
+                                onBlocked: () => option?.reason == null
+                                    ? null
+                                    : app.tell(option!.reason!),
+                                onTap: () => _pick(code),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),

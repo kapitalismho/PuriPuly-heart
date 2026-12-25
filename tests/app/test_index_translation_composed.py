@@ -68,6 +68,7 @@ class ControlledPresentation(HeadlessApplicationPresentation):
 class ControlledHttp:
     def __init__(self):
         self.index_status = 200
+        self.unavailable_models = set()
         self.requests = []
 
     async def handle(self, request):
@@ -77,6 +78,8 @@ class ControlledHttp:
             raise AssertionError(f"unexpected external request: {request.url.host}")
         if self.index_status != 200:
             return httpx.Response(self.index_status, json={"error": "synthetic outage"})
+        if body["model"] in self.unavailable_models:
+            return httpx.Response(504, json={"error": "synthetic outage"})
         return httpx.Response(
             200,
             json={
@@ -103,6 +106,14 @@ class ControlledHttp:
         return [
             request for request in self.requests if request[0] == "index-translate.bilibili.com"
         ]
+
+    @property
+    def text_requests(self):
+        return [request for request in self.index_requests if request[3]["max_tokens"] != 32]
+
+    @property
+    def sent_texts(self):
+        return {request[3]["messages"][1]["content"] for request in self.text_requests}
 
 
 @pytest.fixture
@@ -225,7 +236,9 @@ async def test_unreachable_index_keeps_selection_and_enables_without_account(com
     enabled = await operation(app, "translation.set", {"enabled": True}, "enable-without-account")
     assert enabled["status"] == "applied"
     assert app.state().translation_enabled is True
-    assert http.requests == []
+    await wait_until(lambda: len(http.requests) == 1)
+    assert len(http.index_requests) == 1
+    assert http.text_requests == []
     assert presentation.messages == []
     current = app.compatibility_settings().intent.translation
     assert (current.model, current.connection) == ("index_translate_35b", "public_api")
@@ -236,7 +249,7 @@ async def test_unreachable_index_keeps_selection_and_enables_without_account(com
     await fresh.start()
     restarted = fresh.compatibility_settings().intent.translation
     assert (restarted.model, restarted.connection) == ("index_translate_35b", "public_api")
-    assert http.requests == []
+    assert len(http.requests) == 1
     assert fresh_presentation.messages == []
 
 
@@ -257,7 +270,9 @@ async def test_real_request_failure_preserves_index_and_reports_error(
     await app.start()
     enabled = await operation(app, "translation.set", {"enabled": True}, "initial-enable")
     assert enabled["status"] == "applied"
-    assert http.index_requests == []
+    await wait_until(lambda: len(http.index_requests) == 1)
+    assert http.index_requests[0][3]["model"] == "Index-Translate-35B-A3B"
+    http.requests.clear()
     http.index_status = status_code
     admitted = await operation(app, "text.submit", {"text": "synthetic user text"}, "failed-turn")
     assert admitted["status"] == "applied"
@@ -271,7 +286,11 @@ async def test_real_request_failure_preserves_index_and_reports_error(
     assert len(failures) == 1
     assert failures[0]["status_code"] == status_code
     assert failures[0]["category"] == category
-    assert len(http.index_requests) == 2
+    assert len(http.index_requests) == 3
+    assert {request[3]["model"] for request in http.index_requests} == {
+        "Index-Translate-35B-A3B",
+        "Index-Translate-9B",
+    }
     assert all(request[0] == "index-translate.bilibili.com" for request in http.requests)
     assert presentation.dashboard.translation is None
     current = app.compatibility_settings().intent.translation
@@ -285,8 +304,30 @@ async def test_real_request_failure_preserves_index_and_reports_error(
     )
     assert resumed["status"] == "applied"
     await wait_until(lambda: presentation.dashboard.translation == "Synthetic translation")
-    assert len(http.index_requests) == 3
-    assert "synthetic recovery text" in http.index_requests[-1][3]["messages"][1]["content"]
+    recovery = http.index_requests[3:]
+    assert {request[3]["model"] for request in recovery} == {
+        "Index-Translate-35B-A3B",
+        "Index-Translate-9B",
+    }
+    assert all("synthetic recovery text" in r[3]["messages"][1]["content"] for r in recovery)
+
+
+@pytest.mark.asyncio
+async def test_35b_outage_translates_with_9b_without_an_error_or_a_selection_change(composed):
+    path, http, create = composed
+    http.unavailable_models = {"Index-Translate-35B-A3B"}
+    app, presentation = create()
+    await app.start()
+    enabled = await operation(app, "translation.set", {"enabled": True}, "initial-enable")
+    assert enabled["status"] == "applied"
+    submitted = await operation(app, "text.submit", {"text": "synthetic user text"}, "outage-turn")
+    assert submitted["status"] == "applied"
+    await wait_until(lambda: presentation.dashboard.translation == "Synthetic translation")
+    assert presentation.dashboard.issue is None
+    current = app.compatibility_settings().intent.translation
+    persisted = load_vnext_settings(path).settings.intent.translation
+    assert (current.model, current.connection) == ("index_translate_35b", "public_api")
+    assert (persisted.model, persisted.connection) == ("index_translate_35b", "public_api")
 
 
 def _local_preset_candidate(current):
@@ -402,7 +443,7 @@ async def test_failed_preset_keeps_saved_target_and_recovers(
     admitted = await operation(app, "text.submit", {"text": "index again"}, "recover-index")
     assert admitted["status"] == "applied"
     await wait_until(lambda: presentation.dashboard.translation == "Synthetic translation")
-    assert "index again" in http.index_requests[-1][3]["messages"][1]["content"]
+    assert "index again" in http.text_requests[-1][3]["messages"][1]["content"]
 
 
 @pytest.mark.asyncio
@@ -435,7 +476,7 @@ async def test_active_translation_language_preset_reuses_provider(composed, monk
     )
     assert admitted["status"] == "applied"
     await wait_until(lambda: presentation.dashboard.translation == "Synthetic translation")
-    assert "Japanese" in http.index_requests[-1][3]["messages"][0]["content"]
+    assert "Japanese" in http.text_requests[-1][3]["messages"][0]["content"]
 
 
 @pytest.mark.asyncio
@@ -679,7 +720,7 @@ async def test_preset_does_not_attach_superseded_route_after_retirement(composed
     submitted = await operation(app, "text.submit", {"text": "after the race"}, "post-race-text")
     assert submitted["status"] == "applied"
     await wait_until(lambda: presentation.dashboard.translation == "Synthetic translation")
-    assert "after the race" in http.index_requests[-1][3]["messages"][1]["content"]
+    assert "after the race" in http.text_requests[-1][3]["messages"][1]["content"]
 
 
 @pytest.mark.asyncio
@@ -738,7 +779,7 @@ async def test_provider_only_edit_keeps_languages_saved_by_interrupted_preset(
         "status"
     ] == "applied"
     await wait_until(lambda: presentation.dashboard.translation == "Synthetic translation")
-    assert "Japanese" in http.index_requests[-1][3]["messages"][0]["content"]
+    assert "Japanese" in http.text_requests[-1][3]["messages"][0]["content"]
 
 
 @pytest.mark.asyncio
@@ -794,7 +835,7 @@ async def test_ready_preset_reconciles_retained_on_without_enabling_capture_or_a
     ] == "applied"
     await wait_until(lambda: presentation.dashboard.translation == "Synthetic translation")
     await asyncio.wait_for(app.control().pipeline.translation_turns.wait_for_idle(), timeout=2)
-    assert "retained on" in http.index_requests[-1][3]["messages"][1]["content"]
+    assert "retained on" in http.text_requests[-1][3]["messages"][1]["content"]
     committed = path.read_bytes()
     generation = app.control().pipeline.llm_runtime.generation
     repeat = await operation(app, "presets.apply", {"selector": 1}, "retained-on-noop")

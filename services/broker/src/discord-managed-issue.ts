@@ -31,6 +31,7 @@ import {
   internalErrorResponseWithEntitlement,
   installationUpgradeRequired,
 } from './broker-error';
+import { usEgressFetch } from './us-egress';
 import type { BrokerEnv } from './contract';
 import {
   assertRedirectAllowed,
@@ -45,6 +46,7 @@ import {
 import { getFingerprintSaltConfig } from './fingerprint-salt';
 import { existingOrNewInstallationBindingParameters, existingOrNewInstallationBindingSql } from './installation-binding';
 import { adoptQuarantinedDiscordCredential, claimInstallationIssueFinalization, cleanupUndeliveredInstallationIssue, commitInstallationIssueResponse, hasInstallationIssueCustody, installationIssueFinalizationOwnerSql, prepareInstallationIssueCredentialCustody, releaseUnpreparedInstallationIssue, type InstallationIssueFinalization } from './installation-issue-finalization';
+import { withManagedIssueTiming, type ManagedIssueTiming } from './issue-timing';
 import { createManagedKeyDelivery } from './managed-key-delivery';
 import { deleteExpiredChallengePreflightInstallations } from './preflight-retention';
 import { nonEmptyString, parseIsoDate, readJsonBody, stringValue, validatePublicInput } from './public-input';
@@ -327,6 +329,13 @@ export async function handleDiscordAuthStart(
 export async function handleDiscordOpenRouterIssue(
   c: Context<BrokerEnv>,
 ): Promise<Response> {
+  return withManagedIssueTiming(c, 'discord_issue', (timing) => issueDiscordOpenRouterKey(c, timing));
+}
+
+async function issueDiscordOpenRouterKey(
+  c: Context<BrokerEnv>,
+  timing: ManagedIssueTiming,
+): Promise<Response> {
   const body = await readJsonBody<DiscordOpenRouterIssueRequestBody>(c);
   if (!body.ok) {
     return invalidRequestBodyResponse(c, body.reason);
@@ -496,6 +505,8 @@ export async function handleDiscordOpenRouterIssue(
     if (bindingConflict) return bindingConflict;
     return discordSessionAlreadyProcessingResponse(c);
   }
+  timing.operationId = input.value.operationId;
+  timing.mark('preflight');
 
   let discordUser: DiscordUserResponse;
   let discordTokenResponse: Awaited<ReturnType<typeof exchangeDiscordCode>> | null = null;
@@ -507,9 +518,11 @@ export async function handleDiscordOpenRouterIssue(
       redirectUri: session.redirect_uri,
       codeVerifier: session.pkce_code_verifier!,
     });
+    timing.mark('discord_token');
     discordUser = await fetchDiscordUser({
       accessToken: discordTokenResponse.access_token,
     });
+    timing.mark('discord_user');
   } catch {
     await failDiscordOAuthSession(c.env.BROKER_DB, {
       stateHash,
@@ -620,6 +633,7 @@ export async function handleDiscordOpenRouterIssue(
     now,
     nowIso,
   });
+  timing.mark('reserve');
   if (!reservation.ok) {
     if (
       boundOperation &&
@@ -681,6 +695,7 @@ export async function handleDiscordOpenRouterIssue(
       releaseSessionRef: stateHash,
       expiresAt,
       limitUsd: issueLimitUsd,
+      fetchImpl: usEgressFetch(c.env),
       ...(boundOperation && boundAttemptIndex !== null
         ? {
             keyName: providerKeyNameForOperationAttempt(
@@ -691,17 +706,21 @@ export async function handleDiscordOpenRouterIssue(
           }
         : {}),
     });
+    timing.mark('create_key');
     if (boundOperation && boundAttemptIndex !== null) {
       if (!(await recordAttemptCredential(c.env.BROKER_DB, boundOperation.operation_id, boundAttemptIndex, childKey.hash, now))) throw new Error('managed attempt is no longer owned');
     }
     if (finalizing && !(await claimInstallationIssueFinalization(c.env.BROKER_DB, finalization))) {
       throw new Error('installation binding changed during Discord issue');
     }
+    timing.mark('record_key');
     await assignManagedGuardrail({
       managementApiKey: c.env.OPENROUTER_MANAGEMENT_API_KEY,
       guardrailId: c.env.OPENROUTER_MANAGED_GUARDRAIL_ID,
       keyHash: childKey.hash,
+      fetchImpl: usEgressFetch(c.env),
     });
+    timing.mark('assign_guardrail');
 
     if (input.value.deliveryAckSupported) {
       const pending = await markDiscordReservationDeliveryPending(c.env.BROKER_DB, {
@@ -735,6 +754,7 @@ export async function handleDiscordOpenRouterIssue(
           throw new Error('Discord managed operation delivery-pending transition failed');
         }
       }
+      timing.mark('delivery');
       return c.json({
         openrouter_api_key: childKey.rawKey,
         managed_credential_ref: childKey.hash,
@@ -2853,12 +2873,16 @@ export async function executeDiscordResumeIssuance(
     previousAttemptCount: number;
     previousCurrentAttemptIndex: number;
     hasLiveDelivery: boolean;
+    timing: ManagedIssueTiming;
     now: Date;
     nowIso: string;
   },
 ): Promise<Response> {
   const db = c.env.BROKER_DB;
   const operation = input.operation;
+  const timing = input.timing;
+  timing.operationId = operation.operation_id;
+  timing.mark('preflight');
   const restoreInput = {
     previousAttemptCount: input.previousAttemptCount,
     previousCurrentAttemptIndex: input.previousCurrentAttemptIndex,
@@ -2938,6 +2962,7 @@ export async function executeDiscordResumeIssuance(
     now: input.now,
     nowIso: input.nowIso,
   });
+  timing.mark('reserve');
   if (!ensured.ok) {
     if (ensured.subcode === 'retry_conflict' || ensured.subcode === 'discord_installation_already_issuing') {
       await restoreUnstartedOperationAttempt(
@@ -2987,13 +3012,18 @@ export async function executeDiscordResumeIssuance(
       expiresAt,
       limitUsd: issueLimitUsd,
       keyName: providerKeyNameForOperationAttempt(operation.operation_id, 'discord', input.attemptIndex),
+      fetchImpl: usEgressFetch(c.env),
     });
+    timing.mark('create_key');
     if (!(await recordAttemptCredential(db, operation.operation_id, input.attemptIndex, childKey.hash, input.now))) throw new Error('managed attempt is no longer owned');
+    timing.mark('record_key');
     await assignManagedGuardrail({
       managementApiKey: c.env.OPENROUTER_MANAGEMENT_API_KEY,
       guardrailId: c.env.OPENROUTER_MANAGED_GUARDRAIL_ID,
       keyHash: childKey.hash,
+      fetchImpl: usEgressFetch(c.env),
     });
+    timing.mark('assign_guardrail');
     const pending = await markDiscordRetryDeliveryPending(db, {
       installationId,
       devicePublicKey,
@@ -3024,6 +3054,7 @@ export async function executeDiscordResumeIssuance(
       const current = await getManagedOperationStatusSnapshot(db, operation.operation_id);
       return c.json(await buildManagedOperationStatusBodyWithDelivery(db, current ?? operation, attempts));
     }
+    timing.mark('delivery');
     return c.json({
       openrouter_api_key: childKey.rawKey,
       managed_credential_ref: childKey.hash,

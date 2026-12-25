@@ -1050,6 +1050,7 @@ _ENUM_FIELDS.update(
         "native_classification": frozenset(
             {
                 "decode_failure",
+                "decode_timeout",
                 "audio_invalid",
                 "cancelled",
                 "worker_busy",

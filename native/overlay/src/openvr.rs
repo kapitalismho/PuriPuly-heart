@@ -33,6 +33,8 @@ const OVERLAY_NAME_PREFIX: &str = "PuriPuly Heart Overlay ";
 const FN_TABLE_INTERFACE_PREFIX: &str = "FnTable:";
 const DEFAULT_OVERLAY_WIDTH_METERS: f32 = 1.0667;
 const DEFAULT_OVERLAY_DISTANCE_METERS: f32 = 1.1;
+#[cfg(windows)]
+const MIN_CARD_TEXEL_ASPECT: f32 = 0.001;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayAnchorMode {
@@ -767,6 +769,7 @@ impl OpenVrOverlay {
         #[cfg(windows)]
         {
             let OpenVrBackend::Windows(overlay) = &mut self.backend;
+            let texel_aspect = texel_aspect.max(MIN_CARD_TEXEL_ASPECT);
             let presentation = (device, transform, width, alpha, texel_aspect, bounds);
             if overlay.card_presentation == Some(presentation) {
                 return Ok(());

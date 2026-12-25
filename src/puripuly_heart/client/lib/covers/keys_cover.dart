@@ -51,6 +51,18 @@ String qwenRegion(String id) => id.substring('alibaba_api_key_'.length);
 bool hasQwen(AppModel app) =>
     app.core.credential('alibaba_api_key_${_region(app)}')?.present ?? false;
 
+int verifiedKeys(AppModel app) {
+  final qwen = 'alibaba_api_key_${_region(app)}';
+  return (app.core.credentials.value?.entries ?? const [])
+      .where(
+        (entry) =>
+            (keyNames.containsKey(entry.id) || entry.id == qwen) &&
+            entry.present &&
+            !unproven(entry),
+      )
+      .length;
+}
+
 bool unproven(Credential? credential) =>
     credential != null &&
     credential.present &&
@@ -309,7 +321,14 @@ final class KeyCover extends CoverPage {
   CoverTone get tone => warn ? CoverTone.warn : CoverTone.plain;
 
   @override
-  Widget build(BuildContext context) => _KeySheet(page: this);
+  Widget build(BuildContext context) => KeySheet(
+    page: this,
+    credential: id,
+    title: keyName(context.app, id),
+    warn: warn,
+    then: then,
+    useLocal: useLocal,
+  );
 }
 
 String replyProblem(AppModel app, Reply reply) {
@@ -329,18 +348,41 @@ bool accepted(Reply reply) => switch (reply.operation?.status) {
   _ => false,
 };
 
-class _KeySheet extends StatefulWidget {
-  const _KeySheet({required this.page});
+class KeySheet extends StatefulWidget {
+  const KeySheet({
+    super.key,
+    required this.page,
+    required this.credential,
+    required this.title,
+    required this.warn,
+    required this.then,
+    required this.useLocal,
+    this.problem,
+    this.onOther,
+    this.onChecking,
+    this.server,
+  });
 
-  final KeyCover page;
+  final CoverPage page;
+  final String credential;
+  final String title;
+  final bool warn;
+  final VoidCallback? then;
+  final VoidCallback? useLocal;
+  final String? problem;
+  final Future<String?>? Function(String value)? onOther;
+  final ValueChanged<Future<Reply>>? onChecking;
+  final Widget? server;
 
   @override
-  State<_KeySheet> createState() => _KeySheetState();
+  State<KeySheet> createState() => _KeySheetState();
 }
 
-class _KeySheetState extends State<_KeySheet> {
+class _KeySheetState extends State<KeySheet> {
+  late final AppModel _app = context.app;
   KeyWork _work = KeyWork.idle;
   bool _again = false;
+  bool _following = false;
   int _check = 0;
   String? _problem;
   bool _open = false;
@@ -353,16 +395,48 @@ class _KeySheetState extends State<_KeySheet> {
   @override
   void initState() {
     super.initState();
+    _app.core.credentials.addListener(_follow);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
       _focus.requestFocus();
-      if (unproven(context.app.core.credential(widget.page.id))) {
+      _follow();
+      if (!_following && unproven(_credential)) {
         unawaited(_checkAgain());
       }
     });
   }
 
+  Credential? get _credential => _app.core.credential(widget.credential);
+
+  void _follow() {
+    final state = _credential?.verification;
+    if (_following) {
+      if (state == CredentialVerification.verifying) {
+        return;
+      }
+      _following = false;
+      if (state == CredentialVerification.verified) {
+        unawaited(_verified(_app, _check, close: widget.then != null));
+      } else {
+        setState(() => _work = KeyWork.idle);
+      }
+    } else if (_work == KeyWork.idle &&
+        state == CredentialVerification.verifying) {
+      _check++;
+      setState(() {
+        _following = true;
+        _work = KeyWork.verifying;
+        _again = true;
+        _problem = null;
+      });
+    }
+  }
+
   @override
   void dispose() {
+    _app.core.credentials.removeListener(_follow);
     _asking.dispose();
     _typed.dispose();
     _focus.dispose();
@@ -409,8 +483,22 @@ class _KeySheetState extends State<_KeySheet> {
       return;
     }
     _asking.stop();
+    if (widget.onOther?.call(value) case final other?) {
+      setState(() {
+        _problem = null;
+        _shown = null;
+        _put('');
+      });
+      final problem = await other;
+      if (mounted && problem != null) {
+        setState(() => _problem = problem);
+        CoverScope.of(context).shake.value++;
+      }
+      return;
+    }
     final check = ++_check;
     setState(() {
+      _following = false;
       _work = KeyWork.verifying;
       _again = false;
       _problem = null;
@@ -418,7 +506,7 @@ class _KeySheetState extends State<_KeySheet> {
       _shown = null;
     });
     final reply = await app.core.run(
-      CredentialsSetCommand(credential: widget.page.id, value: value),
+      CredentialsSetCommand(credential: widget.credential, value: value),
     );
     if (!mounted || check != _check) {
       return;
@@ -442,14 +530,16 @@ class _KeySheetState extends State<_KeySheet> {
       _work = KeyWork.verifying;
       _again = true;
     });
-    final reply = await app.core.run(
-      CredentialsVerifyCommand(credential: widget.page.id),
+    final checking = app.core.run(
+      CredentialsVerifyCommand(credential: widget.credential),
     );
+    widget.onChecking?.call(checking);
+    final reply = await checking;
     if (!mounted || check != _check) {
       return;
     }
     if (accepted(reply)) {
-      await _verified(app, check, close: widget.page.then != null);
+      await _verified(app, check, close: widget.then != null);
     } else {
       setState(() => _work = KeyWork.idle);
     }
@@ -464,8 +554,8 @@ class _KeySheetState extends State<_KeySheet> {
     if (!close || _again && _typed.text.isNotEmpty) {
       setState(() => _work = KeyWork.idle);
     } else if (CoverScope.isOpen(context)) {
-      app.nav.close(page: widget.page, wash: widget.page.warn);
-      widget.page.then?.call();
+      app.nav.close(page: widget.page, wash: widget.warn);
+      widget.then?.call();
     }
   }
 
@@ -473,12 +563,13 @@ class _KeySheetState extends State<_KeySheet> {
     final app = context.app;
     setState(() {
       _check++;
+      _following = false;
       _work = KeyWork.idle;
       _problem = null;
       _open = false;
       _shown = null;
     });
-    unawaited(app.run(CredentialsClearCommand(credential: widget.page.id)));
+    unawaited(app.run(CredentialsClearCommand(credential: widget.credential)));
   });
 
   Future<void> _look() async {
@@ -490,7 +581,7 @@ class _KeySheetState extends State<_KeySheet> {
     if (!stored) {
       return;
     }
-    final value = await revealKey(context.app, widget.page.id);
+    final value = await revealKey(context.app, widget.credential);
     if (mounted && _open && _typed.text.isEmpty) {
       setState(() {
         _open = value != null;
@@ -509,10 +600,11 @@ class _KeySheetState extends State<_KeySheet> {
     final app = context.app;
     final text = app.text;
     final page = widget.page;
-    final credential = app.core.credential(page.id);
+    final warn = widget.warn;
+    final credential = _credential;
     final present = credential?.present ?? false;
     final ink = Ink.of(context);
-    final words = page.warn ? ink.withValues(alpha: .85) : null;
+    final words = warn ? ink.withValues(alpha: .85) : null;
     final typed = _typed.text;
     final says = switch (_work) {
       _ when !_busy && typed.isNotEmpty => breakable(
@@ -523,12 +615,22 @@ class _KeySheetState extends State<_KeySheet> {
       KeyWork.verified => text('api_key.status.success'),
       KeyWork.idle =>
         _problem ??
+            widget.problem ??
             rejection(app, credential) ??
-            (present ? hiddenKey : text('api_key.status.needed')),
+            (present
+                ? hiddenKey
+                : widget.credential == 'gemini_api_key'
+                ? text('api_key.status.needed_free_tier')
+                : text('api_key.status.needed')),
     };
     return Stack(
       fit: StackFit.expand,
       children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: _focus.requestFocus,
+        ),
         Positioned(
           right: -70,
           bottom: -150,
@@ -558,11 +660,7 @@ class _KeySheetState extends State<_KeySheet> {
                       on: _work != KeyWork.idle,
                       slow: _work == KeyWork.verifying,
                       color: ink.withValues(alpha: .34),
-                      child: FitText(
-                        keyName(app, page.id),
-                        size: 150,
-                        height: 1.15,
-                      ),
+                      child: FitText(widget.title, size: 150, height: 1.15),
                     ),
                   ),
                 ),
@@ -593,9 +691,7 @@ class _KeySheetState extends State<_KeySheet> {
                             child: RevealEye(
                               open: _open,
                               size: 38,
-                              color: page.warn
-                                  ? ink.withValues(alpha: .7)
-                                  : null,
+                              color: warn ? ink.withValues(alpha: .7) : null,
                               onTap: _look,
                             ),
                           ),
@@ -615,7 +711,7 @@ class _KeySheetState extends State<_KeySheet> {
                     maxHeight: 40,
                     alignment: Alignment.bottomRight,
                     child: Entry(
-                      label: keyName(app, page.id),
+                      label: widget.title,
                       controller: _typed,
                       focusNode: _focus,
                       obscure: true,
@@ -634,6 +730,7 @@ class _KeySheetState extends State<_KeySheet> {
                     spacing: 26,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      ?widget.server,
                       KeyCap(
                         typed.isEmpty
                             ? text('api_key.action.paste')
@@ -643,15 +740,18 @@ class _KeySheetState extends State<_KeySheet> {
                         tone: KeyTone.go,
                         onTap: _paste,
                       ),
-                      if (page.id == 'openrouter_api_key')
+                      if (widget.credential == 'openrouter_api_key')
                         KeyCap(
                           text('settings.openrouter_authenticate'),
                           size: KeySize.middle,
                           width: 480,
                           onTap: () {
-                            app.nav.close(page: page, wash: page.warn);
+                            app.nav.close(page: page, wash: warn);
                             app.nav.open(
-                              SignInCover(Provider.openrouter, then: page.then),
+                              SignInCover(
+                                Provider.openrouter,
+                                then: widget.then,
+                              ),
                             );
                           },
                         ),
@@ -671,11 +771,11 @@ class _KeySheetState extends State<_KeySheet> {
                             ),
                         ],
                       ),
-                      if (present || page.useLocal != null)
+                      if (present || widget.useLocal != null)
                         Row(
                           spacing: 36,
                           children: [
-                            if (page.useLocal case final useLocal?)
+                            if (widget.useLocal case final useLocal?)
                               FlatWord(
                                 text('api_key.action.use_local'),
                                 ink: words,

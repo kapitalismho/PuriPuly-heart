@@ -190,15 +190,23 @@ class _PresetSheetState extends State<_PresetSheet> {
               ),
             ),
             Positioned(
-              left: 30,
-              right: 30,
-              top: 82,
-              bottom: 160,
+              left: 16,
+              right: 16,
+              top: 76,
+              bottom: 150,
               child: LayoutBuilder(
                 builder: (context, box) {
-                  final width = (box.maxWidth - 72) / 2;
                   final own = cells.sublist(row * 2, row * 2 + 2);
-                  final size = sharedSize(context, cells, 46, width);
+                  final pairs = cells.any((cell) => cell.length > 1);
+                  final size = sharedSize(
+                    context,
+                    [
+                      for (final cell in cells.take(2))
+                        if (cell.length < 2) cell,
+                    ],
+                    sharedSize(context, cells, pairs ? 60 : 72, box.maxWidth),
+                    box.maxWidth - LanguageCell.addRoom * 2,
+                  );
                   Widget cell(int side) => Expanded(
                     child: LanguageCell(
                       words: own[side],
@@ -207,9 +215,6 @@ class _PresetSheetState extends State<_PresetSheet> {
                       order: side,
                       row: row,
                       side: side,
-                      align: side == 0
-                          ? CrossAxisAlignment.end
-                          : CrossAxisAlignment.start,
                       canAdd: row == 0,
                       refusal: side == 0 && !(second?.applies ?? false)
                           ? second?.reason
@@ -222,12 +227,18 @@ class _PresetSheetState extends State<_PresetSheet> {
                       ),
                     ),
                   );
-                  return Row(
+                  return Column(
                     children: [
                       cell(0),
-                      const SizedBox(width: 16),
-                      SwapKey(width: 40, size: 46, onTap: () => _swap(row)),
-                      const SizedBox(width: 16),
+                      SizedBox(
+                        height: 52,
+                        child: SwapKey(
+                          width: 96,
+                          size: 52,
+                          down: true,
+                          onTap: () => _swap(row),
+                        ),
+                      ),
                       cell(1),
                     ],
                   );
@@ -396,8 +407,9 @@ class LanguageCell extends StatefulWidget {
     required this.canAdd,
     required this.refusal,
     required this.onTap,
-    this.align = CrossAxisAlignment.center,
   });
+
+  static const addRoom = 64.0;
 
   final List<String> words;
   final double size;
@@ -408,7 +420,6 @@ class LanguageCell extends StatefulWidget {
   final bool canAdd;
   final Message? refusal;
   final void Function(int index) onTap;
-  final CrossAxisAlignment align;
 
   @override
   State<LanguageCell> createState() => _LanguageCellState();
@@ -432,7 +443,7 @@ class _LanguageCellState extends State<LanguageCell>
     final roll = widget.roll;
     final swapped = roll.swapped == widget.row;
     _way = swapped ? Offset.zero : roll.direction;
-    _shift = swapped ? Offset(widget.side == 0 ? 12 : -12, 0) : Offset.zero;
+    _shift = swapped ? Offset(0, widget.side == 0 ? 12 : -12) : Offset.zero;
     _old = _way == Offset.zero ? null : old.words;
     _delay = _way == Offset.zero ? 0 : widget.order * 30;
     _motion
@@ -502,29 +513,28 @@ class _LanguageCellState extends State<LanguageCell>
 
   Widget _words(List<String> words, {required bool live}) {
     final adds = live && widget.canAdd && words.length < 2;
-    return SizedBox.expand(
-      child: Align(
-        alignment: switch (widget.align) {
-          CrossAxisAlignment.start => Alignment.centerLeft,
-          CrossAxisAlignment.end => Alignment.centerRight,
-          _ => Alignment.center,
-        },
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: adds ? CrossAxisAlignment.center : widget.align,
-          children: [
-            if (adds) SizedBox(height: widget.size + 8),
-            for (final (index, word) in words.indexed) ...[
-              if (index > 0) const SizedBox(height: 4),
-              _Word(
-                word,
-                size: widget.size,
-                onTap: live ? () => widget.onTap(index) : null,
-              ),
-            ],
-            if (adds) SizedBox(height: widget.size + 8, child: _add()),
-          ],
-        ),
+    return Center(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (adds) const SizedBox(width: LanguageCell.addRoom),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final (index, word) in words.indexed) ...[
+                  if (index > 0) const SizedBox(height: 4),
+                  _Word(
+                    word,
+                    size: widget.size,
+                    onTap: live ? () => widget.onTap(index) : null,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (adds) SizedBox(width: LanguageCell.addRoom, child: _add()),
+        ],
       ),
     );
   }
@@ -558,7 +568,7 @@ class _LanguageCellState extends State<LanguageCell>
                   horizontal: 10,
                   vertical: 6,
                 ),
-                child: Glyph(Icons$.add, size: widget.size - 4),
+                child: Glyph(Icons$.add, size: 44),
               ),
             ),
           ),

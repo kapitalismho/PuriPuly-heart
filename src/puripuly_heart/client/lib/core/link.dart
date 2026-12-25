@@ -18,6 +18,19 @@ final class Reply {
   const Reply({this.operation, this.result, this.refusal});
 
   static const lost = Reply();
+  static const rehearsed = Reply(
+    operation: Operation(
+      id: '',
+      command: '',
+      status: OperationStatus.cancelled,
+      progressPercent: null,
+      code: null,
+      message: null,
+      field: null,
+      needs: null,
+      diagnosticId: null,
+    ),
+  );
 
   final Operation? operation;
   final Map<String, Object?>? result;
@@ -320,6 +333,8 @@ final class CoreLink {
     _joining = line;
     line.write(_hello(endpoint));
   }
+
+  void refresh() => _line?.write(const Sync());
 
   void _receive(_Line line, String text, Completer<bool> joined) {
     final json = jsonDecode(text) as Map<String, Object?>;

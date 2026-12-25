@@ -1,6 +1,6 @@
 [package]
 name = "puripuly-heart-voice-input"
-version = "2.14.0"
+version = "3.0.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 publish = false
@@ -15,6 +15,17 @@ serde_json = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-numerics = "0.3.1"
+windows = { version = "0.62", features = [
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+] }
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3"

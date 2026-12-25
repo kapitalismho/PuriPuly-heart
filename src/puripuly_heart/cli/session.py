@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 from collections import deque
+from contextlib import suppress
 from typing import Any, Protocol
 from uuid import uuid4
 
@@ -91,6 +92,7 @@ class ClientSession:
         self._direct: deque[dict[str, Any]] = deque()
         self._levels: dict[str, Any] = {}
         self._wake = asyncio.Event()
+        self._posted = asyncio.Event()
         self._closing = False
         self._farewell = False
 
@@ -100,6 +102,7 @@ class ClientSession:
 
     def post(self, message: dict[str, Any]) -> None:
         self._direct.append(message)
+        self._posted.set()
         self._wake.set()
 
     def post_levels(self, channel: str, sample: dict[str, Any]) -> None:
@@ -148,7 +151,9 @@ class ClientSession:
             if len(self._direct) > MAX_PENDING:
                 raise _SlowClient
             if self._direct:
-                self._service.flush()
+                self._posted.clear()
+                if any(message["type"] != "accepted" for message in self._direct):
+                    self._service.flush()
                 pending, self._direct = self._direct, deque()
                 welcome = pending[0]["type"] == "welcome"
                 if welcome:
@@ -164,7 +169,9 @@ class ClientSession:
                 await self._write({"type": "levels", "channels": levels})
             delay = next_state - loop.time()
             if delay > 0:
-                await asyncio.sleep(delay)
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(self._posted.wait(), delay)
+                    continue
             await self._write_state()
             next_state = loop.time() + STATE_INTERVAL
 

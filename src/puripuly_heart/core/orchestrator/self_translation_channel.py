@@ -81,6 +81,7 @@ from puripuly_heart.core.stt.recognition_units import (
     recognition_transcript,
 )
 from puripuly_heart.core.vad.gating import SpeechChunk, SpeechEnd, SpeechStart, VadEvent
+from puripuly_heart.core.vad.pause_evidence import PauseEvidence
 from puripuly_heart.domain.events import (
     SelfTurnPresentation,
     STTErrorEvent,
@@ -152,6 +153,7 @@ class _AcousticContinuation:
     timeout_task: asyncio.Task[None] | None = None
     silence_samples: int = 0
     preview_attempt: int = 0
+    pause: PauseEvidence = field(default_factory=PauseEvidence)
     resumed_speech_samples: int = 0
     pretranslation: tuple[STTProviderTurnIdentity, UUID] | None = None
 
@@ -299,6 +301,8 @@ class SelfTranslationChannelOwner:
                 source_identity=source_identity,
                 recognition_scope=recognition_scope,
             )
+            if owned is not None:
+                self._observe_local_block(owned, vad_event, speech_observed=True)
         if isinstance(vad_event, SpeechChunk) and low_latency_mode:
             resume_overlay_resync_buffer = self._maybe_confirm_resume(
                 vad_event,
@@ -357,7 +361,7 @@ class SelfTranslationChannelOwner:
             await self.local_asr_runtime.handle_vad_event("self", vad_event)
         else:
             if isinstance(vad_event, SpeechEnd) and low_latency_mode:
-                owned = self._continue_recognition(owned)
+                owned = self._confirm_preview(self._continue_recognition(owned), vad_event)
             await self.local_asr_runtime.handle_owned_vad_event("self", owned)
         if isinstance(vad_event, SpeechEnd):
             await self.local_asr_runtime.commit_handoff("self")
@@ -367,12 +371,24 @@ class SelfTranslationChannelOwner:
         ):
             await self._sync_overlay_active_self(resume_overlay_resync_buffer)
 
+    def _observe_local_block(
+        self, owned: OwnedVadEvent, event: SpeechStart | SpeechChunk, *, speech_observed: bool
+    ) -> _AcousticContinuation | None:
+        if owned.segment.settings.provider_id not in LOCAL_OFFLINE_PROVIDERS:
+            return None
+        observation = self._acoustic_continuations.get(owned.segment.identity)
+        if observation is not None:
+            observation.pause.observe(
+                event.chunk,
+                probability=event.speech_probability,
+                speech_observed=speech_observed,
+            )
+        return observation
+
     def _observe_local_pause(self, owned: OwnedVadEvent, chunk: SpeechChunk) -> OwnedVadEvent:
         segment = owned.segment
         settings = segment.settings
-        if settings.provider_id not in LOCAL_OFFLINE_PROVIDERS:
-            return owned
-        observation = self._acoustic_continuations.get(segment.identity)
+        observation = self._observe_local_block(owned, chunk, speech_observed=chunk.speech_observed)
         if observation is None:
             return owned
         samples = chunk.chunk.size
@@ -403,6 +419,7 @@ class SelfTranslationChannelOwner:
             return owned
         observation.preview_attempt += 1
         observation.resumed_speech_samples = 0
+        observation.pause.begin_early_recognition()
         hangover_chunks = math.ceil(settings.vad_hangover_ms * rate / (1000 * samples))
         remaining = hangover_chunks * samples - observation.silence_samples
         return replace(
@@ -431,6 +448,18 @@ class SelfTranslationChannelOwner:
                 is_current=lambda: self.merge_buffer is buffer,
             ),
         )
+
+    def _confirm_preview(self, owned: OwnedVadEvent, end: SpeechEnd) -> OwnedVadEvent:
+        observation = self._acoustic_continuations.get(owned.segment.identity)
+        if (
+            observation is None
+            or end.reason != "silence"
+            or not observation.preview_attempt
+            or observation.resumed_speech_samples
+            or not observation.pause.only_silence_followed()
+        ):
+            return owned
+        return replace(owned, confirmed_preview_attempt=observation.preview_attempt)
 
     def _can_pretranslate(self) -> bool:
         config = self.config_snapshot().value

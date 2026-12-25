@@ -46,6 +46,7 @@ from puripuly_heart.providers.stt.local_decode import (
     LocalDecodeFailure,
     LocalDecodeJob,
 )
+from puripuly_heart.providers.stt.local_preview import LocalPreviewResult, LocalPreviewText
 
 DEFAULT_LOCAL_ASR_NUM_THREADS = 2
 LOCAL_ASR_SAMPLE_RATE_HZ = 16000
@@ -210,6 +211,9 @@ class LocalOfflineSTTBackend(STTBackend):
         async with self._decode_lock:
             return await self._decode_owned(samples_f32)
 
+    async def decode_command_f32(self, samples_f32: np.ndarray, terms: tuple[str, ...]) -> str:
+        return await self.decode_f32(samples_f32)
+
     async def _decode_owned(self, samples_f32: np.ndarray) -> str:
         raise NotImplementedError
 
@@ -222,6 +226,7 @@ class LocalOfflineSTTSession(STTBackendSession):
     backend: LocalOfflineSTTBackend
     decode_start_after: asyncio.Event | None = field(default=None, repr=False)
     projection: STTSessionProjection = LEGACY_STT_SESSION_PROJECTION
+    command_terms: tuple[str, ...] = field(init=False, default=(), repr=False)
     _buffer_f32: list[np.ndarray] = field(init=False, repr=False)
     _continuation: SegmentContinuation | None = field(init=False, default=None, repr=False)
     _continuation_audio: LocalContinuationAudio = field(init=False, repr=False)
@@ -237,6 +242,9 @@ class LocalOfflineSTTSession(STTBackendSession):
     _summary_logged: bool = field(init=False, default=False, repr=False)
     _decode_coordinator: LocalDecodeCoordinator = field(init=False, repr=False)
     _preview_task: asyncio.Task[None] | None = field(init=False, default=None, repr=False)
+    _preview_result: LocalPreviewResult = field(
+        init=False, default_factory=LocalPreviewResult, repr=False
+    )
     _events_started: bool = field(init=False, default=False, repr=False)
     _failure_handoff_safe: bool = field(init=False, default=False, repr=False)
     _handoff_complete: asyncio.Event = field(init=False, repr=False)
@@ -296,12 +304,16 @@ class LocalOfflineSTTSession(STTBackendSession):
             return
         self._buffer_f32.append(samples.copy())
 
+    def use_command_terms(self, terms: tuple[str, ...]) -> None:
+        self.command_terms = terms
+
     async def begin_turn(self, request: STTProviderTurnRequest) -> None:
         if self._closed or self._stopping or not self._decode_coordinator.accepting:
             raise RuntimeError("local STT session is unavailable")
         self._event_projection.begin(request)
         self._buffer_f32.clear()
         self._continuation = None
+        self._preview_result.clear()
 
     async def send_turn_audio(
         self,
@@ -369,6 +381,7 @@ class LocalOfflineSTTSession(STTBackendSession):
             return
         samples = self._buffered_samples()
         self._buffer_f32[:] = [samples]
+        started_at = self.backend.decode_clock()
         try:
             text = await self.backend.decode_f32(samples)
         except (RuntimeError, OSError) as exc:
@@ -376,8 +389,25 @@ class LocalOfflineSTTSession(STTBackendSession):
                 "Local preview skipped: %s (%s)", self.backend.provider_id, type(exc).__name__
             )
             return
+        if projection.channel == "self":
+            audio_ms = _sample_count_duration_ms(samples.size, self.backend.sample_rate_hz)
+            inference_ms = (self.backend.decode_clock() - started_at) * 1000.0
+            self._observe_decode_speed(inference_ms / audio_ms)
+            if projection.active_identity == identity:
+                self._preview_result.finish(
+                    LocalPreviewText(
+                        identity,
+                        attempt,
+                        text.strip(),
+                        audio_ms=audio_ms,
+                        inference_ms=inference_ms,
+                    )
+                )
         if not self._stopping:
             projection.put_local_preview(identity, text, attempt=attempt)
+
+    def confirm_preview(self, identity: STTProviderTurnIdentity, *, attempt: int) -> None:
+        self._preview_result.confirm(identity, attempt)
 
     def continue_from(
         self, identity: STTProviderTurnIdentity, continuation: SegmentContinuation
@@ -403,6 +433,13 @@ class LocalOfflineSTTSession(STTBackendSession):
             identity.segment.segment_id, samples_f32, self._continuation
         )
         self._continuation = None
+        preview = self._preview_result.confirmed
+        if preview is not None and joined is None:
+            self._record_decode(preview.audio_ms, preview.inference_ms, result="early")
+            self._terminalize_scoped(
+                identity, outcome="final", text=preview.text, from_preview=True
+            )
+            return
         job = self._decode_coordinator.enqueue_job(
             samples_f32 if joined is None else joined.audio, copy_samples=False, joined=joined
         )
@@ -479,6 +516,7 @@ class LocalOfflineSTTSession(STTBackendSession):
         retire: bool = False,
         exception: BaseException | None = None,
         continued_segment_ids: tuple[UUID, ...] = (),
+        from_preview: bool = False,
     ) -> None:
         if not self._event_projection.can_terminal(identity):
             return
@@ -503,6 +541,7 @@ class LocalOfflineSTTSession(STTBackendSession):
                 failure_retryable=self.backend.decode_failure_retryable(exception),
                 failure_resource_id=getattr(exception, "failure_resource_id", None),
                 continued_segment_ids=continued_segment_ids,
+                from_preview=from_preview,
                 failure_diagnostics=(
                     recognition_failure_diagnostics(
                         exception,
@@ -539,24 +578,35 @@ class LocalOfflineSTTSession(STTBackendSession):
         self._decode_coordinator.enqueue(samples_f32)
 
     async def _decode_samples(self, samples_f32: np.ndarray) -> str:
+        if self.command_terms:
+            return await self.backend.decode_command_f32(samples_f32, self.command_terms)
         return await self.backend.decode_f32(samples_f32)
+
+    def _observe_decode_speed(self, rtf: float) -> None:
+        self._recent_rtf = rtf if self._recent_rtf is None else (self._recent_rtf + rtf) / 2
+
+    def _record_decode(
+        self, audio_ms: float, inference_ms: float, *, result: str, queue_wait_ms: float = 0.0
+    ) -> None:
+        self._utterances += 1
+        self._total_audio_ms += audio_ms
+        self._total_inference_ms += inference_ms
+        self._total_rtf += inference_ms / audio_ms
+        self._log_attempt(
+            audio_ms=audio_ms,
+            inference_ms=inference_ms,
+            queue_wait_ms=queue_wait_ms,
+            result=result,
+        )
 
     async def _handle_decode_completion(self, completion: LocalDecodeCompletion) -> None:
         text = completion.text
         audio_ms = completion.job.audio_ms
         inference_ms = completion.inference_ms
         if audio_ms > 0:
-            rtf = inference_ms / audio_ms
-            self._utterances += 1
-            self._total_audio_ms += audio_ms
-            self._total_inference_ms += inference_ms
-            self._total_rtf += rtf
-            self._recent_rtf = rtf if self._recent_rtf is None else (self._recent_rtf + rtf) / 2
-            self._log_attempt(
-                audio_ms=audio_ms,
-                inference_ms=inference_ms,
-                queue_wait_ms=completion.queue_wait_ms,
-                result="success",
+            self._observe_decode_speed(inference_ms / audio_ms)
+            self._record_decode(
+                audio_ms, inference_ms, result="success", queue_wait_ms=completion.queue_wait_ms
             )
         sequence = completion.job.sequence
         joined = completion.job.joined

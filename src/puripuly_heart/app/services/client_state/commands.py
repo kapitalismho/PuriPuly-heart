@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from puripuly_heart.app.message_catalog import known_message
 from puripuly_heart.app.ports.client_messages import Message, Need, UnavailableReason, message
+from puripuly_heart.app.ports.provider_verifier import ProviderCredentialVerificationOutcome
 from puripuly_heart.app.services.agent_chat.provider_setup import (
     ACCOUNT_SETUP_ACTIONS,
     PROVIDER_SETUPS,
@@ -35,6 +36,7 @@ from puripuly_heart.config.settings_vnext.preset_projection import (
 from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
 from puripuly_heart.config.translation_values import TranslationModel
 from puripuly_heart.core.language import get_stt_compatibility_warning
+from puripuly_heart.core.storage.secrets import forget_observed_secrets
 from puripuly_heart.core.stt.custom import bump_custom_stt_secret_generation
 
 if TYPE_CHECKING:
@@ -122,6 +124,7 @@ class ClientCommands:
         self._control = service.control
         self._opened: dict[str, object] = {}
         self._sign_in_call: Call | None = None
+        self._replacing: dict[str, Verification] = {}
         self._placing: set[str] = set()
         self._dictation_lock = asyncio.Lock()
         self.handlers: dict[str, Handler] = {
@@ -272,6 +275,7 @@ class ClientCommands:
     async def _translation(self, call: Call) -> Outcome:
         application = self._application
         if call.arguments["enabled"]:
+            forget_observed_secrets()
             if application.chatgpt_sign_in_required():
                 return Outcome(
                     "action_required",
@@ -542,19 +546,67 @@ class ClientCommands:
             return Outcome("rejected", code="unknown_credential", message=_failed())
         if not value:
             return Outcome("rejected", code="empty_credential", message=_failed())
+        provider = VERIFIED_PROVIDERS.get(key)
+        self._replacing.pop(key, None)
+        if provider is not None and (kept := self._kept_secret(key, value)) is not None:
+            return await self._replace(call, key, provider, value, kept)
         self._service.verifications.pop(key, None)
         saved = await self._save_secret(call, key, value)
         if saved.status in _NOT_APPLIED or saved.status == "persistence_failed":
-            return Outcome(
-                saved.status,
-                code=saved.code,
-                message=message("operation.save_failed"),
-                diagnostic_id=saved.diagnostic_id,
-            )
-        provider = VERIFIED_PROVIDERS.get(key)
+            return _save_failed(saved)
         if provider is None:
             return saved
         return await self._verify(key, provider, value)
+
+    def _kept_secret(self, key: str, value: str) -> str | None:
+        saved = self._service.saved_secret(key)
+        return saved if saved and saved != value else None
+
+    async def _replace(self, call: Call, key: str, provider: str, value: str, kept: str) -> Outcome:
+        service = self._service
+        before = service.verifications.get(key)
+        checking = self._replacing[key] = Verification("verifying")
+        service.set_verification(key, checking)
+
+        def settle(state: Verification | None) -> None:
+            if self._replacing.get(key) is checking:
+                del self._replacing[key]
+            if service.verifications.get(key) is checking:
+                service.set_verification(key, state)
+
+        restored = before if before is not None and before.state == "failed" else None
+        try:
+            outcome = await self._application.verify_api_key(provider, value)
+            if self._replacing.get(key) is not checking or not service.is_current_secret(key, kept):
+                settle(None)
+                return Outcome("cancelled", code="replaced")
+            if outcome.status != "verified":
+                self._tell_chat(provider, outcome)
+                settle(restored)
+                return _verification_failed("failed", outcome, provider)
+            saved = await self._save_secret(call, key, value)
+            if saved.status in _NOT_APPLIED or saved.status == "persistence_failed":
+                settle(restored)
+                return _save_failed(saved)
+            if service.is_current_secret(key, value):
+                self._application.persist_api_key_verification(provider, value, True)
+        except BaseException:
+            settle(restored)
+            raise
+        self._tell_chat(provider, outcome)
+        settle(None)
+        return Outcome()
+
+    def _tell_chat(self, provider: str, outcome: ProviderCredentialVerificationOutcome) -> None:
+        owner = self._service.chat.owner
+        if owner is not None:
+            verified = outcome.status == "verified"
+            owner.key_verification_completed(
+                provider,
+                verified,
+                None if verified else outcome.error_text or "verification_failed",
+                outcome.diagnostics,
+            )
 
     async def _verify(self, key: str, provider: str, value: str) -> Outcome:
         service = self._service
@@ -569,26 +621,13 @@ class ClientCommands:
             return Outcome("cancelled", code="replaced")
         verified = outcome.status == "verified"
         self._application.persist_api_key_verification(provider, value, verified)
-        if self._service.chat.owner is not None:
-            self._service.chat.owner.key_verification_completed(
-                provider,
-                verified,
-                None if verified else outcome.error_text or "verification_failed",
-                outcome.diagnostics,
-            )
+        self._tell_chat(provider, outcome)
         if verified:
             service.set_verification(key, None)
             return Outcome()
-        text = message(verification_failure_message(outcome, provider))
-        service.set_verification(key, Verification("failed", text))
-        return Outcome(
-            "degraded",
-            code="verification_failed",
-            message=text,
-            diagnostic_id=(
-                outcome.diagnostics.diagnostic_id if outcome.diagnostics is not None else None
-            ),
-        )
+        failed = _verification_failed("degraded", outcome, provider)
+        service.set_verification(key, Verification("failed", failed.message))
+        return failed
 
     async def _verify_saved(self, key: str) -> Outcome:
         provider = VERIFIED_PROVIDERS.get(key)
@@ -613,6 +652,7 @@ class ClientCommands:
         key = call.arguments["credential"]
         if not self._service.known_credential(key):
             return Outcome("rejected", code="unknown_credential", message=_failed())
+        self._replacing.pop(key, None)
         outcome = await self._save_secret(call, key, "")
         if outcome.status not in _NOT_APPLIED:
             self._service.set_verification(key, None)
@@ -638,6 +678,7 @@ class ClientCommands:
                 code="in_progress",
                 message=message("dashboard.managed_auth_pending"),
             )
+        forget_observed_secrets()
         login: dict[str, Any] = {"provider": provider}
         if provider == "qq":
             identity = str(arguments.get("qq_identity") or "").strip()
@@ -855,19 +896,38 @@ class ClientCommands:
         owner = self._service.chat.owner
         if owner is None:
             return
-        application = self._application
         owner.bind_verification_providers(frozenset(PROVIDER_SETUPS))
         owner.bind_navigation(self._navigate)
         owner.bind_setup_actions(self._activate_setup)
         owner.bind_secure_entry(
             AgentSecureEntryController(
                 save=self._save_from_chat,
-                verify=application.verify_api_key,
-                persist_verification=application.persist_api_key_verification,
+                verify=self._verify_from_chat,
+                persist_verification=self._persist_from_chat,
             )
         )
 
     async def _save_from_chat(self, key: str, value: str) -> bool:
+        return self._kept_secret(key, value) is not None or await self._store_from_chat(key, value)
+
+    async def _verify_from_chat(
+        self, provider: str, value: str
+    ) -> ProviderCredentialVerificationOutcome:
+        key = PROVIDER_SETUPS[provider].secret_key.value
+        outcome = await self._application.verify_api_key(provider, value)
+        if (
+            outcome.status == "verified"
+            and self._kept_secret(key, value) is not None
+            and not await self._store_from_chat(key, value)
+        ):
+            raise RuntimeError("secret_save_rejected")
+        return outcome
+
+    def _persist_from_chat(self, provider: str, value: str, verified: bool) -> None:
+        if self._service.is_current_secret(PROVIDER_SETUPS[provider].secret_key.value, value):
+            self._application.persist_api_key_verification(provider, value, verified)
+
+    async def _store_from_chat(self, key: str, value: str) -> bool:
         saved = await self._application.persist_provider_secret_change(key, value)
         self._service.verifications.pop(key, None)
         self._service.credentials_changed()
@@ -1079,6 +1139,28 @@ def _derived(call: Call, arguments: dict[str, Any], suffix: str) -> Call:
 
 def _failed() -> Message:
     return message("operation.failed")
+
+
+def _save_failed(saved: Outcome) -> Outcome:
+    return Outcome(
+        saved.status,
+        code=saved.code,
+        message=message("operation.save_failed"),
+        diagnostic_id=saved.diagnostic_id,
+    )
+
+
+def _verification_failed(
+    status: str, outcome: ProviderCredentialVerificationOutcome, provider: str
+) -> Outcome:
+    return Outcome(
+        status,
+        code="verification_failed",
+        message=message(verification_failure_message(outcome, provider)),
+        diagnostic_id=(
+            outcome.diagnostics.diagnostic_id if outcome.diagnostics is not None else None
+        ),
+    )
 
 
 def _chat_unavailable() -> Outcome:

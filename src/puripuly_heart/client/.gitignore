@@ -5,3 +5,6 @@
 /build/
 !/lib/
 !/windows/runner/runner.exe.manifest
+
+# FVM Version Cache
+.fvm/

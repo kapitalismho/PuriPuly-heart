@@ -24,7 +24,7 @@ final class AppKeys {
   }
 
   void _pointer(PointerEvent event) {
-    if (event is! PointerDownEvent || app.firstRun.value) {
+    if (event is! PointerDownEvent || app.shut) {
       return;
     }
     if (event.buttons & kBackMouseButton != 0) {
@@ -40,7 +40,7 @@ final class AppKeys {
   }
 
   KeyEventResult _key(KeyEvent event) {
-    if (event is KeyUpEvent || app.firstRun.value) {
+    if (event is KeyUpEvent || app.shut) {
       return KeyEventResult.ignored;
     }
     final field = _field;
@@ -138,11 +138,19 @@ final class AppKeys {
       return null;
     }
     if (key == LogicalKeyboardKey.escape) {
-      return () => nav.covers.isEmpty && nav.fold == null && nav.aside == null
+      return () => nav.covers.isEmpty && nav.fold == null
           ? (nav.place == Place.hub ? null : nav.go(Place.hub))
           : nav.up();
     }
     if (nav.covers.isNotEmpty) {
+      final leaf = switch (key) {
+        LogicalKeyboardKey.pageDown => 1,
+        LogicalKeyboardKey.pageUp => -1,
+        _ => 0,
+      };
+      if (nav.top?.onTurn case final turn? when leaf != 0) {
+        return () => turn(leaf);
+      }
       final step = _way(key);
       final scope = FocusManager.instance.primaryFocus?.nearestScope;
       final writing = field != null && field.textEditingValue.text.isNotEmpty;
@@ -150,7 +158,10 @@ final class AppKeys {
           ? null
           : () => aim(scope, step.dx, step.dy);
     }
-    if (key == LogicalKeyboardKey.tab && !shift && nav.place == Place.dash) {
+    if (key == LogicalKeyboardKey.tab &&
+        !shift &&
+        (nav.place == Place.dash ||
+            nav.place == Place.chat && (app.entryFocus?.hasFocus ?? false))) {
       return app.swapOwnLanguages;
     }
     if (field == null || field.widget.maxLines == 1) {
@@ -164,9 +175,12 @@ final class AppKeys {
       if (step != 0 && nav.place.pages > 1) {
         return () => nav.turn(step);
       }
+      if (step > 0 && nav.place == Place.about) {
+        return app.showIntro;
+      }
     }
     if (field == null &&
-        (nav.place == Place.dash || nav.place == Place.chat) &&
+        nav.place == Place.chat &&
         (event.character?.trim().isNotEmpty ?? false)) {
       app.entryFocus?.requestFocus();
     }

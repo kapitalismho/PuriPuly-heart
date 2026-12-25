@@ -138,7 +138,7 @@ from puripuly_heart.core.openrouter.openrouter_credentials import (
 from puripuly_heart.core.openrouter.openrouter_handoff import mark_founder_letter_shown
 from puripuly_heart.core.qq_auth_diagnostics import exception_fields, log_qq_auth
 from puripuly_heart.core.runtime.oauth import OAuthRuntime
-from puripuly_heart.core.storage.secrets import SecretStore
+from puripuly_heart.core.storage.secrets import SecretObservation, SecretStore
 
 HardwareFingerprintProvider = Callable[[], str | Awaitable[str]]
 DiscordOAuthListenerFactory = Callable[[], DiscordOAuthLoopbackListener]
@@ -923,6 +923,9 @@ class ManagedAuthRuntimeAdapter:
     runtime_presence_provider: ManagedAuthRuntimePresenceProvider
     ingress_provider: ManagedAuthIngressProvider
     installation_auth: InstallationAuth = field(default_factory=InstallationAuth)
+    _observed_key: SecretObservation[bool] = field(
+        init=False, default_factory=SecretObservation, repr=False
+    )
 
     async def logout_local_managed(self, provider: str) -> dict[str, object]:
         if provider not in {"qq", "discord"}:
@@ -1315,12 +1318,12 @@ class ManagedAuthRuntimeAdapter:
     def _observe_local_managed_key(
         self, settings: AppSettingsVNext, *, selected: bool
     ) -> bool | None:
-        try:
+        def observe() -> bool:
             secrets = self.secret_store_factory(
                 settings.intent.secrets,
                 config_path=self.config_path,
             )
-            if not selected:
+            if config is None:
                 return any(
                     isinstance(value := secrets.get(key), str) and bool(value.strip())
                     for key in (
@@ -1329,13 +1332,21 @@ class ManagedAuthRuntimeAdapter:
                     )
                 )
             resolution = resolve_openrouter_credentials(
-                build_openrouter_credential_runtime_config_from_vnext(settings),
+                config,
                 secrets=secrets,
                 request_intent="TRANS",
             )
+            return resolution.api_key is not None
+
+        try:
+            config = (
+                build_openrouter_credential_runtime_config_from_vnext(settings)
+                if selected
+                else None
+            )
+            return self._observed_key.read((settings.intent.secrets, config), observe)
         except Exception:
             return None
-        return resolution.api_key is not None
 
 
 def _managed_trial(

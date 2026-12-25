@@ -7,6 +7,7 @@ import '../app/model.dart';
 import '../app/stage.dart';
 import '../core/protocol.dart';
 import '../covers/voice_cover.dart';
+import '../ui/covered.dart';
 import '../ui/fonts.dart';
 import '../ui/gesture_art.dart';
 import '../ui/icons.dart';
@@ -60,7 +61,7 @@ class VoiceScreen extends StatefulWidget {
 class _VoiceScreenState extends State<VoiceScreen>
     with TickerProviderStateMixin {
   late final AppModel _app = context.app;
-  late final _hold = AnimationController(vsync: this, duration: holdCycle);
+  late final _hold = EndlessMotion(vsync: this, duration: holdCycle);
   late final _turn = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 640),
@@ -102,6 +103,11 @@ class _VoiceScreenState extends State<VoiceScreen>
     _app.core.voiceControl.addListener(_heard);
     _app.live.addListener(_changed);
     _play();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _app.preview?.voice(notice: _introduce, replay: _replay);
+      }
+    });
   }
 
   @override
@@ -122,7 +128,7 @@ class _VoiceScreenState extends State<VoiceScreen>
 
   void _play() {
     if (_on && _exampleTimer == null) {
-      _hold.repeat();
+      _hold.play();
       _exampleTimer = Timer.periodic(const Duration(seconds: 4), (_) {
         setState(() => _example++);
       });
@@ -130,7 +136,7 @@ class _VoiceScreenState extends State<VoiceScreen>
       _exampleTimer!.cancel();
       _exampleTimer = null;
       _hold
-        ..stop()
+        ..rest()
         ..value = 0;
     }
   }
@@ -186,18 +192,20 @@ class _VoiceScreenState extends State<VoiceScreen>
     } else if (settings.flag(_guideKey)) {
       _app.change({_enabled: true});
     } else {
-      _app.nav.open(
-        VoiceNotice(
-          right: () => _right,
-          landing: _landing,
-          onAccept: () {
-            _example = 0;
-            _app.change({_enabled: true, _guideKey: true});
-          },
-        ),
-      );
+      _introduce();
     }
   }
+
+  void _introduce() => _app.nav.open(
+    VoiceNotice(
+      right: () => _right,
+      landing: _landing,
+      onAccept: () {
+        _example = 0;
+        _app.change({_enabled: true, _guideKey: true});
+      },
+    ),
+  );
 
   void _replay() {
     final phrases = voicePhrases(_app.text);

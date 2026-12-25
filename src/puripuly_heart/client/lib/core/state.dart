@@ -305,11 +305,21 @@ final class CoreState {
   final conversation = Items<ConversationEntry>();
   final chatMessages = Items<ChatMessage>();
   late final SettingsModel settings = SettingsModel(
-    (changes) => link.run('settings.apply', {
+    (changes) => _ask('settings.apply', {
       'changes': changes,
     }, revision: () => settings.revision),
-    (changes) => link.run('settings.preview', {'changes': changes}),
+    (changes) => _ask('settings.preview', {'changes': changes}),
   );
+  bool rehearsing = false;
+
+  Future<Reply> _ask(
+    String name,
+    Map<String, Object?> arguments, {
+    int? Function()? revision,
+    void Function(String id)? started,
+  }) => rehearsing
+      ? Future.value(Reply.rehearsed)
+      : link.run(name, arguments, revision: revision, started: started);
 
   FieldRule? rule(String field) =>
       settings.rule(field) ?? choices.value?.fields[field];
@@ -338,7 +348,7 @@ final class CoreState {
     void Function(String id)? started,
   }) {
     settings.flush();
-    return link.run(
+    return _ask(
       name,
       arguments,
       revision: () => settings.revision,

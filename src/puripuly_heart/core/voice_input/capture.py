@@ -15,7 +15,7 @@ from puripuly_heart.core.self_capture import SelfCaptureSessionConfig
 
 from .authority import VoiceInputEvent, VoiceInputIdentity
 from .microphone import CommandMicrophone, SharedMicrophone
-from .recognition import CommandRecording, recognize_command
+from .recognition import CommandAudio, CommandRecording, recognize_command
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +24,7 @@ class VoiceCommandOutcome:
     identity: VoiceInputIdentity
     reason: str | None = None
     text: str | None = None
+    audio: CommandAudio | None = field(default=None, compare=False)
 
     def metadata(self) -> dict[str, object]:
         return dict(
@@ -122,7 +123,13 @@ class VoiceCommandCapture:
                     turn.sealed_deadline = asyncio.get_running_loop().call_later(
                         90, self._retire, turn, "failed", "sealed_timeout"
                     )
-                    self._emit(VoiceCommandOutcome("capture_ended", identity))
+                    self._emit(
+                        VoiceCommandOutcome(
+                            "capture_ended",
+                            identity,
+                            audio=turn.audio.measured(turn.request.provider_id),
+                        )
+                    )
                 else:
                     self._retire(turn, "failed", "microphone_not_ready")
         elif turn is not None and turn.identity == identity:

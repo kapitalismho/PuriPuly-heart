@@ -51,7 +51,7 @@ if mode == 'initial-backlog':
     args.actions.with_suffix('.complete').touch()
 for command in sys.stdin:
     data = json.loads(command)
-    if data.get('type') == 'haptic':
+    if 'type' in data:
         with args.actions.with_suffix('.haptics').open('a', encoding='utf-8') as log:
             log.write(command)
         continue
@@ -158,30 +158,35 @@ async def rig(monkeypatch, tmp_path: Path):
                 pytest.fail("voice input child survived runtime shutdown")
 
 
-async def test_pulse_writes_one_haptic_command_per_cue_to_running_worker(rig, tmp_path):
+async def test_haptics_and_text_reach_the_running_worker_in_order(rig, tmp_path):
     await rig.runtime.configure(enabled=True, hand="right")
     for cue in ("ready", "applied", "check"):
-        assert rig.runtime.pulse(cue) is None
+        rig.runtime.pulse(cue)
+    rig.runtime.show_text(("말하기", "마이크 문제"), "ko")
+    rig.runtime.show_text((), "ko")
     log = tmp_path / "actions.haptics"
     async with asyncio.timeout(3):
-        while not log.exists() or len(log.read_text(encoding="utf-8").splitlines()) < 3:
+        while not log.exists() or len(log.read_text(encoding="utf-8").splitlines()) < 5:
             await asyncio.sleep(0.005)
-    assert log.read_text(encoding="utf-8").splitlines() == [
-        '{"type":"haptic","cue":"ready"}',
-        '{"type":"haptic","cue":"applied"}',
-        '{"type":"haptic","cue":"check"}',
+    assert [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] == [
+        {"type": "haptic", "cue": "ready"},
+        {"type": "haptic", "cue": "applied"},
+        {"type": "haptic", "cue": "check"},
+        {"type": "notice", "lines": ["말하기", "마이크 문제"], "locale": "ko"},
+        {"type": "notice", "lines": [], "locale": "ko"},
     ]
     assert rig.children[0].returncode is None
 
 
 async def test_pulse_is_noop_without_running_worker(rig, monkeypatch):
     calls = []
-    monkeypatch.setattr(transport, "send_haptic", lambda child, cue: calls.append((child, cue)))
+    monkeypatch.setattr(transport, "send_command", lambda child, sent: calls.append((child, sent)))
     runtime = rig.runtime
     runtime.pulse("ready")
+    runtime.show_text(("text",), "en")
     await runtime.configure(enabled=True)
     runtime.pulse("applied")
-    assert [(child is rig.children[0], cue) for child, cue in calls] == [(True, "applied")]
+    assert [(child is rig.children[0], sent["cue"]) for child, sent in calls] == [(True, "applied")]
     with pytest.raises(ValueError, match="invalid haptic cue"):
         runtime.pulse("other")
     await runtime.configure(enabled=False)

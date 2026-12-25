@@ -1,14 +1,17 @@
 #include "app_window.h"
 
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <flutter/standard_method_codec.h>
 #include <flutter_windows.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <cmath>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "folder_dialog.h"
 #include "resource.h"
@@ -24,7 +27,16 @@ constexpr const wchar_t kClassName[] = L"PuriPulyHeartWindow";
 constexpr UINT kCheckOrder = WM_APP + 1;
 constexpr UINT kLeave = WM_APP + 2;
 constexpr UINT_PTR kForceExitTimer = 1;
+constexpr UINT_PTR kCoveredTimer = 2;
+constexpr UINT kCoverMs = 1000;
+constexpr UINT kUncoverMs = 100;
 constexpr UINT kForceExitMs = 30000;
+constexpr UINT_PTR kTouchpadTimer = 1;
+constexpr UINT kTouchpadMs = 14;
+constexpr DWORD_PTR kTouchpadRestMs = 3000;
+constexpr double kScreenWidth = 2560;
+constexpr double kScreenHeight = 1440;
+constexpr double kSmallest = 0.75;
 
 AppWindow *g_order_watcher = nullptr;
 
@@ -51,6 +63,48 @@ void MakeTransparent(HWND window) {
   const DWORD square = 1;
   ::DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &square,
                           sizeof(square));
+}
+
+LRESULT CALLBACK TrackTouchpad(HWND view, UINT message, WPARAM wparam,
+                               LPARAM lparam, UINT_PTR id, DWORD_PTR used) {
+  if (message == DM_POINTERHITTEST) {
+    ::SetWindowSubclass(view, TrackTouchpad, id, ::GetTickCount64());
+    ::SetTimer(view, kTouchpadTimer, kTouchpadMs, nullptr);
+  } else if (message == WM_TIMER && wparam == kTouchpadTimer) {
+    POINT cursor;
+    if (::GetCursorPos(&cursor) && ::WindowFromPoint(cursor) == view) {
+      ::SetWindowSubclass(view, TrackTouchpad, id, ::GetTickCount64());
+    } else if (::GetTickCount64() - used > kTouchpadRestMs) {
+      ::KillTimer(view, kTouchpadTimer);
+    }
+  } else if (message == WM_NCDESTROY) {
+    ::RemoveWindowSubclass(view, TrackTouchpad, id);
+  }
+  return ::DefSubclassProc(view, message, wparam, lparam);
+}
+
+bool Cloaked(HWND window) {
+  DWORD cloaked = 0;
+  return SUCCEEDED(::DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked,
+                                           sizeof(cloaked))) &&
+         cloaked != 0;
+}
+
+bool PlayingVr() {
+  const HANDLE processes = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (processes == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  PROCESSENTRY32W process = {};
+  process.dwSize = sizeof(process);
+  bool found = false;
+  for (BOOL more = ::Process32FirstW(processes, &process); more && !found;
+       more = ::Process32NextW(processes, &process)) {
+    found = ::_wcsicmp(process.szExeFile, L"VRChat.exe") == 0 ||
+            ::_wcsicmp(process.szExeFile, L"vrserver.exe") == 0;
+  }
+  ::CloseHandle(processes);
+  return found;
 }
 
 double MonitorScale(HMONITOR monitor) {
@@ -131,8 +185,11 @@ SIZE AppWindow::Fitting(HMONITOR monitor, RECT *work) const {
   info.cbSize = sizeof(info);
   ::GetMonitorInfoW(monitor, &info);
   *work = info.rcWork;
+  const RECT &screen = info.rcMonitor;
+  const double share = std::min((screen.right - screen.left) / kScreenWidth,
+                                (screen.bottom - screen.top) / kScreenHeight);
   const double scale =
-      std::min({MonitorScale(monitor),
+      std::min({std::max(share, MonitorScale(monitor) * kSmallest),
                 static_cast<double>(work->right - work->left) / kWidth,
                 static_cast<double>(work->bottom - work->top) / kHeight});
   return SIZE{static_cast<LONG>(std::lround(kWidth * scale)),
@@ -158,7 +215,7 @@ void AppWindow::Refit(const RECT &wanted) {
   ::GetCursorPos(&cursor);
   LONG left = wanted.left;
   LONG top = wanted.top;
-  if (::PtInRect(&wanted, cursor)) {
+  if (dragging_ && ::PtInRect(&wanted, cursor)) {
     left = cursor.x - ::MulDiv(cursor.x - wanted.left, size.cx,
                                wanted.right - wanted.left);
     top = cursor.y - ::MulDiv(cursor.y - wanted.top, size.cy,
@@ -167,8 +224,24 @@ void AppWindow::Refit(const RECT &wanted) {
     left = std::clamp(left, work.left, work.right - size.cx);
     top = std::clamp(top, work.top, work.bottom - size.cy);
   }
+  const bool settling = std::exchange(settling_, true);
   ::SetWindowPos(window_, nullptr, left, top, size.cx, size.cy,
                  SWP_NOZORDER | SWP_NOACTIVATE);
+  settling_ = settling;
+}
+
+void AppWindow::MatchMonitor() {
+  if (kind_ != WindowKind::kApp || settling_ || ::IsIconic(window_)) {
+    return;
+  }
+  RECT area;
+  ::GetWindowRect(window_, &area);
+  RECT work;
+  const SIZE size =
+      Fitting(::MonitorFromRect(&area, MONITOR_DEFAULTTONEAREST), &work);
+  if (size.cx != area.right - area.left || size.cy != area.bottom - area.top) {
+    Refit(area);
+  }
 }
 
 bool AppWindow::Create() {
@@ -209,6 +282,9 @@ bool AppWindow::Create() {
   view_ = controller_->view()->GetNativeWindow();
   ::SetParent(view_, window_);
   ::MoveWindow(view_, 0, 0, area.right, area.bottom, TRUE);
+  if (::SetWindowSubclass(view_, TrackTouchpad, 0, 0)) {
+    ::KillTimer(view_, kTouchpadTimer);
+  }
   if (!captions) {
     ::SetFocus(view_);
     controller_->engine()->SetNextFrameCallback([this]() {
@@ -216,6 +292,7 @@ bool AppWindow::Create() {
       Activate();
     });
     controller_->ForceRedraw();
+    ::SetTimer(window_, kCoveredTimer, kCoverMs, nullptr);
   }
   return true;
 }
@@ -263,6 +340,9 @@ LRESULT AppWindow::Handle(UINT message, WPARAM wparam,
       if (wparam == kForceExitTimer) {
         ::TerminateProcess(::GetCurrentProcess(), 1);
       }
+      if (wparam == kCoveredTimer) {
+        CheckCovered();
+      }
       return 0;
     case WM_DESTROY:
       WatchOrder(false);
@@ -294,7 +374,17 @@ LRESULT AppWindow::Handle(UINT message, WPARAM wparam,
         ::MoveWindow(view_, 0, 0, LOWORD(lparam), HIWORD(lparam), TRUE);
       }
       return 0;
+    case WM_MOVE:
+      if (!dragging_) {
+        MatchMonitor();
+      }
+      return 0;
+    case WM_ENTERSIZEMOVE:
+      dragging_ = true;
+      return 0;
     case WM_EXITSIZEMOVE:
+      MatchMonitor();
+      dragging_ = false;
       if (!::IsIconic(window_)) {
         Tell("moved");
       }
@@ -302,6 +392,7 @@ LRESULT AppWindow::Handle(UINT message, WPARAM wparam,
     case WM_ACTIVATE:
       if (view_ != nullptr && LOWORD(wparam) != WA_INACTIVE) {
         ::SetFocus(view_);
+        CheckCovered();
       }
       return 0;
     case WM_ERASEBKGND:
@@ -410,6 +501,58 @@ std::vector<HWND> AppWindow::TopmostAhead() const {
   return ahead;
 }
 
+bool AppWindow::Covered() const {
+  if (Cloaked(window_)) {
+    return true;
+  }
+  struct Search {
+    HWND own;
+    HRGN seen;
+    bool covered = false;
+  };
+  RECT area;
+  ::GetWindowRect(window_, &area);
+  Search search{window_, ::CreateRectRgnIndirect(&area)};
+  ::EnumWindows(
+      [](HWND other, LPARAM data) -> BOOL {
+        auto *search = reinterpret_cast<Search *>(data);
+        if (other == search->own) {
+          return FALSE;
+        }
+        constexpr LONG_PTR see_through = WS_EX_LAYERED | WS_EX_TRANSPARENT;
+        RECT area;
+        if (!::IsWindowVisible(other) || ::IsIconic(other) ||
+            (::GetWindowLongPtrW(other, GWL_EXSTYLE) & see_through) != 0 ||
+            ::GetWindowRgnBox(other, &area) != ERROR || Cloaked(other) ||
+            FAILED(::DwmGetWindowAttribute(other, DWMWA_EXTENDED_FRAME_BOUNDS,
+                                           &area, sizeof(area)))) {
+          return TRUE;
+        }
+        const HRGN hidden = ::CreateRectRgnIndirect(&area);
+        search->covered = ::CombineRgn(search->seen, search->seen, hidden,
+                                       RGN_DIFF) == NULLREGION;
+        ::DeleteObject(hidden);
+        return !search->covered;
+      },
+      reinterpret_cast<LPARAM>(&search));
+  ::DeleteObject(search.seen);
+  return search.covered;
+}
+
+void AppWindow::CheckCovered() {
+  if (kind_ != WindowKind::kApp || channel_ == nullptr ||
+      ::IsIconic(window_) || !::IsWindowVisible(window_)) {
+    return;
+  }
+  const bool covered = Covered();
+  if (covered != covered_) {
+    covered_ = covered;
+    ::SetTimer(window_, kCoveredTimer, covered ? kUncoverMs : kCoverMs,
+               nullptr);
+    channel_->InvokeMethod("covered", std::make_unique<Value>(covered));
+  }
+}
+
 void AppWindow::CheckOrder() {
   order_pending_ = false;
   const bool others = others_moved_;
@@ -498,6 +641,9 @@ void AppWindow::HandleCall(
     const auto folder =
         PickFolder(window_, text == nullptr ? L"" : Utf16FromUtf8(*text));
     result->Success(folder ? Value(Utf8FromUtf16(folder->c_str())) : Value());
+    return;
+  } else if (name == "playing") {
+    result->Success(Value(PlayingVr()));
     return;
   } else if (name == "bounds") {
     result->Success(Bounds());

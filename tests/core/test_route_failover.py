@@ -286,7 +286,7 @@ async def test_timeout_starts_alternate_at_secondary_trigger_and_promotes() -> N
 
     assert result.text == "alt"
     assert provider.active_route_name == "alternate"
-    assert provider.route_last_switch_reason == "timeout_4s"
+    assert provider.route_last_switch_reason == "timeout"
     assert alternate.calls == 1
     await provider.close()
     assert primary.cancelled.is_set()

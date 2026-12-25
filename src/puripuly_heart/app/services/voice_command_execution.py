@@ -209,8 +209,8 @@ class VoiceCommandExecution:
         self._tasks: set[asyncio.Task] = set()
         self.last: dict | None = None
 
-    def authorize(self, identity: VoiceInputIdentity | None) -> None:
-        self.retire("superseded" if identity else "input_retired")
+    def authorize(self, identity: VoiceInputIdentity | None, reason: str = "input_retired") -> None:
+        self.retire("superseded" if identity else reason)
         self.identity = identity
         self.reason = None
         self.revision = self.control._current_revision()

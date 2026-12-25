@@ -27,7 +27,7 @@ struct ProbeLog;
 impl Diagnostics for ProbeLog {
     fn authority(&mut self, a: &Authority<'_>, profile: &str) {
         let input_profile = a.property(vr::ETrackedDeviceProperty_Prop_InputProfilePath_String);
-        println!("scene_pid={} compositor_focus_pid={} app_key=steam.app.438100 dashboard=closed controller_index={} controller_type={profile} input_profile={input_profile:?}", a.scene_pid, a.scene_pid, a.controller);
+        println!("dashboard=closed controller_index={} controller_type={profile} input_profile={input_profile:?}", a.controller);
     }
 
     fn registered(&mut self) {
@@ -120,8 +120,8 @@ fn sample(authority: &Authority<'_>, input: &mut Input<'_>, limit: Duration) -> 
     let start = Instant::now();
     let mut previous = None;
     let mut evidence = Evidence::default();
-    println!("operator: keep VRChat focused; hold each step about half a second: both up, Trigger only, both down, Grip only, both up");
-    println!("operator: keep second hand idle during the sequence and note any VRChat overlap separately");
+    println!("operator: keep the dashboard closed; hold each step about half a second: both up, Trigger only, both down, Grip only, both up");
+    println!("operator: keep second hand idle during the sequence and note any overlap with the running game separately");
     while start.elapsed() < limit {
         authority.check()?;
         let (trigger, grip) = input.update(authority.controller)?;
@@ -152,12 +152,11 @@ fn finish_sampling(
     out: &mut impl Write,
     result: ProbeResult<bool>,
     input: &Input<'_>,
-    scene_pid: u32,
     hand: &str,
 ) -> ExitCode {
     let status = match result {
         Ok(true) => {
-            let _ = writeln!(out, "status=ORDERED_ACTION_SEQUENCE_OBSERVED scene_pid={scene_pid} hand={hand} correlate_with_physical_operator=true");
+            let _ = writeln!(out, "status=ORDERED_ACTION_SEQUENCE_OBSERVED hand={hand} correlate_with_physical_operator=true");
             ExitCode::SUCCESS
         }
         Ok(false) => {
@@ -216,7 +215,7 @@ fn run() -> ProbeResult<ExitCode> {
     authority.check()?;
     let mut input = Input::setup(&session, selected, &manifest_path()?, &mut ProbeLog)?;
     let result = sample(&authority, &mut input, Duration::from_secs(seconds));
-    Ok(finish_sampling(&mut io::stdout().lock(), result, &input, authority.scene_pid, hand))
+    Ok(finish_sampling(&mut io::stdout().lock(), result, &input, hand))
 }
 
 fn main() -> ExitCode {
@@ -251,7 +250,7 @@ mod tests {
     fn receipt(api: &vr::VR_IVRInput_FnTable, result: ProbeResult<bool>) -> (ExitCode, String) {
         let input = Input { api, set: Default::default(), trigger: 1, grip: 2, haptic: 3 };
         let mut output = Vec::new();
-        let status = finish_sampling(&mut output, result, &input, 12, "left");
+        let status = finish_sampling(&mut output, result, &input, "left");
         (status, String::from_utf8(output).unwrap())
     }
 

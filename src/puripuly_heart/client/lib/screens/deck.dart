@@ -458,7 +458,7 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
 
   void _swap(int row) {
     if (row == 0) {
-      _app.swapOwnLanguages();
+      unawaited(_app.swapOwnLanguages());
       return;
     }
     _expect();
@@ -1046,12 +1046,14 @@ class SwapKey extends StatelessWidget {
     required this.size,
     required this.onTap,
     this.ink,
+    this.down = false,
   });
 
   final double width;
   final double size;
   final VoidCallback? onTap;
   final Color? ink;
+  final bool down;
 
   @override
   Widget build(BuildContext context) {
@@ -1062,7 +1064,7 @@ class SwapKey extends StatelessWidget {
         onTap: onTap,
         radius: 12,
         label: context.app.text('dashboard.swap_languages'),
-        builder: (context, hover, down) => OverflowBox(
+        builder: (context, hover, _) => OverflowBox(
           alignment: Alignment.centerLeft,
           maxWidth: math.max(width, size),
           child: Center(
@@ -1071,7 +1073,10 @@ class SwapKey extends StatelessWidget {
               opacity: hover ? 1 : (ink == null ? .6 : .5),
               child: InkFade(
                 color: hover ? tones.primary : ink ?? tones.label,
-                child: DrawnIcon(Drawn.arrow, size: size),
+                child: RotatedBox(
+                  quarterTurns: down ? 1 : 0,
+                  child: DrawnIcon(Drawn.arrow, size: size),
+                ),
               ),
             ),
           ),

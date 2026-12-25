@@ -130,6 +130,7 @@ def test_vad_gating_buffers_candidate_until_commit_threshold():
     chunks = [start.chunk] + [event.chunk for event in events[1:] if isinstance(event, SpeechChunk)]
 
     assert isinstance(start, SpeechStart)
+    assert [event.speech_probability for event in events] == [0.9, 0.9, 0.9]
     assert start.pre_roll.shape[0] == 1024
     assert np.allclose(start.pre_roll[:512], 0.0)
     assert np.allclose(start.pre_roll[512:], 1.0)

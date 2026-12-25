@@ -841,7 +841,7 @@ wheels = [
 
 [[package]]
 name = "puripuly-heart"
-version = "2.14.0"
+version = "3.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },

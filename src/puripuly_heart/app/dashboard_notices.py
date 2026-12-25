@@ -104,7 +104,6 @@ class NoticeInputs:
     local_asr_model_id: str | None = None
     gpu: GpuDashboardNotice | None = None
     managed_gemma: ManagedGemmaDashboardNotice | None = None
-    overlay_fallback: bool = False
     vrchat_osc: bool = False
     overlay_peer: OverlayPeerConsumerContract | None = None
 
@@ -242,15 +241,6 @@ def capture_notices(inputs: NoticeInputs) -> dict[str, CaptureNotice]:
         ),
         "gpu": gpu_capture_notice(inputs.gpu),
         "managed_gemma": managed_gemma_capture_notice(inputs.managed_gemma),
-        "overlay_fallback": (
-            CaptureNotice(
-                message("dashboard.overlay_session_fallback_desktop"),
-                "info",
-                ("dashboard.overlay_session_fallback_desktop",),
-            )
-            if inputs.overlay_fallback
-            else None
-        ),
         "vrchat_osc": (
             CaptureNotice(
                 message("dashboard.vrchat_osc_disabled"),

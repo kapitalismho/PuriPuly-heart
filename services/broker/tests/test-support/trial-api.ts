@@ -145,7 +145,7 @@ export async function postDiscordStart(
 export async function postDiscordIssue(
   env: TestBrokerEnv,
   body: object | string,
-  options: { headers?: Record<string, string> } = {},
+  options: { headers?: Record<string, string>; executionCtx?: TestExecutionContext } = {},
 ): Promise<Response> {
   return app.request(
     'http://broker.test/v1/providers/openrouter/discord/issue',
@@ -158,5 +158,6 @@ export async function postDiscordIssue(
       body: typeof body === 'string' ? body : JSON.stringify(body),
     },
     env,
+    options.executionCtx,
   );
 }

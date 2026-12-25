@@ -136,7 +136,11 @@ unsafe extern "C" fn absolute(handle: u64, _: openvr_sys::ETrackingUniverseOrigi
 
 unsafe extern "C" fn texel_aspect(_: u64, value: f32) -> openvr_sys::EVROverlayError {
     assert!(value.is_finite() && value > 0.0);
-    0
+    if value <= 0.0001 {
+        openvr_sys::EVROverlayError_VROverlayError_InvalidParameter
+    } else {
+        0
+    }
 }
 
 unsafe extern "C" fn texture_bounds(_: u64, bounds: *mut openvr_sys::VRTextureBounds_t) -> openvr_sys::EVROverlayError {
@@ -605,6 +609,26 @@ fn missing_invalid_or_replaced_handgrips_cancel_and_require_fresh_ready_grip() {
         assert!(step(770).grab, "{interruption}");
         LEGACY.with(|calls| calls.borrow_mut().interaction_distance = Some(0.121));
         assert!(step(790).pull, "{interruption}");
+    }
+}
+
+#[test]
+fn a_card_pulled_by_a_few_micrometres_is_still_presented() {
+    CALLS.with(|calls| *calls.borrow_mut() = Calls::default());
+    let mut api = api();
+    let session = session(&mut api);
+    let mut card = OpenVrOverlay::in_session(&session, "photo.card.sliver").unwrap();
+    let transform = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    let height = 0.45 * 9.0 / 16.0;
+    for pulled in [1e-7, 5e-6, 2e-5, 1e-3] {
+        let extent = pulled / 0.12;
+        let width = 0.45 * extent;
+        card.set_card_presentation(Some(1), transform, width, 0.1, width / height, [0.0, 0.0, extent, 1.0])
+            .unwrap();
     }
 }
 

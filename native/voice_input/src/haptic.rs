@@ -46,30 +46,6 @@ impl HapticPulse {
     };
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Command {
-    Haptic(HapticCue),
-}
-
-pub fn parse_command(line: &str) -> Result<Command, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(line).map_err(|error| format!("invalid stdin command: {error}"))?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| "invalid stdin command".to_owned())?;
-    match object.get("type").and_then(serde_json::Value::as_str) {
-        Some("haptic") => {
-            let cue = object
-                .get("cue")
-                .and_then(serde_json::Value::as_str)
-                .and_then(HapticCue::parse)
-                .ok_or_else(|| "invalid haptic cue".to_owned())?;
-            Ok(Command::Haptic(cue))
-        }
-        _ => Err("unsupported stdin command".into()),
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct Schedule {
     active: Option<Active>,
@@ -127,34 +103,6 @@ impl Schedule {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parses_supported_haptic_commands_and_rejects_invalid_input() {
-        assert_eq!(
-            parse_command("{\"type\":\"haptic\",\"cue\":\"ready\"}\n"),
-            Ok(Command::Haptic(HapticCue::Ready))
-        );
-        assert_eq!(
-            parse_command(" {\"cue\": \"applied\", \"type\": \"haptic\"} "),
-            Ok(Command::Haptic(HapticCue::Applied))
-        );
-        assert_eq!(
-            parse_command("{\"type\":\"haptic\",\"cue\":\"check\"}"),
-            Ok(Command::Haptic(HapticCue::Check))
-        );
-        for invalid in [
-            "",
-            "not json",
-            "[]",
-            "{}",
-            "{\"type\":\"haptic\"}",
-            "{\"type\":\"haptic\",\"cue\":\"other\"}",
-            "{\"type\":\"other\",\"cue\":\"ready\"}",
-            "{\"type\":\"haptic\",\"cue\":1}",
-        ] {
-            assert!(parse_command(invalid).is_err(), "{invalid:?}");
-        }
-    }
 
     #[test]
     fn cue_patterns_have_distinct_short_soft_pulse_counts() {

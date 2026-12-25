@@ -29,7 +29,11 @@ from puripuly_heart.core.chatgpt.session import (
     ChatGptSession,
 )
 from puripuly_heart.core.diagnostics import DIAGNOSTIC_RECORD_ATTRIBUTE, normalize_diagnostic
-from puripuly_heart.core.storage.secrets import EncryptedFileSecretStore, InMemorySecretStore
+from puripuly_heart.core.storage.secrets import (
+    EncryptedFileSecretStore,
+    InMemorySecretStore,
+    forget_observed_secrets,
+)
 
 WINDOWS_CREDENTIAL_MANAGER_MAX_CHARS = 1280
 REAL_ACCESS_TOKEN_LENGTH = 2105
@@ -138,6 +142,47 @@ async def test_terminal_refresh_failure_signs_out_but_keeps_registration() -> No
     assert store.get(CHATGPT_CLIENT_ID_SECRET) == "oaiapp_client"
     assert session.login_hint() == "u@example.com"
     await session.close()
+
+
+def test_status_reads_storage_again_only_after_a_write_a_failure_or_a_request(
+    tmp_path: Path,
+) -> None:
+    opened = 0
+    broken = False
+    path = tmp_path / "secrets.json"
+
+    def store() -> EncryptedFileSecretStore:
+        nonlocal opened
+        opened += 1
+        if broken:
+            raise OSError("locked")
+        return EncryptedFileSecretStore(path, passphrase="synthetic")
+
+    session = ChatGptSession(secret_store=store)
+
+    assert [session.status().signed_in for _ in range(3)] == [False] * 3
+    assert opened == 1
+
+    writer = EncryptedFileSecretStore(path, passphrase="synthetic")
+    writer.set(CHATGPT_CLIENT_ID_SECRET, "oaiapp_client")
+    writer.set(CHATGPT_REFRESH_TOKEN_SECRET, "r0")
+    assert session.status().signed_in is True
+    writer.delete(CHATGPT_REFRESH_TOKEN_SECRET)
+    assert session.status().signed_in is False
+
+    signed_out = path.read_text(encoding="utf-8")
+    writer.set(CHATGPT_REFRESH_TOKEN_SECRET, "r1")
+    assert session.status().signed_in is True
+    path.write_text(signed_out, encoding="utf-8")
+    assert session.status().signed_in is True
+    forget_observed_secrets()
+    assert session.status().signed_in is False
+
+    broken = True
+    forget_observed_secrets()
+    assert session.status().signed_in is None
+    broken = False
+    assert session.status().signed_in is False
 
 
 async def test_signed_out_session_requires_reauthorization() -> None:

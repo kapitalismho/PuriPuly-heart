@@ -572,7 +572,7 @@ async function appendRuntimeAudit(
     .run();
 }
 
-async function appendRuntimeAuditBestEffort(
+export async function appendRuntimeAuditBestEffort(
   db: D1Database,
   input: Parameters<typeof appendRuntimeAudit>[1],
 ): Promise<void> {

@@ -55,6 +55,7 @@ import {
   type ManagedChildKeyCleanupResult,
 } from './openrouter-management';
 import { deriveManagedOpenRouterUserId } from './openrouter-user-id';
+import { usEgressFetch } from './us-egress';
 import {
   QQ_MANAGED_ENTITLEMENT_STALE_ISSUING_POLICY,
   type QqManagedEntitlementRecord,
@@ -266,6 +267,7 @@ export async function issueQqManagedEntitlement(
       issueRef: issueMetadata.issueRef,
       expiresAt,
       limitUsd: issueBudgetUsd,
+      fetchImpl: usEgressFetch(c.env),
       ...(boundOperation && boundAttemptIndex !== null
         ? {
             keyName: providerKeyNameForOperationAttempt(
@@ -295,6 +297,7 @@ export async function issueQqManagedEntitlement(
       managementApiKey: c.env.OPENROUTER_MANAGEMENT_API_KEY,
       guardrailId: c.env.OPENROUTER_MANAGED_GUARDRAIL_ID,
       keyHash: childKey.hash,
+      fetchImpl: usEgressFetch(c.env),
     });
 
     if (input.deliveryAckSupported === true) {
@@ -611,6 +614,7 @@ export async function executeQqResumeIssuance(
       expiresAt,
       limitUsd: issueBudgetUsd,
       keyName: providerKeyNameForOperationAttempt(operation.operation_id, 'qq', input.attemptIndex),
+      fetchImpl: usEgressFetch(c.env),
     });
     const attached = await attachManagedCredentialToQqReservation(db, {
       qqSubjectRef,
@@ -626,6 +630,7 @@ export async function executeQqResumeIssuance(
       managementApiKey: c.env.OPENROUTER_MANAGEMENT_API_KEY,
       guardrailId: c.env.OPENROUTER_MANAGED_GUARDRAIL_ID,
       keyHash: childKey.hash,
+      fetchImpl: usEgressFetch(c.env),
     });
     const pending = await markQqReservationDeliveryPending(db, {
       qqSubjectRef,

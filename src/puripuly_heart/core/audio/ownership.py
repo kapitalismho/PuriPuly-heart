@@ -221,6 +221,7 @@ class OwnedVadEvent:
     self_source: SelfSourceCapture | None = field(default=None, compare=False, repr=False)
     preview_attempt: int = 0
     preview_budget_ms: int = 0
+    confirmed_preview_attempt: int = 0
     continuation: SegmentContinuation | None = None
 
 

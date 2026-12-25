@@ -9,7 +9,7 @@ This policy covers the PuriPuly app and project-operated servers. External servi
 2. Audio, translation, and integrations
 
 - Local models process data on your device. External recognition sends audio; external translation sends text and necessary context. Selected services and custom servers receive their configured authentication information. Their retention and training policies apply.
-- New installations select Bilibili's no-key Index-Translate 35B API at index-translate.bilibili.com. Requests are sent only for translations, and an ordinary translation may send the same request twice. If the service is unavailable, that translation fails and the selection stays unchanged. Free availability is not guaranteed.
+- New installations select Bilibili's no-key Index-Translate 35B API at index-translate.bilibili.com. When translation is turned on, the app may send a short fixed test phrase, without your text, to check that 35B responds. Other requests are sent only for translations, and an ordinary translation may send the same request more than once. The request also goes to the 9B model on the same API while the app checks whether 35B is responding, or when 35B is slow or unavailable. If both are unavailable, that translation fails. The selection stays unchanged. Free availability is not guaranteed.
 - Managed translation goes to OpenRouter and its inference provider with a user reference, not through the project's authentication server. Choose local models or disable the feature to avoid external processing.
 - VRChat context can include participant counts, not names or raw logs. OSC sends subtitles and controls to the configured destination and discovers and advertises services on the local network during automatic connection. Its default destination is local; Settings lets you change or disable it.
 
@@ -33,7 +33,9 @@ Credentials are stored in Windows Credential Manager or encrypted files. Removin
 
 Assistant requests
 
-Puri starts when you send a message, without a separate consent dialog. To classify a request, the project's relay sends your current message, excerpts of up to four recent messages, and short task summaries directly to Google's Gemini Decision 2. If Google is unavailable, the same data may go through OpenRouter to Perplexity's Decider V1.3.
+Opening the Puri chat connects to the project's Broker and relay in advance so your first message is faster. These requests carry the app version but no message, installation identifier, or credential; as with any connection, the servers see your IP address.
+
+Puri itself starts when you send a message, without a separate consent dialog. To classify a request, the project's relay sends your current message, excerpts of up to four recent messages, and short task summaries through OpenRouter to Perplexity's Decider V1.3. If Decider is unavailable, the same data may go directly to Google's Gemini Decision 2.
 
 Replies come from OpenAI's Terra. If Terra reaches the daily routing threshold or is unavailable, Meta's Muse Ember 1.1 may reply through OpenRouter. Reply providers receive messages, necessary conversation/tool history, and allowlisted app-state and diagnostic summaries. If a free OpenRouter offering is unavailable, the same model's paid offering may be used on the project's account. Voice transcripts, translations, audio, raw logs, complete settings, and keys are not automatically included.
 
@@ -48,10 +50,10 @@ OpenAI store:false does not mean Zero Data Retention. According to its data cont
 - Special retention controls require provider approval.
 https://developers.openai.com/api/docs/guides/your-data
 
-Google (classification) uses the free Gemini API tier: inputs and outputs may be used to improve Google products and read by human reviewers, and are kept for 55 days for abuse monitoring and required legal disclosures. Do not send personal, sensitive, or confidential information.
+Google (fallback classification) uses the free Gemini API tier: inputs and outputs may be used to improve Google products and read by human reviewers, and are kept for 55 days for abuse monitoring and required legal disclosures. Do not send personal, sensitive, or confidential information.
 https://aistudio.google.com/docs/terms
 
-OpenRouter (fallback) requests are sent with data_collection: deny, and Muse requests with store:false; neither guarantees zero retention. The free Decider endpoint is listed as not training on or retaining prompts. Muse may be hosted by Meta (30-day prompt retention) or Google Vertex (no routine retention, but abuse-monitoring retention is possible); neither is listed as training on prompts. Hosts and terms can change.
+OpenRouter (primary classification and fallback replies) requests are sent with data_collection: deny, and Muse requests with store:false; neither guarantees zero retention. The free Decider endpoint is listed as not training on or retaining prompts. Muse may be hosted by Meta (30-day prompt retention) or Google Vertex (no routine retention, but abuse-monitoring retention is possible); neither is listed as training on prompts. Hosts and terms can change.
 https://openrouter.ai/docs/guides/privacy/data-collection
 
 Voluntary support reports

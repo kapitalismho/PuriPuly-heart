@@ -9,7 +9,7 @@
 2. 音訊、翻譯與整合
 
 - 本機模型在裝置上處理資料。外部語音辨識會傳送音訊；外部翻譯會傳送文字及必要脈絡。所選服務及自訂伺服器會收到為其設定的驗證資訊，並適用各自的保留及訓練政策。
-- 新安裝選擇 Bilibili 在 index-translate.bilibili.com 提供的免金鑰 Index-Translate 35B API。僅在翻譯時傳送請求，一般翻譯可能將同一請求傳送兩次。服務無法使用時，該次翻譯失敗，所選服務保持不變。不保證免費可用。
+- 新安裝選擇 Bilibili 在 index-translate.bilibili.com 提供的免金鑰 Index-Translate 35B API。開啟翻譯時，應用程式可能傳送一段不含使用者文字的簡短固定測試語句，以確認 35B 是否回應。其他請求僅在翻譯時傳送，一般翻譯可能將同一請求傳送多次。在確認 35B 是否正常回應時，或 35B 回應緩慢或無法使用時，請求也會傳送到同一 API 的 9B 模型。兩者都無法使用時，該次翻譯失敗。所選服務保持不變。不保證免費可用。
 - 代管翻譯會連同使用者參照值傳送至 OpenRouter 及其推論供應商，不經過專案驗證伺服器。選擇本機模型或關閉相應功能可避免外部處理。
 - VRChat 脈絡可能包含參與人數，但不含姓名或原始日誌。OSC 向設定的目標傳送字幕及控制資訊，自動連線時會在區域網路中探索及公告服務。預設目標位於本機；可在設定中變更或關閉。
 
@@ -33,7 +33,9 @@ Discord、QQ 及代管服務會處理驗證資料、帳號參照值、安裝/裝
 
 助理請求
 
-Puri 在您傳送訊息時啟動，無需獨立的同意對話框。為了分類請求，專案的 relay 會將目前訊息、最多四則近期訊息的摘錄及簡短任務摘要直接傳送至 Google 的 Gemini Decision 2。Google 無法使用時，相同資料可能經由 OpenRouter 傳送至 Perplexity 的 Decider V1.3。
+開啟 Puri 聊天時，應用程式會預先連線至專案的 Broker 和 relay，以便更快處理第一則訊息。這些請求僅包含應用程式版本，不包含訊息、安裝識別碼或憑證；與任何連線一樣，伺服器會得知您的 IP 位址。
+
+Puri 本身在您傳送訊息時啟動，無需獨立的同意對話框。為了分類請求，專案的 relay 會將目前訊息、最多四則近期訊息的摘錄及簡短任務摘要經由 OpenRouter 傳送至 Perplexity 的 Decider V1.3。Decider 無法使用時，相同資料可能直接傳送至 Google 的 Gemini Decision 2。
 
 回覆由 OpenAI 的 Terra 產生。Terra 達到每日路由門檻或無法使用時，Meta 的 Muse Ember 1.1 可能經由 OpenRouter 回覆。回覆模型會收到訊息、必要的對話/工具歷史，以及列入允許清單的應用程式狀態和診斷摘要。OpenRouter 免費服務無法使用時，可能以專案帳戶使用同一模型的付費服務。不會自動包含語音轉寫、翻譯、音訊、原始日誌、完整設定或金鑰。
 
@@ -48,10 +50,10 @@ OpenAI 的 store:false 不等於 Zero Data Retention。依據其資料控制說�
 - 特殊保留控制需供應商核准。
 https://developers.openai.com/api/docs/guides/your-data
 
-Google（分類）使用免費的 Gemini API 層級：輸入和輸出可能用於改善 Google 產品並由人工審查員閱讀，並會為濫用監控和法定揭露保留 55 天。請勿傳送個人、敏感或機密資訊。
+Google（備援分類）使用免費的 Gemini API 層級：輸入和輸出可能用於改善 Google 產品並由人工審查員閱讀，並會為濫用監控和法定揭露保留 55 天。請勿傳送個人、敏感或機密資訊。
 https://aistudio.google.com/docs/terms
 
-傳送至 OpenRouter（備援路徑）的請求附帶 data_collection: deny，Muse 請求附帶 store:false，但均不保證零保留。免費 Decider 端點標示為不以提示訓練、也不保留提示。Muse 可能由 Meta（提示保留 30 天）或 Google Vertex（無例行保留，但可能為濫用監控保留）託管，兩者均未標示以提示訓練。託管方和條款可能變更。
+傳送至 OpenRouter（主要分類和備援回覆）的請求附帶 data_collection: deny，Muse 請求附帶 store:false，但均不保證零保留。免費 Decider 端點標示為不以提示訓練、也不保留提示。Muse 可能由 Meta（提示保留 30 天）或 Google Vertex（無例行保留，但可能為濫用監控保留）託管，兩者均未標示以提示訓練。託管方和條款可能變更。
 https://openrouter.ai/docs/guides/privacy/data-collection
 
 自願支援報告

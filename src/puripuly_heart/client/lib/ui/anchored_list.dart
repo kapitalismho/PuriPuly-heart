@@ -8,12 +8,14 @@ class AnchoredList extends StatefulWidget {
     super.key,
     required this.ids,
     required this.builder,
+    this.onReached,
     this.gap = 0,
     this.padding = EdgeInsets.zero,
   });
 
   final List<String> ids;
   final Widget Function(BuildContext context, String id) builder;
+  final void Function({required bool newest, required bool oldest})? onReached;
   final double gap;
   final EdgeInsets padding;
 
@@ -65,6 +67,10 @@ class _AnchoredListState extends State<AnchoredList> {
   }
 
   bool _scrolled(ScrollNotification notification) {
+    widget.onReached?.call(
+      newest: _resting,
+      oldest: _position.pixels >= _position.maxScrollExtent - 1,
+    );
     if (!_due &&
         (notification is ScrollEndNotification ||
             _anchor == null && !_resting)) {

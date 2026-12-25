@@ -1591,6 +1591,8 @@ class ScopedRecognitionEngine:
                 )
             if owned.continuation is not None and isinstance(session, STTContinuationSession):
                 session.continue_from(turn.identity, owned.continuation)
+            if owned.confirmed_preview_attempt and isinstance(session, STTLocalPreviewSession):
+                session.confirm_preview(turn.identity, attempt=owned.confirmed_preview_attempt)
             sent = await self._run_write(
                 session,
                 turn,
@@ -2304,9 +2306,12 @@ class ScopedRecognitionEngine:
         return True
 
     @staticmethod
-    def _continuation_suffix(terminal: STTProviderTurnTerminal | STTProviderInputTerminal) -> str:
-        if isinstance(terminal, STTProviderTurnTerminal) and terminal.continued_segment_ids:
-            return f" continued_segments={len(terminal.continued_segment_ids)}"
+    def _local_decode_suffix(terminal: STTProviderTurnTerminal | STTProviderInputTerminal) -> str:
+        if isinstance(terminal, STTProviderTurnTerminal):
+            if terminal.continued_segment_ids:
+                return f" continued_segments={len(terminal.continued_segment_ids)}"
+            if terminal.from_preview:
+                return " from_preview=1"
         return ""
 
     def _seal_recognition_units(self, seal_reason: str) -> str:
@@ -3238,7 +3243,7 @@ class ScopedRecognitionEngine:
                     if terminal.outcome == "submitted"
                     and turn.seal_reason is not None
                     and turn.identity.provider_epoch_id == self._provider_epoch_id
-                    else self._continuation_suffix(terminal)
+                    else self._local_decode_suffix(terminal)
                 ),
             )
             if (

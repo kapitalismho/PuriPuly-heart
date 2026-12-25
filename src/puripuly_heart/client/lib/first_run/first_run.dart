@@ -8,9 +8,12 @@ import 'package:flutter/widgets.dart';
 
 import '../app/model.dart';
 import '../app/covers.dart';
+import '../app/nav.dart';
+import '../app/passage.dart';
 import '../app/shell.dart';
 import '../core/language_order.dart';
 import '../screens/deck.dart';
+import '../ui/covered.dart';
 import '../ui/fit_text.dart';
 import '../ui/fonts.dart';
 import '../ui/icons.dart';
@@ -25,9 +28,10 @@ import 'timeline.dart';
 enum _Phase { waiting, playing, asking }
 
 class FirstRun extends StatefulWidget {
-  const FirstRun({super.key, required this.dashboard});
+  const FirstRun({super.key, required this.dashboard, required this.returning});
 
   final GlobalKey dashboard;
+  final bool returning;
 
   @override
   State<FirstRun> createState() => _FirstRunState();
@@ -38,11 +42,11 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   static const _longestStep = 50.0;
 
   late final AppModel _app = context.app;
+  late final _passage = Passage.of(context);
   late final _ticker = createTicker(_tick);
-  late final _fade = AnimationController(
+  late final _sway = EndlessMotion(
     vsync: this,
-    duration: const Duration(milliseconds: 200),
-    value: 1,
+    duration: const Duration(milliseconds: 9000),
   );
   final _focus = FocusScopeNode(debugLabel: 'first run');
   final _frame = ValueNotifier(0);
@@ -52,21 +56,71 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   Ending? _ending;
   _Phase _phase = _Phase.waiting;
   Duration _last = Duration.zero;
-  double _idle = 0;
   double _time = 0;
   double? _skip;
   bool _touched = false;
+  bool _leaving = false;
+  double _rolled = 0;
   Color? _title;
   _Grid? _grid;
 
   Film get film => _film!;
   String get _own => _mine ?? _app.text.locale;
+  bool get _scrolls =>
+      _phase == _Phase.waiting && _app.nav.place == Place.about;
+  bool get _passing => _scrolls && _passage.shown.value < 1;
 
   @override
   void initState() {
     super.initState();
-    _ticker.start();
+    _passage.sway = 0;
+    _sway.addListener(_swayed);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_leaving) {
+        _enter();
+      }
+    });
     _app.core.catalog.addListener(_localeChanged);
+    if (widget.returning) {
+      _answer();
+      _app.core.settings.addListener(_settingsChanged);
+    }
+  }
+
+  TickerFuture _show(double to) => _scrolls
+      ? _passage.scroll(to)
+      : _passage.shown.animateTo(
+          to,
+          duration: const Duration(milliseconds: 200),
+        );
+
+  Future<void> _enter() async {
+    await _show(1);
+    if (mounted && !_leaving && _phase == _Phase.waiting) {
+      _sway.play();
+    }
+  }
+
+  bool _answer() {
+    final settings = _app.core.settings;
+    final own = settings.text('languages.source');
+    final target = settings.text('languages.target');
+    final known = own.isNotEmpty && target.isNotEmpty;
+    final mine = known ? own : _own;
+    final first = known ? target : suggestions(mine).first;
+    if (mine == _mine && first == _first || _ending?.dashboard != null) {
+      return false;
+    }
+    _mine = mine;
+    _first = first;
+    _ending = Ending(code: first, key: 0);
+    return true;
+  }
+
+  void _settingsChanged() {
+    if (_answer()) {
+      setState(_make);
+    }
   }
 
   @override
@@ -79,8 +133,9 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   @override
   void dispose() {
     _app.core.catalog.removeListener(_localeChanged);
+    _app.core.settings.removeListener(_settingsChanged);
     _ticker.dispose();
-    _fade.dispose();
+    _sway.dispose();
     _focus.dispose();
     _frame.dispose();
     _ending?.forget();
@@ -116,24 +171,21 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     _ticker.start();
   }
 
+  void _swayed() {
+    final half = _sway.value * 2;
+    _passage.sway = film.sway = half < 1
+        ? Ease.soft.transform(half)
+        : 1 - Ease.soft.transform(half - 1);
+    _frame.value++;
+  }
+
   void _tick(Duration elapsed) {
     final passed = math.min(
       (elapsed - _last).inMicroseconds / 1000,
       _longestStep,
     );
     _last = elapsed;
-    switch (_phase) {
-      case _Phase.waiting:
-        _idle = (_idle + passed) % 9000;
-        final half = _idle / 4500;
-        film.sway = half < 1
-            ? Ease.soft.transform(half)
-            : 1 - Ease.soft.transform(half - 1);
-        _frame.value++;
-      case _Phase.playing:
-        _play(passed);
-      case _Phase.asking:
-    }
+    _play(passed);
   }
 
   void _play(double passed) {
@@ -170,14 +222,52 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   }
 
   Future<void> _finish() async {
-    await _fade.reverse();
-    _app.firstRun.value = false;
+    await _show(0);
+    _app.closeIntro();
   }
 
-  void _begin() => setState(() {
-    _phase = _Phase.playing;
-    _make();
-  });
+  void _leave() {
+    if (widget.returning && !_leaving) {
+      _leaving = true;
+      _sway.rest();
+      _ticker.stop();
+      unawaited(_finish());
+    }
+  }
+
+  void _roll(double delta) {
+    if (!_scrolls) {
+      return;
+    }
+    final rolled = _rolled + delta;
+    _rolled = _leaving ? math.max(0, rolled) : math.min(0, rolled);
+    if (_rolled.abs() < 60) {
+      return;
+    }
+    _rolled = 0;
+    if (_leaving) {
+      _leaving = false;
+      unawaited(_enter());
+    } else {
+      _leave();
+    }
+  }
+
+  void _begin() {
+    if (_leaving) {
+      return;
+    }
+    _passage.shown.value = 1;
+    if (_app.nav.place != Place.dash) {
+      _app.nav.go(Place.dash, arrival: Arrival.still);
+    }
+    _sway.rest();
+    setState(() {
+      _phase = _Phase.playing;
+      _make();
+    });
+    _resume();
+  }
 
   void _next() {
     if (_phase != _Phase.playing || _skip != null) {
@@ -244,6 +334,7 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     _touched = true;
     if (event.buttons & kBackMouseButton != 0) {
       _closeGrid();
+      _leave();
     }
   }
 
@@ -290,6 +381,12 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
         _next();
       case _Phase.asking when back:
         _closeGrid();
+      case _ when back && widget.returning:
+        _leave();
+      case _Phase.waiting when key == LogicalKeyboardKey.pageUp:
+        _roll(-60);
+      case _Phase.waiting when key == LogicalKeyboardKey.pageDown:
+        _roll(60);
       default:
         return KeyEventResult.ignored;
     }
@@ -297,10 +394,19 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) => FadeTransition(
-    opacity: _fade,
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _passage.shown,
+    builder: (context, child) =>
+        Opacity(opacity: _scrolls ? 1 : _passage.shown.value, child: child),
     child: Listener(
+      behavior: HitTestBehavior.opaque,
       onPointerDown: _press,
+      onPointerSignal: (event) {
+        if (event is PointerScrollEvent) {
+          _roll(event.scrollDelta.dy * View.of(context).devicePixelRatio);
+        }
+      },
+      onPointerPanZoomUpdate: (event) => _roll(-event.panDelta.dy * 2),
       child: FocusScope(
         node: _focus,
         autofocus: true,
@@ -312,12 +418,17 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
               if (_phase == _Phase.asking)
                 ColoredBox(color: Tones.of(context).bg)
               else
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _next,
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      painter: _FilmPainter(film, () => _time, _frame),
+                AnimatedBuilder(
+                  animation: _passage.shown,
+                  builder: (context, child) =>
+                      Opacity(opacity: _passing ? 0 : 1, child: child),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _next,
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        painter: _FilmPainter(film, () => _time, _frame),
+                      ),
                     ),
                   ),
                 ),
@@ -345,7 +456,7 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
                 left: 0,
                 right: 0,
                 top: 0,
-                height: 48,
+                height: titleKeySize,
                 child: DragArea(),
               ),
               Positioned(
@@ -360,7 +471,6 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
                       opacity: _phase == _Phase.asking ? 1 : 0,
                       child: TitleKey(
                         Icons$.replay,
-                        size: 20,
                         hoverInk: Tones.of(context).primary,
                         label: _app.text('first_run.again'),
                         onTap: _again,
@@ -381,18 +491,28 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     final label = _app.text('first_run.start');
     return Positioned.fromRect(
       rect: Film.startKey,
-      child: Slab(
-        kind: SlabKind(
-          depth: 16,
-          radius: 26,
-          face: tones.face,
-          edge: tones.activeEdge,
-          ink: tones.primary,
+      child: AnimatedBuilder(
+        animation: _passage.shown,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(
+            0,
+            _passing ? 150 * (1 - _passage.part(270, 340, Curve$.back)) : 0,
+          ),
+          child: child,
         ),
-        label: label,
-        onTap: _begin,
-        child: Center(
-          child: _Lettering(label, size: Film.startSize(_app.text)),
+        child: Slab(
+          kind: SlabKind(
+            depth: 16,
+            radius: 26,
+            face: tones.face,
+            edge: tones.activeEdge,
+            ink: tones.primary,
+          ),
+          label: label,
+          onTap: _begin,
+          child: Center(
+            child: _Lettering(label, size: Film.startSize(_app.text)),
+          ),
         ),
       ),
     );
@@ -476,7 +596,8 @@ class _QuestionKeysState extends State<_QuestionKeys>
   @override
   void initState() {
     super.initState();
-    _rest(500);
+    covered.addListener(_settle);
+    _settle();
   }
 
   @override
@@ -489,6 +610,7 @@ class _QuestionKeysState extends State<_QuestionKeys>
 
   @override
   void dispose() {
+    covered.removeListener(_settle);
     _pause?.cancel();
     _nudge.dispose();
     super.dispose();
@@ -502,7 +624,7 @@ class _QuestionKeysState extends State<_QuestionKeys>
   void _settle() {
     _pause?.cancel();
     _nudge.value = 0;
-    if (!_calm && !widget.covered) {
+    if (!_calm && !widget.covered && !covered.value) {
       _rest(500);
     }
   }

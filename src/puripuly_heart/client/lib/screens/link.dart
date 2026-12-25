@@ -26,6 +26,7 @@ const _edge = 56.0;
 const _nameBox = 129.0;
 const _captionTop = 137.0;
 const _captionHeight = 46.0;
+const _sayTop = 510.0;
 const _captionSize = 34.0;
 const _captionEms = 20.5;
 const _swell = Duration(milliseconds: 320);
@@ -186,10 +187,12 @@ class _LinkScreenState extends State<LinkScreen> {
         ? (asleep ? 'Zzz...' : '')
         : text.message(state!.blocked!);
     final count = people.length + (invites ? 1 : 0);
-    final pitch = say.isEmpty ? 196.0 : 158.0;
+    var pitch = 196.0;
     var top = (_height - (count - 1) * pitch - _nameBox) / 2;
-    if (say.isNotEmpty) {
-      top = math.min(48, top);
+    final last = invites ? _nameBox : _captionTop + _captionHeight;
+    if (say.isNotEmpty && top + (count - 1) * pitch + last > _sayTop) {
+      pitch = 158;
+      top = 48;
     }
     return Stack(
       children: [

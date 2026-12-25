@@ -256,6 +256,15 @@ class ApplicationRuntimeLoggingOwner:
                 type(exc).__name__,
             )
 
+    def record_voice_command(self, *, heard: str | None, facts: str) -> None:
+        try:
+            self.service.record_voice_command(heard=heard, facts=facts)
+        except Exception as exc:
+            self.fallback_logger.error(
+                "[VoiceCommand] record_rejected reason=logging_failure exception_class=%s",
+                type(exc).__name__,
+            )
+
     def emit_startup_diagnostic(self, diagnostic: ApplicationStartupDiagnostic) -> None:
         if diagnostic.diagnostics is not None:
             owning = replace(

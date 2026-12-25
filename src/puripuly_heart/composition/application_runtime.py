@@ -155,6 +155,7 @@ from puripuly_heart.app.services.settings.settings_runtime_effects import (
 from puripuly_heart.app.services.settings_secrets import SettingsSecretsOwner
 from puripuly_heart.app.services.ui_application import UiApplicationBoundary
 from puripuly_heart.app.services.ui_application_state import UiApplicationStateOwner
+from puripuly_heart.app.services.voice_command_log import VoiceCommandLog
 from puripuly_heart.app.services.voice_feedback import VoiceFeedbackOwner
 from puripuly_heart.app.wiring import (
     LocalASRProviderRuntimeFactory,
@@ -241,6 +242,7 @@ from puripuly_heart.app.wiring.wiring_stt_factory import STTCredentials
 from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
     replace_translation_runtime_enabled,
 )
+from puripuly_heart.app.wiring.wiring_voice_command_hints import build_voice_command_stt_request
 from puripuly_heart.app.wiring.wiring_voice_decision import compose_decisions
 from puripuly_heart.app.wiring.wiring_vrc_mic_sync import compose_vrc_mic_sync
 from puripuly_heart.composition.application_startup import (
@@ -330,6 +332,7 @@ from puripuly_heart.core.translation_policy import FIXED_TRANSLATION_POLICY
 from puripuly_heart.core.voice_input import VoiceInputRuntime
 from puripuly_heart.core.voice_input.capture import VoiceCommandCapture, VoiceCommandOutcome
 from puripuly_heart.core.voice_input.decision import VoiceDecisionOutcome
+from puripuly_heart.core.voice_input.sounds import CommandSounds
 from puripuly_heart.domain.models import ChannelId
 from puripuly_heart.runtime_layout import current_runtime_layout
 
@@ -931,7 +934,6 @@ def compose_application_runtime(
                 refresh_peer_dependencies=refresh_overlay_runtime_dependencies,
                 presentation_sink=presentation.refresh_overlay_peer_contract,
                 state_sink=report_overlay_state,
-                fallback_notice_sink=(presentation.set_dashboard_overlay_session_fallback_notice),
                 cancel_bounds_persistence=desktop_owner.bounds_owner.cancel,
                 clear_bounds_suppressed=desktop_owner.bounds_owner.clear_suppressed,
                 calibration_provider=lambda: calibration_owner.current.copy(),
@@ -2803,7 +2805,14 @@ def compose_application_runtime(
         control.sync_voice_input_preferences()
         publish_osc_state_from_runtime()
 
+    voice_log = VoiceCommandLog(
+        runtime_logging.record_voice_command,
+        lambda operation: control.operation_receipt(operation),
+    )
+    control_events.observe("voice_input", voice_log.execution)
+
     def on_decision(outcome: VoiceDecisionOutcome) -> None:
+        voice_log.decision(outcome)
         control_events.publish({"topic": "voice_input", **outcome.metadata()})
         control.voice_execution.decision(outcome)
         if voice_decision_sink is not None:
@@ -2813,7 +2822,7 @@ def compose_application_runtime(
         settings=lambda: settings.committed_settings,
         config_path=config_path,
         observe=on_decision,
-        native_authority=lambda identity: control.voice_execution.authorize(identity),
+        native_authority=lambda *change: control.voice_execution.authorize(*change),
     )
 
     if voice_input is None:
@@ -2821,6 +2830,7 @@ def compose_application_runtime(
         def on_command(event: VoiceCommandOutcome) -> None:
             if event.kind == "transcript_ready" and event.text:
                 control.hear_voice_command(event.identity, event.text)
+            voice_log.capture(event)
             decisions.capture_outcome(event)
             control_events.publish({"topic": "voice_input", **event.metadata()})
             if voice_command_sink is not None:
@@ -2840,7 +2850,9 @@ def compose_application_runtime(
         commands = VoiceCommandCapture(
             microphone=capture_factory.microphone,
             configuration=command_config,
-            provider_request=capture_factory.self_provider_request,
+            provider_request=lambda config, warmup: build_voice_command_stt_request(
+                config, current_canonical(), warmup=warmup
+            ),
             runtime=local_asr_runtime,
             acknowledge=lambda identity, **facts: voice_input.acknowledge_capture(
                 identity, **facts
@@ -2907,14 +2919,26 @@ def compose_application_runtime(
     managed_account.translation.intent_recorded = translation_intent_recorded
     application.attach_control(control)
 
+    command_sounds = CommandSounds(
+        current_runtime_layout().package_resource("data", "voice_input", "sounds")
+    )
+
+    def sound_cue(cue: str) -> None:
+        voice = settings.require_committed().intent.voice_input
+        if not voice.sound_muted:
+            command_sounds.play(cue, voice.sound_volume)
+
     def haptic_cue(cue: str) -> None:
         if settings.require_committed().intent.voice_input.haptics:
-            control.voice_input.pulse(cue)
+            control.voice_input.pulse("applied" if cue == "turned_off" else cue)
+
+    def wrist_text(lines: tuple[str, ...]) -> None:
+        control.voice_input.show_text(lines, settings.require_committed().intent.ui.locale)
 
     voice_feedback = VoiceFeedbackOwner(
         receipt=control.operation_receipt,
-        notices=overlay_owner,
-        cues=(haptic_cue,),
+        show=wrist_text,
+        cues=(sound_cue, haptic_cue),
         localize=presentation.localize,
     )
     control_events.observe("voice_input", voice_feedback.observe)

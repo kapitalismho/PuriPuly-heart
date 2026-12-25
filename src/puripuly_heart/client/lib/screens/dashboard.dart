@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:flutter/widgets.dart';
 
 import '../app/model.dart';
@@ -9,10 +7,10 @@ import '../core/link.dart';
 import '../core/protocol.dart';
 import '../ui/icons.dart';
 import '../ui/kit.dart';
-import '../ui/marked_text.dart';
 import '../ui/press.dart';
 import '../ui/rise.dart';
 import '../ui/slab.dart';
+import '../ui/spoken_text.dart';
 import '../ui/tokens.dart';
 import 'deck.dart';
 
@@ -258,19 +256,12 @@ class Display extends StatefulWidget {
   State<Display> createState() => _DisplayState();
 }
 
-class _DisplayState extends State<Display> {
-  static const _hints = [
-    'display.input_hint',
-    'display.input_hint_tip.cloud_stt',
-    'display.input_hint_tip.tab_swap',
-    'display.input_hint_tip.earmuffs',
-    'display.input_hint_tip.puri_help',
-  ];
-  static final _random = _hints[Random().nextInt(_hints.length)];
-  static const _yielding = {'overlay_fallback', 'overlay_failure'};
-
-  late final AppModel _app = context.app;
-  final _entry = FocusNode(debugLabel: 'dashboard entry');
+class _DisplayState extends State<Display> with SingleTickerProviderStateMixin {
+  late final _mark = AnimationController(
+    vsync: this,
+    duration: Time.move,
+    reverseDuration: Time.turn,
+  );
   String? _turn;
   String? _echo;
   double _cap = 48;
@@ -281,27 +272,8 @@ class _DisplayState extends State<Display> {
   bool _urgent = false;
 
   @override
-  void initState() {
-    super.initState();
-    _app.entryFocus = _entry;
-    _entry.addListener(_left);
-  }
-
-  void _left() {
-    if (!_entry.hasFocus) {
-      _app.typing('');
-    }
-  }
-
-  @override
   void dispose() {
-    if (_app.entryFocus == _entry) {
-      _app.entryFocus = null;
-    }
-    _entry
-      ..removeListener(_left)
-      ..dispose();
-    _app.typing('');
+    _mark.dispose();
     super.dispose();
   }
 
@@ -337,7 +309,7 @@ class _DisplayState extends State<Display> {
             notice.working &&
             pressing?.id == 'availability.asset_missing');
     if (notice != null &&
-        !((notice.working || _yielding.contains(notice.id)) &&
+        !((notice.working || notice.id == 'overlay_failure') &&
             (echo != null || turn != null || trouble != null || urgent))) {
       return (
         id: 'notice:${notice.id}:${notice.message.id}',
@@ -413,102 +385,77 @@ class _DisplayState extends State<Display> {
   Widget build(BuildContext context) {
     final app = context.app;
     final tones = Tones.of(context);
-    return Stack(
-      children: [
-        Positioned(
-          left: 40,
-          right: 32,
-          top: 32,
-          height: 206,
-          child: ListenableBuilder(
-            listenable: Listenable.merge([
-              app.core.dashboard,
-              app.core.phase,
-              app.core.notices,
-              app.core.live,
-              app.core.catalog,
-              app.echo,
-              app.trouble,
-            ]),
-            builder: (context, _) {
-              final notice = app.core.notices.value.firstOrNull;
-              final shown = _content(app, notice: notice);
-              if (shown.id != _turn) {
-                final landed =
-                    _echo != null && shown.source && shown.text == _echo;
-                _turn = shown.id;
-                _echo = shown.id == 'echo' ? shown.text : null;
-                if (!landed) {
-                  _cap = 48;
-                  _key = UniqueKey();
-                }
+    return MouseRegion(
+      onEnter: (_) => _mark.animateTo(1, curve: Curve$.cubic),
+      onExit: (_) => _mark.animateBack(0, curve: Curve$.cubic),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(40, 32, 32, 32),
+        child: ListenableBuilder(
+          listenable: Listenable.merge([
+            app.core.dashboard,
+            app.core.phase,
+            app.core.notices,
+            app.core.live,
+            app.core.catalog,
+            app.echo,
+            app.trouble,
+          ]),
+          builder: (context, _) {
+            final notice = app.core.notices.value.firstOrNull;
+            final shown = _content(app, notice: notice);
+            if (shown.id != _turn) {
+              final landed =
+                  _echo != null && shown.source && shown.text == _echo;
+              _turn = shown.id;
+              _echo = shown.id == 'echo' ? shown.text : null;
+              if (!landed) {
+                _cap = 48;
+                _key = UniqueKey();
               }
-              final key = shown.translated
-                  ? ValueKey('${shown.id}:translated')
-                  : _key!;
-              final action = shown.id.startsWith('notice:')
-                  ? notice?.action
-                  : null;
-              final body = MarkedText(
-                shown.text,
-                size: 48,
-                cap: shown.translated ? _cap : null,
-                height: 1.43,
-                language: shown.language,
-                marked: shown.translated,
-                color: shown.source ? tones.label : tones.on,
-                onSized: (size) => shown.source ? _cap = size : null,
-              );
-              return Rise(
-                key: key,
-                by: 7,
-                duration: const Duration(milliseconds: 260),
-                curve: Curve$.cubic,
-                child: action?.label == null
-                    ? Align(
-                        alignment: Alignment.topLeft,
-                        child: PickableText(onPicked: app.pick, child: body),
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Flexible(child: body),
-                          const SizedBox(height: 16),
-                          SizedBox(
-                            width: 260,
-                            child: KeyCap(
-                              app.text.message(action!.label!),
-                              size: KeySize.sub,
-                              onTap: () => app.actOn(action.id),
-                            ),
+            }
+            final key = shown.translated
+                ? ValueKey('${shown.id}:translated')
+                : _key!;
+            final action = shown.id.startsWith('notice:')
+                ? notice?.action
+                : null;
+            final body = SpokenText(
+              shown.text,
+              size: 48,
+              cap: shown.translated ? _cap : null,
+              height: 1.43,
+              language: shown.language,
+              color: shown.source ? tones.label : tones.on,
+              onSized: (size) => shown.source ? _cap = size : null,
+              mark: _mark,
+            );
+            return Rise(
+              key: key,
+              by: 7,
+              duration: const Duration(milliseconds: 260),
+              curve: Curve$.cubic,
+              child: action?.label == null
+                  ? Align(alignment: Alignment.topLeft, child: body)
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Flexible(child: body),
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          width: 260,
+                          child: KeyCap(
+                            app.text.message(action!.label!),
+                            size: KeySize.sub,
+                            onTap: () => app.actOn(action.id),
                           ),
-                          const SizedBox(height: 4),
-                        ],
-                      ),
-              );
-            },
-          ),
+                        ),
+                        const SizedBox(height: 4),
+                      ],
+                    ),
+            );
+          },
         ),
-        Positioned(
-          left: 24,
-          right: 24,
-          bottom: 24,
-          child: Well(
-            height: 66,
-            child: ValueListenableBuilder(
-              valueListenable: app.core.catalog,
-              builder: (context, text, _) => Entry(
-                controller: app.dashText,
-                focusNode: _entry,
-                hint: text(app.newcomer ? _hints.first : _random),
-                hintSize: 24,
-                onChanged: app.typing,
-                onSubmitted: app.submit,
-              ),
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
 }

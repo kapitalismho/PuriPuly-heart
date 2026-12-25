@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "app_window.h"
+#include "frame_pacing.h"
 #include "utils.h"
 
 namespace {
@@ -77,6 +78,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE previous,
     return EXIT_FAILURE;
   }
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  SteadyFrames();
 
   flutter::DartProject project(L"data");
   project.set_dart_entrypoint_arguments(std::move(arguments));

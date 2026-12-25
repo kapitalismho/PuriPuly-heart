@@ -20,6 +20,7 @@ from puripuly_heart.app.p2p_transport_process import (
 )
 from puripuly_heart.app.p2p_transport_stdio import encode
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
+from puripuly_heart.core.owned_thread import run_owned_thread_call
 
 MAX_FRAME_BYTES = 32 * 1024
 _MAX_LINE = (MAX_FRAME_BYTES + 2) // 3 * 4 + 128
@@ -394,8 +395,8 @@ class P2PTransport:
                 if now >= next_sample:
                     next_sample = now + _NETWORK_SAMPLE
                     try:
-                        current = network_snapshot()
-                    except ImportError, OSError:
+                        current = await run_owned_thread_call(network_snapshot)
+                    except OSError:
                         current = None
                     changed |= network is not None and current != network
                     network = current

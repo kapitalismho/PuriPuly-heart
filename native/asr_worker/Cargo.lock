@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-heart-asr-worker"
-version = "2.14.0"
+version = "3.0.0"
 dependencies = [
  "embed-resource",
  "hound",

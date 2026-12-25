@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 import sys
+import threading
 from contextlib import asynccontextmanager
 
 import pytest
 
 from puripuly_heart.app import p2p_transport as transport
+from puripuly_heart.app.p2p_transport_process import network_snapshot
 
 _HELPER = """\
 import base64, hashlib, json, os, sys, time
@@ -98,6 +101,41 @@ async def _owner(tmp_path, monkeypatch, mode):
             yield owner, keys, connections, disconnected, frames, network
     finally:
         await asyncio.wait_for(owner.stop(), 3)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows adapter table")
+def test_network_snapshot_lists_the_addresses_of_every_connected_adapter():
+    psutil = pytest.importorskip("psutil")
+    interfaces = psutil.net_if_stats()
+    expected = {
+        (name, entry.address)
+        for name, entries in psutil.net_if_addrs().items()
+        if name in interfaces and interfaces[name].isup
+        for entry in entries
+        if entry.family in {socket.AF_INET, socket.AF_INET6}
+    }
+    assert expected
+    assert network_snapshot() == expected
+
+
+async def test_slow_network_check_does_not_hold_back_messages(tmp_path, monkeypatch):
+    async with _owner(tmp_path, monkeypatch, "content") as (owner, _, connected, _, frames, _):
+        link, _, _ = await connected.get()
+        checking, release = threading.Event(), threading.Event()
+
+        def slow_snapshot():
+            checking.set()
+            release.wait(3)
+            return frozenset({("test", "1")})
+
+        monkeypatch.setattr(transport, "network_snapshot", slow_snapshot)
+        try:
+            assert await asyncio.to_thread(checking.wait, 1)
+            assert owner.send(link, b"while checking")
+            assert await asyncio.wait_for(frames.get(), 1) == (link, b"while checking")
+            assert not release.is_set()
+        finally:
+            release.set()
 
 
 @pytest.mark.parametrize("mode", ["content", "two"])

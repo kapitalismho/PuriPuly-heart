@@ -257,7 +257,8 @@ def recognition_failure_diagnostics(
                     fields.update(native_fields)
                     category = (
                         "timeout"
-                        if native_code in {"heartbeat_timeout", "channel_cancel_timeout"}
+                        if native_code
+                        in {"channel_cancel_timeout", "decode_timeout", "heartbeat_timeout"}
                         else "lifecycle"
                     )
                 break

@@ -9,7 +9,7 @@
 2. 音频、翻译与集成
 
 - 本地模型在设备上处理数据。外部语音识别会发送音频；外部翻译会发送文本和必要上下文。所选服务和自定义服务器会收到为其配置的认证信息，并适用各自的保留和训练政策。
-- 新安装选择 Bilibili 在 index-translate.bilibili.com 提供的免密钥 Index-Translate 35B API。仅在翻译时发送请求，普通翻译可能将同一请求发送两次。服务不可用时，该次翻译失败，所选服务保持不变。不保证免费可用。
+- 新安装选择 Bilibili 在 index-translate.bilibili.com 提供的免密钥 Index-Translate 35B API。开启翻译时，应用可能发送一段不含用户文本的简短固定测试语句，以确认 35B 是否响应。其他请求仅在翻译时发送，普通翻译可能将同一请求发送多次。在确认 35B 是否正常响应时，或 35B 响应缓慢或不可用时，请求也会发送到同一 API 的 9B 模型。两者都不可用时，该次翻译失败。所选服务保持不变。不保证免费可用。
 - 托管翻译会连同用户引用值发送至 OpenRouter 及其推理提供商，不经过项目认证服务器。选择本地模型或关闭相应功能可避免外部处理。
 - VRChat 上下文可能包含参与人数，但不含姓名或原始日志。OSC 向配置的目标发送字幕和控制信息，自动连接时会在局域网中发现和广播服务。默认目标位于本机；可在设置中更改或关闭。
 
@@ -33,7 +33,9 @@ Discord、QQ 和托管服务会处理认证数据、账号引用值、安装/设
 
 助手请求
 
-Puri 在您发送消息时启动，无需单独的同意对话框。为对请求分类，项目的 relay 会将当前消息、最多四条近期消息的摘录及简短任务摘要直接发送至 Google 的 Gemini Decision 2。Google 不可用时，相同数据可能经 OpenRouter 发送至 Perplexity 的 Decider V1.3。
+打开 Puri 聊天时，应用会预先连接项目的 Broker 和 relay，以便更快处理第一条消息。这些请求仅包含应用版本，不包含消息、安装标识符或凭据；与任何连接一样，服务器会获知您的 IP 地址。
+
+Puri 本身在您发送消息时启动，无需单独的同意对话框。为对请求分类，项目的 relay 会将当前消息、最多四条近期消息的摘录及简短任务摘要经 OpenRouter 发送至 Perplexity 的 Decider V1.3。Decider 不可用时，相同数据可能直接发送至 Google 的 Gemini Decision 2。
 
 回复由 OpenAI 的 Terra 生成。Terra 达到每日路由阈值或不可用时，Meta 的 Muse Ember 1.1 可能经 OpenRouter 回复。回复模型会收到消息、必要的对话/工具历史，以及列入允许清单的应用状态和诊断摘要。OpenRouter 免费服务不可用时，可能以项目账户使用同一模型的付费服务。不会自动包含语音转写、翻译、音频、原始日志、完整设置或密钥。
 
@@ -48,10 +50,10 @@ OpenAI 的 store:false 不等于 Zero Data Retention。根据其数据控制说�
 - 特殊保留控制需供应商批准。
 https://developers.openai.com/api/docs/guides/your-data
 
-Google（分类）使用免费的 Gemini API 层级：输入和输出可能用于改进 Google 产品并由人工审核员阅读，并会为滥用监控和法定披露保留 55 天。请勿发送个人、敏感或机密信息。
+Google（备用分类）使用免费的 Gemini API 层级：输入和输出可能用于改进 Google 产品并由人工审核员阅读，并会为滥用监控和法定披露保留 55 天。请勿发送个人、敏感或机密信息。
 https://aistudio.google.com/docs/terms
 
-发往 OpenRouter（备用路径）的请求附带 data_collection: deny，Muse 请求附带 store:false，但均不保证零保留。免费 Decider 端点标注为不使用提示训练、也不保留提示。Muse 可能由 Meta（提示保留 30 天）或 Google Vertex（无常规保留，但可能为滥用监控保留）托管，两者均未标注使用提示训练。托管方和条款可能变化。
+发往 OpenRouter（主要分类和备用回复）的请求附带 data_collection: deny，Muse 请求附带 store:false，但均不保证零保留。免费 Decider 端点标注为不使用提示训练、也不保留提示。Muse 可能由 Meta（提示保留 30 天）或 Google Vertex（无常规保留，但可能为滥用监控保留）托管，两者均未标注使用提示训练。托管方和条款可能变化。
 https://openrouter.ai/docs/guides/privacy/data-collection
 
 自愿支持报告

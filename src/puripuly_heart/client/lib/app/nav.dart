@@ -59,33 +59,32 @@ final class OpenCover {
   final int layer;
   final key = GlobalKey();
   final shake = ValueNotifier(0);
+  final pull = ValueNotifier(0.0);
   bool Function()? onEscape;
+  bool Function(int step)? onTurn;
   bool washed = false;
 }
 
-enum Aside { history, key }
+enum Talk { puri, history }
 
 final class Spot {
-  const Spot(this.place, this.aside, this.covers);
+  const Spot(this.place, this.talk, this.covers);
 
   final Place place;
-  final Aside? aside;
+  final Talk talk;
   final List<CoverPage> covers;
 
   @override
   bool operator ==(Object other) =>
       other is Spot &&
       other.place == place &&
-      other.aside == aside &&
+      other.talk == talk &&
       other.covers.length == covers.length &&
       _inside(covers, other.covers);
 
   @override
-  int get hashCode => Object.hash(
-    place,
-    aside,
-    Object.hashAll(covers.map((item) => item.name)),
-  );
+  int get hashCode =>
+      Object.hash(place, talk, Object.hashAll(covers.map((item) => item.name)));
 }
 
 bool _inside(List<CoverPage> part, List<CoverPage> whole) {
@@ -108,18 +107,18 @@ final class Nav extends ChangeNotifier {
   int visit = 0;
   String? fold;
   final _pages = <Place, int>{};
-  Aside? _aside;
+  Talk _talk = Talk.puri;
   final covers = <OpenCover>[];
   final leaving = <OpenCover>[];
   final _past = <Spot>[];
   final _next = <Spot>[];
-  Spot _now = const Spot(Place.dash, null, []);
+  Spot _now = const Spot(Place.dash, Talk.puri, []);
   final _origins = Expando<PressOrigin>();
   bool _travelling = false;
   int _layer = 0;
 
   int get page => _pages[place] ?? 0;
-  Aside? get aside => place == Place.chat ? _aside : null;
+  Talk get talk => place == Place.chat ? _talk : Talk.puri;
   Where get view => (place, page);
   OpenCover? get top => covers.lastOrNull;
 
@@ -128,7 +127,7 @@ final class Nav extends ChangeNotifier {
       if (!cover.page.once) cover.page,
   ];
 
-  Spot get _here => Spot(place, aside, _kept);
+  Spot get _here => Spot(place, talk, _kept);
 
   void _track({required bool closing}) {
     final here = _here;
@@ -157,7 +156,7 @@ final class Nav extends ChangeNotifier {
     notifyListeners();
   }
 
-  void go(Place to, {Arrival arrival = Arrival.enter, bool bare = false}) {
+  void go(Place to, {Arrival arrival = Arrival.enter, Talk? talk}) {
     for (final cover in covers) {
       leaving.remove(cover);
     }
@@ -166,10 +165,14 @@ final class Nav extends ChangeNotifier {
     visit++;
     place = to;
     fold = null;
-    if (bare) {
-      _aside = null;
-    }
+    _talk = talk ?? _talk;
     _changed();
+  }
+
+  void enter() {
+    arrival = Arrival.enter;
+    visit++;
+    notifyListeners();
   }
 
   void setFold(String? value) {
@@ -179,10 +182,10 @@ final class Nav extends ChangeNotifier {
     }
   }
 
-  void setAside(Aside? value) {
-    if (_aside != value) {
-      _aside = value;
-      _changed(closing: value == null);
+  void setTalk(Talk value) {
+    if (_talk != value) {
+      _talk = value;
+      _changed();
     }
   }
 
@@ -242,7 +245,7 @@ final class Nav extends ChangeNotifier {
       target.covers.skip(_kept.length).toList().forEach(open);
     }
     if (place == Place.chat) {
-      _aside = target.aside;
+      _talk = target.talk;
     }
     _travelling = false;
     _now = _here;
@@ -285,8 +288,6 @@ final class Nav extends ChangeNotifier {
       cover.page.required ? cover.shake.value++ : close();
     } else if (fold != null && place != Place.overlay) {
       setFold(null);
-    } else if (aside != null) {
-      setAside(null);
     } else if (place.inSettings) {
       go(Place.hub);
     }

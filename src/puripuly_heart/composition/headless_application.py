@@ -235,9 +235,6 @@ class HeadlessApplicationPresentation:
     def set_dashboard_vrchat_osc_notice(self, active: bool) -> None:
         self._remember("vrchat_osc", active)
 
-    def set_dashboard_overlay_session_fallback_notice(self, active: bool) -> None:
-        self._remember("overlay_fallback", active)
-
     def set_dashboard_languages(self, **languages: object) -> None:
         self._remember("languages", languages)
 

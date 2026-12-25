@@ -7,6 +7,7 @@ const contentTop = 64.0;
 const contentWidth = 1104.0;
 const contentHeight = 689.0;
 const deckHang = 13.0;
+const titleKeySize = 52.0;
 const barHeight = 80.0;
 const windowRadius = 14.0;
 const panelRadius = 16.0;
@@ -22,6 +23,7 @@ abstract final class Time {
   static const hover = Duration(milliseconds: 190);
   static const move = Duration(milliseconds: 420);
   static const enter = Duration(milliseconds: 320);
+  static const turn = Duration(milliseconds: 320);
   static const page = Duration(milliseconds: 560);
   static const theme = Duration(milliseconds: 220);
 }

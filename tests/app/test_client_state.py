@@ -180,6 +180,63 @@ async def test_direct_voice_asks_for_its_own_key_wherever_it_is_offered(tmp_path
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["failed", "error"])
+async def test_key_that_cannot_be_checked_never_replaces_the_working_one(
+    tmp_path, monkeypatch, status
+):
+    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
+    answer_verification(monkeypatch, "verified", status, "verified")
+
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+
+            async def put(value):
+                reply = await client.command(
+                    "credentials.set", credential="deepgram_api_key", value=value
+                )
+                return reply["operation"]["status"]
+
+            async def kept():
+                revealed = await client.command("credentials.reveal", credential="deepgram_api_key")
+                entries = client.sections["credentials"]["entries"]
+                entry = next(item for item in entries if item["id"] == "deepgram_api_key")
+                return revealed["result"]["value"], entry["verification"]
+
+            assert await put("working-key") == "applied"
+            assert await put("mistyped-key") == "failed"
+            assert await kept() == ("working-key", "verified")
+            assert await put("newer-key") == "applied"
+            assert await kept() == ("newer-key", "verified")
+
+
+@pytest.mark.asyncio
+async def test_removing_a_key_while_its_replacement_is_checked_leaves_none(tmp_path, monkeypatch):
+    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def verify(_owner, provider, key):
+        if key == "newer-key":
+            entered.set()
+            await release.wait()
+        return ProviderCredentialVerificationOutcome("verified", provider)
+
+    monkeypatch.setattr(ProviderCredentialVerificationInteractionOwner, "verify", verify)
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client, CoreClient(endpoint(host)) as other:
+            key = {"credential": "deepgram_api_key"}
+            await client.command("credentials.set", **key, value="working-key")
+            replacing = asyncio.create_task(
+                client.command("credentials.set", **key, value="newer-key")
+            )
+            await entered.wait()
+            await other.command("credentials.clear", **key)
+            release.set()
+            assert (await replacing)["operation"]["status"] == "cancelled"
+            revealed = await other.command("credentials.reveal", **key)
+            assert revealed["result"] is None
+
+
+@pytest.mark.asyncio
 async def test_model_starts_on_the_connection_the_user_has_a_key_for(tmp_path, monkeypatch):
     for name in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"):
         monkeypatch.delenv(name, raising=False)
@@ -641,6 +698,19 @@ async def test_quick_changes_from_one_client_are_all_kept(tmp_path, monkeypatch)
             assert [reply["operation"]["status"] for reply in replies] == ["applied"] * 3
             values = client.sections["settings"]["values"]
             assert {field: values[field] for field in changes} == changes
+
+
+@pytest.mark.asyncio
+async def test_command_result_does_not_wait_for_the_next_state_update(tmp_path, monkeypatch):
+    async with running_core(tmp_path, monkeypatch) as host:
+        async with CoreClient(endpoint(host)) as client:
+            monkeypatch.setattr(client_session, "STATE_INTERVAL", 5)
+            for language in ("ja", "de"):
+                changed = await asyncio.wait_for(
+                    client.change(**{"languages.target": language}), timeout=2
+                )
+                assert changed["operation"]["status"] == "applied"
+                assert client.sections["settings"]["values"]["languages.target"] == language
 
 
 @pytest.mark.asyncio

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from contextlib import AsyncExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from puripuly_heart.core.lifecycle import LifecycleScope, start_lifecycle_task
@@ -17,6 +17,7 @@ from puripuly_heart.core.voice_input.decision import (
     DecisionUnavailable,
     DesiredSettings,
     RejectedDecision,
+    RouteTrial,
     VoiceDecisionOutcome,
     valid_transcript,
 )
@@ -47,6 +48,12 @@ class _Attempt:
     end: float
     step: object | None = None
     driver: asyncio.Task | None = None
+    trials: list[RouteTrial] = field(default_factory=list)
+
+    def tried(self, route: str, result: DecisionResult | None, started: float) -> None:
+        outcome = "no_key" if result is None else result.reason or result.status.value
+        elapsed = asyncio.get_running_loop().time() - started
+        self.trials.append(RouteTrial(route, outcome, round(elapsed * 1000)))
 
 
 class DecisionOwner:
@@ -55,7 +62,7 @@ class DecisionOwner:
         context: Callable[[], DecisionContext],
         routes: Callable[[], Sequence[DecisionRoute]],
         *,
-        native_authority: Callable[[VoiceInputIdentity | None], None] | None = None,
+        native_authority: Callable[[VoiceInputIdentity | None, str], None] | None = None,
         observe: Callable[[VoiceDecisionOutcome], None] | None = None,
         budget: float = 3.5,
     ):
@@ -89,7 +96,7 @@ class DecisionOwner:
         attempt.step = None
         attempt.result.set_result(result)
         if attempt.identity is not None:
-            outcome = VoiceDecisionOutcome(attempt.identity, result)
+            outcome = VoiceDecisionOutcome(attempt.identity, result, tuple(attempt.trials))
             self.last = outcome.metadata()
             if self._observe is not None:
                 self._observe(outcome)
@@ -101,11 +108,13 @@ class DecisionOwner:
             if attempt.driver is not None:
                 attempt.driver.cancel()
 
-    def _authorize(self, identity: VoiceInputIdentity | None) -> None:
+    def _authorize(
+        self, identity: VoiceInputIdentity | None, reason: str = "input_retired"
+    ) -> None:
         if identity != self._native:
             self._native = identity
             if self._native_authority is not None:
-                self._native_authority(identity)
+                self._native_authority(identity, reason)
 
     def input_event(self, event: VoiceInputEvent) -> None:
         if self._closed:
@@ -115,6 +124,8 @@ class DecisionOwner:
             self._authorize(self._admitted)
             self._retire("superseded")
         elif event.kind in {"cancelled", "lost"}:
+            unexpected = event.kind == "lost" and event.reason not in {"disabled", "hand_changed"}
+            reason = "input_lost" if unexpected else "input_retired"
 
             def matches(identity):
                 return identity is not None and (
@@ -127,9 +138,9 @@ class DecisionOwner:
             if matches(self._admitted):
                 self._admitted = None
             if matches(self._native):
-                self._authorize(None)
+                self._authorize(None, reason)
             if self._current and matches(self._current.identity):
-                self._retire("input_lost" if event.kind == "lost" else "cancelled")
+                self._retire(reason)
 
     def session_ended(self, session: str) -> None:
         if self._native and self._native.session == session:
@@ -250,6 +261,7 @@ class DecisionOwner:
                     if task in done:
                         task.result()
                     last = DecisionResult(DecisionStatus.UNAVAILABLE, route.name, "route_timeout")
+                    attempt.tried(route.name, last, now)
                     continue
                 result = ready.result()
                 if result is None:
@@ -264,6 +276,7 @@ class DecisionOwner:
         return last
 
     async def _run_step(self, attempt, route, text, context, checkpoint, ready) -> None:
+        started = asyncio.get_running_loop().time()
         async with AsyncExitStack() as resources:
             try:
                 result = await self._classify(route, text, context, checkpoint, resources)
@@ -275,9 +288,11 @@ class DecisionOwner:
             except Exception:
                 checkpoint()
                 result = DecisionResult(DecisionStatus.UNAVAILABLE, route.name, "classifier_failed")
+                attempt.tried(route.name, result, started)
                 ready.set_result(result)
                 self._finish(attempt, result)
                 raise
+            attempt.tried(route.name, result, started)
             ready.set_result(result)
             if result is not None and result.status is not DecisionStatus.UNAVAILABLE:
                 self._finish(attempt, result)
