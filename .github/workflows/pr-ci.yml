@@ -80,7 +80,7 @@ jobs:
   core:
     name: Contracts
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/src/puripuly_heart/core/target
       PURIPULY_REQUIRE_QUINT: "1"
