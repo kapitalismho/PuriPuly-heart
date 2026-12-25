@@ -38,6 +38,11 @@ _LAYOUT_KEYS = frozenset(
     }
 )
 _PYTHON_SUFFIXES = frozenset({".py", ".pyc", ".pyd", ".pyo", ".pyi", ".whl"})
+_REPOSITORY = Path(__file__).resolve().parents[2]
+_FONT_RECORDS = (
+    "third_party/noto-sans-cjk/SHA256SUMS.txt",
+    "third_party/noto-sans/SHA256SUMS.txt",
+)
 
 
 def _safe_relative(value: str) -> PurePosixPath:
@@ -75,6 +80,27 @@ class NativeArtifactLayout:
         return target_root / self.values[key]
 
 
+def _file_hash(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _recorded_fonts() -> dict[str, str]:
+    rows = (
+        line.split()
+        for record in _FONT_RECORDS
+        for line in (_REPOSITORY / record).read_text(encoding="utf-8").splitlines()
+    )
+    return {name: digest for digest, name in rows}
+
+
+def verify_fonts(fonts: Path) -> dict[str, str]:
+    recorded = _recorded_fonts()
+    if differing := [name for name in recorded if _file_hash(fonts / name) != recorded[name]]:
+        raise ValueError(f"fonts differ from their recorded source: {differing}")
+    return recorded
+
+
 def _required_files(target_root: Path, layout: NativeArtifactLayout) -> list[Path]:
     data = layout.resolve(target_root, "application_root") / "puripuly_heart/data"
     voice_actions = data / "voice_input/actions.json"
@@ -93,16 +119,7 @@ def _required_files(target_root: Path, layout: NativeArtifactLayout) -> list[Pat
         target_root / "data/flutter_assets/AssetManifest.bin",
         target_root / "p2p/node.exe",
         target_root / "p2p/helper.cjs",
-        *(
-            data / "fonts" / name
-            for name in (
-                "NotoSansCJK-Medium.ttc",
-                "NotoSans-Medium.ttf",
-                "NotoSansArabic-Medium.ttf",
-                "NotoSansDevanagari-Medium.ttf",
-                "NotoSansThai-Medium.ttf",
-            )
-        ),
+        *(data / "fonts" / name for name in _recorded_fonts()),
     ]
     if voice_actions.is_file():
         manifest = json.loads(voice_actions.read_text(encoding="utf-8"))
@@ -131,6 +148,9 @@ def validate_target(
         verify_pe_product_metadata(layout.resolve(target_root, key), expected_version=version)
     return {
         "asr_worker": validate_asr_worker_runtime(target_root),
+        "fonts": verify_fonts(
+            layout.resolve(target_root, "application_root") / "puripuly_heart/data/fonts"
+        ),
         "licenses": verify_packaged_license_payloads(target_root),
         "llama": verify_package(target_root, launch=True),
         "pe": validate_pe_dependencies(target_root, vc_runtime_path),
@@ -142,13 +162,11 @@ def create_manifest(target_root: Path, layout_path: Path) -> dict[str, Any]:
     inventory = []
     for path in sorted(target_root.rglob("*")):
         if path.is_file() and path != destination:
-            with path.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
             inventory.append(
                 {
                     "path": path.relative_to(target_root).as_posix(),
                     "bytes": path.stat().st_size,
-                    "sha256": digest,
+                    "sha256": _file_hash(path),
                 }
             )
     manifest = {

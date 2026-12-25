@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from scripts.release.native_distribution import NativeArtifactLayout as Layout
-from scripts.release.native_distribution import _required_files, validate_target
+from scripts.release.native_distribution import _required_files, validate_target, verify_fonts
 from scripts.release.native_installer_cleanup import read_manifest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,6 +42,10 @@ def test_release_target_rejects_python_files(tmp_path: Path, name: str) -> None:
     with pytest.raises(ValueError, match="contains Python files") as rejected:
         _validate(tmp_path)
     assert name in str(rejected.value)
+
+
+def test_bundled_fonts_are_the_recorded_ones() -> None:
+    assert len(verify_fonts(ROOT / "src/puripuly_heart/data/fonts")) == 5
 
 
 def test_manifests_of_earlier_releases_stay_readable() -> None:

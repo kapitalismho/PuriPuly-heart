@@ -83,6 +83,7 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/native/core/target
+      PURIPULY_REQUIRE_QUINT: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -113,6 +114,10 @@ jobs:
         if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
         shell: pwsh
         run: ./scripts/ci/stage-onnxruntime.ps1
+
+      - name: Install Quint
+        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
+        run: npm install --global @informalsystems/quint@0.35.1
 
       - name: Clippy
         if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
