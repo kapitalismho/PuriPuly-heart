@@ -83,6 +83,7 @@ class Pressable extends StatefulWidget {
 class _PressableState extends State<Pressable> {
   static final _claimed = <int>{};
 
+  final _content = GlobalKey();
   bool _hover = false;
   bool _focus = false;
   int? _pointer;
@@ -136,7 +137,10 @@ class _PressableState extends State<Pressable> {
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null;
-    Widget child = widget.builder(context, _hover, _pointer != null);
+    Widget child = KeyedSubtree(
+      key: _content,
+      child: widget.builder(context, _hover, _pointer != null),
+    );
     if (_focus) {
       child = CustomPaint(
         foregroundPainter: _FocusRing(
