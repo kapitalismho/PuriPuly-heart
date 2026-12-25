@@ -1,6 +1,8 @@
+mod running;
+
 use std::net::UdpSocket;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use puripuly_settings::{OscMode, OverlayTarget, Settings, SttProvider};
@@ -52,33 +54,12 @@ impl Core {
         for key in keys.filter(|name| name.ends_with("_API_KEY")) {
             command.env_remove(key);
         }
-        let child = command
-            .arg("run-headless")
-            .arg("--config")
-            .arg(&settings_path)
-            .env("LOCALAPPDATA", folder.path())
-            .env("APPDATA", folder.path())
-            .env("USERPROFILE", folder.path())
+        command
             .env("PURIPULY_STAND_IN_MICROPHONE", &sound)
             .env("PURIPULY_STAND_IN_MICROPHONE_SCRIPT", "0-60 stuck")
             .env("PURIPULY_STAND_IN_LOOPBACK", &sound)
-            .env("PURIPULY_STAND_IN_RENDERER", "[]")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let began = Instant::now();
-        let pipe = loop {
-            if let Ok(Some(found)) = puripuly_host::discover(&settings_path).await {
-                break found.pipe;
-            }
-            assert!(
-                began.elapsed() < Duration::from_secs(20),
-                "the core never came"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        };
+            .env("PURIPULY_STAND_IN_RENDERER", "[]");
+        let (child, pipe) = running::start(&mut command, &settings_path).await;
         Self {
             child,
             pipe,

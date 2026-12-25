@@ -1,19 +1,23 @@
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use puripuly_control::{Control, Notice, Opening};
 use puripuly_host::{Failures, Host, HostConfig, Launch, Refusal};
 use puripuly_messages::Map;
 use puripuly_secrets::SecretStore;
-use puripuly_settings::{Keep, Keeper, LoadError, Settings};
+use puripuly_settings::{Keep, Keeper, LoadError, Loaded, Settings};
 use puripuly_translation::extension;
 use tokio::sync::{mpsc, watch};
+use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
 
 use crate::parts::{Parts, Started};
 
 const FAILED: i32 = 1;
 const INTERRUPTED: i32 = 130;
+const HELD: Duration = Duration::from_secs(3);
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
 pub fn run(config: HostConfig) -> i32 {
     let runtime = match tokio::runtime::Runtime::new() {
@@ -126,7 +130,7 @@ fn reason(refusal: Refusal) -> &'static str {
 }
 
 fn load(path: &Path, failures: &Failures) -> Result<(Settings, bool), LoadError> {
-    let mut settings = puripuly_settings::open(path)?.settings;
+    let mut settings = open(path)?.settings;
     let first_run = !settings.state.main_input_hint.first_launch_completed;
     if first_run {
         settings.state.main_input_hint.first_launch_completed = true;
@@ -136,6 +140,24 @@ fn load(path: &Path, failures: &Failures) -> Result<(Settings, bool), LoadError>
         }
     }
     Ok((settings, first_run))
+}
+
+fn open(path: &Path) -> Result<Loaded, LoadError> {
+    let deadline = Instant::now() + HELD;
+    loop {
+        match puripuly_settings::open(path) {
+            Err(LoadError::Unreadable(error)) if is_held(&error) && Instant::now() < deadline => {
+                std::thread::sleep(LOOK_AGAIN);
+            }
+            answer => return answer,
+        }
+    }
+}
+
+fn is_held(error: &io::Error) -> bool {
+    let held = [ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION];
+    held.iter()
+        .any(|code| error.raw_os_error() == Some(code.0 as i32))
 }
 
 async fn tell(

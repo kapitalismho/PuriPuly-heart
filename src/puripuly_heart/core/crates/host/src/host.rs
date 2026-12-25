@@ -273,6 +273,7 @@ impl Host {
             trouble.log_trouble(kind, error)
         })?;
         log.install();
+        log::info!("[Lifecycle] starting");
         let inner = Arc::new(Inner {
             identity,
             instance_id,
