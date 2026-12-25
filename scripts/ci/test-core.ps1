@@ -18,5 +18,5 @@ $packages = if ($Part -eq "rest") {
     $parts[$Part] | ForEach-Object { "--package", "puripuly-$_" }
 }
 $manifest = Join-Path $PSScriptRoot "..\..\src\puripuly_heart\core\Cargo.toml"
-cargo test --locked --manifest-path $manifest @packages @CargoArguments
+cargo test --locked --profile ci --manifest-path $manifest @packages @CargoArguments
 exit $LASTEXITCODE

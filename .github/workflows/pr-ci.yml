@@ -125,8 +125,6 @@ jobs:
             name: everything else
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/src/puripuly_heart/core/target
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_DEV_PANIC: unwind
       PURIPULY_REQUIRE_QUINT: "1"
     steps:
       - name: Checkout
