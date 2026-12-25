@@ -92,6 +92,42 @@ def _build_client(
 
 
 @pytest.mark.asyncio
+async def test_key_issuing_requests_outlast_slow_issuance_and_still_connect_fast() -> None:
+    from puripuly_heart.app.ports.broker_client import (
+        ManagedOperationResumeRequest,
+        ManagedOperationStatusRequest,
+    )
+    from puripuly_heart.core.openrouter.managed_openrouter_broker_client import (
+        HttpManagedOpenRouterBrokerClient,
+    )
+
+    timeouts: dict[str, dict[str, float]] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        timeouts[request.url.path.rsplit("/", 1)[-1]] = request.extensions["timeout"]
+        return httpx.Response(503, json={})
+
+    client = HttpManagedOpenRouterBrokerClient(
+        base_url="https://broker.example.test", transport=TrackingTransport(handler)
+    )
+    operation_id = "ph-mop-v1_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+    with pytest.raises(ManagedOpenRouterReleaseError):
+        await client.issue_discord_managed_key({"installation_id": "install-1"})
+    await client.resume_managed_operation(ManagedOperationResumeRequest(operation_id=operation_id))
+    await client.get_managed_operation_status(
+        ManagedOperationStatusRequest(operation_id=operation_id)
+    )
+    await client.close()
+
+    assert {name: value["read"] for name, value in timeouts.items()} == {
+        "issue": 60.0,
+        "resume": 60.0,
+        "status": 30.0,
+    }
+    assert {value["connect"] for value in timeouts.values()} == {10.0}
+
+
+@pytest.mark.asyncio
 async def test_challenge_parses_fingerprint_salt() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST"

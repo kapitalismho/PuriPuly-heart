@@ -627,7 +627,6 @@
   "settings.photo.remaining.promotion": "Двойной лимит до конца 2026 года",
   "settings.photo.delete_translated.title": "Удалять фото после перевода",
   "settings.photo.sample_sign": "Добро пожаловать",
-  "dashboard.overlay_session_fallback_desktop": "SteamVR не включён. Вместо этого запущен оверлей рабочего стола.",
   "settings.http_extension.none": "Нет",
   "settings.http_extension.path": "Путь к JSON",
   "settings.http_extension.open": "Открыть",

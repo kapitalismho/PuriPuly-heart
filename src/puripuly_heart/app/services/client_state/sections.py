@@ -239,7 +239,6 @@ def notices_section(
             local_asr_model_id=local.get("model_id"),
             gpu=gpu.get("notice"),
             managed_gemma=projections.get("managed_gemma"),
-            overlay_fallback=bool(projections.get("overlay_fallback")),
             vrchat_osc=bool(projections.get("vrchat_osc")),
             overlay_peer=(
                 build_overlay_peer_consumer_contract_from_state(overlay_state)

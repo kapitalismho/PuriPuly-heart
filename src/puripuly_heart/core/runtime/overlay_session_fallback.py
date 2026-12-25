@@ -29,11 +29,9 @@ def _create_overlay_session_fallback_task(
 class OverlaySessionFallbackOwner:
     can_start: Callable[[], bool]
     start_overlay: Callable[[], Awaitable[None]]
-    publish_notice: Callable[[bool], None]
     task_factory: OverlaySessionFallbackTaskFactory = _create_overlay_session_fallback_task
     diagnostics_sink: OverlaySessionFallbackDiagnosticsSink | None = None
     _active: bool = field(init=False, default=False, repr=False)
-    _notice_active: bool = field(init=False, default=False, repr=False)
     _reason: str | None = field(init=False, default=None, repr=False)
     _generation: int = field(init=False, default=0, repr=False)
     _task: asyncio.Task[None] | None = field(init=False, default=None, repr=False)
@@ -106,16 +104,6 @@ class OverlaySessionFallbackOwner:
     def is_current(self, generation: int) -> bool:
         return bool(self._accepting_ingress and self._active and generation == self._generation)
 
-    def publish(self, active: bool) -> None:
-        active = bool(active)
-        if self._notice_active == active:
-            return
-        self._notice_active = active
-        try:
-            self.publish_notice(active)
-        except Exception:
-            return
-
     def schedule(self) -> bool:
         if not self._accepting_ingress or not self._active:
             return False
@@ -147,7 +135,6 @@ class OverlaySessionFallbackOwner:
         self._active = False
         self._reason = None
         self._invalidate_pending()
-        self.publish(False)
 
     def stop_ingress(self) -> None:
         self._accepting_ingress = False
@@ -167,7 +154,6 @@ class OverlaySessionFallbackOwner:
             await asyncio.gather(task, return_exceptions=True)
         self._active = False
         self._reason = None
-        self.publish(False)
 
     async def _run(self, generation: int) -> None:
         await asyncio.sleep(0)

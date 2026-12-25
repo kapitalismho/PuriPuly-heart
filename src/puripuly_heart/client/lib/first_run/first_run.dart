@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import '../app/model.dart';
 import '../app/covers.dart';
 import '../app/nav.dart';
+import '../app/passage.dart';
 import '../app/shell.dart';
 import '../core/language_order.dart';
 import '../screens/deck.dart';
@@ -41,16 +42,12 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   static const _longestStep = 50.0;
 
   late final AppModel _app = context.app;
+  late final _passage = Passage.of(context);
   late final _ticker = createTicker(_tick);
   late final _sway = EndlessMotion(
     vsync: this,
     duration: const Duration(milliseconds: 9000),
   );
-  late final _fade = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 200),
-    value: _app.nav.visit == 0 ? 1 : 0,
-  )..forward();
   final _focus = FocusScopeNode(debugLabel: 'first run');
   final _frame = ValueNotifier(0);
   String? _mine;
@@ -69,17 +66,38 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
 
   Film get film => _film!;
   String get _own => _mine ?? _app.text.locale;
+  bool get _scrolls =>
+      _phase == _Phase.waiting && _app.nav.place == Place.about;
+  bool get _passing => _scrolls && _passage.shown.value < 1;
 
   @override
   void initState() {
     super.initState();
-    _sway
-      ..addListener(_swayed)
-      ..play();
+    _passage.sway = 0;
+    _sway.addListener(_swayed);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_leaving) {
+        _enter();
+      }
+    });
     _app.core.catalog.addListener(_localeChanged);
     if (widget.returning) {
       _answer();
       _app.core.settings.addListener(_settingsChanged);
+    }
+  }
+
+  TickerFuture _show(double to) => _scrolls
+      ? _passage.scroll(to)
+      : _passage.shown.animateTo(
+          to,
+          duration: const Duration(milliseconds: 200),
+        );
+
+  Future<void> _enter() async {
+    await _show(1);
+    if (mounted && !_leaving && _phase == _Phase.waiting) {
+      _sway.play();
     }
   }
 
@@ -118,7 +136,6 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     _app.core.settings.removeListener(_settingsChanged);
     _ticker.dispose();
     _sway.dispose();
-    _fade.dispose();
     _focus.dispose();
     _frame.dispose();
     _ending?.forget();
@@ -156,7 +173,7 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
 
   void _swayed() {
     final half = _sway.value * 2;
-    film.sway = half < 1
+    _passage.sway = film.sway = half < 1
         ? Ease.soft.transform(half)
         : 1 - Ease.soft.transform(half - 1);
     _frame.value++;
@@ -205,7 +222,7 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   }
 
   Future<void> _finish() async {
-    await _fade.reverse();
+    await _show(0);
     _app.closeIntro();
   }
 
@@ -219,11 +236,19 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   }
 
   void _roll(double delta) {
-    if (_phase != _Phase.waiting || _app.nav.place != Place.about) {
+    if (!_scrolls) {
       return;
     }
-    _rolled = math.min(0, _rolled + delta);
-    if (_rolled <= -60) {
+    final rolled = _rolled + delta;
+    _rolled = _leaving ? math.max(0, rolled) : math.min(0, rolled);
+    if (_rolled.abs() < 60) {
+      return;
+    }
+    _rolled = 0;
+    if (_leaving) {
+      _leaving = false;
+      unawaited(_enter());
+    } else {
       _leave();
     }
   }
@@ -232,6 +257,7 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     if (_leaving) {
       return;
     }
+    _passage.shown.value = 1;
     if (_app.nav.place != Place.dash) {
       _app.nav.go(Place.dash, arrival: Arrival.still);
     }
@@ -359,6 +385,8 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
         _leave();
       case _Phase.waiting when key == LogicalKeyboardKey.pageUp:
         _roll(-60);
+      case _Phase.waiting when key == LogicalKeyboardKey.pageDown:
+        _roll(60);
       default:
         return KeyEventResult.ignored;
     }
@@ -366,9 +394,12 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) => FadeTransition(
-    opacity: _fade,
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _passage.shown,
+    builder: (context, child) =>
+        Opacity(opacity: _scrolls ? 1 : _passage.shown.value, child: child),
     child: Listener(
+      behavior: HitTestBehavior.opaque,
       onPointerDown: _press,
       onPointerSignal: (event) {
         if (event is PointerScrollEvent) {
@@ -387,12 +418,17 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
               if (_phase == _Phase.asking)
                 ColoredBox(color: Tones.of(context).bg)
               else
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _next,
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      painter: _FilmPainter(film, () => _time, _frame),
+                AnimatedBuilder(
+                  animation: _passage.shown,
+                  builder: (context, child) =>
+                      Opacity(opacity: _passing ? 0 : 1, child: child),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _next,
+                    child: RepaintBoundary(
+                      child: CustomPaint(
+                        painter: _FilmPainter(film, () => _time, _frame),
+                      ),
                     ),
                   ),
                 ),
@@ -420,7 +456,7 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
                 left: 0,
                 right: 0,
                 top: 0,
-                height: 48,
+                height: titleKeySize,
                 child: DragArea(),
               ),
               Positioned(
@@ -435,7 +471,6 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
                       opacity: _phase == _Phase.asking ? 1 : 0,
                       child: TitleKey(
                         Icons$.replay,
-                        size: 20,
                         hoverInk: Tones.of(context).primary,
                         label: _app.text('first_run.again'),
                         onTap: _again,
@@ -456,18 +491,28 @@ class _FirstRunState extends State<FirstRun> with TickerProviderStateMixin {
     final label = _app.text('first_run.start');
     return Positioned.fromRect(
       rect: Film.startKey,
-      child: Slab(
-        kind: SlabKind(
-          depth: 16,
-          radius: 26,
-          face: tones.face,
-          edge: tones.activeEdge,
-          ink: tones.primary,
+      child: AnimatedBuilder(
+        animation: _passage.shown,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(
+            0,
+            _passing ? 150 * (1 - _passage.part(270, 340, Curve$.back)) : 0,
+          ),
+          child: child,
         ),
-        label: label,
-        onTap: _begin,
-        child: Center(
-          child: _Lettering(label, size: Film.startSize(_app.text)),
+        child: Slab(
+          kind: SlabKind(
+            depth: 16,
+            radius: 26,
+            face: tones.face,
+            edge: tones.activeEdge,
+            ink: tones.primary,
+          ),
+          label: label,
+          onTap: _begin,
+          child: Center(
+            child: _Lettering(label, size: Film.startSize(_app.text)),
+          ),
         ),
       ),
     );

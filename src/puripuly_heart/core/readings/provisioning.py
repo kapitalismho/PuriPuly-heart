@@ -43,8 +43,13 @@ def _owned_files(directory: Path, spec: DictionaryArchive, *, staging: bool = Fa
         allowed.add(_TRANSFER)
     files = list(directory.iterdir())
     for path in files:
-        info = _plain_path(path)
-        if path.name not in allowed or info is None or not stat.S_ISREG(info.st_mode):
+        info = _plain_path(path) if staging else path.lstat()
+        if (
+            path.name not in allowed
+            or info is None
+            or not stat.S_ISREG(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
             raise DictionaryAssetError("Unmanaged file in dictionary directory", "install_failed")
     return files
 

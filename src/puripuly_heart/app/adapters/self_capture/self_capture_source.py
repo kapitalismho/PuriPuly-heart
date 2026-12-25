@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from puripuly_heart.config.audio_host_api import InputHostApiProfile
+from puripuly_heart.core.audio.native_audio import microphone_inventory
 from puripuly_heart.core.audio.source import AudioSourceOpenFailure, SelfMicCaptureChannelDecision
 from puripuly_heart.core.diagnostics import (
     current_diagnostic_operation,
@@ -51,6 +52,7 @@ class SelfCaptureSourceAdapter:
     last_open_recovered: bool = field(default=False, init=False)
     diagnostic_delivery_failure: ErrorDiagnostics | None = field(default=None, init=False)
 
+    @microphone_inventory()
     def __call__(self, config: SelfCaptureSessionConfig) -> object:
         self.last_open_diagnostics = None
         self.last_open_recovered = False

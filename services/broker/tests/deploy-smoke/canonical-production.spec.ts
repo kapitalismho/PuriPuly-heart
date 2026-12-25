@@ -26,6 +26,7 @@ const POSITIVE_ROUTING_PROBE_MODELS = MANAGED_TRANSLATION_START_MODELS.filter(
 );
 const EMPTY_CONTENT_ALLOWED_POSITIVE_ROUTING_MODELS = new Set([
   'deepseek/deepseek-v4.1-flash-1214',
+  'deepseek/deepseek-v4.1-flash-1017',
 ]);
 const BOOTSTRAP_PLACEHOLDER = '__BOOTSTRAP_REQUIRED__';
 const OPENROUTER_API_BASE_URL = new URL('https://openrouter.ai');
@@ -183,6 +184,7 @@ describe('broker deploy smoke helpers', () => {
     expect(POSITIVE_ROUTING_PROBE_MODELS).toEqual([
       'google/gemma-4-31b-it',
       'deepseek/deepseek-v4.1-flash-1214',
+      'deepseek/deepseek-v4.1-flash-1017',
     ]);
   });
 

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "folder_dialog.h"
 #include "resource.h"
@@ -33,6 +34,9 @@ constexpr UINT kForceExitMs = 30000;
 constexpr UINT_PTR kTouchpadTimer = 1;
 constexpr UINT kTouchpadMs = 14;
 constexpr DWORD_PTR kTouchpadRestMs = 3000;
+constexpr double kScreenWidth = 2560;
+constexpr double kScreenHeight = 1440;
+constexpr double kSmallest = 0.75;
 
 AppWindow *g_order_watcher = nullptr;
 
@@ -181,8 +185,11 @@ SIZE AppWindow::Fitting(HMONITOR monitor, RECT *work) const {
   info.cbSize = sizeof(info);
   ::GetMonitorInfoW(monitor, &info);
   *work = info.rcWork;
+  const RECT &screen = info.rcMonitor;
+  const double share = std::min((screen.right - screen.left) / kScreenWidth,
+                                (screen.bottom - screen.top) / kScreenHeight);
   const double scale =
-      std::min({MonitorScale(monitor),
+      std::min({std::max(share, MonitorScale(monitor) * kSmallest),
                 static_cast<double>(work->right - work->left) / kWidth,
                 static_cast<double>(work->bottom - work->top) / kHeight});
   return SIZE{static_cast<LONG>(std::lround(kWidth * scale)),
@@ -208,7 +215,7 @@ void AppWindow::Refit(const RECT &wanted) {
   ::GetCursorPos(&cursor);
   LONG left = wanted.left;
   LONG top = wanted.top;
-  if (::PtInRect(&wanted, cursor)) {
+  if (dragging_ && ::PtInRect(&wanted, cursor)) {
     left = cursor.x - ::MulDiv(cursor.x - wanted.left, size.cx,
                                wanted.right - wanted.left);
     top = cursor.y - ::MulDiv(cursor.y - wanted.top, size.cy,
@@ -217,8 +224,24 @@ void AppWindow::Refit(const RECT &wanted) {
     left = std::clamp(left, work.left, work.right - size.cx);
     top = std::clamp(top, work.top, work.bottom - size.cy);
   }
+  const bool settling = std::exchange(settling_, true);
   ::SetWindowPos(window_, nullptr, left, top, size.cx, size.cy,
                  SWP_NOZORDER | SWP_NOACTIVATE);
+  settling_ = settling;
+}
+
+void AppWindow::MatchMonitor() {
+  if (kind_ != WindowKind::kApp || settling_ || ::IsIconic(window_)) {
+    return;
+  }
+  RECT area;
+  ::GetWindowRect(window_, &area);
+  RECT work;
+  const SIZE size =
+      Fitting(::MonitorFromRect(&area, MONITOR_DEFAULTTONEAREST), &work);
+  if (size.cx != area.right - area.left || size.cy != area.bottom - area.top) {
+    Refit(area);
+  }
 }
 
 bool AppWindow::Create() {
@@ -351,7 +374,17 @@ LRESULT AppWindow::Handle(UINT message, WPARAM wparam,
         ::MoveWindow(view_, 0, 0, LOWORD(lparam), HIWORD(lparam), TRUE);
       }
       return 0;
+    case WM_MOVE:
+      if (!dragging_) {
+        MatchMonitor();
+      }
+      return 0;
+    case WM_ENTERSIZEMOVE:
+      dragging_ = true;
+      return 0;
     case WM_EXITSIZEMOVE:
+      MatchMonitor();
+      dragging_ = false;
       if (!::IsIconic(window_)) {
         Tell("moved");
       }

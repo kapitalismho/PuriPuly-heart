@@ -458,7 +458,7 @@ class _DeckState extends State<Deck> with TickerProviderStateMixin {
 
   void _swap(int row) {
     if (row == 0) {
-      _app.swapOwnLanguages();
+      unawaited(_app.swapOwnLanguages());
       return;
     }
     _expect();

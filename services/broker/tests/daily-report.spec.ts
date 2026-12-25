@@ -37,6 +37,7 @@ describe('PuriPuly daily summary v2', () => {
         keys_delivered_total: 0,
         keys_delivered_discord: 0,
         keys_delivered_qq: 0,
+        discord_issue: { started: 0, delivered: 0, slowest_ms: null, slowest_stage: null, slowest_stage_ms: null },
         app_dau: 0,
         app_wau: 0,
         app_mau: 0,
@@ -84,6 +85,11 @@ describe('PuriPuly daily summary v2', () => {
       {
         name: 'Managed key issuance',
         value: 'keys_delivered=0\ndiscord=0\nqq=0',
+        inline: true,
+      },
+      {
+        name: 'Discord trial sign-ins',
+        value: 'started=0\ndelivered=0',
         inline: true,
       },
       {

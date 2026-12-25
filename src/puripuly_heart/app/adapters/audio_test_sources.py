@@ -7,6 +7,7 @@ from puripuly_heart.app.ports.audio_test import (
     AudioTestOpenedSource,
     AudioTestSourceUnavailable,
 )
+from puripuly_heart.core.audio.native_audio import microphone_inventory
 from puripuly_heart.core.audio.source import (
     AudioSourceOpenFailure,
     MicrophoneTestRouteObservation,
@@ -44,6 +45,7 @@ class MicrophoneAudioTestSourceOpener:
     async def open(self, *, on_acquired: Callable[[object], None]) -> AudioTestOpenedSource:
         source: object | None = None
 
+        @microphone_inventory(refresh=self.expected_device_name is None)
         def open_sync() -> AudioTestOpenedSource:
             nonlocal source
             observation = self.route_observer(

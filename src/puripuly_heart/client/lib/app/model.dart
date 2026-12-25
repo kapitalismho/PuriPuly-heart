@@ -90,6 +90,7 @@ final class AppModel {
     core.live.addListener(_spoken);
     nav.addListener(_moved);
     intro.addListener(_moved);
+    waiting.addListener(_moved);
     window.onClose = () => unawaited(leave());
     preview = previews ? Preview(this) : null;
   }
@@ -125,12 +126,13 @@ final class AppModel {
   late final _slots = [
     for (var slot = 1; slot <= 3; slot++) PresetChoosing(this, slot),
   ];
-  final dashText = TextEditingController();
+  final historyText = TextEditingController();
   final chatText = TextEditingController();
   final openedKeyCards = <String>{};
   FocusNode? entryFocus;
   late final CoreState core;
   final intro = ValueNotifier<Intro?>(null);
+  final waiting = ValueNotifier(true);
   late final bool newcomer;
   late final ValueNotifier<bool> dark;
   late final Preview? preview;
@@ -141,6 +143,8 @@ final class AppModel {
   bool _leaving = false;
 
   Catalog get text => core.catalog.value;
+
+  bool get shut => intro.value != null || waiting.value;
 
   Choosing choosing(int? slot) => slot == null ? live : _slots[slot - 1];
 
@@ -654,15 +658,15 @@ final class AppModel {
     if (said.isEmpty) {
       return;
     }
-    dashText.clear();
+    historyText.clear();
     typing('');
     echo.value = said;
     trouble.value = null;
     final reply = await core.run(TextSubmitCommand(text: said));
     if (!report(reply)) {
       echo.value = null;
-      if (dashText.text.isEmpty) {
-        dashText.text = said;
+      if (historyText.text.isEmpty) {
+        historyText.text = said;
       }
     }
   }
@@ -742,13 +746,11 @@ final class AppModel {
   void _moved() {
     toasts
       ..covered = nav.covers.isNotEmpty
-      ..introducing = intro.value != null;
+      ..introducing = shut;
     if (!_choosing && core.settings.holding) {
       unawaited(core.settings.settle().then(report));
     }
-    if (nav.covers.isEmpty &&
-        intro.value == null &&
-        (nav.place == Place.dash || nav.place == Place.chat)) {
+    if (nav.covers.isEmpty && !shut && nav.place == Place.chat) {
       focusEntry();
     }
   }
@@ -761,16 +763,27 @@ final class AppModel {
 
   final swapping = ValueNotifier(0);
 
-  void swapOwnLanguages() {
+  Future<void> swapOwnLanguages() async {
     swapping.value++;
-    unawaited(
-      recorded(
-        () => core.run(
-          const LanguagesSwapCommand(channel: LanguagesSwapCommandChannel.self),
-        ),
+    final done = await recorded(
+      () => core.run(
+        const LanguagesSwapCommand(channel: LanguagesSwapCommandChannel.self),
       ),
     );
+    if (done && nav.place == Place.chat) {
+      toasts.show(Toast(id: 'languages.swap', text: _ownLanguages));
+    }
   }
+
+  String _ownLanguages() => const ['source', 'target']
+      .map(
+        (side) => ['languages.$side', 'languages.secondary_$side']
+            .map(core.settings.text)
+            .where((code) => code.isNotEmpty)
+            .map(text.language)
+            .join(' · '),
+      )
+      .join(' → ');
 
   final refusedPreset = ValueNotifier<int?>(null);
 
@@ -821,7 +834,7 @@ final class AppModel {
   }
 
   void askAbout(String error, String? diagnosticId) {
-    nav.go(Place.chat, bare: true);
+    nav.go(Place.chat, talk: Talk.puri);
     unawaited(
       _send(
         text('agent_chat.error_entry', {'error': error}),
@@ -956,6 +969,12 @@ final class AppModel {
   }
 
   void _phase() {
+    final waited = waiting.value;
+    waiting.value =
+        core.app.value == null && core.phase.value != LinkPhase.failed;
+    if (waited && !waiting.value && intro.value == null) {
+      nav.enter();
+    }
     final starting = core.phase.value == LinkPhase.starting;
     if (core.app.value == null ||
         !starting && core.phase.value != LinkPhase.failed) {

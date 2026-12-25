@@ -627,7 +627,6 @@
   "settings.photo.remaining.promotion": "2026년까지 한도 두 배",
   "settings.photo.delete_translated.title": "번역 후 사진 지우기",
   "settings.photo.sample_sign": "어서 오세요",
-  "dashboard.overlay_session_fallback_desktop": "SteamVR이 켜져 있지 않아요. 대신 데스크톱 오버레이로 실행했어요.",
   "settings.http_extension.none": "없음",
   "settings.http_extension.path": "JSON 경로",
   "settings.http_extension.open": "열기",

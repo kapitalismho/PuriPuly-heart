@@ -24,7 +24,7 @@ final class AppKeys {
   }
 
   void _pointer(PointerEvent event) {
-    if (event is! PointerDownEvent || app.intro.value != null) {
+    if (event is! PointerDownEvent || app.shut) {
       return;
     }
     if (event.buttons & kBackMouseButton != 0) {
@@ -40,7 +40,7 @@ final class AppKeys {
   }
 
   KeyEventResult _key(KeyEvent event) {
-    if (event is KeyUpEvent || app.intro.value != null) {
+    if (event is KeyUpEvent || app.shut) {
       return KeyEventResult.ignored;
     }
     final field = _field;
@@ -138,7 +138,7 @@ final class AppKeys {
       return null;
     }
     if (key == LogicalKeyboardKey.escape) {
-      return () => nav.covers.isEmpty && nav.fold == null && nav.aside == null
+      return () => nav.covers.isEmpty && nav.fold == null
           ? (nav.place == Place.hub ? null : nav.go(Place.hub))
           : nav.up();
     }
@@ -158,7 +158,10 @@ final class AppKeys {
           ? null
           : () => aim(scope, step.dx, step.dy);
     }
-    if (key == LogicalKeyboardKey.tab && !shift && nav.place == Place.dash) {
+    if (key == LogicalKeyboardKey.tab &&
+        !shift &&
+        (nav.place == Place.dash ||
+            nav.place == Place.chat && (app.entryFocus?.hasFocus ?? false))) {
       return app.swapOwnLanguages;
     }
     if (field == null || field.widget.maxLines == 1) {
@@ -177,7 +180,7 @@ final class AppKeys {
       }
     }
     if (field == null &&
-        (nav.place == Place.dash || nav.place == Place.chat) &&
+        nav.place == Place.chat &&
         (event.character?.trim().isNotEmpty ?? false)) {
       app.entryFocus?.requestFocus();
     }

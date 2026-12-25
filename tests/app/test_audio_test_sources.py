@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -10,7 +11,14 @@ from puripuly_heart.app.adapters.audio_test_sources import (
     MicrophoneAudioTestSourceOpener,
 )
 from puripuly_heart.app.ports.audio_test import AudioTestSourceUnavailable
-from puripuly_heart.core.audio.source import MicrophoneTestRouteObservation
+from puripuly_heart.app.wiring.wiring_composition import create_self_capture_source_adapter
+from puripuly_heart.core.audio import native_audio
+from puripuly_heart.core.audio.source import (
+    MicrophoneTestRouteObservation,
+    SoundDeviceAudioSource,
+    determine_self_mic_capture_channels,
+    observe_microphone_test_route,
+)
 from puripuly_heart.core.diagnostics import exception_diagnostics
 from puripuly_heart.core.peer_capture import (
     PeerCaptureResolvedTarget,
@@ -18,6 +26,84 @@ from puripuly_heart.core.peer_capture import (
     PeerCaptureTargetResolution,
     PeerCaptureTargetStatus,
 )
+from puripuly_heart.core.self_capture import SelfCaptureSessionConfig
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("host_api", ["", "Windows WASAPI"])
+async def test_default_mic_follows_windows_changes_between_meter_and_talk(monkeypatch, host_api):
+    current = 1
+    cached = 0
+    devices = [
+        {"name": name, "max_input_channels": i + 1, "hostapi": 0}
+        for i, name in enumerate(("Headset", "Desk"))
+    ]
+
+    def initialize():
+        nonlocal cached
+        cached = current
+
+    class Stream:
+        samplerate = 48000
+
+        def __init__(self, *, device, channels, **_kwargs):
+            self.device = cached if device is None else device
+            if self.device != current or channels != current + 1:
+                raise OSError("stale device or channel count")
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+        def close(self):
+            pass
+
+    def query_devices(device=None, kind=None):
+        if device is not None:
+            return devices[device]
+        return devices[cached] if kind == "input" else devices
+
+    def query_hostapis(index=None):
+        api = {"name": "Windows WASAPI", "default_input_device": cached}
+        return [api] if index is None else api
+
+    sd = SimpleNamespace(
+        _initialized=1,
+        _terminate=lambda: None,
+        _initialize=initialize,
+        query_devices=query_devices,
+        query_hostapis=query_hostapis,
+        InputStream=Stream,
+    )
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    monkeypatch.setattr(native_audio, "sys", SimpleNamespace(platform="win32", modules=sys.modules))
+    meter = MicrophoneAudioTestSourceOpener(
+        saved_host_api=host_api,
+        requested_device="",
+        internal_channels=1,
+        route_observer=observe_microphone_test_route,
+        channel_decision=determine_self_mic_capture_channels,
+        source_factory=SoundDeviceAudioSource,
+        log_sink=lambda _line: None,
+    )
+    opened = await meter.open(on_acquired=lambda _: None)
+    try:
+        assert opened.device["name"] == "Desk"
+        current = 0
+        with native_audio.microphone_inventory():
+            assert sd.query_devices(kind="input")["name"] == "Desk"
+    finally:
+        await opened.source.close()
+
+    talk = create_self_capture_source_adapter(log_diagnostic=lambda *args, **kwargs: None)
+    source = talk(SelfCaptureSessionConfig("local", (), (), (), 16000, input_host_api=host_api))
+    try:
+        assert source.opened_input_metadata()["name"] == "Headset"
+        assert source.opened_channels == 1
+    finally:
+        await source.close()
 
 
 def _route(*, attempt: bool = True, error: str | None = None) -> MicrophoneTestRouteObservation:

@@ -42,6 +42,7 @@ class AppWindow {
   SIZE Fitting(HMONITOR monitor, RECT *work) const;
   RECT Placement() const;
   void Refit(const RECT &wanted);
+  void MatchMonitor();
   void Activate();
   void Retire();
   void SetClickThrough(bool enabled);
@@ -65,6 +66,8 @@ class AppWindow {
   std::vector<HWINEVENTHOOK> hooks_;
   std::vector<HWND> ahead_;
   bool closing_ = false;
+  bool dragging_ = false;
+  bool settling_ = false;
   bool covered_ = false;
   bool order_pending_ = false;
   bool others_moved_ = false;

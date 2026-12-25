@@ -144,7 +144,6 @@ OverlayEffect = Callable[[], None]
 OverlayAsyncEffect = Callable[[], Awaitable[None]]
 OverlayPresentationSink = Callable[[OverlayPeerPresentationState | None], None]
 OverlayStateSink = Callable[[str, str | None], None]
-OverlayFallbackNoticeSink = Callable[[bool], None]
 OverlayDiagnosticLogSink = Callable[[str, int, Exception | None], object]
 OverlayBasicLogSink = Callable[[str, int], object]
 OverlayCalibrationProvider = Callable[[], OverlayCalibration]
@@ -184,7 +183,6 @@ class OverlayApplicationOwner:
     refresh_peer_dependencies: OverlayAsyncEffect = field(repr=False)
     presentation_sink: OverlayPresentationSink = field(repr=False)
     state_sink: OverlayStateSink = field(repr=False)
-    fallback_notice_sink: OverlayFallbackNoticeSink = field(repr=False)
     cancel_bounds_persistence: OverlayAsyncEffect = field(repr=False)
     clear_bounds_suppressed: OverlayEffect = field(repr=False)
     calibration_provider: OverlayCalibrationProvider = field(repr=False)
@@ -240,7 +238,6 @@ class OverlayApplicationOwner:
         self._fallback_owner = OverlaySessionFallbackOwner(
             can_start=self._can_start_fallback,
             start_overlay=self._begin_fallback_start,
-            publish_notice=self.fallback_notice_sink,
             diagnostics_sink=self._on_fallback_diagnostic,
         )
 
@@ -387,9 +384,6 @@ class OverlayApplicationOwner:
 
     def clear_fallback(self) -> None:
         self._fallback_owner.clear()
-
-    def publish_fallback(self, active: bool) -> None:
-        self._fallback_owner.publish(active)
 
     def should_fallback(self, reason: str) -> bool:
         state = self.state_provider()
@@ -1434,7 +1428,6 @@ class OverlayApplicationOwner:
         )
         self._fallback_owner.activate(reason)
         self._failure_reason = None
-        self.publish_fallback(True)
 
     async def _run_desktop_startup_recovery(
         self,

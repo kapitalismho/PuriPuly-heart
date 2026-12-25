@@ -627,7 +627,6 @@
   "settings.photo.remaining.promotion": "2026年底前额度翻倍",
   "settings.photo.delete_translated.title": "翻译后删除照片",
   "settings.photo.sample_sign": "欢迎光临",
-  "dashboard.overlay_session_fallback_desktop": "SteamVR 未开启。已改为运行桌面叠加层。",
   "settings.http_extension.none": "无",
   "settings.http_extension.path": "JSON 路径",
   "settings.http_extension.open": "打开",

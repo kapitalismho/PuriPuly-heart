@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "puripuly-heart-kanaria-asr-worker"
-version = "2.14.0"
+version = "3.0.0"
 dependencies = [
  "anyhow",
  "embed-resource",
