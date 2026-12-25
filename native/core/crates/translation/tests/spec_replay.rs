@@ -91,9 +91,10 @@ impl World {
                 Effect::Start { runner, .. } => becomes(runner, "running"),
                 Effect::Stop(runner) => becomes(runner, "stopped"),
                 Effect::MovedTo(route) => self.routes.moved_to(self.now, route),
-                Effect::TrialEnded { route, answered } => {
-                    self.routes.trial_ended(self.now, route, answered);
+                Effect::TrialEnded { route, how } => {
+                    self.routes.trial_ended(self.now, route, how);
                 }
+                Effect::AnsweredAsUsual => unreachable!("only Index asks for it"),
                 Effect::Won(runner) => {
                     assert_eq!(line.phase, "asking");
                     line.phase = "answered".to_owned();

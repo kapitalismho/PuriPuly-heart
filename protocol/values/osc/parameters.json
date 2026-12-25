@@ -233,6 +233,26 @@
    "model": "index_translate_35b",
    "connection": "managed",
    "id": 16
+  },
+  {
+   "model": "index_translate_9b",
+   "connection": "cpu",
+   "id": 17
+  },
+  {
+   "model": "index_translate_9b",
+   "connection": "gpu",
+   "id": 17
+  },
+  {
+   "model": "index_translate_9b",
+   "connection": "public_api",
+   "id": 17
+  },
+  {
+   "model": "index_translate_9b",
+   "connection": "managed",
+   "id": 17
   }
  ],
  "accepted": {
@@ -500,7 +520,8 @@
    13,
    14,
    15,
-   16
+   16,
+   17
   ],
   "PuriPuly_SelfSrcLang2": [
    0,

@@ -24,9 +24,15 @@ pub enum OpenRouterModel {
     Gpt6Luna,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IndexModel {
+    Large,
+    Small,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ServiceConfig {
-    IndexTranslate,
+    IndexTranslate(IndexModel),
     ChatGpt,
     OpenRouter {
         key: OpenRouterKey,
@@ -166,13 +172,14 @@ impl Provider {
     }
 }
 
-pub(crate) const INDEX_TRANSLATE_MODEL: &str = "Index-Translate-35B-A3B";
+const INDEX_LARGE: &str = "Index-Translate-35B-A3B";
+const INDEX_SMALL: &str = "Index-Translate-9B";
 pub(crate) const OPENAI_LUNA: &str = "gpt-6-luna";
 
 impl ServiceConfig {
     pub(crate) fn provider(&self) -> Provider {
         match self {
-            Self::IndexTranslate => Provider::IndexTranslate,
+            Self::IndexTranslate(_) => Provider::IndexTranslate,
             Self::ChatGpt => Provider::ChatGpt,
             Self::OpenRouter { .. } => Provider::OpenRouter,
             Self::OpenAi { .. } => Provider::OpenAi,
@@ -186,7 +193,8 @@ impl ServiceConfig {
 
     pub(crate) fn plan(&self) -> Plan {
         match self {
-            Self::IndexTranslate => race::PATIENT,
+            Self::IndexTranslate(IndexModel::Large) => race::LARGE_THEN_SMALL_INDEX,
+            Self::IndexTranslate(IndexModel::Small) => race::PATIENT,
             Self::ChatGpt => race::TOGETHER,
             Self::OpenRouter { model, .. } => match model {
                 OpenRouterModel::Gemma | OpenRouterModel::GemmaKorea => race::TWO_ROUTES,
@@ -221,7 +229,7 @@ impl ServiceConfig {
             | Self::OpenAi { .. }
             | Self::DeepSeek { .. }
             | Self::Qwen { .. } => "secret_store",
-            Self::IndexTranslate
+            Self::IndexTranslate(_)
             | Self::Compatible(_)
             | Self::Gemma(_)
             | Self::Extension { .. } => "none",
@@ -230,7 +238,8 @@ impl ServiceConfig {
 
     pub(crate) fn model(&self, endpoint: usize) -> &str {
         match self {
-            Self::IndexTranslate => INDEX_TRANSLATE_MODEL,
+            Self::IndexTranslate(IndexModel::Large) => [INDEX_LARGE, INDEX_SMALL][endpoint],
+            Self::IndexTranslate(IndexModel::Small) => INDEX_SMALL,
             Self::OpenRouter { model, .. } => model.route(endpoint).models[0],
             Self::ChatGpt | Self::OpenAi { .. } => OPENAI_LUNA,
             Self::DeepSeek { model, .. } | Self::Qwen { model, .. } => model,

@@ -125,7 +125,7 @@ module race {
       ...world,
       lines: world.lines.set(id, { ...l.stop(ALL_REQUESTS), phase: "left", trialTimeLeft: 0, waitedFor: 0 }),
     }
-    if (l.trialTimeLeft > 0) after.trialOver(false) else after
+    if (l.trialTimeLeft > 0) { ...after, trialUnderWay: false, timeToNextTrial: 0 } else after
   }
 
   pure def less(time: int, by: int): int = if (time > by) time - by else 0
@@ -201,8 +201,10 @@ module race {
         if (asksOther and before.otherRoutePreferred and new.startsOnOtherRoute) "the other route is asked twice over" else "",
         if (old.is(TRIAL_OF_USUAL_ROUTE, Set("running")) and new.is(TRIAL_OF_USUAL_ROUTE, Set("answered")) and after.otherRoutePreferred)
           "a good trial changes nothing" else "",
-        if (old.is(TRIAL_OF_USUAL_ROUTE, Set("running")) and new.is(TRIAL_OF_USUAL_ROUTE, Set("failed", "refused", "stopped")) and after.timeToNextTrial != OTHER_ROUTE_STAYS)
+        if (new.phase != "left" and old.is(TRIAL_OF_USUAL_ROUTE, Set("running")) and new.is(TRIAL_OF_USUAL_ROUTE, Set("failed", "refused", "stopped")) and after.timeToNextTrial != OTHER_ROUTE_STAYS)
           "a bad trial does not wait an hour" else "",
+        if (new.phase == "left" and old.is(TRIAL_OF_USUAL_ROUTE, Set("running")) and after.timeToNextTrial != 0)
+          "a trial nobody waited for keeps the next one waiting" else "",
       )
     }).flatten().union(Set(
       if (not(before.otherRoutePreferred) and after.otherRoutePreferred and not(LINES.exists(id =>

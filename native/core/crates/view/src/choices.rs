@@ -54,7 +54,9 @@ const CLOUD_MODELS: &str = "settings.translation_model.section.recommended_cloud
 const LOCAL_MODELS: &str = "settings.translation_model.section.local";
 const OWN_MODELS: &str = "settings.translation_model.section.user_settings";
 
-pub(crate) const TRANSLATION: [(&str, &str); 11] = [
+const OTHER_MODELS: &str = "settings.translation_model.section.others";
+
+pub(crate) const TRANSLATION: [(&str, &str); 12] = [
     ("index_translate_35b", CLOUD_MODELS),
     ("gemma4_26b_31b", CLOUD_MODELS),
     ("deepseek_v4_flash_41", CLOUD_MODELS),
@@ -68,7 +70,8 @@ pub(crate) const TRANSLATION: [(&str, &str); 11] = [
     ),
     ("local_llm", OWN_MODELS),
     ("custom_http", OWN_MODELS),
-    ("qwen38_flash", "settings.translation_model.section.others"),
+    ("index_translate_9b", OTHER_MODELS),
+    ("qwen38_flash", OTHER_MODELS),
 ];
 
 const FREE_TIERS: [(&str, &str); 3] = [

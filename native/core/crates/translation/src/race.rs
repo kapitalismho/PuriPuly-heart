@@ -15,10 +15,29 @@ pub const LAST_RESORT_AFTER: u64 = 4_400;
 pub const OTHER_ROUTE_STAYS: u64 = 3_600_000;
 pub const FIRST_ROUTE_TRIAL: u64 = 1_300;
 pub const LOSER_GRACE: u64 = 50;
+pub const SMALL_INDEX_AFTER: u64 = 2_000;
+pub const SMALL_INDEX_STAYS: u64 = 600_000;
+pub const LARGE_INDEX_PREFERRED: u64 = 800;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Plan {
     routes: &'static [&'static [Step]],
+    trial_window: u64,
+    preferred_for: u64,
+    other_route_stays: u64,
+    stays_after_failures: u32,
+    confirms_first_route: bool,
+}
+
+const fn over(routes: &'static [&'static [Step]]) -> Plan {
+    Plan {
+        routes,
+        trial_window: FIRST_ROUTE_TRIAL,
+        preferred_for: 0,
+        other_route_stays: OTHER_ROUTE_STAYS,
+        stays_after_failures: 1,
+        confirms_first_route: false,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -57,6 +76,13 @@ const fn again(endpoint: usize) -> Step {
     }
 }
 
+const fn patiently(endpoint: usize) -> Step {
+    Step {
+        on_first_error: false,
+        ..again(endpoint)
+    }
+}
+
 const fn other_route(
     endpoint: usize,
     after: After,
@@ -72,82 +98,96 @@ const fn other_route(
     }
 }
 
-pub const SINGLE: Plan = Plan {
-    routes: &[&[first(0)]],
-};
-pub const HEDGED: Plan = Plan {
-    routes: &[&[first(0), again(0)]],
-};
-pub const TOGETHER: Plan = Plan {
-    routes: &[&[first(0), first(0)]],
-};
-pub const IN_TURN: Plan = Plan {
-    routes: &[&[
+pub const SINGLE: Plan = over(&[&[first(0)]]);
+pub const HEDGED: Plan = over(&[&[first(0), again(0)]]);
+pub const TOGETHER: Plan = over(&[&[first(0), first(0)]]);
+pub const IN_TURN: Plan = over(&[&[
+    first(0),
+    Step {
+        after: After::Failure,
+        ..again(0)
+    },
+]]);
+pub const PATIENT: Plan = over(&[&[first(0), patiently(0)]]);
+pub const HEDGED_WITH_LAST_RESORT: Plan = over(&[&[
+    first(0),
+    again(0),
+    Step {
+        after: After::Request(LAST_RESORT_AFTER),
+        ..first(1)
+    },
+]]);
+pub const TWO_ROUTES: Plan = over(&[
+    &[
         first(0),
-        Step {
-            after: After::Failure,
-            ..again(0)
-        },
-    ]],
-};
-pub const PATIENT: Plan = Plan {
-    routes: &[&[
-        first(0),
-        Step {
-            on_first_error: false,
-            ..again(0)
-        },
-    ]],
-};
-pub const HEDGED_WITH_LAST_RESORT: Plan = Plan {
-    routes: &[&[
+        again(1),
+        other_route(2, After::Request(OTHER_ROUTE_AFTER), &[0, 1], 1),
+    ],
+    &[first(2), again(2)],
+]);
+pub const THREE_ROUTES: Plan = over(&[
+    &[
         first(0),
         again(0),
-        Step {
-            after: After::Request(LAST_RESORT_AFTER),
-            ..first(1)
-        },
-    ]],
-};
-pub const TWO_ROUTES: Plan = Plan {
-    routes: &[
+        other_route(1, After::Request(OTHER_ROUTE_AFTER), &[0, 1], 1),
+        other_route(
+            2,
+            After::Step {
+                index: 2,
+                delay: SECOND_REQUEST_AFTER,
+            },
+            &[2],
+            2,
+        ),
+    ],
+    &[
+        first(1),
+        again(1),
+        other_route(2, After::Request(OTHER_ROUTE_AFTER), &[0, 1], 2),
+    ],
+    &[first(2), again(2)],
+]);
+pub const LARGE_THEN_SMALL_INDEX: Plan = Plan {
+    trial_window: SMALL_INDEX_AFTER,
+    preferred_for: LARGE_INDEX_PREFERRED,
+    other_route_stays: SMALL_INDEX_STAYS,
+    stays_after_failures: 2,
+    confirms_first_route: true,
+    ..over(&[
         &[
             first(0),
-            again(1),
-            other_route(2, After::Request(OTHER_ROUTE_AFTER), &[0, 1], 1),
+            patiently(0),
+            other_route(1, After::Request(SMALL_INDEX_AFTER), &[0, 1], 1),
         ],
-        &[first(2), again(2)],
-    ],
-};
-pub const THREE_ROUTES: Plan = Plan {
-    routes: &[
-        &[
-            first(0),
-            again(0),
-            other_route(1, After::Request(OTHER_ROUTE_AFTER), &[0, 1], 1),
-            other_route(
-                2,
-                After::Step {
-                    index: 2,
-                    delay: SECOND_REQUEST_AFTER,
-                },
-                &[2],
-                2,
-            ),
-        ],
-        &[
-            first(1),
-            again(1),
-            other_route(2, After::Request(OTHER_ROUTE_AFTER), &[0, 1], 2),
-        ],
-        &[first(2), again(2)],
-    ],
+        &[first(1), patiently(1)],
+    ])
 };
 
 impl Plan {
     pub fn races(self) -> bool {
         self.routes[0].len() > 1
     }
+
+    pub fn trial_window(self) -> u64 {
+        self.trial_window
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Check(u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Asking {
+    Nobody,
+    Line,
+    Check(Check),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Trialled {
+    Answered,
+    Failed,
+    Left,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -155,6 +195,10 @@ pub struct Routes {
     plan: Plan,
     current: usize,
     try_earlier_at: Option<Time>,
+    failures: u32,
+    confirmed_at: Option<Time>,
+    asking: Asking,
+    checks: u64,
 }
 
 impl Routes {
@@ -163,6 +207,10 @@ impl Routes {
             plan,
             current: 0,
             try_earlier_at: None,
+            failures: 0,
+            confirmed_at: None,
+            asking: Asking::Nobody,
+            checks: 0,
         }
     }
 
@@ -174,31 +222,101 @@ impl Routes {
         self.try_earlier_at
     }
 
+    fn question_due(&self, now: Time) -> bool {
+        match self.try_earlier_at {
+            Some(at) => now >= at,
+            None => {
+                self.plan.confirms_first_route
+                    && self
+                        .confirmed_at
+                        .is_none_or(|at| now >= at.after(self.plan.other_route_stays))
+            }
+        }
+    }
+
     pub fn begin(&mut self, now: Time) -> (Race, Vec<Effect>) {
-        let trial = self.try_earlier_at.is_some_and(|at| now >= at).then(|| {
-            self.try_earlier_at = Some(now.after(OTHER_ROUTE_STAYS));
+        let trial = (self.asking != Asking::Line && self.question_due(now)).then(|| {
+            self.asking = Asking::Line;
+            self.current = self.current.max(1);
+            self.try_earlier_at = Some(now.after(self.plan.other_route_stays));
             self.current - 1
         });
         Race::start(self.plan, self.current, trial, now)
+    }
+
+    pub fn begin_check(&mut self, now: Time) -> Option<Check> {
+        let free = self.plan.confirms_first_route && self.asking == Asking::Nobody;
+        (free && self.question_due(now)).then(|| {
+            self.checks += 1;
+            let check = Check(self.checks);
+            self.asking = Asking::Check(check);
+            check
+        })
+    }
+
+    pub fn check_ended(&mut self, now: Time, check: Check, answered: bool) {
+        if self.asking != Asking::Check(check) {
+            return;
+        }
+        self.asking = Asking::Nobody;
+        if answered {
+            self.first_route_confirmed(now);
+        } else {
+            self.current = self.current.max(1);
+            self.failed(now);
+        }
+    }
+
+    pub fn answered_as_usual(&mut self, now: Time) {
+        self.confirmed_at = Some(now);
+    }
+
+    fn first_route_confirmed(&mut self, now: Time) {
+        self.current = 0;
+        self.failures = 0;
+        self.try_earlier_at = None;
+        self.confirmed_at = Some(now);
+    }
+
+    fn failed(&mut self, now: Time) {
+        self.failures += 1;
+        self.try_earlier_at = Some(if self.failures < self.plan.stays_after_failures {
+            now
+        } else {
+            now.after(self.plan.other_route_stays)
+        });
     }
 
     pub fn moved_to(&mut self, now: Time, route: usize) {
         if route > self.current {
             log::info!("[LLM] route switched active={}->{route}", self.current);
             self.current = route;
-            self.try_earlier_at = Some(now.after(OTHER_ROUTE_STAYS));
+            self.failed(now);
         }
     }
 
-    pub fn trial_ended(&mut self, now: Time, route: usize, answered: bool) {
-        if answered && route + 1 == self.current {
-            log::info!(
-                "[LLM] route trial restored active={}->{route}",
-                self.current
-            );
-            self.current = route;
+    pub fn trial_ended(&mut self, now: Time, route: usize, how: Trialled) {
+        self.asking = Asking::Nobody;
+        match how {
+            Trialled::Answered if route + 1 == self.current => {
+                log::info!(
+                    "[LLM] route trial restored active={}->{route}",
+                    self.current
+                );
+                if route == 0 {
+                    self.first_route_confirmed(now);
+                } else {
+                    self.current = route;
+                    self.failures = 0;
+                    self.try_earlier_at = Some(now.after(self.plan.other_route_stays));
+                }
+            }
+            Trialled::Answered => {
+                self.try_earlier_at = Some(now.after(self.plan.other_route_stays));
+            }
+            Trialled::Failed => self.failed(now),
+            Trialled::Left => self.try_earlier_at = Some(now),
         }
-        self.try_earlier_at = (self.current > 0).then(|| now.after(OTHER_ROUTE_STAYS));
     }
 }
 
@@ -220,7 +338,8 @@ pub enum Effect {
     Start { runner: Runner, endpoint: usize },
     Stop(Runner),
     MovedTo(usize),
-    TrialEnded { route: usize, answered: bool },
+    TrialEnded { route: usize, how: Trialled },
+    AnsweredAsUsual,
     Won(Runner),
     Lost,
 }
@@ -245,6 +364,7 @@ enum Verdict {
 struct Trial {
     route: usize,
     until: Time,
+    preferred_until: Time,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -252,6 +372,8 @@ pub struct Race {
     steps: &'static [Step],
     progress: Vec<Progress>,
     trial: Option<Trial>,
+    held: Option<Runner>,
+    confirms: bool,
     started: Time,
     refused: bool,
     verdict: Verdict,
@@ -273,14 +395,18 @@ impl Race {
             runner: Runner::Step(0),
             endpoint: steps[0].endpoint,
         });
+        let confirms = plan.confirms_first_route && route == 0;
         let trial = trial.map(|route| Trial {
             route,
-            until: now.after(FIRST_ROUTE_TRIAL),
+            until: now.after(plan.trial_window),
+            preferred_until: now.after(plan.preferred_for),
         });
         let race = Self {
             steps,
             progress,
             trial,
+            held: None,
+            confirms,
             started: now,
             refused: false,
             verdict: Verdict::Open,
@@ -291,23 +417,24 @@ impl Race {
     pub fn on_event(&mut self, now: Time, event: Event) -> Vec<Effect> {
         let mut effects = Vec::new();
         match event {
-            Event::Answered(runner) => {
-                match runner {
-                    Runner::Trial => self.end_trial(true, &mut effects),
-                    Runner::Step(index) => self.progress[index] = Progress::Answered,
+            Event::Answered(Runner::Trial) => {
+                self.end_trial(Trialled::Answered, &mut effects);
+                self.win(now, Runner::Trial, &mut effects);
+            }
+            Event::Answered(runner @ Runner::Step(index)) => {
+                self.progress[index] = Progress::Answered;
+                if self.confirms
+                    && self.verdict == Verdict::Open
+                    && self.steps[index].moves_to.is_none()
+                {
+                    effects.push(Effect::AnsweredAsUsual);
                 }
-                if self.verdict == Verdict::Open {
-                    self.verdict = Verdict::Won {
-                        losers_until: now.after(LOSER_GRACE),
-                    };
-                    self.drop_steps(|progress| progress == Progress::Waiting);
-                    effects.push(Effect::Won(runner));
-                }
+                self.held.get_or_insert(runner);
             }
             Event::Failed {
                 runner: Runner::Trial,
                 ..
-            } => self.end_trial(false, &mut effects),
+            } => self.end_trial(Trialled::Failed, &mut effects),
             Event::Failed {
                 runner: Runner::Step(index),
                 retryable,
@@ -319,9 +446,15 @@ impl Race {
         }
         if self.trial.is_some_and(|trial| now >= trial.until) {
             effects.push(Effect::Stop(Runner::Trial));
-            self.end_trial(false, &mut effects);
+            self.end_trial(Trialled::Failed, &mut effects);
+        }
+        if let Some(runner) = self.held
+            && self.trial.is_none_or(|trial| now >= trial.preferred_until)
+        {
+            self.win(now, runner, &mut effects);
         }
         match self.verdict {
+            Verdict::Open if self.held.is_some() => {}
             Verdict::Open => self.advance(now, &mut effects),
             Verdict::Won { losers_until } if now >= losers_until => {
                 let losers =
@@ -334,8 +467,12 @@ impl Race {
     }
 
     pub fn next_wake(&self) -> Option<Time> {
-        let trial = self.trial.map(|trial| trial.until);
+        let trial = self.trial.map(|trial| match self.verdict {
+            Verdict::Open if self.held.is_some() => trial.until.min(trial.preferred_until),
+            _ => trial.until,
+        });
         let steps = match self.verdict {
+            Verdict::Open if self.held.is_some() => None,
             Verdict::Open => (0..self.steps.len())
                 .filter(|&index| self.progress[index] == Progress::Waiting)
                 .filter_map(|index| self.due(index))
@@ -358,7 +495,7 @@ impl Race {
         let mut effects = Vec::new();
         if self.trial.is_some() {
             effects.push(Effect::Stop(Runner::Trial));
-            self.end_trial(false, &mut effects);
+            self.end_trial(Trialled::Left, &mut effects);
         }
         let stopped = self.drop_steps(|progress| matches!(progress, Progress::Running { .. }));
         effects.extend(stopped.into_iter().map(Effect::Stop));
@@ -373,12 +510,22 @@ impl Race {
             .any(|progress| matches!(progress, Progress::Running { .. }))
     }
 
-    fn end_trial(&mut self, answered: bool, effects: &mut Vec<Effect>) {
+    fn end_trial(&mut self, how: Trialled, effects: &mut Vec<Effect>) {
         if let Some(trial) = self.trial.take() {
             effects.push(Effect::TrialEnded {
                 route: trial.route,
-                answered,
+                how,
             });
+        }
+    }
+
+    fn win(&mut self, now: Time, runner: Runner, effects: &mut Vec<Effect>) {
+        if self.verdict == Verdict::Open {
+            self.verdict = Verdict::Won {
+                losers_until: now.after(LOSER_GRACE),
+            };
+            self.drop_steps(|progress| progress == Progress::Waiting);
+            effects.push(Effect::Won(runner));
         }
     }
 
@@ -568,7 +715,9 @@ where
         let event = match event {
             None => Event::Tick,
             Some((runner, Ok(text))) => {
-                self.answer = Some(text);
+                if runner == Runner::Trial || self.answer.is_none() {
+                    self.answer = Some(text);
+                }
                 Event::Answered(runner)
             }
             Some((runner, Err(failure))) => {
@@ -599,9 +748,13 @@ where
                 Effect::MovedTo(route) => {
                     self.owner.change(|routes, now| routes.moved_to(now, route))
                 }
-                Effect::TrialEnded { route, answered } => {
+                Effect::TrialEnded { route, how } => {
                     self.owner
-                        .change(|routes, now| routes.trial_ended(now, route, answered));
+                        .change(|routes, now| routes.trial_ended(now, route, how));
+                }
+                Effect::AnsweredAsUsual => {
+                    self.owner
+                        .change(|routes, now| routes.answered_as_usual(now));
                 }
                 Effect::Won(_) => {
                     let text = self.answer.take().unwrap_or_default();
@@ -639,9 +792,9 @@ impl<Attempt> Drop for Racing<Attempt> {
     fn drop(&mut self) {
         report_all(&self.report, &mut self.failures, Disposition::Degraded);
         for effect in self.race.abandon() {
-            if let Effect::TrialEnded { route, answered } = effect {
+            if let Effect::TrialEnded { route, how } = effect {
                 self.owner
-                    .change(|routes, now| routes.trial_ended(now, route, answered));
+                    .change(|routes, now| routes.trial_ended(now, route, how));
             }
         }
     }

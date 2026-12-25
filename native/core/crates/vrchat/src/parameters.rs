@@ -124,7 +124,7 @@ const RECOGNIZERS: [(i32, &str); 17] = [
     (19, "local_cohere_nano"),
 ];
 
-const TRANSLATORS: [(i32, &str, Option<&str>); 12] = [
+const TRANSLATORS: [(i32, &str, Option<&str>); 13] = [
     (0, "gemma4_26b_31b", None),
     (1, "gemma4_26b_31b", None),
     (2, "gemma4_26b_31b", None),
@@ -137,6 +137,7 @@ const TRANSLATORS: [(i32, &str, Option<&str>); 12] = [
     (14, "gpt_6_luna", None),
     (15, "managed_gemma_26b", Some("gpu")),
     (16, "index_translate_35b", Some("public_api")),
+    (17, "index_translate_9b", Some("public_api")),
 ];
 
 impl LanguageId {

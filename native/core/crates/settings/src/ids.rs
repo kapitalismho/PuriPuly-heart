@@ -84,6 +84,7 @@ macro_rules! closed_id {
 
 open_id!(TranslationModel {
     IndexTranslate35b = "index_translate_35b",
+    IndexTranslate9b = "index_translate_9b",
     Gemma4 = "gemma4_26b_31b",
     DeepseekV4Flash41 = "deepseek_v4_flash_41",
     Gpt6Luna = "gpt_6_luna",

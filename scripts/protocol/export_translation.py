@@ -88,6 +88,7 @@ INSTALLATION = "installation"
 UNCOUNTED_HEADERS = {"accept-encoding", "connection", "content-length", "host", "user-agent"}
 SERVICES = {
     "index": ("index_translate_35b", "public_api"),
+    "index_small": ("index_translate_9b", "public_api"),
     "gemma_managed": ("gemma4_26b_31b", "managed"),
     "gemma": ("gemma4_26b_31b", "openrouter"),
     "gemma_korea": ("gemma4_26b_31b", "openrouter_korea"),
@@ -501,6 +502,18 @@ def probe(source: str, target: str) -> TranslationBackendRequest | None:
     return recorder.request
 
 
+async def check() -> dict[str, Any]:
+    server = Server([lambda: httpx.Response(503)])
+    client, local = server.installed()
+    with client, local:
+        provider = build("index")
+        await provider.inner.set_connection_mode("active")
+        await asyncio.sleep(1)
+        await provider.close()
+    [request] = server.requests
+    return request
+
+
 def requests() -> dict[str, Any]:
     sent = []
     for service, (name, value) in product(SERVICES, REQUESTS.items()):
@@ -524,7 +537,7 @@ def requests() -> dict[str, Any]:
                 "prompt": probed and probed.system_prompt,
             }
         )
-    return {"requests": REQUESTS, "sent": sent, "probes": probes}
+    return {"requests": REQUESTS, "sent": sent, "probes": probes, "check": run(check())}
 
 
 TEMPLATES = {
@@ -626,6 +639,7 @@ STATUSES = [201, 204, 302, 400, 401, 402, 403, 404, 408, 409, 413, 422, 425, 429
 STATUSES += [503, 504, 529]
 RESPONDING = [
     "index",
+    "index_small",
     "gemma",
     "luna_openrouter",
     "luna",
@@ -756,8 +770,11 @@ class Runner:
     selected_source: str = "source"
 
     async def translate(self, *, utterance_id: UUID, **_rest: object) -> Translation:
-        call = self.race.calls[utterance_id]
-        name = "trial" if self.route != call.route else f"step {self.index}"
+        call = self.race.calls.get(utterance_id, self.race.check)
+        if call.number >= FIRST_CHECK:
+            name = "check"
+        else:
+            name = "trial" if self.route != call.route else f"step {self.index}"
         delay, result = call.script[name]
         self.race.note(call, "start", name)
         try:
@@ -783,9 +800,13 @@ class Call:
     route: int = 0
 
 
+FIRST_CHECK = 100
+
+
 @dataclass
 class Race:
     racer: Any
+    check: Call = field(default_factory=lambda: Call(FIRST_CHECK, 0, {}, None))
     calls: dict[UUID, Call] = field(default_factory=dict)
     seen: list[dict[str, Any]] = field(default_factory=list)
 
@@ -799,11 +820,23 @@ class Race:
         state = self.racer._route_state
         return state.active_index if state is not None else 0
 
+    def starts_on(self) -> int:
+        plan = self.racer.route_plan
+        if plan is not None and plan.verify_first and self.active() == 0:
+            verified = self.racer._primary_verified(self.racer._route_state, self.racer.clock())
+            return 0 if verified else 1
+        return self.active()
+
+    async def become_active(self, check: Call) -> None:
+        await asyncio.sleep(check.begins / 1000)
+        self.check = check
+        await self.racer.set_connection_mode("active")
+
     async def call(self, call: Call) -> None:
         await asyncio.sleep(call.begins / 1000)
         identifier = uuid4()
         self.calls[identifier] = call
-        call.route = self.active()
+        call.route = self.starts_on()
         work = asyncio.ensure_future(
             self.racer.translate(
                 utterance_id=identifier,
@@ -872,15 +905,43 @@ def scenario(dice: random.Random) -> list[Call]:
     return calls
 
 
-def tied(race: Race, calls: list[Call]) -> bool:
+def index_scenario(dice: random.Random) -> tuple[list[Call], list[Call]]:
+    calls: list[Call] = []
+    checks: list[Call] = []
+    now = 0
+    for _ in range(dice.randint(3, 8)):
+        now += dice.choice(
+            [
+                dice.randint(20, 1_500),
+                dice.randint(20, 3_000),
+                dice.randint(9_000, 90_000),
+                dice.randint(590_000, 640_000),
+            ]
+        )
+        if dice.random() < 0.3 and (not checks or now - checks[-1].begins > 2_100):
+            result = dice.choice(["answer", "answer", "retryable"])
+            answers = {"check": (dice.randint(5, 2_600), result)}
+            checks.append(Call(FIRST_CHECK + len(checks), now, answers, None))
+        else:
+            cancelled = dice.randint(5, 3_000) if dice.random() < 0.2 else None
+            calls.append(Call(len(calls), now, script(dice), cancelled))
+    return calls, checks
+
+
+def tied(race: Race, calls: list[Call], checks: list[Call]) -> bool:
     ends: list[int] = []
     timers: set[int] = set()
-    for call in calls:
-        timers |= {call.begins + delay for delay in (0, 1_300, 4_000, 4_400)}
+    plan = race.racer.route_plan
+    delays = [0, 1_300, 4_000, 4_400]
+    if plan is not None and plan.verify_first:
+        delays += [plan.prefer_window_ms, plan.probe_window_ms]
+    for call in calls + checks:
+        timers |= {call.begins + delay for delay in delays}
         if call.cancelled is not None:
             ends.append(call.begins + call.cancelled)
+    known = {call.number: call for call in calls + checks}
     for seen in race.seen:
-        call = calls[seen["call"]]
+        call = known[seen["call"]]
         if seen["kind"] == "start":
             ends.append(seen["at"] + call.script[seen["who"]][0])
             timers.add(seen["at"] + 1_300)
@@ -889,7 +950,7 @@ def tied(race: Race, calls: list[Call]) -> bool:
     return len(set(ends)) != len(ends) or bool(timers & set(ends))
 
 
-async def play(service: str, calls: list[Call]) -> tuple[Race, dict[str, Any]]:
+async def play(service: str, calls: list[Call], checks: list[Call]) -> tuple[Race, dict[str, Any]]:
     real = build(service).inner
     race = Race(None)
     race.racer = type(real)(
@@ -897,7 +958,9 @@ async def play(service: str, calls: list[Call]) -> tuple[Race, dict[str, Any]]:
         loser_grace_ms=real.loser_grace_ms,
         clock=asyncio.get_running_loop().time,
     )
-    await asyncio.gather(*(race.call(call) for call in calls))
+    await asyncio.gather(
+        *(race.call(call) for call in calls), *(race.become_active(check) for check in checks)
+    )
     await asyncio.sleep(10)
     state = race.racer._route_state
     due = state.next_probe_at if state is not None else None
@@ -906,14 +969,24 @@ async def play(service: str, calls: list[Call]) -> tuple[Race, dict[str, Any]]:
 
 def races() -> list[dict[str, Any]]:
     dice = random.Random(718)
+    index_dice = random.Random(721)
     played = []
-    amounts = {"index": 30, "luna": 30, "luna_openrouter": 50, "gemma": 90, "deepseek_managed": 120}
+    amounts = {
+        "index_small": 30,
+        "luna": 30,
+        "luna_openrouter": 50,
+        "gemma": 90,
+        "deepseek_managed": 120,
+        "index": 200,
+    }
     for service, amount in amounts.items():
         kept = 0
         while kept < amount:
-            calls = scenario(dice)
-            race, end = run(play(service, calls))
-            if tied(race, calls):
+            calls, checks = (
+                index_scenario(index_dice) if service == "index" else (scenario(dice), [])
+            )
+            race, end = run(play(service, calls, checks))
+            if tied(race, calls, checks):
                 continue
             kept += 1
             seen = sorted(
@@ -938,6 +1011,7 @@ def races() -> list[dict[str, Any]]:
                         }
                         for call in calls
                     ],
+                    "checks": [[check.begins, *check.script["check"]] for check in checks],
                     "seen": [
                         [item["at"], item["call"], item["kind"], item["who"]] for item in seen
                     ],

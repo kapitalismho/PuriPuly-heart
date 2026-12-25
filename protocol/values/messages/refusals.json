@@ -2102,7 +2102,7 @@
      "supported": [
       2
      ],
-     "core_version": "2.14.0"
+     "core_version": "3.0.0"
     }
    }
   },
@@ -2115,7 +2115,7 @@
      "supported": [
       2
      ],
-     "core_version": "2.14.0"
+     "core_version": "3.0.0"
     }
    }
   },

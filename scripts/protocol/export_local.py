@@ -11,7 +11,7 @@ import json
 import random
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID
 
@@ -188,6 +188,8 @@ class Owned:
 
 
 def pauses() -> list[dict[str, object]]:
+    import numpy as np
+
     draw = random.Random(719)
     shapes = [
         (hangover, [speech, 14, 0])
@@ -208,6 +210,9 @@ def pauses() -> list[dict[str, object]]:
             _can_pretranslate=lambda: True,
             _discard_pretranslation=lambda _: None,
         )
+        channel._observe_local_block = MethodType(
+            SelfTranslationChannelOwner._observe_local_block, channel
+        )
         content = block = 0
         fired = []
         for index, length in enumerate(runs):
@@ -224,7 +229,7 @@ def pauses() -> list[dict[str, object]]:
                 )
                 chunk = SpeechChunk(
                     UUID(int=1),
-                    SimpleNamespace(size=512),
+                    np.zeros(512, dtype=np.float32),
                     speech_observed=index % 2 == 0,
                 )
                 seen = SelfTranslationChannelOwner._observe_local_pause(

@@ -263,7 +263,8 @@
 [13, ["set_translation_model", "deepseek_v4_flash_41", null]],
 [14, ["set_translation_model", "gpt_6_luna", null]],
 [15, ["set_translation_model", "managed_gemma_26b", "gpu"]],
-[16, ["set_translation_model", "index_translate_35b", "public_api"]]
+[16, ["set_translation_model", "index_translate_35b", "public_api"]],
+[17, ["set_translation_model", "index_translate_9b", "public_api"]]
 ],
 "PuriPuly_SelfSrcLang2": [
 [0, ["set_secondary_source_language", "ar"]],

@@ -16,7 +16,9 @@ use crate::extension::{Extension, Extensions, secret_key};
 use crate::failure::{self, category_text};
 use crate::http::Outgoing;
 use crate::race::{self, Effect, Outcome, Racing, RouteOwner, Routes, Runner};
-use crate::service::{CompatibleServer, OpenRouterKey, OpenRouterModel, Provider, ServiceConfig};
+use crate::service::{
+    CompatibleServer, IndexModel, OpenRouterKey, OpenRouterModel, Provider, ServiceConfig,
+};
 use crate::translator::{Disposition, Kind, Neighbours, Reporter, Request, gemma_prefix};
 use crate::verify::{KeyCheck, verification_message};
 use crate::{answer, context, language, prompt};
@@ -65,7 +67,8 @@ fn service(name: &str) -> ServiceConfig {
         model,
     };
     match name {
-        "index" => ServiceConfig::IndexTranslate,
+        "index" => ServiceConfig::IndexTranslate(IndexModel::Large),
+        "index_small" => ServiceConfig::IndexTranslate(IndexModel::Small),
         "gemma_managed" => managed(OpenRouterModel::Gemma),
         "gemma" => own(OpenRouterModel::Gemma),
         "gemma_korea" => own(OpenRouterModel::GemmaKorea),
@@ -122,6 +125,7 @@ fn endpoints(name: &str) -> &'static [usize] {
     match name {
         "gemma_managed" | "gemma" | "gemma_korea" => &[0, 1, 2],
         "deepseek_managed" | "deepseek_managed_china" | "deepseek_openrouter" => &[0, 0, 1, 2],
+        "index" => &[0, 1, 1],
         "luna_openrouter" => &[0, 0, 1],
         "compatible" | "compatible_with_key" => &[0],
         _ => &[0, 0],
@@ -224,7 +228,7 @@ fn every_service_is_asked_exactly_as_python_asks_it() {
             .cloned();
         assert_eq!(
             agent.is_some_and(|agent| agent == "PuriPulyHeart"),
-            name == "index"
+            name.starts_with("index")
         );
         let mut ours: Vec<Value> = endpoints(name)
             .iter()
@@ -239,6 +243,12 @@ fn every_service_is_asked_exactly_as_python_asks_it() {
         }
     }
     assert!(compared > 150, "{compared}");
+}
+
+#[test]
+fn the_large_index_model_is_checked_as_python_checks_it() {
+    let asked = body::outgoing(&service("index"), 0, &Prepared::Check).unwrap();
+    assert_eq!(seen(&asked), expected(&values("requests.json")["check"]));
 }
 
 #[test]
@@ -421,7 +431,7 @@ async fn a_trial_goes_on_after_the_answer_and_brings_the_usual_route_back() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_caller_that_leaves_ends_the_trial_and_lets_a_later_line_try_again() {
+async fn a_caller_that_leaves_ends_the_trial_and_lets_the_next_line_try_again() {
     let (owner, permits) = on_the_other_route().await;
     let permit = Arc::clone(&permits).acquire_owned().await.unwrap();
     let racing =
@@ -432,7 +442,6 @@ async fn a_caller_that_leaves_ends_the_trial_and_lets_a_later_line_try_again() {
             .is_err()
     );
     assert_eq!((route(&owner), permits.available_permits()), (1, 1));
-    tokio::time::sleep(HOUR).await;
     let effects = owner.change(Routes::begin).1;
     assert!(effects.contains(&Effect::Start {
         runner: Runner::Trial,

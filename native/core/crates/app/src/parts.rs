@@ -515,8 +515,8 @@ impl Runtime for Parts {
         let limit = speaking.concurrency;
         let readiness = convert::readiness(settings, configuration.translating);
         let replaced = self.service(|service| {
-            service.readiness = readiness;
-            if let Some(translator) = &service.translator {
+            let changed = std::mem::replace(&mut service.readiness, readiness) != readiness;
+            if let Some(translator) = service.translator.as_ref().filter(|_| changed) {
                 translator.keep_ready(readiness);
             }
             if std::mem::replace(&mut service.concurrency, limit) == limit {

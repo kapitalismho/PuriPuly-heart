@@ -12,7 +12,8 @@ use puripuly_signin::chatgpt;
 use puripuly_translation::alibaba::{self, Region};
 use puripuly_translation::extension::Extensions;
 use puripuly_translation::{
-    CompatibleServer, KeyCheck, OpenRouterKey, OpenRouterModel, Secret as ServiceKey, ServiceConfig,
+    CompatibleServer, IndexModel, KeyCheck, OpenRouterKey, OpenRouterModel, Secret as ServiceKey,
+    ServiceConfig,
 };
 use puripuly_view::ManagedKey;
 use puripuly_voice as voice;
@@ -96,7 +97,12 @@ pub(crate) async fn resolve(
     let translation = &settings.intent.translation;
     let account = account(&translation.connection);
     match (&translation.model, &translation.connection) {
-        (TranslationModel::IndexTranslate35b, _) => Ok(ServiceConfig::IndexTranslate),
+        (TranslationModel::IndexTranslate35b, _) => {
+            Ok(ServiceConfig::IndexTranslate(IndexModel::Large))
+        }
+        (TranslationModel::IndexTranslate9b, _) => {
+            Ok(ServiceConfig::IndexTranslate(IndexModel::Small))
+        }
         (TranslationModel::ManagedGemma, Connection::Gpu) => Ok(ServiceConfig::Gemma(
             Selection::gpu(Model::E4b, &translation.gpu_device_id),
         )),

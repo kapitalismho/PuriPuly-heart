@@ -20,7 +20,9 @@ mod verify;
 pub use chatgpt::Readiness;
 pub use failure::message;
 pub use puripuly_network::{HttpClients, Secret};
-pub use service::{CompatibleServer, InvalidServer, OpenRouterKey, OpenRouterModel, ServiceConfig};
+pub use service::{
+    CompatibleServer, IndexModel, InvalidServer, OpenRouterKey, OpenRouterModel, ServiceConfig,
+};
 pub use translator::{
     Answer, Disposition, Kind, Neighbours, Reporter, Request, Translator, gemma_prefix,
 };

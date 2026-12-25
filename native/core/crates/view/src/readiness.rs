@@ -452,7 +452,7 @@ impl Check<'_> {
             );
         }
         let (provider, key) = match (translation.model.as_str(), translation.connection.as_str()) {
-            ("index_translate_35b", _) => return None,
+            ("index_translate_35b" | "index_translate_9b", _) => return None,
             ("managed_gemma", _) => return self.model(TRANSLATION, models::GEMMA_E4B),
             ("managed_gemma_26b", _) => return self.model(TRANSLATION, models::GEMMA_26B),
             ("custom_http", _) => {

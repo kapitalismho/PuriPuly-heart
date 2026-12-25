@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use puripuly_base::{Channel, ContextEntry, Failure, Text};
 use puripuly_gemma::{Gemma, Prefix, Selection};
@@ -9,7 +10,7 @@ use crate::body::Prepared;
 use crate::chatgpt::pool::Readiness;
 use crate::chatgpt::{AccessTokens, Asked, ChatGpt, RESPONSES, wire};
 use crate::http::exchange;
-use crate::race::{self, Outcome, Racing, RouteOwner};
+use crate::race::{self, Check, Outcome, Racing, RouteOwner, Routes};
 use crate::service::{Provider, ServiceConfig};
 use crate::{answer, body, failure, language};
 use puripuly_network::HttpClients;
@@ -103,6 +104,11 @@ impl Translator {
     pub fn keep_ready(&self, readiness: Readiness) {
         if let Way::ChatGpt(chatgpt) = &self.shared.way {
             chatgpt.keep(readiness);
+        } else if readiness == Readiness::Active
+            && let Some(check) = self.shared.routes.change(Routes::begin_check)
+        {
+            let shared = Arc::clone(&self.shared);
+            tokio::spawn(async move { shared.check_first_route(check).await });
         }
     }
 
@@ -189,6 +195,15 @@ impl Translator {
 }
 
 impl Shared {
+    async fn check_first_route(&self, check: Check) {
+        let window = Duration::from_millis(self.service.plan().trial_window());
+        let asked = tokio::time::timeout(window, self.attempt(0, &Prepared::Check, None)).await;
+        let answered = matches!(asked, Ok(Ok(_)));
+        log::info!("[LLM] first route checked answered={answered}");
+        self.routes
+            .change(|routes, now| routes.check_ended(now, check, answered));
+    }
+
     async fn over_the_web(
         &self,
         http: &HttpClients,

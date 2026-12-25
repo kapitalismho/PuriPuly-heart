@@ -268,7 +268,7 @@
       "hand": "left",
       "sound_volume": 70,
       "sound_muted": false,
-      "haptics": false,
+      "haptics": true,
       "guide_seen": false
     },
     "future_section": {

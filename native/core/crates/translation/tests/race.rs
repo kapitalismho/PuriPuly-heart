@@ -3,13 +3,15 @@ use std::path::PathBuf;
 
 use puripuly_base::Time;
 use puripuly_translation::race::{
-    self, Effect, Event, HEDGED, HEDGED_WITH_LAST_RESORT, PATIENT, Plan, Race, Routes, Runner,
-    SINGLE, THREE_ROUTES, TWO_ROUTES,
+    self, Check, Effect, Event, HEDGED, HEDGED_WITH_LAST_RESORT, LARGE_THEN_SMALL_INDEX, PATIENT,
+    Plan, Race, Routes, Runner, SINGLE, THREE_ROUTES, TWO_ROUTES, Trialled,
 };
 use serde_json::{Value, json};
 
 const MOST_STATES: usize = 400_000;
+const CHECKS_IN_A_ROW: u8 = 1;
 const LINES_IN_A_ROW: u8 = 3;
+const FIRST_CHECK: usize = 100;
 
 struct Call {
     begins: u64,
@@ -57,9 +59,8 @@ impl World {
                     self.seen.push((now, at, "stop", name(runner)));
                 }
                 Effect::MovedTo(route) => routes.moved_to(Time(now), route),
-                Effect::TrialEnded { route, answered } => {
-                    routes.trial_ended(Time(now), route, answered)
-                }
+                Effect::TrialEnded { route, how } => routes.trial_ended(Time(now), route, how),
+                Effect::AnsweredAsUsual => routes.answered_as_usual(Time(now)),
                 Effect::Won(runner) => {
                     self.cancels.retain(|(_, call)| *call != at);
                     self.seen.push((now, at, "won", name(runner)));
@@ -73,13 +74,15 @@ impl World {
     }
 }
 
-fn play(plan: Plan, calls: &[Call]) -> (Vec<Value>, Value) {
+fn play(plan: Plan, calls: &[Call], checks: &[(u64, u64, String)]) -> (Vec<Value>, Value) {
     let mut routes = Routes::new(plan);
     let mut world = World {
         races: calls.iter().map(|_| None).collect(),
         ..World::default()
     };
     let mut begun = 0;
+    let mut checked = 0;
+    let mut checking: Option<(u64, Check, bool)> = None;
     let mut last = None;
     loop {
         for race in world.races.iter().flatten() {
@@ -98,11 +101,37 @@ fn play(plan: Plan, calls: &[Call]) -> (Vec<Value>, Value) {
             .filter_map(Race::next_wake)
             .map(|at| at.0)
             .min();
-        let Some(now) = [begins, ends, cancels, wakes].into_iter().flatten().min() else {
+        let check_begins = checks.get(checked).map(|check| check.0);
+        let check_ends = checking.map(|(at, ..)| at);
+        let Some(now) = [begins, ends, cancels, wakes, check_begins, check_ends]
+            .into_iter()
+            .flatten()
+            .min()
+        else {
             break;
         };
         last = Some(now);
-        if begins == Some(now) {
+        if let Some((_, check, answered)) = checking.filter(|(at, ..)| *at == now) {
+            checking = None;
+            routes.check_ended(Time(now), check, answered);
+        } else if check_begins == Some(now) {
+            let (_, runs, result) = &checks[checked];
+            let call = FIRST_CHECK + checked;
+            checked += 1;
+            if let Some(check) = routes.begin_check(Time(now)) {
+                let window = plan.trial_window();
+                checking = Some((
+                    now + runs.min(&window),
+                    check,
+                    *runs < window && result == "answer",
+                ));
+                world.seen.push((now, call, "start", "check".to_owned()));
+                if *runs > window {
+                    let stops = now + window;
+                    world.seen.push((stops, call, "stop", "check".to_owned()));
+                }
+            }
+        } else if begins == Some(now) {
             let (race, effects) = routes.begin(Time(now));
             world.races[begun] = Some(race);
             world
@@ -159,7 +188,8 @@ fn races_run_as_they_run_in_python() {
     assert!(!races.is_empty());
     for case in races {
         let plan = match case["service"].as_str().unwrap() {
-            "index" => PATIENT,
+            "index" => LARGE_THEN_SMALL_INDEX,
+            "index_small" => PATIENT,
             "luna" => HEDGED,
             "luna_openrouter" => HEDGED_WITH_LAST_RESORT,
             "gemma" => TWO_ROUTES,
@@ -175,7 +205,8 @@ fn races_run_as_they_run_in_python() {
                 cancelled: call["cancelled"].as_u64(),
             })
             .collect();
-        let (seen, end) = play(plan, &calls);
+        let checks: Vec<_> = serde_json::from_value(case["checks"].clone()).unwrap();
+        let (seen, end) = play(plan, &calls, &checks);
         assert_eq!(
             json!(seen),
             case["seen"],
@@ -201,6 +232,9 @@ struct Order {
     refused: bool,
     trials: u8,
     calls: u8,
+    check: Option<Check>,
+    overtaken: bool,
+    checks: u8,
 }
 
 #[derive(Default)]
@@ -210,6 +244,9 @@ struct Reached {
     routes: HashSet<usize>,
     came_back: bool,
     late_answers: bool,
+    held: bool,
+    checked: HashSet<bool>,
+    overtaken: bool,
 }
 
 impl Order {
@@ -219,7 +256,8 @@ impl Order {
                 Effect::Start { runner, .. } => {
                     assert!(!self.ended, "nothing starts after the result");
                     assert!(!self.asked.contains(&runner), "nobody is asked twice");
-                    let has_other_routes = [TWO_ROUTES, THREE_ROUTES].contains(&self.plan);
+                    let has_other_routes =
+                        [TWO_ROUTES, THREE_ROUTES, LARGE_THEN_SMALL_INDEX].contains(&self.plan);
                     let other = has_other_routes && matches!(runner, Runner::Step(2..));
                     assert!(
                         !other || !self.refused,
@@ -232,6 +270,7 @@ impl Order {
                     if runner == Runner::Trial {
                         assert_eq!(self.trials, 0, "one trial at a time");
                         self.trials += 1;
+                        self.overtaken = self.check.is_some();
                     }
                 }
                 Effect::Stop(runner) => {
@@ -242,16 +281,29 @@ impl Order {
                     self.routes.moved_to(self.now, route);
                     reached.routes.insert(self.routes.current());
                 }
-                Effect::TrialEnded { route, answered } => {
+                Effect::TrialEnded { route, how } => {
                     self.trials -= 1;
                     let before = self.routes.current();
-                    self.routes.trial_ended(self.now, route, answered);
-                    assert!(self.routes.current() == before || answered);
-                    if !answered {
-                        let hour = self.now.after(race::OTHER_ROUTE_STAYS);
-                        assert_eq!(self.routes.earlier_route_due(), Some(hour), "another hour");
+                    self.routes.trial_ended(self.now, route, how);
+                    assert!(self.routes.current() == before || how == Trialled::Answered);
+                    let due = self.routes.earlier_route_due();
+                    match how {
+                        Trialled::Answered => {}
+                        Trialled::Left => assert_eq!(due, Some(self.now), "the next line tries"),
+                        Trialled::Failed if self.plan == LARGE_THEN_SMALL_INDEX => {
+                            let later = self.now.after(race::SMALL_INDEX_STAYS);
+                            assert!(due == Some(self.now) || due == Some(later));
+                        }
+                        Trialled::Failed => {
+                            let hour = self.now.after(race::OTHER_ROUTE_STAYS);
+                            assert_eq!(due, Some(hour), "another hour");
+                        }
                     }
                     reached.came_back |= self.routes.current() < before;
+                }
+                Effect::AnsweredAsUsual => {
+                    assert_eq!(self.plan, LARGE_THEN_SMALL_INDEX);
+                    self.routes.answered_as_usual(self.now);
                 }
                 Effect::Won(runner) => {
                     assert!(!self.ended, "one result");
@@ -268,10 +320,18 @@ impl Order {
                 }
             }
         }
-        if self.answered {
-            assert!(self.ended, "the first answer is taken at once");
+        if self.answered && !self.ended {
+            assert_eq!(self.plan, LARGE_THEN_SMALL_INDEX);
+            assert!(
+                self.running.contains(&Runner::Trial),
+                "an answer waits only for the preferred one"
+            );
+            reached.held = true;
         }
-        if self.first_failed && !self.ended && self.plan != PATIENT {
+        if self.first_failed
+            && !self.ended
+            && ![PATIENT, LARGE_THEN_SMALL_INDEX].contains(&self.plan)
+        {
             assert!(
                 self.asked.contains(&Runner::Step(1)),
                 "a failure brings the second request forward"
@@ -311,8 +371,39 @@ impl Order {
         next
     }
 
-    fn nexts(&self, reached: &mut Reached) -> Vec<Self> {
+    fn with_check(&self, reached: &mut Reached) -> Vec<Self> {
         let mut nexts = Vec::new();
+        if let Some(check) = self.check {
+            for answered in [true, false] {
+                let mut next = self.clone();
+                (next.check, next.overtaken) = (None, false);
+                next.routes.check_ended(self.now, check, answered);
+                if self.overtaken {
+                    assert!(
+                        next.routes == self.routes,
+                        "a trial knows better than a check"
+                    );
+                    reached.overtaken = true;
+                } else {
+                    reached.checked.insert(answered);
+                    reached.routes.insert(next.routes.current());
+                }
+                nexts.push(next);
+            }
+        } else if self.checks < CHECKS_IN_A_ROW {
+            let mut next = self.clone();
+            if let Some(check) = next.routes.begin_check(self.now) {
+                assert_eq!(self.trials, 0, "a check never runs beside a trial");
+                next.check = Some(check);
+                next.checks += 1;
+                nexts.push(next);
+            }
+        }
+        nexts
+    }
+
+    fn nexts(&self, reached: &mut Reached) -> Vec<Self> {
+        let mut nexts = self.with_check(reached);
         let Some(race) = &self.race else {
             if self.calls < LINES_IN_A_ROW {
                 let due = self
@@ -337,10 +428,11 @@ impl Order {
             return nexts;
         };
         if race.is_over() {
-            return vec![Self {
+            nexts.push(Self {
                 race: None,
                 ..self.clone()
-            }];
+            });
+            return nexts;
         }
         for &runner in &self.running {
             nexts.push(self.event(Event::Answered(runner), reached));
@@ -383,6 +475,9 @@ fn every_order(plan: Plan) -> Reached {
         refused: false,
         trials: 0,
         calls: 0,
+        check: None,
+        overtaken: false,
+        checks: 0,
     };
     let mut known = HashSet::from([first.clone()]);
     let mut open = vec![first];
@@ -426,6 +521,24 @@ fn every_order_of_three_lines_on_three_routes_ends_well() {
             Runner::Step(1),
             Runner::Step(2),
             Runner::Step(3)
+        ])
+    );
+}
+
+#[test]
+fn every_order_of_lines_and_checks_on_both_index_models_ends_well() {
+    let reached = every_order(LARGE_THEN_SMALL_INDEX);
+    assert!(reached.lost && reached.came_back && reached.late_answers);
+    assert!(reached.held && reached.overtaken);
+    assert_eq!(reached.checked, HashSet::from([true, false]));
+    assert_eq!(reached.routes, HashSet::from([0, 1]));
+    assert_eq!(
+        reached.won_by,
+        HashSet::from([
+            Runner::Trial,
+            Runner::Step(0),
+            Runner::Step(1),
+            Runner::Step(2)
         ])
     );
 }

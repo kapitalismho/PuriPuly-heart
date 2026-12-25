@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::extension::Extension;
 use crate::http::{Outgoing, Reach};
-use crate::service::{INDEX_TRANSLATE_MODEL, OPENAI_LUNA, OpenRouterKey, ServiceConfig};
+use crate::service::{OPENAI_LUNA, OpenRouterKey, ServiceConfig};
 use crate::translator::{Kind, Request};
 use crate::{context, prompt, text};
 use puripuly_network::Secret;
@@ -16,6 +16,9 @@ use puripuly_network::Secret;
 const INDEX_TRANSLATE_URL: &str = "https://index-translate.bilibili.com/v1/chat/completions";
 const INDEX_TRANSLATE_TOKENS: u32 = 2048;
 const INDEX_TRANSLATE_DEADLINE: Duration = Duration::from_secs(20);
+const CHECK_PROMPT: &str = "Translate English into Korean. Output only the translation.";
+const CHECK_LINE: &str = "Hello";
+const CHECK_TOKENS: u32 = 32;
 const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
 const OPENROUTER_TOKENS: u32 = 100;
 const OPENROUTER_USER_LIMIT: usize = 256;
@@ -34,6 +37,7 @@ pub(crate) enum Prepared {
         preview: bool,
     },
     Extension(Outgoing),
+    Check,
 }
 
 impl Prepared {
@@ -55,7 +59,7 @@ impl Prepared {
             },
         )?;
         let system = match service {
-            ServiceConfig::IndexTranslate => rendered,
+            ServiceConfig::IndexTranslate(_) => rendered,
             _ => prompt::fill_languages(
                 rendered,
                 matches!(service, ServiceConfig::Gemma(_)),
@@ -87,21 +91,26 @@ pub(crate) fn outgoing(
     endpoint: usize,
     prepared: &Prepared,
 ) -> Result<Outgoing, Failure> {
-    let (system, user) = match prepared {
+    let check;
+    let (system, user, index_tokens) = match prepared {
         Prepared::Extension(outgoing) => return Ok(outgoing.clone()),
-        Prepared::Chat { system, user } => (system.as_str(), user.as_str()),
+        Prepared::Chat { system, user } => (system.as_str(), user.as_str(), INDEX_TRANSLATE_TOKENS),
         Prepared::Gemma { .. } => unreachable!("Gemma runs on this computer"),
+        Prepared::Check => {
+            check = context::user_message(CHECK_LINE, "", None);
+            (CHECK_PROMPT, check.as_str(), CHECK_TOKENS)
+        }
     };
     match service {
-        ServiceConfig::IndexTranslate => Ok(Outgoing::json(
+        ServiceConfig::IndexTranslate(_) => Ok(Outgoing::json(
             INDEX_TRANSLATE_URL,
             None,
             &json!({
-                "model": INDEX_TRANSLATE_MODEL,
+                "model": service.model(endpoint),
                 "messages": messages(system.into(), user),
                 "temperature": 0,
                 "chat_template_kwargs": {"enable_thinking": false},
-                "max_tokens": INDEX_TRANSLATE_TOKENS,
+                "max_tokens": index_tokens,
                 "stream": false,
             }),
         )?

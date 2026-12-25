@@ -21,7 +21,7 @@ impl TranslationModel {
     pub fn connections(&self) -> &'static [Connection] {
         use Connection::*;
         match self {
-            Self::IndexTranslate35b => &[PublicApi],
+            Self::IndexTranslate35b | Self::IndexTranslate9b => &[PublicApi],
             Self::Gemma4 => &[Managed, Openrouter, OpenrouterKorea],
             Self::DeepseekV4Flash41 => &[Managed, ManagedChina, Openrouter, OfficialByok],
             Self::Gpt6Luna => &[Chatgpt, Openrouter, OfficialByok],
@@ -49,7 +49,9 @@ pub fn llm_provider(model: &TranslationModel, connection: &Connection) -> Option
         (TranslationModel::Gpt6Luna, Connection::OfficialByok) => LlmProvider::Openai,
         (TranslationModel::Gpt6Luna, Connection::Chatgpt) => LlmProvider::Chatgpt,
         (TranslationModel::DeepseekV4Flash41, Connection::OfficialByok) => LlmProvider::Deepseek,
-        (TranslationModel::IndexTranslate35b, _) => LlmProvider::IndexTranslate,
+        (TranslationModel::IndexTranslate35b | TranslationModel::IndexTranslate9b, _) => {
+            LlmProvider::IndexTranslate
+        }
         (TranslationModel::ManagedGemma | TranslationModel::ManagedGemma26b, _) => {
             LlmProvider::ManagedGemma
         }
@@ -141,7 +143,7 @@ impl Translation {
     pub fn materialize(&mut self) {
         use CredentialSource::{Byok, Managed};
         match (&self.model, &self.connection) {
-            (TranslationModel::IndexTranslate35b, _) => {
+            (TranslationModel::IndexTranslate35b | TranslationModel::IndexTranslate9b, _) => {
                 self.connection = Connection::PublicApi;
                 self.leave_openrouter();
             }
