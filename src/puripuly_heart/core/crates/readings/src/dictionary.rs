@@ -240,7 +240,10 @@ impl Store {
                 self.receive(client, &url, &mut file, &mut progress).await
             };
             match cancel.run_until_cancelled(attempt).await {
-                None => return Err(Problem::Cancelled),
+                None => {
+                    last = Problem::Cancelled;
+                    break;
+                }
                 Some(Ok(())) => {
                     file.rewind().await?;
                     return Ok(file.into_std().await);
@@ -251,6 +254,7 @@ impl Store {
                 }
             }
         }
+        drop(file.into_std().await);
         Err(last)
     }
 

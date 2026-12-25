@@ -51,7 +51,7 @@ pub(crate) struct Folder {
 struct Anchor {
     path: PathBuf,
     id: FileId,
-    handle: OwnedHandle,
+    handle: Option<OwnedHandle>,
 }
 
 struct Asked {
@@ -106,8 +106,12 @@ impl Anchor {
         Ok(Self {
             path: path.to_path_buf(),
             id: about.id,
-            handle: unsafe { OwnedHandle::from_raw_handle(handle.0) },
+            handle: Some(unsafe { OwnedHandle::from_raw_handle(handle.0) }),
         })
+    }
+
+    fn raw(&self) -> HANDLE {
+        self.handle.as_ref().map(raw).unwrap_or_default()
     }
 
     fn is_gone(&self) -> bool {
@@ -124,7 +128,7 @@ impl Asked {
         unsafe {
             ResetEvent(raw(&self.done))?;
             let asked = ReadDirectoryChangesW(
-                raw(&anchor.handle),
+                anchor.raw(),
                 self.buffer.as_mut_ptr().cast(),
                 BUFFER as u32,
                 true,
@@ -149,9 +153,8 @@ impl Asked {
 
     fn answer(&self, anchor: &Anchor) -> Result<usize, WIN32_ERROR> {
         let mut length = 0;
-        let result = unsafe {
-            GetOverlappedResult(raw(&anchor.handle), &*self.overlapped, &mut length, false)
-        };
+        let result =
+            unsafe { GetOverlappedResult(anchor.raw(), &*self.overlapped, &mut length, false) };
         match result {
             Ok(()) => Ok(length as usize),
             Err(error) => Err(WIN32_ERROR::from_error(&error).unwrap_or_default()),
@@ -232,6 +235,7 @@ impl Folder {
             if self.recoveries > RECOVERIES {
                 return Err(io::Error::other("the folder does not answer any more"));
             }
+            self.anchor.handle = None;
             self.anchor = Anchor::open(&self.root)?;
             match self.asked.ask(&self.anchor) {
                 Err(_) if self.anchor.is_gone() => {}
@@ -245,9 +249,9 @@ impl Drop for Folder {
     fn drop(&mut self) {
         let mut length = 0;
         unsafe {
-            if CancelIoEx(raw(&self.anchor.handle), Some(&*self.asked.overlapped)).is_ok() {
+            if CancelIoEx(self.anchor.raw(), Some(&*self.asked.overlapped)).is_ok() {
                 let _ = GetOverlappedResult(
-                    raw(&self.anchor.handle),
+                    self.anchor.raw(),
                     &*self.asked.overlapped,
                     &mut length,
                     true,

@@ -228,6 +228,7 @@ mod tests {
         assert_eq!(log.follow(), (Followed::Read, vec![]));
         let mut file = OpenOptions::new().append(true).open(&log.path).unwrap();
         file.write_all("al 가\nthird\n".as_bytes()).unwrap();
+        drop(file);
         let more = ["partial 가", "third"].map(str::to_owned).to_vec();
         assert_eq!(log.follow(), (Followed::Read, more));
 
