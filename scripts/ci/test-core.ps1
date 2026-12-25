@@ -1,15 +1,17 @@
 param(
     [Parameter(Mandatory)]
-    [ValidateSet("speech", "output", "online", "rest")]
+    [ValidateSet("control", "speech", "talk", "output", "online", "rest")]
     [string]$Part,
     [string[]]$CargoArguments = @()
 )
 
 $ErrorActionPreference = "Stop"
 $parts = @{
-    speech = "audio", "conversation", "listening", "local", "recognition", "speech"
-    output = "captions", "gemma", "models", "photo", "translate-photo", "translation"
-    online = "accounts", "direct", "link", "puri", "relay", "signin", "vrchat"
+    control = "control", "host"
+    speech = "audio", "local", "recognition", "speech"
+    talk = "conversation", "gemma", "listening", "models", "puri", "translate-photo", "translation"
+    output = "captions", "photo"
+    online = "accounts", "direct", "link", "relay", "signin"
 }
 $packages = if ($Part -eq "rest") {
     "--workspace"

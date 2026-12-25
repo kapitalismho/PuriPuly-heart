@@ -77,10 +77,6 @@ panic = "abort"
 
 [profile.ci]
 inherits = "dev"
-opt-level = 1
 debug = false
 incremental = false
 panic = "unwind"
-
-[profile.ci.package."*"]
-opt-level = 0

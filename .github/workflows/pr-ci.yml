@@ -115,12 +115,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - part: control
+            name: control
           - part: speech
-            name: sound and speech
+            name: sound and recognition
+          - part: talk
+            name: conversation and translation
           - part: output
-            name: translation, captions and photos
+            name: captions and photos
           - part: online
-            name: accounts, Puri, links and VRChat
+            name: accounts and links
           - part: rest
             name: everything else
     env:
