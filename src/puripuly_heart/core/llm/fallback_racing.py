@@ -45,6 +45,7 @@ class LLMProviderAttempt:
     start_after_attempt_ms: int = 0
     start_on_retryable_errors_from: tuple[int, ...] = ()
     promote_route: str | None = None
+    primary_retry: bool = False
 
     def __post_init__(self) -> None:
         if self.start_after_ms < 0:
@@ -114,12 +115,17 @@ class LLMProviderRoutePlan:
                     raise ValueError("route promotion target is unknown")
         object.__setattr__(self, "states", states)
 
+    @property
+    def retries_primary(self) -> bool:
+        return any(attempt.primary_retry for state in self.states for attempt in state.attempts)
+
 
 @dataclass(slots=True)
 class _RouteRuntimeState:
     active_index: int = 0
     verified_at: float | None = None
     failures: int = 0
+    backup_answered: bool = False
     checking: bool = False
     next_probe_at: float | None = None
     probe_in_flight: bool = False
@@ -259,6 +265,14 @@ class FallbackRacingLLMProvider(LLMProvider):
         if state.failures >= self.route_plan.failures_to_switch:
             state.next_probe_at += self.route_plan.cooldown_ms / 1000.0
 
+    def _probe_due(self, state: _RouteRuntimeState, now: float) -> bool:
+        assert self.route_plan is not None
+        return (
+            state.next_probe_at is None
+            or now >= state.next_probe_at
+            or (self.route_plan.retries_primary and not state.backup_answered)
+        )
+
     def _primary_verified(self, state: _RouteRuntimeState, now: float) -> bool:
         assert self.route_plan is not None
         return (
@@ -275,7 +289,7 @@ class FallbackRacingLLMProvider(LLMProvider):
         if state.active_index == 0:
             if self._primary_verified(state, now):
                 return
-        elif state.next_probe_at is not None and now < state.next_probe_at:
+        elif not self._probe_due(state, now):
             return
         state.checking = True
         try:
@@ -332,7 +346,7 @@ class FallbackRacingLLMProvider(LLMProvider):
             if not self.route_plan.verify_first or self._primary_verified(state, now):
                 return None
             state.active_index = 1
-        elif state.next_probe_at is not None and now < state.next_probe_at:
+        elif not self._probe_due(state, now):
             return None
         state.probe_in_flight = True
         state.probe_ticket += 1
@@ -492,10 +506,20 @@ class FallbackRacingLLMProvider(LLMProvider):
         held_index: int | None = None
         prefer_timer_task: asyncio.Task[object] | None = None
 
+        def is_primary(index: int) -> bool:
+            return (
+                attempts[index].primary_retry
+                or (probe_mode and index == 0)
+                or (primary_route and attempts[index].promote_route is None)
+            )
+
         def select_winner(index: int) -> None:
             nonlocal winner_index, winner_result
             winner_index = index
             winner_result = outcomes[index].result
+            state = self._route_state
+            if state is not None and state.active_index > 0 and is_primary(index):
+                state.backup_answered = False
             request = current_request()
             if request is not None:
                 request.winner_attempt = index
@@ -579,6 +603,12 @@ class FallbackRacingLLMProvider(LLMProvider):
                         detached_tasks.append(prefer_timer_task)
                 schedule_offset = 2 if probe_mode else 1
                 for index, attempt in enumerate(attempts[schedule_offset:], start=schedule_offset):
+                    if probe_mode and attempt.primary_retry:
+                        schedule_task = await self._create_tracked_task(
+                            self._wait_for_failed_probe(attempt, retryable_error_events[0])
+                        )
+                        schedule_tasks[schedule_task] = index
+                        continue
                     schedule_task = await self._create_tracked_task(
                         self._wait_for_attempt_start(
                             attempt,
@@ -587,7 +617,11 @@ class FallbackRacingLLMProvider(LLMProvider):
                             retryable_error_events=retryable_error_events,
                             started_events=started_events,
                             abort_event=(
-                                abort_event if route_mode and index != abort_exempt_index else None
+                                abort_event
+                                if route_mode
+                                and index != abort_exempt_index
+                                and not attempt.primary_retry
+                                else None
                             ),
                         )
                     )
@@ -623,8 +657,15 @@ class FallbackRacingLLMProvider(LLMProvider):
                         attempt=attempts[index],
                         turn_id=str(utterance_id),
                     )
+                    if self._route_state is not None and not is_primary(index):
+                        self._route_state.backup_answered = outcomes[index].result is not None
                     if probe_mode and index == 0:
                         finish_probe(outcomes[0].result is not None)
+                        candidate_error = outcomes[0].error
+                        if candidate_error is not None and is_retryable_provider_error(
+                            candidate_error
+                        ):
+                            retryable_error_events[0].set()
                     else:
                         error = outcomes[index].error
                         if error is not None:
@@ -656,10 +697,15 @@ class FallbackRacingLLMProvider(LLMProvider):
                     and not outcomes[0].resolved
                     and 0 in provider_tasks
                 ):
-                    candidate_task = provider_tasks.pop(0)
-                    candidate_task.cancel()
-                    detached_tasks.append(candidate_task)
-                    outcomes[0].error = TimeoutError("route probe timed out")
+                    assert self.route_plan is not None and self._route_state is not None
+                    if self.route_plan.retries_primary:
+                        if held_index is None:
+                            self._route_state.backup_answered = False
+                    else:
+                        candidate_task = provider_tasks.pop(0)
+                        candidate_task.cancel()
+                        detached_tasks.append(candidate_task)
+                        outcomes[0].error = TimeoutError("route probe timed out")
                     finish_probe(False)
                 if (
                     winner_index is None
@@ -694,7 +740,11 @@ class FallbackRacingLLMProvider(LLMProvider):
                     if (
                         trigger_reason is None
                         or winner_event.is_set()
-                        or (abort_event.is_set() and index != abort_exempt_index)
+                        or (
+                            abort_event.is_set()
+                            and index != abort_exempt_index
+                            and not attempts[index].primary_retry
+                        )
                     ):
                         continue
                     await start_attempt(index, trigger_reason=str(trigger_reason))
@@ -934,6 +984,12 @@ class FallbackRacingLLMProvider(LLMProvider):
     async def _relative_delay(self, started_event: asyncio.Event, delay_ms: int) -> None:
         await started_event.wait()
         await self._sleep(delay_ms / 1000.0)
+
+    async def _wait_for_failed_probe(
+        self, attempt: LLMProviderAttempt, retryable_error: asyncio.Event
+    ) -> str | None:
+        await self._sleep(attempt.start_after_ms / 1000.0)
+        return "retryable_error" if retryable_error.is_set() else None
 
     async def _wait_for_attempt_start(
         self,

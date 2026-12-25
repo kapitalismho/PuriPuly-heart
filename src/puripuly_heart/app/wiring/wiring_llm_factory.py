@@ -1004,6 +1004,7 @@ def _runtime_route_plan_from_resolved_config(
                     start_after_attempt_ms=attempt_plan.start_after_attempt_ms,
                     start_on_retryable_errors_from=attempt_plan.start_on_retryable_errors_from,
                     promote_route=attempt_plan.promote_route,
+                    primary_retry=attempt_plan.primary_retry,
                 )
             )
         states.append(LLMProviderRouteState(name=state.name, attempts=tuple(attempts)))

@@ -427,6 +427,191 @@ async def test_second_failure_moves_to_9b_until_a_live_request_finds_35b_answeri
     assert all(client.is_closed for client in clients)
 
 
+def _on_9b_only(provider):
+    state = provider.inner._route_state
+    state.active_index = 1
+    state.failures = 2
+    state.backup_answered = True
+    state.next_probe_at = 600.0
+
+
+async def test_35b_is_asked_again_at_once_when_9b_never_answered(build_provider):
+    sent = []
+    down = {MODEL_35B, MODEL_9B}
+
+    async def handler(request):
+        model = _model(request)
+        sent.append(model)
+        return httpx.Response(503) if model in down else _success(model)
+
+    provider, delay, clients = build_provider(handler)
+    try:
+        for start in (0.0, 10.0, 20.0):
+            await delay.advance_to(start)
+            sent.clear()
+            task = asyncio.create_task(provider.translate(**_kwargs()))
+            await _until(lambda: set(sent) == {MODEL_35B, MODEL_9B})
+            await asyncio.sleep(0.05)
+            await delay.advance_to(start + 1.3)
+            await delay.advance_to(start + 2.0)
+            with pytest.raises(LLMProviderRaceError):
+                await asyncio.wait_for(task, 1)
+
+        down.remove(MODEL_35B)
+        assert (await asyncio.wait_for(provider.translate(**_kwargs()), 1)).text == MODEL_35B
+        assert provider.inner.active_route_name == "index_35b"
+        sent.clear()
+        assert (await asyncio.wait_for(provider.translate(**_kwargs()), 1)).text == MODEL_35B
+        assert sent == [MODEL_35B]
+    finally:
+        await provider.close()
+    assert all(client.is_closed for client in clients)
+
+
+@pytest.mark.parametrize("status_code", [503, 404])
+async def test_9b_failing_after_the_move_hands_the_request_back_to_35b(build_provider, status_code):
+    sent = []
+
+    async def handler(request):
+        model = _model(request)
+        sent.append(model)
+        return httpx.Response(status_code) if model == MODEL_9B else _success(model)
+
+    provider, delay, clients = build_provider(handler)
+    _on_9b_only(provider)
+    try:
+        assert (await asyncio.wait_for(provider.translate(**_kwargs()), 1)).text == MODEL_35B
+        assert sent == [MODEL_9B, MODEL_35B]
+        assert (await asyncio.wait_for(provider.translate(**_kwargs()), 1)).text == MODEL_35B
+        assert provider.inner.active_route_name == "index_35b"
+        assert delay.now == 0.0
+    finally:
+        await provider.close()
+    assert all(client.is_closed for client in clients)
+
+
+async def test_9b_stalling_after_the_move_brings_35b_in_after_two_seconds(build_provider):
+    sent = []
+
+    async def handler(request):
+        model = _model(request)
+        sent.append((delay.now, model))
+        if model == MODEL_9B:
+            await asyncio.Event().wait()
+        return _success(model)
+
+    provider, delay, clients = build_provider(handler)
+    _on_9b_only(provider)
+    task = asyncio.create_task(provider.translate(**_kwargs()))
+    try:
+        await _until(lambda: len(sent) == 1)
+        await delay.advance_to(1.3)
+        await _until(lambda: len(sent) == 2)
+        await delay.advance_to(2.0)
+        assert (await asyncio.wait_for(task, 1)).text == MODEL_35B
+        assert sent == [(0.0, MODEL_9B), (1.3, MODEL_9B), (2.0, MODEL_35B)]
+        assert (await asyncio.wait_for(provider.translate(**_kwargs()), 1)).text == MODEL_35B
+        assert delay.now == 2.0
+        assert provider.inner.active_route_name == "index_35b"
+    finally:
+        await provider.close()
+    assert all(client.is_closed for client in clients)
+
+
+@pytest.mark.parametrize("backup_stalls", [False, True])
+async def test_slow_35b_answer_is_kept_while_9b_has_none(build_provider, backup_stalls):
+    release = asyncio.Event()
+    sent = []
+
+    async def handler(request):
+        model = _model(request)
+        sent.append(model)
+        if model == MODEL_35B:
+            await release.wait()
+            return _success(model)
+        if backup_stalls:
+            await asyncio.Event().wait()
+        return httpx.Response(503)
+
+    provider, delay, clients = build_provider(handler, verified=False)
+    provider.inner._route_state.failures = 1
+    task = asyncio.create_task(provider.translate(**_kwargs()))
+    try:
+        await _until(lambda: len(sent) == 2)
+        await delay.advance_to(1.3)
+        await _until(lambda: len(sent) == 3)
+        await delay.advance_to(2.0)
+        await asyncio.sleep(0.05)
+        assert not task.done()
+        release.set()
+        assert (await asyncio.wait_for(task, 1)).text == MODEL_35B
+        assert sent.count(MODEL_35B) == 1
+        assert (await asyncio.wait_for(provider.translate(**_kwargs()), 1)).text == MODEL_35B
+        assert provider.inner.active_route_name == "index_35b"
+    finally:
+        await provider.close()
+    assert all(client.is_closed for client in clients)
+
+
+async def test_late_9b_answer_is_used_while_35b_is_still_silent(build_provider):
+    release_9b = asyncio.Event()
+    sent = []
+
+    async def handler(request):
+        model = _model(request)
+        sent.append(model)
+        if model == MODEL_35B:
+            await asyncio.Event().wait()
+        await release_9b.wait()
+        return _success(model)
+
+    provider, delay, clients = build_provider(handler, verified=False)
+    provider.inner._route_state.failures = 1
+    task = asyncio.create_task(provider.translate(**_kwargs()))
+    try:
+        await _until(lambda: len(sent) == 2)
+        await delay.advance_to(2.0)
+        assert not task.done()
+        release_9b.set()
+        assert (await asyncio.wait_for(task, 1)).text == MODEL_9B
+        sent.clear()
+        assert (await asyncio.wait_for(provider.translate(**_kwargs()), 1)).text == MODEL_9B
+        assert sent == [MODEL_9B]
+    finally:
+        await provider.close()
+    assert all(client.is_closed for client in clients)
+
+
+async def test_35b_is_retried_when_both_models_fail_the_race(build_provider):
+    sent = []
+
+    async def handler(request):
+        model = _model(request)
+        sent.append((delay.now, model))
+        if model == MODEL_35B and delay.now >= 2.0:
+            return _success(model)
+        return httpx.Response(503)
+
+    provider, delay, clients = build_provider(handler, verified=False)
+    task = asyncio.create_task(provider.translate(**_kwargs()))
+    try:
+        await _until(lambda: len(sent) == 2)
+        await asyncio.sleep(0.05)
+        await delay.advance_to(1.3)
+        await _until(lambda: len(sent) == 3)
+        await delay.advance_to(2.0)
+        assert (await asyncio.wait_for(task, 1)).text == MODEL_35B
+        assert sorted(sent) == [
+            (0.0, MODEL_35B),
+            (0.0, MODEL_9B),
+            (1.3, MODEL_9B),
+            (2.0, MODEL_35B),
+        ]
+    finally:
+        await provider.close()
+    assert all(client.is_closed for client in clients)
+
+
 async def test_primary_success_prevents_delayed_duplicate(build_provider):
     sent = []
 

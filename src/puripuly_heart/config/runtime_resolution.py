@@ -1721,6 +1721,12 @@ def _route_plan_for_target(
                     attempts=(
                         ResolvedLLMAttemptPlan(target=backup_target),
                         replace(retry_attempt, target=backup_target),
+                        ResolvedLLMAttemptPlan(
+                            target=primary,
+                            start_after_ms=_INDEX_FAILOVER_DELAY_MS,
+                            start_on_primary_error=True,
+                            primary_retry=True,
+                        ),
                     ),
                 ),
             ),

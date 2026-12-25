@@ -217,6 +217,7 @@ class ResolvedLLMAttemptPlan:
     start_after_attempt_ms: int = 0
     start_on_retryable_errors_from: tuple[int, ...] = ()
     promote_route: str | None = None
+    primary_retry: bool = False
 
     def __post_init__(self) -> None:
         if self.start_after_ms < 0:
