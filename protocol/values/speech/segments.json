@@ -1479,7 +1479,36 @@
   ],
   "scores": 464.0345,
   "heard_samples": 238569,
-  "heard_crc": 2970684582
+  "heard_crc": 2970684582,
+  "without_vnni": {
+   "segments": {
+    "0": {
+     "onset": true,
+     "lead_at": 0,
+     "lead": 6656,
+     "from": 6656,
+     "samples": 32256,
+     "crc": 1305685508,
+     "boundary": "delivery_pause",
+     "silence_ms": 800,
+     "unfinished": true,
+     "at_ms": 2017
+    },
+    "4": {
+     "onset": true,
+     "lead_at": 152256,
+     "lead": 8000,
+     "from": 160256,
+     "samples": 33600,
+     "crc": 3333853414,
+     "boundary": "delivery_pause",
+     "silence_ms": 800,
+     "unfinished": true,
+     "at_ms": 11617
+    }
+   },
+   "scores": 463.8597
+  }
  },
  {
   "name": "peer speaks without a pause, local",
@@ -1770,7 +1799,36 @@
   ],
   "scores": 464.0399,
   "heard_samples": 238569,
-  "heard_crc": 2970684582
+  "heard_crc": 2970684582,
+  "without_vnni": {
+   "segments": {
+    "0": {
+     "onset": true,
+     "lead_at": 0,
+     "lead": 6656,
+     "from": 6656,
+     "samples": 32256,
+     "crc": 1305685508,
+     "boundary": "delivery_pause",
+     "silence_ms": 800,
+     "unfinished": true,
+     "at_ms": 2017
+    },
+    "4": {
+     "onset": true,
+     "lead_at": 152256,
+     "lead": 8000,
+     "from": 160256,
+     "samples": 33600,
+     "crc": 3333853414,
+     "boundary": "delivery_pause",
+     "silence_ms": 800,
+     "unfinished": true,
+     "at_ms": 11617
+    }
+   },
+   "scores": 463.8509
+  }
  },
  {
   "name": "peer speaks without a pause, cloud",
@@ -2659,7 +2717,24 @@
   ],
   "scores": 356.1077,
   "heard_samples": 184243,
-  "heard_crc": 217828388
+  "heard_crc": 217828388,
+  "without_vnni": {
+   "segments": {
+    "7": {
+     "onset": true,
+     "lead_at": 228864,
+     "lead": 4608,
+     "from": 233472,
+     "samples": 30208,
+     "crc": 2274992327,
+     "boundary": "delivery_pause",
+     "silence_ms": 800,
+     "unfinished": true,
+     "at_ms": 33888
+    }
+   },
+   "scores": 355.9723
+  }
  },
  {
   "name": "peer, sound stops arriving, cloud",
@@ -2822,7 +2897,24 @@
   ],
   "scores": 356.735,
   "heard_samples": 184243,
-  "heard_crc": 217828388
+  "heard_crc": 217828388,
+  "without_vnni": {
+   "segments": {
+    "7": {
+     "onset": true,
+     "lead_at": 228864,
+     "lead": 4608,
+     "from": 233472,
+     "samples": 30208,
+     "crc": 2274992327,
+     "boundary": "delivery_pause",
+     "silence_ms": 800,
+     "unfinished": true,
+     "at_ms": 33888
+    }
+   },
+   "scores": 356.5997
+  }
  },
  {
   "name": "peer, SmartTurn hears across a forced cut",

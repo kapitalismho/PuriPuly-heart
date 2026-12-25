@@ -123,8 +123,10 @@ jobs:
             name: conversation and translation
           - part: output
             name: captions and photos
-          - part: online
-            name: accounts and links
+          - part: accounts
+            name: accounts and Puri
+          - part: links
+            name: Direct Link
           - part: rest
             name: everything else
     env:
