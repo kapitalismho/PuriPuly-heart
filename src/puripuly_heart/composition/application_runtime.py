@@ -242,6 +242,7 @@ from puripuly_heart.app.wiring.wiring_stt_factory import STTCredentials
 from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
     replace_translation_runtime_enabled,
 )
+from puripuly_heart.app.wiring.wiring_voice_command_hints import build_voice_command_stt_request
 from puripuly_heart.app.wiring.wiring_voice_decision import compose_decisions
 from puripuly_heart.app.wiring.wiring_vrc_mic_sync import compose_vrc_mic_sync
 from puripuly_heart.composition.application_startup import (
@@ -2850,7 +2851,9 @@ def compose_application_runtime(
         commands = VoiceCommandCapture(
             microphone=capture_factory.microphone,
             configuration=command_config,
-            provider_request=capture_factory.self_provider_request,
+            provider_request=lambda config, warmup: build_voice_command_stt_request(
+                config, current_canonical(), warmup=warmup
+            ),
             runtime=local_asr_runtime,
             acknowledge=lambda identity, **facts: voice_input.acknowledge_capture(
                 identity, **facts
