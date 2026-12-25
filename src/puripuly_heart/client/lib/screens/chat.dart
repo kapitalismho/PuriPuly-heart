@@ -165,7 +165,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             tile(
               3,
-              'HISTORY',
+              'CHAT',
               const DrawnIcon(Drawn.history, size: 80),
               () => app.nav.setTalk(Talk.history),
               on: history,
