@@ -28,7 +28,7 @@ pub fn program(folder: &Path, name: &str) -> PathBuf {
     if name != "missing" && !path.is_file() {
         fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
         let this = std::env::current_exe().expect("a path");
-        fs::hard_link(this, &path).expect("a program");
+        fs::copy(this, &path).expect("a program");
     }
     path
 }
