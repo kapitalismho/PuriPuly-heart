@@ -15,13 +15,13 @@ use puripuly_base::speech::{Arrival, Interruption, SoundSource};
 use puripuly_base::{Channel, Clock};
 use puripuly_listening::{EarFiles, Ears, FreeTiers, Hearer, Tools, ear, try_microphone};
 use puripuly_local::{self as local, Programs};
-use puripuly_messages::{Message, VoicePhase};
+use puripuly_messages::VoicePhase;
 use puripuly_models as models;
 use puripuly_network::HttpClients;
 use puripuly_secrets::{Backend, Secret, SecretStore};
 use puripuly_settings::{Settings, SttProvider};
 use puripuly_voice::{
-    Control, Done, Goal, GoalReceipt, Happened, Line, Program, Receipt, Report, Setup, Status,
+    Control, Done, Goal, GoalReceipt, Happened, Program, Receipt, Report, Setup, Status,
     SwitchReceipt, TrialKeys, TrialKeysRead, VoiceHandle, start,
 };
 use serde_json::json;
@@ -213,23 +213,7 @@ impl Drop for CountedStream {
     }
 }
 
-#[derive(Default)]
-struct Captions(Mutex<Vec<String>>);
-
-impl Line for Captions {
-    fn ready(&self) -> bool {
-        true
-    }
-
-    fn show(&self, parts: &[Message], _: u64) {
-        let ids: Vec<_> = parts.iter().map(|part| part.id.to_string()).collect();
-        self.0.lock().unwrap().push(ids.join(" "));
-    }
-
-    fn clear(&self) {
-        self.0.lock().unwrap().push("cleared".to_owned());
-    }
-}
+type Written = Arc<Mutex<Vec<(Option<String>, String)>>>;
 
 struct NoTrial;
 
@@ -247,7 +231,7 @@ struct World {
     reports: UnboundedReceiver<Report>,
     status: watch::Receiver<Status>,
     settings: watch::Sender<Arc<Settings>>,
-    captions: Arc<Captions>,
+    written: Written,
     tools: Tools,
     microphone: Microphone,
     open: Arc<AtomicUsize>,
@@ -311,7 +295,7 @@ impl World {
         let actions = folder.path().join("actions.json");
         fs::write(&actions, "{}").unwrap();
         settings.intent.voice_input.enabled = true;
-        settings.intent.voice_input.haptics = true;
+        settings.intent.voice_input.sound_muted = true;
         let (settings, watched) = watch::channel(Arc::new(settings));
         let mut setup = models::Setup::new(http.clone(), "en");
         setup.data = data.to_owned();
@@ -339,7 +323,14 @@ impl World {
             ears: Ears::new(EarFiles::from_environment(), clock),
             free_tiers: FreeTiers::default(),
         };
-        let captions = Arc::new(Captions::default());
+        let written = Written::default();
+        let record = {
+            let written = written.clone();
+            move |heard: Option<&str>, facts: &str| {
+                let heard = heard.map(str::to_owned);
+                written.lock().unwrap().push((heard, facts.to_owned()));
+            }
+        };
         let itself = std::env::current_exe().unwrap();
         let words = [itself.as_path(), Path::new("wrist"), folder.path()];
         let command = words.map(|word| word.to_str().unwrap().to_owned());
@@ -351,7 +342,7 @@ impl World {
                 passphrase: Secret::from("test".to_owned()),
             }),
             trial_keys: Arc::new(NoTrial),
-            line: captions.clone(),
+            record: Box::new(record),
             program: Program {
                 command: command.to_vec(),
                 actions,
@@ -365,7 +356,7 @@ impl World {
             voice,
             reports,
             settings,
-            captions,
+            written,
             tools,
             microphone,
             open,
@@ -483,12 +474,25 @@ async fn a_spoken_command_is_carried_out() {
     assert_eq!(&*shown.heard.unwrap().0, SPOKEN);
     sleep(Duration::from_millis(100)).await;
     assert_eq!(world.taps(), ["ready", "applied"]);
-    let captions = world.captions.0.lock().unwrap().clone();
-    let expected = [
-        "voice.feedback.listening",
-        "voice.feedback.control.captions.off",
+    let written = world.written.lock().unwrap().clone();
+    let [(heard, facts)] = &written[..] else {
+        panic!("{written:?}");
+    };
+    assert_eq!(heard.as_deref(), Some(SPOKEN));
+    let told = [
+        "turn=1.1 result=applied decided_by=local goals=toggle_captions(false):applied speak_ms=",
+        " recognize_ms=",
+        " decide_ms=",
+        " execute_ms=",
+        " recognizer=custom_offline audio_ms=",
+        " level_db=",
+        " peak_db=",
     ];
-    assert_eq!(captions, expected);
+    let places: Vec<_> = told.iter().map(|told| facts.find(told)).collect();
+    assert!(
+        places.iter().all(Option::is_some) && places.is_sorted(),
+        "{facts}"
+    );
     assert_eq!(world.asked.load(Ordering::SeqCst), 1);
     assert_eq!(world.open.load(Ordering::SeqCst), 0);
     world.close().await;

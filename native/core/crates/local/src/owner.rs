@@ -37,6 +37,7 @@ pub(crate) enum Told {
 pub(crate) struct Work {
     pub channel: Channel,
     pub language: Option<Arc<str>>,
+    pub words: Arc<[String]>,
     pub sound: Sound,
 }
 
@@ -338,6 +339,7 @@ impl Owner {
                         id: job.number,
                         channel: channel_name(work.channel),
                         language: work.language,
+                        words: work.words,
                         sound: work.sound,
                     });
                     self.tell(job.tenant, Told::Started(job));

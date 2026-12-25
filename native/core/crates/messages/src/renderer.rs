@@ -6,14 +6,11 @@ use crate::Channel;
 
 pub const RENDERER_CONTRACT: u32 = 18;
 pub const MAX_SCENE_BYTES: usize = 1024 * 1024;
-pub const MAX_NOTICE_CHARACTERS: usize = 160;
 
 tagged_lines! {
     enum ToRenderer by "type" {
         Start(Start) = "start",
         Scene(Arc<Scene>) = "scene",
-        Notice(Notice) = "notice",
-        ClearNotice = "clear_notice",
         Bounds(Bounds) = "bounds",
         Look(Look) = "look",
         Interaction(Interaction) = "interaction",
@@ -57,11 +54,6 @@ objects! {
     #[derive(Copy, Eq, Hash)]
     struct Interaction {
         mode: InteractionMode,
-    }
-    #[derive(Eq, Hash)]
-    struct Notice {
-        text: String,
-        ttl_ms: u64,
     }
     #[derive(Eq, Hash)]
     struct Scene {

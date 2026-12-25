@@ -422,38 +422,6 @@
       ],
       "additionalProperties": false
     },
-    "ToRendererNotice": {
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "notice"
-        },
-        "text": {
-          "type": "string"
-        },
-        "ttl_ms": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "type",
-        "text",
-        "ttl_ms"
-      ],
-      "additionalProperties": false
-    },
-    "ToRendererClearNotice": {
-      "type": "object",
-      "properties": {
-        "type": {
-          "const": "clear_notice"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "type"
-      ]
-    },
     "ToRendererBounds": {
       "type": "object",
       "properties": {
@@ -525,12 +493,6 @@
         },
         {
           "$ref": "#/$defs/ToRendererScene"
-        },
-        {
-          "$ref": "#/$defs/ToRendererNotice"
-        },
-        {
-          "$ref": "#/$defs/ToRendererClearNotice"
         },
         {
           "$ref": "#/$defs/ToRendererBounds"

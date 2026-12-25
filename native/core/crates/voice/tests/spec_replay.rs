@@ -19,9 +19,10 @@ struct Told {
     phase: String,
     result: usize,
     launches: u64,
+    sounds: u64,
+    taps: u64,
     shows: u64,
     clears: u64,
-    taps: u64,
     recognitions: u64,
     questions: u64,
     runs: u64,
@@ -40,9 +41,10 @@ struct Hands {
     away: bool,
     listened: usize,
     launches: u64,
+    sounds: u64,
+    taps: u64,
     shows: u64,
     clears: u64,
-    taps: u64,
     recognitions: u64,
     questions: u64,
     runs: u64,
@@ -69,9 +71,10 @@ impl State<Hands> for Told {
             .to_owned(),
             result,
             launches: hands.launches,
+            sounds: hands.sounds,
+            taps: hands.taps,
             shows: hands.shows,
             clears: hands.clears,
-            taps: hands.taps,
             recognitions: hands.recognitions,
             questions: hands.questions,
             runs: hands.runs,
@@ -94,15 +97,15 @@ impl Hands {
             away: false,
             listened: 0,
             launches: 0,
+            sounds: 0,
+            taps: 0,
             shows: 0,
             clears: 0,
-            taps: 0,
             recognitions: 0,
             questions: 0,
             runs: 0,
             stops: 0,
         };
-        hands.send(Event::LineVisible(true));
         hands.send(Event::Wanted(Some(Hand::Left)));
         hands
     }
@@ -124,9 +127,10 @@ impl Hands {
                     assert_eq!(self.turns.last(), Some(&turn));
                     self.listened = self.turns.len();
                 }
-                Effect::Show(_) => self.shows += 1,
-                Effect::ClearNotice => self.clears += 1,
-                Effect::Cue(_) => self.taps += 1,
+                Effect::Sound(_) => self.sounds += 1,
+                Effect::Pulse(_) => self.taps += 1,
+                Effect::Write(Some(_)) => self.shows += 1,
+                Effect::Write(None) => self.clears += 1,
                 Effect::Recognize(_) => self.recognitions += 1,
                 Effect::Decide(..) => self.questions += 1,
                 Effect::Run(_) => self.runs += 1,
@@ -207,9 +211,9 @@ impl Hands {
         self.send(Event::Decided(self.turns[id - 1], decision));
     }
 
-    fn carried_out(&mut self, id: usize) {
+    fn carried_out(&mut self, id: usize, well: bool) {
         let receipt = Receipt {
-            status: Done::Applied,
+            status: if well { Done::Applied } else { Done::Failed },
             reason: None,
             goals: Vec::new(),
         };
@@ -283,14 +287,12 @@ impl Driver for Hands {
             soundComes(time: usize) => self.microphone(self.listened, Microphone::Sound(time * 16)),
             speechIsRecognized(id: usize, clear: bool) => self.recognized(id, clear),
             meaningIsDecided(id: usize, accepted: bool) => self.decided(id, accepted),
-            commandIsCarriedOut(id: usize) => self.carried_out(id),
+            commandIsCarriedOut(id: usize, well: bool) => self.carried_out(id, well),
             settingChanges(hand: String) => self.send(Event::Wanted(self::hand(&hand))),
             startsAgain => self.send(Event::StartAgain),
-            captionsChange(visible: bool) => self.send(Event::LineVisible(visible)),
             microphoneIsReserved(reserved: bool) => self.send(Event::MicrophoneReserved(reserved)),
             appCloses => self.send(Event::Close),
             timePasses(milliseconds: u64) => self.pass(milliseconds),
-            aMomentPasses(milliseconds: u64) => self.pass(milliseconds),
         })
     }
 }

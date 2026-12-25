@@ -17,7 +17,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, accept_async};
 
 use crate::plan::{Reason, Said};
-use crate::recognize::recognize_with;
+use crate::recognize::{ForCommand, recognize_with};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -60,6 +60,10 @@ async fn command<Told>(
     };
     speaking.send(spoken).unwrap();
     drop(speaking);
+    let service = ForCommand {
+        service,
+        words: ["preset".to_owned()].into(),
+    };
     let recognizing = recognize_with(service, recognizer, sound, Clock::default(), false);
     let recognizing = tokio::spawn(recognizing);
     let (stream, _) = timeout(PATIENCE, listener.accept()).await.unwrap().unwrap();
@@ -78,6 +82,8 @@ async fn gemini_is_opened_for_a_command() {
     let (_, setup) = command(service, far_end).await;
     let input = &setup["setup"]["realtimeInputConfig"];
     assert_eq!(input["automatic_activity_detection"]["disabled"], true);
+    let transcription = &setup["setup"]["inputAudioTranscription"];
+    assert_eq!(transcription["custom_vocabulary"], json!(["preset"]));
 }
 
 #[tokio::test]
@@ -93,6 +99,7 @@ async fn soniox_is_opened_for_a_command() {
     let far_end = async |mut line: Line| line.read().await;
     let (_, greeting) = command(service, far_end).await;
     assert_eq!(greeting["enable_reconnect"], false);
+    assert_eq!(greeting["context"], json!({"terms": ["preset"]}));
 }
 
 #[tokio::test]

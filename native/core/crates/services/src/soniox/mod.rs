@@ -60,7 +60,12 @@ impl Soniox {
         }
     }
 
-    fn greeting(&self, channel: Channel, command: bool, source: &SourceLanguage) -> Value {
+    fn greeting(
+        &self,
+        channel: Channel,
+        command: Option<&[String]>,
+        source: &SourceLanguage,
+    ) -> Value {
         let model = match self.settings.model.as_str() {
             "" => MODEL,
             model => model,
@@ -73,7 +78,7 @@ impl Soniox {
             "enable_endpoint_detection": false,
             "enable_language_identification": detects(source),
             "enable_speaker_diarization": self.settings.enable_speaker_diarization,
-            "enable_reconnect": !command,
+            "enable_reconnect": command.is_none(),
         });
         let hints = language::hints(source, usize::MAX, language::soniox);
         if !hints.is_empty() {
@@ -82,8 +87,9 @@ impl Soniox {
                 greeting["language_hints_strict"] = true.into();
             }
         }
-        if !self.vocabulary.is_empty() {
-            greeting["context"] = json!({"terms": self.vocabulary});
+        let words = command.unwrap_or(&self.vocabulary);
+        if !words.is_empty() {
+            greeting["context"] = json!({"terms": words});
         }
         greeting
     }
@@ -91,7 +97,7 @@ impl Soniox {
     fn prepare(
         &self,
         channel: Channel,
-        command: bool,
+        command: Option<&[String]>,
         source: &SourceLanguage,
     ) -> Result<(machine::Soniox, Line, Url), Failure> {
         let unusable = || {
@@ -112,7 +118,7 @@ impl Soniox {
         })?;
         let setup = Setup {
             channel,
-            command,
+            command: command.is_some(),
             scope: Uuid::new_v4().simple().to_string().into(),
             hearing: Hearing {
                 languages: detects(source),
@@ -155,11 +161,18 @@ impl Service for Soniox {
     }
 
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
-        start(self.prepare(channel, false, &recognizer.source), clock)
+        start(self.prepare(channel, None, &recognizer.source), clock)
     }
 
-    fn open_command(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
-        start(self.prepare(channel, true, &recognizer.source), clock)
+    fn open_command(
+        &self,
+        channel: Channel,
+        recognizer: Arc<Recognizer>,
+        clock: Clock,
+        words: Arc<[String]>,
+    ) -> Session {
+        let prepared = self.prepare(channel, Some(&words), &recognizer.source);
+        start(prepared, clock)
     }
 }
 

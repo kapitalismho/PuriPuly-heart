@@ -1,12 +1,13 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use puripuly_accounts::Source;
-use puripuly_base::{Failure, Time};
+use puripuly_base::{Channel, Failure, Time};
 use puripuly_messages::{Message, Phrase, VoiceOutcome};
 use puripuly_network::HttpClients;
 use puripuly_secrets::{Backend, Secret, SecretStore, names};
 use puripuly_settings::{
-    CheckOutcome, Connection, Evidence, Hand, LANGUAGES, Settings, TranslationModel, Verification,
+    self as settings, CheckOutcome, Connection, Evidence, LANGUAGES, Settings, TranslationModel,
+    Verification,
 };
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -15,13 +16,17 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::decide::{Addresses, Decider, TrialKey, TrialKeys, TrialKeysRead};
-use crate::feedback::{self, Feedback, KNOWN_REASONS};
+use crate::feedback::{self, End, KNOWN_REASONS, Text};
+use crate::hints::command_words;
+use crate::journal::{self, Entry, Journal};
 use crate::local::{Slot, confirm_preset, interpret};
-use crate::machine::{Event, Machine, Microphone};
+use crate::machine::{Effect, Event, Machine, Microphone};
 use crate::plan::{
-    Control, Decision, Done, Goal, GoalReceipt, Observed, Receipt, SwitchReceipt, Switches, Turn,
-    Verdict, Wanted,
+    Control, Decision, Done, Goal, GoalReceipt, Observed, Omission, Receipt, Said, SwitchReceipt,
+    Switches, Turn, Verdict, Wanted,
 };
+use crate::status::{Happened, LastCommand, LastDecision};
+use crate::wire::{Frame, Kind};
 use crate::{questions, wire};
 
 fn values(name: &str) -> Value {
@@ -318,7 +323,7 @@ async fn a_service_is_asked_byte_for_byte_as_in_python() {
 
         let (settings, held) = asks_only(service, slots);
         let bench = bench(settings, &held, Arc::new(NoTrial)).await;
-        let deciding = bench.decider.decide(text(&case["text"]).into());
+        let deciding = bench.decider.decide(text(&case["text"]).into(), &|_| {});
         let (decision, received) = tokio::join!(deciding, answer_next(&bench.listener, 501, "{}"));
         assert_eq!(received.path, service);
         for (name, expected) in case["headers"].as_object().unwrap() {
@@ -346,9 +351,11 @@ async fn a_service_answer_ends_as_in_python() {
         let service = text(&case["service"]);
         let mut known = benches.iter();
         let (_, bench) = known.find(|(name, _)| *name == service).unwrap();
+        let tries = Mutex::new(Vec::new());
+        let tried = |trial| tries.lock().unwrap().push(trial);
         let deciding = bench
             .decider
-            .decide("Make those words on the page vanish".into());
+            .decide("Make those words on the page vanish".into(), &tried);
         let answering = answer_next(
             &bench.listener,
             case["status"].as_u64().unwrap(),
@@ -357,6 +364,8 @@ async fn a_service_answer_ends_as_in_python() {
         let (decision, _) = tokio::join!(deciding, answering);
         assert_eq!(decision.route.unwrap(), service);
         let status = decision.verdict.as_str();
+        let outcome = decision.verdict.reason().map_or(status, |reason| reason);
+        assert_eq!(routes(&tries).pop(), Some((service, outcome)));
         let found = match decision.verdict {
             Verdict::Accepted(wanted) => json!([status, meant(Ok(Some(wanted)))]),
             verdict => json!([status, verdict.reason()]),
@@ -368,8 +377,16 @@ async fn a_service_answer_ends_as_in_python() {
     differences(cases.len(), &different);
 }
 
+fn routes(tries: &Mutex<Vec<journal::Trial>>) -> Vec<(&'static str, &'static str)> {
+    let tries = tries.lock().unwrap();
+    tries
+        .iter()
+        .map(|trial| (trial.route, trial.outcome))
+        .collect()
+}
+
 async fn asked_with(bench: &Bench, status: u64, body: &str) -> (Decision, Received) {
-    let deciding = bench.decider.decide("Do the usual thing".into());
+    let deciding = bench.decider.decide("Do the usual thing".into(), &|_| {});
     tokio::join!(deciding, answer_next(&bench.listener, status, body))
 }
 
@@ -388,7 +405,10 @@ async fn the_openrouter_key_is_the_one_translation_uses_or_the_only_verified_one
     let mut elsewhere = own_only.clone();
     elsewhere.intent.translation.model = TranslationModel::ManagedGemma;
     let ambiguous = bench(elsewhere.clone(), &own, trial(Source::Qq)).await;
-    let decision = ambiguous.decider.decide("Do the usual thing".into()).await;
+    let decision = ambiguous
+        .decider
+        .decide("Do the usual thing".into(), &|_| {})
+        .await;
     let expected = Verdict::Unavailable("ambiguous_openrouter_account".into());
     assert_eq!(decision.verdict, expected);
 
@@ -423,14 +443,20 @@ async fn the_openrouter_key_is_the_one_translation_uses_or_the_only_verified_one
             settings.intent.translation.connection = Connection::Openrouter;
         }
         let bench = bench(settings, &held, keys).await;
-        let decision = bench.decider.decide("Do the usual thing".into()).await;
+        let decision = bench
+            .decider
+            .decide("Do the usual thing".into(), &|_| {})
+            .await;
         assert_eq!(decision.verdict, no_key);
     }
 
     let mut managed = own_only;
     managed.intent.translation.connection = Connection::Managed;
     let unreadable = bench(managed, &own, Arc::new(Trial(Source::Discord, Err(())))).await;
-    let decision = unreadable.decider.decide("Do the usual thing".into()).await;
+    let decision = unreadable
+        .decider
+        .decide("Do the usual thing".into(), &|_| {})
+        .await;
     let expected = Verdict::Unavailable("check_credential_storage".into());
     assert_eq!(decision.verdict, expected);
 }
@@ -453,10 +479,19 @@ async fn a_slow_service_leaves_time_for_the_next_and_a_changed_setting_ends_the_
         drop(kept);
         received
     };
-    let deciding = bench.decider.decide("Do the usual thing".into());
+    let tries = Mutex::new(Vec::new());
+    let tried = |trial| tries.lock().unwrap().push(trial);
+    let deciding = bench.decider.decide("Do the usual thing".into(), &tried);
     let (decision, received) = tokio::join!(deciding, silent_then_refused);
     assert_eq!(received.path, "gemini_decision");
     assert_eq!(decision.route, Some("gemini_decision"));
+    let expected = [
+        ("openrouter_decider", "route_timeout"),
+        ("gemini_decision", "check_classifier_access"),
+    ];
+    assert_eq!(routes(&tries), expected);
+    let waited = tries.lock().unwrap()[0].took_ms;
+    assert!((2_200..3_400).contains(&waited), "{waited}");
     let took = began.elapsed().as_millis();
     assert!((2_200..3_400).contains(&took), "{took}");
 
@@ -465,7 +500,7 @@ async fn a_slow_service_leaves_time_for_the_next_and_a_changed_setting_ends_the_
     settings.state.provider_verification.gemini = Verification::Unknown;
     bench.settings.send_replace(Arc::new(settings.clone()));
     let began = std::time::Instant::now();
-    let deciding = bench.decider.decide("Do the usual thing".into());
+    let deciding = bench.decider.decide("Do the usual thing".into(), &|_| {});
     let (decision, _kept) = tokio::join!(deciding, never);
     assert_eq!(decision.verdict, Verdict::Unavailable("deadline".into()));
     let took = began.elapsed().as_millis();
@@ -490,7 +525,7 @@ async fn a_slow_service_leaves_time_for_the_next_and_a_changed_setting_ends_the_
             bench.settings.send_replace(Arc::new(changed));
             reply(stream, 200, &good).await;
         };
-        let deciding = bench.decider.decide("Do the usual thing".into());
+        let deciding = bench.decider.decide("Do the usual thing".into(), &|_| {});
         let (decision, _) = tokio::join!(deciding, changing);
         let ended = decision.verdict == Verdict::Unavailable("settings_changed".into());
         assert_eq!(ended, matters, "{decision:?}");
@@ -598,18 +633,16 @@ fn receipt(value: &Value) -> Receipt {
     }
 }
 
-fn shown(feedback: &Feedback) -> Value {
-    let notice = feedback.notice.as_ref().map(|notice| {
-        let parts = notice.parts.iter();
-        let parts: Vec<_> = parts
-            .map(|part| puripuly_view::render("en", part))
-            .collect();
-        parts.join(" · ")
-    });
+fn written(text: Option<&Text>) -> Value {
+    text.map_or_else(Vec::new, |text| text.lines("en")).into()
+}
+
+fn shown(end: &End) -> Value {
     json!([
-        feedback.cue.map(|cue| cue.as_str()),
-        notice,
-        feedback.notice.as_ref().map(|notice| notice.ttl_ms),
+        end.cue.map(|cue| cue.as_str()),
+        written(end.status.as_ref()),
+        written(end.status.as_ref().or(end.failure.as_ref())),
+        left(end.result.clone()),
     ])
 }
 
@@ -643,49 +676,442 @@ const TURN: Turn = Turn {
 };
 
 #[test]
-fn a_finished_command_shows_and_taps_as_in_python() {
+fn a_finished_command_is_answered_as_in_python() {
     let values = values("feedback");
-    for case in rows(&values["receipts"]) {
-        let receipt = receipt(&case["receipt"]);
-        assert_eq!(
-            shown(&feedback::executed(&receipt, true)),
-            case["seen"],
-            "{case}"
-        );
-        assert_eq!(
-            shown(&feedback::executed(&receipt, false)),
-            case["unseen"],
-            "{case}"
-        );
-        assert_eq!(
-            left(feedback::execution_result(TURN, &receipt)),
-            case["left"],
-            "{case}"
-        );
+    let mut different = Vec::new();
+    let (receipts, ends) = (rows(&values["receipts"]), rows(&values["ends"]));
+    for case in receipts {
+        let found = shown(&feedback::executed(TURN, &receipt(&case["receipt"])));
+        if found != case["answer"] {
+            different.push(format!("{case}\n  found {found}"));
+        }
     }
-    for case in rows(&values["ends"]) {
+    for case in ends {
         let reason = reason(&case["reason"]).unwrap();
-        let cancelled = case["kind"] == "cancelled";
-        let seen = |visible| shown(&feedback::ended(&reason, cancelled, visible));
-        assert_eq!(seen(true), case["seen"], "{case}");
-        assert_eq!(seen(false), case["unseen"], "{case}");
-        let kept = if case["kind"] == "decision" {
-            let verdict = match text(&case["status"]) {
-                "rejected" => Verdict::Rejected(reason.clone()),
-                _ => Verdict::Unavailable(reason.clone()),
-            };
-            feedback::decision_result(
-                TURN,
-                &Decision {
-                    verdict,
-                    route: None,
-                },
-            )
-        } else {
-            feedback::ended_result(TURN, &reason)
+        let end = match case["status"].as_str() {
+            Some("rejected") => feedback::undecided(TURN, &Verdict::Rejected(reason)),
+            Some("unavailable") => feedback::undecided(TURN, &Verdict::Unavailable(reason)),
+            Some(_) => feedback::undecided(TURN, &Verdict::Cancelled(reason)),
+            None => feedback::ended(TURN, &reason),
         };
-        assert_eq!(left(kept), case["left"], "{case}");
+        let found = shown(&end);
+        if found != case["answer"] {
+            different.push(format!("{case}\n  found {found}"));
+        }
     }
+    differences(receipts.len() + ends.len(), &different);
+}
+
+struct Hand {
+    now: Time,
+    machine: Machine,
+    journal: Journal,
+    session: Uuid,
+    seq: u64,
+    turn: u64,
+    said: Vec<Value>,
+    entries: Vec<Entry>,
+}
+
+impl Hand {
+    fn new() -> Self {
+        let mut hand = Self {
+            now: Time(1_000),
+            machine: Machine::new(Uuid::nil()),
+            journal: Journal::default(),
+            session: Uuid::nil(),
+            seq: 0,
+            turn: 0,
+            said: Vec::new(),
+            entries: Vec::new(),
+        };
+        hand.sends(Event::Wanted(Some(settings::Hand::Left)));
+        hand.session = hand.machine.status().session.unwrap();
+        hand.moves(Kind::Started { clock_ms: 1_000 });
+        hand
+    }
+
+    fn turn(&self) -> Turn {
+        Turn {
+            session: self.session,
+            epoch: 1,
+            number: self.turn,
+        }
+    }
+
+    fn sends(&mut self, event: Event) {
+        for effect in self.machine.on_event(self.now, event) {
+            match effect {
+                Effect::Sound(cue) => self.said.push(cue.as_str().into()),
+                Effect::Write(text) => self.said.push(written(text.as_ref())),
+                Effect::Decide(turn, said) => self.journal.heard(turn, &said),
+                Effect::Happened(happened) => {
+                    self.entries.extend(match &happened {
+                        Happened::Command(last) => self.journal.command(self.now, last),
+                        Happened::Decision(last) => self.journal.decision(self.now, last),
+                    });
+                }
+                Effect::Run(plan) => self.journal.runs(plan.turn, &plan.wanted.omissions),
+                _ => {}
+            }
+        }
+    }
+
+    fn moves(&mut self, kind: Kind) {
+        self.seq += 1;
+        let epoch = u64::from(!matches!(kind, Kind::Started { .. }));
+        self.sends(Event::Input(Ok(Frame {
+            seq: self.seq,
+            ms: self.now.0 - 1_000,
+            epoch,
+            turn: self.turn,
+            kind,
+        })));
+    }
+
+    fn holds(&mut self) {
+        self.moves(Kind::Rearmed);
+        self.turn += 1;
+        self.moves(Kind::Candidate);
+        self.sends(Event::Microphone(self.turn(), Microphone::Open));
+        self.moves(Kind::Admitted);
+    }
+
+    fn speaks(&mut self) {
+        self.holds();
+        let turn = self.turn();
+        self.journal.recognizer(turn, "soniox");
+        self.now = self.now.after(1_500);
+        self.moves(Kind::Released);
+        self.now = self.now.after(300);
+        self.sends(Event::Recognized(turn, Ok(Said("번역 껴 줘".into()))));
+        self.now = self.now.after(100);
+    }
+
+    fn decides(&mut self, verdict: Verdict) {
+        let route = Some("local");
+        self.sends(Event::Decided(self.turn(), Decision { verdict, route }));
+        self.now = self.now.after(200);
+    }
+
+    fn runs(&mut self) -> Turn {
+        self.speaks();
+        self.decides(Verdict::Accepted(Wanted {
+            goals: vec![Goal::Switch(Control::Talk, true)],
+            omissions: Vec::new(),
+        }));
+        self.turn()
+    }
+
+    fn carried_out(&mut self, turn: Turn, receipt: Receipt) {
+        let entry = self.journal.carried_out(self.now, turn, &receipt);
+        self.entries.push(entry);
+        self.sends(Event::CarriedOut(turn, receipt));
+    }
+
+    fn told(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.said)
+    }
+
+    fn results(&self) -> Vec<String> {
+        let facts = self.entries.iter().map(|entry| entry.facts.split(' '));
+        facts
+            .map(|facts| facts.skip(1).take(2).collect::<Vec<_>>().join(" "))
+            .collect()
+    }
+}
+
+fn ending(status: Done, reason: Option<&'static str>, on: bool) -> Receipt {
+    let reason = reason.map(Into::into);
+    let goal = Goal::Switch(Control::Talk, on);
+    let switch = SwitchReceipt {
+        control: Control::Talk,
+        on,
+        status,
+        reason: reason.clone(),
+    };
+    Receipt {
+        status,
+        reason: reason.clone(),
+        goals: vec![GoalReceipt {
+            goal,
+            status,
+            reason,
+            switches: vec![switch],
+            observed: None,
+        }],
+    }
+}
+
+fn stopped(reason: &'static str) -> Receipt {
+    ending(Done::Cancelled, Some(reason), true)
+}
+
+#[test]
+fn a_command_is_answered_by_a_sound_and_repeated_failures_by_words() {
+    let mut hand = Hand::new();
+    let turn = hand.runs();
+    hand.carried_out(turn, ending(Done::Applied, None, true));
+    assert_eq!(hand.told(), ["ready", "applied"]);
+    let turn = hand.runs();
+    hand.carried_out(turn, ending(Done::Noop, None, false));
+    assert_eq!(hand.told(), ["ready", "turned_off"]);
+
+    let turn = hand.runs();
+    let consent = Some("desktop_peer_consent_required");
+    hand.carried_out(turn, ending(Done::Failed, consent, true));
+    assert_eq!(hand.told(), ["ready", "check"]);
+    hand.speaks();
+    hand.decides(Verdict::Rejected("no_intent".into()));
+    let not_understood = json!([words("not_understood")]);
+    assert_eq!(
+        hand.told(),
+        [json!("ready"), json!("check"), not_understood]
+    );
+
+    hand.speaks();
+    assert_eq!(hand.told(), [json!("ready"), json!([])]);
+    let observed = Observed {
+        preset: None,
+        source: "ko".to_owned(),
+        target: "ja".to_owned(),
+        controls: vec![(Control::Talk, true), (Control::Listen, false)],
+    };
+    hand.decides(Verdict::Accepted(Wanted {
+        goals: vec![Goal::Status],
+        omissions: Vec::new(),
+    }));
+    let status = Receipt {
+        status: Done::Applied,
+        reason: None,
+        goals: vec![GoalReceipt {
+            goal: Goal::Status,
+            status: Done::Applied,
+            reason: None,
+            switches: Vec::new(),
+            observed: Some(observed),
+        }],
+    };
+    let turn = hand.turn();
+    hand.carried_out(turn, status.clone());
+    let shown = written(feedback::executed(TURN, &status).status.as_ref());
+    assert_eq!(rows(&shown).len(), 2);
+    assert_eq!(hand.told(), [json!("applied"), shown]);
+    hand.holds();
+    hand.sends(Event::MicrophoneReserved(true));
+    assert_eq!(hand.told(), [json!("ready"), json!([]), json!("check")]);
+}
+
+#[test]
+fn a_lost_controller_ends_a_command_aloud_and_a_deliberate_end_is_silent() {
+    let lost = Kind::Lost(wire::Lack::Tracking);
+
+    let mut hand = Hand::new();
+    hand.speaks();
+    hand.told();
+    hand.turn = 0;
+    hand.moves(lost);
+    assert_eq!(hand.told(), ["check"]);
+    let status = hand.machine.status();
+    let last = status.last_decision.unwrap();
+    assert_eq!(
+        (last.status, last.reason),
+        ("cancelled", Some("input_lost".into()))
+    );
+    let shown = left(status.result.map(|shown| shown.outcome));
+    assert_eq!(shown[0][0][0], words("reason.input_lost"));
+    assert_eq!(hand.results(), ["result=cancelled reason=input_lost"]);
+
+    let mut hand = Hand::new();
+    let turn = hand.runs();
+    hand.told();
+    hand.turn = 0;
+    hand.moves(lost);
+    assert_eq!(hand.told(), [""; 0]);
+    hand.carried_out(turn, stopped("input_lost"));
+    assert_eq!(hand.told(), ["check"]);
+    assert!(hand.machine.status().result.is_some());
+
+    for (event, reason) in [
+        (Event::Wanted(None), "input_retired"),
+        (Event::Wanted(Some(settings::Hand::Right)), "input_retired"),
+        (Event::Close, "host_stopping"),
+    ] {
+        let mut hand = Hand::new();
+        hand.speaks();
+        hand.told();
+        hand.sends(event.clone());
+        let last = hand.machine.status().last_decision.unwrap();
+        assert_eq!(last.reason.as_deref(), Some(reason));
+        assert_eq!(hand.told(), [""; 0]);
+        assert!(hand.machine.status().result.is_none());
+
+        let mut hand = Hand::new();
+        let turn = hand.runs();
+        hand.told();
+        hand.sends(event);
+        hand.carried_out(turn, stopped(reason));
+        assert_eq!(hand.told(), [""; 0]);
+        assert!(hand.machine.status().result.is_none());
+    }
+}
+
+#[test]
+fn a_brushed_button_does_not_hide_the_end_of_the_command_before_it() {
+    let mut hand = Hand::new();
+    let turn = hand.runs();
+    hand.told();
+    hand.moves(Kind::Rearmed);
+    hand.turn += 1;
+    hand.moves(Kind::Candidate);
+    hand.moves(Kind::Cancelled(wire::Undone::Brush));
+    assert_eq!(hand.told(), [""; 0]);
+    hand.carried_out(turn, ending(Done::Applied, None, true));
+    assert_eq!(hand.told(), ["applied"]);
+    assert_eq!(hand.results(), ["result=applied decided_by=local"]);
+
+    let older = hand.runs();
+    let newer = hand.runs();
+    hand.told();
+    hand.carried_out(older, stopped("superseded"));
+    assert_eq!(hand.told(), [""; 0]);
+    hand.carried_out(newer, ending(Done::Applied, None, true));
+    assert_eq!(hand.told(), ["applied"]);
+    let expected = [
+        "result=applied decided_by=local",
+        "result=cancelled reason=superseded",
+        "result=applied decided_by=local",
+    ];
+    assert_eq!(hand.results(), expected);
+}
+
+fn words(id: &str) -> String {
+    puripuly_view::render("en", &Message::new(format!("voice.feedback.{id}")))
+}
+
+#[test]
+fn a_command_is_written_down_as_in_python() {
+    for case in rows(&values("log")) {
+        let mut journal = Journal::default();
+        let mut entries = Vec::new();
+        for step in rows(&case["steps"]) {
+            let now = Time(step["at_ms"].as_u64().unwrap());
+            let turn = Turn {
+                session: Uuid::nil(),
+                epoch: 1,
+                number: step["turn"].as_u64().unwrap(),
+            };
+            let reason = reason(&step["reason"]);
+            match text(&step["kind"]) {
+                "decision" => {
+                    for trial in rows(&step["trials"]) {
+                        let leaked = |value: &Value| &*text(value).to_owned().leak();
+                        journal.tried(
+                            turn,
+                            journal::Trial {
+                                route: leaked(&trial[0]),
+                                outcome: leaked(&trial[1]),
+                                took_ms: trial[2].as_u64().unwrap(),
+                            },
+                        );
+                    }
+                    let last = LastDecision {
+                        turn,
+                        status: text(&step["status"]).to_owned().leak(),
+                        route: step["route"]
+                            .as_str()
+                            .map(|route| &*route.to_owned().leak()),
+                        reason,
+                    };
+                    entries.extend(journal.decision(now, &last));
+                }
+                "execution" => {
+                    let omissions = rows(&step["omissions"]).iter();
+                    let omissions: Vec<_> = omissions
+                        .map(|name| {
+                            Omission::ALL
+                                .into_iter()
+                                .find(|kind| *name == kind.as_str())
+                        })
+                        .map(Option::unwrap)
+                        .collect();
+                    journal.runs(turn, &omissions);
+                    entries.push(journal.carried_out(now, turn, &receipt(step)));
+                }
+                kind => {
+                    if let Some(said) = step["text"].as_str() {
+                        journal.heard(turn, &Said(said.into()));
+                    }
+                    if let Some(name) = step["recognizer"].as_str() {
+                        journal.recognizer(turn, name);
+                        for piece in rows(&step["sound"]) {
+                            let (length, level) = (piece[0].as_u64().unwrap(), &piece[1]);
+                            let level = level.as_f64().unwrap() as f32;
+                            journal.sound(turn, &vec![level; length as usize]);
+                        }
+                    }
+                    let last = LastCommand {
+                        kind: kind.to_owned().leak(),
+                        reason,
+                        turn,
+                    };
+                    entries.extend(journal.command(now, &last));
+                }
+            }
+        }
+        let entries = entries.iter();
+        let found: Vec<_> = entries
+            .map(|entry| json!([entry.heard.as_ref().map(|said| &*said.0), entry.facts]))
+            .collect();
+        assert_eq!(json!(found), case["written"], "{case}");
+    }
+}
+
+#[test]
+fn a_command_is_heard_with_the_words_python_expects() {
+    let cases = values("hints");
+    let mut languages = std::collections::BTreeSet::new();
+    for case in rows(&cases) {
+        let uses = |settings: &Settings, saved: &Value| {
+            let mut settings = settings.clone();
+            let languages = &mut settings.intent.languages;
+            for (name, code) in [
+                ("target_language", &mut languages.target_language),
+                (
+                    "secondary_target_language",
+                    &mut languages.secondary_target_language,
+                ),
+                ("peer_source_language", &mut languages.peer_source_language),
+            ] {
+                text(&saved[name]).clone_into(code);
+            }
+            settings
+        };
+        let source = text(&case["source"]);
+        let mut settings = uses(&Settings::default(), &case["languages"]);
+        settings.intent.languages.source_language = source.to_owned();
+        let slots = rows(&case["presets"]).iter().map(|slot| {
+            let saved = slot[1].is_object().then(|| uses(&settings, &slot[1]));
+            let configuration = saved.map(|saved| saved.snapshot().unwrap());
+            (text(&slot[0]).to_owned(), configuration)
+        });
+        let slots: Vec<_> = slots.collect();
+        for (slot, (alias, configuration)) in settings.intent.presets.slots.iter_mut().zip(slots) {
+            (slot.alias, slot.configuration) = (alias, configuration);
+        }
+        let stt = &mut settings.intent.stt;
+        stt.provider = serde_json::from_value(case["provider"].clone()).unwrap();
+        if let Some(own) = case["own"].as_array() {
+            stt.custom_vocabulary_enabled = true;
+            let own = own.iter().map(|word| text(word).to_owned()).collect();
+            stt.custom_terms.insert(source.to_owned(), own);
+        }
+        let description = puripuly_listening::Description::new(&settings, Channel::Own);
+        let words = command_words(&settings, &description.vocabulary);
+        assert_eq!(json!(words), case["words"], "{case}");
+        languages.insert(source.to_owned());
+    }
+    assert!(languages.len() >= 7, "{languages:?}");
 }
 
 #[test]
@@ -698,7 +1124,6 @@ fn every_reason_with_a_text_is_known() {
     let mut written: Vec<_> = texts
         .keys()
         .filter_map(|id| id.strip_prefix("voice.feedback.reason."))
-        .filter(|reason| *reason != "default")
         .collect();
     let mut known = KNOWN_REASONS.to_vec();
     written.sort_unstable();
@@ -716,7 +1141,7 @@ fn the_controller_lines_are_read_as_in_python() {
         let mut machine = Machine::new(Uuid::nil());
         let steps = rows(&case["steps"]);
         let began = Time(steps[0]["now"].as_u64().unwrap() - 1_000);
-        machine.on_event(began, Event::Wanted(Some(Hand::Left)));
+        machine.on_event(began, Event::Wanted(Some(settings::Hand::Left)));
         let session = machine.status().session.unwrap();
         for (index, (step, seen)) in steps.iter().zip(rows(&case["seen"])).enumerate() {
             let now = Time(step["now"].as_u64().unwrap());

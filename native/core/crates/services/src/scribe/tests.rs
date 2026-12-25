@@ -40,7 +40,8 @@ fn the_address_is_that_of_python() {
             case["speakers"] == true,
         );
         let source = samples::spoken(&case);
-        let url = service.address(samples::channel(&case), &source).unwrap();
+        let channel = samples::channel(&case);
+        let url = service.address(channel, &service.terms, &source).unwrap();
         let query: Value = url
             .query_pairs()
             .map(|(name, value)| json!([name, value]))

@@ -904,8 +904,11 @@ class Play:
             **({"heard": heard} if (heard := self._services.summary()) else {}),
             **({"chat": self._chat()} if "puri" in self._recording else {}),
             **({"photos": self._photo_outcome()} if "photos" in self._recording else {}),
-            **({"hand": hand} if (hand := [tap["cue"] for tap in written(self._hand_log)]) else {}),
+            **({"hand": hand} if (hand := self._hand()) else {}),
         }
+
+    def _hand(self) -> list[str | list[str]]:
+        return [shown.get("cue") or shown["lines"] for shown in written(self._hand_log)]
 
     def _named(self, shown: dict[str, Any]) -> dict[str, Any]:
         text = json.dumps(shown, ensure_ascii=False, sort_keys=True)

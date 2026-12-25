@@ -120,14 +120,6 @@
       "speaker_divider": true
     },
     {
-      "type": "notice",
-      "text": "Captions on",
-      "ttl_ms": 1200
-    },
-    {
-      "type": "clear_notice"
-    },
-    {
       "type": "bounds",
       "x": 0.0,
       "y": 0.0,

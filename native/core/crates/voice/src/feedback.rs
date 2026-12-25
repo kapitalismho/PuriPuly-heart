@@ -1,22 +1,18 @@
 use puripuly_messages::{Message, Phrase, Value, VoiceLine, VoiceOutcome};
 use puripuly_settings::LANGUAGES;
+use puripuly_view::render;
 
-use crate::plan::{
-    Control, Decision, Done, Goal, GoalReceipt, Observed, Reason, Receipt, Turn, Verdict,
-};
+use crate::plan::{Control, Done, Goal, GoalReceipt, Observed, Reason, Receipt, Turn, Verdict};
 
-pub const READY_MS: u64 = 8_000;
-pub const PENDING_MS: u64 = 20_000;
-const CANCELLED_MS: u64 = 1_500;
-const OUTCOME_MS: u64 = 4_000;
-const STATUS_MS: u64 = 3_000;
-const SHOWN_EFFECTS: usize = 2;
-
-const SILENT: [&str; 6] = [
+const BETWEEN: &str = " · ";
+const FAILED: &str = "failed";
+const LOST: &str = "input_lost";
+const SILENT: [&str; 7] = [
     "outside",
     "brush",
     "superseded",
     "disabled",
+    "hand_changed",
     "input_retired",
     "host_stopping",
 ];
@@ -50,6 +46,7 @@ pub(crate) const KNOWN_REASONS: [&str; 23] = [
 pub enum Cue {
     Ready,
     Applied,
+    TurnedOff,
     Check,
 }
 
@@ -58,29 +55,49 @@ impl Cue {
         match self {
             Self::Ready => "ready",
             Self::Applied => "applied",
+            Self::TurnedOff => "turned_off",
             Self::Check => "check",
+        }
+    }
+
+    pub fn pulse(self) -> &'static str {
+        match self {
+            Self::TurnedOff => Self::Applied.as_str(),
+            cue => cue.as_str(),
         }
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Feedback {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Text(Vec<Words>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Words {
+    Joined(Vec<Message>),
+    SwitchedOn(Vec<Message>),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct End {
     pub cue: Option<Cue>,
-    pub notice: Option<Notice>,
+    pub status: Option<Text>,
+    pub failure: Option<Text>,
+    pub result: Option<VoiceOutcome>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Notice {
-    pub parts: Vec<Message>,
-    pub ttl_ms: u64,
-}
-
-impl Notice {
-    pub fn new(id: &str, ttl_ms: u64) -> Self {
-        Self {
-            parts: vec![text(id)],
-            ttl_ms,
-        }
+impl Text {
+    pub fn lines(&self, locale: &str) -> Vec<String> {
+        let joined = |parts: &[Message]| {
+            let parts: Vec<_> = parts.iter().map(|part| render(locale, part)).collect();
+            parts.join(BETWEEN)
+        };
+        let lines = self.0.iter().map(|words| match words {
+            Words::Joined(parts) => joined(parts),
+            Words::SwitchedOn(items) => {
+                render(locale, &text("status_on").with("items", joined(items)))
+            }
+        });
+        lines.collect()
     }
 }
 
@@ -89,6 +106,7 @@ struct Line {
     subject: Message,
     status: Done,
     reason: Option<Reason>,
+    saved: bool,
 }
 
 fn text(id: &str) -> Message {
@@ -99,12 +117,6 @@ fn known_reason(reason: &str) -> Option<Message> {
     KNOWN_REASONS
         .contains(&reason)
         .then(|| text(&format!("reason.{reason}")))
-}
-
-fn why(reason: Option<&Reason>) -> Message {
-    reason
-        .and_then(|reason| known_reason(reason))
-        .unwrap_or_else(|| text("reason.default"))
 }
 
 fn language(code: &str) -> Value {
@@ -118,6 +130,10 @@ fn language(code: &str) -> Value {
 fn switched(control: Control, on: bool) -> Message {
     let on = if on { "on" } else { "off" };
     text(&format!("control.{}.{on}", control.as_str()))
+}
+
+fn item(control: Control) -> Message {
+    text(&format!("item.{}", control.as_str()))
 }
 
 fn preset(slot: u8) -> Message {
@@ -164,9 +180,10 @@ fn lines(receipt: &Receipt) -> Vec<Line> {
                     .filter(|switch| switch.status != Done::Unattempted)
                     .map(|switch| Line {
                         text: switched(switch.control, switch.on),
-                        subject: text(&format!("item.{}", switch.control.as_str())),
+                        subject: item(switch.control),
                         status: switch.status,
                         reason: failure_reason(switch.status, switch.reason.as_ref()),
+                        saved: switch.status == Done::Degraded && switch.on,
                     }),
             );
             continue;
@@ -186,6 +203,7 @@ fn lines(receipt: &Receipt) -> Vec<Line> {
             subject: effect,
             status: row.status,
             reason: failure_reason(row.status, row.reason.as_ref()),
+            saved: row.status == Done::Degraded,
         });
     }
     lines
@@ -197,103 +215,143 @@ fn used_current_settings(receipt: &Receipt, lines: &[Line]) -> bool {
     lines.iter().any(|line| line.status.succeeded()) && receipt.goals.iter().any(unapplied)
 }
 
-fn summary(receipt: &Receipt) -> Vec<Message> {
-    let lines = lines(receipt);
-    let mut parts: Vec<_> = lines
-        .iter()
-        .filter(|line| line.status == Done::Applied)
-        .take(SHOWN_EFFECTS)
-        .map(|line| line.text.clone())
-        .collect();
-    if let Some(problem) = lines.iter().find(|line| !line.status.succeeded()) {
-        parts.push(
-            text("blocked")
-                .with("item", problem.text.clone())
-                .with("reason", why(problem.reason.as_ref())),
-        );
-    }
-    if used_current_settings(receipt, &lines) {
-        parts.push(text("using_current"));
-    }
-    if parts.is_empty() {
-        parts.push(match receipt.status {
-            Done::Applied => text("done"),
-            Done::Noop => text("noop"),
-            _ => why(receipt.reason.as_ref()),
-        });
-    }
-    parts
-}
-
 fn status_parts(observed: &Observed) -> Vec<Message> {
-    let languages = text("status_languages")
-        .with("source", language(&observed.source))
-        .with("target", language(&observed.target));
     let controls = observed.controls.iter();
     observed
         .preset
         .map(preset)
         .into_iter()
-        .chain([languages])
+        .chain([spoken_languages(observed)])
         .chain(controls.map(|(control, on)| switched(*control, *on)))
         .collect()
 }
 
-fn only_status(receipt: &Receipt) -> Option<&Observed> {
-    let asked = receipt.goals.iter().all(|row| row.goal == Goal::Status);
-    receipt
-        .goals
-        .first()
-        .filter(|_| asked && receipt.status == Done::Applied)
-        .and_then(|row| row.observed.as_ref())
+fn spoken_languages(observed: &Observed) -> Message {
+    text("status_languages")
+        .with("source", language(&observed.source))
+        .with("target", language(&observed.target))
 }
 
-fn is_silent(status: Done, reason: Option<&Reason>) -> bool {
-    status == Done::Cancelled && reason.is_some_and(|reason| SILENT.contains(&&**reason))
+fn observation(receipt: &Receipt) -> Option<&Observed> {
+    let mut asked = receipt.goals.iter().filter(|row| row.goal == Goal::Status);
+    asked.find_map(|row| row.observed.as_ref())
 }
 
-pub fn executed(receipt: &Receipt, line_visible: bool) -> Feedback {
-    if is_silent(receipt.status, receipt.reason.as_ref()) {
-        return Feedback::default();
-    }
-    let notice = |parts, ttl_ms| line_visible.then_some(Notice { parts, ttl_ms });
-    if let Some(observed) = only_status(receipt) {
-        return Feedback {
-            cue: (!line_visible).then_some(Cue::Check),
-            notice: notice(status_parts(observed), STATUS_MS),
+fn status_text(observed: &Observed) -> Text {
+    let on: Vec<_> = observed
+        .controls
+        .iter()
+        .filter(|(_, on)| *on)
+        .map(|(control, _)| item(*control))
+        .collect();
+    let switches = if on.is_empty() {
+        Words::Joined(vec![text("status_all_off")])
+    } else {
+        Words::SwitchedOn(on)
+    };
+    Text(vec![
+        Words::Joined(vec![spoken_languages(observed)]),
+        switches,
+    ])
+}
+
+fn failure_text(result: &VoiceOutcome, goals: &[Line]) -> Option<Text> {
+    let message = |phrase: &Phrase| match phrase {
+        Phrase::Message(message) => Some(message.clone()),
+        Phrase::Text(_) => None,
+    };
+    let note = result.note.as_ref().and_then(message);
+    let Some(failed) = result.lines.iter().find(|line| line.kind == FAILED) else {
+        return note.map(|note| Text(vec![Words::Joined(vec![note])]));
+    };
+    let what = message(&failed.text)?;
+    let unexplained = goals.iter().any(|goal| goal.subject == what);
+    let why = failed.reason.as_ref().and_then(message);
+    let why = why.or_else(|| unexplained.then(|| text("not_applied")));
+    let said = [what].into_iter().chain(why);
+    Some(Text(match note {
+        Some(note) => vec![Words::Joined(said.collect()), Words::Joined(vec![note])],
+        None => said.map(|part| Words::Joined(vec![part])).collect(),
+    }))
+}
+
+fn is_silent(reason: Option<&Reason>) -> bool {
+    reason.is_some_and(|reason| SILENT.contains(&&**reason))
+}
+
+fn done_cue(receipt: &Receipt) -> Cue {
+    let mut asked = false;
+    for row in &receipt.goals {
+        let on = match row.goal {
+            Goal::Status => continue,
+            Goal::Switch(..) | Goal::All(_) => row.switches.iter().any(|switch| switch.on),
+            goal => goal != Goal::SecondTarget(None),
         };
+        if on {
+            return Cue::Applied;
+        }
+        asked = true;
     }
-    Feedback {
-        cue: match receipt.status {
-            Done::Applied => Some(Cue::Applied),
-            Done::Noop => (!line_visible).then_some(Cue::Applied),
-            _ => Some(Cue::Check),
-        },
-        notice: notice(summary(receipt), OUTCOME_MS),
+    if asked { Cue::TurnedOff } else { Cue::Applied }
+}
+
+pub fn executed(turn: Turn, receipt: &Receipt) -> End {
+    if receipt.status == Done::Cancelled && is_silent(receipt.reason.as_ref()) {
+        return End::default();
+    }
+    let goals = lines(receipt);
+    let result = execution_result(turn, receipt, &goals);
+    let cue = if receipt.status.succeeded() {
+        done_cue(receipt)
+    } else {
+        Cue::Check
+    };
+    End {
+        cue: Some(cue),
+        status: observation(receipt).map(status_text),
+        failure: (cue == Cue::Check)
+            .then(|| failure_text(&result, &goals))
+            .flatten(),
+        result: Some(result),
     }
 }
 
-pub fn listening(line_visible: bool) -> Feedback {
-    Feedback {
-        cue: Some(Cue::Ready),
-        notice: line_visible.then(|| Notice::new("listening", READY_MS)),
+pub fn undecided(turn: Turn, verdict: &Verdict) -> End {
+    let explained = |reason: &Reason| {
+        let known = matches!(
+            &**reason,
+            "classification_refused" | "connect_voice_classifier"
+        );
+        known.then(|| known_reason(reason)).flatten()
+    };
+    match verdict {
+        Verdict::Rejected(reason) => {
+            let what = text("not_understood");
+            failed(turn, line(what, Done::Failed, explained(reason)))
+        }
+        Verdict::Unavailable(reason) => {
+            let what = text("reason.classifier_failed");
+            failed(turn, line(what, Done::Failed, explained(reason)))
+        }
+        Verdict::Cancelled(reason) if reason == LOST => ended(turn, reason),
+        Verdict::Cancelled(_) | Verdict::Accepted(_) => End::default(),
     }
 }
 
-pub fn ended(reason: &Reason, cancelled: bool, line_visible: bool) -> Feedback {
-    if cancelled && SILENT.contains(&&**reason) {
-        let told = line_visible && reason == "outside";
-        return Feedback {
-            cue: None,
-            notice: told.then(|| Notice::new("canceled", CANCELLED_MS)),
-        };
+pub fn ended(turn: Turn, reason: &Reason) -> End {
+    if is_silent(Some(reason)) {
+        return End::default();
     }
-    Feedback {
+    failed(turn, failure(Some(reason)))
+}
+
+fn failed(turn: Turn, line: VoiceLine) -> End {
+    let result = outcome(turn, vec![line], None);
+    End {
         cue: Some(Cue::Check),
-        notice: line_visible.then(|| Notice {
-            parts: vec![why(Some(reason))],
-            ttl_ms: OUTCOME_MS,
-        }),
+        status: None,
+        failure: failure_text(&result, &[]),
+        result: Some(result),
     }
 }
 
@@ -301,7 +359,7 @@ fn line(text: Message, kind: Done, reason: Option<Message>) -> VoiceLine {
     let kind = match kind {
         Done::Applied => "applied",
         Done::Noop => "noop",
-        _ => "failed",
+        _ => FAILED,
     };
     VoiceLine {
         text: Phrase::Message(text),
@@ -327,61 +385,43 @@ fn outcome(turn: Turn, lines: Vec<VoiceLine>, note: Option<Message>) -> VoiceOut
     }
 }
 
-pub fn execution_result(turn: Turn, receipt: &Receipt) -> Option<VoiceOutcome> {
-    if is_silent(receipt.status, receipt.reason.as_ref()) {
-        return None;
+fn goal_result(goal: &Line) -> VoiceLine {
+    if goal.status.succeeded() {
+        return line(goal.text.clone(), goal.status, None);
     }
-    if let Some(observed) = only_status(receipt) {
-        let facts = status_parts(observed).into_iter().map(|part| VoiceLine {
-            text: Phrase::Message(part),
-            kind: "fact".to_owned(),
-            reason: None,
-        });
-        return Some(outcome(turn, facts.collect(), None));
-    }
-    let goals = lines(receipt);
+    let known = goal.reason.as_ref().and_then(|reason| known_reason(reason));
+    let why = known.or_else(|| goal.saved.then(|| text("reason.runtime_not_converged")));
+    line(goal.subject.clone(), Done::Failed, why)
+}
+
+fn execution_result(turn: Turn, receipt: &Receipt, goals: &[Line]) -> VoiceOutcome {
     if goals.is_empty() {
+        if let Some(observed) = observation(receipt).filter(|_| receipt.status == Done::Applied) {
+            let facts = status_parts(observed).into_iter().map(|part| VoiceLine {
+                text: Phrase::Message(part),
+                kind: "fact".to_owned(),
+                reason: None,
+            });
+            return outcome(turn, facts.collect(), None);
+        }
         let only = match receipt.status {
             Done::Applied => line(text("done"), Done::Applied, None),
             Done::Noop => line(text("noop"), Done::Noop, None),
             _ => failure(receipt.reason.as_ref()),
         };
-        return Some(outcome(turn, vec![only], None));
+        return outcome(turn, vec![only], None);
     }
-    let note = if used_current_settings(receipt, &goals) {
+    let note = if used_current_settings(receipt, goals) {
         Some(text("using_current"))
     } else if receipt.reason.as_deref() == Some("interpretation_omissions") {
         known_reason("interpretation_omissions")
     } else {
         None
     };
-    let lines = goals.into_iter().map(|goal| {
-        if goal.status.succeeded() {
-            line(goal.text, goal.status, None)
-        } else {
-            let reason = goal.reason.as_ref().and_then(|reason| known_reason(reason));
-            line(goal.subject, goal.status, reason)
-        }
-    });
-    Some(outcome(turn, lines.collect(), note))
-}
-
-pub fn decision_result(turn: Turn, decision: &Decision) -> Option<VoiceOutcome> {
-    let (Verdict::Rejected(reason) | Verdict::Unavailable(reason)) = &decision.verdict else {
-        return None;
-    };
-    let explained = matches!(
-        &**reason,
-        "classification_refused" | "connect_voice_classifier"
-    );
-    let why = known_reason(reason).filter(|_| explained);
-    let lines = vec![line(text("not_understood"), Done::Failed, why)];
-    Some(outcome(turn, lines, None))
-}
-
-pub fn ended_result(turn: Turn, reason: &Reason) -> Option<VoiceOutcome> {
-    if SILENT.contains(&&**reason) {
-        return None;
+    let mut lines: Vec<_> = goals.iter().map(goal_result).collect();
+    let explained = note.is_some() || lines.iter().any(|line| line.kind == FAILED);
+    if !receipt.status.succeeded() && !explained {
+        lines.push(failure(receipt.reason.as_ref()));
     }
-    Some(outcome(turn, vec![failure(Some(reason))], None))
+    outcome(turn, lines, note)
 }

@@ -272,7 +272,7 @@ async fn a_dead_line_is_noticed_as_in_python() {
     let server = StandIn::new().await;
     let source = SourceLanguage::Fixed("en".into());
     let (_, line, _) = service(&server)
-        .prepare(Channel::Own, false, &source)
+        .prepare(Channel::Own, None, &source)
         .unwrap();
     let noticed = notices_silence(&line).await.unwrap();
     assert_eq!(noticed.as_secs(), 40);

@@ -19,6 +19,7 @@ puripuly-network.workspace = true
 puripuly-recognition.workspace = true
 puripuly-secrets.workspace = true
 puripuly-settings.workspace = true
+puripuly-view.workspace = true
 caseless = "0.2"
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 log.workspace = true
@@ -36,7 +37,6 @@ puripuly-local.workspace = true
 puripuly-models.workspace = true
 puripuly-services.workspace = true
 anyhow.workspace = true
-puripuly-view.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 quint-connect = "=0.1.2"
 tempfile.workspace = true

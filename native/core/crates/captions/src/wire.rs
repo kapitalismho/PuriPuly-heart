@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use puripuly_base::{Channel, Time};
 use puripuly_messages::renderer::{
-    Block as WireBlock, BlockVariant, MAX_NOTICE_CHARACTERS, MAX_SCENE_BYTES, Notice, Publication,
-    ReadingSpan, Refresh, RefreshPhase, RefreshTarget, Refreshes, Scene, ToRenderer,
+    Block as WireBlock, BlockVariant, MAX_SCENE_BYTES, Publication, ReadingSpan, Refresh,
+    RefreshPhase, RefreshTarget, Refreshes, Scene, ToRenderer,
 };
 use puripuly_messages::{Channel as WireChannel, to_line};
 
@@ -11,8 +11,6 @@ use crate::machine::Frame;
 use crate::retry::{Episode, Retry};
 use crate::stage::{Block, BlockId, Words};
 use crate::status::Guide;
-
-const MAX_NOTICE_MS: u64 = 86_400_000;
 
 pub fn scene(frame: Frame, wall_ms: impl Fn(Time) -> u64) -> Scene {
     Scene {
@@ -64,28 +62,6 @@ pub fn scene_line(scene: Scene) -> (String, bool) {
     empty.refresh = Refreshes::default();
     empty.lower_slot = false;
     (line(&scene), false)
-}
-
-pub fn notice(text: &str, ttl_ms: u64) -> Option<Notice> {
-    if ttl_ms == 0 {
-        return None;
-    }
-    let mut words = text.split_whitespace();
-    let mut line = words.next()?.to_owned();
-    for word in words {
-        line.push(' ');
-        line.push_str(word);
-    }
-    if let Some((end, _)) = line.char_indices().nth(MAX_NOTICE_CHARACTERS - 1)
-        && line[end..].chars().nth(1).is_some()
-    {
-        line.truncate(line[..end].trim_end().len());
-        line.push('…');
-    }
-    Some(Notice {
-        text: line,
-        ttl_ms: ttl_ms.min(MAX_NOTICE_MS),
-    })
 }
 
 fn wire_block(block: Block, wall_ms: &impl Fn(Time) -> u64) -> WireBlock {
@@ -305,32 +281,5 @@ mod tests {
             (&scene["blocks"], &scene["number"], fits),
             (&json!([]), &json!(7), false)
         );
-    }
-
-    #[test]
-    fn a_notice_is_one_short_line() {
-        assert_eq!(notice(" \n", 5), None);
-        assert_eq!(notice("a", 0), None);
-        assert_eq!(
-            notice(" a \n b ", 1),
-            Some(Notice {
-                text: "a b".into(),
-                ttl_ms: 1
-            })
-        );
-        let fits = "가".repeat(160);
-        assert_eq!(
-            notice(&fits, u64::MAX),
-            Some(Notice {
-                text: fits.clone(),
-                ttl_ms: 86_400_000
-            })
-        );
-        assert_eq!(
-            notice(&(fits + "가"), 9).unwrap().text,
-            "가".repeat(159) + "…"
-        );
-        let gap = "가".repeat(158) + " 나다";
-        assert_eq!(notice(&gap, 9).unwrap().text, "가".repeat(158) + "…");
     }
 }

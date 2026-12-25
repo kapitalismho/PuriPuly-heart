@@ -56,7 +56,7 @@ impl Deepgram {
         self
     }
 
-    fn url(&self, channel: Channel, source: &SourceLanguage) -> Url {
+    fn url(&self, channel: Channel, words: &[String], source: &SourceLanguage) -> Url {
         let model = match self.settings.model.as_str() {
             "" => MODEL,
             model => model,
@@ -85,7 +85,7 @@ impl Deepgram {
             .append_pair("vad_events", "false")
             .append_pair("endpointing", "false");
         if model.trim().eq_ignore_ascii_case(MODEL) {
-            for term in &self.vocabulary {
+            for term in words {
                 query.append_pair("keyterm", term);
             }
         }
@@ -96,7 +96,7 @@ impl Deepgram {
     fn prepare(
         &self,
         channel: Channel,
-        command: bool,
+        command: Option<&[String]>,
         source: &SourceLanguage,
     ) -> Result<(machine::Deepgram, Line, Url), Failure> {
         let mut headers = headers(&self.key).ok_or_else(|| {
@@ -116,9 +116,9 @@ impl Deepgram {
             pings: Some(PINGS),
         };
         Ok((
-            machine::Deepgram::new(channel, command),
+            machine::Deepgram::new(channel, command.is_some()),
             line,
-            self.url(channel, source),
+            self.url(channel, command.unwrap_or(&self.vocabulary), source),
         ))
     }
 }
@@ -133,11 +133,18 @@ impl Service for Deepgram {
     }
 
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
-        start(self.prepare(channel, false, &recognizer.source), clock)
+        start(self.prepare(channel, None, &recognizer.source), clock)
     }
 
-    fn open_command(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
-        start(self.prepare(channel, true, &recognizer.source), clock)
+    fn open_command(
+        &self,
+        channel: Channel,
+        recognizer: Arc<Recognizer>,
+        clock: Clock,
+        words: Arc<[String]>,
+    ) -> Session {
+        let prepared = self.prepare(channel, Some(&words), &recognizer.source);
+        start(prepared, clock)
     }
 }
 

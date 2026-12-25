@@ -60,13 +60,32 @@ impl Scribe {
         self.tells_speakers && channel == Channel::Peer
     }
 
-    fn address(&self, channel: Channel, source: &SourceLanguage) -> Result<Url, Failure> {
+    fn address(
+        &self,
+        channel: Channel,
+        terms: &[String],
+        source: &SourceLanguage,
+    ) -> Result<Url, Failure> {
         let language = match source {
             SourceLanguage::Fixed(language) => language_code(language),
             SourceLanguage::Detected { .. } => None,
         };
         let speakers = self.speakers(channel);
-        address(&self.endpoint, language.as_deref(), &self.terms, speakers)
+        address(&self.endpoint, language.as_deref(), terms, speakers)
+    }
+
+    fn listen(
+        &self,
+        channel: Channel,
+        terms: &[String],
+        recognizer: &Recognizer,
+        clock: Clock,
+    ) -> Session {
+        let prepared = line(&self.http, &self.key).and_then(|line| {
+            let url = self.address(channel, terms, &recognizer.source)?;
+            Ok((Machine::new(self.speakers(channel)), line, url))
+        });
+        start(prepared, clock)
     }
 }
 
@@ -80,11 +99,17 @@ impl Service for Scribe {
     }
 
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
-        let prepared = line(&self.http, &self.key).and_then(|line| {
-            let url = self.address(channel, &recognizer.source)?;
-            Ok((Machine::new(self.speakers(channel)), line, url))
-        });
-        start(prepared, clock)
+        self.listen(channel, &self.terms, &recognizer, clock)
+    }
+
+    fn open_command(
+        &self,
+        channel: Channel,
+        recognizer: Arc<Recognizer>,
+        clock: Clock,
+        words: Arc<[String]>,
+    ) -> Session {
+        self.listen(channel, &shortened(&words), &recognizer, clock)
     }
 }
 

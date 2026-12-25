@@ -57,8 +57,7 @@ pub struct GeminiTranscribe {
 }
 
 impl GeminiTranscribe {
-    pub fn new(http: &HttpClients, key: Secret, model: &str, mut vocabulary: Vec<String>) -> Self {
-        vocabulary.truncate(MOST_TERMS);
+    pub fn new(http: &HttpClients, key: Secret, model: &str, vocabulary: Vec<String>) -> Self {
         Self {
             http: http.clone(),
             key,
@@ -73,9 +72,10 @@ impl GeminiTranscribe {
         self
     }
 
-    fn setup(&self, recognizer: &Recognizer) -> Value {
+    fn setup(&self, recognizer: &Recognizer, words: &[String]) -> Value {
         let languages = language::hints(&recognizer.source, MOST_LANGUAGES, language::gemini);
-        setup(&self.model, &languages, &self.vocabulary)
+        let words = &words[..words.len().min(MOST_TERMS)];
+        setup(&self.model, &languages, words)
     }
 
     fn start<M: Machine>(&self, clock: Clock, machine: M) -> Session {
@@ -98,7 +98,8 @@ impl Service for GeminiTranscribe {
     }
 
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
-        let stream = Stream::new(clock.now(), channel, self.setup(&recognizer));
+        let setup = self.setup(&recognizer, &self.vocabulary);
+        let stream = Stream::new(clock.now(), channel, setup);
         self.start(clock, stream)
     }
 
@@ -107,8 +108,9 @@ impl Service for GeminiTranscribe {
         _channel: Channel,
         recognizer: Arc<Recognizer>,
         clock: Clock,
+        words: Arc<[String]>,
     ) -> Session {
-        let setup = command::by_hand(self.setup(&recognizer));
+        let setup = command::by_hand(self.setup(&recognizer, &words));
         self.start(clock, Command::new(clock.now(), setup))
     }
 }

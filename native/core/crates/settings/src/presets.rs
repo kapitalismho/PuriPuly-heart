@@ -5,7 +5,7 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 use crate::ids::QwenRegion;
-use crate::intent::Intent;
+use crate::intent::{Intent, Languages};
 use crate::json::same;
 use crate::private::{
     contains_auth_literal, contains_private_provider_options, contains_private_url,
@@ -194,6 +194,10 @@ impl PresetConfiguration {
             insert_second_source(&mut projected, second.into());
         }
         Value::Object(projected)
+    }
+
+    pub fn languages(&self) -> &Languages {
+        &self.intent.languages
     }
 
     fn of(source: &Intent, second_source: bool) -> Self {

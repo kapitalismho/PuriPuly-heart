@@ -325,28 +325,6 @@ final class ToRendererScene extends ToRenderer {
   final bool? lowerSlot;
 }
 
-final class ToRendererNotice extends ToRenderer {
-  const ToRendererNotice({
-    required this.text,
-    required this.ttlMs,
-  });
-
-  factory ToRendererNotice.fromJson(Map<String, Object?> json) => ToRendererNotice(
-    text: json["text"] as String,
-    ttlMs: json["ttl_ms"] as int,
-  );
-
-  final String text;
-  final int ttlMs;
-}
-
-final class ToRendererClearNotice extends ToRenderer {
-  const ToRendererClearNotice();
-
-  factory ToRendererClearNotice.fromJson(Map<String, Object?> json) => ToRendererClearNotice(
-  );
-}
-
 final class ToRendererBounds extends ToRenderer {
   const ToRendererBounds({
     required this.x,
@@ -401,8 +379,6 @@ sealed class ToRenderer {
   factory ToRenderer.fromJson(Map<String, Object?> json) => switch (json["type"]) {
     "start" => ToRendererStart.fromJson(json),
     "scene" => ToRendererScene.fromJson(json),
-    "notice" => ToRendererNotice.fromJson(json),
-    "clear_notice" => ToRendererClearNotice.fromJson(json),
     "bounds" => ToRendererBounds.fromJson(json),
     "look" => ToRendererLook.fromJson(json),
     "interaction" => ToRendererInteraction.fromJson(json),

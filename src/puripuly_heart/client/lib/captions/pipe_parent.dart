@@ -77,8 +77,10 @@ final class PipeParent implements CaptionParent {
     ToRendererInteraction(:final mode) => Unlock(
       editing: mode == InteractionMode.edit,
     ),
-    ToRendererStart() || ToRendererNotice() || ToRendererClearNotice() =>
-      throw FormatException('unexpected message', message.runtimeType),
+    ToRendererStart() => throw FormatException(
+      'unexpected message',
+      message.runtimeType,
+    ),
   };
 
   static Rect _rect(Bounds bounds) =>

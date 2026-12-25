@@ -4,21 +4,21 @@ use puripuly_messages::{VoiceOutcome, VoicePhase};
 use puripuly_settings::Hand;
 use uuid::Uuid;
 
-pub use crate::feedback::{Cue, Notice};
+pub use crate::feedback::{Cue, Text};
 pub use crate::gesture::{GRACE_MS, HOLD_MS, Session, Stage};
 
-use crate::feedback::{self, Feedback, PENDING_MS};
+use crate::feedback::{self, End};
 use crate::gesture::Gesture;
 use crate::plan::{Decision, Plan, Reason, Receipt, Said, Turn, Verdict};
 use crate::status::{Happened, LastCommand, LastDecision, LastGesture, Shown, Status};
 use crate::wire::{Frame, Kind};
 
 pub const CLEANUP_FAILED: &str = "cleanup_failed";
+const INPUT_LOST: &str = "input_lost";
 pub const START_MS: u64 = 5_000;
 pub const STOP_MS: u64 = 1_000;
 pub const RECOGNIZED_MS: u64 = 90_000;
 pub const RUN_MS: u64 = 60_000;
-pub const PENDING_AFTER_MS: u64 = 1_000;
 pub const LISTENING_MS: u64 = 20_000;
 pub const LONGEST_SAMPLES: usize = RATE * 6;
 
@@ -26,7 +26,6 @@ pub const LONGEST_SAMPLES: usize = RATE * 6;
 pub enum Event {
     Wanted(Option<Hand>),
     StartAgain,
-    LineVisible(bool),
     MicrophoneReserved(bool),
     Input(Result<Frame, &'static str>),
     ProgramEnded(&'static str),
@@ -51,7 +50,9 @@ pub enum Effect {
     Launch(Uuid, Hand),
     CloseProgram,
     KillProgram,
-    Cue(Cue),
+    Sound(Cue),
+    Pulse(Cue),
+    Write(Option<Text>),
     TakeMicrophone,
     GiveBackMicrophone,
     Record(Turn),
@@ -60,8 +61,6 @@ pub enum Effect {
     Forget(Turn),
     Decide(Turn, Said),
     StopDeciding,
-    Show(Notice),
-    ClearNotice,
     Began(Turn),
     Happened(Happened),
     Run(Plan),
@@ -74,9 +73,6 @@ pub enum Note {
     ProgramStarted,
     ProgramFailed(Reason),
     Lost(Reason),
-    Ended(Turn, &'static str, Reason),
-    Decided(Turn, LastDecision),
-    CarriedOut(Turn, &'static str, Option<Reason>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -116,15 +112,6 @@ enum Authority {
     Running(Turn, Time, Stop),
 }
 
-impl Authority {
-    fn turn(self) -> Option<Turn> {
-        match self {
-            Self::None => None,
-            Self::Speaking(turn) | Self::Deciding(turn) | Self::Running(turn, ..) => Some(turn),
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Machine {
     ids: Uuid,
@@ -134,14 +121,14 @@ pub struct Machine {
     program: Program,
     session: Option<Session>,
     reserved: bool,
-    line: bool,
     borrowed: Borrowed,
     command: Option<Command>,
     authority: Authority,
     heard: Option<(Turn, Said)>,
     newest: Option<Turn>,
-    pending: Option<Time>,
-    notice: bool,
+    answered: Option<Turn>,
+    failed: bool,
+    written: bool,
     phase: VoicePhase,
     listening_until: Option<Time>,
     result: Option<Shown>,
@@ -163,14 +150,14 @@ impl Machine {
             program: Program::Gone,
             session: None,
             reserved: false,
-            line: false,
             borrowed: Borrowed::No,
             command: None,
             authority: Authority::None,
             heard: None,
             newest: None,
-            pending: None,
-            notice: false,
+            answered: None,
+            failed: false,
+            written: false,
             phase: VoicePhase::Idle,
             listening_until: None,
             result: None,
@@ -198,7 +185,6 @@ impl Machine {
                     self.want(now, self.wanted);
                 }
             }
-            Event::LineVisible(visible) => self.line = visible,
             Event::MicrophoneReserved(reserved) => {
                 self.reserved = reserved;
                 let recording = self.command.map(|command| command.result_until.is_none());
@@ -249,7 +235,6 @@ impl Machine {
             self.session.as_ref().and_then(Session::overdue_at),
             borrowed,
             self.command.and_then(|command| command.result_until),
-            self.pending,
             self.listening_until,
         ]
         .into_iter()
@@ -339,12 +324,6 @@ impl Machine {
         if past(self.listening_until) {
             self.idle();
         }
-        if past(self.pending) {
-            self.pending = None;
-            if self.line {
-                self.show(Notice::new("pending", PENDING_MS));
-            }
-        }
     }
 
     fn want(&mut self, now: Time, wanted: Option<Hand>) {
@@ -412,8 +391,13 @@ impl Machine {
         if self.borrowed == Borrowed::UntilRearmed {
             self.borrowed = Borrowed::Until(now.after(HOLD_MS + GRACE_MS));
         }
+        let deliberate = matches!(reason, "disabled" | "hand_changed");
+        self.revoke(if deliberate {
+            "input_retired"
+        } else {
+            INPUT_LOST
+        });
         self.end_command("cancelled", reason.into());
-        self.revoke("input_retired");
     }
 
     fn input(&mut self, now: Time, frame: Result<Frame, &'static str>) {
@@ -492,13 +476,14 @@ impl Machine {
     }
 
     fn now_ready(&mut self, now: Time, turn: Turn) {
-        if !self.session.as_ref().is_some_and(|session| session.ready) || !self.newest(turn) {
+        if !self.session.as_ref().is_some_and(|session| session.ready) {
             return;
         }
+        newest(&mut self.newest, turn);
         self.phase = VoicePhase::Listening;
         self.listening_until = Some(now.after(LISTENING_MS));
         self.note_command("capture_ready", turn, None);
-        self.deliver(feedback::listening(self.line));
+        self.answer(turn, Some(Cue::Ready), None);
     }
 
     fn released(&mut self, now: Time, turn: Turn, complete: bool) {
@@ -513,12 +498,9 @@ impl Machine {
         self.give_back();
         self.effects.push(Effect::SoundComplete(turn));
         self.note_command("capture_ended", turn, None);
-        if self.newest(turn) {
-            self.pending = Some(now.after(PENDING_AFTER_MS));
-            if self.phase == VoicePhase::Listening {
-                self.phase = VoicePhase::Heard;
-                self.listening_until = None;
-            }
+        if newest(&mut self.newest, turn) && self.phase == VoicePhase::Listening {
+            self.phase = VoicePhase::Heard;
+            self.listening_until = None;
         }
     }
 
@@ -578,18 +560,12 @@ impl Machine {
         }
         self.note_decision(turn, &decision);
         self.authority = Authority::None;
-        let result = feedback::decision_result(turn, &decision);
         match decision.verdict {
             Verdict::Accepted(wanted) => {
                 self.authority = Authority::Running(turn, now.after(RUN_MS), Stop::No);
                 self.effects.push(Effect::Run(Plan { turn, wanted }));
             }
-            Verdict::Rejected(reason) | Verdict::Unavailable(reason) => {
-                self.tell(turn, feedback::ended(&reason, false, self.line), result);
-            }
-            Verdict::Cancelled(reason) => {
-                self.tell(turn, feedback::ended(&reason, true, self.line), result);
-            }
+            verdict => self.tell(turn, feedback::undecided(turn, &verdict)),
         }
     }
 
@@ -602,8 +578,7 @@ impl Machine {
         };
         self.last_decision = Some(last.clone());
         self.effects
-            .push(Effect::Happened(Happened::Decision(last.clone())));
-        self.effects.push(Effect::Note(Note::Decided(turn, last)));
+            .push(Effect::Happened(Happened::Decision(last)));
     }
 
     fn carried_out(&mut self, turn: Turn, receipt: &Receipt) {
@@ -611,34 +586,31 @@ impl Machine {
             return;
         }
         self.authority = Authority::None;
-        self.effects.push(Effect::Note(Note::CarriedOut(
-            turn,
-            receipt.status.as_str(),
-            receipt.reason.clone(),
-        )));
-        let result = feedback::execution_result(turn, receipt);
-        self.tell(turn, feedback::executed(receipt, self.line), result);
+        self.tell(turn, feedback::executed(turn, receipt));
     }
 
     fn revoke(&mut self, reason: &'static str) {
-        let authority = std::mem::replace(&mut self.authority, Authority::None);
-        match authority {
-            Authority::None | Authority::Speaking(_) => return,
+        match self.authority {
+            Authority::None => {}
+            Authority::Speaking(_) => self.authority = Authority::None,
             Authority::Deciding(turn) => {
-                let reason = if reason == "input_retired" {
-                    "input_lost"
-                } else {
-                    reason
-                };
                 let verdict = Verdict::Cancelled(reason.into());
                 let route = None;
-                self.note_decision(turn, &Decision { verdict, route });
+                let decision = Decision { verdict, route };
+                self.authority = Authority::None;
+                self.note_decision(turn, &decision);
                 self.effects.push(Effect::StopDeciding);
+                self.tell(turn, feedback::undecided(turn, &decision.verdict));
             }
-            Authority::Running(turn, _, _) => self.effects.push(Effect::Stop(turn, reason)),
-        }
-        if let Some(turn) = authority.turn() {
-            self.tell(turn, Feedback::default(), None);
+            Authority::Running(turn, until, _) => {
+                self.effects.push(Effect::Stop(turn, reason));
+                if reason == INPUT_LOST {
+                    self.authority = Authority::Running(turn, until, Stop::Asked);
+                } else {
+                    self.authority = Authority::None;
+                    self.tell(turn, End::default());
+                }
+            }
         }
     }
 
@@ -657,11 +629,11 @@ impl Machine {
         }
         self.effects.push(Effect::Forget(turn));
         self.note_command(kind, turn, Some(reason.clone()));
-        self.effects
-            .push(Effect::Note(Note::Ended(turn, kind, reason.clone())));
-        let result = feedback::ended_result(turn, &reason);
-        let feedback = feedback::ended(&reason, kind == "cancelled", self.line);
-        self.tell(turn, feedback, result);
+        if reason == "brush" {
+            self.show(turn, None);
+        } else {
+            self.tell(turn, feedback::ended(turn, &reason));
+        }
     }
 
     fn give_back(&mut self) {
@@ -677,33 +649,25 @@ impl Machine {
         self.effects.push(Effect::Happened(Happened::Command(last)));
     }
 
-    fn newest(&mut self, turn: Turn) -> bool {
-        let place = |turn: Turn| (turn.epoch, turn.number);
-        let older = |newest: Turn| newest.session == turn.session && place(turn) < place(newest);
-        if self.newest.is_some_and(older) {
-            return false;
-        }
-        if self.newest != Some(turn) {
-            self.newest = Some(turn);
-            self.pending = None;
-        }
-        true
+    fn tell(&mut self, turn: Turn, end: End) {
+        self.show(turn, end.result);
+        let again = end.cue == Some(Cue::Check) && self.failed;
+        let text = end.status.or(end.failure.filter(|_| again));
+        self.answer(turn, end.cue, text);
     }
 
-    fn tell(&mut self, turn: Turn, feedback: Feedback, result: Option<VoiceOutcome>) {
-        if !self.newest(turn) {
+    fn show(&mut self, turn: Turn, result: Option<VoiceOutcome>) {
+        if !newest(&mut self.newest, turn) {
             return;
         }
-        self.pending = None;
         self.idle();
-        if let Some(outcome) = result {
+        if let Some(outcome) = result.filter(|_| self.session.is_some()) {
             let heard = self.heard.as_ref().filter(|(heard, _)| *heard == turn);
             self.result = Some(Shown {
                 outcome,
                 heard: heard.map(|(_, said)| said.clone()),
             });
         }
-        self.deliver(feedback);
     }
 
     fn idle(&mut self) {
@@ -711,25 +675,35 @@ impl Machine {
         self.listening_until = None;
     }
 
-    fn deliver(&mut self, feedback: Feedback) {
-        if let Some(cue) = feedback.cue
-            && self.program == Program::Running
-            && self.session.as_ref().is_some_and(|session| session.running)
-        {
-            self.effects.push(Effect::Cue(cue));
+    fn answer(&mut self, turn: Turn, cue: Option<Cue>, text: Option<Text>) {
+        if !newest(&mut self.answered, turn) {
+            return;
         }
-        match feedback.notice {
-            Some(notice) => self.show(notice),
-            None if self.notice => {
-                self.notice = false;
-                self.effects.push(Effect::ClearNotice);
+        let Some(cue) = cue else {
+            return;
+        };
+        if cue != Cue::Ready {
+            self.failed = cue == Cue::Check;
+        }
+        let writes = text.is_some() || self.written;
+        self.written = text.is_some();
+        self.effects.push(Effect::Sound(cue));
+        let reachable = self.session.as_ref().is_some_and(|session| session.running);
+        if reachable && self.program == Program::Running {
+            self.effects.push(Effect::Pulse(cue));
+            if writes {
+                self.effects.push(Effect::Write(text));
             }
-            None => {}
         }
     }
+}
 
-    fn show(&mut self, notice: Notice) {
-        self.notice = true;
-        self.effects.push(Effect::Show(notice));
+fn newest(known: &mut Option<Turn>, turn: Turn) -> bool {
+    let place = |turn: Turn| (turn.epoch, turn.number);
+    let older = |known: Turn| known.session == turn.session && place(turn) < place(known);
+    let is_newest = !known.is_some_and(older);
+    if is_newest {
+        *known = Some(turn);
     }
+    is_newest
 }

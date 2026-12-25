@@ -110,7 +110,7 @@ impl Service for LocalService {
     }
 
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, _clock: Clock) -> Session {
-        self.sit(channel, recognizer, true)
+        self.sit(channel, recognizer, true, [].into())
     }
 
     fn open_command(
@@ -118,8 +118,9 @@ impl Service for LocalService {
         channel: Channel,
         recognizer: Arc<Recognizer>,
         _clock: Clock,
+        words: Arc<[String]>,
     ) -> Session {
-        self.sit(channel, recognizer, false)
+        self.sit(channel, recognizer, false, words)
     }
 
     fn left(&self, channel: Channel, returning: bool) {
@@ -133,7 +134,13 @@ impl Service for LocalService {
 }
 
 impl LocalService {
-    fn sit(&self, channel: Channel, recognizer: Arc<Recognizer>, waits: bool) -> Session {
+    fn sit(
+        &self,
+        channel: Channel,
+        recognizer: Arc<Recognizer>,
+        waits: bool,
+        words: Arc<[String]>,
+    ) -> Session {
         let (language, _) = catalog::source(&recognizer.source);
         let model = Model::chosen(&self.provider, language);
         let automatic = &*self.provider == AUTOMATIC;
@@ -168,6 +175,7 @@ impl LocalService {
                         desk: local.desk(setup.model.place(), channel).clone(),
                         tenant: local.number(),
                         task: Task::new(setup.model, channel, &recognizer.source),
+                        words,
                         clock: local.clock,
                         news,
                         totals: Totals::default(),
@@ -197,6 +205,7 @@ struct Sitting {
     desk: DeskHandle,
     tenant: TenantId,
     task: Task,
+    words: Arc<[String]>,
     clock: Clock,
     news: UnboundedSender<News>,
     totals: Totals,
@@ -255,6 +264,7 @@ impl Sitting {
                     let work = Work {
                         channel: self.task.channel,
                         language: self.task.hint.clone(),
+                        words: self.words.clone(),
                         sound,
                     };
                     self.desk.submit(job, work, expires, preview);

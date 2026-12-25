@@ -137,14 +137,6 @@ impl CaptionsHandle {
         self.tell(Event::GuidesChanged);
     }
 
-    pub fn notify(&self, text: &str, ttl_ms: u64) {
-        self.tell(Event::Notice(wire::notice(text, ttl_ms)));
-    }
-
-    pub fn clear_notice(&self) {
-        self.tell(Event::Notice(None));
-    }
-
     pub async fn close(&self) {
         let (reply, answer) = oneshot::channel();
         if self.requests.send(Request::Close(reply)).is_ok() {
@@ -287,8 +279,6 @@ impl Owner {
                 let surface = self.surface(launch);
                 self.child = Some(Child::start(&self.renderers, surface));
             }
-            Effect::Notice(Some(notice)) => self.tell(&ToRenderer::Notice(notice)),
-            Effect::Notice(None) => self.tell(&ToRenderer::ClearNotice),
             Effect::Move(place) => self.tell(&ToRenderer::Bounds(bounds(place))),
             Effect::Look(shown) => self.tell(&ToRenderer::Look(look(shown))),
             Effect::Interaction(mode) => {

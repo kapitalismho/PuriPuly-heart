@@ -10,9 +10,7 @@ use puripuly_captions::stage::{Block, Picture};
 use puripuly_captions::{
     Command, Content, Guide, GuideRequest, Line, ReadingSpan, Report, Settings, Target,
 };
-use puripuly_messages::renderer::{
-    FailureReason, FromRenderer, Notice, RendererFailure, StopReason,
-};
+use puripuly_messages::renderer::{FailureReason, FromRenderer, RendererFailure, StopReason};
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, switch};
 use serde::Deserialize;
 
@@ -398,7 +396,6 @@ impl House {
                 }
                 Effect::Close => "close",
                 Effect::Kill => "kill",
-                Effect::Notice(_) => "notice",
                 Effect::Failed(_) => continue,
                 other => panic!("{other:?} is not in the spec"),
             };
@@ -458,7 +455,6 @@ impl Driver for House {
                 self.settings.calibration.offset_x += 1.0;
                 self.configure();
             },
-            noticeComes => self.send(Event::Notice(Some(Notice { text: "note".into(), ttl_ms: 1 }))),
             programIsMissing(why: String) => {
                 self.renderer_gone(Event::NotStarted(puripuly_captions::Cause::parse(&why)));
             },

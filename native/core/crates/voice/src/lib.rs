@@ -2,6 +2,8 @@ mod answer;
 mod decide;
 mod feedback;
 mod gesture;
+mod hints;
+mod journal;
 mod local;
 mod log_lines;
 pub mod machine;
@@ -19,7 +21,7 @@ mod tests;
 pub mod wire;
 
 pub use decide::{TrialKey, TrialKeys, TrialKeysRead};
-pub use owner::{Line, Report, Setup, VoiceHandle, start};
+pub use owner::{Record, Report, Setup, VoiceHandle, start};
 pub use plan::{
     Control, Decision, Done, Goal, GoalReceipt, LONGEST_TRANSCRIPT, Observed, Omission, Plan,
     Reason, Receipt, Said, SwitchReceipt, Switches, Turn, Verdict, Wanted, valid_transcript,

@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod command_tests;
 mod custom;
 mod deepgram;
 mod failure;

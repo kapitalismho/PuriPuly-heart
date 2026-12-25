@@ -209,6 +209,12 @@ impl Log {
         self.session(Level::Info, text, Console::Same);
     }
 
+    pub fn voice_command(&self, heard: Option<&str>, facts: &str) {
+        let heard = Value::from(heard.map(|heard| redact::conversation(heard).text));
+        let text = format!("[VoiceCommand] heard={heard} {facts}");
+        self.session(Level::Info, text, Console::Same);
+    }
+
     pub fn request_context<'a>(&self, turn: &str, texts: impl IntoIterator<Item = &'a str>) {
         let safe: Vec<_> = texts.into_iter().map(redact::conversation).collect();
         let mut line = format!("[Context] utterance_id={turn} context_count={}", safe.len());
@@ -583,6 +589,8 @@ mod tests {
             cause: None,
         });
         log.request_context("7", ["a", "b"]);
+        log.voice_command(Some("say \"hi\" token=abc"), "turn=1.2 result=applied");
+        log.voice_command(None, "turn=1.3 result=cancelled reason=outside");
         log.close();
         let text = std::fs::read_to_string(log.path()).unwrap();
         let lines: Vec<_> = text.split_terminator("\r\n").collect();
@@ -590,6 +598,8 @@ mod tests {
             "[Conversation] Self · Manual → English · Translation \"say \\\"hi\\\" 안녕\" · Outcome expired · Cause provider timeout",
             "[Conversation] Self · Manual · Original (Korean) · Original \"token=[redacted]\" · Content redacted",
             "[Context] utterance_id=7 context_count=2 texts=[\"a\", \"b\"]",
+            "[VoiceCommand] heard=\"say \\\"hi\\\" token=[redacted]\" turn=1.2 result=applied",
+            "[VoiceCommand] heard=null turn=1.3 result=cancelled reason=outside",
         ];
         assert_eq!(lines.len(), expected.len());
         let head = format!(" [INFO] pid={} {SESSION}: ", std::process::id());

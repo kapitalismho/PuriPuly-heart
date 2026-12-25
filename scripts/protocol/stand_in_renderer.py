@@ -35,7 +35,7 @@ def main() -> None:
                 say("applied", scene=message["number"])
             elif kind == "interaction":
                 say("interaction", mode=message["mode"])
-            elif kind not in ("notice", "clear_notice", "bounds", "look"):
+            elif kind not in ("bounds", "look"):
                 raise ValueError(f"unexpected message {kind}")
 
 

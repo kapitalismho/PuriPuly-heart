@@ -38,7 +38,6 @@ enum Input {
     CarriedOut,
     Ended,
     Time,
-    Line,
     Reserved,
     Hand,
     Off,
@@ -46,7 +45,7 @@ enum Input {
     Close,
 }
 
-const INPUTS: [Input; 26] = [
+const INPUTS: [Input; 25] = [
     Input::Started,
     Input::Rearmed,
     Input::Candidate,
@@ -67,7 +66,6 @@ const INPUTS: [Input; 26] = [
     Input::CarriedOut,
     Input::Ended,
     Input::Time,
-    Input::Line,
     Input::Reserved,
     Input::Hand,
     Input::Off,
@@ -103,7 +101,6 @@ struct World {
     machine: Machine,
     left: BTreeMap<Input, u8>,
     watcher: Option<Watcher>,
-    line: bool,
     reserved: bool,
     hand: Hand,
     away: bool,
@@ -156,7 +153,6 @@ impl World {
             (Input::Rejected, 0),
             (Input::Ended, 0),
             (Input::Time, 0),
-            (Input::Line, 0),
             (Input::Reserved, 0),
             (Input::Hand, 0),
             (Input::Off, 0),
@@ -169,7 +165,6 @@ impl World {
             machine: Machine::new(Uuid::nil()),
             left: allowed,
             watcher: None,
-            line: true,
             reserved: false,
             hand: Hand::Left,
             away: false,
@@ -188,7 +183,6 @@ impl World {
             ran: 0,
             closed: false,
         };
-        world.happens(Event::LineVisible(true), None);
         world.happens(Event::Wanted(Some(Hand::Left)), None);
         world
     }
@@ -308,10 +302,6 @@ impl World {
                 world.now = self.machine.next_wake()?.max(self.now);
                 (Event::Tick, None)
             }
-            Input::Line => {
-                world.line = !self.line;
-                (Event::LineVisible(world.line), None)
-            }
             Input::Reserved => {
                 world.reserved = !self.reserved;
                 (Event::MicrophoneReserved(world.reserved), None)
@@ -406,7 +396,7 @@ impl World {
                     assert!(self.running.contains(&turn.into()));
                     self.stopped.insert(turn.into());
                 }
-                Effect::Show(_) | Effect::ClearNotice | Effect::Cue(_) => {
+                Effect::Sound(_) | Effect::Pulse(_) | Effect::Write(_) => {
                     assert!(!quiet, "an older command spoke after a newer one began");
                 }
                 Effect::StopDeciding | Effect::Note(_) => {}
@@ -525,7 +515,6 @@ fn a_microphone_that_fails() {
         (Input::Interrupted, 1),
         (Input::MicrophoneFailed, 1),
         (Input::Reserved, 2),
-        (Input::Line, 1),
         (Input::Time, 2),
     ]);
 }

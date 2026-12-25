@@ -95,10 +95,16 @@ impl Service for FreeTier {
         })
     }
 
-    fn open_command(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
+    fn open_command(
+        &self,
+        channel: Channel,
+        recognizer: Arc<Recognizer>,
+        clock: Clock,
+        words: Arc<[String]>,
+    ) -> Session {
         let known = is_known(&recognizer);
         self.start(known, move |service| {
-            service.open_command(channel, recognizer.clone(), clock)
+            service.open_command(channel, recognizer.clone(), clock, words.clone())
         })
     }
 }

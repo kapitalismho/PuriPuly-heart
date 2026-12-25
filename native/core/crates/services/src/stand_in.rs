@@ -19,6 +19,7 @@ use url::Url;
 use crate::samples::segment;
 use crate::wire::{Line, Wire, WireEvent};
 
+pub(crate) const COMMAND_WORD: &str = "preset";
 const PATIENCE: Duration = Duration::from_secs(10);
 
 pub(crate) struct StandIn {
@@ -156,7 +157,7 @@ pub(crate) struct Talk {
     session: Session,
 }
 
-fn recognizer(service: &impl Service) -> Arc<Recognizer> {
+fn recognizer(service: &(impl Service + ?Sized)) -> Arc<Recognizer> {
     Arc::new(Recognizer {
         provider: service.provider().into(),
         revision: 1,
@@ -165,14 +166,15 @@ fn recognizer(service: &impl Service) -> Arc<Recognizer> {
 }
 
 impl Talk {
-    pub(crate) fn open(service: &impl Service, channel: Channel) -> Self {
+    pub(crate) fn open(service: &(impl Service + ?Sized), channel: Channel) -> Self {
         let session = service.open(channel, recognizer(service), Clock::default());
         Self { session }
     }
 
-    pub(crate) fn open_command(service: &impl Service) -> Self {
+    pub(crate) fn open_command(service: &(impl Service + ?Sized)) -> Self {
         let clock = Clock::default();
-        let session = service.open_command(Channel::Own, recognizer(service), clock);
+        let words = [COMMAND_WORD.to_owned()].into();
+        let session = service.open_command(Channel::Own, recognizer(service), clock, words);
         Self { session }
     }
 

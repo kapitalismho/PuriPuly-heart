@@ -261,7 +261,7 @@ impl Parts {
             speaking,
             clock,
             Listeners {
-                journal: Journal::new(log),
+                journal: Journal::new(log.clone()),
                 failures: failures.clone(),
                 captions: captions.clone(),
                 vrchat: vrchat.clone(),
@@ -286,13 +286,7 @@ impl Parts {
             turns.clone(),
             failures.clone(),
         ));
-        let voice = voice_input::start(
-            settings_now.clone(),
-            &tools,
-            secrets,
-            captions.clone(),
-            &notices,
-        );
+        let voice = voice_input::start(settings_now.clone(), &tools, secrets, log, &notices);
         let puri = Arc::new(OnceLock::new());
         let chat = Chat {
             puri: puri.clone(),

@@ -5,24 +5,24 @@ module voice {
   const GRACE: int
   const RECOGNIZE: int
   const RUN: int
-  const PENDING: int
   const LISTENING: int
   const SOUNDS: Set[int]
   const TIMES: Set[int]
 
   // A timer holds the time that is left, or OFF. A command is numbered by the gesture that asks for it.
   pure val OFF = -1
-  pure val SILENT = Set("outside", "brush", "superseded", "disabled", "input_retired", "host_stopping")
+  pure val SILENT = Set("outside", "superseded", "disabled", "hand_changed", "input_retired", "host_stopping")
 
   type Core = {
-    wanted: str, closing: bool, line: bool, reserved: bool,
+    wanted: str, closing: bool, reserved: bool,
     program: str, programLeft: int, launches: int,
     stage: str, current: int, holdLeft: int, heard: bool, ready: bool,
     away: bool, awayLeft: int, listened: int,
     command: int, sealed: bool, commandLeft: int, sound: int,
     authority: str, holder: int, runLeft: int,
-    newest: int, phase: str, listenLeft: int, pendingLeft: int, noticeUp: bool, result: int,
-    shows: int, clears: int, taps: int, recognitions: int, questions: int, runs: int, stops: int,
+    last: int, starts: Set[int], newest: int, phase: str, listenLeft: int, result: int,
+    answered: int, failed: bool, written: bool,
+    sounds: int, taps: int, shows: int, clears: int, recognitions: int, questions: int, runs: int, stops: int,
   }
 
   var c: Core
@@ -38,49 +38,71 @@ module voice {
   pure def isHolding(s: Core): bool = Set("candidate", "admitted").contains(s.stage)
   pure def isUnconnected(s: Core): bool = Set("started", "waiting", "lost").contains(s.stage)
 
-  pure def deliver(s: Core, tap: bool, show: bool): Core = {
-    ...s,
-    taps: if (tap and s.program == "running" and s.isListed() and s.stage != "starting") s.taps + 1 else s.taps,
-    shows: if (show) s.shows + 1 else s.shows,
-    clears: if (not(show) and s.noticeUp) s.clears + 1 else s.clears,
-    noticeUp: show,
-  }
+  // An id is older than another of the same session. Commands of different sessions have no order.
+  pure def isBefore(s: Core, id: int, other: int): bool =
+    id < other and not(s.starts.exists(start => id <= start and start < other))
 
-  // The last command that said something. An older one stays silent for good.
-  pure def tell(s: Core, id: int, tap: bool, show: bool, explains: bool): Core =
-    if (id < s.newest) s
+  // What the wrist hears and feels. Words come with the second failure in a row and go with the next cue.
+  pure def answer(s: Core, id: int, cue: str): Core =
+    if (s.isBefore(id, s.answered)) s
+    else if (cue == "") { ...s, answered: id }
     else {
-      ...s, newest: id, pendingLeft: OFF, phase: "idle", listenLeft: OFF,
-      result: if (explains) id else s.result,
-    }.deliver(tap, show)
+      val words = cue == "check" and s.failed
+      val reached = s.program == "running" and s.isListed() and s.stage != "starting"
+      {
+        ...s, answered: id, sounds: s.sounds + 1, failed: if (cue == "ready") s.failed else cue == "check",
+        written: words,
+        taps: if (reached) s.taps + 1 else s.taps,
+        shows: if (reached and words) s.shows + 1 else s.shows,
+        clears: if (reached and not(words) and s.written) s.clears + 1 else s.clears,
+      }
+    }
+
+  // What the window shows of the last command that said something. An older one stays silent for good.
+  pure def show(s: Core, id: int, explains: bool): Core =
+    if (s.isBefore(id, s.newest)) s
+    else {
+      ...s, newest: id, phase: "idle", listenLeft: OFF,
+      result: if (explains and s.stage != "disabled") id else s.result,
+    }
+
+  pure def tell(s: Core, id: int, cue: str): Core = s.show(id, cue != "").answer(id, cue)
 
   // While the program tells what the hand does, only the hand gives the microphone back.
   pure def giveBack(s: Core): Core = { ...s, away: false, awayLeft: OFF }
   pure def onItsOwn(s: Core): Core =
     if (s.away and s.awayLeft == OFF) { ...s, awayLeft: HOLD + GRACE } else s
 
-  pure def end(s: Core, kind: str, reason: str): Core =
+  pure def end(s: Core, reason: str): Core =
     if (s.command == 0) s
     else {
-      val quiet = kind == "cancelled" and SILENT.contains(reason)
       val here = s.current == s.command
-      {
+      val free = {
         ...s, command: 0, sealed: false, commandLeft: OFF, sound: 0,
         authority: if (s.authority == "speaking") "none" else s.authority,
         heard: if (here) false else s.heard, ready: if (here) false else s.ready,
-      }.tell(s.command, not(quiet), s.line and (not(quiet) or reason == "outside"), not(SILENT.contains(reason)))
+      }
+      if (reason == "brush") free.show(s.command, false)
+      else free.tell(s.command, if (SILENT.contains(reason)) "" else "check")
     }
 
-  pure def revoke(s: Core): Core = {
+  // A lost command that already runs is stopped, and it says how it ended once it has.
+  pure def revoke(s: Core, reason: str): Core = {
     val free = { ...s, authority: "none", runLeft: OFF }
-    if (s.authority == "deciding") free.tell(s.holder, false, false, false)
-    else if (s.authority == "running") { ...free, stops: s.stops + 1 }.tell(s.holder, false, false, false)
-    else free
+    if (s.authority == "deciding") free.tell(s.holder, if (reason == "input_lost") "check" else "")
+    else if (s.authority != "running") free
+    else if (reason == "input_lost") { ...s, runLeft: OFF, stops: s.stops + 1 }
+    else { ...free, stops: s.stops + 1 }.tell(s.holder, "")
   }
+
+  pure def lose(s: Core, reason: str): Core =
+    s.onItsOwn()
+      .revoke(if (Set("disabled", "hand_changed").contains(reason)) "input_retired" else "input_lost")
+      .end(reason)
 
   pure def retire(s: Core, reason: str): Core =
     if (not(s.isListed())) s
-    else { ...s, stage: "failed", heard: false, ready: false, holdLeft: OFF }.end("cancelled", reason).revoke().onItsOwn()
+    else { ...s, stage: "failed", heard: false, ready: false, holdLeft: OFF }.lose(reason)
 
   pure def leave(s: Core): Core = if (s.isUp()) { ...s, program: "closing", programLeft: STOP } else s
 
@@ -91,31 +113,30 @@ module voice {
     else s
 
   pure def want(s: Core, hand: str): Core = {
-    ...s.retire(if (hand == "none") "disabled" else "hand_changed").leave(),
-    wanted: hand, stage: if (hand == "none") "disabled" else "starting", current: 0,
-    result: if (hand == "none") 0 else s.retire(if (hand == "none") "disabled" else "hand_changed").result,
+    val left = s.retire(if (hand == "none") "disabled" else "hand_changed").leave()
+    {
+      ...left, wanted: hand, stage: if (hand == "none") "disabled" else "starting", current: 0,
+      starts: left.starts.union(Set(left.last)), result: if (hand == "none") 0 else left.result,
+    }
   }
 
   pure def nowReady(s: Core, id: int): Core =
-    if (not(s.ready) or id < s.newest) s
-    else {
-      ...s, newest: id, pendingLeft: if (id == s.newest) s.pendingLeft else OFF,
-      phase: "listening", listenLeft: LISTENING,
-    }.deliver(true, s.line)
+    if (not(s.ready)) s
+    else { ...s, newest: id, phase: "listening", listenLeft: LISTENING }.answer(id, "ready")
 
   pure def reach(s: Core, id: int): Core = {
     val asked = {
-      ...{ ...s, stage: "candidate", current: id, holdLeft: HOLD + GRACE, heard: false, ready: false }
-        .end("cancelled", "superseded"),
+      ...{ ...s, stage: "candidate", current: id, last: id, holdLeft: HOLD + GRACE, heard: false, ready: false }
+        .end("superseded"),
       command: id, sealed: false, commandLeft: OFF, sound: 0, away: true, awayLeft: OFF,
     }
-    if (s.reserved) asked.end("failed", "configuration_unavailable") else { ...asked, listened: id }
+    if (s.reserved) asked.end("configuration_unavailable") else { ...asked, listened: id }
   }
 
   pure def isLate(s: Core): bool = s.holdLeft <= GRACE
 
   pure def admit(s: Core): Core = {
-    val meant = { ...s, stage: "admitted", ready: s.heard }.revoke()
+    val meant = { ...s, stage: "admitted", ready: s.heard }.revoke("superseded")
     if (s.command == 0) meant
     else {
       ...meant, authority: "speaking", holder: s.current, recognitions: s.recognitions + 1,
@@ -125,23 +146,18 @@ module voice {
   pure def letGo(s: Core): Core = {
     val free = { ...s, stage: "released", heard: false, ready: false, holdLeft: OFF }
     if (s.command == 0) free
-    else if (not(s.ready)) free.end("failed", "microphone_not_ready")
+    else if (not(s.ready)) free.end("microphone_not_ready")
     else {
-      val kept = { ...free, sealed: true, commandLeft: RECOGNIZE }.giveBack()
-      if (s.command < s.newest) kept
-      else {
-        ...kept, newest: s.command, pendingLeft: PENDING,
-        phase: if (s.phase == "listening") "heard" else s.phase,
-        listenLeft: if (s.phase == "listening") OFF else s.listenLeft,
-      }
+      val kept = { ...free, sealed: true, commandLeft: RECOGNIZE, newest: s.command }.giveBack()
+      if (s.phase == "listening") { ...kept, phase: "heard", listenLeft: OFF } else kept
     }
   }
 
   pure def giveUp(s: Core, reason: str): Core =
-    { ...s, stage: "cancelled", heard: false, ready: false, holdLeft: OFF }.end("cancelled", reason)
+    { ...s, stage: "cancelled", heard: false, ready: false, holdLeft: OFF }.end(reason)
 
   pure def loseController(s: Core, reason: str): Core =
-    { ...s, stage: "lost", current: 0, heard: false, ready: false, holdLeft: OFF }.end("cancelled", reason).revoke().onItsOwn()
+    { ...s, stage: "lost", current: 0, heard: false, ready: false, holdLeft: OFF }.lose(reason)
 
   pure def records(s: Core, id: int): bool = s.command == id and not(s.sealed)
 
@@ -154,17 +170,17 @@ module voice {
 
   pure def hear(s: Core, id: int, time: int): Core =
     if (not(s.records(id))) s
-    else if (s.sound + time > HOLD) s.end("cancelled", "limit")
+    else if (s.sound + time > HOLD) s.end("limit")
     else { ...s, sound: s.sound + time }
 
   pure def reserve(s: Core, reserved: bool): Core = {
     val told = { ...s, reserved: reserved }
-    if (reserved and not(s.sealed)) told.end("failed", "microphone_failed") else told
+    if (reserved and not(s.sealed)) told.end("microphone_failed") else told
   }
 
   pure def understand(s: Core, id: int, clear: bool): Core =
     if (s.command != id) s
-    else if (not(clear) or not(s.sealed)) s.end("failed", "recognition_failed")
+    else if (not(clear) or not(s.sealed)) s.end("recognition_failed")
     else {
       ...s, command: 0, sealed: false, commandLeft: OFF, sound: 0,
       authority: "deciding", holder: id, questions: s.questions + 1,
@@ -173,11 +189,11 @@ module voice {
   pure def decide(s: Core, id: int, accepted: bool): Core =
     if (s.authority != "deciding" or s.holder != id) s
     else if (accepted) { ...s, authority: "running", runLeft: RUN, runs: s.runs + 1 }
-    else { ...s, authority: "none" }.tell(id, true, s.line, true)
+    else { ...s, authority: "none" }.tell(id, "check")
 
-  pure def finish(s: Core, id: int): Core =
+  pure def finish(s: Core, id: int, well: bool): Core =
     if (s.authority != "running" or s.holder != id) s
-    else { ...s, authority: "none", runLeft: OFF }.tell(id, true, s.line, true)
+    else { ...s, authority: "none", runLeft: OFF }.tell(id, if (well) "applied" else "check")
 
   pure def less(left: int, time: int): int = if (left < 0) OFF else if (left < time) 0 else left - time
 
@@ -185,11 +201,10 @@ module voice {
     ...s,
     programLeft: s.programLeft.less(time), holdLeft: s.holdLeft.less(time), awayLeft: s.awayLeft.less(time),
     commandLeft: s.commandLeft.less(time), runLeft: s.runLeft.less(time), listenLeft: s.listenLeft.less(time),
-    pendingLeft: s.pendingLeft.less(time),
   }
 
   pure def soonest(s: Core, most: int): int =
-    Set(s.programLeft, s.holdLeft, s.awayLeft, s.commandLeft, s.runLeft, s.listenLeft, s.pendingLeft)
+    Set(s.programLeft, s.holdLeft, s.awayLeft, s.commandLeft, s.runLeft, s.listenLeft)
       .filter(left => left >= 0).fold(most, (least, left) => if (left < least) left else least)
 
   pure def programAlarm(s: Core): Core =
@@ -202,14 +217,10 @@ module voice {
     val one = s.programAlarm()
     val two = if (one.holdLeft == 0) one.retire("turn_timeout") else one
     val three = if (two.awayLeft == 0) two.giveBack() else two
-    val four = if (three.commandLeft == 0) three.end("failed", "sealed_timeout") else three
+    val four = if (three.commandLeft == 0) three.end("sealed_timeout") else three
     val five = if (four.runLeft == 0) { ...four, runLeft: OFF, stops: four.stops + 1 } else four
     val six = if (five.listenLeft == 0) { ...five, listenLeft: OFF, phase: "idle" } else five
-    val seven =
-      if (six.pendingLeft != 0) six
-      else if (six.line) { ...six, pendingLeft: OFF, noticeUp: true, shows: six.shows + 1 }
-      else { ...six, pendingLeft: OFF }
-    seven.settle()
+    six.settle()
   }
 
   pure def advance(s: Core, time: int): Core =
@@ -231,13 +242,13 @@ module voice {
 
   action init = all {
     c' = {
-      wanted: "left", closing: false, line: true, reserved: false,
+      wanted: "left", closing: false, reserved: false,
       program: "starting", programLeft: START, launches: 1,
       stage: "starting", current: 0, holdLeft: OFF, heard: false, ready: false,
       away: false, awayLeft: OFF, listened: 0, command: 0, sealed: false, commandLeft: OFF, sound: 0,
       authority: "none", holder: 0, runLeft: OFF,
-      newest: 0, phase: "idle", listenLeft: OFF, pendingLeft: OFF, noticeUp: false, result: 0,
-      shows: 0, clears: 0, taps: 0, recognitions: 0, questions: 0, runs: 0, stops: 0,
+      last: 0, starts: Set(), newest: 0, phase: "idle", listenLeft: OFF, result: 0,
+      answered: 0, failed: false, written: false, sounds: 0, taps: 0, shows: 0, clears: 0, recognitions: 0, questions: 0, runs: 0, stops: 0,
     },
     made' = 0, unopened' = Set(), unheard' = Set(), undecided' = Set(), unfinished' = Set(), began' = 0,
   }
@@ -298,7 +309,7 @@ module voice {
 
   action microphoneEnds = {
     nondet reason = Set("microphone_failed", "microphone_interrupted").oneOf()
-    all { c.listened != 0, simply(if (c.records(c.listened)) c.end("failed", reason) else c) }
+    all { c.listened != 0, simply(if (c.records(c.listened)) c.end(reason) else c) }
   }
 
   action soundComes = {
@@ -330,8 +341,9 @@ module voice {
 
   action commandIsCarriedOut = {
     nondet id = unfinished.oneOf()
+    nondet well = Set(true, false).oneOf()
     all {
-      unfinished.size() > 0, made' = made, c' = c.finish(id), unfinished' = unfinished.exclude(Set(id)),
+      unfinished.size() > 0, made' = made, c' = c.finish(id, well), unfinished' = unfinished.exclude(Set(id)),
       unopened' = unopened, unheard' = unheard, undecided' = undecided, began' = began,
     }
   }
@@ -345,17 +357,12 @@ module voice {
     not(c.closing), simply((if (c.stage == "failed") c.want(c.wanted) else c).settle()),
   }
 
-  action captionsChange = {
-    nondet visible = Set(true, false).oneOf()
-    simply({ ...c, line: visible })
-  }
-
   action microphoneIsReserved = {
     nondet reserved = Set(true, false, false).oneOf()
     simply(c.reserve(reserved))
   }
 
-  action appCloses = all { not(c.closing), simply({ ...c, closing: true }.revoke().want("none").giveBack().settle()) }
+  action appCloses = all { not(c.closing), simply({ ...c, closing: true }.revoke("host_stopping").want("none").giveBack().settle()) }
 
   action timePasses = {
     nondet milliseconds = TIMES.oneOf()
@@ -368,19 +375,14 @@ module voice {
     handReaches, handReaches, buttonStillDown, gestureIsMeant, gestureIsMeant, gestureIsMeant, handLetsGo, handLetsGo,
     gestureEnds, controllerIsLost, microphoneOpens, microphoneOpens, microphoneOpens, microphoneEnds, soundComes,
     speechIsRecognized, speechIsRecognized, meaningIsDecided, meaningIsDecided, commandIsCarriedOut, settingChanges,
-    startsAgain, captionsChange, microphoneIsReserved, appCloses, timePasses,
+    startsAgain, microphoneIsReserved, appCloses, timePasses,
   }
 
   // One command after another, with only what belongs to a day of use.
   action busyStep = any {
     programStarts, handIsFree, handIsFree, handReaches, handReaches, gestureIsMeant, gestureIsMeant, microphoneOpens,
     microphoneOpens, handLetsGo, soundComes, speechIsRecognized, speechIsRecognized, meaningIsDecided, meaningIsDecided,
-    commandIsCarriedOut, controllerIsLost, captionsChange, timePasses,
-  }
-
-  action aMomentPasses = {
-    nondet milliseconds = TIMES.filter(time => time <= PENDING).oneOf()
-    simply(c.advance(milliseconds))
+    commandIsCarriedOut, controllerIsLost, timePasses,
   }
 
   // Commands that mostly get to their end, some of them while the one before still runs.
@@ -388,7 +390,7 @@ module voice {
     programStarts, handIsFree, all { unfinished.size() < 2, handReaches }, all { unopened.size() > 0, microphoneOpens },
     all { c.heard, gestureIsMeant }, all { c.heard, gestureIsMeant }, all { c.ready, handLetsGo },
     all { c.sealed, speechIsRecognized }, all { c.authority == "deciding", meaningIsDecided },
-    all { c.authority == "deciding", meaningIsDecided }, commandIsCarriedOut, all { c.sealed, aMomentPasses },
+    all { c.authority == "deciding", meaningIsDecided }, commandIsCarriedOut, all { c.sealed, timePasses },
     all { c.authority == "running", c.stage == "candidate", gestureEnds },
   }
 
@@ -402,7 +404,13 @@ module voice {
   val reservedIsFree = c.reserved implies (c.command == 0 or c.sealed)
   val nothingOldRuns = c.authority != "none" implies c.holder == began
   val oldStaysSilent = c.result <= c.newest and (c.phase == "listening" implies c.newest == began)
-  val failedIsEmpty = not(c.isListed()) implies (c.command == 0 and c.authority == "none")
+  val failedIsEmpty = not(c.isListed()) implies and {
+    c.command == 0,
+    c.authority == "none" or (c.authority == "running" and c.runLeft == OFF),
+  }
+  val wordsFollowFailures = and {
+    c.written implies c.failed, c.shows <= c.taps, c.clears <= c.shows, c.taps <= c.sounds,
+  }
   val stillDownIsNoCommand = c.isHolding() implies c.current == made
   val silenceEnds = and {
     c.program == "starting" implies c.programLeft > 0,
@@ -417,7 +425,7 @@ module voice {
 
   val safe = and {
     holdStaysPrivate, microphoneComesBack, reservedIsFree, nothingOldRuns, oldStaysSilent, failedIsEmpty,
-    stillDownIsNoCommand, silenceEnds, inOrder, offIsEmpty, closedIsOff,
+    wordsFollowFailures, stillDownIsNoCommand, silenceEnds, inOrder, offIsEmpty, closedIsOff,
   }
 
   val hasRun = c.authority == "none" and c.result != 0 and c.runs > 1
@@ -427,14 +435,14 @@ module voice {
 
 module real {
   import voice(
-    START = 5000, STOP = 1000, HOLD = 6000, GRACE = 250, RECOGNIZE = 90000, RUN = 60000, PENDING = 1000,
+    START = 5000, STOP = 1000, HOLD = 6000, GRACE = 250, RECOGNIZE = 90000, RUN = 60000,
     LISTENING = 20000, SOUNDS = Set(500, 2500, 6000), TIMES = Set(100, 100, 700, 1000, 5000, 6000, 20000, 60000)
   ).*
 }
 
 module small {
   import voice(
-    START = 2, STOP = 1, HOLD = 2, GRACE = 1, RECOGNIZE = 3, RUN = 3, PENDING = 1, LISTENING = 2,
+    START = 2, STOP = 1, HOLD = 2, GRACE = 1, RECOGNIZE = 3, RUN = 3, LISTENING = 2,
     SOUNDS = Set(1), TIMES = Set(1, 2)
   ).*
 }

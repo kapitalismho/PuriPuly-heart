@@ -131,7 +131,8 @@ fn the_first_message_is_that_of_python() {
             line.headers[AUTHORIZATION],
             *case["headers"]["Authorization"].as_str().unwrap()
         );
-        let Frame::Text(hello) = run_task(&service.wishes(channel, &source), "task") else {
+        let wishes = service.wishes(channel, &service.hotwords, &source);
+        let Frame::Text(hello) = run_task(&wishes, "task") else {
             panic!("the first message is text");
         };
         let hello: Value = serde_json::from_str(&hello).unwrap();

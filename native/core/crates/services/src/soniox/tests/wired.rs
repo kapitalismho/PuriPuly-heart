@@ -200,7 +200,7 @@ async fn the_line_itself_does_not_ping_as_in_python() {
     let server = StandIn::new().await;
     let source = SourceLanguage::Fixed("en".into());
     let (_, line, _) = service(&server)
-        .prepare(Channel::Own, false, &source)
+        .prepare(Channel::Own, None, &source)
         .unwrap();
     assert_eq!(notices_silence(&line).await, None);
 }

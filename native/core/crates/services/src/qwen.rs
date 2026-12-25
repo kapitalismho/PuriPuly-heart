@@ -58,7 +58,12 @@ impl Qwen {
         )
     }
 
-    fn at(http: HttpClients, endpoint: String, key: Secret, hotwords: Vec<String>) -> Self {
+    pub(crate) fn at(
+        http: HttpClients,
+        endpoint: String,
+        key: Secret,
+        hotwords: Vec<String>,
+    ) -> Self {
         Self {
             http,
             endpoint,
@@ -67,12 +72,30 @@ impl Qwen {
         }
     }
 
-    fn wishes(&self, channel: Channel, source: &SourceLanguage) -> Wishes {
+    fn wishes(&self, channel: Channel, words: &[String], source: &SourceLanguage) -> Wishes {
         Wishes {
             channel,
             hints: language::hints(source, MOST_HINTS, language::qwen_audio),
-            hotwords: self.hotwords.clone(),
+            hotwords: words.to_vec(),
         }
+    }
+
+    fn listen(
+        &self,
+        channel: Channel,
+        words: &[String],
+        recognizer: &Recognizer,
+        clock: Clock,
+    ) -> Session {
+        let wishes = self.wishes(channel, words, &recognizer.source);
+        let machine = Machine::new(wishes, &Uuid::new_v4().simple().to_string());
+        let line = self.line();
+        Session::start(async move |orders, news| match line {
+            Ok((line, url)) => run(machine, &line, &url, orders, &news, clock).await,
+            Err(refusal) => {
+                let _ = news.send(News::Lost(refusal));
+            }
+        })
     }
 
     fn line(&self) -> Result<(Line, Url), Refusal> {
@@ -126,15 +149,17 @@ impl Service for Qwen {
     }
 
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
-        let wishes = self.wishes(channel, &recognizer.source);
-        let machine = Machine::new(wishes, &Uuid::new_v4().simple().to_string());
-        let line = self.line();
-        Session::start(async move |orders, news| match line {
-            Ok((line, url)) => run(machine, &line, &url, orders, &news, clock).await,
-            Err(refusal) => {
-                let _ = news.send(News::Lost(refusal));
-            }
-        })
+        self.listen(channel, &self.hotwords, &recognizer, clock)
+    }
+
+    fn open_command(
+        &self,
+        channel: Channel,
+        recognizer: Arc<Recognizer>,
+        clock: Clock,
+        words: Arc<[String]>,
+    ) -> Session {
+        self.listen(channel, &words, &recognizer, clock)
     }
 }
 

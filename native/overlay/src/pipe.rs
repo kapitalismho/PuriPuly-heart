@@ -20,14 +20,13 @@ use crate::runtime_diagnostics::NativeFailure;
 use crate::state::{
     NativeFreshRenderGenerations, NativeQuietTailEpisode, NativeQuietTailEpisodes,
     NativeQuietTailPhase, OverlayPresentationBlock, OverlayPresentationBlockVariant,
-    OverlayPresentationCalibration, OverlayPresentationSnapshot, OverlayPrivateNotice,
+    OverlayPresentationCalibration, OverlayPresentationSnapshot,
     SemanticRetirementFrontier,
 };
 
 pub(crate) struct Pipe {
     messages: mpsc::Receiver<Result<ToRenderer, BridgeError>>,
     output: Box<dyn Write + Send>,
-    notices: u64,
     logged_status: String,
 }
 
@@ -59,7 +58,6 @@ impl Pipe {
         Self {
             messages,
             output: Box::new(output),
-            notices: 0,
             logged_status: String::new(),
         }
     }
@@ -99,8 +97,6 @@ impl Pipe {
             ToRenderer::Scene(scene) => {
                 Ok(BridgeIncoming::Snapshot(Arc::unwrap_or_clone(scene).into()))
             }
-            ToRenderer::Notice(notice) => Ok(self.notice(Some(notice.text), notice.ttl_ms)),
-            ToRenderer::ClearNotice => Ok(self.notice(None, 0)),
             ToRenderer::Start(_)
             | ToRenderer::Bounds(_)
             | ToRenderer::Look(_)
@@ -108,15 +104,6 @@ impl Pipe {
                 "message does not apply to SteamVR captions".into(),
             )),
         }
-    }
-
-    fn notice(&mut self, text: Option<String>, ttl_ms: u64) -> BridgeIncoming {
-        self.notices += 1;
-        BridgeIncoming::PrivateNotice(OverlayPrivateNotice {
-            revision: self.notices,
-            text,
-            ttl_ms,
-        })
     }
 
     pub(crate) fn ready(&mut self) -> Result<(), BridgeError> {
@@ -411,9 +398,8 @@ mod tests {
             for line in BufReader::new(from_child).lines() {
                 let message: Value = serde_json::from_str(&line.unwrap()).unwrap();
                 if message == json!({"type": "applied", "scene": 4}) {
-                    let notice = json!({"type": "notice", "text": "hello", "ttl_ms": 500});
                     let next = scene(5, "two");
-                    writeln!(to_child.as_mut().unwrap(), "{notice}\n{next}").unwrap();
+                    writeln!(to_child.as_mut().unwrap(), "{next}").unwrap();
                 } else if message == json!({"type": "applied", "scene": 5}) && !quit {
                     to_child = None;
                 }

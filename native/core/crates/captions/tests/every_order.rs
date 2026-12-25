@@ -13,9 +13,7 @@ use puripuly_captions::{
     Cause, Command, Content, Guide, GuideRequest, Lifecycle, ReadingSpan, Settings, Target,
     TextScale,
 };
-use puripuly_messages::renderer::{
-    FailureReason, FromRenderer, Notice, RendererFailure, StopReason,
-};
+use puripuly_messages::renderer::{FailureReason, FromRenderer, RendererFailure, StopReason};
 
 const HEALTHY_MS: i64 = 60_000;
 const LIMIT: usize = 1_000_000;
@@ -517,7 +515,6 @@ enum Happening {
     Target(Target),
     Compatibility(bool),
     Moved(f64),
-    Notice,
     NotStarted(Cause),
     Ready,
     Applied,
@@ -574,10 +571,6 @@ impl House {
                 house.settings.calibration.offset_x = to;
                 Event::Command(Command::Configure(house.settings.clone()))
             }
-            Happening::Notice => Event::Notice(Some(Notice {
-                text: "note".into(),
-                ttl_ms: 1_000,
-            })),
             Happening::NotStarted(cause) => {
                 let child = alive
                     .as_ref()
@@ -655,15 +648,6 @@ impl House {
         if matches!(happening, Happening::Stopped) && running {
             assert!(!status.wanted && status.cause == self.machine.status().cause);
         }
-        let notices = effects
-            .iter()
-            .filter(|effect| matches!(effect, Effect::Notice(_)))
-            .count();
-        let takes = matches!(happening, Happening::Notice)
-            && alive.is_some_and(|child| {
-                child.ready && !child.ending && child.target == Target::SteamVr
-            });
-        assert_eq!(notices, usize::from(takes), "{happening:?}");
         house.check(happening);
         Some(house)
     }
@@ -698,7 +682,7 @@ impl House {
                     child.ending = true;
                     child.killed = true;
                 }
-                Effect::Notice(_) | Effect::Move(_) | Effect::Look(_) | Effect::Interaction(_) => {
+                Effect::Move(_) | Effect::Look(_) | Effect::Interaction(_) => {
                     assert!(self.child.as_ref().is_some_and(|child| !child.ending));
                 }
                 Effect::Failed(_) | Effect::Read(_) | Effect::Report(_) => {}
@@ -770,7 +754,6 @@ fn a_renderer_is_supervised_in_every_order() {
         Happening::Compatibility(false),
         Happening::Moved(0.0),
         Happening::Moved(1.0),
-        Happening::Notice,
         Happening::NotStarted(Cause::MissingExecutable),
         Happening::NotStarted(Cause::SteamVrNotRunning),
         Happening::Ready,

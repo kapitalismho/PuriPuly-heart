@@ -20,7 +20,8 @@ fn requests_are_those_of_python() {
             Secret::new("test-key"),
             HttpClients::new(),
         );
-        let url = service.url(samples::channel(&case), &samples::source(&case));
+        let words = &service.vocabulary;
+        let url = service.url(samples::channel(&case), words, &samples::source(&case));
         assert_eq!(url.as_str(), case["sent"]["url"], "{case}");
         let headers = headers(&service.key).unwrap();
         let sent = case["sent"]["headers"]["authorization"].as_str().unwrap();

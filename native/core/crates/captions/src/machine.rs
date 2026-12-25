@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use puripuly_base::{Channel, Piece, Seen, Time, Turn, TurnId};
-use puripuly_messages::renderer::{Calibration, FromRenderer, InteractionMode, Notice};
+use puripuly_messages::renderer::{Calibration, FromRenderer, InteractionMode};
 
 use crate::retry::Retry;
 use crate::stage::{Picture, Stage, StageEffect, StageEvent};
@@ -39,7 +39,6 @@ pub enum Event {
     PiecesStopped,
     Guide(GuideRequest, Guide),
     GuidesChanged,
-    Notice(Option<Notice>),
     NotStarted(Cause),
     Renderer(FromRenderer),
     Exited(Exit),
@@ -88,7 +87,6 @@ pub struct Frame {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Start(Launch),
-    Notice(Option<Notice>),
     Move(Place),
     Look(WindowLook),
     Interaction(InteractionMode),
@@ -227,11 +225,6 @@ impl Machine {
                 self.stage(now, StageEvent::Guide(request, guide), &mut effects)
             }
             Event::GuidesChanged => self.stage(now, StageEvent::GuidesChanged, &mut effects),
-            Event::Notice(notice) => {
-                if self.ready_on(Target::SteamVr) {
-                    effects.push(Effect::Notice(notice));
-                }
-            }
             Event::NotStarted(cause) => {
                 if matches!(self.phase, Phase::Ending { .. }) {
                     self.exited(now, Exit::Code(None), &mut effects);

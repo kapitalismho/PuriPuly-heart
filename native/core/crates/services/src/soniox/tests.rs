@@ -45,15 +45,16 @@ fn open(machine: &mut machine::Soniox) {
 #[test]
 fn requests_are_those_of_python() {
     for case in values("soniox/requests.json") {
+        let words = samples::vocabulary(&case);
         let service = Soniox::new(
             serde_json::from_value(case["settings"].clone()).unwrap(),
-            samples::vocabulary(&case),
+            words.clone(),
             Secret::new("test-key"),
             HttpClients::new(),
         );
         let sent = &case["sent"];
         let source = samples::source(&case);
-        let command = case["command"] == true;
+        let command = (case["command"] == true).then_some(&words[..]);
         let greeting = service.greeting(samples::channel(&case), command, &source);
         assert_eq!(greeting, sent["first"], "{case}");
         assert_eq!(service.endpoint(), sent["url"]);

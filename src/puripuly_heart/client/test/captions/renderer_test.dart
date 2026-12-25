@@ -20,8 +20,6 @@ void main() {
       ToRendererStart,
       ToRendererScene,
       ToRendererScene,
-      ToRendererNotice,
-      ToRendererClearNotice,
       ToRendererBounds,
       ToRendererLook,
       ToRendererInteraction,

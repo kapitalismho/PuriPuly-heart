@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use puripuly_base::paths;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, Command};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
@@ -87,6 +87,7 @@ pub(crate) enum Order {
         id: u64,
         channel: &'static str,
         language: Option<Arc<str>>,
+        words: Arc<[String]>,
         sound: Sound,
     },
     Cancel(u64),
@@ -348,10 +349,10 @@ async fn run(plan: Plan, mut orders: UnboundedReceiver<Order>, news: UnboundedSe
                         }
                     }
                 }
-                Some(Order::Decode { id, channel, language, sound }) => {
+                Some(Order::Decode { id, channel, language, words, sound }) => {
                     let samples = sound.len();
                     let head = if is_kanaria {
-                        json!({"type": "recognize", "id": id, "samples": samples}).to_string()
+                        kanaria_task(id, samples, &words)
                     } else {
                         text(&ToSpeech::Recognize {
                             id,
@@ -437,11 +438,20 @@ fn kanaria_arguments(model: &Path, program: &Path, with_words: bool) -> Vec<OsSt
 }
 
 fn hotwords(words: &[Arc<str>]) -> String {
-    let entries: Vec<_> = words
-        .iter()
-        .map(|word| json!({"surface": word, "readings": catalog::readings(word)}))
-        .collect();
+    let entries: Value = words.iter().map(|word| hotword(word)).collect();
     json!({"type": "hotwords", "entries": entries}).to_string()
+}
+
+fn hotword(word: &str) -> Value {
+    json!({"surface": word, "readings": catalog::readings(word)})
+}
+
+fn kanaria_task(id: u64, samples: usize, words: &[String]) -> String {
+    let mut task = json!({"type": "recognize", "id": id, "samples": samples});
+    if !words.is_empty() {
+        task["hotwords"] = words.iter().map(|word| hotword(word)).collect();
+    }
+    task.to_string()
 }
 
 fn text(message: &ToSpeech) -> String {
@@ -557,6 +567,14 @@ mod tests {
         assert_eq!(
             hotwords(&["カナリア".into(), "漢字".into()]),
             r#"{"type":"hotwords","entries":[{"surface":"カナリア","readings":["かなりあ"]},{"surface":"漢字","readings":[]}]}"#
+        );
+        assert_eq!(
+            kanaria_task(3, 16, &[]),
+            r#"{"type":"recognize","id":3,"samples":16}"#
+        );
+        assert_eq!(
+            kanaria_task(3, 16, &["マイク".into()]),
+            r#"{"type":"recognize","id":3,"samples":16,"hotwords":[{"surface":"マイク","readings":["まいく"]}]}"#
         );
     }
 }

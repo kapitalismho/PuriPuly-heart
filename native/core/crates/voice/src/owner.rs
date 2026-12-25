@@ -3,15 +3,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use puripuly_audio::Sounds;
 use puripuly_audio::microphone::{Hold, Purpose};
-use puripuly_base::Clock;
 use puripuly_base::speech::{Arrival, Piece, SoundSource};
+use puripuly_base::{Clock, Time, paths};
 use puripuly_child::{Child, End, Manner, News};
 use puripuly_listening::Tools;
-use puripuly_messages::Message;
 use puripuly_secrets::SecretStore;
 use puripuly_settings::Settings;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, watch};
 use tokio::task::{AbortHandle, spawn_blocking};
@@ -20,6 +20,7 @@ use uuid::Uuid;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 
 use crate::decide::{Addresses, Decider, TrialKeys};
+use crate::journal::{Entry, Journal, Trial};
 use crate::machine::{CLEANUP_FAILED, Effect, Event, Machine, Microphone};
 use crate::plan::{Decision, Plan, Reason, Receipt, Said, Turn, Verdict};
 use crate::program::Program;
@@ -35,18 +36,14 @@ const CHILD: Manner = Manner {
     log: log::Level::Info,
 };
 
-pub trait Line: Send + Sync + 'static {
-    fn ready(&self) -> bool;
-    fn show(&self, parts: &[Message], ttl_ms: u64);
-    fn clear(&self);
-}
+pub type Record = Box<dyn Fn(Option<&str>, &str) + Send + Sync>;
 
 pub struct Setup {
     pub settings: watch::Receiver<Arc<Settings>>,
     pub tools: Tools,
     pub secrets: SecretStore,
     pub trial_keys: Arc<dyn TrialKeys>,
-    pub line: Arc<dyn Line>,
+    pub record: Record,
     pub program: Program,
 }
 
@@ -70,6 +67,7 @@ enum Told {
     Microphone(Turn, Microphone),
     Sound(Turn, Piece),
     Recognized(Turn, Result<Said, Reason>),
+    Tried(Turn, Trial),
     Decided(Turn, Decision),
     Interpreted(u64, Decision),
 }
@@ -102,7 +100,9 @@ pub fn start(setup: Setup) -> (VoiceHandle, UnboundedReceiver<Report>) {
         tools: setup.tools,
         secrets: setup.secrets,
         decider: Arc::new(decider),
-        line: setup.line,
+        record: setup.record,
+        journal: Journal::default(),
+        sounds: None,
         program: setup.program,
         child: None,
         hold: None,
@@ -218,7 +218,9 @@ struct Owner {
     tools: Tools,
     secrets: SecretStore,
     decider: Arc<Decider>,
-    line: Arc<dyn Line>,
+    record: Record,
+    journal: Journal,
+    sounds: Option<Sounds>,
     program: Program,
     child: Option<(Uuid, Child<&'static str>)>,
     hold: Option<Hold>,
@@ -316,7 +318,11 @@ impl Owner {
                 self.handle(Event::MicrophoneReserved(reserved));
                 let _ = answer.send(());
             }
-            Request::CarriedOut(turn, receipt) => self.handle(Event::CarriedOut(turn, receipt)),
+            Request::CarriedOut(turn, receipt) => {
+                let entry = self.journal.carried_out(self.clock.now(), turn, &receipt);
+                self.write_down(Some(entry));
+                self.handle(Event::CarriedOut(turn, receipt));
+            }
             Request::Interpret(transcript, answer) => self.interpret(transcript, answer),
             Request::Close(_) => {}
         }
@@ -332,9 +338,12 @@ impl Owner {
         self.answer_asked(Verdict::Cancelled("superseded".into()));
         self.questions_asked += 1;
         let number = self.questions_asked;
-        let work = self.decide(transcript.into(), move |decision| {
-            Told::Interpreted(number, decision)
-        });
+        let (decider, tell) = (self.decider.clone(), self.tell.clone());
+        let work = async move {
+            let decision = decider.decide(transcript.into(), &|_| {}).await;
+            let _ = tell.send(Told::Interpreted(number, decision));
+        };
+        let work = tokio::spawn(work).abort_handle();
         self.asked = Some(Asked {
             number,
             answer,
@@ -349,14 +358,14 @@ impl Owner {
         }
     }
 
-    fn decide(
-        &self,
-        transcript: Arc<str>,
-        told: impl FnOnce(Decision) -> Told + Send + 'static,
-    ) -> AbortHandle {
+    fn decide(&self, turn: Turn, transcript: Arc<str>) -> AbortHandle {
         let (decider, tell) = (self.decider.clone(), self.tell.clone());
         let work = async move {
-            let _ = tell.send(told(decider.decide(transcript).await));
+            let tried = |trial| {
+                let _ = tell.send(Told::Tried(turn, trial));
+            };
+            let decision = decider.decide(transcript, &tried).await;
+            let _ = tell.send(Told::Decided(turn, decision));
         };
         tokio::spawn(work).abort_handle()
     }
@@ -397,6 +406,7 @@ impl Owner {
             Told::Microphone(turn, news) => self.handle(Event::Microphone(turn, news)),
             Told::Sound(turn, piece) => {
                 if self.machine.takes_sound(turn) {
+                    self.journal.sound(turn, &piece.samples);
                     let samples = piece.samples.len();
                     self.handle(Event::Microphone(turn, Microphone::Sound(samples)));
                     if let Some((_, sound)) = self.sound.as_ref().filter(|(of, _)| *of == turn) {
@@ -405,6 +415,7 @@ impl Owner {
                 }
             }
             Told::Recognized(turn, result) => self.handle(Event::Recognized(turn, result)),
+            Told::Tried(turn, trial) => self.journal.tried(turn, trial),
             Told::Decided(turn, decision) => self.handle(Event::Decided(turn, decision)),
             Told::Interpreted(number, decision) => {
                 if let Some(asked) = self.asked.take_if(|asked| asked.number == number) {
@@ -416,12 +427,8 @@ impl Owner {
 
     fn handle(&mut self, event: Event) {
         let now = self.clock.now();
-        let mut effects = self
-            .machine
-            .on_event(now, Event::LineVisible(self.line.ready()));
-        effects.extend(self.machine.on_event(now, event));
-        for effect in effects {
-            self.carry_out(effect);
+        for effect in self.machine.on_event(now, event) {
+            self.carry_out(now, effect);
         }
         let status = self.machine.status();
         if self.machine.settled() {
@@ -438,7 +445,7 @@ impl Owner {
         });
     }
 
-    fn carry_out(&mut self, effect: Effect) {
+    fn carry_out(&mut self, now: Time, effect: Effect) {
         match effect {
             Effect::Launch(session, hand) => {
                 let program = self.program.clone();
@@ -455,11 +462,17 @@ impl Owner {
                     child.kill();
                 }
             }
-            Effect::Cue(cue) => {
-                let haptics = self.settings.borrow().intent.voice_input.haptics;
-                if let Some((_, child)) = self.child.as_ref().filter(|_| haptics) {
-                    child.tell(json!({"type": "haptic", "cue": cue.as_str()}).to_string());
+            Effect::Sound(cue) => self.play(cue.as_str()),
+            Effect::Pulse(cue) => {
+                if self.settings.borrow().intent.voice_input.haptics {
+                    self.tell_program(&json!({"type": "haptic", "cue": cue.pulse()}));
                 }
+            }
+            Effect::Write(text) => {
+                let settings = self.settings.borrow().clone();
+                let locale = &settings.intent.ui.locale;
+                let lines = text.map_or_else(Vec::new, |text| text.lines(locale));
+                self.tell_program(&json!({"type": "notice", "lines": lines, "locale": locale}));
             }
             Effect::TakeMicrophone => {
                 self.hold
@@ -470,6 +483,8 @@ impl Owner {
             Effect::Recognize(turn) => {
                 if let Some((_, recording)) = self.recording.take_if(|(of, _)| *of == turn) {
                     let settings = self.settings.borrow().clone();
+                    self.journal
+                        .recognizer(turn, settings.intent.stt.provider.as_str());
                     let recognizing = recognize(
                         self.tools.clone(),
                         settings,
@@ -495,25 +510,55 @@ impl Owner {
                     work.abort();
                 }
             }
-            Effect::Decide(turn, Said(transcript)) => {
-                let told = move |decision| Told::Decided(turn, decision);
-                self.deciding = Some(self.decide(transcript, told));
+            Effect::Decide(turn, said) => {
+                self.journal.heard(turn, &said);
+                self.deciding = Some(self.decide(turn, said.0));
             }
             Effect::StopDeciding => {
                 if let Some(work) = self.deciding.take() {
                     work.abort();
                 }
             }
-            Effect::Show(notice) => self.line.show(&notice.parts, notice.ttl_ms),
-            Effect::ClearNotice => self.line.clear(),
             Effect::Began(turn) => {
                 self.answer_asked(Verdict::Cancelled("superseded".into()));
                 self.report(Report::Began(turn));
             }
-            Effect::Happened(happened) => self.report(Report::Happened(happened)),
-            Effect::Run(plan) => self.report(Report::Run(plan)),
+            Effect::Happened(happened) => {
+                let entry = match &happened {
+                    Happened::Command(last) => self.journal.command(now, last),
+                    Happened::Decision(last) => self.journal.decision(now, last),
+                };
+                self.write_down(entry);
+                self.report(Report::Happened(happened));
+            }
+            Effect::Run(plan) => {
+                self.journal.runs(plan.turn, &plan.wanted.omissions);
+                self.report(Report::Run(plan));
+            }
             Effect::Stop(turn, reason) => self.report(Report::Stop { turn, reason }),
             Effect::Note(note) => log_lines::write(&note),
+        }
+    }
+
+    fn play(&mut self, name: &'static str) {
+        let settings = self.settings.borrow();
+        let voice = &settings.intent.voice_input;
+        if !voice.sound_muted && voice.sound_volume > 0 {
+            let start = || Sounds::start(paths::shared_data().join("voice_input").join("sounds"));
+            let sounds = self.sounds.get_or_insert_with(start);
+            sounds.play(name, voice.sound_volume);
+        }
+    }
+
+    fn tell_program(&self, message: &Value) {
+        if let Some((_, child)) = &self.child {
+            child.tell(message.to_string());
+        }
+    }
+
+    fn write_down(&self, entry: Option<Entry>) {
+        if let Some(Entry { heard, facts }) = entry {
+            (self.record)(heard.as_ref().map(|said| &*said.0), &facts);
         }
     }
 

@@ -13,6 +13,7 @@ use puripuly_settings::Settings;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::timeout;
 
+use crate::hints::command_words;
 use crate::machine::HOLD_MS;
 use crate::plan::{Reason, Said};
 
@@ -24,23 +25,27 @@ const SEGMENT: SegmentId = SegmentId {
     number: 1,
 };
 
-struct ForCommand(Arc<dyn Service>);
+pub(crate) struct ForCommand {
+    pub service: Arc<dyn Service>,
+    pub words: Arc<[String]>,
+}
 
 impl Service for ForCommand {
     fn provider(&self) -> &str {
-        self.0.provider()
+        self.service.provider()
     }
 
     fn terms(&self, channel: Channel) -> Terms {
-        self.0.terms(channel)
+        self.service.terms(channel)
     }
 
     fn open(&self, channel: Channel, recognizer: Arc<Recognizer>, clock: Clock) -> Session {
-        self.0.open_command(channel, recognizer, clock)
+        self.service
+            .open_command(channel, recognizer, clock, self.words.clone())
     }
 
     fn left(&self, channel: Channel, returning: bool) {
-        self.0.left(channel, returning);
+        self.service.left(channel, returning);
     }
 }
 
@@ -57,19 +62,23 @@ pub async fn recognize(
         return Err(UNUSABLE);
     };
     let service = tools.service(Channel::Own, description, keys);
+    let service = ForCommand {
+        service,
+        words: command_words(&settings, &description.vocabulary).into(),
+    };
     let recognizer = Arc::new(recognizer(description, 0));
     recognize_with(service, recognizer, sound, tools.clock, plan.hearer.loads()).await
 }
 
 pub(crate) async fn recognize_with(
-    service: Arc<dyn Service>,
+    service: ForCommand,
     recognizer: Arc<Recognizer>,
     sound: UnboundedReceiver<Piece>,
     clock: Clock,
     loads: bool,
 ) -> Result<Said, Reason> {
     let (recognition, recognized) = recognition::start(Channel::Own, clock);
-    recognition.choose(recognizer, Arc::new(ForCommand(service)));
+    recognition.choose(recognizer, Arc::new(service));
     recognition.start();
     let text = transcribe(&recognition, recognized, sound, clock, loads).await;
     tokio::spawn(recognition.close());

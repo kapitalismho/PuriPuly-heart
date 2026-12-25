@@ -18,6 +18,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::{Instant, timeout_at};
 
 use crate::answer::{self, Answered};
+use crate::journal::Trial;
 use crate::local::{self, Slot};
 use crate::plan::{Decision, Reason, Verdict, Wanted, valid_transcript};
 use crate::questions::{self, Service};
@@ -62,6 +63,8 @@ impl Default for Addresses {
         }
     }
 }
+
+pub type Tried<'a> = &'a (dyn Fn(Trial) + Sync);
 
 pub struct Decider {
     pub settings: watch::Receiver<Arc<Settings>>,
@@ -121,7 +124,7 @@ fn accepted(route: &'static str, wanted: Wanted) -> Decision {
 }
 
 impl Decider {
-    pub async fn decide(&self, transcript: Arc<str>) -> Decision {
+    pub async fn decide(&self, transcript: Arc<str>, tried: Tried<'_>) -> Decision {
         let end = Instant::now() + BUDGET;
         if !valid_transcript(&transcript) {
             return rejected(None, "invalid_transcript");
@@ -138,7 +141,9 @@ impl Decider {
             Ok(Err(reason)) => return rejected(Some("local"), reason),
             Err(_) => return unavailable(None, "classifier_failed"),
         }
-        let decision = self.ask_services(&settings, &transcript, &slots, end).await;
+        let decision = self
+            .ask_services(&settings, &transcript, &slots, end, tried)
+            .await;
         if Instant::now() >= end {
             return unavailable(decision.route, "deadline");
         }
@@ -151,6 +156,7 @@ impl Decider {
         transcript: &str,
         slots: &[Slot],
         end: Instant,
+        tried: Tried<'_>,
     ) -> Decision {
         let gemini = verified(settings, VerifiedProvider::Gemini, names::GEMINI).is_some();
         let services: &[_] = if gemini {
@@ -161,11 +167,22 @@ impl Decider {
         let mut last = unavailable(None, "connect_voice_classifier");
         for service in services {
             let route = service.route();
+            let began = Instant::now();
             let until = match service {
-                Service::OpenRouter if gemini => end.min(Instant::now() + OPENROUTER_BEFORE_GEMINI),
+                Service::OpenRouter if gemini => end.min(began + OPENROUTER_BEFORE_GEMINI),
                 _ => end,
             };
             let asked = timeout_at(until, self.ask(*service, settings, transcript, slots)).await;
+            tried(Trial {
+                route,
+                outcome: match &asked {
+                    Ok(Ok(_)) => "accepted",
+                    Ok(Err(Stop::Rejected(reason) | Stop::Unavailable(reason))) => reason,
+                    Ok(Err(Stop::Skipped)) => "no_key",
+                    Err(_) => "route_timeout",
+                },
+                took_ms: (began.elapsed().as_secs_f64() * 1000.0).round() as u64,
+            });
             last = match asked {
                 Ok(Ok(wanted)) => return accepted(route, wanted),
                 Ok(Err(Stop::Rejected(reason))) => return rejected(Some(route), reason),

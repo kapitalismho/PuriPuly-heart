@@ -6,7 +6,11 @@ python scripts/protocol/export_voice.py --check    compare with the files alread
 phrases.json    what a sentence means without asking a service, and the presets it names
 requests.json   what is sent to each service, byte for byte
 answers.json    what a service's answer means for a sentence, and what a broken answer is
-feedback.json   what a finished command shows, taps and leaves in the settings
+feedback.json   how a finished command sounds, what the wrist shows the first and the second time
+                it fails, and what stays in the settings
+log.json        what the log keeps of a command
+hints.json      the words the recognition of a command expects
+sounds.json     the checksum of each sound at each volume
 gestures.json   what the lines of the controller program do, with the clock and the microphone
 """
 
@@ -628,17 +632,10 @@ def observing(chance: random.Random) -> dict[str, Any]:
 def feedback() -> dict[str, Any]:
     from functools import partial
 
-    from puripuly_heart.app.services.voice_feedback import (
-        capture_feedback,
-        execution_feedback,
-        voice_result,
-    )
+    from puripuly_heart.app.services.voice_feedback import VoiceFeedbackOwner, voice_result
     from puripuly_heart.core.i18n import t_for_locale
 
     localize = partial(t_for_locale, "en")
-
-    def shown(made: Any) -> Any:
-        return [made.cue, made.notice, made.notice and round(made.ttl_s * 1000)]
 
     def left(made: Any) -> Any:
         return (
@@ -647,37 +644,261 @@ def feedback() -> dict[str, Any]:
             else [[[li.text, li.kind, li.reason] for li in made.lines], made.note]
         )
 
+    def answer(event: dict[str, Any], made: dict[str, Any] | None) -> list[Any]:
+        cues: list[str] = []
+        texts: list[list[str]] = []
+        owner = VoiceFeedbackOwner(
+            receipt=lambda _operation: made,
+            show=lambda lines: texts.append(list(lines)),
+            cues=(cues.append,),
+            localize=localize,
+        )
+        shown = []
+        for turn in (1, 2):
+            texts.clear()
+            owner.observe({"session": "s", "epoch": 1, "turn": turn, "terminal": True, **event})
+            shown.append(texts[0] if texts else [])
+        return [cues[0] if cues else None, *shown, left(voice_result(event, made, localize))]
+
     chance = random.Random(722)
     receipts = []
     for _ in range(300):
         made = receipt(chance)
         event = {"kind": "execution", **made}
-        receipts.append(
-            {
-                "receipt": made,
-                "seen": shown(execution_feedback(made, line_visible=True, localize=localize)),
-                "unseen": shown(execution_feedback(made, line_visible=False, localize=localize)),
-                "left": left(voice_result(event, made, localize)),
-            }
-        )
+        receipts.append({"receipt": made, "answer": answer(event, made)})
     ends = []
     for kind, status in (
         ("cancelled", None),
         ("failed", None),
         ("decision", "rejected"),
         ("decision", "unavailable"),
+        ("decision", "cancelled"),
     ):
         for reason in REASONS:
             event = {"kind": kind, "status": status, "reason": reason}
-            ends.append(
-                {
-                    **event,
-                    "seen": shown(capture_feedback(event, line_visible=True, localize=localize)),
-                    "unseen": shown(capture_feedback(event, line_visible=False, localize=localize)),
-                    "left": left(voice_result(event, None, localize)),
-                }
-            )
+            ends.append({**event, "answer": answer(event, None)})
     return {"receipts": receipts, "ends": ends}
+
+
+def log() -> list[dict[str, Any]]:
+    from puripuly_heart.app.services.voice_command_log import VoiceCommandLog
+    from puripuly_heart.core.voice_input.authority import VoiceInputIdentity
+    from puripuly_heart.core.voice_input.capture import VoiceCommandOutcome
+    from puripuly_heart.core.voice_input.decision import (
+        DecisionResult,
+        DecisionStatus,
+        RouteTrial,
+        VoiceDecisionOutcome,
+    )
+    from puripuly_heart.core.voice_input.recognition import CommandRecording
+
+    def ready(turn: int, at: int = 1_000) -> dict[str, Any]:
+        return {"kind": "capture_ready", "turn": turn, "at_ms": at}
+
+    def ended(turn: int, sound: list[list[float]]) -> dict[str, Any]:
+        return {
+            "kind": "capture_ended",
+            "turn": turn,
+            "at_ms": 2_500,
+            "recognizer": "soniox",
+            "sound": sound,
+        }
+
+    def heard(turn: int, text: str) -> dict[str, Any]:
+        return {"kind": "transcript_ready", "turn": turn, "at_ms": 2_801, "text": text}
+
+    def decided(turn: int, status: str, route: str | None, reason: str | None, *trials: Any):
+        return {
+            "kind": "decision",
+            "turn": turn,
+            "at_ms": 5_600,
+            "status": status,
+            "route": route,
+            "reason": reason,
+            "trials": trials,
+        }
+
+    def carried(turn: int, made: dict[str, Any], omissions: tuple[str, ...]) -> dict[str, Any]:
+        return {"kind": "execution", "turn": turn, "at_ms": 5_934, "omissions": omissions, **made}
+
+    chance = random.Random(724)
+    soft, loud = [[8_000, 0.03125], [16_000, -0.5]], [[27_200, 1.0]]
+    cases = [
+        [
+            ready(3),
+            ended(3, soft),
+            heard(3, "번역 껴 줘"),
+            decided(
+                3,
+                "rejected",
+                "gemini_decision",
+                "nothing",
+                ("openrouter_decider", "route_timeout", 2_200),
+                ("gemini_decision", "nothing", 600),
+            ),
+        ],
+        [
+            ready(1),
+            ended(1, loud),
+            heard(1, "a"),
+            decided(1, "cancelled", None, "input_lost", ("openrouter_decider", "no_key", 0)),
+        ],
+        [ready(1), ended(1, [[3, 0.0]]), {**ready(1, 2_600), "kind": "failed", "reason": "x"}],
+        [{**ready(1, 500), "kind": "cancelled", "reason": "brush"}],
+        [
+            {**ready(1, 500), "kind": "cancelled", "reason": "outside"},
+            ready(2),
+            {**ready(2, 1_400), "kind": "failed", "reason": "recognition_failed"},
+        ],
+    ]
+    for turn in range(1, 25):
+        made = receipt(chance)
+        omissions = chance.choice(((), ("unsupported",), ("invalid", "unclear")))
+        trials = chance.choice(((), (("gemini_decision", "accepted", 431),)))
+        cases.append(
+            [
+                ready(turn),
+                ended(turn, chance.choice((soft, loud))),
+                heard(turn, "전부 켜"),
+                decided(turn, "accepted", "gemini_decision" if trials else "local", None, *trials),
+                carried(turn, made, omissions),
+            ]
+        )
+
+    import numpy as np
+
+    def written(steps: list[dict[str, Any]]) -> list[Any]:
+        lines: list[Any] = []
+        now = [0.0]
+        made: list[Any] = [None]
+        kept = VoiceCommandLog(
+            lambda *, heard, facts: lines.append([heard, facts]),
+            lambda _operation: made[0],
+            clock=lambda: now[0],
+        )
+        for step in steps:
+            now[0] = step["at_ms"] / 1000
+            who = VoiceInputIdentity("s", 1, step["turn"])
+            if step["kind"] == "decision":
+                status = DecisionStatus(step["status"])
+                result = DecisionResult(status, step["route"], step["reason"])
+                trials = tuple(RouteTrial(*trial) for trial in step["trials"])
+                kept.decision(VoiceDecisionOutcome(who, result, trials))
+            elif step["kind"] == "execution":
+                made[0] = {"goals": step["goals"], "omissions": step["omissions"]}
+                told = {"session": "s", "epoch": 1, "operation_id": "op", "terminal": True}
+                kept.execution({**step, **told})
+            else:
+                audio = None
+                if "sound" in step:
+                    recording = CommandRecording(16_000)
+                    for length, level in step["sound"]:
+                        recording._append(np.full(length, level, np.float32))
+                    audio = recording.measured(step["recognizer"])
+                kept.capture(
+                    VoiceCommandOutcome(
+                        step["kind"], who, step.get("reason"), step.get("text"), audio
+                    )
+                )
+        return lines
+
+    return [{"steps": steps, "written": written(steps)} for steps in cases]
+
+
+def hints() -> list[dict[str, Any]]:
+    from dataclasses import replace
+
+    from puripuly_heart.app.wiring.wiring_stt_factory import (
+        build_self_capture_session_config_from_vnext,
+    )
+    from puripuly_heart.app.wiring.wiring_voice_command_hints import (
+        build_voice_command_stt_request,
+    )
+    from puripuly_heart.config.settings_vnext.preset_projection import snapshot_preset
+    from puripuly_heart.config.settings_vnext.preset_schema import PresetSettings, PresetSlot
+    from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext
+
+    def speaking(settings: AppSettingsVNext, **languages: str) -> AppSettingsVNext:
+        intent = settings.intent
+        changed = replace(intent.languages, **languages)
+        return replace(settings, intent=replace(intent, languages=changed))
+
+    def used(target: str, secondary: str, peer: str) -> dict[str, str]:
+        return {
+            "target_language": target,
+            "secondary_target_language": secondary,
+            "peer_source_language": peer,
+        }
+
+    no_presets = [["", None], ["", None], ["", None]]
+    presets = [
+        [" 친구방 ", used("ja", "", "en")],
+        ["", used("th", "ru", "ko")],
+        ["Aurora", used("zh-TW", "en", "zh-CN")],
+    ]
+    asked = [
+        ("soniox", source, used("zh-CN", "", "ja"), ["VRChat", " 마이크 "], presets)
+        for source in ("ko", "en", "ja", "zh-CN", "zh-TW", "ru", "th")
+    ]
+    for source in ("ko", "en", "ja", "zh-CN", "zh-TW", "ru", "th"):
+        asked.append(("soniox", source, used("en", "ko", ""), None, no_presets))
+    for provider in (
+        "deepgram",
+        "gemini_transcribe",
+        "elevenlabs_scribe",
+        "qwen_audio",
+        "rolling_free",
+        "local_kanaria_ja",
+        "local_cpu_auto",
+    ):
+        asked.append((provider, "ja", used("en", "", "zh-CN"), ["ことば"], presets))
+    cases = []
+    for provider, source, languages, own, slots in asked:
+        settings = speaking(AppSettingsVNext(), source_language=source, **languages)
+        saved = [
+            PresetSlot(number, alias, 1, chosen and snapshot_preset(speaking(settings, **chosen)))
+            for number, (alias, chosen) in enumerate(slots, 1)
+        ]
+        intent = settings.intent
+        stt = replace(
+            intent.stt,
+            provider=provider,
+            custom_vocabulary_enabled=own is not None,
+            custom_terms={source: own or ["unused"]},
+        )
+        settings = replace(
+            settings,
+            intent=replace(intent, stt=stt, presets=PresetSettings(slots=tuple(saved))),
+        )
+        config = build_self_capture_session_config_from_vnext(settings)
+        request = build_voice_command_stt_request(config, settings)
+        resolved = request.config
+        cases.append(
+            {
+                "provider": provider,
+                "source": source,
+                "languages": languages,
+                "own": own,
+                "presets": slots,
+                "words": request.command_terms or resolved.custom_terms.get(source, ()),
+            }
+        )
+    return cases
+
+
+def sounds() -> list[list[Any]]:
+    from zlib import crc32
+
+    from puripuly_heart.core.voice_input.sounds import CommandSounds
+
+    played: list[bytes] = []
+    player = CommandSounds(ROOT / "src/puripuly_heart/data/voice_input/sounds", play=played.append)
+    cases = []
+    for name in ("ready", "applied", "turned_off", "check"):
+        for volume in (10, 30, 70, 100):
+            player.play(name, volume)
+            cases.append([name, volume, crc32(played[-1])])
+    return cases
 
 
 CALM = (
@@ -864,6 +1085,9 @@ def main() -> int:
         ("requests", requests()),
         ("answers", answers()),
         ("feedback", feedback()),
+        ("log", log()),
+        ("hints", hints()),
+        ("sounds", sounds()),
         ("gestures", gestures()),
     ):
         path, written = VALUES / f"{name}.json", text(value).encode("utf-8")

@@ -354,7 +354,7 @@ section!(VoiceInput {
     hand: Hand = Hand::Left,
     sound_volume: i64 = 70,
     sound_muted: bool = false,
-    haptics: bool = false,
+    haptics: bool = true,
     guide_seen: bool = false,
 });
 

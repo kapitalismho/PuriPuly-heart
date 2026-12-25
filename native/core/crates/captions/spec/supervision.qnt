@@ -174,11 +174,6 @@ module supervision {
 
   action pictureChanges = happens({ ...c.quiet(), current: false }, "picture")
 
-  action noticeComes = {
-    val s = c.quiet()
-    happens(if (s.phase == "connected" and s.lives == "steamvr") s.order("notice") else s, "notice")
-  }
-
   action programIsMissing = {
     nondet why = Set("missing_executable", "steamvr_not_running").oneOf()
     all {
@@ -242,7 +237,7 @@ module supervision {
   }
 
   action step = any {
-    userSwitches, userMovesCaptions, userSetsCompatibility, pictureChanges, noticeComes, programIsMissing,
+    userSwitches, userMovesCaptions, userSetsCompatibility, pictureChanges, programIsMissing,
     rendererIsReady, rendererAnswers, rendererFails, steamvrCloses, rendererExits, timePasses,
   }
 
@@ -265,20 +260,16 @@ module supervision {
   val restartsAreLimited = c.restarts <= RESTARTS
   val savedChoiceStays = c.fallback implies c.target == "steamvr"
   val failureHasCause = c.phase == "failed" implies c.cause != ""
-  val noticeStaysPrivate = c.orders.count(Set("notice")) > 0 implies and {
-    c.orders.count(Set("notice")) == 1, c.phase == "connected", c.lives == "steamvr",
-  }
 
   val safe = and {
     oneRenderer, startedOnlyWhenWanted, offIsOff, silenceEnds, newestPicture, restartsAreLimited,
-    savedChoiceStays, failureHasCause, noticeStaysPrivate,
+    savedChoiceStays, failureHasCause,
   }
 
   val fellBack = c.fallback and c.phase == "connected"
   val gaveUpAfterRestarts = c.phase == "failed" and c.restarts == RESTARTS
   val leavesUnwanted = not(c.wanted) and c.phase == "leaving"
   val reopenedWindow = c.reopened and c.phase == "starting"
-  val noticeShown = c.orders.count(Set("notice")) == 1
   val killedSilent = c.killed and c.phase == "leaving" and c.afterLeaving == "pause"
   val switchedOnWhileLeaving = c.wanted and c.phase == "leaving" and c.afterLeaving == "start"
 }
