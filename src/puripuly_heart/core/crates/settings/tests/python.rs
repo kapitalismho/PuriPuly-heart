@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
@@ -490,6 +491,23 @@ fn a_file_that_cannot_be_replaced_stays_and_is_reported_as_locked() {
     #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
     fs::set_permissions(&path, permissions).unwrap();
+}
+
+#[test]
+fn an_open_file_is_replaced_by_an_ordinary_one() {
+    const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x100;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("settings.json");
+    let mut settings = Settings::first_run(None, TELEMETRY_ID.into());
+    save(&path, &settings).unwrap();
+    let open = fs::File::open(&path).unwrap();
+    settings.intent.ui.locale = "ko".into();
+    save(&path, &settings).unwrap();
+    drop(open);
+    assert_eq!(load(&path).unwrap().settings, settings);
+    let attributes = fs::metadata(&path).unwrap().file_attributes();
+    assert_eq!(attributes & FILE_ATTRIBUTE_TEMPORARY, 0);
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
 }
 
 #[test]

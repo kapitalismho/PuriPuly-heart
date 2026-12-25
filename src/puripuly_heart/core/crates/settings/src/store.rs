@@ -339,7 +339,14 @@ pub fn save(path: &Path, settings: &Settings) -> Result<(), SaveError> {
         .tempfile_in(directory)?;
     pending.write_all(settings.to_file_text().replace('\n', "\r\n").as_bytes())?;
     pending.as_file().sync_all()?;
-    pending.persist(path).map_err(|error| error.error)?;
+    let pending = pending
+        .into_temp_path()
+        .keep()
+        .map_err(|error| error.error)?;
+    if let Err(error) = fs::rename(&pending, path) {
+        let _ = fs::remove_file(&pending);
+        return Err(error.into());
+    }
     Ok(())
 }
 
