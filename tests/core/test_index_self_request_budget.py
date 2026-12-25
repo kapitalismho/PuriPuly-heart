@@ -46,7 +46,7 @@ def build_owner(monkeypatch):
     config = resolve_llm_config(
         RuntimeResolutionInput(
             translation=TranslationRuntimeIntent(
-                model="index_translate_35b", connection="public_api"
+                model="index_translate_9b", connection="public_api"
             )
         )
     )

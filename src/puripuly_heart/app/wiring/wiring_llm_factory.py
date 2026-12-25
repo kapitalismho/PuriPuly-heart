@@ -1011,6 +1011,9 @@ def _runtime_route_plan_from_resolved_config(
         states=tuple(states),
         cooldown_ms=config.route_plan.cooldown_ms,
         probe_window_ms=config.route_plan.probe_window_ms,
+        verify_first=config.route_plan.verify_first,
+        prefer_window_ms=config.route_plan.prefer_window_ms,
+        failures_to_switch=config.route_plan.failures_to_switch,
     )
 
 

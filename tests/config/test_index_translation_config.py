@@ -10,6 +10,7 @@ from puripuly_heart.app.services.canonical_settings_persistence import (
 )
 from puripuly_heart.app.wiring.wiring_llm_factory import runtime_resolution_input_from_vnext
 from puripuly_heart.config.runtime_resolution import (
+    RuntimeResolutionInput,
     derive_translation_runtime_intent_from_compatibility,
     normalize_translation_runtime_intent,
     resolve_llm_config,
@@ -44,6 +45,18 @@ def test_index_is_a_distinct_public_api_selection():
         openrouter_selected_source="managed",
     )
     assert compatible == intent
+
+
+def test_standalone_9b_never_uses_35b():
+    config = resolve_llm_config(
+        RuntimeResolutionInput(
+            translation=normalize_translation_runtime_intent(
+                model="index_translate_9b", connection="public_api"
+            )
+        )
+    )
+    assert config.route_plan is None
+    assert [attempt.target.model for attempt in config.attempts] == ["Index-Translate-9B"] * 2
 
 
 def test_schema_backfill_keeps_previous_default_instead_of_first_run_index():

@@ -7,7 +7,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from puripuly_heart.core.diagnostics import (
     current_diagnostic_operation,
@@ -81,11 +81,16 @@ class LLMProviderRoutePlan:
     states: tuple[LLMProviderRouteState, ...] = ()
     cooldown_ms: int = 3_600_000
     probe_window_ms: int = 1_300
+    verify_first: bool = False
+    prefer_window_ms: int = 0
+    failures_to_switch: int = 1
 
     def __post_init__(self) -> None:
         states = tuple(self.states)
         if not states:
             raise ValueError("route plan must contain at least one state")
+        if self.verify_first and len(states) < 2:
+            raise ValueError("verify_first requires a second route state")
         names = [state.name for state in states]
         if len(set(names)) != len(names):
             raise ValueError("route state names must be unique")
@@ -113,6 +118,9 @@ class LLMProviderRoutePlan:
 @dataclass(slots=True)
 class _RouteRuntimeState:
     active_index: int = 0
+    verified_at: float | None = None
+    failures: int = 0
+    checking: bool = False
     next_probe_at: float | None = None
     probe_in_flight: bool = False
     probe_ticket: int = 0
@@ -158,6 +166,9 @@ class FallbackRacingLLMProvider(LLMProvider):
     _shutdown_task: asyncio.Task[None] | None = field(init=False, default=None, repr=False)
     _winner_selected: Callable[[], None] | None = field(init=False, default=None, repr=False)
     _route_state: _RouteRuntimeState | None = field(init=False, default=None, repr=False)
+    set_connection_mode: Callable[[str], Awaitable[None]] | None = field(
+        init=False, default=None, repr=False
+    )
 
     def __post_init__(self) -> None:
         self.fallback_timeout_ms = max(0, int(self.fallback_timeout_ms))
@@ -173,6 +184,8 @@ class FallbackRacingLLMProvider(LLMProvider):
                 self.fallback = attempts[1].provider
             self.attempts = attempts
             self._route_state = _RouteRuntimeState()
+            if self.route_plan.verify_first:
+                self.set_connection_mode = self._check_primary_when_active
             return
         attempts = tuple(self.attempts)
         if not attempts:
@@ -228,9 +241,9 @@ class FallbackRacingLLMProvider(LLMProvider):
         if target_index is None or target_index <= self._route_state.active_index:
             return
         previous = self.route_plan.states[self._route_state.active_index].name
-        switch_reason = "timeout_4s" if reason in {None, "timeout", "primary_error"} else reason
+        switch_reason = "timeout" if reason in {None, "timeout", "primary_error"} else reason
         self._route_state.active_index = target_index
-        self._route_state.next_probe_at = self.clock() + self.route_plan.cooldown_ms / 1000.0
+        self._record_failure(self._route_state)
         self._route_state.last_switch_reason = switch_reason
         logger.info(
             "[LLM] route switched active=%s->%s reason=%s",
@@ -239,21 +252,94 @@ class FallbackRacingLLMProvider(LLMProvider):
             switch_reason,
         )
 
+    def _record_failure(self, state: _RouteRuntimeState) -> None:
+        assert self.route_plan is not None
+        state.failures += 1
+        state.next_probe_at = self.clock()
+        if state.failures >= self.route_plan.failures_to_switch:
+            state.next_probe_at += self.route_plan.cooldown_ms / 1000.0
+
+    def _primary_verified(self, state: _RouteRuntimeState, now: float) -> bool:
+        assert self.route_plan is not None
+        return (
+            state.verified_at is not None
+            and now - state.verified_at < self.route_plan.cooldown_ms / 1000.0
+        )
+
+    async def _check_primary_when_active(self, mode: str) -> None:
+        state = self._route_state
+        assert state is not None
+        if mode != "active" or state.checking or state.probe_in_flight:
+            return
+        now = self.clock()
+        if state.active_index == 0:
+            if self._primary_verified(state, now):
+                return
+        elif state.next_probe_at is not None and now < state.next_probe_at:
+            return
+        state.checking = True
+        try:
+            await self._create_tracked_task(self._check_primary(state))
+        except BaseException:
+            state.checking = False
+            raise
+
+    async def _check_primary(self, state: _RouteRuntimeState) -> None:
+        assert self.primary is not None and self.route_plan is not None
+        ticket = state.probe_ticket
+        tasks: list[asyncio.Task[object]] = []
+        try:
+            answer = await self._create_tracked_task(
+                self.primary.translate(
+                    utterance_id=uuid4(),
+                    text="Hello",
+                    system_prompt="Translate English into Korean. Output only the translation.",
+                    source_language="en",
+                    target_language="ko",
+                    max_output_tokens=32,
+                )
+            )
+            tasks.append(answer)
+            timer = await self._create_tracked_task(
+                self._sleep(self.route_plan.probe_window_ms / 1000.0)
+            )
+            tasks.append(timer)
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            answered = answer.done() and not answer.cancelled() and answer.exception() is None
+            if state.probe_ticket != ticket:
+                return
+            if answered:
+                state.active_index = 0
+                state.failures = 0
+                state.verified_at = self.clock()
+                state.next_probe_at = None
+            else:
+                state.active_index = max(1, state.active_index)
+                self._record_failure(state)
+        finally:
+            state.checking = False
+            for task in tasks:
+                await self._cancel_task(task)
+
     def _claim_probe_if_due(self) -> tuple[int, int, int] | None:
         if self.route_plan is None or self._route_state is None:
             return None
         state = self._route_state
-        if state.active_index <= 0 or state.probe_in_flight:
+        if state.probe_in_flight:
             return None
         now = self.clock()
-        if state.next_probe_at is not None and now < state.next_probe_at:
+        if state.active_index == 0:
+            if not self.route_plan.verify_first or self._primary_verified(state, now):
+                return None
+            state.active_index = 1
+        elif state.next_probe_at is not None and now < state.next_probe_at:
             return None
         state.probe_in_flight = True
         state.probe_ticket += 1
         state.next_probe_at = now + self.route_plan.cooldown_ms / 1000.0
         return state.active_index, state.active_index - 1, state.probe_ticket
 
-    def _finish_probe(self, *, ticket: int, candidate_index: int, success: bool) -> None:
+    def _finish_probe(self, *, ticket: int, candidate_index: int, success: bool | None) -> None:
         if self.route_plan is None or self._route_state is None:
             return
         state = self._route_state
@@ -261,12 +347,19 @@ class FallbackRacingLLMProvider(LLMProvider):
             return
         state.probe_in_flight = False
         now = self.clock()
+        if success is None:
+            state.next_probe_at = now
+            return
         if success and candidate_index + 1 == state.active_index:
             previous = self.route_plan.states[state.active_index].name
             state.active_index = candidate_index
+            state.failures = 0
+            state.verified_at = now
             restored = self.route_plan.states[candidate_index].name
             logger.info("[LLM] route probe restored active=%s->%s", previous, restored)
-        if state.active_index > 0:
+        if not success:
+            self._record_failure(state)
+        elif state.active_index > 0:
             state.next_probe_at = now + self.route_plan.cooldown_ms / 1000.0
         else:
             state.next_probe_at = None
@@ -321,13 +414,16 @@ class FallbackRacingLLMProvider(LLMProvider):
         route_mode = self.route_plan is not None
         probe_claim = self._claim_probe_if_due() if route_mode else None
         probe_mode = probe_claim is not None
+        primary_route = (
+            not probe_mode and self._route_state is not None and self._route_state.active_index == 0
+        )
         probe_candidate_index = -1
         probe_ticket = 0
         probe_finalized = False
         probe_observer_transferred = False
         probe_timer_task: asyncio.Task[object] | None = None
 
-        def finish_probe(success: bool) -> None:
+        def finish_probe(success: bool | None) -> None:
             nonlocal probe_finalized
             if not probe_mode or probe_finalized:
                 return
@@ -393,6 +489,20 @@ class FallbackRacingLLMProvider(LLMProvider):
         winner_event = asyncio.Event()
         winner_index: int | None = None
         winner_result: Translation | None = None
+        held_index: int | None = None
+        prefer_timer_task: asyncio.Task[object] | None = None
+
+        def select_winner(index: int) -> None:
+            nonlocal winner_index, winner_result
+            winner_index = index
+            winner_result = outcomes[index].result
+            request = current_request()
+            if request is not None:
+                request.winner_attempt = index
+            winner_event.set()
+            if self._winner_selected is not None:
+                with contextlib.suppress(Exception):
+                    self._winner_selected()
 
         async def admit(max_attempts: int) -> LLMRequestExecution:
             assert self.request_admission is not None
@@ -462,6 +572,11 @@ class FallbackRacingLLMProvider(LLMProvider):
                     probe_timer_task = await self._create_tracked_task(
                         self._sleep(self.route_plan.probe_window_ms / 1000.0)
                     )
+                    if self.route_plan.prefer_window_ms > 0:
+                        prefer_timer_task = await self._create_tracked_task(
+                            self._sleep(self.route_plan.prefer_window_ms / 1000.0)
+                        )
+                        detached_tasks.append(prefer_timer_task)
                 schedule_offset = 2 if probe_mode else 1
                 for index, attempt in enumerate(attempts[schedule_offset:], start=schedule_offset):
                     schedule_task = await self._create_tracked_task(
@@ -487,6 +602,8 @@ class FallbackRacingLLMProvider(LLMProvider):
                     and not outcomes[0].resolved
                 ):
                     active_tasks.add(probe_timer_task)
+                if held_index is not None and prefer_timer_task is not None:
+                    active_tasks.add(prefer_timer_task)
                 if not active_tasks:
                     break
                 done, _ = await asyncio.wait(
@@ -518,15 +635,19 @@ class FallbackRacingLLMProvider(LLMProvider):
                             elif route_mode:
                                 abort_event.set()
                     if outcomes[index].result is not None and winner_index is None:
-                        winner_index = index
-                        winner_result = outcomes[index].result
-                        request = current_request()
-                        if request is not None:
-                            request.winner_attempt = index
-                        winner_event.set()
-                        if self._winner_selected is not None:
-                            with contextlib.suppress(Exception):
-                                self._winner_selected()
+                        if primary_route and attempts[index].promote_route is None:
+                            assert self._route_state is not None
+                            self._route_state.verified_at = self.clock()
+                        if (
+                            index != 0
+                            and prefer_timer_task is not None
+                            and not prefer_timer_task.done()
+                            and not outcomes[0].resolved
+                        ):
+                            if held_index is None:
+                                held_index = index
+                        else:
+                            select_winner(index)
 
                 if (
                     probe_mode
@@ -540,6 +661,13 @@ class FallbackRacingLLMProvider(LLMProvider):
                     detached_tasks.append(candidate_task)
                     outcomes[0].error = TimeoutError("route probe timed out")
                     finish_probe(False)
+                if (
+                    winner_index is None
+                    and held_index is not None
+                    and prefer_timer_task is not None
+                    and (prefer_timer_task.done() or outcomes[0].resolved)
+                ):
+                    select_winner(held_index)
 
                 if winner_index is not None:
                     break
@@ -629,7 +757,7 @@ class FallbackRacingLLMProvider(LLMProvider):
             raise LLMProviderRaceError(errors)
         finally:
             if probe_mode and not probe_finalized and not probe_observer_transferred:
-                finish_probe(False)
+                finish_probe(None)
             # Registration is synchronous: close cannot pass the operation handoff
             # without seeing its cleanup task, even when the caller is cancelled.
             cleanup = asyncio.create_task(

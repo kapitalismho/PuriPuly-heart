@@ -63,15 +63,18 @@ def test_gemma_26b_osc_selection_is_additive_gpu_only_and_preserves_e4b() -> Non
         translation_model_id_for_selection("managed_gemma_26b", "cpu")
 
 
-def test_index_osc_selection_uses_append_only_public_api_id() -> None:
-    message = decode_control_message("/avatar/parameters/PuriPuly_Translator", 16)
-    assert TRANSLATION_MODEL_IDS[message.value] == "index_translate_35b"
+@pytest.mark.parametrize(
+    ("identifier", "model"), [(16, "index_translate_35b"), (17, "index_translate_9b")]
+)
+def test_index_osc_selection_uses_append_only_public_api_id(identifier: int, model: str) -> None:
+    message = decode_control_message("/avatar/parameters/PuriPuly_Translator", identifier)
+    assert TRANSLATION_MODEL_IDS[message.value] == model
     assert TRANSLATION_CONNECTION_BY_MODEL_ID[message.value] == "public_api"
-    assert TRANSLATION_MODEL_ID_BY_VALUE["index_translate_35b"] == 16
-    assert translation_model_id_for_selection("index_translate_35b", "public_api") == 16
+    assert TRANSLATION_MODEL_ID_BY_VALUE[model] == identifier
+    assert translation_model_id_for_selection(model, "public_api") == identifier
     assert encode_control_message(message.name, message.value) == (
         "/avatar/parameters/PuriPuly_Translator",
-        16,
+        identifier,
     )
 
 
@@ -234,18 +237,21 @@ def test_osc_public_abi_snapshot_is_append_only_and_exact() -> None:
         14: "gpt_6_luna",
         15: "managed_gemma_26b",
         16: "index_translate_35b",
+        17: "index_translate_9b",
     }
     assert dict(TRANSLATION_CONNECTION_BY_MODEL_ID) == {
         10: "cpu",
         11: "gpu",
         15: "gpu",
         16: "public_api",
+        17: "public_api",
     }
     assert dict(TRANSLATION_MODEL_ID_BY_SELECTION) == {
         ("managed_gemma", "cpu"): 10,
         ("managed_gemma", "gpu"): 11,
         ("managed_gemma_26b", "gpu"): 15,
         ("index_translate_35b", "public_api"): 16,
+        ("index_translate_9b", "public_api"): 17,
     }
     assert dict(LANGUAGE_IDS) == {
         0: "ar",
