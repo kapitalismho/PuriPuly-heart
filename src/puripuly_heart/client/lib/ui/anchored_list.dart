@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -24,12 +26,15 @@ class AnchoredList extends StatefulWidget {
 }
 
 class _AnchoredListState extends State<AnchoredList> {
+  static const _rest = Duration(milliseconds: 300);
+
   final _older = GlobalKey();
   final _newer = GlobalKey();
   final _controller = GlideController();
   String? _anchor;
   int _split = 0;
-  bool _due = false;
+  bool _moved = false;
+  Timer? _quiet;
 
   GlidePosition get _position => _controller.position as GlidePosition;
 
@@ -44,6 +49,7 @@ class _AnchoredListState extends State<AnchoredList> {
   @override
   void didUpdateWidget(AnchoredList old) {
     super.didUpdateWidget(old);
+    _hold(old.ids);
     final anchor = _anchor;
     if (anchor != null && !widget.ids.contains(anchor)) {
       final left = widget.ids.toSet();
@@ -62,6 +68,7 @@ class _AnchoredListState extends State<AnchoredList> {
 
   @override
   void dispose() {
+    _quiet?.cancel();
     _controller.dispose();
     super.dispose();
   }
@@ -71,44 +78,60 @@ class _AnchoredListState extends State<AnchoredList> {
       newest: _resting,
       oldest: _position.pixels >= _position.maxScrollExtent - 1,
     );
-    if (!_due &&
-        (notification is ScrollEndNotification ||
-            _anchor == null && !_resting)) {
-      _due = true;
-      WidgetsBinding.instance
-        ..addPostFrameCallback((_) => _settle())
-        ..ensureVisualUpdate();
+    switch (notification) {
+      case ScrollStartNotification():
+        _quiet?.cancel();
+      case ScrollUpdateNotification():
+        _moved = true;
+      case ScrollEndNotification():
+        _quiet?.cancel();
+        _quiet = Timer(_rest, _settle);
     }
     return false;
   }
 
+  void _pressed(PointerDownEvent event) {
+    final quiet = _quiet;
+    if (quiet != null && quiet.isActive) {
+      quiet.cancel();
+      _settle();
+    }
+  }
+
   void _settle() {
-    _due = false;
-    if (!mounted || !_controller.hasClients) {
-      return;
+    if (_hold(widget.ids)) {
+      setState(_place);
+    }
+  }
+
+  bool _hold(List<String> ids) {
+    if (!_moved) {
+      return false;
     }
     final position = _position;
     final String? anchor;
     final double line;
     if (_resting) {
       if (position.isScrollingNotifier.value) {
-        return;
+        return false;
       }
       (anchor, line) = (null, position.minScrollExtent);
     } else {
-      (anchor, line) = _lowest(position.pixels);
+      (anchor, line) = _lowest(ids, position.pixels);
     }
-    if (anchor == _anchor || line.isInfinite) {
-      return;
+    if (line.isInfinite) {
+      return false;
     }
-    setState(() {
-      _anchor = anchor;
-      _place();
-    });
+    _moved = false;
+    if (anchor == _anchor) {
+      return false;
+    }
+    _anchor = anchor;
     position.rebase(-line);
+    return true;
   }
 
-  (String?, double) _lowest(double edge) {
+  (String?, double) _lowest(List<String> ids, double edge) {
     String? id;
     var line = double.infinity;
     void look(
@@ -127,8 +150,8 @@ class _AnchoredListState extends State<AnchoredList> {
       }
     }
 
-    look(_newer, (index, near, far) => (widget.ids[_split + index], -near));
-    look(_older, (index, near, far) => (widget.ids[_split - 1 - index], far));
+    look(_newer, (index, near, far) => (ids[_split + index], -near));
+    look(_older, (index, near, far) => (ids[_split - 1 - index], far));
     return (id, line);
   }
 
@@ -164,28 +187,31 @@ class _AnchoredListState extends State<AnchoredList> {
     final sides = EdgeInsets.only(left: padding.left, right: padding.right);
     return NotificationListener<ScrollNotification>(
       onNotification: _scrolled,
-      child: ScrollConfiguration(
-        behavior: const PlainScroll(),
-        child: CustomScrollView(
-          controller: _controller,
-          reverse: true,
-          center: _older,
-          slivers: [
-            SliverPadding(
-              key: _newer,
-              padding: sides,
-              sliver: list(
-                ids.length - split,
-                (index) => split + index,
-                (place) => place - split,
+      child: Listener(
+        onPointerDown: _pressed,
+        child: ScrollConfiguration(
+          behavior: const PlainScroll(),
+          child: CustomScrollView(
+            controller: _controller,
+            reverse: true,
+            center: _older,
+            slivers: [
+              SliverPadding(
+                key: _newer,
+                padding: sides,
+                sliver: list(
+                  ids.length - split,
+                  (index) => split + index,
+                  (place) => place - split,
+                ),
               ),
-            ),
-            SliverPadding(
-              key: _older,
-              padding: sides.copyWith(top: padding.top),
-              sliver: list(split, upward, upward),
-            ),
-          ],
+              SliverPadding(
+                key: _older,
+                padding: sides.copyWith(top: padding.top),
+                sliver: list(split, upward, upward),
+              ),
+            ],
+          ),
         ),
       ),
     );
