@@ -825,6 +825,10 @@ impl Runtime for Parts {
         self.accounts.chatgpt().watch().borrow().clone()
     }
 
+    async fn look_at_chatgpt(&self) {
+        self.accounts.chatgpt().look().await;
+    }
+
     async fn sign_in_chatgpt(
         &self,
         show: Show,

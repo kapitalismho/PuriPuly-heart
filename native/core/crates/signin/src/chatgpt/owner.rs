@@ -17,6 +17,7 @@ pub(super) enum Command {
     Refused(u64),
     Store(Grant, oneshot::Sender<Result<(), Failure>>),
     SignOut(oneshot::Sender<SignedOut>),
+    Look(oneshot::Sender<()>),
     Close(oneshot::Sender<()>),
 }
 
@@ -108,6 +109,10 @@ impl Owner {
             Command::SignOut(done) => {
                 self.step(Event::SignOut).await;
                 self.revoke(done);
+            }
+            Command::Look(done) => {
+                self.look().await;
+                let _ = done.send(());
             }
             Command::Close(_) => unreachable!("closing ends the loop"),
         }

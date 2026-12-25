@@ -351,9 +351,12 @@ impl<R: Runtime> Shared<R> {
         };
         let select = provider == Provider::Chatgpt && given.select_translation.unwrap_or(false);
         let enable = given.enable_translation.unwrap_or(false);
-        let known = select && core.accounts.chatgpt.signed_in == Some(true);
         Plan::known(Lane::Free, move |shared: Arc<Self>, op| async move {
-            if !known {
+            if select {
+                shared.look_at_accounts().await;
+            }
+            let signed_in = |core: &mut Core<R>| core.accounts.chatgpt.signed_in == Some(true);
+            if !(select && shared.look(signed_in)) {
                 shared.log_in(op, request).await?;
             }
             if provider == Provider::Openrouter {
@@ -688,7 +691,14 @@ impl<R: Runtime> Shared<R> {
         self.run_own("accounts.changed", plan).await
     }
 
+    pub async fn look_at_accounts(self: &Arc<Self>) {
+        self.runtime.look_at_chatgpt().await;
+        self.change(|core| core.chatgpt_moved(self.runtime.chatgpt()));
+        self.read_managed_keys().await;
+    }
+
     async fn read_managed_keys(self: &Arc<Self>) {
+        let _one_at_a_time = self.reading_accounts.lock().await;
         let settings = self.look(|core| core.settings.clone());
         let keys = ManagedKeys {
             discord: service::managed_key(&settings, &self.secrets, Source::Discord).await,

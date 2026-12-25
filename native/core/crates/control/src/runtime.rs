@@ -330,6 +330,8 @@ pub trait Runtime: Send + Sync + 'static {
 
     fn chatgpt(&self) -> chatgpt::Status;
 
+    fn look_at_chatgpt(&self) -> impl Future<Output = ()> + Send;
+
     fn sign_in_chatgpt(
         &self,
         show: Show,

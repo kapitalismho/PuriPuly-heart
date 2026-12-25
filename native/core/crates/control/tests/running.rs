@@ -91,6 +91,7 @@ struct Fake {
     not_prepared: Mutex<Option<Refusal>>,
     chatgpt_failure: Mutex<Option<String>>,
     chatgpt: Mutex<chatgpt::Status>,
+    chatgpt_stored: Mutex<Option<chatgpt::Status>>,
     revoking: watch::Sender<bool>,
     puri: OnceLock<Puri>,
     coordinates: Mutex<Option<&'static str>>,
@@ -165,6 +166,7 @@ impl Runner {
             stores_open: watch::channel(true).0,
             not_prepared: Mutex::default(),
             chatgpt_failure: Mutex::default(),
+            chatgpt_stored: Mutex::default(),
             chatgpt: Mutex::new(chatgpt::Status {
                 signed_in: Some(false),
                 email: None,
@@ -590,6 +592,12 @@ impl Runtime for Runner {
 
     fn chatgpt(&self) -> chatgpt::Status {
         self.0.chatgpt.lock().unwrap().clone()
+    }
+
+    async fn look_at_chatgpt(&self) {
+        if let Some(stored) = self.0.chatgpt_stored.lock().unwrap().take() {
+            *self.0.chatgpt.lock().unwrap() = stored;
+        }
     }
 
     async fn sign_in_chatgpt(
@@ -1699,6 +1707,26 @@ async fn a_command_that_names_nothing_known_is_refused_as_python_refuses_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_good_key_is_good_although_its_recognizer_does_not_start() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    core.chat(relay_that_offers_a_key_card().await);
+    let mut window = core.window().await;
+    let puri = core.runner.0.puri.get().cloned().unwrap();
+    window.run("chat.send", json!({ "text": "hello" })).await;
+    let id = match &puri.watch().borrow().state.cards[..] {
+        [puripuly_messages::ChatCard::KeyEntry(card)] => card.id.clone(),
+        cards => panic!("{cards:?}"),
+    };
+    *core.runner.0.plan_failure.lock().unwrap() = Some(failure("connect_failed"));
+    let other = json!({ "credential": "deepgram_api_key", "value": "first-key" });
+    let saved = window.run("credentials.set", other).await;
+    assert_eq!(saved["operation"]["status"], "degraded", "{saved}");
+    let entered = json!({ "card": id, "value": "a-key" });
+    let told = window.run("chat.enter_key", entered).await;
+    assert_eq!(told["operation"]["status"], "applied", "{told}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_chatgpt_plan_translates_after_its_sign_in_and_stops_before_its_sign_out() {
     let core = Core::start(openrouter(), Some(KEY)).await;
     let mut window = core.window().await;
@@ -1753,6 +1781,39 @@ async fn a_chatgpt_plan_translates_after_its_sign_in_and_stops_before_its_sign_o
     assert_eq!(missing["operation"]["code"], "sign_in_required");
     assert_eq!(missing["operation"]["needs"]["id"], "chatgpt");
     assert!(asked(&window));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn accounts_are_read_again_when_they_matter() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let stored = |signed_in| {
+        *core.runner.0.chatgpt_stored.lock().unwrap() = Some(chatgpt::Status {
+            signed_in: Some(signed_in),
+            email: None,
+        });
+    };
+    let sign_in = json!({ "provider": "chatgpt", "select_translation": true });
+    window.run("accounts.sign_in", sign_in.clone()).await;
+
+    stored(false);
+    let asked = json!({ "name": "auth.status", "values": {} });
+    let told = core.ask("query", asked).await["result"].clone();
+    assert_eq!(told["chatgpt"]["signed_in"], false, "{told}");
+
+    let on = json!({ "enabled": true });
+    let refused = window.run("translation.set", on.clone()).await;
+    assert_eq!(refused["operation"]["code"], "sign_in_required");
+    stored(true);
+    let started = window.run("translation.set", on).await;
+    assert_eq!(started["operation"]["status"], "applied", "{started}");
+
+    stored(false);
+    core.runner.calls();
+    let told = window.run("accounts.sign_in", sign_in).await;
+    assert_eq!(told["operation"]["status"], "applied", "{told}");
+    let calls = core.runner.calls();
+    assert!(calls.iter().any(|call| call == "store the sign-in"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

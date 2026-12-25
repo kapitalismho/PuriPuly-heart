@@ -31,6 +31,7 @@ use crate::sound::{self, By};
 
 const LINE_SETTLES_WITHIN: Duration = Duration::from_secs(10);
 const FAILED: &str = "operation.failed";
+pub(crate) const NOT_VERIFIED: &str = "verification_failed";
 
 pub(crate) fn known_provider(name: &str) -> Option<VerifiedProvider> {
     VerifiedProvider::parse(credential(name)?.provider?)
@@ -77,8 +78,11 @@ pub(crate) fn translate<R: Runtime>(on: bool, by_person: bool) -> Plan<R> {
             let failures = shared.set_translating(false).await;
             return Ok(shared.translation_answer(&failures));
         }
-        if by_person && let Some(answer) = shared.look(sign_in_needed) {
-            return Ok(answer);
+        if by_person {
+            shared.look_at_accounts().await;
+            if let Some(answer) = shared.look(sign_in_needed) {
+                return Ok(answer);
+            }
         }
         let direct = shared.look(|core| core.settings.uses_direct_voice(Channel::Own));
         let managed =
@@ -670,7 +674,7 @@ impl<R: Runtime> Shared<R> {
         let message = verification_message(failure);
         let recorded = Diagnostic(self.failures.report(failure));
         let mut answer = Answer::failed(&recorded, message);
-        answer.shown.code = Some("verification_failed".to_owned());
+        answer.shown.code = Some(NOT_VERIFIED.to_owned());
         answer.failure = Some(Box::new(failure.clone()));
         answer
     }

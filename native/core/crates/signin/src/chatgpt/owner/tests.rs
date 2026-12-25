@@ -4,6 +4,28 @@ use super::*;
 use crate::chatgpt::session::Tokens;
 
 #[tokio::test]
+async fn an_account_stored_by_another_program_is_seen_when_asked_for() {
+    let folder = tempfile::tempdir().unwrap();
+    let secrets = SecretStore::with_backend(Backend::EncryptedFile {
+        path: folder.path().join("secrets"),
+        passphrase: Secret::from("test".to_owned()),
+    });
+    let (chatgpt, _reports) = crate::chatgpt::start(crate::chatgpt::Setup {
+        secrets: secrets.clone(),
+        http: HttpClients::new(),
+    });
+    let signed_in = || chatgpt.watch().borrow().signed_in;
+    chatgpt.look().await;
+    assert_eq!(signed_in(), Some(false));
+    for name in [CLIENT_ID, REFRESH_TOKEN] {
+        let stored = secrets.set(name, Secret::from("someone".to_owned())).await;
+        stored.unwrap();
+    }
+    chatgpt.look().await;
+    assert_eq!(signed_in(), Some(true));
+}
+
+#[tokio::test]
 async fn closing_waits_for_a_running_renewal_and_stores_its_token() {
     let folder = tempfile::tempdir().unwrap();
     let secrets = SecretStore::with_backend(Backend::EncryptedFile {

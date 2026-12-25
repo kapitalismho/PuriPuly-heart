@@ -200,7 +200,12 @@ impl<R: Runtime> App for Control<R> {
     async fn enter_key(&self, credential: &str, value: Secret) -> Checked {
         let plan = work::enter_key(credential.to_owned(), value, false);
         let answer = self.shared.run_own("credentials.set", plan).await;
-        checked((answer.outcome.status != Status::Applied).then_some(&answer))
+        let works = match answer.outcome.status {
+            Status::Applied => true,
+            Status::Degraded => answer.shown.code.as_deref() != Some(work::NOT_VERIFIED),
+            _ => false,
+        };
+        checked((!works).then_some(&answer))
     }
 
     async fn talk(&self, on: bool) -> Done {

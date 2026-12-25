@@ -119,6 +119,12 @@ impl ChatGptHandle {
         self.status.clone()
     }
 
+    pub async fn look(&self) {
+        let (done, looked) = oneshot::channel();
+        let _ = self.commands.send(Command::Look(done));
+        let _ = looked.await;
+    }
+
     pub async fn sign_in(
         &self,
         locale: &str,

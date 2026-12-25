@@ -215,6 +215,7 @@ pub(crate) struct Shared<R> {
     pub happened: watch::Sender<u64>,
     pub settled: watch::Sender<Arc<Settings>>,
     pub stop_asked: watch::Sender<bool>,
+    pub reading_accounts: tokio::sync::Mutex<()>,
 }
 
 pub(crate) struct Begin {
@@ -669,6 +670,7 @@ impl<R: Runtime> Shared<R> {
             happened: watch::channel(0).0,
             settled: begin.settled,
             stop_asked: watch::channel(false).0,
+            reading_accounts: tokio::sync::Mutex::default(),
         })
     }
 

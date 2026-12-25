@@ -61,6 +61,9 @@ impl<R: Runtime> Shared<R> {
                 if lists_devices(&query) {
                     self.look_for_devices().await;
                 }
+                if matches!(query, Query::AuthStatus) {
+                    self.look_at_accounts().await;
+                }
                 let photo = match query {
                     Query::PhotoStatus { refresh } => self.runtime.photo_status(refresh).await,
                     _ => PhotoStatus::default(),
