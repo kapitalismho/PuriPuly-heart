@@ -64,7 +64,8 @@ mod tests {
         let second = listen(&identity, true).unwrap_err();
         assert_eq!(second.kind(), io::ErrorKind::PermissionDenied);
         let handle = unsafe { BorrowedHandle::borrow_raw(owner.as_raw_handle()) };
-        let user = &identity.user;
+        let built_in_administrator = identity.user.ends_with("-500");
+        let user = if built_in_administrator { "LA" } else { &identity.user };
         let access = security::description(handle).unwrap();
         assert_eq!(access, format!("O:{user}D:P(A;;FA;;;{user})"));
         let remote = identity.pipe.replace(r"\\.\", r"\\127.0.0.1\");
