@@ -33,9 +33,3 @@
   #define MyAppExeName "PuriPulyHeart.exe"
 #endif
 #define MyCoreExeName "PuriPulyHeartCore.exe"
-#define MyCliExeName "puripuly.exe"
-#define MyOverlayExeName "PuriPulyHeartOverlay.exe"
-#define MyVoiceInputExeName "PuriPulyHeartVoiceInput.exe"
-#define MyASRWorkerExeName "PuriPulyHeartASRWorker.exe"
-#define MyKanariaWorkerDir "kanaria_asr_worker"
-#define MyKanariaWorkerExeName "PuriPulyHeartKanariaASRWorker.exe"

@@ -13,25 +13,16 @@ This notice file focuses on components that are bundled, shipped, installed, or 
 
 The technical metadata review performed for the AGPL transition found no obvious license blocker to licensing PuriPuly Heart's own code under AGPL-3.0-or-later. This is a repository metadata review, not legal advice.
 
-Notable shipped/runtime license families include MIT, Apache-2.0, BSD-3-Clause, MPL-2.0, LGPL-2.1-or-later, SIL Open Font License 1.1, CC-BY-4.0, and the FunASR Model Open Source License Agreement v1.1.
+Notable shipped/runtime license families include MIT, Apache-2.0, BSD-3-Clause, BSL-1.0, ISC, Zlib, Unicode-3.0, MPL-2.0, SIL Open Font License 1.1, CC-BY-4.0, and the FunASR Model Open Source License Agreement v1.1.
 
 Runtime/bundled notice-sensitive components:
-- huggingface-hub 2.3.0: Apache-2.0.
-- hf-xet 1.7.1: Apache-2.0 for Xet itself. See the license, notices and source materials for the embedded Windows native components below.
-- httpx2 2.16.0 and httpcore2 2.16.0: BSD-3-Clause. Their upstream license payloads remain in the packaged distribution metadata.
+- Rust crates and the Rust standard library in the core, command line, overlay, voice input, speech recognition and Kanaria programs: every crate, its version, license and source, and the license texts are in puripuly_heart\data\licenses\RUST-CRATES.txt. The MPL-2.0 crate there is used unmodified.
+- ONNX Runtime 1.32.0: MIT. The unmodified Microsoft onnxruntime.dll is installed beside the core; its license and third-party notices are LICENSE.onnxruntime.txt and ThirdPartyNotices.onnxruntime.txt in the installation folder. The Kanaria worker has its own ONNX Runtime 1.24.4, described below.
 - Flutter 3.50.4 and Dart 3.14.4: BSD-3-Clause. Windows releases retain Flutter's generated notices for the engine and Dart packages under data\flutter_assets\NOTICES.Z.
-- soxr / libsoxr: LGPL-2.1-or-later. Windows releases include the LGPL compliance bundle described below. The source-tree license text is `src/puripuly_heart/data/licenses/COPYING.LGPL-2.1.txt`; installed releases stage it under the soxr compliance bundle.
-- python-zeroconf 0.154.1 and its Windows native extension modules: LGPL-2.1-or-later. The exact PyPI source distribution is included in the installed LGPL source bundle described below.
-- certifi: MPL-2.0.
-- The NumPy binary wheel bundles OpenBLAS, LAPACK, and compiler runtime components. Its wheel-provided notices remain in the packaged distribution.
-- CPython 3.14.10: the official distribution LICENSE.txt is packaged under `puripuly_heart\data\licenses\PYTHON-3.14.10-LICENSE.txt`.
 - Node.js 24.23.0 for the Windows P2P transport helper: the upstream license and bundled third-party notices are installed at p2p\LICENSE.node.txt. The locked Hyperswarm, HyperDHT, dht-rpc, udx-native and other npm packages retain their license files under p2p\node_modules; additional notices are under p2p\licenses.
 - Microsoft Visual C++ Runtime: native Windows builds include the x64 Microsoft.VC143.CRT DLLs from the selected Visual Studio toolchain's official redist directory, deployed app-locally under Microsoft's Visual Studio license and redistribution terms. Exact versions, source paths, and SHA256 hashes are recorded in the build's `vc-runtime.json`; redistribution guidance: https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170 .
-- Native Python wheels: LICENSE, COPYING, NOTICE, AUTHORS, and third-party notice payloads from the locked distributions are retained under their upstream package or `.dist-info` paths as detailed below.
-- sounddevice 0.5.5: releases retain its standard PortAudio runtime and upstream license metadata, but intentionally omit the ASIO-only DLL. `SD_ENABLE_ASIO=1` is unsupported in this distribution.
 - OpenVR runtime DLL: BSD-3-Clause.
 - llama.cpp CPU, Vulkan and optional CUDA backends: MIT. NVIDIA components for CUDA translation and speech recognition are downloaded separately under the NVIDIA CUDA Toolkit EULA.
-- Native Rust overlay/ASR worker dependencies and the Rust standard library retain their upstream licenses. Selected parapper-models, ort, ort-sys, libloading, Tokio and unicode-segmentation 1.13.3 (MIT option) license texts are in puripuly_heart\data\licenses\NATIVE-RUST-RUNTIME-LICENSES.txt.
 - Noto Sans CJK Medium TTC: SIL Open Font License 1.1.
 - Noto Sans Medium TTF: SIL Open Font License 1.1.
 - Noto Sans Arabic Medium TTF: SIL Open Font License 1.1.
@@ -39,10 +30,7 @@ Runtime/bundled notice-sensitive components:
 - Noto Sans Thai Medium TTF: SIL Open Font License 1.1.
 - Silero VAD ONNX model: MIT.
 - Smart Turn v3.2 CPU ONNX model: BSD-2-Clause.
-- mecab-python3 1.0.12 with MeCab (BSD license option); see below and the wheel's COPYING and AUTHORS.
-- pypinyin 0.55.0 (MIT), with readings from pinyin-data and phrase-pinyin-data. See https://github.com/mozillazg/python-pinyin/tree/v0.55.0 and the upstream wheel license.
-- regex 2026.12.6: Apache-2.0 AND CNRI-Python; see the upstream wheel's licenses/LICENSE.txt.
-- ko-pron 1.3 (MIT): see license below.
+- Chinese phrase readings from phrase-pinyin-data and the Korean romanization rules adapted from ko-pron: MIT; see below.
 - Bundled fonts: SIL Open Font License 1.1.
 
 Broker runtime direct dependency:
@@ -54,46 +42,38 @@ Local caption readings
 Japanese reading projection and kana-ending handling are adapted from danrtz's
 work in PuriPuly-heart-linux (AGPL-3.0-or-later):
 https://github.com/danrtz/PuriPuly-heart-linux/blob/ba2bd7d7f01d26be9ab6a3a60f784ca78e5dff88/src/puripuly_heart/core/overlay/furigana.py .
-The app uses on-demand UniDic-lite 1.0.8 dictionary data, not the dictionary
-Python package. The upstream license and credit files accompany those data:
+The app downloads UniDic-lite 1.0.8 dictionary data on demand. The upstream license and credit files accompany those data:
 https://github.com/polm/unidic-lite .
 
-MeCab's BSD license is reproduced below. See https://github.com/taku910/mecab
-and https://github.com/SamuraiT/mecab-python3 .
+The Chinese phrase readings in the core come from phrase-pinyin-data:
+https://github.com/mozillazg/phrase-pinyin-data .
 
-Copyright (c) 2001-2008, Taku Kudo
-Copyright (c) 2004-2008, Nippon Telegraph and Telephone Corporation
-All rights reserved.
+MIT License
 
-Redistribution and use in source and binary forms, with or without modification, are
-permitted provided that the following conditions are met:
+Copyright (c) 2017 mozillazg
 
- * Redistributions of source code must retain the above
-   copyright notice, this list of conditions and the
-   following disclaimer.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
- * Redistributions in binary form must reproduce the above
-   copyright notice, this list of conditions and the
-   following disclaimer in the documentation and/or other
-   materials provided with the distribution.
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
- * Neither the name of the Nippon Telegraph and Telegraph Corporation
-   nor the names of its contributors may be used to endorse or
-   promote products derived from this software without specific
-   prior written permission.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED
-WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
-INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR
-TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
-ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-ko-pron is a Python adaptation of Wiktionary contributors' Module:ko-pron.
+The Korean romanization rules in the core are adapted from ko-pron, a Python
+adaptation of Wiktionary contributors' Module:ko-pron.
 Module and history: https://en.wiktionary.org/wiki/Module:ko-pron .
-Python source and license: https://github.com/kord123/ko_pron .
+Source and license: https://github.com/kord123/ko_pron .
 
 MIT License
 
@@ -119,15 +99,13 @@ SOFTWARE.
 
 ----
 
-
 Native photo image processing
 
 The native photo process uses the Rust ort/ort-sys 2.0.0-rc.15 bindings
 (MIT OR Apache-2.0) with dynamic loading through libloading 0.9.1 (ISC).
 The bindings request API 28 from the unchanged ONNX Runtime 1.32.0 DLL.
-The runtime's MIT license and third-party notices are included at
-onnxruntime\LICENSE and onnxruntime\ThirdPartyNotices.txt in the packaged
-Python distribution: https://pypi.org/project/onnxruntime/1.32.0/ .
+The runtime's MIT license and third-party notices are LICENSE.onnxruntime.txt and
+ThirdPartyNotices.onnxruntime.txt in the installation folder.
 The photo implementation does not link or distribute OpenCV.
 
 Windows Setup downloads the MobileNetV4 text-segmentation ONNX conversion.
@@ -232,14 +210,13 @@ the use of this software, even if advised of the possibility of such damage.
 
 License text pointers for package-managed/runtime components
 
-For package-managed dependencies, the authoritative license texts are distributed with their source or wheel/npm/crate packages. Key upstream license references include:
+For package-managed dependencies, the authoritative license texts are distributed with their source, npm, Dart or crate packages. Key upstream license references include:
 - AGPL-3.0-or-later: https://www.gnu.org/licenses/agpl-3.0.txt
 - Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0
 - BSD-2-Clause and BSD-3-Clause: https://opensource.org/license/bsd-2-clause/ , https://opensource.org/license/bsd-3-clause/
 - MIT: https://opensource.org/license/mit/
 - ISC: https://opensource.org/license/isc-license-txt/
 - MPL-2.0: https://www.mozilla.org/en-US/MPL/2.0/
-- LGPL-2.1-or-later: source-tree copy at src/puripuly_heart/data/licenses/COPYING.LGPL-2.1.txt; installed release copy in third_party\soxr\ next to the LGPL source bundle.
 - SIL Open Font License 1.1: included below for bundled fonts.
 - CC-BY-4.0: https://creativecommons.org/licenses/by/4.0/legalcode.en
 - FunASR Model Open Source License Agreement v1.1: pinned model-specific sources are listed below; this is not Apache-2.0.
@@ -351,34 +328,6 @@ SHA-256: a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891
 This optional managed model is downloaded on demand and is not included in the
 application installer. It uses the same size, integrity, provenance, and license
 requirements as the E4B assets.
-
-----
-
-Hugging Face Hub and Xet download runtime
-Sources: https://github.com/huggingface/huggingface_hub , https://github.com/huggingface/xet-core
-Pinned packages: huggingface-hub 2.3.0 ; hf-xet 1.7.1
-License: Apache-2.0
-Bundled native runtime: hf_xet\hf_xet.pyd on Windows
-
-Embedded native components retain their individual upstream licenses. The
-Windows x64 distribution preserves the upstream extension, parent license,
-and CycloneDX inventory. Its upstream licenses, copyright notices, source
-references, and unmodified MPL 2.0 source for colored 3.1.1 and option-ext
-0.2.0 are included under puripuly_heart\data\licenses\hf-xet-1.7.1\.
-See NOTICE.txt there for the component inventory and source access.
-
-Native Xet transfers are enabled where compatible with the inherited transfer
-preference and application TLS/proxy policy. Explicit custom CAs, incompatible
-proxy bypass policies and mirrors retain HTTP; a failed native attempt retains
-the existing HTTP fallback. The worker sets HF_HUB_DISABLE_TELEMETRY=1 and
-HF_XET_TELEMETRY_ENABLED=0 to prevent Hub agent-harness discovery and native
-transfer telemetry. These opt-outs do not disable native Xet; the inherited
-HF_HUB_DISABLE_XET transfer preference remains independent. Downloads remain
-staged and checked against pinned size/SHA-256 before installation.
-This Xet wheel identifies rustls 0.23.46 and rustls-webpki 0.103.16 in
-its native dependency inventory. This is not a claim that all TLS
-advisories are fixed; see https://github.com/kapitalismho/PuriPuly-heart/issues/307 .
-File-integrity checks do not repair TLS validation.
 
 ----
 
@@ -506,10 +455,6 @@ Bundled artifact: silero_vad.onnx
 - size: 2,204,103 bytes
 - sha256: f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31
 
-The bundled artifact identity is also pinned in
-src/puripuly_heart/core/vad/bundled.py (SILERO_VAD_RESOURCE_SHA256) and
-verified by tests/core/test_vad_bundled.py.
-
 ----
 
 MIT License
@@ -533,130 +478,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-----
-
-CPython 3.14.10 runtime
-Distribution archive: https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip
-Distribution archive SHA-256: 90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159
-Full standard library and runtime: https://api.nuget.org/v3-flatcontainer/python/3.14.10/python.3.14.10.nupkg
-NuGet package SHA-256: f54ba67c9951c3d773ea47d2bb095150c037c399f0423a968bcda22809241784
-License member: tools/LICENSE.txt
-Packaged license path: puripuly_heart\data\licenses\PYTHON-3.14.10-LICENSE.txt
-
-The official NuGet distribution supplies the complete GIL-enabled CPython 3.14.10
-standard library, core DLLs, and extension modules. Its complete LICENSE.txt is
-included at the packaged path above, including OpenSSL and the runtime's other
-incorporated software.
-The native embedded runtime retains its existing reduced-standard-library policy:
-tests, optional GUI tools, bundled package installers, and Lib executables are
-omitted. All selected runtime files come from this same patched distribution.
-
-----
-
-Frozen native Python package license payloads
-
-Windows packaging retains the complete metadata directories for the exact
-locked distributions below. This preserves their upstream LICENSE, COPYING,
-NOTICE, and AUTHORS payloads at the original `.dist-info` paths:
-
-- cffi 2.0.0, including LICENSE and AUTHORS.
-- charset-normalizer 3.4.4.
-- pyasn1 0.6.5: BSD-2-Clause.
-- Pydantic 2.14.4 and pydantic-core 2.50.5: MIT. The core wheel's
-  CycloneDX dependency inventory is retained alongside its license. The
-  upstream license texts for Rust crates added or updated in that wheel are
-  packaged in puripuly_heart\data\licenses\PYDANTIC-CORE-2.50.5-CHANGED-CRATES-LICENSES.txt.
-- psutil 7.2.2.
-- PyAudioWPatch 0.2.12.8.
-- python-osc 1.10.3: public domain (Unlicense); the complete text is in the
-  wheel's METADATA rather than a separate license file.
-- PyYAML 6.0.4: MIT. Its native extension includes LibYAML 0.2.6 (MIT);
-  the LibYAML license is reproduced below.
-- sounddevice 0.5.5.
-
-- python-zeroconf 0.154.1.
-- truststore 0.10.5: MIT.
-
-ONNX Runtime 1.32.0 supplies its license payloads in the package directory
-rather than `.dist-info`. Packaging therefore also retains
-`onnxruntime\LICENSE` and `onnxruntime\ThirdPartyNotices.txt`.
-
-The standard sounddevice runtime
-`_sounddevice_data\portaudio-binaries\libportaudio64bit.dll` is retained.
-The ASIO-specific sibling `libportaudio64bit-asio.dll` is intentionally not
-distributed. This preserves normal non-ASIO PortAudio host APIs while making
-`SD_ENABLE_ASIO=1` an intentionally unsupported environment option; packaging
-does not unset or special-case that variable at runtime.
-
-LibYAML 0.2.6
-Source: https://github.com/yaml/libyaml/tree/0.2.6
-
-Copyright (c) 2017-2020 Ingy döt Net
-Copyright (c) 2006-2016 Kirill Simonov
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-of the Software, and to permit persons to whom the Software is furnished to do
-so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-----
-
-Python-SoXR / libsoxr runtime pair
-Sources: https://pypi.org/project/soxr/ , https://sourceforge.net/projects/soxr/
-License: LGPL-2.1-or-later
-Bundled runtime: soxr.dll
-Installed compliance bundle: third_party\soxr\
-Installed compliance files: COPYING.LGPL-2.1.txt ; PuriPulyHeart-soxr-third-party-source-bundle.zip
-
-Windows release packaging stages a custom system-linked Python-SoXR 1.2.0 extension
-module together with a matching soxr.dll runtime under soxr/.
-
-Installed releases include an LGPL compliance bundle under third_party\soxr\ in the installed app tree.
-That installed bundle includes COPYING.LGPL-2.1.txt and the
-PuriPulyHeart-soxr-third-party-source-bundle.zip source bundle.
-
-The bundle provides the pristine Python-SoXR 1.2.0 and libsoxr 0.1.3 sources
-and records build-tool versions and flags. It also includes the
-pristine python-zeroconf 0.154.1 source distribution as corresponding source
-for the redistributed wheel binaries. The manifest records the source URLs
-and SHA-256 hashes. No Python-SoXR source patch is needed.
-
-To relink, configure, build and install libsoxr in Release mode with the
-manifest's CMake flags. Build the Python-SoXR wheel with the recorded pip
-arguments, using USE_SYSTEM_LIBSOXR=ON and PYSOXR_STUB_GEN=OFF and pointing
-SOXR_LIBRARY, SOXR_INCLUDE_DIR, CMAKE_PREFIX_PATH and nanobind_DIR at the
-matching build inputs. With the application stopped, place the rebuilt
-soxr.dll next to soxr_ext.pyd in site-packages\soxr\.
-
-----
-
-python-zeroconf
-Source: https://files.pythonhosted.org/packages/66/84/bfbf32f777495ff9d96aff380570cd1b38e05f8787c0d6d4cc6a144c2033/zeroconf-0.154.1.tar.gz
-Source SHA-256: 2fca3578ef75cbb4d623b35679849b7dfbb2ed956910153039354d297e1910b9
-Upstream repository: https://github.com/python-zeroconf/python-zeroconf
-Upstream tag: 0.154.1
-Upstream commit: d9fada45568face2c92eef7a0cbf36f6fe09f861
-License: LGPL-2.1-or-later
-Bundled runtime: zeroconf 0.154.1 Python package and Windows native extension modules
-Corresponding source: PuriPulyHeart-soxr-third-party-source-bundle.zip
-
-The release consumes the ordinary CPython 3.14 Windows wheel pinned in uv.lock. The
-source bundle preserves the release's exact PyPI source distribution; its hash
-is pinned in uv.lock and re-verified while preparing release inputs.
 
 ----
 
