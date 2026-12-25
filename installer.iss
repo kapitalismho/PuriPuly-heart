@@ -72,6 +72,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 ; Auto-upgrade: remember previous install location
 UsePreviousAppDir=yes
 UsePreviousGroup=yes
+CloseApplications=force
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
