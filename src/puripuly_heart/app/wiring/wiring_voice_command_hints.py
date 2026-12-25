@@ -3,6 +3,9 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 
+from puripuly_heart.app.services.local_asr.local_asr_selection import (
+    local_asr_uses_kanaria_hotwords,
+)
 from puripuly_heart.app.wiring.wiring_stt_factory import (
     build_self_stt_provider_request_from_config,
 )
@@ -62,13 +65,16 @@ def build_voice_command_stt_request(
 ) -> ProviderRuntimeBuildRequest:
     request = build_self_stt_provider_request_from_config(config, warmup=warmup)
     resolved = request.config
-    if not is_cloud_final_stt_provider(resolved.provider):
-        return request
     language = resolved.source_language
+    cloud = is_cloud_final_stt_provider(resolved.provider)
+    if not cloud and not local_asr_uses_kanaria_hotwords(resolved.provider, language):
+        return request
     own = resolved.custom_terms.get(language, ()) if resolved.custom_vocabulary_enabled else ()
     terms = tuple(dict.fromkeys((*voice_command_hints(settings, language), *own)))
     if not terms:
         return request
+    if not cloud:
+        return replace(request, command_terms=terms)
     return replace(
         request,
         config=replace(resolved, custom_vocabulary_enabled=True, custom_terms={language: terms}),

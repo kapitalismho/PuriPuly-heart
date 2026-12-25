@@ -179,6 +179,9 @@ async def recognize_command(
 
         try:
             recording.require_current()
+            use_terms = getattr(session, "use_command_terms", None)
+            if request.command_terms and use_terms is not None:
+                use_terms(request.command_terms)
             await session.begin_turn(STTProviderTurnRequest(identity, settings, "self"))
             prepare = getattr(session, "prepare_turn_audio", None)
             if prepare is not None:

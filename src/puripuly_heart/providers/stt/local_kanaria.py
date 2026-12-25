@@ -182,13 +182,14 @@ class KanariaWorkerProcess:
             raise KanariaWorkerFailure("Kanaria ASR worker sent an unexpected response")
         return response
 
-    def recognize(self, samples_f32: np.ndarray) -> str:
+    def recognize(self, samples_f32: np.ndarray, hotwords: Sequence[str] = ()) -> str:
         if samples_f32.size > KANARIA_MAX_SAMPLES:
             raise KanariaWorkerRequestError("Audio exceeds the Kanaria request limit")
         samples = np.asarray(samples_f32, dtype="<f4", order="C")
-        result = self._request(
-            {"type": "recognize", "samples": samples.size}, memoryview(samples).cast("B")
-        )
+        header: dict[str, object] = {"type": "recognize", "samples": samples.size}
+        if hotwords:
+            header["hotwords"] = kanaria_hotword_entries(hotwords)
+        result = self._request(header, memoryview(samples).cast("B"))
         text = result.get("text")
         if not isinstance(text, str):
             raise KanariaWorkerFailure("Kanaria ASR worker omitted recognition text")
@@ -283,13 +284,17 @@ class LocalKanariaJapaneseSTTBackend(LocalOfflineSTTBackend):
     async def _close_resource(self, resource: object) -> None:
         await run_owned_thread_call(cast(KanariaWorkerProcess, resource).close)
 
-    async def _decode_owned(self, samples_f32: np.ndarray) -> str:
+    async def decode_command_f32(self, samples_f32: np.ndarray, terms: tuple[str, ...]) -> str:
+        async with self._decode_lock:
+            return await self._decode_owned(samples_f32, terms)
+
+    async def _decode_owned(self, samples_f32: np.ndarray, terms: tuple[str, ...] = ()) -> str:
         client = cast(KanariaWorkerProcess, await self._ensure_recognizer())
         if self._closed:
             raise RuntimeError("Local STT backend is closed")
         try:
             return await client.call(
-                lambda: client.recognize(samples_f32), self.active_decode_timeout_s
+                lambda: client.recognize(samples_f32, terms), self.active_decode_timeout_s
             )
         except KanariaWorkerRequestError as exc:
             raise LocalKanariaInferenceError(str(exc)) from exc

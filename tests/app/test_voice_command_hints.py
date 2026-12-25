@@ -98,3 +98,16 @@ def test_local_command_recognition_keeps_the_attached_configuration(provider: st
     assert build_voice_command_stt_request(config, settings).same_backend(
         build_self_stt_provider_request_from_config(config)
     )
+
+
+@pytest.mark.parametrize("provider", ["local_kanaria_ja", "local_cpu_auto"])
+def test_kanaria_gets_command_words_without_changing_the_shared_worker(provider: str) -> None:
+    settings = _settings(provider, source="ja", vocabulary=True)
+    config = build_self_capture_session_config_from_vnext(settings)
+    ordinary = build_self_stt_provider_request_from_config(config)
+
+    command = build_voice_command_stt_request(config, settings)
+
+    assert command.same_backend(ordinary)
+    assert command.command_terms[:2] == ("친구방", "プリセット")
+    assert command.command_terms[-2:] == ("中国語", "VRChat")

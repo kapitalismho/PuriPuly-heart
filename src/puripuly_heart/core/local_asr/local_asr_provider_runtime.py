@@ -95,6 +95,7 @@ class ProviderRuntimeBuildRequest:
     recognition_projection: Literal["auto", "legacy", "scoped"] = "auto"
     operation_id: str | None = None
     request_id: str | None = None
+    command_terms: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.config.channel not in {"self", "peer"}:

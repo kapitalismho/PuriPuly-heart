@@ -113,6 +113,7 @@ pub fn parse_hotwords(header: &str) -> Result<Vec<HotwordSpec>> {
 pub struct Recognize {
     pub id: u64,
     pub samples: u64,
+    pub hotwords: Vec<HotwordSpec>,
 }
 
 pub fn parse_request(header: &str) -> Result<Recognize> {
@@ -128,7 +129,16 @@ pub fn parse_request(header: &str) -> Result<Recognize> {
         .get("samples")
         .and_then(Value::as_u64)
         .ok_or_else(|| anyhow!("recognize request {id} has no integer samples"))?;
-    Ok(Recognize { id, samples })
+    let hotwords = match value.get("hotwords") {
+        Some(entries) => Vec::deserialize(entries)
+            .with_context(|| format!("recognize request {id} has invalid hotwords"))?,
+        None => Vec::new(),
+    };
+    Ok(Recognize {
+        id,
+        samples,
+        hotwords,
+    })
 }
 
 #[cfg(test)]
@@ -229,14 +239,27 @@ mod tests {
             parse_request("{\"type\":\"recognize\",\"id\":7,\"samples\":16000}\n").unwrap(),
             Recognize {
                 id: 7,
-                samples: 16_000
+                samples: 16_000,
+                hotwords: Vec::new(),
             }
+        );
+        assert_eq!(
+            parse_request(
+                "{\"type\":\"recognize\",\"id\":8,\"samples\":1,\"hotwords\":[{\"surface\":\"アイリ\",\"readings\":[\"あいり\"]}]}"
+            )
+            .unwrap()
+            .hotwords,
+            vec![HotwordSpec {
+                surface: "アイリ".to_owned(),
+                readings: vec!["あいり".to_owned()],
+            }]
         );
         for header in [
             "not json",
             "{\"type\":\"recognize\",\"samples\":1}",
             "{\"type\":\"recognize\",\"id\":1}",
             "{\"type\":\"recognize\",\"id\":1,\"samples\":-1}",
+            "{\"type\":\"recognize\",\"id\":1,\"samples\":1,\"hotwords\":[{}]}",
             "{\"type\":\"hotwords\",\"id\":1,\"entries\":[]}",
             "{\"id\":1}",
         ] {

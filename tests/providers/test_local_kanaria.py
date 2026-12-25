@@ -12,6 +12,7 @@ from puripuly_heart.core.local_asr.local_stt_assets import (
     LocalKanariaLoadError,
     LocalSTTModelMissingError,
 )
+from puripuly_heart.core.stt.backend import STTSessionProjection
 from puripuly_heart.providers.stt.local_kanaria import (
     KANARIA_WORKER_EXECUTABLE,
     KanariaWorkerProcess,
@@ -69,7 +70,8 @@ for line in stdin:
         elif data == (-0.25,):
             time.sleep(60)
         elif data == (0.125, -0.375) or len(data) == 640:
-            reply.update(text=initialize, recognize_ms=1)
+            hinted = [entry["surface"] for entry in command.get("hotwords", ())]
+            reply.update(text=" ".join(hinted) or initialize, recognize_ms=1)
         else:
             reply.update(status="error", error="bad f32 payload")
     send(reply)
@@ -134,6 +136,29 @@ async def test_worker_without_hints_starts_without_header(tmp_path: Path, worker
     backend = LocalKanariaJapaneseSTTBackend(model_dir=tmp_path)
     try:
         assert await backend.decode_f32(_audio(0.125, -0.375)) == "愛理"
+    finally:
+        await backend.close()
+
+
+@pytest.mark.asyncio
+async def test_command_words_reach_only_the_command_on_the_shared_worker(
+    tmp_path: Path, worker_script
+) -> None:
+    backend = LocalKanariaJapaneseSTTBackend(model_dir=tmp_path, hotwords=("アイリ",))
+    try:
+        command = await backend.open_isolated_session(
+            projection=STTSessionProjection("scoped", "epoch", command=True)
+        )
+        command.use_command_terms(("プリセット", "日本語"))
+        ordinary = await backend.open_isolated_session(
+            projection=STTSessionProjection("scoped", "epoch")
+        )
+        pid = backend.worker_pid
+        assert await command._decode_samples(_audio(0.125, -0.375)) == "プリセット 日本語"
+        assert await ordinary._decode_samples(_audio(0.125, -0.375)) == "アイリ"
+        assert backend.worker_pid == pid
+        await command.close()
+        await ordinary.close()
     finally:
         await backend.close()
 
