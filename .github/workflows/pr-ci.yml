@@ -77,15 +77,13 @@ jobs:
       - name: Rust format check
         run: cargo fmt --all --check --manifest-path src/puripuly_heart/core/Cargo.toml
 
-  core:
-    name: Contracts
+  core-clippy:
+    name: Core Clippy
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 20
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/src/puripuly_heart/core/target
-      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
       CARGO_PROFILE_DEV_DEBUG: "0"
-      PURIPULY_REQUIRE_QUINT: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -100,36 +98,101 @@ jobs:
         id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          prefix-key: v1-core
+          prefix-key: v2-core
           workspaces: src/puripuly_heart/core
           cache-targets: "true"
+          cache-on-failure: "true"
+
+      - name: Clippy
+        if: ${{ (github.event_name != 'push' && github.event_name != 'schedule') || steps.rust-cache.outputs.cache-hit != 'true' }}
+        run: cargo clippy --locked --workspace --all-targets --manifest-path src/puripuly_heart/core/Cargo.toml -- -D warnings
+
+  core-tests:
+    name: Core tests (${{ matrix.name }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: speech
+            name: sound and speech
+          - part: output
+            name: translation, captions and photos
+          - part: online
+            name: accounts, Puri, links and VRChat
+          - part: rest
+            name: everything else
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/src/puripuly_heart/core/target
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_PANIC: unwind
+      PURIPULY_REQUIRE_QUINT: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: "1.99.1"
+
+      - name: Cache Rust build artifacts
+        id: rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: v2-core
+          key: ${{ matrix.part }}
+          workspaces: src/puripuly_heart/core
+          cache-targets: "true"
+          cache-on-failure: "true"
 
       - name: Compile test dependencies for shared cache refresh
         if: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && steps.rust-cache.outputs.cache-hit != 'true' }}
         shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          cargo clippy --locked --workspace --all-targets --manifest-path src/puripuly_heart/core/Cargo.toml
-          cargo test --locked --workspace --no-run --manifest-path src/puripuly_heart/core/Cargo.toml
+        run: ./scripts/ci/test-core.ps1 -Part ${{ matrix.part }} -CargoArguments --no-run
 
       - name: Stage ONNX Runtime
         if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
         shell: pwsh
         run: ./scripts/ci/stage-onnxruntime.ps1
 
-      - name: Install Quint
-        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        run: |
-          npm install --global @informalsystems/quint@0.35.1
-          quint run src/puripuly_heart/core/crates/accounts/spec/trial.qnt --main trial --max-samples 1 --max-steps 1
+      - name: Cache Quint
+        id: quint-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.quint
+            ~/quint
+          key: quint-0.35.1-${{ runner.os }}-${{ runner.arch }}
 
-      - name: Clippy
-        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        run: cargo clippy --locked --workspace --all-targets --manifest-path src/puripuly_heart/core/Cargo.toml -- -D warnings
+      - name: Install Quint
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ('${{ steps.quint-cache.outputs.cache-hit }}' -ne 'true') {
+            npm install --prefix "$HOME/quint" @informalsystems/quint@0.35.1
+          }
+          "$HOME/quint/node_modules/.bin" >> $env:GITHUB_PATH
+          & "$HOME/quint/node_modules/.bin/quint.cmd" run src/puripuly_heart/core/crates/accounts/spec/trial.qnt --main trial --max-samples 1 --max-steps 1
 
       - name: Cargo test
         if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        run: cargo test --locked --workspace --no-fail-fast --manifest-path src/puripuly_heart/core/Cargo.toml
+        shell: pwsh
+        run: ./scripts/ci/test-core.ps1 -Part ${{ matrix.part }} -CargoArguments --no-fail-fast
+
+  contracts:
+    name: Contracts
+    needs: [core-clippy, core-tests]
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require Clippy and every core test job
+        env:
+          CLIPPY_RESULT: ${{ needs.core-clippy.result }}
+          TESTS_RESULT: ${{ needs.core-tests.result }}
+        run: test "$CLIPPY_RESULT" = success && test "$TESTS_RESULT" = success
 
   tooling:
     name: Tooling
