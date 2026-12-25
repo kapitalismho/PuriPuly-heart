@@ -83,6 +83,8 @@ jobs:
     timeout-minutes: 90
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/src/puripuly_heart/core/target
+      CARGO_PROFILE_DEV_OPT_LEVEL: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
       PURIPULY_REQUIRE_QUINT: "1"
     steps:
       - name: Checkout
@@ -117,7 +119,9 @@ jobs:
 
       - name: Install Quint
         if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        run: npm install --global @informalsystems/quint@0.35.1
+        run: |
+          npm install --global @informalsystems/quint@0.35.1
+          quint run src/puripuly_heart/core/crates/accounts/spec/trial.qnt --main trial --max-samples 1 --max-steps 1
 
       - name: Clippy
         if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
@@ -149,6 +153,8 @@ jobs:
 
       - name: Check the licenses of the Rust dependencies
         run: uv run --locked python -m scripts.release.rust_licenses --check
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
 
       - name: Upload results
         if: always()
