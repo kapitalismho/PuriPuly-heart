@@ -1,7 +1,11 @@
+pub mod command;
 pub mod gesture;
 pub mod haptic;
+pub mod notice;
+pub mod panel;
+pub mod text;
 
-use gesture::{temple_distance_m, Hand};
+use gesture::{temple_distance_m, Hand, Pose};
 use haptic::HapticPulse;
 pub use openvr_sys as vr;
 use std::ffi::{c_char, CStr, CString};
@@ -14,7 +18,6 @@ pub const POLL: Duration = Duration::from_millis(20);
 pub const MAX_GAP: Duration = Duration::from_millis(120);
 pub const RETRY: Duration = Duration::from_secs(1);
 pub const NEUTRAL: (bool, bool) = (false, false);
-const VRCHAT_KEY: &[u8] = b"steam.app.438100";
 
 pub trait Diagnostics {
     fn authority(&mut self, _authority: &Authority<'_>, _profile: &str) {}
@@ -133,42 +136,21 @@ fn init_error(error: vr::EVRInitError) -> String {
 }
 
 pub struct Authority<'a> {
-    apps: &'a vr::VR_IVRApplications_FnTable,
-    compositor: &'a vr::VR_IVRCompositor_FnTable,
     overlay: &'a vr::VR_IVROverlay_FnTable,
     system: &'a vr::VR_IVRSystem_FnTable,
-    pub scene_pid: u32,
     role: vr::ETrackedControllerRole,
     pub controller: u32,
 }
 
 impl<'a> Authority<'a> {
     pub fn establish(session: &'a Session, role: vr::ETrackedControllerRole, diagnostics: &mut impl Diagnostics) -> NativeResult<Self> {
-        let apps = session.table::<vr::VR_IVRApplications_FnTable>(vr::IVRApplications_Version)?;
-        let compositor = session.table(vr::IVRCompositor_Version)?;
         let overlay = session.table(vr::IVROverlay_Version)?;
         let system = session.table::<vr::VR_IVRSystem_FnTable>(vr::IVRSystem_Version)?;
-        let scene_pid = call!(apps, GetCurrentSceneProcessId);
-        if scene_pid == 0 {
-            if !call!(system, IsTrackedDeviceConnected, 0) {
-                return Err(Fault::Detach("no_scene_or_HMD_retry_runtime".into()));
-            }
-            return Err(Fault::Wait("no_scene_process".into()));
-        }
-        let mut key = [0; vr::k_unMaxApplicationKeyLength as usize];
-        let error = call!(apps, GetApplicationKeyByProcessId, scene_pid, key.as_mut_ptr(), key.len() as u32);
-        if error != 0 || bytes(&key) != VRCHAT_KEY {
-            let reason = format!("scene_not_Steam_VRChat scene_pid={scene_pid} app_key_error={error}");
-            return Err(match error {
-                0 | vr::EVRApplicationError_VRApplicationError_UnknownApplication |
-                vr::EVRApplicationError_VRApplicationError_NoApplication => Fault::Wait(reason),
-                vr::EVRApplicationError_VRApplicationError_IPCFailed |
-                vr::EVRApplicationError_VRApplicationError_SteamVRIsExiting => Fault::Detach(reason),
-                _ => Fault::Fatal(reason),
-            });
+        if !call!(system, IsTrackedDeviceConnected, 0) {
+            return Err(Fault::Detach("no_HMD_retry_runtime".into()));
         }
         let controller = call!(system, GetTrackedDeviceIndexForControllerRole, role);
-        let authority = Self { apps, compositor, overlay, system, scene_pid, role, controller };
+        let authority = Self { overlay, system, role, controller };
         authority.check()?;
         let profile = authority.property(vr::ETrackedDeviceProperty_Prop_ControllerType_String)?;
         diagnostics.authority(&authority, &profile);
@@ -179,11 +161,6 @@ impl<'a> Authority<'a> {
     }
 
     pub fn check(&self) -> NativeResult<()> {
-        let scene = call!(self.apps, GetCurrentSceneProcessId);
-        let focus = call!(self.compositor, GetCurrentSceneFocusProcess);
-        if scene != self.scene_pid || focus != self.scene_pid {
-            return Err(Fault::Wait(format!("VRChat_focus_unknown scene_pid={scene} compositor_focus_pid={focus} expected_pid={}", self.scene_pid)));
-        }
         if call!(self.overlay, IsDashboardVisible) {
             return Err(Fault::Wait("dashboard_visible".into()));
         }
@@ -392,7 +369,7 @@ impl<'a> Attached<'a> {
                     if kind == vr::EVREventType_VREvent_Quit { call!(self.system, AcknowledgeQuit_Exiting); }
                     return Err(Fault::Detach("runtime_shutdown".into()));
                 }
-                vr::EVREventType_VREvent_DashboardActivated | vr::EVREventType_VREvent_SceneApplicationChanged => interrupted = true,
+                vr::EVREventType_VREvent_DashboardActivated => interrupted = true,
                 vr::EVREventType_VREvent_TrackedDeviceDeactivated => {
                     interrupted |= event.trackedDeviceIndex == 0 || self.authority.as_ref().is_some_and(|a| a.controller == event.trackedDeviceIndex);
                 }
@@ -401,6 +378,15 @@ impl<'a> Attached<'a> {
         }
         if interrupted && self.authority.take().is_some() { return Err(Fault::Wait("focus_or_device_transition".into())); }
         Ok(())
+    }
+
+    pub fn view(&self) -> Option<(u32, Pose, Pose)> {
+        let controller = self.authority.as_ref()?.controller;
+        let [head, hand] = [0, controller as usize].map(|device| {
+            let pose = &self.poses[device];
+            pose.bPoseIsValid.then_some(pose.mDeviceToAbsoluteTracking.m)
+        });
+        Some((controller, head?, hand?))
     }
 
     pub fn frame(&mut self, diagnostics: &mut impl Diagnostics) -> NativeResult<((bool, bool), Option<f32>)> {

@@ -211,6 +211,9 @@ class LocalOfflineSTTBackend(STTBackend):
         async with self._decode_lock:
             return await self._decode_owned(samples_f32)
 
+    async def decode_command_f32(self, samples_f32: np.ndarray, terms: tuple[str, ...]) -> str:
+        return await self.decode_f32(samples_f32)
+
     async def _decode_owned(self, samples_f32: np.ndarray) -> str:
         raise NotImplementedError
 
@@ -223,6 +226,7 @@ class LocalOfflineSTTSession(STTBackendSession):
     backend: LocalOfflineSTTBackend
     decode_start_after: asyncio.Event | None = field(default=None, repr=False)
     projection: STTSessionProjection = LEGACY_STT_SESSION_PROJECTION
+    command_terms: tuple[str, ...] = field(init=False, default=(), repr=False)
     _buffer_f32: list[np.ndarray] = field(init=False, repr=False)
     _continuation: SegmentContinuation | None = field(init=False, default=None, repr=False)
     _continuation_audio: LocalContinuationAudio = field(init=False, repr=False)
@@ -299,6 +303,9 @@ class LocalOfflineSTTSession(STTBackendSession):
         if samples.size == 0:
             return
         self._buffer_f32.append(samples.copy())
+
+    def use_command_terms(self, terms: tuple[str, ...]) -> None:
+        self.command_terms = terms
 
     async def begin_turn(self, request: STTProviderTurnRequest) -> None:
         if self._closed or self._stopping or not self._decode_coordinator.accepting:
@@ -571,6 +578,8 @@ class LocalOfflineSTTSession(STTBackendSession):
         self._decode_coordinator.enqueue(samples_f32)
 
     async def _decode_samples(self, samples_f32: np.ndarray) -> str:
+        if self.command_terms:
+            return await self.backend.decode_command_f32(samples_f32, self.command_terms)
         return await self.backend.decode_f32(samples_f32)
 
     def _observe_decode_speed(self, rtf: float) -> None:

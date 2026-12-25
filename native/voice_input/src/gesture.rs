@@ -41,7 +41,7 @@ impl Continuity {
     }
 }
 
-type Pose = [[f32; 4]; 3];
+pub type Pose = [[f32; 4]; 3];
 
 fn rigid(pose: &Pose) -> bool {
     const EPS: f32 = 0.001;

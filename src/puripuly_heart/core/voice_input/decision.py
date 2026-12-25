@@ -104,9 +104,17 @@ class DecisionResult:
 
 
 @dataclass(frozen=True, slots=True)
+class RouteTrial:
+    route: str
+    outcome: str
+    duration_ms: int
+
+
+@dataclass(frozen=True, slots=True)
 class VoiceDecisionOutcome:
     identity: VoiceInputIdentity
     result: DecisionResult
+    trials: tuple[RouteTrial, ...] = ()
 
     def metadata(self) -> dict[str, object]:
         return {

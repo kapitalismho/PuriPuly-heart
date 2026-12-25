@@ -382,7 +382,10 @@ async def test_late_native_result_cannot_replace_a_fresh_local_turn(tmp_path, mo
         (3, "accepted"),
     ]
     assert outcomes[1].result.reason == "deadline"
-    assert outcomes[2].result.route == "local"
+    [trial] = outcomes[1].trials
+    assert (trial.route, trial.outcome) == ("openrouter_decider", "route_timeout")
+    assert 200 <= trial.duration_ms < 1000
+    assert outcomes[2].result.route == "local" and outcomes[2].trials == ()
     assert len(calls) == 2 and path.read_bytes() == before
     assert owner.last["turn"] == 3 and "private-transcript" not in str(owner.last)
 

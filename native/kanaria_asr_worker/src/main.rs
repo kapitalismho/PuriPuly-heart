@@ -9,8 +9,11 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use parapper_models::backend::reazon_ort::{ReazonDecodingStrategy, ReazonSpeechOrtAsrEngine};
-use parapper_models::{AsrEngine, AsrModel, AsrPrecision};
+use parapper_models::backend::reazon_ort::{
+    DEFAULT_HOTWORD_PHRASE_MULTIPLIER, ReazonDecodingStrategy, ReazonSpeechOrtAsrEngine,
+};
+use parapper_models::decoder::hotword::HotwordEntry;
+use parapper_models::{AsrEngine, AsrModel, AsrPrecision, AsrTranscript};
 use serde_json::{Value, json};
 
 use hotwords::Vocabulary;
@@ -88,9 +91,33 @@ fn start(
     Ok((engine, ready))
 }
 
-fn recognize(engine: &mut ReazonSpeechOrtAsrEngine, id: u64, samples: &[f32]) -> Value {
+fn transcribe(
+    engine: &mut ReazonSpeechOrtAsrEngine,
+    samples: &[f32],
+    beam_size: usize,
+    hotwords: &[HotwordEntry],
+) -> Result<AsrTranscript> {
+    if hotwords.is_empty() {
+        return engine.recognize(samples);
+    }
+    let encoded = engine.encode(samples)?;
+    engine.decode_encoded_with_hotword_entries_phrase_multiplier(
+        &encoded,
+        beam_size,
+        hotwords,
+        DEFAULT_HOTWORD_PHRASE_MULTIPLIER,
+    )
+}
+
+fn recognize(
+    engine: &mut ReazonSpeechOrtAsrEngine,
+    id: u64,
+    samples: &[f32],
+    beam_size: usize,
+    hotwords: &[HotwordEntry],
+) -> Value {
     let started = Instant::now();
-    match engine.recognize(samples) {
+    match transcribe(engine, samples, beam_size, hotwords) {
         Ok(transcript) => json!({
             "id": id,
             "status": "ok",
@@ -164,7 +191,11 @@ fn serve(args: Args, stdout: &mut impl Write) -> Result<()> {
     let (mut engine, ready) = start(&args, hotwords)?;
     emit(stdout, &ready)?;
     while read_header(&mut stdin, &mut header)? {
-        let Recognize { id, samples } = protocol::parse_request(&header)?;
+        let Recognize {
+            id,
+            samples,
+            hotwords,
+        } = protocol::parse_request(&header)?;
         let response = if samples > MAX_SAMPLES {
             discard_samples(&mut stdin, samples)?;
             json!({
@@ -174,7 +205,14 @@ fn serve(args: Args, stdout: &mut impl Write) -> Result<()> {
             })
         } else {
             let audio = read_samples(&mut stdin, samples)?;
-            recognize(&mut engine, id, &audio)
+            let accepted = if hotwords.is_empty() {
+                Vec::new()
+            } else {
+                Vocabulary::load(&args.model_dir.join(TOKENS_FILE))?
+                    .validate(hotwords)
+                    .accepted
+            };
+            recognize(&mut engine, id, &audio, args.beam_size, &accepted)
         };
         emit(stdout, &response)?;
     }
@@ -234,7 +272,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires KANARIA_MODEL_DIR, KANARIA_ORT_DYLIB, KANARIA_TEST_WAV, KANARIA_TEST_HOTWORD and KANARIA_TEST_READING"]
-    fn startup_hotwords_bias_recognition() {
+    fn startup_and_request_hotwords_bias_recognition() {
         let env = |name: &str| std::env::var(name).expect(name);
         let wav = std::fs::read(env("KANARIA_TEST_WAV")).unwrap();
         let data = wav
@@ -258,11 +296,25 @@ mod tests {
         let (mut plain, ready) = start(&args, None).unwrap();
         assert_eq!(ready["ort_api_version"], "1.24.4");
         assert!(ready.get("hotwords").is_none());
-        let unbiased = recognize(&mut plain, 1, &samples);
+        let unbiased = recognize(&mut plain, 1, &samples, args.beam_size, &[]);
         assert!(
             !unbiased["text"].as_str().unwrap().contains(&surface),
             "{unbiased}"
         );
+        let request = Vocabulary::load(&args.model_dir.join(TOKENS_FILE))
+            .unwrap()
+            .validate(vec![HotwordSpec {
+                surface: surface.clone(),
+                readings: vec![env("KANARIA_TEST_READING")],
+            }])
+            .accepted;
+        let hinted = recognize(&mut plain, 2, &samples, args.beam_size, &request);
+        assert!(
+            hinted["text"].as_str().unwrap().contains(&surface),
+            "{hinted}"
+        );
+        let after = recognize(&mut plain, 3, &samples, args.beam_size, &[]);
+        assert_eq!(after["text"], unbiased["text"]);
         drop(plain);
         let (mut biased, ready) = start(
             &args,
@@ -279,7 +331,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ready["hotwords"], json!({"accepted": 1, "rejected": 1}));
-        let result = recognize(&mut biased, 2, &samples);
+        let result = recognize(&mut biased, 4, &samples, args.beam_size, &[]);
         assert!(
             result["text"].as_str().unwrap().contains(&surface),
             "{result}"

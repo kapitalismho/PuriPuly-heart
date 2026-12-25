@@ -1895,6 +1895,17 @@ class SessionRuntimeLoggingService:
         )
         file_output_handler.handle(record)
 
+    def record_voice_command(self, *, heard: str | None, facts: str) -> None:
+        if self._closed:
+            return
+        text, _ = _safe_conversation_text(heard)
+        self._session_logger.info(
+            "[VoiceCommand] heard=%s %s",
+            json.dumps(text, ensure_ascii=False),
+            facts,
+            extra={_CONTENT_CATEGORY_ATTR: _CONVERSATION_CATEGORY},
+        )
+
     def _remember_conversation_key(
         self,
         key: tuple[str, str, int | None, int | None, str],

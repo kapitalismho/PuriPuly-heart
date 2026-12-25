@@ -155,6 +155,7 @@ from puripuly_heart.app.services.settings.settings_runtime_effects import (
 from puripuly_heart.app.services.settings_secrets import SettingsSecretsOwner
 from puripuly_heart.app.services.ui_application import UiApplicationBoundary
 from puripuly_heart.app.services.ui_application_state import UiApplicationStateOwner
+from puripuly_heart.app.services.voice_command_log import VoiceCommandLog
 from puripuly_heart.app.services.voice_feedback import VoiceFeedbackOwner
 from puripuly_heart.app.wiring import (
     LocalASRProviderRuntimeFactory,
@@ -241,6 +242,7 @@ from puripuly_heart.app.wiring.wiring_stt_factory import STTCredentials
 from puripuly_heart.app.wiring.wiring_translation_runtime_configuration import (
     replace_translation_runtime_enabled,
 )
+from puripuly_heart.app.wiring.wiring_voice_command_hints import build_voice_command_stt_request
 from puripuly_heart.app.wiring.wiring_voice_decision import compose_decisions
 from puripuly_heart.app.wiring.wiring_vrc_mic_sync import compose_vrc_mic_sync
 from puripuly_heart.composition.application_startup import (
@@ -2803,7 +2805,14 @@ def compose_application_runtime(
         control.sync_voice_input_preferences()
         publish_osc_state_from_runtime()
 
+    voice_log = VoiceCommandLog(
+        runtime_logging.record_voice_command,
+        lambda operation: control.operation_receipt(operation),
+    )
+    control_events.observe("voice_input", voice_log.execution)
+
     def on_decision(outcome: VoiceDecisionOutcome) -> None:
+        voice_log.decision(outcome)
         control_events.publish({"topic": "voice_input", **outcome.metadata()})
         control.voice_execution.decision(outcome)
         if voice_decision_sink is not None:
@@ -2821,6 +2830,7 @@ def compose_application_runtime(
         def on_command(event: VoiceCommandOutcome) -> None:
             if event.kind == "transcript_ready" and event.text:
                 control.hear_voice_command(event.identity, event.text)
+            voice_log.capture(event)
             decisions.capture_outcome(event)
             control_events.publish({"topic": "voice_input", **event.metadata()})
             if voice_command_sink is not None:
@@ -2840,7 +2850,9 @@ def compose_application_runtime(
         commands = VoiceCommandCapture(
             microphone=capture_factory.microphone,
             configuration=command_config,
-            provider_request=capture_factory.self_provider_request,
+            provider_request=lambda config, warmup: build_voice_command_stt_request(
+                config, current_canonical(), warmup=warmup
+            ),
             runtime=local_asr_runtime,
             acknowledge=lambda identity, **facts: voice_input.acknowledge_capture(
                 identity, **facts
@@ -2920,9 +2932,12 @@ def compose_application_runtime(
         if settings.require_committed().intent.voice_input.haptics:
             control.voice_input.pulse("applied" if cue == "turned_off" else cue)
 
+    def wrist_text(lines: tuple[str, ...]) -> None:
+        control.voice_input.show_text(lines, settings.require_committed().intent.ui.locale)
+
     voice_feedback = VoiceFeedbackOwner(
         receipt=control.operation_receipt,
-        notices=overlay_owner,
+        show=wrist_text,
         cues=(sound_cue, haptic_cue),
         localize=presentation.localize,
     )
