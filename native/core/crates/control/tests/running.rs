@@ -3904,6 +3904,25 @@ async fn translation_is_on_only_once_gemma_runs() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_makes_gemma_start_over_leaves_translation_on() {
+    let core = Core::start(gemma_on_the_cpu(), Some(KEY)).await;
+    let mut window = core.window().await;
+    core.runner.0.model_open.send_replace(false);
+    let on = json!({ "enabled": true });
+    let starting = window.send("translation.set", on, None).await;
+    window.until_tile("translation", "starting").await;
+    core.runner.until_called("prepare gemma true").await;
+    core.runner.calls();
+    let replaced = failure("model_assets.cancelled").with("reason", "superseded");
+    *core.runner.0.model_failure.lock().unwrap() = Some(replaced);
+    core.runner.0.model_open.send_replace(true);
+    let done = window.until("finished", &starting).await;
+    assert_eq!(done["operation"]["status"], "applied", "{done}");
+    assert_eq!(core.runner.calls(), ["prepare gemma true"]);
+    window.until_tile("translation", "on").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_cancelled_preparation_of_gemma_is_no_failure() {
     let core = Core::start(gemma_on_the_cpu(), Some(KEY)).await;
     core.runner.0.model_open.send_replace(false);

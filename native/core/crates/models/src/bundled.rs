@@ -39,3 +39,15 @@ fn llama_root() -> PathBuf {
         .find(|built| built.is_dir())
         .unwrap_or(installed)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::LLAMA;
+
+    #[test]
+    fn llama_is_looked_for_where_the_release_puts_it() {
+        let layout = include_str!("../../../../../native/windows_host/artifact-layout.json");
+        let layout: serde_json::Value = serde_json::from_str(layout).unwrap();
+        assert_eq!(layout["llama_runtime_root"], format!("_runtime/{LLAMA}"));
+    }
+}

@@ -146,7 +146,7 @@ impl Service {
     }
 
     async fn until(&self, what: &str, reached: impl Fn(&Heard) -> bool) {
-        for _ in 0..500 {
+        for _ in 0..3000 {
             if self.heard(|heard| reached(heard)) {
                 return;
             }

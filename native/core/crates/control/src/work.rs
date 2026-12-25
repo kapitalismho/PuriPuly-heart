@@ -137,7 +137,11 @@ impl<R: Runtime> Shared<R> {
         while self.look(|core| core.translates_once_gemma_runs()) {
             let failure = match self.runtime.prepare_gemma(true).await {
                 Ok(_) => break,
-                Err(failure) if failure.code.ends_with("superseded") => continue,
+                Err(failure)
+                    if (failure.fields.get("reason")).is_some_and(|why| why == "superseded") =>
+                {
+                    continue;
+                }
                 Err(failure) => failure,
             };
             let give_up = Plan::act(Lane::Ordered, |shared: Arc<Self>| async move {

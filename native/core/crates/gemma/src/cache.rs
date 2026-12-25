@@ -148,3 +148,17 @@ pub fn is_pinned_build(version: &str) -> bool {
         BUILD.strip_prefix('b') == Some(&found[1]) && COMMIT.starts_with(&found[2])
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{BUILD, COMMIT};
+
+    #[test]
+    fn prepared_prompts_belong_to_the_llama_that_is_shipped() {
+        let inputs = include_str!("../../../../../native/windows_host/upstream-inputs.json");
+        let inputs: serde_json::Value = serde_json::from_str(inputs).unwrap();
+        let versions = &inputs["versions"];
+        assert_eq!(versions["llama_cpp"], BUILD);
+        assert_eq!(versions["llama_cpp_commit"], COMMIT);
+    }
+}
