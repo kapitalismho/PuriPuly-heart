@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -220,6 +220,7 @@ pub fn evidence(value: &Value) -> Evidence {
             stored: stored.collect(),
             environment: names(&value["environment"]).into_iter().collect(),
             checks: names(&value["rejected"]).into_iter().map(refused).collect(),
+            replacing: BTreeSet::new(),
         },
         managed: ManagedKeys {
             discord: managed("discord"),
@@ -271,7 +272,6 @@ pub fn captions(value: &Value) -> CaptionsStatus {
         target: value["target"].as_str().map(OverlayTarget::from),
         desktop_visible: flag(value, "desktop_visible"),
         locked: flag(value, "locked"),
-        fell_back_to_desktop: flag(value, "fell_back"),
     }
 }
 

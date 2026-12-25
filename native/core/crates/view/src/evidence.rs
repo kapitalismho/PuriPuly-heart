@@ -53,6 +53,7 @@ pub struct Keys {
     pub stored: BTreeMap<String, Stored>,
     pub environment: BTreeSet<String>,
     pub checks: BTreeMap<String, KeyCheck>,
+    pub replacing: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

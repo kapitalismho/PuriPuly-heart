@@ -306,13 +306,13 @@ impl<R: Runtime> Shared<R> {
                     return rejected("empty_credential");
                 }
                 let value = Secret::from(value.to_owned());
-                work::set_key(given.credential, Some(value), true)
+                work::enter_key(given.credential, value, true)
             }
             Command::CredentialsClear(given) => {
                 if !core.declares(&given.credential) {
                     return rejected("unknown_credential");
                 }
-                work::set_key(given.credential, None, false)
+                work::set_key(given.credential, None)
             }
             Command::CredentialsVerify(given) => {
                 Plan::act(Lane::Free, move |shared: Arc<Self>| async move {

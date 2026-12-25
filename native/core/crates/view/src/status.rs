@@ -67,7 +67,6 @@ pub struct CaptionsStatus {
     pub target: Option<OverlayTarget>,
     pub desktop_visible: bool,
     pub locked: bool,
-    pub fell_back_to_desktop: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

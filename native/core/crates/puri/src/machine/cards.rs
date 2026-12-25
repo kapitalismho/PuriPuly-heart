@@ -53,6 +53,7 @@ impl Machine {
         };
         let done = match &checked {
             Checked::Verified => Done::applied(),
+            Checked::Replaced => Done::new(OperationStatus::Cancelled).code("replaced"),
             Checked::Failed { message, failure } => Done {
                 message: Some(
                     message
@@ -66,7 +67,11 @@ impl Machine {
         self.answer(reply, done);
         let waiting = |entry: &&mut KeyEntry| entry.state == EntryState::Verifying(job);
         if let Some(entry) = self.entries.iter_mut().find(waiting) {
-            entry.failed = checked != Checked::Verified;
+            entry.failed = matches!(checked, Checked::Failed { .. });
+            if checked == Checked::Replaced {
+                entry.state = EntryState::Ready;
+                return;
+            }
             let provider = entry.provider.id;
             self.key_checked(now, provider, &checked);
         }

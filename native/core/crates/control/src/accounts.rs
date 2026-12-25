@@ -571,7 +571,7 @@ impl<R: Runtime> Shared<R> {
         match provider {
             Provider::Chatgpt => Ok(self.log_out_chatgpt().await),
             Provider::Openrouter => {
-                let plan = work::set_key(names::OPENROUTER.to_owned(), None, false);
+                let plan = work::set_key(names::OPENROUTER.to_owned(), None);
                 let deleted = self.run_own("secrets.delete", plan).await;
                 Ok(Outcome::signed_out(deleted.outcome, provider).into())
             }

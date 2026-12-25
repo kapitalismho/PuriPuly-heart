@@ -1,3 +1,5 @@
+#[path = "running/keys.rs"]
+mod keys;
 #[path = "running/link.rs"]
 mod link;
 #[path = "running/spoken.rs"]
@@ -3725,6 +3727,10 @@ async fn puri_hears_of_each_checked_key_once_and_of_none_whose_turn_is_over() {
     assert_eq!(heard("result=success").await, 0);
 
     let settings = json!({ "credential": "deepgram_api_key", "value": "another-key" });
+    *core.runner.0.key_works.lock().unwrap() = false;
+    window.run("credentials.set", settings.clone()).await;
+    assert_eq!(heard("result=failed").await, 2);
+    *core.runner.0.key_works.lock().unwrap() = true;
     window.run("credentials.set", settings).await;
     assert_eq!(heard("result=success").await, 1);
 }

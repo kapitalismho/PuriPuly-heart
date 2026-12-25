@@ -125,8 +125,11 @@ pub fn credentials_section(settings: &Settings, evidence: &Evidence) -> Credenti
 
 fn stored_credential(id: &str, keys: &Keys, works: bool) -> Credential {
     let present = keys.present(id);
-    let check = keys.checks.get(id).filter(|_| present);
-    let settled = if present && works {
+    let replaced = present && keys.replacing.contains(id);
+    let check = keys.checks.get(id).filter(|_| present && !replaced);
+    let settled = if replaced {
+        Verification::Verifying
+    } else if present && works {
         Verification::Verified
     } else {
         Verification::Unverified

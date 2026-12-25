@@ -33,13 +33,13 @@ use crate::publish::Shown;
 use crate::replaced::Replaced;
 use crate::runtime::{Configuration, Configured, Part, Runtime};
 use crate::schedule::{
-    Author, Base, Effect, End, Event, KeepId, KeyStore, Lane, OpId, Save, Schedule, SessionId,
-    Submission, Verdict, Work,
+    Author, Base, Effect, End, Event, KeepId, KeyId, KeyStore, Lane, OpId, Save, Schedule,
+    SessionId, Submission, Verdict, Work,
 };
 use crate::service;
 use crate::sound::Sound;
 use crate::voice::Voice;
-use crate::work::Managed;
+use crate::work::{self, Managed};
 
 const SETTLED_BY: Duration = Duration::from_secs(30);
 const CLOSED_BY: Duration = Duration::from_secs(30);
@@ -80,10 +80,17 @@ pub(crate) enum Then {
     PutBack(Channel),
 }
 
+pub(crate) struct Replacing<R> {
+    pub check: Act<R>,
+    pub edit: Edit,
+    pub act: Option<Act<R>>,
+}
+
 pub(crate) struct Plan<R> {
     pub lane: Lane,
     pub base: Base,
     pub key: Option<(String, Option<Secret>)>,
+    pub replacing: Option<Replacing<R>>,
     pub edit: Option<Edit>,
     pub act: Option<Act<R>>,
     pub begin: Option<Begun<R>>,
@@ -98,6 +105,8 @@ pub(crate) struct Plan<R> {
 
 struct Job<R> {
     key: Option<(String, Option<Secret>)>,
+    replacing: Option<Replacing<R>>,
+    kept: Option<(String, Secret)>,
     edit: Option<Edit>,
     act: Option<Act<R>>,
     begin: Option<Begun<R>>,
@@ -106,6 +115,7 @@ struct Job<R> {
     tell: Option<Tell<R>>,
     then: Then,
     previous: Option<Previous>,
+    refused: Option<KeyCheck>,
     checking: Option<String>,
     shape: Option<Shape>,
     answer: Option<Answer>,
@@ -118,6 +128,7 @@ struct Job<R> {
 enum Step {
     Run,
     StoreKey,
+    CheckKey,
     Save,
     RestoreKey,
     Activate,
@@ -140,6 +151,7 @@ pub(crate) struct Core<R> {
     pub schedule: Schedule,
     pub operations: Operations,
     jobs: HashMap<OpId, Job<R>>,
+    key_names: Vec<String>,
     pub keeps: BTreeMap<KeepId, Keep>,
     pub last_keep: u64,
     effects: VecDeque<Effect>,
@@ -226,6 +238,7 @@ impl<R> Plan<R> {
             lane,
             base: Base::Any,
             key: None,
+            replacing: None,
             edit: None,
             act: None,
             begin: None,
@@ -294,6 +307,11 @@ impl<R> Plan<R> {
         }
     }
 
+    pub fn unless_first(mut self, replacing: Replacing<R>) -> Self {
+        self.replacing = Some(replacing);
+        self
+    }
+
     pub fn editing(mut self, edit: impl FnOnce(&Held<'_>) -> Edited + Send + 'static) -> Self {
         self.edit = Some(Box::new(edit));
         self
@@ -350,18 +368,18 @@ impl<R> Plan<R> {
         self
     }
 
-    fn work(&self) -> Work {
-        if self.key.is_none() && self.edit.is_none() {
+    fn work(&self, key: Option<KeyId>) -> Work {
+        if key.is_none() && self.edit.is_none() {
             return Work::Run;
         }
         Work::Change {
-            key: self.key.is_some(),
+            key,
             settings: self.edit.is_some(),
         }
     }
 }
 
-fn boxed<R, F>(act: impl FnOnce(Arc<Shared<R>>, OpId) -> F + Send + 'static) -> Act<R>
+pub(crate) fn boxed<R, F>(act: impl FnOnce(Arc<Shared<R>>, OpId) -> F + Send + 'static) -> Act<R>
 where
     F: Future<Output = Done> + Send + 'static,
 {
@@ -393,7 +411,7 @@ impl Step {
                 save: Save::Failed,
             },
             Self::RestoreKey => Event::KeyRestored { op, ok: false },
-            Self::Run | Self::Activate | Self::Verify => Event::Ended {
+            Self::Run | Self::CheckKey | Self::Activate | Self::Verify => Event::Ended {
                 op,
                 end: End::Failed,
             },
@@ -414,7 +432,8 @@ impl<R: Runtime> Core<R> {
         author: Author,
         plan: Plan<R>,
     ) -> Result<Submitted, Refusal> {
-        let work = plan.work();
+        let key = plan.key.as_ref().map(|(name, _)| self.key_id(name));
+        let work = plan.work(key);
         let request = Request {
             name,
             command,
@@ -438,6 +457,8 @@ impl<R: Runtime> Core<R> {
         };
         let job = Job {
             key: plan.key,
+            replacing: plan.replacing,
+            kept: None,
             edit: plan.edit,
             act: plan.act,
             begin: plan.begin,
@@ -446,6 +467,7 @@ impl<R: Runtime> Core<R> {
             tell: plan.tell,
             then: plan.then,
             previous: None,
+            refused: None,
             checking: None,
             shape: None,
             answer: None,
@@ -463,6 +485,15 @@ impl<R: Runtime> Core<R> {
             Ok(Submitted::New(op) | Submitted::Known(op)) => Some(op),
             Err(_) => None,
         }
+    }
+
+    fn key_id(&mut self, name: &str) -> KeyId {
+        let known = self.key_names.iter().position(|known| known == name);
+        let at = known.unwrap_or_else(|| {
+            self.key_names.push(name.to_owned());
+            self.key_names.len() - 1
+        });
+        KeyId(at as u64)
     }
 
     pub fn cancel(&mut self, op: OpId) {
@@ -484,15 +515,22 @@ impl<R: Runtime> Core<R> {
         Arc::make_mut(&mut self.evidence)
     }
 
-    pub fn set_check(&mut self, name: &str, check: Option<KeyCheck>) {
+    pub fn set_check(&mut self, name: &str, check: Option<KeyCheck>) -> Option<KeyCheck> {
         let checks = &mut self.evidence_mut().keys.checks;
         match check {
-            Some(check) => {
-                checks.insert(name.to_owned(), check);
-            }
-            None => {
-                checks.remove(name);
-            }
+            Some(check) => checks.insert(name.to_owned(), check),
+            None => checks.remove(name),
+        }
+    }
+
+    fn show_replacing(&mut self, name: &str) {
+        let replaces = |job: &Job<R>| job.kept.as_ref().is_some_and(|(kept, _)| kept == name);
+        let shown = self.jobs.values().any(replaces);
+        let replacing = &mut self.evidence_mut().keys.replacing;
+        if shown {
+            replacing.insert(name.to_owned());
+        } else {
+            replacing.remove(name);
         }
     }
 
@@ -564,6 +602,7 @@ impl<R: Runtime> Shared<R> {
             schedule,
             operations: Operations::default(),
             jobs: HashMap::new(),
+            key_names: Vec::new(),
             keeps: BTreeMap::new(),
             last_keep: 0,
             effects: VecDeque::new(),
@@ -706,6 +745,7 @@ impl<R: Runtime> Shared<R> {
                 (op, Step::Run)
             }
             Effect::StoreKey(op) => (op, Step::StoreKey),
+            Effect::CheckKey(op) => (op, Step::CheckKey),
             Effect::Save(op) => (op, Step::Save),
             Effect::Keep(keep) => {
                 self.write_kept(core, keep);
@@ -748,6 +788,7 @@ impl<R: Runtime> Shared<R> {
         let mut settings = None;
         let event = match step {
             Step::Run => self.act(op).await,
+            Step::CheckKey => self.check_key(op).await,
             Step::Verify => self.verify(op).await,
             Step::Activate => {
                 let end = self.activate_for(op).await;
@@ -875,13 +916,30 @@ impl<R: Runtime> Shared<R> {
     }
 
     async fn store_key(self: &Arc<Self>, op: OpId) -> KeyStore {
-        let key = self.look(|core| core.jobs.get_mut(&op)?.key.take());
-        let Some((name, value)) = key else {
+        let asked = self.look(|core| {
+            let job = core.jobs.get_mut(&op)?;
+            Some((job.key.take()?, job.kept.clone(), job.replacing.is_some()))
+        });
+        let Some(((name, value), kept, checks_another)) = asked else {
             return KeyStore::Failed;
         };
-        let same = self.secrets.get(&name).await.is_ok_and(|held| {
-            held.as_ref().map(Secret::expose) == value.as_ref().map(Secret::expose)
-        });
+        let held = self.secrets.get(&name).await;
+        let same = held.as_ref().is_ok_and(|held| *held == value);
+        let held = held.ok().flatten().filter(|held| !held.is_blank());
+        if let Some((_, kept)) = kept {
+            if held != Some(kept) {
+                return KeyStore::Overtaken;
+            }
+        } else if let Some(held) = held.filter(|_| checks_another && !same) {
+            self.change(|core| {
+                if let Some(job) = core.jobs.get_mut(&op) {
+                    job.key = Some((name.clone(), value));
+                    job.kept = Some((name.clone(), held));
+                }
+                core.show_replacing(&name);
+            });
+            return KeyStore::AnotherKept;
+        }
         let replaced = self.secrets.replace(&name, value).await;
         let (previous, failure) = match replaced {
             Ok(previous) => (Some(previous), None),
@@ -899,7 +957,12 @@ impl<R: Runtime> Shared<R> {
         if !stored {
             return KeyStore::Failed;
         }
-        self.change(|core| core.set_check(&name, None));
+        self.change(|core| {
+            let check = core.set_check(&name, None);
+            if let Some(job) = core.jobs.get_mut(&op) {
+                job.refused = check.filter(|check| check.state == Verification::Failed);
+            }
+        });
         if same {
             KeyStore::Unchanged
         } else {
@@ -907,18 +970,41 @@ impl<R: Runtime> Shared<R> {
         }
     }
 
+    async fn check_key(self: &Arc<Self>, op: OpId) -> Event {
+        let act = self.look(|core| {
+            let job = core.jobs.get_mut(&op)?;
+            let Replacing { check, edit, act } = job.replacing.take()?;
+            job.edit = Some(edit);
+            job.act = Some(check);
+            act
+        });
+        let checked = self.act(op).await;
+        self.look(|core| {
+            if let Some(job) = core.jobs.get_mut(&op) {
+                job.act = act;
+            }
+        });
+        checked
+    }
+
     async fn restore_key(self: &Arc<Self>, op: OpId) -> bool {
         let job = self.look(|core| {
             let job = core.jobs.get_mut(&op)?;
-            Some((job.previous.take()?, job.checking.clone()?))
+            let previous = job.previous.take()?;
+            Some((previous, job.checking.clone()?, job.refused.take()))
         });
-        let Some((previous, name)) = job else {
+        let Some((previous, name, refused)) = job else {
             return false;
         };
         let restored = self.secrets.restore(previous).await;
         self.refresh_key(&name).await;
         match restored {
-            Ok(()) => true,
+            Ok(()) => {
+                if refused.is_some() {
+                    self.change(|core| core.set_check(&name, refused));
+                }
+                true
+            }
             Err(failure) => {
                 self.look(|core| {
                     if let Some(job) = core.jobs.get_mut(&op) {
@@ -1161,6 +1247,9 @@ impl<R: Runtime> Shared<R> {
         {
             core.set_check(name, None);
         }
+        if let Some((name, _)) = &job.kept {
+            core.show_replacing(name);
+        }
         let revision = core.schedule.revision();
         let Some(record) = core.operations.get(op) else {
             return;
@@ -1199,12 +1288,13 @@ impl<R: Runtime> Shared<R> {
             None => Outcome::new(status).into(),
         };
         let answer = match verdict {
-            Verdict::Ran | Verdict::Declined | Verdict::Unverified => {
+            Verdict::Ran | Verdict::Declined | Verdict::Unverified | Verdict::KeyRefused => {
                 job.answer.unwrap_or_else(|| self.broken(&command))
             }
             Verdict::Applied => committed(Commit::Applied),
             Verdict::Degraded => committed(Commit::Degraded(&recorded)),
             Verdict::Conflict => Outcome::revision_conflict(revision).into(),
+            Verdict::Overtaken => work::replaced(),
             Verdict::KeyNotStored | Verdict::NotSaved { key_lost: false } => unsaved(),
             Verdict::NotSaved { key_lost: true } => unsaved().with("key_restored", false),
             Verdict::Cancelled => withdrawn(Status::Cancelled),

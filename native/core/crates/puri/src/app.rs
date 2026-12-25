@@ -26,6 +26,7 @@ pub trait App: Send + Sync + 'static {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Checked {
     Verified,
+    Replaced,
     Failed {
         message: Option<Message>,
         failure: Option<Box<Failure>>,

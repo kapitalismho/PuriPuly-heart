@@ -60,6 +60,7 @@ pub enum End {
     Speaks,
     Taken,
     Fails,
+    Overtaken,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,7 +251,8 @@ impl Room {
                     ends
                 }
                 Kind::Submit { taken: false, .. } => vec![End::Taken, End::Fails],
-                Kind::Ready | Kind::Classify | Kind::Submit { .. } | Kind::Key | Kind::Report => {
+                Kind::Key => vec![End::Works, End::Fails, End::Overtaken],
+                Kind::Ready | Kind::Classify | Kind::Submit { .. } | Kind::Report => {
                     vec![End::Works, End::Fails]
                 }
             };
@@ -353,6 +355,7 @@ impl Room {
                 current.insert("revision".into(), self.revision.into());
                 Event::Finished(job, Some(receipt), settings.then_some(current))
             }
+            (Kind::Key, End::Overtaken) => Event::KeyEntered(job, Checked::Replaced),
             (Kind::Key, end) => Event::KeyEntered(job, checked(end == End::Works)),
             (Kind::Report, End::Fails) => {
                 let failure = puripuly_base::Failure::new(

@@ -782,7 +782,7 @@ async def discord_interrupted(world: World) -> None:
 
 
 async def discord_killed(world: World) -> None:
-    """Killed before the key arrives, the core waits until it lapses; the old key is then gone."""
+    """Killed before the key arrives, the core gets another one; the lost key is then gone."""
     keys = world.companies.keys
     computer = world.profile()
     await world.killed(computer, "/discord/issue")
@@ -792,9 +792,6 @@ async def discord_killed(world: World) -> None:
         _, finished = await app.start(
             "accounts.sign_in", provider="discord", open_browser=False, enable_translation=True
         )
-        done, _ = await asyncio.wait({finished}, timeout=8)
-        expect(not done and set(keys) == lost, "a key was issued while the first was on its way")
-        await world.workers.lapse()
         told(outcome(await asyncio.wait_for(finished, 60)), "applied", "discord_auth.success")
         expect(await world.translated(app) == "Through OpenRouter.", "wrong translation")
     expect(len(keys) == 1 and lost.isdisjoint(keys), "the key that never arrived still exists")

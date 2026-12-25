@@ -821,6 +821,7 @@ async def played(steps: list[dict[str, Any]], answers: dict[str, Any]) -> list[A
     record_status = chat._record_status
     chat._record_status = lambda seen: None if owner._pending_notices else record_status(seen)
     verified = True
+    held: dict[str, str] = {}
 
     async def verify(provider: str, _key: str) -> Any:
         return SimpleNamespace(
@@ -831,7 +832,8 @@ async def played(steps: list[dict[str, Any]], answers: dict[str, Any]) -> list[A
             diagnostics=None,
         )
 
-    async def saved(_name: str, _key: str) -> bool:
+    async def saved(name: str, key: str) -> bool:
+        held[name] = key
         return True
 
     commands = object.__new__(ClientCommands)
@@ -846,6 +848,8 @@ async def played(steps: list[dict[str, Any]], answers: dict[str, Any]) -> list[A
         store=store,
         navigate=lambda _section, _provider: True,
         verifications={},
+        saved_secret=held.get,
+        is_current_secret=lambda name, key: held.get(name) == key,
         credentials_changed=lambda: None,
     )
     commands._bind_chat()

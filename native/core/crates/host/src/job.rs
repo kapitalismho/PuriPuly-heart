@@ -1,4 +1,5 @@
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::JobObjects::{
@@ -12,7 +13,12 @@ use windows::Win32::System::Threading::{
     PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
 };
 
+static CONTAINED: AtomicBool = AtomicBool::new(false);
+
 pub(crate) fn end_children_with_this_process() -> io::Result<()> {
+    if CONTAINED.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     unsafe {
         let job = CreateJobObjectW(None, None)?;
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
@@ -29,6 +35,7 @@ pub(crate) fn end_children_with_this_process() -> io::Result<()> {
             return Err(error.into());
         }
     }
+    CONTAINED.store(true, Ordering::Relaxed);
     Ok(())
 }
 

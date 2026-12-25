@@ -1059,7 +1059,6 @@ OFF = {
     "target": None,
     "desktop_visible": False,
     "locked": False,
-    "fell_back": False,
 }
 IDLE = {
     "starting": [],
@@ -1280,7 +1279,7 @@ def export_notices() -> list[dict[str, Any]]:
             "local_stt": {"status": "downloading", "percent": None, "model_id": "other"},
             "managed_gemma": gemma_failed,
         },
-        {"vrchat_osc": True, "managed_gemma": gemma_failed, "overlay_fallback": True},
+        {"vrchat_osc": True, "managed_gemma": gemma_failed},
         {"overlay_failure": "steamvr_not_running", "vrchat_osc": True},
         {"overlay_failure": "openvr_failed"},
         {},
@@ -1313,7 +1312,7 @@ def export_notices() -> list[dict[str, Any]]:
     cases = []
     for step in steps:
         failure = step.get("overlay_failure")
-        captions = {**OFF, "fell_back": bool(step.get("overlay_fallback"))}
+        captions = dict(OFF)
         if failure is not None:
             captions.update(wanted=True, lifecycle="failed", failure=failure)
         projections = {

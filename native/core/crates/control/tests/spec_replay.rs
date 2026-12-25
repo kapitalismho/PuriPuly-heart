@@ -1,6 +1,6 @@
 use puripuly_control::schedule::{
-    Author, Base, Effect, End, Event, KeepId, KeyStore, Lane, OpId, Resource, Save, Schedule,
-    SessionId, Submission, Verdict, Work,
+    Author, Base, Effect, End, Event, KeepId, KeyId, KeyStore, Lane, OpId, Resource, Save,
+    Schedule, SessionId, Submission, Verdict, Work,
 };
 use quint_connect::{Config, Driver, Result, State, Step, quint_run, switch};
 use serde::Deserialize;
@@ -48,6 +48,8 @@ fn verdict(verdict: Verdict) -> &'static str {
         Verdict::Unverified => "unverified",
         Verdict::Declined => "declined",
         Verdict::Conflict => "conflict",
+        Verdict::KeyRefused => "refused",
+        Verdict::Overtaken => "replaced",
         Verdict::KeyNotStored => "key not stored",
         Verdict::NotSaved { key_lost: false } => "not saved",
         Verdict::NotSaved { key_lost: true } => "key lost",
@@ -66,6 +68,7 @@ impl World {
             let (id, stage) = match effect {
                 Effect::Run(id) => (id, "run"),
                 Effect::StoreKey(id) => (id, "key"),
+                Effect::CheckKey(id) => (id, "prove"),
                 Effect::Save(id) => {
                     self.writer = id.0 as i64;
                     (id, "save")
@@ -132,7 +135,10 @@ impl World {
     }
 
     fn submit(&mut self, by: u64, kind: String) {
-        let change = |key, settings| Work::Change { key, settings };
+        let change = |key: bool, settings| Work::Change {
+            key: key.then_some(KeyId(0)),
+            settings,
+        };
         let translation = |on| Lane::Switch {
             resource: Resource::Translation,
             on,
@@ -184,6 +190,10 @@ impl World {
         }));
     }
 
+    fn key_kept(&mut self, id: u64, key: KeyStore) {
+        self.send(Event::KeyStored { op: OpId(id), key });
+    }
+
     fn unchanged(&mut self, id: u64) {
         let op = OpId(id);
         self.send(if self.ops[id as usize - 1].stage == "key" {
@@ -197,8 +207,13 @@ impl World {
 
     fn answer(&mut self, id: u64, ok: bool) {
         let op = OpId(id);
-        let asked = &self.ops[id as usize - 1];
+        let asked = &mut self.ops[id as usize - 1];
         let event = match asked.stage.as_str() {
+            "prove" if ok => {
+                asked.stage = "proven".to_owned();
+                let end = End::Completed;
+                Event::Ended { op, end }
+            }
             "key" if ok => {
                 let key = KeyStore::Changed;
                 Event::KeyStored { op, key }
@@ -222,7 +237,7 @@ impl World {
                 op,
                 end: match asked.kind.as_str() {
                     _ if ok => End::Completed,
-                    "key" | "listen" if asked.stage == "check" => End::Failed,
+                    "key" | "listen" if ["prove", "check"].contains(&&*asked.stage) => End::Failed,
                     _ => End::Degraded,
                 },
             },
@@ -255,6 +270,8 @@ impl Driver for World {
             submitOf(by: u64, kind: String) => self.submit(by, kind),
             answer(id: u64, ok: bool) => self.answer(id, ok),
             unchanged(id: u64) => self.unchanged(id),
+            anotherKeyIsKept(id: u64) => self.key_kept(id, KeyStore::AnotherKept),
+            keyChangedOutside(id: u64) => self.key_kept(id, KeyStore::Overtaken),
             giveUp(id: u64) => self.send(Event::Ended { op: OpId(id), end: End::Stopped }),
             cancel(id: u64) => self.send(Event::CancelAsked(OpId(id))),
             look(by: u64) => self.look(by),
@@ -280,5 +297,16 @@ fn code_follows_the_spec() -> impl Driver {
 )]
 #[cfg_attr(not(quint), ignore = "quint is not on PATH")]
 fn code_follows_the_spec_when_commands_meet() -> impl Driver {
+    World::default()
+}
+
+#[quint_run(
+    spec = "spec/commands.qnt",
+    step = "keyStep",
+    max_samples = 400,
+    max_steps = 30
+)]
+#[cfg_attr(not(quint), ignore = "quint is not on PATH")]
+fn code_follows_the_spec_when_keys_replace_each_other() -> impl Driver {
     World::default()
 }

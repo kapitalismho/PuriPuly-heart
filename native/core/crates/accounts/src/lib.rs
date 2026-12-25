@@ -4,6 +4,8 @@ mod broker;
 mod hardware;
 mod held;
 mod installation;
+#[cfg(test)]
+mod limits;
 mod machine;
 mod owner;
 mod refusal;

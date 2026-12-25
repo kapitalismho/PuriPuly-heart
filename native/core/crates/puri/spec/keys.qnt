@@ -15,6 +15,8 @@ module keys {
   var replied: bool
   var tried: bool
 
+  pure val HOW = Set("right", "wrong", "replaced")
+
   pure def left(w: World): World = {
     ...w,
     key: if (w.key == "ready" or w.key == "checking") "staged" else "none",
@@ -101,15 +103,15 @@ module keys {
   }
 
   action checkEnds = {
-    nondet works = Set(true, false).oneOf()
+    nondet how = HOW.oneOf()
     all {
       c.key == "checking",
-      becomes(if (works) c.rightKey() else { ...c, key: "ready" }, not(works)),
+      becomes(if (how == "right") c.rightKey() else { ...c, key: "ready" }, how != "right"),
     }
   }
 
   action lateCheckEnds = {
-    nondet works = Set(true, false).oneOf()
+    nondet how = HOW.oneOf()
     all {
       c.late > 0,
       becomes({ ...c, late: c.late - 1 }, tried),

@@ -12,7 +12,8 @@ use crate::machine::{Acknowledged, Delivery, Exchanged, Issued, Receipt, Standin
 use crate::rejection::{Class, QqTrouble, Reached, Rejection, Stuck, text};
 use crate::ticket::Ticket;
 
-const TIMEOUT: Duration = Duration::from_secs(10);
+const TIMEOUT: Duration = Duration::from_secs(30);
+const ISSUE_TIMEOUT: Duration = Duration::from_secs(60);
 const LONGEST_ANSWER: usize = 65_536;
 const LONGEST_USER: usize = 256;
 const STATES: [&str; 11] = [
@@ -69,6 +70,13 @@ impl Question {
             Self::Resume => "managed_operation_resume",
         }
     }
+
+    fn limit(self) -> Duration {
+        match self {
+            Self::Status => TIMEOUT,
+            Self::Resume => ISSUE_TIMEOUT,
+        }
+    }
 }
 
 impl Broker {
@@ -78,7 +86,9 @@ impl Broker {
 
     pub async fn start(&self, body: &Value) -> Result<Started, Rejection> {
         const OPERATION: &str = "discord_start";
-        let answer = self.post(OPERATION, "/v1/auth/discord/start", body).await?;
+        let answer = self
+            .post(OPERATION, "/v1/auth/discord/start", TIMEOUT, body)
+            .await?;
         read_start(&accepted(OPERATION, &answer)?)
             .ok_or_else(|| Rejection::malformed(OPERATION, &answer))
     }
@@ -86,14 +96,15 @@ impl Broker {
     pub async fn issue(&self, body: &Value, ticket: &Ticket) -> (Issued, Option<Rejection>) {
         const OPERATION: &str = "discord_issue";
         let path = "/v1/providers/openrouter/discord/issue";
-        match self.post(OPERATION, path, body).await {
+        match self.post(OPERATION, path, ISSUE_TIMEOUT, body).await {
             Ok(answer) => read_issue(&answer, ticket),
             Err(rejection) => discord_refusal(rejection),
         }
     }
 
     pub async fn assert_qq(&self, body: &Value, ticket: &Ticket) -> (Issued, Option<Rejection>) {
-        match self.post("qq_assert", "/v1/auth/qq/assert", body).await {
+        let path = "/v1/auth/qq/assert";
+        match self.post("qq_assert", path, ISSUE_TIMEOUT, body).await {
             Ok(answer) => read_assertion(&answer, ticket),
             Err(rejection) => qq_refusal(rejection),
         }
@@ -111,7 +122,12 @@ impl Broker {
             "resume_token": ticket.token.expose(),
         });
         let answer = self
-            .post(question.operation(), question.path(), &body)
+            .post(
+                question.operation(),
+                question.path(),
+                question.limit(),
+                &body,
+            )
             .await;
         match answer {
             Ok(answer) => read_standing(question, &answer, source, ticket),
@@ -127,7 +143,7 @@ impl Broker {
             "delivery_ack_token": receipt.token.expose(),
         });
         let path = "/v1/providers/openrouter/managed-key-delivery/ack";
-        match self.post(OPERATION, path, &body).await {
+        match self.post(OPERATION, path, TIMEOUT, &body).await {
             Ok(answer) => read_acknowledgement(&answer),
             Err(rejection) => (Acknowledged::Later, Some(rejection)),
         }
@@ -136,17 +152,23 @@ impl Broker {
     pub async fn exchange(&self, body: &Value) -> Result<Exchanged, Rejection> {
         const OPERATION: &str = "issue";
         let path = "/v1/providers/openrouter/issue";
-        read_exchange(&self.post(OPERATION, path, body).await?)
+        read_exchange(&self.post(OPERATION, path, ISSUE_TIMEOUT, body).await?)
     }
 
-    async fn post(&self, operation: &str, path: &str, body: &Value) -> Result<Answer, Rejection> {
+    async fn post(
+        &self,
+        operation: &str,
+        path: &str,
+        limit: Duration,
+        body: &Value,
+    ) -> Result<Answer, Rejection> {
         let origin = self
             .origin
             .as_ref()
             .ok_or_else(|| Rejection::unavailable(operation))?;
         let party = self
             .clients
-            .first_party(origin)
+            .broker(origin)
             .map_err(|error| Rejection::transport(operation, error, false))?;
         let mut address = origin.clone();
         address.set_path(path);
@@ -157,7 +179,7 @@ impl Broker {
             .client
             .post(address)
             .header(CONTENT_TYPE, "application/json")
-            .timeout(TIMEOUT)
+            .timeout(limit)
             .body(body.to_string());
         let response = request.send().await.map_err(failed)?;
         Answer::read(response, LONGEST_ANSWER).await.map_err(failed)

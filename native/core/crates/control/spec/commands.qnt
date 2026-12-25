@@ -6,6 +6,7 @@ module commands {
     stage: str,
     stop: str,
     asked: bool,
+    proven: bool,
     rekeyed: bool,
     saved: int,
     degraded: bool,
@@ -55,9 +56,12 @@ module commands {
   pure def without(l: List[int], id: int): List[int] = l.select(other => other != id)
 
   pure def passes(kind: str): bool = kind == "locale"
-  pure def isWorking(o: Op): bool = not(Set("waiting", "done").contains(o.stage))
-  pure def hasLane(o: Op): bool = o.isWorking() and o.stage != "check" and not(Set("probe", "hush").contains(o.kind))
-  pure def canStop(o: Op): bool = Set("run", "start", "check").contains(o.stage)
+  pure def isWaiting(o: Op): bool = Set("waiting", "proven").contains(o.stage)
+  pure def isWorking(o: Op): bool = not(o.isWaiting()) and o.stage != "done"
+  pure def isBeside(o: Op): bool = Set("prove", "check").contains(o.stage)
+  pure def hasLane(o: Op): bool = o.isWorking() and not(o.isBeside()) and not(Set("probe", "hush").contains(o.kind))
+  pure def canStop(o: Op): bool = Set("run", "prove", "start", "check").contains(o.stage)
+  pure def storesKey(kind: str): bool = Set("key", "bare").contains(kind)
   pure def changesSettings(kind: str): bool = Set("edit", "key", "locale", "listen").contains(kind)
   pure def visible(kind: str): bool = Set("edit", "locale", "listen").contains(kind)
   pure def hasOwnCheck(kind: str): bool = Set("key", "listen").contains(kind)
@@ -94,10 +98,21 @@ module commands {
     }
   }
 
+  pure def takeBack(s: Core, id: int, verdict: str): Core = {
+    val o = s.op(id)
+    if (o.isWaiting()) s.settle(id, verdict)
+    else if (o.isWorking() and o.stop == "") s.having(id, { ...o, stop: verdict, asked: o.canStop() })
+    else s
+  }
+
+  pure def replaceChecks(s: Core, by: int): Core =
+    s.ids().filter(id => id != by and Set("prove", "proven").contains(s.op(id).stage))
+      .fold(s, (t, id) => t.takeBack(id, "replaced"))
+
   pure def begin(s: Core, id: int): Core = {
     val o = s.op(id)
     if (s.outdated(o)) s.settle(id, "conflict")
-    else if (Set("key", "bare").contains(o.kind)) s.enter(id, "key")
+    else if (storesKey(o.kind)) s.replaceChecks(id).enter(id, "key")
     else if (o.kind.changesSettings()) s.toFile(id)
     else s.enter(id, "run")
   }
@@ -119,12 +134,6 @@ module commands {
 
   pure def startWaiting(s: Core): Core = range(0, MOST + 1).foldl(s, (t, _) => t.startOne())
 
-  pure def takeBack(s: Core, id: int, verdict: str): Core = {
-    val o = s.op(id)
-    if (o.stage == "waiting") s.settle(id, verdict)
-    else if (o.isWorking() and o.stop == "") s.having(id, { ...o, stop: verdict, asked: o.canStop() })
-    else s
-  }
   pure def stopNow(s: Core, id: int): Core = {
     val starts = s.ids().filter(other => s.op(other).kind == "on" and s.op(other).stage != "done")
     val running = starts.exists(other => s.op(other).isWorking())
@@ -143,7 +152,7 @@ module commands {
   pure def submitted(s: Core, by: int, kind: str, base: int): Core = {
     val id = s.ops.length() + 1
     val added = { ...s, ops: s.ops.append({
-      by: by, kind: kind, base: base, stage: "waiting", stop: "", asked: false, rekeyed: false,
+      by: by, kind: kind, base: base, stage: "waiting", stop: "", asked: false, proven: false, rekeyed: false,
       saved: 0, degraded: false, verdict: "",
     }) }
     if (s.frozen) added.settle(id, "interrupted")
@@ -185,6 +194,11 @@ module commands {
   pure def answered(s: Core, id: int, ok: bool): Core = {
     val o = s.op(id)
     if (o.stage == "run") s.settle(id, "ran")
+    else if (o.stage == "prove") {
+      if (o.stop != "") s.settle(id, o.stop)
+      else if (ok) { ...s.having(id, { ...o, stage: "proven", proven: true }), queue: s.queue.append(id) }
+      else s.settle(id, "refused")
+    }
     else if (o.stage == "key") {
       if (not(ok)) s.settle(id, "key not stored")
       else if (o.kind == "bare") s.kept(id)
@@ -265,6 +279,25 @@ module commands {
           else if (o.stage == "run" and o.kind == "off") false else translating,
       listening' = if (o.stage == "check" and o.kind == "listen") true
           else if (o.stage == "run" and o.kind == "hush") false else listening,
+    }
+  }
+
+  action anotherKeyIsKept = {
+    nondet id = c.ids().filter(id => c.op(id).stage == "key").oneOf()
+    val o = c.op(id)
+    val after = (if (o.stop != "") c.settle(id, o.stop) else c.enter(id, "prove")).startWaiting()
+    all {
+      o.kind == "key", not(o.proven), key != 0,
+      c' = after, disk' = disk.moved(c, after, false), keeps' = keeps, looked' = looked, outsideStays,
+    }
+  }
+
+  action keyChangedOutside = {
+    nondet id = c.ids().filter(id => c.op(id).stage == "key").oneOf()
+    val after = c.settle(id, "replaced").startWaiting()
+    all {
+      c.op(id).proven,
+      c' = after, disk' = disk.moved(c, after, false), keeps' = keeps, looked' = looked, outsideStays,
     }
   }
 
@@ -361,27 +394,31 @@ module commands {
 
   action step = any {
     submitOf(BOTH, KINDS), submitOf(BOTH, KINDS), answer, answer, answer, unchanged, giveUp, cancel, look, changeElsewhere, shutDown,
-    keepAsked, keepAnswered,
+    keepAsked, keepAnswered, anotherKeyIsKept, keyChangedOutside,
+  }
+  action keyStep = any {
+    submitOf(BOTH, Set("key", "bare")), answer, answer, answer, answer,
+    anotherKeyIsKept, anotherKeyIsKept, giveUp,
   }
   action crowdedStep = any {
     submitOf(BOTH, Set("edit", "key", "line", "on", "off", "locale")),
     submitOf(BOTH, Set("on", "off", "line", "listen", "hush")),
-    answer, answer, unchanged, giveUp, look, keepAsked, keepAnswered,
+    answer, answer, unchanged, giveUp, look, keepAsked, keepAnswered, anotherKeyIsKept, keyChangedOutside,
   }
   action twoCommands = any {
     all { c.ops.length() < 2, submitOf(BOTH, KINDS) },
     all { c.changes.length() < 1, changeElsewhere },
     all { keeps < 1, keepAsked },
-    answer, unchanged, giveUp, cancel, look, shutDown, keepAnswered,
+    answer, unchanged, giveUp, cancel, look, shutDown, keepAnswered, anotherKeyIsKept, keyChangedOutside,
   }
 
   action threeCommands = any {
     all { c.ops.length() < 3, submitOf(Set(1), KINDS) },
-    answer, unchanged, giveUp, cancel, shutDown,
+    answer, unchanged, giveUp, cancel, shutDown, anotherKeyIsKept, keyChangedOutside,
   }
-  val everybodyIsAnswered = c.ids().exists(id => c.op(id).stage == "waiting") implies
+  val everybodyIsAnswered = c.ids().exists(id => c.op(id).isWaiting()) implies
     c.ids().exists(id => c.op(id).kind != "probe" and or {
-      not(Set("waiting", "done", "check").contains(c.op(id).stage)),
+      c.op(id).isWorking() and not(c.op(id).isBeside()),
       c.op(id).kind == "listen" and c.op(id).asked,
     })
   val aHushWaitsOnlyForItsListen = c.ids().forall(hush =>
@@ -394,7 +431,8 @@ module commands {
     o.stage == "done" implies and {
       written.contains(id) == (o.saved > 0),
       Set("applied", "degraded", "unverified").contains(o.verdict) implies written.union(asItWas).contains(id),
-      Set("not saved", "key lost", "key not stored", "conflict").contains(o.verdict) implies not(written.contains(id)),
+      Set("not saved", "key lost", "key not stored", "conflict", "refused", "replaced").contains(o.verdict)
+        implies not(written.contains(id)),
       o.verdict == "conflict" implies c.changes.indices().exists(i => i >= o.base and c.changes[i] != o.by),
     }
   })
@@ -403,6 +441,13 @@ module commands {
     key == proof,
     c.ids().exists(id => c.op(id).kind == "key" and Set("file", "save", "restore").contains(c.op(id).stage)),
   }
+  val aKeyNeverWinsOverALaterOne = c.ids().forall(late =>
+    (storesKey(c.op(late).kind) and written.union(asItWas).contains(late)) implies (key == 0 or key >= late))
+  val aCheckEndsWhenALaterKeyComes = c.ids().forall(id => c.op(id).stage == "prove" implies or {
+    c.op(id).asked,
+    c.ids().forall(late => (late > id and storesKey(c.op(late).kind)) implies c.op(late).stage == "waiting"
+      or c.op(late).stage == "done"),
+  })
   val aStartNeverWinsOverALaterStop = c.ids().forall(off =>
     (c.op(off).kind == "off" and c.op(off).verdict == "ran" and translating) implies
       c.ids().exists(on => on > off and c.op(on).kind == "on" and c.op(on).verdict == "ran"))
@@ -451,7 +496,7 @@ module commands {
     aStartNeverWinsOverALaterStop, aRunningStartIsToldToStop, nothingStartsAfterCancel,
     aListenNeverWinsOverALaterHush, aHushRunsAfterTheListenItEnds, aRunningListenIsToldToStop,
     revisionCountsWhatWasWritten, noSaveLosesAnother, aSaveWaitsOnlyForAnother,
-    changesNeverOverlap, aProbeBeginsWhenItIsGiven,
+    changesNeverOverlap, aProbeBeginsWhenItIsGiven, aKeyNeverWinsOverALaterOne, aCheckEndsWhenALaterKeyComes,
   }
 
   def ended(kind: str, verdict: str): bool = c.ids().exists(id => c.op(id).kind == kind and c.op(id).verdict == verdict)
@@ -472,6 +517,10 @@ module commands {
   val conflicting = ended("edit", "conflict")
   val keyLost = ended("key", "key lost")
   val unverified = ended("key", "unverified")
+  val provenAndKept = c.ids().exists(id => c.op(id).proven and c.op(id).verdict == "applied")
+  val provenYetReplaced = c.ids().exists(id => c.op(id).proven and c.op(id).verdict == "replaced")
+  val refused = ended("key", "refused")
+  val provedBesideOthers = c.ids().exists(id => c.op(id).stage == "prove") and c.lane().size() > 0
   val passedALine = c.beside().size() > 0 and c.lane().size() > 0
   val checkedBesideOthers = c.ids().exists(id => c.op(id).stage == "check") and c.lane().size() > 0
   val hushWaitsForAListen = c.hushes.length() > 0 and c.listensStill()

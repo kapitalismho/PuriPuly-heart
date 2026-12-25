@@ -413,7 +413,6 @@ fn captions_status(status: &captions::Status) -> CaptionsStatus {
         target: status.effective.map(overlay_target),
         desktop_visible: status.effective == Some(captions::Target::Desktop) && status.visible,
         locked: status.locked,
-        fell_back_to_desktop: status.fallback.is_some(),
     }
 }
 

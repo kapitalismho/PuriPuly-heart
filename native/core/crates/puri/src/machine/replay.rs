@@ -254,7 +254,11 @@ impl Driver for Keyed {
         let answering = |(_, kind): &(u64, Kind)| matches!(kind, Kind::Respond { .. });
         let saving = |(_, kind): &(u64, Kind)| matches!(kind, Kind::Submit { .. });
         let checking = self.0.checking();
-        let end = |works: bool| if works { End::Works } else { End::Fails };
+        let end = |end: &str| match end {
+            "right" => End::Works,
+            "wrong" => End::Fails,
+            _ => End::Overtaken,
+        };
         switch!(step {
             init => self.0 = Room::new(Wish::KeyThenChange, PLENTY),
             userSends => self.go(Move::Send)?,
@@ -267,12 +271,12 @@ impl Driver for Keyed {
             modelFails => self.ends(answering, End::Fails)?,
             userEntersTheKey => self.go(Move::EnterKey)?,
             userDismissesTheKey => self.go(Move::DismissKey)?,
-            checkEnds(works: bool) => self.ends(|(job, _)| Some(*job) == checking, end(works))?,
-            lateCheckEnds(works: bool) => {
+            checkEnds(how: String) => self.ends(|(job, _)| Some(*job) == checking, end(&how))?,
+            lateCheckEnds(how: String) => {
                 let late = |(job, kind): &(u64, Kind)| {
                     matches!(kind, Kind::Key) && Some(*job) != checking
                 };
-                self.ends(late, end(works))?;
+                self.ends(late, end(&how))?;
             },
             settingsKeyIsChecked(works: bool) => self.go(Move::KeyInSettings(works))?,
             userConfirms => self.go(Move::Confirm(self.0.shown.len() - 1))?,

@@ -113,7 +113,6 @@
         },
         "choices.photo.route.options.gemini.selectable": true,
         "choices.photo.route.options.managed.available": null,
-        "choices.photo.route.options.managed.reason": null,
         "choices.photo.route.options.managed.selectable": null,
         "choices.photo.route.options.openai.available": null,
         "choices.photo.route.options.openai.reason": null,

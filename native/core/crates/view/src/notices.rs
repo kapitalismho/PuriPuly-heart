@@ -59,13 +59,6 @@ fn current(status: &NoticeStatus, captions: &CaptionsStatus) -> Vec<Notice> {
         status.recognition.as_ref().map(recognition),
         status.gpu.as_ref().map(gpu),
         status.gemma.map(gemma),
-        captions.fell_back_to_desktop.then(|| {
-            plain(
-                "overlay_fallback",
-                "dashboard.overlay_session_fallback_desktop",
-                "info",
-            )
-        }),
         status
             .vrchat_osc_disabled
             .then(|| plain("vrchat_osc", "dashboard.vrchat_osc_disabled", "warning")),

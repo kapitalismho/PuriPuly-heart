@@ -1,18 +1,23 @@
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use puripuly_control::schedule::{
-    Author, Base, Effect, End, Event, KeepId, KeyStore, Lane, OpId, Resource, Save, Schedule,
-    SessionId, Submission, Verdict, Work,
+    Author, Base, Effect, End, Event, KeepId, KeyId, KeyStore, Lane, OpId, Resource, Save,
+    Schedule, SessionId, Submission, Verdict, Work,
 };
 
 const A: Author = Author::Session(SessionId(1));
 const B: Author = Author::Session(SessionId(2));
+const KEY: KeyId = KeyId(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Command {
     Edit(Author),
     Exact,
-    Key { by: Author, settings: bool },
+    Key {
+        by: Author,
+        key: KeyId,
+        settings: bool,
+    },
     Switch(Resource, bool),
     Probe,
     Line,
@@ -34,6 +39,13 @@ impl Command {
         self.saves_first() || matches!(self, Self::Key { .. })
     }
 
+    fn key(self) -> Option<KeyId> {
+        match self {
+            Self::Key { key, .. } => Some(key),
+            _ => None,
+        }
+    }
+
     fn saves_first(self) -> bool {
         matches!(self, Self::Switch(Resource::Talk | Resource::Listen, true))
     }
@@ -43,6 +55,7 @@ impl Command {
 enum Asked {
     Run,
     StoreKey,
+    CheckKey,
     File,
     Save,
     RestoreKey,
@@ -77,6 +90,8 @@ enum Act {
     Submit(usize),
     Answer(usize, bool),
     Same(usize),
+    Another(usize),
+    Overtaken(usize),
     Stopped(usize),
     Decline(usize),
     Look(Author),
@@ -96,6 +111,11 @@ struct World {
     unchanged: Vec<bool>,
     key: Vec<bool>,
     key_changed: Vec<bool>,
+    key_before: Vec<Option<usize>>,
+    key_moved_on: Vec<bool>,
+    proven: Vec<bool>,
+    held: BTreeMap<KeyId, usize>,
+    begun_keys: Vec<usize>,
     activation_failed: Vec<bool>,
     order: Vec<usize>,
     lane: Option<usize>,
@@ -140,6 +160,11 @@ impl World {
             unchanged: vec![false; count],
             key: vec![false; count],
             key_changed: vec![false; count],
+            key_before: vec![None; count],
+            key_moved_on: vec![false; count],
+            proven: vec![false; count],
+            held: BTreeMap::new(),
+            begun_keys: Vec::new(),
             activation_failed: vec![false; count],
             order: Vec::new(),
             lane: None,
@@ -174,12 +199,13 @@ impl World {
                 Event::Submitted(world.submission(commands, index))
             }
             Act::Answer(index, ok) => {
-                let Status::Running { asked, .. } = self.status[index] else {
+                let Status::Running { asked, stopping } = self.status[index] else {
                     return None;
                 };
                 let op = OpId(index as u64);
                 let end = match (ok, asked) {
                     (true, _) => End::Completed,
+                    (false, Asked::CheckKey) => End::Failed,
                     (false, Asked::Verify) if commands[index].has_check() => End::Failed,
                     (false, _) => End::Degraded,
                 };
@@ -190,9 +216,20 @@ impl World {
                         world.switched(commands[index]);
                         Event::Ended { op, end }
                     }
+                    Asked::CheckKey => {
+                        if ok && !stopping {
+                            world.proven[index] = true;
+                            world.status[index] = Status::Waiting;
+                            world.order.retain(|sent| *sent != index);
+                            world.order.push(index);
+                        }
+                        Event::Ended { op, end }
+                    }
                     Asked::StoreKey => {
-                        world.key[index] = ok;
                         world.key_changed[index] = ok;
+                        if ok {
+                            world.holds(commands, index);
+                        }
                         let key = if ok {
                             KeyStore::Changed
                         } else {
@@ -202,6 +239,12 @@ impl World {
                     }
                     Asked::RestoreKey => {
                         world.key[index] = !ok;
+                        if ok && let Some(key) = commands[index].key() {
+                            match self.key_before[index] {
+                                Some(before) => world.held.insert(key, before),
+                                None => world.held.remove(&key),
+                            };
+                        }
                         Event::KeyRestored { op, ok }
                     }
                     Asked::Save if ok => Event::Saved {
@@ -233,7 +276,7 @@ impl World {
                 let op = OpId(index as u64);
                 match asked {
                     Asked::StoreKey => {
-                        world.key[index] = true;
+                        world.holds(commands, index);
                         let key = KeyStore::Unchanged;
                         Event::KeyStored { op, key }
                     }
@@ -243,6 +286,31 @@ impl World {
                     }
                     _ => return None,
                 }
+            }
+            Act::Another(index) | Act::Overtaken(index) => {
+                let checked = matches!(act, Act::Overtaken(_));
+                let stores = Status::Running {
+                    asked: Asked::StoreKey,
+                    stopping: false,
+                };
+                let holds_one = commands[index]
+                    .key()
+                    .is_some_and(|key| self.held.contains_key(&key));
+                if self.status[index] != stores || !holds_one || self.proven[index] != checked {
+                    return None;
+                }
+                let key = if checked {
+                    world.key_moved_on[index] = true;
+                    KeyStore::Overtaken
+                } else {
+                    world.status[index] = Status::Running {
+                        asked: Asked::CheckKey,
+                        stopping: false,
+                    };
+                    KeyStore::AnotherKept
+                };
+                let op = OpId(index as u64);
+                Event::KeyStored { op, key }
             }
             Act::Stopped(index) => {
                 let Status::Running { stopping: true, .. } = self.status[index] else {
@@ -330,7 +398,10 @@ impl World {
                 op,
                 save: Save::Done { .. } | Save::Unchanged,
             } => Some(op.0 as usize),
-            Event::KeyStored { op, key } if key != KeyStore::Failed => {
+            Event::KeyStored {
+                op,
+                key: KeyStore::Changed | KeyStore::Unchanged,
+            } => {
                 let bare = matches!(
                     commands[op.0 as usize],
                     Command::Key {
@@ -376,6 +447,19 @@ impl World {
         Some(world.follow(commands, effects).map(|()| world))
     }
 
+    fn holds(&mut self, commands: &[Command], index: usize) {
+        self.key[index] = true;
+        if let Some(key) = commands[index].key() {
+            self.key_before[index] = self.held.insert(key, index);
+        }
+    }
+
+    fn a_later_key_began(&self, commands: &[Command], index: usize) -> bool {
+        let later = self.begun_keys.iter().skip_while(|key| **key != index);
+        let mut later = later.skip(1);
+        later.any(|other| commands[*other].key() == commands[index].key())
+    }
+
     fn written(&mut self, save: Save) {
         let prepared = std::mem::take(&mut self.prepared);
         if let (Some(writer), Save::Done { .. }) = (self.writer.take(), save) {
@@ -404,7 +488,7 @@ impl World {
 
     fn submission(&mut self, commands: &[Command], index: usize) -> Submission {
         let change = Work::Change {
-            key: false,
+            key: None,
             settings: true,
         };
         let author = self.author(commands, index);
@@ -417,11 +501,11 @@ impl World {
                 self.base[index] = self.schedule.revision();
                 (Lane::Ordered, Base::Revision(self.base[index]), change)
             }
-            Command::Key { settings, .. } => (
+            Command::Key { key, settings, .. } => (
                 Lane::Ordered,
                 Base::Any,
                 Work::Change {
-                    key: true,
+                    key: Some(key),
                     settings,
                 },
             ),
@@ -438,7 +522,7 @@ impl World {
                 }
                 let work = if commands[index].saves_first() {
                     Work::Change {
-                        key: false,
+                        key: None,
                         settings: true,
                     }
                 } else {
@@ -522,6 +606,7 @@ impl World {
             let (OpId(op), asked) = match effect {
                 Effect::Run(op) => (op, Asked::Run),
                 Effect::StoreKey(op) => (op, Asked::StoreKey),
+                Effect::CheckKey(op) => (op, Asked::CheckKey),
                 Effect::Save(op) => {
                     self.writes(Writer::Command(op.0 as usize))?;
                     (op, Asked::Save)
@@ -587,8 +672,11 @@ impl World {
             } => {}
             status => return Err(format!("{index} was asked for {asked:?} from {status:?}")),
         }
-        if asked == Asked::Verify {
+        if matches!(asked, Asked::CheckKey | Asked::Verify) {
             self.leave_lane(index);
+        }
+        if asked == Asked::StoreKey && !self.begun_keys.contains(&index) {
+            self.begun_keys.push(index);
         }
         if asked == Asked::Save && matches!(commands[index], Command::Key { .. }) != self.key[index]
         {
@@ -692,6 +780,12 @@ impl World {
                 }
             }
             Verdict::KeyNotStored => ran && !self.key[index],
+            Verdict::KeyRefused => ran && !kept && !self.key[index],
+            Verdict::Overtaken => {
+                !kept
+                    && !self.key[index]
+                    && (self.key_moved_on[index] || self.a_later_key_began(commands, index))
+            }
             Verdict::NotSaved { key_lost } => {
                 ran && saved.is_none() && self.key[index] == key_lost && (key || !key_lost)
             }
@@ -730,6 +824,17 @@ impl World {
                 "the file has {:?} of {:?}",
                 self.file, self.told_saved
             ));
+        }
+        for (key, holder) in &self.held {
+            let kept = |later: &&usize| {
+                let later = **later;
+                let same = commands[later].key() == Some(*key);
+                same && (self.saved[later].is_some() || self.unchanged[later])
+            };
+            let later = self.begun_keys.iter().skip_while(|begun| *begun != holder);
+            if let Some(newer) = later.skip(1).find(kept) {
+                return Err(format!("key {holder} replaced the newer key {newer}"));
+            }
         }
         let file = |status: &Status| {
             matches!(
@@ -774,7 +879,7 @@ impl World {
                 && matches!(
                     self.status[*index],
                     Status::Running {
-                        asked: Asked::Run | Asked::Activate | Asked::Verify,
+                        asked: Asked::Run | Asked::CheckKey | Asked::Activate | Asked::Verify,
                         stopping: false
                     }
                 )
@@ -904,10 +1009,12 @@ fn a_key_and_its_setting_change_together() {
         &[
             Command::Key {
                 by: A,
+                key: KEY,
                 settings: true,
             },
             Command::Key {
                 by: B,
+                key: KEY,
                 settings: false,
             },
             Command::Edit(A),
@@ -925,12 +1032,61 @@ fn a_key_and_its_setting_change_together() {
     );
 }
 
+fn key(by: Author, key: KeyId, settings: bool) -> Command {
+    Command::Key { by, key, settings }
+}
+
+#[test]
+fn a_checked_key_never_replaces_a_newer_one() {
+    explore(
+        &[key(A, KEY, true), key(B, KEY, true), key(A, KEY, false)],
+        &[
+            Act::Another(0),
+            Act::Another(1),
+            Act::Overtaken(1),
+            Act::Cancel(1),
+        ],
+        &[
+            Verdict::Applied,
+            Verdict::KeyRefused,
+            Verdict::Overtaken,
+            Verdict::Cancelled,
+            Verdict::NotSaved { key_lost: false },
+        ],
+    );
+}
+
+#[test]
+fn a_key_check_holds_back_nothing_and_ends_with_the_app() {
+    explore(
+        &[
+            key(A, KEY, true),
+            key(A, KEY, true),
+            Command::Edit(A),
+            Command::Line,
+        ],
+        &[Act::Another(1), Act::Freeze],
+        &[Verdict::KeyRefused, Verdict::Interrupted, Verdict::Applied],
+    );
+}
+
+#[test]
+fn a_key_of_another_service_leaves_a_check_alone() {
+    let other = KeyId(2);
+    explore(
+        &[key(A, KEY, true), key(A, KEY, true), key(B, other, true)],
+        &[Act::Another(1), Act::Another(2)],
+        &[Verdict::Applied, Verdict::KeyRefused],
+    );
+}
+
 #[test]
 fn a_key_saved_in_between_does_not_hide_another_edit() {
     explore(
         &[
             Command::Key {
                 by: A,
+                key: KEY,
                 settings: true,
             },
             Command::Edit(A),
@@ -1063,6 +1219,7 @@ fn parts_save_beside_commands_and_no_change_is_lost() {
         &[
             Command::Key {
                 by: A,
+                key: KEY,
                 settings: true,
             },
             Command::Exact,
@@ -1094,6 +1251,7 @@ fn nothing_goes_on_after_the_freeze() {
         &[
             Command::Key {
                 by: A,
+                key: KEY,
                 settings: true,
             },
             Command::Edit(B),

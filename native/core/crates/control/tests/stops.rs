@@ -300,7 +300,10 @@ impl World {
                     self.status[op as usize] = Status::Done;
                     continue;
                 }
-                Effect::StoreKey(_) | Effect::RestoreKey(_) | Effect::Keep(_) => {
+                Effect::StoreKey(_)
+                | Effect::CheckKey(_)
+                | Effect::RestoreKey(_)
+                | Effect::Keep(_) => {
                     unreachable!("no key and no part changes anything")
                 }
             };
@@ -358,7 +361,7 @@ impl World {
 
 fn submission(commands: &[Command], index: usize) -> Submission {
     let change = Work::Change {
-        key: false,
+        key: None,
         settings: true,
     };
     let (lane, work) = match commands[index] {

@@ -29,8 +29,6 @@
         "accounts.managed.remaining_percent": 100,
         "accounts.managed.sign_in_with": "qq",
         "accounts.managed.trial": "active",
-        "choices.photo.route.options.managed.available": true,
-        "choices.photo.route.options.managed.reason": null,
         "choices.translation.connection.options.managed.reason": {
           "id": "availability.managed_route_conflict",
           "values": {

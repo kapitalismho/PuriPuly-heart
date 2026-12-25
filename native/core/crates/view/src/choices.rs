@@ -706,16 +706,11 @@ fn photo_route(route: PhotoRoute, evidence: &Evidence) -> Choice {
     };
     let scope = || Message::new("settings.photo.enabled.title");
     let (ready, reason, needs) = match route {
-        PhotoRoute::Custom => return option,
+        PhotoRoute::Custom | PhotoRoute::Managed => return option,
         PhotoRoute::Chatgpt => (
             evidence.accounts.chatgpt == Some(true),
             Message::new("availability.chatgpt_sign_in"),
             Need::new(NeedKind::Account, "chatgpt"),
-        ),
-        PhotoRoute::Managed => (
-            evidence.accounts.managed,
-            Message::new("availability.managed_account_missing").with("scope", scope()),
-            Need::new(NeedKind::Account, "managed"),
         ),
         PhotoRoute::Openai | PhotoRoute::Gemini => {
             let key = format!("{route}_api_key");

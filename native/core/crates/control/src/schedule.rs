@@ -7,6 +7,9 @@ pub struct OpId(pub u64);
 pub struct KeepId(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct KeyId(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionId(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -42,7 +45,16 @@ pub enum Base {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Work {
     Run,
-    Change { key: bool, settings: bool },
+    Change { key: Option<KeyId>, settings: bool },
+}
+
+impl Work {
+    fn key(self) -> Option<KeyId> {
+        match self {
+            Self::Run => None,
+            Self::Change { key, .. } => key,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,6 +70,8 @@ pub struct Submission {
 pub enum KeyStore {
     Changed,
     Unchanged,
+    AnotherKept,
+    Overtaken,
     Failed,
 }
 
@@ -99,6 +113,8 @@ pub enum Verdict {
     Unverified,
     Declined,
     Conflict,
+    KeyRefused,
+    Overtaken,
     KeyNotStored,
     NotSaved { key_lost: bool },
     Cancelled,
@@ -109,6 +125,7 @@ pub enum Verdict {
 pub enum Effect {
     Run(OpId),
     StoreKey(OpId),
+    CheckKey(OpId),
     Save(OpId),
     Keep(KeepId),
     RestoreKey(OpId),
@@ -177,6 +194,8 @@ enum Stage {
     Waiting,
     Running,
     StoringKey,
+    CheckingKey,
+    KeyChecked,
     Saving,
     RestoringKey,
     Activating,
@@ -276,6 +295,14 @@ impl Schedule {
                 op,
                 key: KeyStore::Failed,
             } => self.settle(op, Verdict::KeyNotStored, &mut effects),
+            Event::KeyStored {
+                op,
+                key: KeyStore::Overtaken,
+            } => self.settle(op, Verdict::Overtaken, &mut effects),
+            Event::KeyStored {
+                op,
+                key: KeyStore::AnotherKept,
+            } => self.another_kept(op, &mut effects),
             Event::KeyStored { op, key } => {
                 self.key_stored(op, key == KeyStore::Changed, &mut effects);
             }
@@ -420,7 +447,7 @@ impl Schedule {
         let Some(op) = self.ops.get_mut(&id) else {
             return;
         };
-        if op.stage == Stage::Waiting {
+        if matches!(op.stage, Stage::Waiting | Stage::KeyChecked) {
             self.waiting.retain(|waiting| *waiting != id);
             self.waiting_aside.retain(|waiting| *waiting != id);
             self.waiting_stops.retain(|waiting| *waiting != id);
@@ -429,7 +456,7 @@ impl Schedule {
             op.stop = Some(verdict);
             if matches!(
                 op.stage,
-                Stage::Running | Stage::Activating | Stage::Verifying
+                Stage::Running | Stage::CheckingKey | Stage::Activating | Stage::Verifying
             ) {
                 effects.push(Effect::Stop(id));
             }
@@ -476,11 +503,53 @@ impl Schedule {
         }
         let first = match op.work {
             Work::Run => Stage::Running,
-            Work::Change { key: true, .. } => Stage::StoringKey,
-            Work::Change { key: false, .. } => Stage::Saving,
+            Work::Change { key: Some(key), .. } => {
+                self.overtake_checks(id, key, effects);
+                Stage::StoringKey
+            }
+            Work::Change { key: None, .. } => Stage::Saving,
         };
         self.enter(id, first, effects);
         true
+    }
+
+    fn overtake_checks(&mut self, by: OpId, key: KeyId, effects: &mut Vec<Effect>) {
+        let checked = |op: &Op| {
+            op.work.key() == Some(key) && matches!(op.stage, Stage::CheckingKey | Stage::KeyChecked)
+        };
+        let overtaken: Vec<OpId> = self
+            .ops
+            .iter()
+            .filter(|(id, op)| **id != by && checked(op))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in overtaken {
+            self.withdraw(id, Verdict::Overtaken, effects);
+        }
+    }
+
+    fn another_kept(&mut self, id: OpId, effects: &mut Vec<Effect>) {
+        match self.ops[&id].stop {
+            Some(verdict) => self.settle(id, verdict, effects),
+            None => {
+                self.leave_lane(id);
+                self.enter(id, Stage::CheckingKey, effects);
+            }
+        }
+    }
+
+    fn key_checked(&mut self, id: OpId, end: End, effects: &mut Vec<Effect>) {
+        let Some(op) = self.ops.get_mut(&id) else {
+            return;
+        };
+        match op.stop {
+            Some(verdict) => self.settle(id, verdict, effects),
+            None if end == End::Completed => {
+                op.stage = Stage::KeyChecked;
+                self.waiting.push_back(id);
+            }
+            None => self.settle(id, Verdict::KeyRefused, effects),
+        }
     }
 
     fn enter(&mut self, id: OpId, stage: Stage, effects: &mut Vec<Effect>) {
@@ -495,8 +564,9 @@ impl Schedule {
         }
         op.stage = stage;
         let effect = match stage {
-            Stage::Waiting | Stage::Running => Effect::Run(id),
+            Stage::Waiting | Stage::KeyChecked | Stage::Running => Effect::Run(id),
             Stage::StoringKey => Effect::StoreKey(id),
+            Stage::CheckingKey => Effect::CheckKey(id),
             Stage::Saving => return self.write(Writer::Command(id), effects),
             Stage::RestoringKey => Effect::RestoreKey(id),
             Stage::Activating => Effect::Activate(id),
@@ -519,7 +589,7 @@ impl Schedule {
 
     fn saved(&mut self, id: OpId, save: Save, effects: &mut Vec<Effect>) {
         let Some(op) = self.ops.get(&id) else { return };
-        let (author, has_key) = (op.author, matches!(op.work, Work::Change { key: true, .. }));
+        let (author, has_key) = (op.author, op.work.key().is_some());
         let written = match save {
             Save::Done { visible } => Some(visible),
             _ => op.key_changed.then_some(false),
@@ -548,6 +618,7 @@ impl Schedule {
             return;
         }
         let verdict = match op.stage {
+            Stage::CheckingKey => return self.key_checked(id, end, effects),
             Stage::Activating => {
                 op.degraded = end != End::Completed;
                 match op.stop {

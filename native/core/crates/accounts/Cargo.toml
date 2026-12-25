@@ -35,3 +35,4 @@ windows = { workspace = true, features = [
 anyhow.workspace = true
 quint-connect = "=0.1.2"
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

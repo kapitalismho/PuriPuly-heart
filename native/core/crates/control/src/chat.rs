@@ -64,10 +64,14 @@ impl From<Answer> for Done {
 }
 
 fn checked(refused: Option<&Answer>) -> Checked {
-    refused.map_or(Checked::Verified, |answer| Checked::Failed {
-        message: answer.shown.message.clone(),
-        failure: answer.failure.clone(),
-    })
+    match refused {
+        None => Checked::Verified,
+        Some(answer) if answer.shown.status == OperationStatus::Cancelled => Checked::Replaced,
+        Some(answer) => Checked::Failed {
+            message: answer.shown.message.clone(),
+            failure: answer.failure.clone(),
+        },
+    }
 }
 
 type Asking = Pin<Box<dyn Future<Output = Answer> + Send>>;
@@ -194,9 +198,7 @@ impl<R: Runtime> App for Control<R> {
     }
 
     async fn enter_key(&self, credential: &str, value: Secret) -> Checked {
-        let name = credential.to_owned();
-        let plan = work::set_key(name.clone(), Some(value), false)
-            .verifying(move |shared| async move { shared.check_saved(&name).await });
+        let plan = work::enter_key(credential.to_owned(), value, false);
         let answer = self.shared.run_own("credentials.set", plan).await;
         checked((answer.outcome.status != Status::Applied).then_some(&answer))
     }

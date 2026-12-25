@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
 const services = new URL('../../services/', import.meta.url);
@@ -139,13 +138,7 @@ const everyMinute = setInterval(() => {
 }, 60_000);
 
 console.log(JSON.stringify({ port: keys.port, ...(relay ? { relay: relay.port } : {}) }));
-createInterface({ input: process.stdin }).on('line', async () => {
-  await keys.database
-    .prepare("UPDATE managed_key_deliveries SET expires_at = ? WHERE status = 'pending'")
-    .bind(new Date(Date.now() - 1000).toISOString())
-    .run();
-  console.log('lapsed');
-});
+process.stdin.resume();
 process.stdin.on('close', async () => {
   clearInterval(everyMinute);
   await Promise.all([keys, relay].filter(Boolean).map(({ worker }) => worker.dispose()));

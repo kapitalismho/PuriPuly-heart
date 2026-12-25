@@ -11,7 +11,7 @@ use puripuly_messages::{
 };
 use puripuly_models::Package;
 use puripuly_secrets::Secret;
-use puripuly_settings::{Connection, OverlaySize, VerifiedProvider};
+use puripuly_settings::{Connection, OverlaySize, Settings, VerifiedProvider};
 use puripuly_translation::extension::Extensions;
 use puripuly_translation::{Request, Secret as ServiceKey, verification_message};
 use puripuly_view::{Check, KeyCheck, Keys, ManagedKey, Scope, credential, model_failure};
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::accounts;
 use crate::answer::{Answer, Shown};
-use crate::core::{Core, Done, Edited, Plan, Shared, Then};
+use crate::core::{Core, Done, Edited, Held, Plan, Replacing, Shared, Then, boxed};
 use crate::edits;
 use crate::machines;
 use crate::publish::{lifecycle, overlay_target};
@@ -298,31 +298,64 @@ pub(crate) fn is_dictionary(model: &str) -> bool {
     model == puripuly_readings::DICTIONARY_ID
 }
 
-pub(crate) fn set_key<R: Runtime>(name: String, value: Option<Secret>, verify: bool) -> Plan<R> {
+pub(crate) fn set_key<R: Runtime>(name: String, value: Option<Secret>) -> Plan<R> {
     let provider = known_provider(&name);
-    let stores = value.is_some();
-    let plan = Plan::key(name.clone(), value);
-    let Some(provider) = provider else {
-        return plan;
-    };
-    let plan = plan.editing(move |held| {
-        let mut settings = held.settings.clone();
-        settings.forget_verification(provider);
-        if let Some(region) = service::qwen_region(provider) {
-            settings
-                .intent
-                .translation
-                .qwen
-                .endpoint_mut(region)
-                .revision += 1;
-        }
-        Edited::save(settings)
-    });
-    if verify && stores {
-        plan.verifying(move |shared| async move { shared.verify_saved(&name).await })
-    } else {
-        plan
+    let plan = Plan::key(name, value);
+    match provider {
+        Some(provider) => plan.editing(move |held| Edited::save(unproven(held, provider))),
+        None => plan,
     }
+}
+
+pub(crate) fn enter_key<R: Runtime>(name: String, key: Secret, tells_puri: bool) -> Plan<R> {
+    let Some(provider) = known_provider(&name) else {
+        return set_key(name, Some(key));
+    };
+    let (first, other) = (name.clone(), name.clone());
+    let (new, proven) = (key.clone(), key.clone());
+    let replacing = Replacing {
+        check: boxed(move |shared: Arc<Shared<R>>, _| async move {
+            let checked = shared.check_new(provider, &new).await;
+            if tells_puri
+                && let Err(refused) = &checked
+                && refused.failure.is_some()
+            {
+                shared.key_checked(provider, Some(refused));
+            }
+            checked
+        }),
+        edit: Box::new(move |held| {
+            let mut settings = unproven(held, provider);
+            let proof = service::proof(&settings, provider, &other, &proven);
+            let _ = settings.bind_verification(provider, proof);
+            Edited::save(settings)
+        }),
+        act: tells_puri.then(|| {
+            boxed(move |shared: Arc<Shared<R>>, _| {
+                shared.key_checked(provider, None);
+                std::future::ready(Ok(Answer::applied()))
+            })
+        }),
+    };
+    set_key(name, Some(key))
+        .verifying(move |shared| async move {
+            if tells_puri {
+                shared.verify_saved(&first).await
+            } else {
+                shared.check_saved(&first).await
+            }
+        })
+        .unless_first(replacing)
+}
+
+fn unproven(held: &Held<'_>, provider: VerifiedProvider) -> Settings {
+    let mut settings = held.settings.clone();
+    settings.forget_verification(provider);
+    if let Some(region) = service::qwen_region(provider) {
+        let qwen = &mut settings.intent.translation.qwen;
+        qwen.endpoint_mut(region).revision += 1;
+    }
+    settings
 }
 
 pub(crate) fn verify_secret<R: Runtime>(name: String, value: String) -> Plan<R> {
@@ -621,6 +654,18 @@ impl<R: Runtime> Shared<R> {
         Err(answer)
     }
 
+    async fn check_new(&self, provider: VerifiedProvider, key: &Secret) -> Done {
+        let settings = self.look(|core| core.settings.clone());
+        let Some(check) = service::key_check(&settings, provider) else {
+            return Err(Answer::unavailable(FAILED));
+        };
+        let key = ServiceKey::new(key.expose().trim());
+        match self.runtime.verify(check, key).await {
+            Ok(()) => Ok(Answer::applied()),
+            Err(failure) => Err(self.not_verified(&failure)),
+        }
+    }
+
     fn not_verified(&self, failure: &Failure) -> Answer {
         let message = verification_message(failure);
         let recorded = Diagnostic(self.failures.report(failure));
@@ -663,7 +708,7 @@ impl<R: Runtime> Shared<R> {
     }
 }
 
-fn replaced() -> Answer {
+pub(crate) fn replaced() -> Answer {
     Answer {
         shown: Shown {
             code: Some("replaced".to_owned()),
@@ -794,13 +839,9 @@ pub(crate) fn run_command<R: Runtime>(command: Command) -> Plan<R> {
         Command::CancelGemma => machines::cancel_gemma(),
         Command::SetSecret { name, value } => {
             let value = Some(value.trim()).filter(|value| !value.is_empty());
-            set_key(
-                name,
-                value.map(|value| Secret::from(value.to_owned())),
-                false,
-            )
+            set_key(name, value.map(|value| Secret::from(value.to_owned())))
         }
-        Command::DeleteSecret { name } => set_key(name, None, false),
+        Command::DeleteSecret { name } => set_key(name, None),
         Command::VerifySecret { name, value } => verify_secret(name, value),
         Command::SetOverlay { enabled } => show_captions(enabled),
         Command::LockOverlay { locked } => lock_captions(locked),

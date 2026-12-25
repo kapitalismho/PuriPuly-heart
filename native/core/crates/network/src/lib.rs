@@ -22,6 +22,7 @@ const USER_AGENT: &str = concat!("PuriPulyHeart/", env!("CARGO_PKG_VERSION"));
 pub struct HttpClients {
     outside: Result<Client, TransportError>,
     first_party: Result<Client, TransportError>,
+    broker: Result<Client, TransportError>,
     nearby: Result<Client, TransportError>,
     own_server: Result<Client, TransportError>,
     photo_server: Result<Client, TransportError>,
@@ -117,6 +118,7 @@ impl HttpClients {
         Self {
             outside: build(route::environment_trust(), seconds(30), seconds(30), true),
             first_party: build(route::environment_trust(), seconds(20), seconds(240), true),
+            broker: build(route::environment_trust(), seconds(10), seconds(60), true),
             nearby: build(route::system_trust(), seconds(5), seconds(30), false),
             own_server: build(route::system_trust(), seconds(5), seconds(120), false),
             photo_server: build(route::system_trust(), seconds(20), seconds(300), false),

@@ -37,15 +37,8 @@ NOTICE = "[app notice] "
 
 @dataclass
 class Workers:
-    process: subprocess.Popen[bytes]
     broker: int
     relay: int | None
-
-    async def lapse(self) -> None:
-        """The time runs out in which an issued key can still be received."""
-        self.process.stdin.write(b"lapse\n")
-        self.process.stdin.flush()
-        await asyncio.to_thread(self.process.stdout.readline)
 
 
 @asynccontextmanager
@@ -64,7 +57,7 @@ async def workers(vendors: int, *, relay: bool = False) -> AsyncIterator[Workers
         if not line:
             raise RuntimeError("the broker did not start; run pnpm install --frozen-lockfile")
         ports = json.loads(line)
-        yield Workers(process, ports["port"], ports.get("relay"))
+        yield Workers(ports["port"], ports.get("relay"))
     finally:
         process.stdin.close()
         await asyncio.to_thread(process.wait, 20)

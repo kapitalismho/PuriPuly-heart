@@ -112,6 +112,18 @@ impl FirstParty<'_> {
 
 impl HttpClients {
     pub fn first_party(&self, url: &Url) -> Result<FirstParty<'_>, TransportError> {
+        self.party(&self.first_party, url)
+    }
+
+    pub fn broker(&self, url: &Url) -> Result<FirstParty<'_>, TransportError> {
+        self.party(&self.broker, url)
+    }
+
+    fn party<'a>(
+        &'a self,
+        outside: &'a Result<Client, TransportError>,
+        url: &Url,
+    ) -> Result<FirstParty<'a>, TransportError> {
         if url.scheme() == "http" && is_loopback(url) {
             return Ok(FirstParty {
                 client: self.own_server()?,
@@ -119,7 +131,7 @@ impl HttpClients {
             });
         }
         Ok(FirstParty {
-            client: self.first_party.as_ref().map_err(|error| *error)?,
+            client: outside.as_ref().map_err(|error| *error)?,
             proxied: proxy_for(url)?.is_some(),
         })
     }
