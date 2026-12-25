@@ -160,10 +160,15 @@ impl SmartTurnModel {
     pub fn load(runtime: &Runtime, model: &Path) -> Result<Self, Failure> {
         runtime
             .session(model, |builder| {
-                builder
+                let builder = builder
                     .with_intra_threads(2)?
                     .with_parallel_execution(false)?
-                    .with_config_entry("session.force_spinning_stop", "1")
+                    .with_config_entry("session.force_spinning_stop", "1")?;
+                if is_x86_feature_detected!("avx512vnni") || is_x86_feature_detected!("avxvnni") {
+                    Ok(builder)
+                } else {
+                    builder.with_config_entry("session.x64quantprecision", "1")
+                }
             })
             .map(Self)
             .map_err(|error| failed("smart_turn_prepare", &error))

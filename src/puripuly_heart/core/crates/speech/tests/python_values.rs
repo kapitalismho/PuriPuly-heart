@@ -11,10 +11,6 @@ const SCORE_LIMIT: f32 = 1e-4;
 const FEATURE_LIMIT: f32 = 1e-4;
 const TIME_LIMIT_MS: u64 = 33;
 
-fn multiplies_exactly() -> bool {
-    is_x86_feature_detected!("avx512vnni") || is_x86_feature_detected!("avxvnni")
-}
-
 #[test]
 fn silero_scores() {
     let expected: BTreeMap<String, Vec<f32>> = common::values("scores.json");
@@ -40,7 +36,6 @@ struct Judged {
     samples: usize,
     features: Vec<f32>,
     score: f32,
-    score_without_vnni: f32,
 }
 
 #[test]
@@ -59,12 +54,7 @@ fn smart_turn_features_and_scores() {
             furthest_feature = furthest_feature.max((found - expected).abs());
         }
         let score = model.score(&window).unwrap();
-        let expected = if multiplies_exactly() {
-            case.score
-        } else {
-            case.score_without_vnni
-        };
-        furthest_score = furthest_score.max((score - expected).abs());
+        furthest_score = furthest_score.max((score - case.score).abs());
     }
     println!("furthest from Python: features {furthest_feature}, scores {furthest_score}");
     assert!(furthest_feature <= FEATURE_LIMIT, "{furthest_feature}");
@@ -162,13 +152,6 @@ struct Scenario {
     scores: Option<f32>,
     heard_samples: usize,
     heard_crc: u32,
-    without_vnni: Option<WithoutVnni>,
-}
-
-#[derive(Deserialize)]
-struct WithoutVnni {
-    segments: BTreeMap<usize, Expected>,
-    scores: f32,
 }
 
 fn crc(samples: &[f32]) -> u32 {
@@ -280,15 +263,7 @@ fn run(scenario: &Scenario, sounds: &HashMap<String, Vec<f32>>) -> Vec<Heard> {
 
 #[test]
 fn segments_of_every_scenario() {
-    let mut scenarios: Vec<Scenario> = common::values("segments.json");
-    for scenario in &mut scenarios {
-        if let Some(other) = scenario.without_vnni.take_if(|_| !multiplies_exactly()) {
-            for (index, segment) in other.segments {
-                scenario.segments[index] = segment;
-            }
-            scenario.scores = Some(other.scores);
-        }
-    }
+    let scenarios: Vec<Scenario> = common::values("segments.json");
     let sounds: HashMap<String, Vec<f32>> = ["sentence-en", "talk-ko", "short-en", "noisy-ko"]
         .map(|name| (name.to_owned(), common::sound(name)))
         .into();
