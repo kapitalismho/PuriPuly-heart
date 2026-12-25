@@ -105,6 +105,7 @@ TRANSLATION_MODEL_IDS: Final[Mapping[int, str]] = MappingProxyType(
         14: "gpt_6_luna",
         15: "managed_gemma_26b",
         16: "index_translate_35b",
+        17: "index_translate_9b",
     }
 )
 
@@ -114,6 +115,7 @@ TRANSLATION_CONNECTION_BY_MODEL_ID: Final[Mapping[int, str]] = MappingProxyType(
         11: "gpu",
         15: "gpu",
         16: "public_api",
+        17: "public_api",
     }
 )
 
@@ -185,6 +187,7 @@ TRANSLATION_MODEL_ID_BY_SELECTION: Final[Mapping[tuple[str, str], int]] = Mappin
         ("managed_gemma", "gpu"): 11,
         ("managed_gemma_26b", "gpu"): 15,
         ("index_translate_35b", "public_api"): 16,
+        ("index_translate_9b", "public_api"): 17,
     }
 )
 LANGUAGE_ID_BY_CODE: Final[Mapping[str, int]] = MappingProxyType(

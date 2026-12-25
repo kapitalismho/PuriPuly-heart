@@ -863,9 +863,10 @@ def materialize_canonical_translation_settings(settings: AppSettingsVNext) -> Ap
         OPENROUTER_SELECTION_ALIAS_GEMMA4_26B_31B_MANAGED,
         openrouter_alias_for_fields,
     )
+    from puripuly_heart.config.translation_values import INDEX_TRANSLATE_MODELS
 
     translation = settings.intent.translation
-    if translation.model == "index_translate_35b":
+    if translation.model in INDEX_TRANSLATE_MODELS:
         return replace(
             settings,
             intent=replace(

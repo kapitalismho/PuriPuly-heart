@@ -9,6 +9,7 @@ VOICE_TRANSLATION_ROUTES = (ASR_LLM_VOICE_ROUTE, GEMINI_LIVE_TRANSLATE_VOICE_ROU
 
 class TranslationModel(str, Enum):
     INDEX_TRANSLATE_35B = "index_translate_35b"
+    INDEX_TRANSLATE_9B = "index_translate_9b"
     GEMMA4_26B_31B = "gemma4_26b_31b"
     DEEPSEEK_V4_FLASH_41 = "deepseek_v4_flash_41"
     GPT_6_LUNA = "gpt_6_luna"
@@ -19,6 +20,10 @@ class TranslationModel(str, Enum):
     CUSTOM_HTTP = "custom_http"
 
 
+INDEX_TRANSLATE_MODELS = (
+    TranslationModel.INDEX_TRANSLATE_35B,
+    TranslationModel.INDEX_TRANSLATE_9B,
+)
 MANAGED_GEMMA_MODELS = (TranslationModel.MANAGED_GEMMA, TranslationModel.MANAGED_GEMMA_26B)
 
 
@@ -41,6 +46,7 @@ TRANSLATION_CONNECTIONS_BY_MODEL: dict[
     tuple[TranslationConnection, ...],
 ] = {
     TranslationModel.INDEX_TRANSLATE_35B: (TranslationConnection.PUBLIC_API,),
+    TranslationModel.INDEX_TRANSLATE_9B: (TranslationConnection.PUBLIC_API,),
     TranslationModel.GEMMA4_26B_31B: (
         TranslationConnection.MANAGED,
         TranslationConnection.OPENROUTER,
@@ -100,7 +106,7 @@ def provider_llm_for_translation(model: str, connection: str) -> str:
         return "openrouter"
     if model == "deepseek_v4_flash_41":
         return "deepseek" if connection == "official_byok" else "openrouter"
-    if model == "index_translate_35b":
+    if model in INDEX_TRANSLATE_MODELS:
         return "index_translate"
     if model in MANAGED_GEMMA_MODELS:
         return "managed_gemma"
@@ -116,6 +122,7 @@ def provider_llm_for_translation(model: str, connection: str) -> str:
 __all__ = [
     "ASR_LLM_VOICE_ROUTE",
     "GEMINI_LIVE_TRANSLATE_VOICE_ROUTE",
+    "INDEX_TRANSLATE_MODELS",
     "MANAGED_GEMMA_MODELS",
     "TRANSLATION_CONNECTIONS_BY_MODEL",
     "TRANSLATION_CONNECTION_PRIORITY",

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final, Literal, TypeAlias, cast
 
@@ -59,6 +59,7 @@ from puripuly_heart.core.language import (
 )
 
 TRANSLATION_MODEL_INDEX_TRANSLATE_35B: Final = "index_translate_35b"
+TRANSLATION_MODEL_INDEX_TRANSLATE_9B: Final = "index_translate_9b"
 TRANSLATION_MODEL_GEMMA4_26B_31B: Final = "gemma4_26b_31b"
 TRANSLATION_MODEL_DEEPSEEK_V4_FLASH_41: Final = "deepseek_v4_flash_41"
 TRANSLATION_MODEL_GPT_6_LUNA: Final = "gpt_6_luna"
@@ -74,10 +75,15 @@ _EMERGENCY_HEDGE_DELAY_MS: Final = 4400
 _SECONDARY_FALLBACK_DELAY_MS: Final = 4000
 _ROUTE_COOLDOWN_MS: Final = 3_600_000
 _ROUTE_PROBE_WINDOW_MS: Final = 1300
+_INDEX_FAILOVER_DELAY_MS: Final = 2000
+_INDEX_PREFER_WINDOW_MS: Final = 800
+_INDEX_FAILURES_TO_SWITCH: Final = 2
+_INDEX_RETURN_COOLDOWN_MS: Final = 600_000
 _LOSER_GRACE_MS: Final = 50
 
 TranslationModelName: TypeAlias = Literal[
     "index_translate_35b",
+    "index_translate_9b",
     "gemma4_26b_31b",
     "deepseek_v4_flash_41",
     "gpt_6_luna",
@@ -90,6 +96,7 @@ TranslationModelName: TypeAlias = Literal[
 ]
 TRANSLATION_MODELS: Final[tuple[TranslationModelName, ...]] = (
     TRANSLATION_MODEL_INDEX_TRANSLATE_35B,
+    TRANSLATION_MODEL_INDEX_TRANSLATE_9B,
     TRANSLATION_MODEL_GEMMA4_26B_31B,
     TRANSLATION_MODEL_DEEPSEEK_V4_FLASH_41,
     TRANSLATION_MODEL_GPT_6_LUNA,
@@ -144,6 +151,7 @@ TRANSLATION_CONNECTIONS_BY_MODEL: Final[
 ] = MappingProxyType(
     {
         TRANSLATION_MODEL_INDEX_TRANSLATE_35B: (TRANSLATION_CONNECTION_PUBLIC_API,),
+        TRANSLATION_MODEL_INDEX_TRANSLATE_9B: (TRANSLATION_CONNECTION_PUBLIC_API,),
         TRANSLATION_MODEL_GEMMA4_26B_31B: (
             TRANSLATION_CONNECTION_MANAGED,
             TRANSLATION_CONNECTION_OPENROUTER,
@@ -218,6 +226,7 @@ LLM_PROVIDERS: Final[tuple[str, ...]] = (
 )
 
 INDEX_TRANSLATE_MODEL: Final = "Index-Translate-35B-A3B"
+INDEX_TRANSLATE_9B_MODEL: Final = "Index-Translate-9B"
 OPENAI_MODEL_GPT_6_LUNA: Final = "gpt-6-luna"
 DEEPSEEK_MODEL_FLASH: Final = "deepseek-flash"
 QWEN_MODEL_35_FLASH: Final = "qwen3.5-flash"
@@ -1473,6 +1482,14 @@ def resolve_overlay_config(intent: OverlayRuntimeIntent) -> ResolvedOverlayConfi
     )
 
 
+def _index_translate_target(model: str) -> ResolvedLLMTarget:
+    return _resolved_direct_provider_target(
+        provider=PROVIDER_INDEX_TRANSLATE,
+        model=model,
+        credential=_no_credential(),
+    )
+
+
 def _resolve_translation_target(
     translation: TranslationRuntimeIntent,
     *,
@@ -1480,11 +1497,9 @@ def _resolve_translation_target(
     direct: DirectProviderRuntimeIntent,
 ) -> ResolvedLLMTarget:
     if translation.model == TRANSLATION_MODEL_INDEX_TRANSLATE_35B:
-        return _resolved_direct_provider_target(
-            provider=PROVIDER_INDEX_TRANSLATE,
-            model=INDEX_TRANSLATE_MODEL,
-            credential=_no_credential(),
-        )
+        return _index_translate_target(INDEX_TRANSLATE_MODEL)
+    if translation.model == TRANSLATION_MODEL_INDEX_TRANSLATE_9B:
+        return _index_translate_target(INDEX_TRANSLATE_9B_MODEL)
 
     if translation.model == TRANSLATION_MODEL_CUSTOM_HTTP:
         return _resolved_direct_provider_target(
@@ -1678,14 +1693,45 @@ def _route_plan_for_target(
     fallback_plan: ResolvedLLMFallbackPlan,
     openrouter: OpenRouterRuntimeIntent,
 ) -> ResolvedLLMRoutePlan | None:
-    if primary.provider != PROVIDER_OPENROUTER:
-        return None
     primary_attempt = ResolvedLLMAttemptPlan(target=primary)
     retry_attempt = ResolvedLLMAttemptPlan(
         target=fallback_plan.target,
         start_after_ms=fallback_plan.timeout_ms,
         start_on_primary_error=fallback_plan.start_on_primary_error,
     )
+    if translation.model == TRANSLATION_MODEL_INDEX_TRANSLATE_35B:
+        backup_target = _index_translate_target(INDEX_TRANSLATE_9B_MODEL)
+        return ResolvedLLMRoutePlan(
+            states=(
+                ResolvedLLMRouteState(
+                    name="index_35b",
+                    attempts=(
+                        primary_attempt,
+                        retry_attempt,
+                        ResolvedLLMAttemptPlan(
+                            target=backup_target,
+                            start_after_ms=_INDEX_FAILOVER_DELAY_MS,
+                            start_on_retryable_errors_from=(0, 1),
+                            promote_route="index_9b",
+                        ),
+                    ),
+                ),
+                ResolvedLLMRouteState(
+                    name="index_9b",
+                    attempts=(
+                        ResolvedLLMAttemptPlan(target=backup_target),
+                        replace(retry_attempt, target=backup_target),
+                    ),
+                ),
+            ),
+            cooldown_ms=_INDEX_RETURN_COOLDOWN_MS,
+            probe_window_ms=_INDEX_FAILOVER_DELAY_MS,
+            verify_first=True,
+            prefer_window_ms=_INDEX_PREFER_WINDOW_MS,
+            failures_to_switch=_INDEX_FAILURES_TO_SWITCH,
+        )
+    if primary.provider != PROVIDER_OPENROUTER:
+        return None
     if translation.model == TRANSLATION_MODEL_DEEPSEEK_V4_FLASH_41:
         wafer_target = _route_openrouter_target(
             translation=translation,
@@ -1882,10 +1928,12 @@ def resolve_llm_config(runtime_input: RuntimeResolutionInput) -> ResolvedLLMConf
 
 
 __all__ = [
+    "INDEX_TRANSLATE_9B_MODEL",
     "INDEX_TRANSLATE_MODEL",
     "PROVIDER_INDEX_TRANSLATE",
     "TRANSLATION_CONNECTION_PUBLIC_API",
     "TRANSLATION_MODEL_INDEX_TRANSLATE_35B",
+    "TRANSLATION_MODEL_INDEX_TRANSLATE_9B",
     "CREDENTIAL_REF_DEEPSEEK_BYOK",
     "CREDENTIAL_REF_CHATGPT_OAUTH",
     "CREDENTIAL_REF_OPENAI_BYOK",

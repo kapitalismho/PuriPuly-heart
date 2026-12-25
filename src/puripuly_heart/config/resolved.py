@@ -257,6 +257,9 @@ class ResolvedLLMRoutePlan:
     states: tuple[ResolvedLLMRouteState, ...] = ()
     cooldown_ms: int = 3_600_000
     probe_window_ms: int = 1_300
+    verify_first: bool = False
+    prefer_window_ms: int = 0
+    failures_to_switch: int = 1
 
     def __post_init__(self) -> None:
         states = tuple(self.states)

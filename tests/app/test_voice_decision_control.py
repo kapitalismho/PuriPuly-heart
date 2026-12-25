@@ -458,7 +458,8 @@ async def test_cli_decider_loss_recovery_and_ordinary_translation(composed, monk
         generation = control.pipeline.llm_runtime.generation
         await operation(app, "text.submit", {"text": "ordinary before"}, "before")
         await wait_until(lambda: presentation.dashboard.translation == "Synthetic translation")
-        assert len(ordinary_http.index_requests) == 1
+        before = "<input>\nordinary before\n</input>"
+        assert ordinary_http.sent_texts == {before}
         prior = path.read_bytes()
         text = "Can you hide the text floating in my view?"
         good = native(choices(captions="off")).json()
@@ -488,11 +489,12 @@ async def test_cli_decider_loss_recovery_and_ordinary_translation(composed, monk
         assert recovered["settings"]["goals"] == [{"intent": "toggle_captions", "argument": False}]
         assert len(calls) == 8 and all(text in body["state"] for body in calls)
         assert path.read_bytes() == prior and control.pipeline.llm_runtime.generation == generation
-        assert len(ordinary_http.index_requests) == 1
+        assert ordinary_http.sent_texts == {before}
         await operation(app, "text.submit", {"text": "ordinary after"}, "after")
-        await wait_until(lambda: len(ordinary_http.index_requests) == 2)
+        await wait_until(lambda: len(ordinary_http.sent_texts) == 2)
+        (after,) = ordinary_http.sent_texts - {before}
+        assert "<input>\nordinary after\n</input>" in after
         assert text not in str(ordinary_http.index_requests)
-        assert "ordinary after" in ordinary_http.index_requests[-1][3]["messages"][1]["content"]
         disabled = await cli("translation", "set", "off")
         assert disabled["status"] == "applied"
         assert (await interpret("프리셋 2로 바꿔줘"))["route"] == "local"

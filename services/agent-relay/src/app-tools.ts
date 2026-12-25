@@ -451,6 +451,12 @@ export const appTools = [
                     "public_api"
                   ]
                 },
+                "index_translate_9b": {
+                  "type": "string",
+                  "enum": [
+                    "public_api"
+                  ]
+                },
                 "gemma4_26b_31b": {
                   "type": "string",
                   "enum": [
@@ -699,6 +705,7 @@ export const appTools = [
           "type": "string",
           "enum": [
             "index_translate_35b",
+            "index_translate_9b",
             "gemma4_26b_31b",
             "deepseek_v4_flash_41",
             "gpt_6_luna",
