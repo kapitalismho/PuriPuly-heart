@@ -149,6 +149,10 @@ jobs:
           cache-targets: "true"
           cache-on-failure: "true"
 
+      - name: Report the processor
+        shell: pwsh
+        run: (Get-CimInstance Win32_Processor).Name
+
       - name: Compile test dependencies for shared cache refresh
         if: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && steps.rust-cache.outputs.cache-hit != 'true' }}
         shell: pwsh
