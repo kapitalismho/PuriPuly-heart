@@ -6,11 +6,12 @@ use std::time::{Duration, SystemTime};
 
 use puripuly_settings::{
     Connection, DEFAULT_CHATBOX_SOURCE_FORMAT, LoadError, Loaded, Loading, PresetConfiguration,
-    QwenRegion, Settings, SttProvider, TranslationModel, VoiceRoute, alias_key, clean_alias,
-    contains_private_provider_options, contains_private_transport_value, language_info,
-    llm_provider, load, load_with, normalize_api_host, normalize_chatbox_source_format,
-    normalize_local_llm_base_url, photo_endpoint, same, save, secondary_source_languages, to_text,
-    ui_locale, valid_chatbox_source_format, validate_photo_extra_body,
+    ProcessTarget, QwenRegion, Settings, SttProvider, TranslationModel, VoiceRoute, alias_key,
+    clean_alias, contains_private_provider_options, contains_private_transport_value,
+    language_info, llm_provider, load, load_with, normalize_api_host,
+    normalize_chatbox_source_format, normalize_local_llm_base_url, photo_endpoint, same, save,
+    secondary_source_languages, to_text, ui_locale, valid_chatbox_source_format,
+    validate_photo_extra_body,
 };
 use serde_json::{Map, Value, json};
 
@@ -199,6 +200,8 @@ fn compare_conversion(case: &Value) {
     if outcome.result.is_err() {
         return;
     }
+    let again = convert(outcome.saved.as_bytes());
+    assert!(!again.result.unwrap().migrated, "again: {case}");
     let mut actual = Map::new();
     leaves(
         &serde_json::from_str(&outcome.saved).unwrap(),
@@ -305,6 +308,17 @@ fn rules_answer_as_in_python() {
                         normalize_chatbox_source_format(input, DEFAULT_CHATBOX_SOURCE_FORMAT);
                     assert_eq!(kept == input, valid_chatbox_source_format(input));
                     (json!(valid_chatbox_source_format(input)), &case[1])
+                }
+                "program" => {
+                    let target = match case[1].as_str().unwrap() {
+                        "vrchat" => ProcessTarget::vrchat(input),
+                        _ => ProcessTarget::generic(input),
+                    };
+                    let path = target.map(|target| match target {
+                        ProcessTarget::Generic(path) | ProcessTarget::Vrchat(path) => path,
+                        ProcessTarget::Discord(channel) => channel.as_str().to_owned(),
+                    });
+                    (answer(path), &case[2])
                 }
                 "float" => (json!(to_text(&case[0])), &case[1]),
                 "language" => (
@@ -432,6 +446,33 @@ fn a_taken_backup_name_gets_a_number() {
 }
 
 #[test]
+fn a_file_that_cannot_be_backed_up_is_not_converted() {
+    const TIME: &str = "20261223T010203Z";
+    let original = r#"{"settings_version": 30, "system_prompt": "Translate like a friend."}"#;
+    for (name, suffix, kept) in [
+        ("settings.json.pre-v30", ".bak", 1),
+        ("system_prompt.pre-v30", ".txt", 0),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        fs::write(&path, original).unwrap();
+        for attempt in 0..100 {
+            let number = match attempt {
+                0 => String::new(),
+                attempt => format!(".{attempt}"),
+            };
+            let taken = format!("{name}.{TIME}{number}{suffix}");
+            fs::write(directory.path().join(taken), "earlier").unwrap();
+        }
+        let error = load_with(&path, loading()).unwrap_err();
+        assert_eq!(error.failure().code, "settings_backup_failed");
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        let files = fs::read_dir(directory.path()).unwrap().count();
+        assert_eq!(files, 101 + kept, "{suffix}");
+    }
+}
+
+#[test]
 fn a_file_that_cannot_be_replaced_stays_and_is_reported_as_locked() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("settings.json");
@@ -444,6 +485,8 @@ fn a_file_that_cannot_be_replaced_stays_and_is_reported_as_locked() {
     let error = load_with(&path, loading()).unwrap_err();
     assert_eq!(error.reason(), "settings_locked");
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    let backup = path.with_file_name("settings.json.pre-v12.20261223T010203Z.bak");
+    assert_eq!(fs::read_to_string(backup).unwrap(), original);
     #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
     fs::set_permissions(&path, permissions).unwrap();

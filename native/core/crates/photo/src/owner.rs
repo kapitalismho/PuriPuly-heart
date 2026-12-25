@@ -740,7 +740,13 @@ impl Owner {
         };
         let said = match serde_json::from_str::<FromPhoto>(&line) {
             Ok(said) => said,
-            Err(error) => return log::warn!("photo_process_message_unreadable {error}"),
+            Err(error) => {
+                return log::warn!(
+                    "photo_process_message_unreadable kind={:?} column={}",
+                    error.classify(),
+                    error.column()
+                );
+            }
         };
         let event = match said {
             FromPhoto::Ready => Some(Event::Ready),
@@ -796,9 +802,7 @@ impl Owner {
                 None
             }
             FromPhoto::StateReceived { revision, .. } => Some(Event::Seen(revision)),
-            FromPhoto::ShutdownComplete
-            | FromPhoto::DebugQuiescent { .. }
-            | FromPhoto::DebugWristCalibrated { .. } => None,
+            FromPhoto::ShutdownComplete => None,
         };
         if let Some(event) = event {
             self.apply(event);

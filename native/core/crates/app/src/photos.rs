@@ -1,9 +1,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use puripuly_base::{Clock, PhotoStatus};
+use puripuly_base::{Clock, PhotoStatus, paths};
 use puripuly_control::runtime::Notice;
-use puripuly_listening::EarFiles;
 use puripuly_messages::photo::PhotoBackend;
 use puripuly_photo::{self as photo, Line, PhotoHandle, Places, Program};
 use puripuly_secrets::SecretStore;
@@ -70,7 +69,6 @@ fn wanted(settings: &Settings, signed_in: Option<bool>) -> photo::Settings {
 impl Photos {
     pub fn start(needs: Needs<'_>, notices: UnboundedSender<Notice>) -> Self {
         let settings = needs.settings.borrow().clone();
-        let runtime = EarFiles::from_environment().library;
         let mut account = needs.chatgpt.watch();
         let signed_in = account.borrow_and_update().signed_in;
         let handle = photo::start(photo::Setup {
@@ -84,7 +82,7 @@ impl Photos {
             clock: needs.clock,
             program: Program::from_environment(),
             backend: PhotoBackend::Openvr,
-            places: Places::new(needs.settings_path.to_owned(), runtime),
+            places: Places::new(needs.settings_path.to_owned(), paths::onnx_runtime()),
         });
         tell_changes(handle.watch(), notices, |_| Notice::PhotoMoved);
         tokio::spawn(follow_chatgpt(handle.clone(), account, needs.settings));

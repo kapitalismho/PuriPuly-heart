@@ -89,6 +89,9 @@ struct Fake {
     sign_in_cancelled: watch::Sender<bool>,
     stores_open: watch::Sender<bool>,
     not_prepared: Mutex<Option<Refusal>>,
+    not_signed_out: Mutex<Option<Refusal>>,
+    probe_open: watch::Sender<bool>,
+    trial_open: watch::Sender<bool>,
     chatgpt_failure: Mutex<Option<String>>,
     chatgpt: Mutex<chatgpt::Status>,
     chatgpt_stored: Mutex<Option<chatgpt::Status>>,
@@ -165,6 +168,9 @@ impl Runner {
             sign_in_cancelled: watch::channel(false).0,
             stores_open: watch::channel(true).0,
             not_prepared: Mutex::default(),
+            not_signed_out: Mutex::default(),
+            probe_open: watch::channel(true).0,
+            trial_open: watch::channel(true).0,
             chatgpt_failure: Mutex::default(),
             chatgpt_stored: Mutex::default(),
             chatgpt: Mutex::new(chatgpt::Status {
@@ -299,6 +305,9 @@ impl Runtime for Runner {
     }
 
     async fn probe(&self, request: translation::Request) -> Result<translation::Answer, Failure> {
+        self.note(format!("probe {}", request.target_language));
+        let mut open = self.0.probe_open.subscribe();
+        let _ = open.wait_for(|open| *open).await;
         if &*request.target_language == "fr" {
             return Err(failure("refused"));
         }
@@ -371,6 +380,8 @@ impl Runtime for Runner {
             "try {} {} {}",
             choice.host_api, choice.device, choice.fallback
         ));
+        let mut open = self.0.trial_open.subscribe();
+        let _ = open.wait_for(|open| *open).await;
         self.0.trial.lock().unwrap().clone()
     }
 
@@ -557,9 +568,16 @@ impl Runtime for Runner {
         true
     }
 
-    async fn sign_out_managed(&self, _: Source) -> Result<(), Refusal> {
+    async fn sign_out_managed(&self, source: Source) -> Result<(), Refusal> {
         self.note("sign out");
-        self.store("openrouter_managed_api_key", None).await;
+        if let Some(refusal) = self.0.not_signed_out.lock().unwrap().take() {
+            return Err(refusal);
+        }
+        let name = match source {
+            Source::Discord => "openrouter_managed_api_key",
+            Source::Qq => "openrouter_managed_qq_api_key",
+        };
+        self.store(name, None).await;
         Ok(())
     }
 
@@ -1408,6 +1426,61 @@ async fn presets_are_saved_applied_and_refused_by_slot_revision() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_preset_is_bound_to_the_extension_installed_when_it_is_saved() {
+    const EXAMPLE: &str =
+        include_str!("../../../../../docs/http-extensions/examples/mymemory.json");
+    let mut settings = Settings::default();
+    let translation = &mut settings.intent.translation;
+    translation.model = puripuly_settings::TranslationModel::CustomHttp;
+    translation.connection = puripuly_settings::Connection::CustomHttp;
+    translation.http_extension_id = Some("mymemory".into());
+    let core = Core::start(settings, None).await;
+    let fingerprint = || {
+        let saved = puripuly_settings::load(&core.settings_file()).unwrap();
+        let [first, ..] = &saved.settings.intent.presets.slots;
+        first.http_extension_fingerprint.clone()
+    };
+    let slot = json!({ "slot": 1 });
+    let unbound = core.submit("presets.save", slot.clone(), "a").await;
+    assert_eq!(unbound["saved"], true);
+    assert_eq!(unbound["configuration_state"], "unavailable");
+    assert_eq!(fingerprint(), None);
+
+    let folder = core.folder.path().join("extensions");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("mymemory.json"), EXAMPLE).unwrap();
+    let mut window = core.window().await;
+    window.run("extensions.reload", json!({})).await;
+    let applied = json!({ "selector": 1 });
+    let refused = core.submit("presets.apply", applied.clone(), "c").await;
+    assert_eq!(refused["status"], "rejected");
+    let bound = core.submit("presets.save", slot, "d").await;
+    assert_eq!(bound["status"], "applied");
+    assert_eq!(
+        fingerprint().as_deref(),
+        Some("d6c203f00d9b7e20f39a7ad7cf0bfa480efbf58a7b886565392aafebe48f6255")
+    );
+
+    let changed = EXAMPLE.replace("translatedText", "other");
+    std::fs::write(folder.join("mymemory.json"), changed).unwrap();
+    window.run("extensions.reload", json!({})).await;
+    let refused = core.submit("presets.apply", applied, "f").await;
+    assert_eq!(refused["status"], "rejected");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preset_never_holds_a_credential() {
+    let mut settings = openrouter();
+    let private = json!({ "subscription-key": "synthetic" });
+    settings.intent.stt.custom.extra = private.as_object().unwrap().clone();
+    let core = Core::start(settings, None).await;
+    let before = std::fs::read(core.settings_file()).unwrap();
+    let refused = core.submit("presets.save", json!({ "slot": 2 }), "a").await;
+    assert_eq!(refused["error"]["code"], "inline_credentials");
+    assert_eq!(std::fs::read(core.settings_file()).unwrap(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_request_with_an_old_revision_changes_nothing() {
     let core = Core::start(Settings::default(), None).await;
     let apply = |id: &str, revision: Option<u64>, on: bool| {
@@ -1904,6 +1977,75 @@ async fn a_used_up_trial_turns_translation_off_and_shows_the_letter() {
     let refused = window.run("translation.set", on).await;
     assert_eq!(refused["operation"]["status"], "degraded");
     assert_eq!(refused["operation"]["code"], "managed_trial_exhausted");
+
+    let mut settings = managed_openrouter();
+    settings.intent.translation.self_voice_route =
+        puripuly_settings::VoiceRoute::GeminiLiveTranslate;
+    let core = Core::start(settings, None).await;
+    core.submit("auth.login", json!({ "provider": "discord" }), "sign in")
+        .await;
+    let mut window = core.window().await;
+    let on = json!({ "enabled": true });
+    let done = window.run("translation.set", on).await;
+    assert_eq!(done["operation"]["status"], "applied", "{done}");
+    core.control.notice(Notice::TrialUsedUp);
+    window
+        .run("settings.apply", changes("languages.target", "ja"))
+        .await;
+    assert_eq!(window.sections["launch"]["founder_letter"], false);
+    assert_eq!(window.sections["dashboard"]["translation"]["on"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn signing_out_touches_translation_only_through_the_account_in_use() {
+    let core = Core::start(managed_openrouter(), None).await;
+    let discord = json!({ "provider": "discord" });
+    core.submit("auth.login", discord.clone(), "sign in").await;
+    core.submit("translation.set", json!({ "enabled": true }), "on")
+        .await;
+    let mut window = core.window().await;
+    let translates = |window: &Window| window.sections["dashboard"]["translation"]["on"] == true;
+    let switches = || {
+        let mut calls = core.runner.calls();
+        calls.retain(|call| call.starts_with("configure") || call == "sign out");
+        calls
+    };
+
+    core.runner.calls();
+    let left = json!({ "provider": "qq" });
+    let left = window.run("accounts.sign_out", left).await;
+    assert_eq!(left["operation"]["status"], "applied", "{left}");
+    assert_eq!(switches(), ["sign out"]);
+    assert!(translates(&window));
+
+    let refused = refusal(Refused::Failed, "not_saved");
+    *core.runner.0.not_signed_out.lock().unwrap() = Some(refused);
+    let kept = core.submit("auth.logout", discord.clone(), "fails").await;
+    assert_eq!(kept["status"], "persistence_failed", "{kept}");
+    assert_eq!(
+        switches(),
+        [
+            "configure translating=false",
+            "sign out",
+            "configure translating=true"
+        ]
+    );
+    window.until_tile("translation", "on").await;
+
+    let keeper = core.keeper();
+    keeper
+        .keep(|state| {
+            let managed = &mut state.managed_connection;
+            managed.pending_delivery_ack_source = Some("discord".into());
+            managed.pending_delivery_ack_delivery_id = Some("delivery".into());
+            managed.pending_delivery_ack_managed_credential_ref = Some("credential".into());
+        })
+        .await
+        .unwrap();
+    let waits = core.submit("auth.logout", discord, "waits").await;
+    assert_eq!(waits["status"], "action_required", "{waits}");
+    assert_eq!(waits["action"], "resolve_pending_managed_authorization");
+    assert_eq!(switches(), Vec::<String>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3052,6 +3194,65 @@ async fn turning_talk_on_ends_an_audio_test_that_still_waits() {
     assert_eq!(talk["status"], "applied", "{talk}");
 }
 
+async fn hearing_both_sides() -> Core {
+    let mut settings = openrouter();
+    settings.state.peer_translation.eula_accepted = true;
+    let core = Core::start(settings, Some(KEY)).await;
+    core.control.notice(microphones(&["Desk"]));
+    for channel in ["self", "peer"] {
+        core.submit("capture.set", capture(channel, true), channel)
+            .await;
+    }
+    core.runner.calls();
+    core
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_turned_off_while_sound_is_checked_stays_off() {
+    let sides = [
+        ("self", "Own", "peer", "Peer"),
+        ("peer", "Peer", "self", "Own"),
+    ];
+    for (left, left_channel, kept, kept_channel) in sides {
+        let off = capture(left, false);
+        let returns = |core: &Core| {
+            let calls = core.runner.calls();
+            [left_channel, kept_channel]
+                .map(|channel| calls.contains(&format!("capture {channel} true")))
+        };
+
+        let core = hearing_both_sides().await;
+        let test = |enabled: bool| json!({ "enabled": enabled });
+        let asked = core.submit("audio.test", test(true), "test");
+        let (started, ()) = tokio::join!(asked, core.hears_a_test());
+        assert_eq!(
+            started["audio_test"]["restore_capture"],
+            json!(["self", "peer"])
+        );
+        core.submit("capture.set", off.clone(), "off").await;
+        core.submit("audio.test", test(false), "stop").await;
+        core.runner
+            .until_called(&format!("capture {kept_channel} true"))
+            .await;
+        assert_eq!(returns(&core), [false, true], "{left}");
+
+        let core = hearing_both_sides().await;
+        core.runner.0.trial_open.send_replace(false);
+        let asked = core.submit("audio.diagnose", json!({}), "check");
+        let leaves = async {
+            let tries = |call: &String| call.starts_with("try");
+            until(|| core.runner.0.calls.lock().unwrap().iter().any(tries)).await;
+            core.submit("capture.set", off, "off").await;
+            core.runner.0.trial_open.send_replace(true);
+        };
+        let (checked, ()) = tokio::join!(asked, leaves);
+        let restored = &checked["diagnosis"]["restoration"];
+        assert_eq!(restored[left], "skipped", "{checked}");
+        assert_eq!(restored[kept], "restored", "{checked}");
+        assert_eq!(returns(&core), [false, true], "{left}");
+    }
+}
+
 fn microphones(names: &[&str]) -> Notice {
     let endpoints = names
         .iter()
@@ -3635,6 +3836,74 @@ async fn a_probe_never_starts_gemma() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_probe_tells_nothing_about_a_service_that_was_replaced() {
+    let mut settings = openrouter();
+    settings.intent.languages.secondary_target_language = "ja".into();
+    let core = Core::start(settings, Some(KEY)).await;
+    core.runner.0.probe_open.send_replace(false);
+    let asked = core.submit("translation.probe", json!({ "channel": "self" }), "probe");
+    let replaces = async {
+        core.runner.until_called("probe en").await;
+        let key = json!({ "name": "openrouter_api_key", "value": OTHER_KEY });
+        core.submit("secrets.set", key, "key").await;
+        core.runner.0.probe_open.send_replace(true);
+    };
+    let (told, ()) = tokio::join!(asked, replaces);
+    assert_eq!(told["status"], "failed", "{told}");
+    assert_eq!(told["translation_result"], "stale");
+    assert_eq!(told["error"]["code"], "stale_provider_completion");
+    let results: Vec<_> = told["target_results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|result| &result["translation_result"])
+        .collect();
+    assert_eq!(results, ["stale", "not_started"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn translation_is_on_only_once_gemma_runs() {
+    let core = Core::start(gemma_on_the_cpu(), Some(KEY)).await;
+    let mut window = core.window().await;
+    let on = json!({ "enabled": true });
+    core.runner.0.model_open.send_replace(false);
+    let starting = window.send("translation.set", on.clone(), None).await;
+    window.until_tile("translation", "starting").await;
+    let changed = window
+        .run("settings.apply", changes("languages.target", "ja"))
+        .await;
+    assert_eq!(changed["operation"]["status"], "applied", "{changed}");
+    assert_eq!(
+        window.sections["dashboard"]["translation"]["state"],
+        "starting"
+    );
+
+    *core.runner.0.model_failure.lock().unwrap() = Some(failure("runtime_missing"));
+    core.runner.0.model_open.send_replace(true);
+    let failed = window.until("finished", &starting).await;
+    assert_eq!(failed["operation"]["status"], "failed", "{failed}");
+    assert_eq!(
+        core.runner.calls().last().unwrap(),
+        "configure translating=false"
+    );
+    window.until_tile("translation", "off").await;
+
+    let done = window.run("translation.set", on.clone()).await;
+    assert_eq!(done["operation"]["status"], "applied", "{done}");
+    window.until_tile("translation", "on").await;
+
+    core.runner.0.model_open.send_replace(false);
+    let starting = window.send("translation.set", on, None).await;
+    window.until_tile("translation", "starting").await;
+    let off = json!({ "enabled": false });
+    let off = window.send("translation.set", off, None).await;
+    let [starting, off] = window.both([&starting, &off]).await;
+    assert_eq!(starting["status"], "cancelled");
+    assert_eq!(off["status"], "applied");
+    window.until_tile("translation", "off").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_cancelled_preparation_of_gemma_is_no_failure() {
     let core = Core::start(gemma_on_the_cpu(), Some(KEY)).await;
     core.runner.0.model_open.send_replace(false);
@@ -3661,7 +3930,9 @@ impl Installation for Someone {
     }
 }
 
-fn service_says(path: &str, asked: &AtomicU32) -> (&'static str, String) {
+type Asked = Arc<Mutex<Vec<String>>>;
+
+fn service_says(path: &str, call: &(&str, Value), asked: usize) -> (&'static str, String) {
     let json = "application/json";
     match path {
         "/v1/puri/token" => {
@@ -3679,13 +3950,13 @@ fn service_says(path: &str, asked: &AtomicU32) -> (&'static str, String) {
             (json, json!({ "answers": answers }).to_string())
         }
         "/v1/respond" => {
-            let output = match asked.fetch_add(1, Ordering::Relaxed) {
+            let output = match asked {
                 0 => json!({
                     "type": "function_call",
                     "status": "completed",
                     "call_id": "call_1",
-                    "name": "open_app",
-                    "arguments": "{\"view\":\"provider_setup\",\"provider\":\"deepgram\"}",
+                    "name": call.0,
+                    "arguments": call.1.to_string(),
                 }),
                 _ => json!({
                     "type": "message",
@@ -3702,6 +3973,11 @@ fn service_says(path: &str, asked: &AtomicU32) -> (&'static str, String) {
 }
 
 async fn relay_that_offers_a_key_card() -> Option<Relay> {
+    let card = json!({ "view": "provider_setup", "provider": "deepgram" });
+    relay_that_calls("open_app", card).await.0
+}
+
+async fn relay_that_calls(name: &'static str, arguments: Value) -> (Option<Relay>, Asked) {
     let folder = tempfile::tempdir().unwrap();
     let store = SecretStore::with_backend(Backend::EncryptedFile {
         path: folder.path().join("secrets.json"),
@@ -3711,10 +3987,11 @@ async fn relay_that_offers_a_key_card() -> Option<Relay> {
     let someone = Someone(Arc::new(identity.unwrap()));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    let asked = Arc::new(AtomicU32::new(0));
+    let asked = Asked::default();
+    let (kept, call) = (asked.clone(), Arc::new((name, arguments)));
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            let asked = asked.clone();
+            let (asked, call) = (kept.clone(), call.clone());
             tokio::spawn(async move {
                 let mut stream = BufReader::new(stream);
                 loop {
@@ -3735,8 +4012,16 @@ async fn relay_that_offers_a_key_card() -> Option<Relay> {
                             length = size.parse().unwrap();
                         }
                     }
-                    stream.read_exact(&mut vec![0; length]).await.unwrap();
-                    let (media, body) = service_says(&path, &asked);
+                    let mut body = vec![0; length];
+                    stream.read_exact(&mut body).await.unwrap();
+                    let before = {
+                        let mut asked = asked.lock().unwrap();
+                        if path == "/v1/respond" {
+                            asked.push(String::from_utf8(body).unwrap());
+                        }
+                        asked.len().saturating_sub(1)
+                    };
+                    let (media, body) = service_says(&path, &call, before);
                     let length = body.len();
                     let head = format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: {media}\r\ncontent-length: {length}\r\n\r\n"
@@ -3749,7 +4034,33 @@ async fn relay_that_offers_a_key_card() -> Option<Relay> {
     });
     let http = translation::HttpClients::new();
     let access = Access::new(http, Arc::new(someone), origin.clone(), true);
-    Relay::new(access, &format!("{origin}/v1/respond"), true)
+    (
+        Relay::new(access, &format!("{origin}/v1/respond"), true),
+        asked,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn puri_is_told_whether_anyone_sees_the_report() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    let report = json!({ "action": "report", "summary": "It is broken." });
+    let (relay, asked) = relay_that_calls("manage_proposal", report).await;
+    core.chat(relay);
+    let mut window = core.window().await;
+    let hello = json!({ "text": "hello" });
+    let seen = || {
+        let asked = asked.lock().unwrap();
+        let seen = |seen: bool| format!(r#"\"displayed\":{seen}"#);
+        [true, false].map(|value| asked.last().unwrap().contains(&seen(value)))
+    };
+    window.run("chat.send", hello.clone()).await;
+    window.run("chat.send", hello.clone()).await;
+    assert_eq!(seen(), [false, true]);
+    window
+        .say(json!({ "type": "watch", "feeds": ["chat"] }))
+        .await;
+    window.run("chat.send", hello).await;
+    assert_eq!(seen(), [true, true]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

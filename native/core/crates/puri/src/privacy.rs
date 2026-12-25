@@ -46,3 +46,34 @@ pub(crate) fn label(text: &str) -> String {
 pub(crate) fn is_label(text: &str) -> bool {
     text.chars().count() <= 128 && label(text) == text
 }
+
+#[cfg(test)]
+mod tests {
+    use super::has_key;
+
+    #[test]
+    fn a_message_with_a_key_is_told_from_one_about_keys() {
+        for text in [
+            "use sk-or-v1-0123456789abcdef please",
+            "Bearer abcdefgh12345678",
+            "-----BEGIN RSA PRIVATE KEY-----",
+            "-----BEGIN PRIVATE KEY-----",
+            "token:",
+            "access_token = abc",
+            "api_key: 123",
+            "\"password\": \"hunter2\"",
+            "managed private key: abc",
+        ] {
+            assert!(has_key(text), "{text}");
+        }
+        for text in [
+            "Where do I enter my API key?",
+            "My token expired",
+            "The key starts with sk-",
+            "What is a bearer token?",
+            "비밀번호를 잊었어요",
+        ] {
+            assert!(!has_key(text), "{text}");
+        }
+    }
+}

@@ -68,6 +68,7 @@ pub enum TargetProbe {
     Unavailable { code: &'static str },
     Succeeded,
     Failed(Diagnostic),
+    Stale,
     Cancelled,
 }
 
@@ -475,6 +476,9 @@ impl Outcome {
                 .with("failure_category", failure.field("category"))
                 .with("diagnostics", failure.to_json())
                 .with("diagnostic_id", failure.field("diagnostic_id")),
+            TargetProbe::Stale => {
+                outcome.with("error", json!({ "code": "stale_provider_completion" }))
+            }
             _ => outcome,
         }
     }
@@ -487,6 +491,7 @@ impl TargetProbe {
             Self::Unavailable { .. } => "unavailable",
             Self::Succeeded => "succeeded",
             Self::Failed(_) => "failed",
+            Self::Stale => "stale",
             Self::Cancelled => "cancelled",
         }
     }
@@ -494,7 +499,7 @@ impl TargetProbe {
     fn status(&self) -> Status {
         match self {
             Self::Succeeded => Status::Applied,
-            Self::Failed(_) => Status::Failed,
+            Self::Failed(_) | Self::Stale => Status::Failed,
             Self::Cancelled => Status::Cancelled,
             Self::NotStarted | Self::Unavailable { .. } => Status::ActionRequired,
         }

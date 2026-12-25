@@ -2,6 +2,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use puripuly_messages::renderer::{
     Block, BlockVariant, Calibration, CleanupFailure, FailureReason, FromRenderer, NativeCause,
@@ -9,10 +10,10 @@ use puripuly_messages::renderer::{
     Refreshes, RendererFailure, Scene, Start, StopReason, ToRenderer, RENDERER_CONTRACT,
 };
 use puripuly_messages::to_line;
-use serde_json::Value;
+use serde_json::json;
+use thiserror::Error;
 use tokio::sync::mpsc;
-
-use crate::bridge::{fade_deadline, BridgeError, BridgeIncoming, OverlayBridgeEvent};
+use tokio::time::Instant;
 use crate::openvr::RuntimeStopReason;
 use crate::readings::{CaptionReadings, ReadingSpan};
 use crate::runtime::{RuntimeFailure, StartupError};
@@ -24,8 +25,35 @@ use crate::state::{
     SemanticRetirementFrontier,
 };
 
-pub(crate) struct Pipe {
-    messages: mpsc::Receiver<Result<ToRenderer, BridgeError>>,
+#[derive(Debug, Error)]
+pub enum PipeError {
+    #[error("pipe write failed: {0}")]
+    Write(String),
+    #[error("pipe protocol error: {0}")]
+    Protocol(String),
+}
+
+pub enum Line {
+    Start(Start),
+    Scene(OverlayPresentationSnapshot),
+}
+
+#[derive(Debug)]
+pub enum Incoming {
+    Scene(OverlayPresentationSnapshot),
+    Closed,
+}
+
+pub(crate) struct OwnerStatus<'a> {
+    pub(crate) classification: &'static str,
+    pub(crate) desired_visible: bool,
+    pub(crate) observed_runtime_visible: Option<bool>,
+    pub(crate) steamvr_scene_app: Option<&'static str>,
+    pub(crate) steamvr_version: Option<&'a str>,
+}
+
+pub struct Pipe {
+    messages: mpsc::Receiver<Result<Line, PipeError>>,
     output: Box<dyn Write + Send>,
     logged_status: String,
 }
@@ -44,17 +72,21 @@ impl Pipe {
         thread::spawn(move || {
             for line in BufReader::new(input).lines() {
                 let message = line
-                    .map_err(|error| BridgeError::Protocol(error.to_string()))
-                    .and_then(|line| {
-                        serde_json::from_str(&line)
-                            .map_err(|error| BridgeError::Protocol(error.to_string()))
-                    });
+                    .map_err(|error| PipeError::Protocol(error.to_string()))
+                    .and_then(|line| read(&line));
                 let broken = message.is_err();
                 if sender.blocking_send(message).is_err() || broken {
                     return;
                 }
             }
         });
+        Self::over(messages, output)
+    }
+
+    pub fn over(
+        messages: mpsc::Receiver<Result<Line, PipeError>>,
+        output: impl Write + Send + 'static,
+    ) -> Self {
         Self {
             messages,
             output: Box::new(output),
@@ -65,56 +97,41 @@ impl Pipe {
     pub(crate) async fn start(&mut self) -> Result<Option<Start>, StartupError> {
         match self.messages.recv().await {
             None => Ok(None),
-            Some(Ok(ToRenderer::Start(start))) if start.contract == RENDERER_CONTRACT => {
-                Ok(Some(start))
-            }
-            Some(Ok(ToRenderer::Start(start))) => Err(StartupError::ContractMismatch(format!(
+            Some(Ok(Line::Start(start))) if start.contract == RENDERER_CONTRACT => Ok(Some(start)),
+            Some(Ok(Line::Start(start))) => Err(StartupError::ContractMismatch(format!(
                 "expected contract={RENDERER_CONTRACT} but received {}",
                 start.contract
             ))),
-            Some(Ok(_)) => Err(StartupError::Manifest("expected the start line".into())),
-            Some(Err(error)) => Err(StartupError::Manifest(error.to_string())),
+            Some(Ok(Line::Scene(_))) => Err(StartupError::Start("expected the start line".into())),
+            Some(Err(error)) => Err(StartupError::Start(error.to_string())),
         }
     }
 
-    pub(crate) async fn first_scene(
-        &mut self,
-    ) -> Result<Option<OverlayPresentationSnapshot>, BridgeError> {
+    pub async fn first_scene(&mut self) -> Result<Option<OverlayPresentationSnapshot>, PipeError> {
         match self.next().await? {
-            BridgeIncoming::Snapshot(scene) => Ok(Some(scene)),
-            BridgeIncoming::Event(OverlayBridgeEvent::Shutdown) => Ok(None),
-            _ => Err(BridgeError::Protocol(
-                "expected a scene after the start line".into(),
-            )),
+            Incoming::Scene(scene) => Ok(Some(scene)),
+            Incoming::Closed => Ok(None),
         }
     }
 
-    pub(crate) async fn next(&mut self) -> Result<BridgeIncoming, BridgeError> {
-        let Some(message) = self.messages.recv().await else {
-            return Ok(BridgeIncoming::Event(OverlayBridgeEvent::Shutdown));
-        };
-        match message? {
-            ToRenderer::Scene(scene) => {
-                Ok(BridgeIncoming::Snapshot(Arc::unwrap_or_clone(scene).into()))
-            }
-            ToRenderer::Start(_)
-            | ToRenderer::Bounds(_)
-            | ToRenderer::Look(_)
-            | ToRenderer::Interaction(_) => Err(BridgeError::Protocol(
-                "message does not apply to SteamVR captions".into(),
-            )),
+    pub(crate) async fn next(&mut self) -> Result<Incoming, PipeError> {
+        match self.messages.recv().await {
+            None => Ok(Incoming::Closed),
+            Some(Ok(Line::Scene(scene))) => Ok(Incoming::Scene(scene)),
+            Some(Ok(Line::Start(_))) => Err(misplaced()),
+            Some(Err(error)) => Err(error),
         }
     }
 
-    pub(crate) fn ready(&mut self) -> Result<(), BridgeError> {
+    pub(crate) fn ready(&mut self) -> Result<(), PipeError> {
         self.tell(&FromRenderer::Ready)
     }
 
-    pub(crate) fn applied(&mut self, scene: u64) -> Result<(), BridgeError> {
+    pub(crate) fn applied(&mut self, scene: u64) -> Result<(), PipeError> {
         self.tell(&FromRenderer::Applied { scene })
     }
 
-    pub(crate) fn stopping(&mut self, reason: RuntimeStopReason) -> Result<(), BridgeError> {
+    pub(crate) fn stopping(&mut self, reason: RuntimeStopReason) -> Result<(), PipeError> {
         self.tell(&FromRenderer::Stopped {
             reason: match reason {
                 RuntimeStopReason::RuntimeQuit => StopReason::RuntimeQuit,
@@ -123,7 +140,7 @@ impl Pipe {
         })
     }
 
-    pub(crate) fn failed_to_start(&mut self, error: &StartupError) -> Result<(), BridgeError> {
+    pub(crate) fn failed_to_start(&mut self, error: &StartupError) -> Result<(), PipeError> {
         self.tell(&FromRenderer::Failed(RendererFailure {
             reason: reason(error.failure_reason()),
             phase: None,
@@ -136,7 +153,7 @@ impl Pipe {
         &mut self,
         primary: &RuntimeFailure,
         cleanup: Option<&RuntimeFailure>,
-    ) -> Result<(), BridgeError> {
+    ) -> Result<(), PipeError> {
         self.tell(&FromRenderer::Failed(RendererFailure {
             reason: reason(primary.failure_reason()),
             phase: None,
@@ -148,14 +165,14 @@ impl Pipe {
         }))
     }
 
-    pub(crate) fn log_status(&mut self, status: &Value) {
+    pub(crate) fn log_status(&mut self, status: OwnerStatus<'_>) {
         let line = format!(
             "runtime_state presentation_classification={} desired_visible={} observed_runtime_visible={} steamvr_scene_app={} steamvr_version={}",
-            status["classification"],
-            status["desired_visible"],
-            status["observed_runtime_visible"],
-            status["steamvr_scene_app"],
-            status["steamvr_version"],
+            json!(status.classification),
+            status.desired_visible,
+            json!(status.observed_runtime_visible),
+            json!(status.steamvr_scene_app),
+            json!(status.steamvr_version),
         );
         if line != self.logged_status {
             eprintln!("[overlay][INFO] {line}");
@@ -163,14 +180,36 @@ impl Pipe {
         }
     }
 
-    fn tell(&mut self, message: &FromRenderer) -> Result<(), BridgeError> {
+    fn tell(&mut self, message: &FromRenderer) -> Result<(), PipeError> {
         let mut line = to_line(message);
         line.push('\n');
         self.output
             .write_all(line.as_bytes())
             .and_then(|()| self.output.flush())
-            .map_err(|error| BridgeError::Connect(error.to_string()))
+            .map_err(|error| PipeError::Write(error.to_string()))
     }
+}
+
+fn read(line: &str) -> Result<Line, PipeError> {
+    match serde_json::from_str(line).map_err(|error| PipeError::Protocol(error.to_string()))? {
+        ToRenderer::Start(start) => Ok(Line::Start(start)),
+        ToRenderer::Scene(scene) => Ok(Line::Scene(Arc::unwrap_or_clone(scene).into())),
+        ToRenderer::Bounds(_) | ToRenderer::Look(_) | ToRenderer::Interaction(_) => {
+            Err(misplaced())
+        }
+    }
+}
+
+fn misplaced() -> PipeError {
+    PipeError::Protocol("message does not apply to SteamVR captions".into())
+}
+
+fn fade_deadline(expires_at_ms: u64) -> Option<Instant> {
+    let epoch = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    let remaining = Duration::from_millis(expires_at_ms).saturating_sub(epoch);
+    (remaining <= Duration::from_millis(i32::MAX as u64))
+        .then(|| Instant::now().checked_add(remaining))
+        .flatten()
 }
 
 fn reason(name: &str) -> FailureReason {
@@ -364,13 +403,12 @@ fn generations(shared: Refreshes) -> Option<NativeFreshRenderGenerations> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bridge::BridgeClient;
     use crate::logging::OverlayLogger;
     use crate::openvr::{FakeOpenVr, OpenVrRuntimeEvent};
     use crate::renderer::CaptionRenderer;
     use crate::runtime::NativePresentationOwner;
-    use serde_json::json;
-    use std::time::Duration;
+    use crate::state::SemanticRetirementFrontier;
+    use serde_json::Value;
 
     fn scene(number: u64, text: &str) -> Value {
         json!({
@@ -417,11 +455,10 @@ mod tests {
         }
         let renderer = CaptionRenderer::new_for_test().unwrap();
         let mut owner = NativePresentationOwner::new(first, renderer, openvr);
-        let mut bridge = BridgeClient::over_pipe(pipe, "test".into());
         let logger = OverlayLogger::from_streams(Box::new(io::sink()), Box::new(io::sink()));
-        let run = owner.run(&mut bridge, &logger);
+        let run = owner.run(&mut pipe, &logger);
         let result = tokio::time::timeout(Duration::from_secs(5), run).await;
-        drop(bridge);
+        drop(pipe);
         (matches!(result, Ok(Ok(()))), parent.join().unwrap())
     }
 
@@ -452,46 +489,34 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_reads_the_same_from_either_transport() {
-        let common = json!({
-            "id": "peer:7", "occupant_key": "peer:7", "appearance_seq": 3, "channel": "peer",
-            "block_variant": "finalized", "primary_text": "語", "secondary_text": "word",
-            "secondary_enabled": false, "peer_primary_is_source": true,
-            "primary_language": "ja", "secondary_language": "en", "speaker_style": "cyan",
-            "primary_reading_eligible": true,
-            "primary_readings": [{
-                "start": 0, "end": 1, "text": "語", "reading": "ご",
-                "language": "ja", "scheme": "furigana"
-            }]
-        });
-        let with = |extra: Value| {
-            let mut block = common.clone();
-            block
-                .as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            block
-        };
-        let calibration = json!({
-            "anchor": "spatial_locked", "offset_x": 0.1, "offset_y": 0.2, "distance": 1.3,
-            "text_scale": 1.4, "background_alpha": 0.5
-        });
-        let place = json!({"scope": "s", "generation": 2, "order": 5, "index": 6});
-        let snapshot: OverlayPresentationSnapshot = serde_json::from_value(json!({
-            "revision": 9, "calibration": calibration, "speaker_divider": true, "lower_slot": true,
-            "blocks": [with(json!({
-                "publication_scope": "s", "publication_generation": 2,
-                "publication_order": 5, "publication_index": 6
-            }))],
-            "native_fresh_render_generations": {"self": 11, "peer": 12},
-            "native_fresh_render_targets": {"peer": "peer:7"},
-            "native_quiet_tail_episodes": {"peer": {"phase": "stream", "generation": 13}},
-            "semantic_retirement_frontiers": [place]
-        }))
-        .unwrap();
-        let scene: Scene = serde_json::from_value(json!({
-            "number": 9, "calibration": calibration, "speaker_divider": true, "lower_slot": true,
-            "blocks": [with(json!({"publication": place}))],
+    fn a_scene_keeps_everything_the_core_said() {
+        let expires_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            + 60_000;
+        let line = json!({
+            "type": "scene",
+            "number": 9,
+            "calibration": {
+                "anchor": "spatial_locked", "offset_x": 0.1, "offset_y": 0.2, "distance": 1.3,
+                "text_scale": 1.4, "background_alpha": 0.5
+            },
+            "speaker_divider": true,
+            "lower_slot": true,
+            "blocks": [{
+                "id": "peer:7", "occupant_key": "peer:7", "appearance_seq": 3, "channel": "peer",
+                "block_variant": "finalized", "primary_text": "語", "secondary_text": "word",
+                "secondary_enabled": false, "peer_primary_is_source": true,
+                "primary_language": "ja", "secondary_language": "en", "speaker_style": "cyan",
+                "primary_reading_eligible": true,
+                "primary_readings": [{
+                    "start": 0, "end": 1, "text": "語", "reading": "ご",
+                    "language": "ja", "scheme": "furigana"
+                }],
+                "publication": {"scope": "s", "generation": 2, "order": 5, "index": 6},
+                "expires_at_ms": expires_at_ms
+            }],
             "refresh": {
                 "self": {"generation": 11},
                 "peer": {
@@ -499,9 +524,78 @@ mod tests {
                     "target": {"id": "peer:7", "phase": "stream", "episode": 13}
                 }
             },
-            "retirement_frontiers": [place]
-        }))
-        .unwrap();
-        assert_eq!(OverlayPresentationSnapshot::from(scene), snapshot);
+            "retirement_frontiers": [{"scope": "s", "generation": 2, "order": 5, "index": 4}]
+        });
+        let Ok(Line::Scene(mut scene)) = read(&line.to_string()) else {
+            panic!("a scene was expected");
+        };
+        let fades_in = scene.blocks[0].fade_deadline.take().unwrap() - Instant::now();
+        assert!((Duration::from_secs(55)..=Duration::from_secs(60)).contains(&fades_in));
+        assert_eq!(
+            scene,
+            OverlayPresentationSnapshot {
+                revision: 9,
+                calibration: OverlayPresentationCalibration {
+                    anchor: "spatial_locked".into(),
+                    offset_x: 0.1,
+                    offset_y: 0.2,
+                    distance: 1.3,
+                    text_scale: 1.4,
+                    background_alpha: 0.5,
+                },
+                blocks: vec![OverlayPresentationBlock {
+                    id: "peer:7".into(),
+                    occupant_key: "peer:7".into(),
+                    appearance_seq: 3,
+                    channel: "peer".into(),
+                    block_variant: OverlayPresentationBlockVariant::Finalized,
+                    primary_text: "語".into(),
+                    secondary_text: "word".into(),
+                    secondary_enabled: false,
+                    peer_primary_is_source: true,
+                    primary_language: Some("ja".into()),
+                    secondary_language: Some("en".into()),
+                    readings: CaptionReadings {
+                        primary_readings: Some(Arc::new([ReadingSpan {
+                            start: 0,
+                            end: 1,
+                            text: "語".into(),
+                            reading: Some("ご".into()),
+                            language: Some("ja".into()),
+                            scheme: Some("furigana".into()),
+                        }])),
+                        primary_reading_eligible: true,
+                        ..Default::default()
+                    },
+                    publication_scope: Some("s".into()),
+                    publication_generation: Some(2),
+                    publication_order: Some(5),
+                    publication_index: Some(6),
+                    speaker_style: Some("cyan".into()),
+                    fade_deadline: None,
+                }],
+                native_fresh_render_generations: Some(NativeFreshRenderGenerations {
+                    self_generation: Some(11),
+                    peer: Some(12),
+                    self_target: None,
+                    peer_target: Some("peer:7".into()),
+                    quiet_tail_episodes: Some(NativeQuietTailEpisodes {
+                        self_episode: None,
+                        peer: Some(NativeQuietTailEpisode {
+                            phase: NativeQuietTailPhase::Stream,
+                            generation: 13,
+                        }),
+                    }),
+                }),
+                semantic_retirement_frontiers: vec![SemanticRetirementFrontier {
+                    scope: "s".into(),
+                    generation: 2,
+                    order: 5,
+                    index: 4,
+                }],
+                speaker_divider: true,
+                lower_slot: true,
+            }
+        );
     }
 }

@@ -44,9 +44,7 @@ fn unpacked(value: Value) -> Value {
         Value::Object(given) => {
             let mut given: Vec<_> = given
                 .into_iter()
-                .filter(|(name, _)| {
-                    !["observed_at", "observed_monotonic", "displayed"].contains(&name.as_str())
-                })
+                .filter(|(name, _)| !["observed_at", "observed_monotonic"].contains(&name.as_str()))
                 .map(|(name, item)| (name, unpacked(item)))
                 .collect();
             given.sort_by(|(first, _), (second, _)| first.cmp(second));
@@ -95,6 +93,7 @@ impl Player {
         let ids = Arc::new(|last: u64| format!("{last:032x}"));
         let mut machine = Machine::new(Arc::new(known), ids, true);
         machine.on_event(Time::ZERO, Event::Following(true));
+        machine.on_event(Time::ZERO, Event::OnScreen(true));
         Self {
             app: Arc::new(StandIn::new()),
             chat: Shown::first(&machine),
@@ -248,6 +247,10 @@ impl Player {
                 .into();
             world.submitted.clear();
             world.verified = verified;
+        }
+        if let Some(watched) = step["watched"].as_bool() {
+            self.machine.on_event(self.now, Event::OnScreen(watched));
+            self.shown.show(&mut self.machine, &self.chat);
         }
         let text = |name: &str| step[name].as_str().map(str::to_owned);
         let given = text("card");

@@ -2225,22 +2225,18 @@ final class ClientInfo {
   };
 }
 
-/// The first line. token and instance_id are needed only on a port. attend: this is the app's
-/// window, and the core must not keep listening without it.
+/// The first line. attend: this is the app's window, and the core must not keep listening
+/// without it.
 final class Hello extends ClientMessage {
   const Hello({
     required this.protocol,
     required this.client,
-    this.token,
-    this.instanceId,
     this.attend,
     this.feeds,
   });
 
   final int protocol;
   final ClientInfo client;
-  final String? token;
-  final String? instanceId;
   final bool? attend;
   final List<Feed>? feeds;
 
@@ -2249,8 +2245,6 @@ final class Hello extends ClientMessage {
     "type": "hello",
     "protocol": protocol,
     "client": client.toJson(),
-    if (token case final value?) "token": value,
-    if (instanceId case final value?) "instance_id": value,
     if (attend case final value?) "attend": value,
     if (feeds case final value?) "feeds": [for (final item in value) item.value],
   };
@@ -2595,14 +2589,12 @@ sealed class ServerMessage {
 }
 
 /// The line run-headless --attended prints. ready: this process is the core. running: another
-/// core already owns these settings. With a port, connect to it there; without one, keep
+/// core already owns these settings, and this process carries the lines to it. Either way, keep
 /// talking on this process's standard input and output.
 final class LaunchReport {
   const LaunchReport({
     required this.state,
     required this.protocol,
-    this.port,
-    this.token,
     this.instanceId,
     this.reason,
     this.diagnosticId,
@@ -2611,8 +2603,6 @@ final class LaunchReport {
   factory LaunchReport.fromJson(Map<String, Object?> json) => LaunchReport(
     state: LaunchReportState.fromJson(json["state"]),
     protocol: json["protocol"] as int,
-    port: json["port"] == null ? null : json["port"] as int,
-    token: json["token"] == null ? null : json["token"] as String,
     instanceId: json["instance_id"] == null ? null : json["instance_id"] as String,
     reason: json["reason"] == null ? null : json["reason"] as String,
     diagnosticId: json["diagnostic_id"] == null ? null : json["diagnostic_id"] as String,
@@ -2620,8 +2610,6 @@ final class LaunchReport {
 
   final LaunchReportState state;
   final int protocol;
-  final int? port;
-  final String? token;
   final String? instanceId;
   final String? reason;
   final String? diagnosticId;
@@ -3938,8 +3926,6 @@ enum Feed {
 
 enum ProtocolErrorCode {
   incompatibleProtocol("incompatible_protocol"),
-  unauthorized("unauthorized"),
-  staleInstance("stale_instance"),
   clientsUnavailable("clients_unavailable"),
   stopping("stopping"),
   invalidMessage("invalid_message"),

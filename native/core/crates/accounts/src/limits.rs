@@ -1,10 +1,8 @@
 use std::pin::pin;
-use std::sync::Arc;
 use std::time::Duration;
 
 use puripuly_network::HttpClients;
-use puripuly_secrets::{Backend, Secret, SecretStore};
-use puripuly_settings::{Keeper, Settings};
+use puripuly_settings::ManagedConnection;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
@@ -16,6 +14,7 @@ use crate::Source;
 use crate::broker::{Broker, Question};
 use crate::machine::Receipt;
 use crate::owner::{Configuration, Refused, Setup, SignIn, start};
+use crate::stand_in::{keeper, secrets};
 use crate::ticket::Ticket;
 
 async fn broker_that_never_answers() -> (String, UnboundedReceiver<String>) {
@@ -95,14 +94,7 @@ async fn a_request_that_makes_a_key_may_take_twice_as_long() {
 async fn closing_does_not_wait_for_a_key_on_its_way() {
     let (origin, mut asked) = broker_that_never_answers().await;
     let folder = tempfile::tempdir().unwrap();
-    let (keeper, mut keeps) = Keeper::new();
-    tokio::spawn(async move {
-        let mut settings = Settings::default();
-        while let Some(keep) = keeps.recv().await {
-            (keep.edit)(&mut settings.state);
-            let _ = keep.kept.send(Ok(Arc::new(settings.clone())));
-        }
-    });
+    let connection = ManagedConnection::default();
     let (accounts, _reports) = start(Setup {
         configuration: Configuration {
             broker: origin,
@@ -110,12 +102,9 @@ async fn closing_does_not_wait_for_a_key_on_its_way() {
             model: "model".to_owned(),
             locale: "en".to_owned(),
         },
-        connection: Settings::default().state.managed_connection,
-        keeper,
-        secrets: SecretStore::with_backend(Backend::EncryptedFile {
-            path: folder.path().join("secrets.json"),
-            passphrase: Secret::from("trial".to_owned()),
-        }),
+        connection: connection.clone(),
+        keeper: keeper(connection).0,
+        secrets: secrets(&folder),
         clients: HttpClients::new(),
         loopback_broker: true,
         open_page: |_| false,

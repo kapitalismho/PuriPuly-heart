@@ -1,5 +1,4 @@
-use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -7,28 +6,33 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc, Mutex,
 };
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::net::TcpListener;
-use tokio_tungstenite::{accept_async, tungstenite::Message};
+use std::time::{Duration, Instant};
 
 use puripuly_heart_overlay::logging::OverlayLogger;
-use puripuly_heart_overlay::manifest::{resolve_handoff_experiment, HandoffExperiment};
+use puripuly_heart_overlay::quiet_tail::{resolve_handoff_experiment, HandoffExperiment};
 use puripuly_heart_overlay::openvr::OpenVrEventSource;
 use puripuly_heart_overlay::runtime::SnapshotApplyOutcome;
-use puripuly_heart_overlay::NativeFailure;
+use puripuly_heart_overlay::state::{
+    NativeQuietTailEpisode, NativeQuietTailEpisodes, NativeQuietTailPhase,
+};
+use puripuly_heart_overlay::{Line, NativeFailure, NativeFreshRenderGenerations, Pipe, PipeError};
 use puripuly_heart_overlay::{
-    resolve_quiet_tail_profile, validate_manifest, AdapterIdentity, BridgeClient, CaptionChannel,
+    resolve_quiet_tail_profile, AdapterIdentity, CaptionChannel,
     CaptionPresentation, CaptionRenderer, NativePresentationOwner, OpenVrError,
-    OpenVrRuntimeEvent, OverlayBridgeEvent, OverlayFrameSubmitter, OverlayManifest,
+    OpenVrRuntimeEvent, OverlayFrameSubmitter,
     OverlayPresentationBlock, OverlayPresentationBlockVariant, OverlayPresentationCalibration,
     OverlayPresentationSnapshot, OverlayRuntime, PresentationBackend, PresentationCause,
     PresentationCauseChannel, PresentationCauseKind, PresentationOutcome, PresentationStage,
     PresentationStrategy, QuietTailProfile, ReadinessOutcome, RenderedFrame, RuntimeFailure,
     SemanticRetirementFrontier, SpatialReanchorOutcome, SpeakerDividerBand, SpeakerStyle,
-    StartupError, EXPECTED_CONTRACT_VERSION, NATIVE_FRESH_RETRY_CADENCE,
+    StartupError, NATIVE_FRESH_RETRY_CADENCE,
     NATIVE_FRESH_RETRY_DEADLINE, NATIVE_FRESH_RETRY_MAX_COMPLETED,
     NATIVE_READINESS_NO_PROGRESS_TIMEOUT,
 };
+use puripuly_messages::renderer::RENDERER_CONTRACT;
+
+mod parent;
+use parent::{connection, episode, refresh, refreshed, scene, Refresh};
 
 #[test]
 fn native_fresh_retry_production_policy_matches_dd_002() {
@@ -145,7 +149,7 @@ fn quiet_tail_requires_the_cached_handoff_experiment() {
         );
     }
     let error = resolve_quiet_tail_profile(experiment, Some(std::ffi::OsStr::new("P20"))).unwrap_err();
-    assert!(matches!(error, StartupError::Manifest(_)));
+    assert!(matches!(error, StartupError::Start(_)));
     assert!(!error.to_string().contains("P20"));
 }
 
@@ -165,7 +169,7 @@ fn handoff_experiment_environment_resolves_strictly_and_defaults_off() {
     );
     let error =
         resolve_handoff_experiment(Some(std::ffi::OsStr::new("skip_identical_frame"))).unwrap_err();
-    assert!(matches!(error, StartupError::Manifest(_)));
+    assert!(matches!(error, StartupError::Start(_)));
     assert!(!error.to_string().contains("skip_identical_frame"));
 }
 
@@ -176,11 +180,11 @@ fn non_unicode_handoff_experiment_fails_without_value_disclosure() {
 
     let value = std::ffi::OsString::from_wide(&[0xd800]);
     let error = resolve_handoff_experiment(Some(value.as_os_str())).unwrap_err();
-    assert!(matches!(error, StartupError::Manifest(_)));
+    assert!(matches!(error, StartupError::Start(_)));
     assert_eq!(error.failure_reason(), "manifest_invalid");
     assert_eq!(
         error.to_string(),
-        "manifest invalid: handoff experiment environment value is invalid"
+        "start invalid: handoff experiment environment value is invalid"
     );
 }
 #[cfg(windows)]
@@ -194,177 +198,16 @@ fn non_unicode_quiet_tail_environment_value_fails_without_value_disclosure() {
         Some(value.as_os_str()),
     )
     .unwrap_err();
-    assert!(matches!(error, StartupError::Manifest(_)));
+    assert!(matches!(error, StartupError::Start(_)));
     assert_eq!(error.failure_reason(), "manifest_invalid");
     assert_eq!(
         error.to_string(),
-        "manifest invalid: quiet tail profile environment value is invalid"
+        "start invalid: quiet tail profile environment value is invalid"
     );
-}
-
-#[test]
-fn cli_reports_invalid_handoff_experiment_without_value_disclosure() {
-    let path = unique_temp_file("invalid-handoff-experiment-cli", "json");
-    std::fs::write(
-        &path,
-        serde_json::to_vec(&json!({
-            "contract_version": EXPECTED_CONTRACT_VERSION,
-            "app_version": "2.6.1",
-            "overlay_instance_id": "invalid-experiment",
-            "bridge_url": "ws://127.0.0.1:1",
-            "session_token": "token",
-            "parent_pid": 1,
-            "startup_deadline_ms": 3000,
-            "log_dir": std::env::temp_dir(),
-            "log_level": "INFO",
-            "locale": "en",
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_PuriPulyHeartOverlay"))
-        .args(["--config", path.to_str().unwrap()])
-        .env("PURIPULY_OVERLAY_HANDOFF_EXPERIMENT", "private-invalid-arm")
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    let events = parse_event_payloads(&output.stderr);
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0]["type"], "startup_error");
-    assert_eq!(events[0]["failure_reason"], "manifest_invalid");
-    assert!(events[0].get("native_failure").unwrap().is_null());
-    assert!(!stderr.contains("private-invalid-arm"));
-}
-
-#[test]
-fn cli_reports_invalid_quiet_tail_profile_as_structured_manifest_error() {
-    let path = unique_temp_file("invalid-profile-cli", "json");
-    std::fs::write(
-        &path,
-        serde_json::to_vec(&json!({
-            "contract_version": EXPECTED_CONTRACT_VERSION,
-            "app_version": "2.3.0",
-            "overlay_instance_id": "invalid-profile",
-            "bridge_url": "ws://127.0.0.1:1",
-            "session_token": "token",
-            "parent_pid": 1,
-            "startup_deadline_ms": 3000,
-            "log_dir": std::env::temp_dir(),
-            "log_level": "INFO",
-            "locale": "en",
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_PuriPulyHeartOverlay"))
-        .args(["--config", path.to_str().unwrap()])
-        .env(
-            "PURIPULY_OVERLAY_HANDOFF_EXPERIMENT",
-            "cached_frame_rehandoff",
-        )
-        .env(
-            "PURIPULY_OVERLAY_QUIET_TAIL_PROFILE",
-            "invalid-secret-value",
-        )
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    let events = parse_event_payloads(&output.stderr);
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0]["type"], "startup_error");
-    assert_eq!(events[0]["failure_reason"], "manifest_invalid");
-    assert!(events[0].get("native_failure").unwrap().is_null());
-    assert!(!stderr.contains("invalid-secret-value"));
-}
-
-fn test_manifest() -> OverlayManifest {
-    OverlayManifest {
-        contract_version: EXPECTED_CONTRACT_VERSION,
-        app_version: env!("CARGO_PKG_VERSION").into(),
-        overlay_instance_id: "overlay-test".into(),
-        bridge_url: "ws://127.0.0.1:1".into(),
-        session_token: "expected-token".into(),
-        parent_pid: 1,
-        startup_deadline_ms: 3000,
-        log_dir: std::env::temp_dir()
-            .join("puripuly-heart-overlay-tests")
-            .display()
-            .to_string(),
-        log_level: "INFO".into(),
-        locale: "en".into(),
-        vr_compatibility_mode: false,
-    }
-}
-
-#[test]
-fn caption_compatibility_manifest_opts_in_to_p05_without_changing_default() {
-    let mut wire = serde_json::to_value(test_manifest()).unwrap();
-    wire.as_object_mut().unwrap().remove("vr_compatibility_mode");
-    let default: OverlayManifest = serde_json::from_value(wire.clone()).unwrap();
-    assert_eq!(
-        default.caption_quiet_tail_profile(),
-        QuietTailProfile::NoRetry
-    );
-
-    wire["vr_compatibility_mode"] = json!(true);
-    let compatibility: OverlayManifest = serde_json::from_value(wire.clone()).unwrap();
-    assert_eq!(
-        compatibility.caption_quiet_tail_profile(),
-        QuietTailProfile::P05
-    );
-
-    wire["vr_compatibility_mode"] = json!("true");
-    assert!(serde_json::from_value::<OverlayManifest>(wire).is_err());
-}
-
-#[test]
-fn caption_compatibility_does_not_read_cached_experiment_profile() {
-    let path = unique_temp_file("compatibility-selection", "json");
-    let manifest = OverlayManifest {
-        contract_version: EXPECTED_CONTRACT_VERSION + 1,
-        vr_compatibility_mode: true,
-        ..test_manifest()
-    };
-    std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
-    let output = Command::new(overlay_binary())
-        .args(["--config", path.to_str().unwrap()])
-        .env(
-            "PURIPULY_OVERLAY_HANDOFF_EXPERIMENT",
-            "cached_frame_rehandoff",
-        )
-        .env("PURIPULY_OVERLAY_QUIET_TAIL_PROFILE", "invalid-profile")
-        .output()
-        .unwrap();
-    std::fs::remove_file(path).unwrap();
-    assert_eq!(output.status.code(), Some(10));
-    assert_eq!(
-        parse_event_payloads(&output.stderr)[0]["failure_reason"],
-        "contract_mismatch"
-    );
-}
-
-fn unique_temp_file(name: &str, extension: &str) -> std::path::PathBuf {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO)
-        .as_nanos();
-    std::env::temp_dir().join(format!("puripuly-heart-overlay-{name}-{nonce}.{extension}"))
 }
 
 fn overlay_binary() -> &'static str {
     env!("CARGO_BIN_EXE_PuriPulyHeartOverlay")
-}
-
-fn parse_event_payloads(stderr: &[u8]) -> Vec<serde_json::Value> {
-    String::from_utf8_lossy(stderr)
-        .lines()
-        .filter_map(|line| line.strip_prefix("EVENT "))
-        .filter_map(|payload| serde_json::from_str(payload).ok())
-        .collect()
 }
 
 fn block(
@@ -386,35 +229,6 @@ fn block(
         primary_language: None,
         secondary_language: None,
         ..Default::default()
-    }
-}
-
-async fn next_owner_message(
-    ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-) -> Value {
-    let message = ws.next().await.unwrap().unwrap();
-    serde_json::from_str(message.to_text().unwrap()).unwrap()
-}
-
-async fn wait_for_owner_ready(ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) {
-    ws.send(Message::Text(
-        json!({
-            "type": "health_challenge",
-            "challenge_id": 1,
-            "overlay_instance_id": "overlay-test",
-            "runtime_generation": 1
-        })
-        .to_string()
-        .into(),
-    ))
-    .await
-    .unwrap();
-    let mut ready = false;
-    let mut healthy = false;
-    while !ready || !healthy {
-        let message = next_owner_message(ws).await;
-        ready |= message["type"] == "overlay_ready";
-        healthy |= message["type"] == "owner_status" && message["health_challenge_id"] == 1;
     }
 }
 
@@ -525,22 +339,6 @@ async fn wait_for_test_progress(what: &str, mut observed: impl FnMut() -> bool) 
     .await;
     assert!(settled.is_ok(), "submit progress timeout what={what}");
 }
-async fn consume_overlay_ready(
-    what: &str,
-    ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-) {
-    let observed = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let message = ws.next().await.unwrap().unwrap();
-            if message.to_text().unwrap().contains("overlay_ready") {
-                break;
-            }
-        }
-    })
-    .await;
-    assert!(observed.is_ok(), "overlay ready timeout what={what}");
-}
-
 #[derive(Default)]
 struct RecordingSubmitter {
     calls: usize,
@@ -992,195 +790,15 @@ impl OverlayFrameSubmitter for DelayedSecondSubmitter {
     }
 }
 
-async fn connect_test_bridge() -> (
-    BridgeClient,
-    tokio::task::JoinHandle<Vec<serde_json::Value>>,
-) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-
-        let auth = ws.next().await.unwrap().unwrap();
-        let Message::Text(auth_text) = auth else {
-            panic!("expected auth text frame");
-        };
-        let auth_payload: serde_json::Value = serde_json::from_str(&auth_text).unwrap();
-        assert_eq!(auth_payload["type"], "auth");
-        assert_eq!(auth_payload["session_token"], "expected-token");
-        assert_eq!(auth_payload["contract_version"], EXPECTED_CONTRACT_VERSION);
-        assert_eq!(
-            auth_payload["capabilities"]["speaker_identity_presentation"],
-            json!({"version":2,"policy":"immutable_first_readable_style"})
-        );
-        assert!(auth_payload["capabilities"]
-            .get("speaker_transition_presentation")
-            .is_none());
-
-        ws.send(Message::Text(
-            json!({
-                "type": "snapshot",
-                "payload": {
-                    "revision": 0,
-                    "calibration": OverlayPresentationCalibration::default(),
-                    "blocks": [],
-                }
-            })
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
-
-        let mut messages = Vec::new();
-        while let Some(message) = ws.next().await {
-            let Ok(Message::Text(text)) = message else {
-                break;
-            };
-            messages.push(serde_json::from_str(&text).unwrap());
-        }
-
-        messages
-    });
-
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{}", address);
-
-    let (client, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
-    assert!(snapshot.blocks.is_empty());
-    (client, server)
-}
-
-struct FollowupServer {
-    stop: Option<tokio::sync::oneshot::Sender<()>>,
-    send_exited: Option<tokio::sync::oneshot::Receiver<()>>,
-    server: tokio::task::JoinHandle<Vec<serde_json::Value>>,
-}
-impl FollowupServer {
-    async fn stop_send_phase(&mut self) {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
-        }
-        if let Some(wait) = self.send_exited.as_mut() {
-            match tokio::time::timeout(Duration::from_secs(5), &mut *wait).await {
-                Ok(result) => match result {
-                    Ok(()) => {}
-                    Err(_) => {
-                        let _ = (&mut self.server).await.unwrap();
-                        panic!("followup send phase exited without acknowledgement");
-                    }
-                },
-                Err(_) => {
-                    if self.server.is_finished() {
-                        let _ = (&mut self.server).await.unwrap();
-                    } else {
-                        self.server.abort();
-                        let _ = (&mut self.server).await;
-                    }
-                    panic!("followup send phase did not exit");
-                }
-            }
-            self.send_exited = None;
-        }
-    }
-    async fn join_messages(self) -> Vec<serde_json::Value> {
-        let Self {
-            server: mut handle, ..
-        } = self;
-        match tokio::time::timeout(Duration::from_secs(5), &mut handle).await {
-            Ok(result) => result.unwrap(),
-            Err(_) => {
-                if handle.is_finished() {
-                    handle.await.unwrap()
-                } else {
-                    handle.abort();
-                    let _ = (&mut handle).await;
-                    panic!("followup bridge join timed out");
-                }
-            }
-        }
-    }
-}
-async fn connect_test_bridge_with_followups(
-    followups: Vec<serde_json::Value>,
-) -> (BridgeClient, OverlayPresentationSnapshot, FollowupServer) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
-    let (exited_tx, exited_rx) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        ws.send(Message::Text(
-            json!({
-                "type": "snapshot",
-                "payload": {
-                    "revision": 0,
-                    "calibration": OverlayPresentationCalibration::default(),
-                    "blocks": []
-                }
-            })
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
-        for followup in followups {
-            tokio::select! {
-                biased;
-                _ = &mut stop_rx => {
-                    break;
-                }
-                result = ws.send(Message::Text(followup.to_string().into())) => {
-                    result.unwrap();
-                }
-            }
-        }
-        let stream = ws.into_inner();
-        let mut ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
-            stream,
-            tokio_tungstenite::tungstenite::protocol::Role::Server,
-            None,
-        )
-        .await;
-        let _ = exited_tx.send(());
-        drop(stop_rx);
-        let mut messages = Vec::new();
-        while let Ok(Some(message)) = tokio::time::timeout(Duration::from_secs(5), ws.next()).await
-        {
-            let Ok(Message::Text(text)) = message else {
-                continue;
-            };
-            let payload: Value = serde_json::from_str(&text).unwrap();
-            messages.push(payload);
-        }
-        messages
-    });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
-    (
-        bridge,
-        snapshot,
-        FollowupServer {
-            stop: Some(stop_tx),
-            send_exited: Some(exited_rx),
-            server,
-        },
-    )
-}
-
-async fn test_logger(_name: &str) -> OverlayLogger {
+fn test_logger() -> OverlayLogger {
     OverlayLogger::from_streams(Box::new(std::io::sink()), Box::new(std::io::sink()))
 }
 
 #[tokio::test]
 async fn spatial_locked_reanchors_only_for_unseen_drawable_turn_ids() {
-    let (mut bridge, server) = connect_test_bridge().await;
+    let (mut pipe, _parent) = connection();
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("spatial-semantic-turns").await;
+    let logger = test_logger();
     let mut runtime = OverlayRuntime::new(presentation_snapshot(
         1,
         spatial_calibration(),
@@ -1189,7 +807,7 @@ async fn spatial_locked_reanchors_only_for_unseen_drawable_turn_ids() {
     let mut submitter = RecordingSubmitter::default();
 
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 1);
@@ -1202,7 +820,7 @@ async fn spatial_locked_reanchors_only_for_unseen_drawable_turn_ids() {
         vec![same_a],
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
 
@@ -1213,19 +831,19 @@ async fn spatial_locked_reanchors_only_for_unseen_drawable_turn_ids() {
         vec![refreshed_a.clone()],
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert!(runtime.request_native_presentation_retry());
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 1);
 
     runtime.apply_snapshot(presentation_snapshot(4, spatial_calibration(), vec![]));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     runtime.apply_snapshot(presentation_snapshot(
@@ -1234,7 +852,7 @@ async fn spatial_locked_reanchors_only_for_unseen_drawable_turn_ids() {
         vec![refreshed_a.clone()],
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 1);
@@ -1245,7 +863,7 @@ async fn spatial_locked_reanchors_only_for_unseen_drawable_turn_ids() {
         vec![refreshed_a, block("peer:B", "peer", "B", "", true)],
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 2);
@@ -1256,7 +874,7 @@ async fn spatial_locked_reanchors_only_for_unseen_drawable_turn_ids() {
         vec![block("peer:B", "peer", "B", "", true)],
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 2);
@@ -1270,7 +888,7 @@ async fn spatial_locked_reanchors_only_for_unseen_drawable_turn_ids() {
         ],
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 3);
@@ -1284,7 +902,7 @@ async fn spatial_locked_reanchors_only_for_unseen_drawable_turn_ids() {
         ],
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 4);
@@ -1298,7 +916,7 @@ async fn spatial_locked_reanchors_only_for_unseen_drawable_turn_ids() {
         SnapshotApplyOutcome::Ignored { .. }
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 4);
@@ -1308,15 +926,13 @@ async fn spatial_locked_reanchors_only_for_unseen_drawable_turn_ids() {
         }
     }
 
-    drop(bridge);
-    server.await.unwrap();
 }
 
 #[tokio::test]
 async fn spatial_current_lower_index_survives_later_child_retirement_without_reanchor() {
-    let (mut bridge, server) = connect_test_bridge().await;
+    let (mut pipe, _parent) = connection();
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("spatial-current-child").await;
+    let logger = test_logger();
     let mut runtime = OverlayRuntime::new(semantic_spatial_snapshot(
         1,
         vec![semantic_spatial_block("A", None)],
@@ -1324,7 +940,7 @@ async fn spatial_current_lower_index_survives_later_child_retirement_without_rea
     ));
     let mut submitter = RecordingSubmitter::default();
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 1);
@@ -1337,7 +953,7 @@ async fn spatial_current_lower_index_survives_later_child_retirement_without_rea
         None,
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 2);
@@ -1350,7 +966,7 @@ async fn spatial_current_lower_index_survives_later_child_retirement_without_rea
         None,
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 2);
@@ -1360,20 +976,18 @@ async fn spatial_current_lower_index_survives_later_child_retirement_without_rea
         Some(1),
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(runtime.state().snapshot().blocks[0].id, "A");
     assert_eq!(submitter.spatial_reanchor_calls, 2);
-    drop(bridge);
-    server.await.unwrap();
 }
 
 #[tokio::test]
 async fn spatial_hydrated_identity_reanchors_only_after_eligible_absent_gc() {
-    let (mut bridge, server) = connect_test_bridge().await;
+    let (mut pipe, _parent) = connection();
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("spatial-hydrated-gc").await;
+    let logger = test_logger();
     let mut runtime = OverlayRuntime::new(semantic_spatial_snapshot(
         1,
         vec![semantic_spatial_block("A", None)],
@@ -1381,7 +995,7 @@ async fn spatial_hydrated_identity_reanchors_only_after_eligible_absent_gc() {
     ));
     let mut submitter = RecordingSubmitter::default();
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     for (revision, blocks, frontier) in [
@@ -1392,7 +1006,7 @@ async fn spatial_hydrated_identity_reanchors_only_after_eligible_absent_gc() {
     ] {
         runtime.apply_snapshot(semantic_spatial_snapshot(revision, blocks, frontier));
         runtime
-            .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+            .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
             .await
             .unwrap();
         assert_eq!(submitter.spatial_reanchor_calls, 1);
@@ -1408,7 +1022,7 @@ async fn spatial_hydrated_identity_reanchors_only_after_eligible_absent_gc() {
             None,
         ));
         runtime
-            .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+            .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
             .await
             .unwrap();
         assert_eq!(submitter.spatial_reanchor_calls, 1);
@@ -1420,19 +1034,17 @@ async fn spatial_hydrated_identity_reanchors_only_after_eligible_absent_gc() {
         Some(0),
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 2);
-    drop(bridge);
-    server.await.unwrap();
 }
 
 #[tokio::test]
 async fn spatial_child_zero_retirement_preserves_child_one_history() {
-    let (mut bridge, server) = connect_test_bridge().await;
+    let (mut pipe, _parent) = connection();
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("spatial-child-index").await;
+    let logger = test_logger();
     let mut runtime = OverlayRuntime::new(semantic_spatial_snapshot(
         1,
         vec![
@@ -1443,7 +1055,7 @@ async fn spatial_child_zero_retirement_preserves_child_one_history() {
     ));
     let mut submitter = RecordingSubmitter::default();
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     for (revision, blocks) in [
@@ -1453,7 +1065,7 @@ async fn spatial_child_zero_retirement_preserves_child_one_history() {
     ] {
         runtime.apply_snapshot(semantic_spatial_snapshot(revision, blocks, Some(0)));
         runtime
-            .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+            .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
             .await
             .unwrap();
         assert_eq!(submitter.spatial_reanchor_calls, 1);
@@ -1467,19 +1079,17 @@ async fn spatial_child_zero_retirement_preserves_child_one_history() {
         Some(0),
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 2);
-    drop(bridge);
-    server.await.unwrap();
 }
 
 #[tokio::test]
 async fn spatial_history_capacity_reopens_only_for_reclaimable_known_identity() {
-    let (mut bridge, server) = connect_test_bridge().await;
+    let (mut pipe, _parent) = connection();
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("spatial-history-capacity").await;
+    let logger = test_logger();
     let mut known = OverlayRuntime::new(semantic_spatial_snapshot(
         1,
         vec![semantic_spatial_block("known:0", Some(0))],
@@ -1487,7 +1097,7 @@ async fn spatial_history_capacity_reopens_only_for_reclaimable_known_identity() 
     ));
     let mut submitter = RecordingSubmitter::default();
     known
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     for index in 1..64 {
@@ -1501,7 +1111,7 @@ async fn spatial_history_capacity_reopens_only_for_reclaimable_known_identity() 
         ));
     }
     known
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 2);
@@ -1511,7 +1121,7 @@ async fn spatial_history_capacity_reopens_only_for_reclaimable_known_identity() 
         None,
     ));
     known
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 2);
@@ -1521,7 +1131,7 @@ async fn spatial_history_capacity_reopens_only_for_reclaimable_known_identity() 
         Some(0),
     ));
     known
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 3);
@@ -1533,7 +1143,7 @@ async fn spatial_history_capacity_reopens_only_for_reclaimable_known_identity() 
     ));
     let mut unknown_submitter = RecordingSubmitter::default();
     unknown
-        .submit_frame_if_needed(&renderer, &mut unknown_submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut unknown_submitter, &mut pipe, &logger)
         .await
         .unwrap();
     for index in 1..64 {
@@ -1544,7 +1154,7 @@ async fn spatial_history_capacity_reopens_only_for_reclaimable_known_identity() 
         ));
     }
     unknown
-        .submit_frame_if_needed(&renderer, &mut unknown_submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut unknown_submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(unknown_submitter.spatial_reanchor_calls, 2);
@@ -1554,19 +1164,17 @@ async fn spatial_history_capacity_reopens_only_for_reclaimable_known_identity() 
         Some(64),
     ));
     unknown
-        .submit_frame_if_needed(&renderer, &mut unknown_submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut unknown_submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(unknown_submitter.spatial_reanchor_calls, 2);
-    drop(bridge);
-    server.await.unwrap();
 }
 
 #[tokio::test]
 async fn spatial_mode_and_placement_calibration_transitions_request_once() {
-    let (mut bridge, server) = connect_test_bridge().await;
+    let (mut pipe, _parent) = connection();
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("spatial-mode-calibration").await;
+    let logger = test_logger();
     let visible_a = vec![block("self:A", "self", "A", "", true)];
     let mut runtime = OverlayRuntime::new(presentation_snapshot(
         1,
@@ -1576,7 +1184,7 @@ async fn spatial_mode_and_placement_calibration_transitions_request_once() {
     let mut submitter = RecordingSubmitter::default();
 
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 0);
@@ -1587,7 +1195,7 @@ async fn spatial_mode_and_placement_calibration_transitions_request_once() {
         visible_a.clone(),
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 1);
@@ -1601,7 +1209,7 @@ async fn spatial_mode_and_placement_calibration_transitions_request_once() {
         vec![block("self:A", "self", "A updated", "", true)],
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 1);
@@ -1613,7 +1221,7 @@ async fn spatial_mode_and_placement_calibration_transitions_request_once() {
         visible_a.clone(),
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 2);
@@ -1627,7 +1235,7 @@ async fn spatial_mode_and_placement_calibration_transitions_request_once() {
         visible_a.clone(),
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 3);
@@ -1639,7 +1247,7 @@ async fn spatial_mode_and_placement_calibration_transitions_request_once() {
         visible_a.clone(),
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 4);
@@ -1650,7 +1258,7 @@ async fn spatial_mode_and_placement_calibration_transitions_request_once() {
         visible_a.clone(),
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 4);
@@ -1658,26 +1266,24 @@ async fn spatial_mode_and_placement_calibration_transitions_request_once() {
 
     runtime.apply_snapshot(presentation_snapshot(8, spatial_calibration(), vec![]));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 4);
     runtime.apply_snapshot(presentation_snapshot(9, spatial_calibration(), visible_a));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 5);
 
-    drop(bridge);
-    server.await.unwrap();
 }
 
 #[tokio::test]
 async fn unavailable_spatial_pose_defers_handoff_and_retries_same_occupant() {
-    let (mut bridge, server) = connect_test_bridge().await;
+    let (mut pipe, _parent) = connection();
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("spatial-pose-unavailable").await;
+    let logger = test_logger();
     let mut runtime = OverlayRuntime::new(presentation_snapshot(
         1,
         spatial_calibration(),
@@ -1689,7 +1295,7 @@ async fn unavailable_spatial_pose_defers_handoff_and_retries_same_occupant() {
     };
 
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.operations, ["reanchor"]);
@@ -1699,7 +1305,7 @@ async fn unavailable_spatial_pose_defers_handoff_and_retries_same_occupant() {
     submitter.spatial_reanchor_outcome = Some(SpatialReanchorOutcome::Applied);
     assert!(runtime.request_native_presentation_retry());
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(
@@ -1715,21 +1321,19 @@ async fn unavailable_spatial_pose_defers_handoff_and_retries_same_occupant() {
         vec![block("self:A", "self", "A refresh", "", true)],
     ));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.calls, 2);
     assert_eq!(submitter.spatial_reanchor_calls, 2);
 
-    drop(bridge);
-    server.await.unwrap();
 }
 
 #[tokio::test]
 async fn pending_spatial_reanchor_skips_empty_frame_and_applies_on_drawable_reappearance() {
-    let (mut bridge, server) = connect_test_bridge().await;
+    let (mut pipe, _parent) = connection();
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("spatial-empty-before-ready").await;
+    let logger = test_logger();
     let visible_a = vec![block("self:A", "self", "A", "", true)];
     let mut runtime = OverlayRuntime::new(presentation_snapshot(
         1,
@@ -1740,7 +1344,7 @@ async fn pending_spatial_reanchor_skips_empty_frame_and_applies_on_drawable_reap
 
     runtime.apply_snapshot(presentation_snapshot(2, spatial_calibration(), vec![]));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 0);
@@ -1748,7 +1352,7 @@ async fn pending_spatial_reanchor_skips_empty_frame_and_applies_on_drawable_reap
 
     runtime.apply_snapshot(presentation_snapshot(3, spatial_calibration(), visible_a));
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.spatial_reanchor_calls, 1);
@@ -1757,40 +1361,23 @@ async fn pending_spatial_reanchor_skips_empty_frame_and_applies_on_drawable_reap
         vec!["submit:empty", "reanchor", "submit:text", "show"]
     );
 
-    drop(bridge);
-    server.await.unwrap();
 }
 
 #[tokio::test]
 async fn spatial_reanchor_is_deferred_until_latest_gpu_ready_frame_after_preemption() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let readiness_started = Arc::new(tokio::sync::Notify::new());
-    let server_readiness_started = readiness_started.clone();
+    let core_readiness_started = readiness_started.clone();
     let submit_progress = Arc::new(SharedSubmitProgress::default());
-    let server_progress = submit_progress.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
+    let core_progress = submit_progress.clone();
+    let core = tokio::spawn(async move {
         let first = presentation_snapshot(
             1,
             spatial_calibration(),
             vec![block("self:A", "self", "A", "", true)],
         );
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        loop {
-            let message = ws.next().await.unwrap().unwrap();
-            if message.to_text().unwrap().contains("overlay_ready") {
-                break;
-            }
-        }
+        parent.show(first).await;
+        parent.ready().await;
         let second = presentation_snapshot(
             2,
             spatial_calibration(),
@@ -1799,14 +1386,8 @@ async fn spatial_reanchor_is_deferred_until_latest_gpu_ready_frame_after_preempt
                 block("peer:B", "peer", "B", "", true),
             ],
         );
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":second})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        server_readiness_started.notified().await;
+        parent.show(second).await;
+        core_readiness_started.notified().await;
         let third = presentation_snapshot(
             3,
             spatial_calibration(),
@@ -1815,40 +1396,29 @@ async fn spatial_reanchor_is_deferred_until_latest_gpu_ready_frame_after_preempt
                 block("self:C", "self", "C", "", true),
             ],
         );
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":third})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+        parent.show(third).await;
         wait_for_test_progress("spatial-preemption-second-submit", || {
-            server_progress.submits.load(Ordering::SeqCst) >= 2
+            core_progress.submits.load(Ordering::SeqCst) >= 2
         })
         .await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let renderer = CaptionRenderer::new_for_test().unwrap();
     renderer.set_test_readiness_pending_yields_on_call(2, usize::MAX);
     renderer.set_test_readiness_started_notify_on_call(2, readiness_started);
-    let logger = test_logger("spatial-preemption").await;
+    let logger = test_logger();
     let mut runtime = OverlayRuntime::new(snapshot);
     let mut submitter = RecordingSubmitter::default();
     submitter.progress = Some(submit_progress);
 
     runtime
-        .submit_initial_frame_message_aware(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_initial_frame_message_aware(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
 
     tokio::time::timeout(
         Duration::from_secs(3),
-        runtime.run_event_loop(&mut bridge, &renderer, &mut submitter, &logger),
+        runtime.run_event_loop(&mut pipe, &renderer, &mut submitter, &logger),
     )
     .await
     .unwrap()
@@ -1861,24 +1431,20 @@ async fn spatial_reanchor_is_deferred_until_latest_gpu_ready_frame_after_preempt
         vec!["reanchor", "submit:text", "show", "reanchor", "submit:text"]
     );
     assert_eq!(runtime.state().snapshot().revision, 3);
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn event_loop_cancels_stale_readiness_submits_latest_then_handles_shutdown() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (mut pipe, mut parent) = connection();
     let submit_progress = Arc::new(SharedSubmitProgress::default());
-    let server_progress = submit_progress.clone();
+    let core_progress = submit_progress.clone();
     let readiness_started = Arc::new(tokio::sync::Notify::new());
-    let server_readiness_started = readiness_started.clone();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
+    let core_readiness_started = readiness_started.clone();
+    let core = tokio::spawn(async move {
         for revision in [0, 1, 2] {
             if revision == 2 {
-                tokio::time::timeout(Duration::from_secs(5), server_readiness_started.notified())
+                tokio::time::timeout(Duration::from_secs(5), core_readiness_started.notified())
                     .await
                     .expect("revision 1 never entered producer readiness");
             }
@@ -1897,46 +1463,19 @@ async fn event_loop_cancels_stale_readiness_submits_latest_then_handles_shutdown
                     )]
                 },
             );
-            ws.send(Message::Text(
-                json!({"type": "snapshot", "payload": snapshot})
-                    .to_string()
-                    .into(),
-            ))
-            .await
-            .unwrap();
+            parent.show(snapshot).await;
         }
         wait_for_test_progress("stale-readiness-latest-submit", || {
-            server_progress.submits.load(Ordering::SeqCst) >= 1
+            core_progress.submits.load(Ordering::SeqCst) >= 1
         })
         .await;
-        consume_overlay_ready("stale-readiness-latest-submit", &mut ws).await;
-        ws.send(Message::Text(
-            json!({
-                "type": "health_challenge",
-                "challenge_id": 2,
-                "overlay_instance_id": "overlay-test",
-                "runtime_generation": 1
-            })
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
-        let status = next_owner_message(&mut ws).await;
-        ws.send(Message::Text(
-            json!({"type": "shutdown"}).to_string().into(),
-        ))
-        .await
-        .unwrap();
-        status
+        parent.ready().await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, initial_snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let initial_snapshot = pipe.first_scene().await.unwrap().unwrap();
     let renderer = CaptionRenderer::new_for_test().unwrap();
     renderer.set_test_readiness_pending_yields_on_call(1, usize::MAX);
     renderer.set_test_readiness_started_notify_on_call(1, readiness_started);
-    let logger = test_logger("readiness-shutdown-preemption").await;
+    let logger = test_logger();
     let mut runtime = OverlayRuntime::new(initial_snapshot);
     let mut submitter = RecordingSubmitter {
         progress: Some(submit_progress),
@@ -1946,24 +1485,19 @@ async fn event_loop_cancels_stale_readiness_submits_latest_then_handles_shutdown
 
     tokio::time::timeout(
         Duration::from_secs(1),
-        runtime.run_event_loop(&mut bridge, &renderer, &mut submitter, &logger),
+        runtime.run_event_loop(&mut pipe, &renderer, &mut submitter, &logger),
     )
     .await
     .unwrap()
     .unwrap();
 
-    let status = server.await.unwrap();
+    core.await.unwrap();
     assert_eq!(submitter.calls, 1);
     assert_eq!(
         submitter.submitted_blocks.unwrap(),
         vec![vec![("self:cancel".to_string(), "synthetic-2".to_string())]],
         "only the latest scene may reach the submit boundary after readiness cancellation"
     );
-    assert_eq!(status["type"], "owner_status");
-    assert_eq!(status["health_challenge_id"], 2);
-    assert_eq!(status["latest_applied_revision"], 2);
-    assert_eq!(status["latest_handoff_revision"], 2);
-    assert_eq!(status["current_covered_handoff"], true);
     assert_eq!(submitter.operations.first(), Some(&"submit:text"));
     assert!(runtime.is_stopped());
     assert!(runtime.presentation_diagnostics().records().is_empty());
@@ -1971,120 +1505,38 @@ async fn event_loop_cancels_stale_readiness_submits_latest_then_handles_shutdown
 
 #[tokio::test]
 async fn initial_readiness_processes_new_snapshot_before_submit_and_ready() {
-    let followup = json!({
-        "type": "snapshot",
-        "payload": {
-            "revision": 1,
-            "calibration": OverlayPresentationCalibration::default(),
-            "blocks": [json!({
-                "id": "self:initial-latest",
-                "occupant_key": "self:initial-latest",
-                "appearance_seq": 1,
-                "channel": "self",
-                "block_variant": "finalized",
-                "primary_text": "latest",
-                "secondary_text": "",
-                "secondary_enabled": true
-            })]
-        }
-    });
-    let (mut bridge, snapshot, mut server) =
-        connect_test_bridge_with_followups(vec![followup]).await;
+    let (mut pipe, mut parent) = connection();
+    let latest = block("self:initial-latest", "self", "latest", "", true);
+    parent.show(scene(1, vec![latest])).await;
     let renderer = CaptionRenderer::new_for_test().unwrap();
     renderer.set_test_readiness_pending_yields(10_000);
-    let logger = test_logger("initial-readiness-snapshot-preemption").await;
-    let mut runtime = OverlayRuntime::new(snapshot);
+    let logger = test_logger();
+    let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot::default());
     let mut submitter = RecordingSubmitter::default();
 
     runtime
-        .submit_initial_frame_message_aware(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_initial_frame_message_aware(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
 
     assert_eq!(submitter.calls, 1);
     assert_eq!(runtime.state().snapshot().revision, 1);
     assert!(runtime.ready_sent());
-    server.stop_send_phase().await;
-    drop(bridge);
-    let messages = server.join_messages().await;
-    assert_eq!(
-        messages
-            .iter()
-            .filter(|message| message["type"] == "overlay_ready")
-            .count(),
-        1
-    );
+    assert_eq!(parent.said(), [json!({"type": "ready"})]);
 }
 
 #[tokio::test]
-async fn heartbeat_and_noop_control_do_not_cancel_initial_readiness() {
-    let followups = vec![json!({"type": "heartbeat"}), json!({"type": "heartbeat"})];
-    let (mut bridge, snapshot, mut server) = connect_test_bridge_with_followups(followups).await;
-    let renderer = CaptionRenderer::new_for_test().unwrap();
-    renderer.set_test_readiness_pending_yields(100);
-    let logger = test_logger("readiness-heartbeat-noop-control").await;
-    let mut runtime = OverlayRuntime::new(snapshot);
-    let mut submitter = RecordingSubmitter::default();
-
-    runtime
-        .submit_initial_frame_message_aware(&renderer, &mut submitter, &mut bridge, &logger)
-        .await
-        .unwrap();
-
-    assert_eq!(submitter.calls, 1);
-    assert!(runtime
-        .presentation_diagnostics()
-        .records()
-        .iter()
-        .all(|record| record.outcome != PresentationOutcome::Cancelled));
-    server.stop_send_phase().await;
-    drop(bridge);
-    let _ = server.join_messages().await;
-}
-
-#[tokio::test]
-async fn ignored_message_flood_polls_readiness_and_reaches_ready() {
-    let followups = (0..256).map(|_| json!({"type": "heartbeat"})).collect();
-    let (mut bridge, snapshot, mut server) = connect_test_bridge_with_followups(followups).await;
-    let renderer = CaptionRenderer::new_for_test().unwrap();
-    renderer.set_test_readiness_pending_yields(3);
-    let logger = test_logger("readiness-ignored-flood-ready").await;
-    let mut runtime = OverlayRuntime::new(snapshot);
-    let mut submitter = RecordingSubmitter::default();
-
-    tokio::time::timeout(
-        Duration::from_millis(200),
-        runtime.submit_initial_frame_message_aware(&renderer, &mut submitter, &mut bridge, &logger),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-
-    assert_eq!(submitter.calls, 1);
-    assert!(runtime.ready_sent());
-    assert!(runtime
-        .presentation_diagnostics()
-        .records()
-        .iter()
-        .any(|record| record.outcome == PresentationOutcome::Ready));
-    server.stop_send_phase().await;
-    drop(bridge);
-    let _ = server.join_messages().await;
-}
-
-#[tokio::test]
-async fn continuous_ignored_messages_hit_owner_timeout_without_submission() {
-    let followups = (0..2_000).map(|_| json!({"type": "heartbeat"})).collect();
-    let (mut bridge, snapshot, mut server) = connect_test_bridge_with_followups(followups).await;
+async fn a_readiness_that_never_comes_times_out_without_submission() {
+    let (mut pipe, _parent) = connection();
     let renderer = CaptionRenderer::new_for_test().unwrap();
     renderer.set_test_readiness_pending_yields(1_000_000);
-    let logger = test_logger("readiness-ignored-flood-timeout").await;
-    let mut runtime = OverlayRuntime::new(snapshot);
+    let logger = test_logger();
+    let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot::default());
     let mut submitter = RecordingSubmitter::default();
     let started = std::time::Instant::now();
 
     let failure = runtime
-        .submit_initial_frame_message_aware(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_initial_frame_message_aware(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap_err();
 
@@ -2100,35 +1552,26 @@ async fn continuous_ignored_messages_hit_owner_timeout_without_submission() {
             .outcome,
         PresentationOutcome::TimedOut
     );
-    server.stop_send_phase().await;
-    drop(bridge);
-    let _ = server.join_messages().await;
 }
 
 #[tokio::test]
-async fn shutdown_after_ignored_flood_preempts_before_submission() {
-    let mut followups = (0..64)
-        .map(|_| json!({"type": "heartbeat"}))
-        .collect::<Vec<_>>();
-    followups.push(json!({"type": "shutdown"}));
-    let (mut bridge, snapshot, mut server) = connect_test_bridge_with_followups(followups).await;
+async fn a_closed_pipe_preempts_before_submission() {
+    let (mut pipe, parent) = connection();
+    drop(parent);
     let renderer = CaptionRenderer::new_for_test().unwrap();
     renderer.set_test_readiness_pending_yields(1_000_000);
-    let logger = test_logger("readiness-ignored-flood-shutdown").await;
-    let mut runtime = OverlayRuntime::new(snapshot);
+    let logger = test_logger();
+    let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot::default());
     let mut submitter = RecordingSubmitter::default();
 
     runtime
-        .submit_initial_frame_message_aware(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_initial_frame_message_aware(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
 
     assert!(runtime.is_stopped());
     assert_eq!(submitter.calls, 0);
     assert!(!runtime.ready_sent());
-    server.stop_send_phase().await;
-    drop(bridge);
-    let _ = server.join_messages().await;
 }
 #[tokio::test]
 async fn forced_readiness_terminal_failures_never_submit_and_are_typed() {
@@ -2159,13 +1602,13 @@ async fn forced_readiness_terminal_failures_never_submit_and_are_typed() {
     ] {
         let renderer = CaptionRenderer::new_for_test().unwrap();
         renderer.set_test_readiness_terminal_outcome(outcome);
-        let logger = test_logger("forced-readiness-terminal").await;
-        let (mut bridge, server) = connect_test_bridge().await;
+        let logger = test_logger();
+        let (mut pipe, _parent) = connection();
         let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot::default());
         let mut submitter = RecordingSubmitter::default();
 
         let failure = runtime
-            .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+            .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
             .await
             .unwrap_err();
 
@@ -2180,22 +1623,7 @@ async fn forced_readiness_terminal_failures_never_submit_and_are_typed() {
         assert!(!records
             .iter()
             .any(|record| record.stage == PresentationStage::SubmissionAttempted));
-        drop(bridge);
-        let _ = server.await.unwrap();
     }
-}
-
-#[test]
-fn runtime_accepts_app_version_mismatch_when_contract_version_matches() {
-    let manifest = OverlayManifest {
-        contract_version: EXPECTED_CONTRACT_VERSION,
-        app_version: "0.0.1-test".into(),
-        ..test_manifest()
-    };
-
-    let result = validate_manifest(&manifest);
-
-    assert!(result.is_ok());
 }
 
 #[test]
@@ -2212,7 +1640,6 @@ fn readiness_failures_expose_typed_parent_failure_reasons() {
             RuntimeFailure::ReadinessNative(NativeFailure::new("gpu_query_create", Some(-1))),
             "gpu_query_failed",
         ),
-        (RuntimeFailure::RuntimeDisconnected, "runtime_disconnected"),
     ] {
         assert_eq!(failure.failure_reason(), reason);
     }
@@ -2221,7 +1648,6 @@ fn readiness_failures_expose_typed_parent_failure_reasons() {
 #[test]
 fn runtime_returns_standardized_startup_failure_codes_before_ready() {
     assert_eq!(StartupError::ContractMismatch("bad".into()).exit_code(), 10);
-    assert_eq!(StartupError::BridgeAuth("bad token".into()).exit_code(), 12);
     assert_eq!(StartupError::SteamVrNotInstalled.exit_code(), 20);
     assert_eq!(StartupError::SteamVrNotRunning.exit_code(), 20);
     assert_eq!(StartupError::HmdNotFound.exit_code(), 20);
@@ -2254,88 +1680,48 @@ fn runtime_exposes_specific_preflight_failure_reasons() {
 #[tokio::test]
 async fn runtime_rejects_submission_after_stop_without_new_work() {
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let (mut bridge, server) = connect_test_bridge().await;
+    let (mut pipe, _parent) = connection();
     let mut submitter = RecordingSubmitter::default();
 
-    let logger = test_logger("post-shutdown-submit").await;
+    let logger = test_logger();
     let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot::default());
-    runtime
-        .handle_event(OverlayBridgeEvent::Shutdown)
-        .await
-        .unwrap();
+    runtime.shutdown_presentation();
 
     let error = runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap_err();
 
     assert_eq!(error, RuntimeFailure::Stopped);
     assert_eq!(submitter.calls, 0);
     assert!(runtime.presentation_diagnostics().records().is_empty());
-
-    let logger = test_logger("post-bridge-loss-submit").await;
-    let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot::default());
-    let mut submitter = RecordingSubmitter::default();
-    runtime.handle_bridge_loss_for_test().await.unwrap();
-
-    let error = runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
-        .await
-        .unwrap_err();
-
-    assert_eq!(error, RuntimeFailure::Stopped);
-    assert_eq!(submitter.calls, 0);
-    assert!(runtime.presentation_diagnostics().records().is_empty());
-    drop(bridge);
-    let _ = server.await.unwrap();
 }
 
 #[tokio::test]
 async fn runtime_emits_overlay_ready_only_after_first_texture_submit() {
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("ready-gating-success").await;
-    let (mut bridge, server) = connect_test_bridge().await;
+    let logger = test_logger();
+    let (mut pipe, mut parent) = connection();
     let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot::default());
     let mut submitter = RecordingSubmitter::default();
 
     assert!(!runtime.ready_sent());
 
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
 
-    drop(bridge);
-    let messages = server.await.unwrap();
-
     assert_eq!(submitter.calls, 1);
     assert!(runtime.ready_sent());
-    let ready = messages
-        .iter()
-        .find(|message| message["type"] == "overlay_ready")
-        .unwrap();
-    assert_eq!(
-        ready["capabilities"]["execution_contract"],
-        json!({"version":1,"revision":"r2"})
-    );
-    assert_eq!(
-        ready["capabilities"]["native_presentation_retry"],
-        json!({"version":2,"ownership":"exclusive"})
-    );
-    assert_eq!(
-        ready["capabilities"]["speaker_identity_presentation"],
-        json!({"version":2,"policy":"immutable_first_readable_style"})
-    );
-    assert!(ready["capabilities"]
-        .get("speaker_transition_presentation")
-        .is_none());
+    assert!(parent.said().contains(&json!({"type": "ready"})));
 }
 
 #[tokio::test]
 async fn runtime_correlates_allowlisted_presentation_stages_without_payload_data() {
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("safe-presentation-correlation").await;
-    let (mut bridge, server) = connect_test_bridge().await;
+    let logger = test_logger();
+    let (mut pipe, _parent) = connection();
     let unsafe_block = block(
         "raw-user-identifier",
         "peer",
@@ -2354,7 +1740,7 @@ async fn runtime_correlates_allowlisted_presentation_stages_without_payload_data
     let mut submitter = RecordingSubmitter::default();
 
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
 
@@ -2420,60 +1806,6 @@ async fn runtime_correlates_allowlisted_presentation_stages_without_payload_data
     }
     assert!(serialized.contains("physical_hmd_visibility\":\"not_observable"));
 
-    drop(bridge);
-    let _ = server.await.unwrap();
-}
-
-#[tokio::test]
-async fn bridge_client_close_sends_close_frame() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-
-        let auth = ws.next().await.unwrap().unwrap();
-        let Message::Text(auth_text) = auth else {
-            panic!("expected auth text frame");
-        };
-        let auth_payload: serde_json::Value = serde_json::from_str(&auth_text).unwrap();
-        assert_eq!(auth_payload["type"], "auth");
-
-        ws.send(Message::Text(
-            json!({
-                "type": "snapshot",
-                "payload": {
-                    "revision": 0,
-                    "calibration": OverlayPresentationCalibration::default(),
-                    "blocks": [],
-                }
-            })
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
-
-        while let Some(message) = ws.next().await {
-            match message.unwrap() {
-                Message::Close(_) => return true,
-                Message::Text(_) | Message::Binary(_) | Message::Ping(_) | Message::Pong(_) => {}
-                Message::Frame(_) => {}
-            }
-        }
-
-        false
-    });
-
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{}", address);
-
-    let (mut client, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
-    assert!(snapshot.blocks.is_empty());
-
-    client.close().await.unwrap();
-
-    assert!(server.await.unwrap());
 }
 
 #[tokio::test]
@@ -2768,13 +2100,6 @@ fn divider_only_snapshot_repaints_and_replays_from_current_snapshot() {
     let replayed = OverlayRuntime::new(runtime.state().snapshot().clone());
     assert_eq!(rendered_speaker_divider(&replayed), Some(expected));
 
-    let wire = serde_json::to_value(runtime.state().snapshot()).unwrap();
-    assert_eq!(wire["speaker_divider"], json!(true));
-    let decoded: OverlayPresentationSnapshot = serde_json::from_value(wire).unwrap();
-    assert!(decoded.speaker_divider);
-    let legacy: OverlayPresentationSnapshot = serde_json::from_value(json!({})).unwrap();
-    assert!(!legacy.speaker_divider);
-
     runtime.clear_redraw_flag();
     let removed = runtime.apply_snapshot(overflow_pair_snapshot(4, false));
     assert!(matches!(
@@ -3008,18 +2333,15 @@ fn runtime_renderer_uses_fixed_slot_bounds_when_secondary_slot_changes() {
 #[tokio::test]
 async fn runtime_does_not_emit_overlay_ready_when_first_texture_submit_fails() {
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("ready-gating-failure").await;
-    let (mut bridge, server) = connect_test_bridge().await;
+    let logger = test_logger();
+    let (mut pipe, mut parent) = connection();
     let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot::default());
     let mut submitter = RecordingSubmitter::failing();
 
     let err = runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap_err();
-
-    drop(bridge);
-    let messages = server.await.unwrap();
 
     assert_eq!(submitter.calls, 1);
     assert!(matches!(err, RuntimeFailure::OpenVr(_)));
@@ -3033,16 +2355,14 @@ async fn runtime_does_not_emit_overlay_ready_when_first_texture_submit_fails() {
         records.back().unwrap().outcome,
         PresentationOutcome::Failure
     );
-    assert!(!messages
-        .iter()
-        .any(|message| message["type"] == "overlay_ready"));
+    assert!(parent.said().is_empty());
 }
 
 #[tokio::test]
 async fn runtime_records_failed_show_visibility_without_false_observation() {
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("failed-show-visibility").await;
-    let (mut bridge, server) = connect_test_bridge().await;
+    let logger = test_logger();
+    let (mut pipe, _parent) = connection();
     let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot {
         revision: 1,
         calibration: OverlayPresentationCalibration::default(),
@@ -3057,7 +2377,7 @@ async fn runtime_records_failed_show_visibility_without_false_observation() {
     };
 
     let error = runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap_err();
 
@@ -3069,15 +2389,13 @@ async fn runtime_records_failed_show_visibility_without_false_observation() {
     assert_eq!(visibility.observed_runtime_visible, None);
     assert_eq!(submitter.operations, vec!["submit:text", "show"]);
     assert!(!runtime.ready_sent());
-    drop(bridge);
-    let _ = server.await.unwrap();
 }
 
 #[tokio::test]
 async fn runtime_records_failed_hide_visibility_without_false_observation() {
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("failed-hide-visibility").await;
-    let (mut bridge, server) = connect_test_bridge().await;
+    let logger = test_logger();
+    let (mut pipe, _parent) = connection();
     let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot {
         revision: 1,
         calibration: OverlayPresentationCalibration::default(),
@@ -3088,7 +2406,7 @@ async fn runtime_records_failed_hide_visibility_without_false_observation() {
     });
     let mut submitter = RecordingSubmitter::default();
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     runtime.apply_snapshot(OverlayPresentationSnapshot {
@@ -3100,7 +2418,7 @@ async fn runtime_records_failed_hide_visibility_without_false_observation() {
         ..Default::default()
     });
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     let grace_submission = runtime.presentation_diagnostics().records().back().unwrap();
@@ -3115,7 +2433,7 @@ async fn runtime_records_failed_hide_visibility_without_false_observation() {
     tokio::time::sleep(Duration::from_millis(550)).await;
 
     let error = runtime
-        .run_event_loop(&mut bridge, &renderer, &mut submitter, &logger)
+        .run_event_loop(&mut pipe, &renderer, &mut submitter, &logger)
         .await
         .unwrap_err();
 
@@ -3126,15 +2444,13 @@ async fn runtime_records_failed_hide_visibility_without_false_observation() {
     assert_eq!(visibility.desired_visible, Some(false));
     assert_eq!(visibility.observed_runtime_visible, None);
     assert_eq!(submitter.operations.last(), Some(&"hide"));
-    drop(bridge);
-    let _ = server.await.unwrap();
 }
 
 #[tokio::test]
 async fn runtime_reasserts_show_when_cached_visible_but_actual_hidden() {
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("cached-visible-actual-hidden").await;
-    let (mut bridge, server) = connect_test_bridge().await;
+    let logger = test_logger();
+    let (mut pipe, _parent) = connection();
     let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot {
         revision: 1,
         calibration: OverlayPresentationCalibration::default(),
@@ -3145,7 +2461,7 @@ async fn runtime_reasserts_show_when_cached_visible_but_actual_hidden() {
     });
     let mut submitter = DivergingVisibilitySubmitter::default();
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert_eq!(submitter.operations, vec!["submit:text", "show"]);
@@ -3160,7 +2476,7 @@ async fn runtime_reasserts_show_when_cached_visible_but_actual_hidden() {
         ..Default::default()
     });
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
 
@@ -3168,15 +2484,13 @@ async fn runtime_reasserts_show_when_cached_visible_but_actual_hidden() {
         submitter.operations,
         vec!["submit:text", "show", "submit:text", "show"]
     );
-    drop(bridge);
-    let _ = server.await.unwrap();
 }
 
 #[tokio::test]
 async fn native_owner_retries_unchanged_caption_with_new_generation() {
     let renderer = CaptionRenderer::new_for_test().unwrap();
-    let logger = test_logger("native-owner-retry-generation").await;
-    let (mut bridge, server) = connect_test_bridge().await;
+    let logger = test_logger();
+    let (mut pipe, _parent) = connection();
     let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot {
         revision: 1,
         calibration: OverlayPresentationCalibration::default(),
@@ -3188,13 +2502,13 @@ async fn native_owner_retries_unchanged_caption_with_new_generation() {
     let mut submitter = RecordingSubmitter::default();
 
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     assert!(runtime.request_native_presentation_retry());
     assert!(runtime.request_native_presentation_retry());
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
 
@@ -3212,48 +2526,21 @@ async fn native_owner_retries_unchanged_caption_with_new_generation() {
         vec!["head_locked", "head_locked"]
     );
 
-    runtime
-        .handle_event(OverlayBridgeEvent::Shutdown)
-        .await
-        .unwrap();
+    runtime.shutdown_presentation();
     assert!(!runtime.request_native_presentation_retry());
     assert!(!runtime.redraw_requested());
-    drop(bridge);
-    let _ = server.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_coalesces_retry_and_releases_resources_on_shutdown() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "calibration": OverlayPresentationCalibration::default(),
-            "blocks": [block("self:owner", "self", "stable", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type": "snapshot", "payload": first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
+    let (mut pipe, mut parent) = connection();
+    let core = tokio::spawn(async move {
+        let first = scene(1, vec![block("self:owner", "self", "stable", "", true)]);
+        parent.show(first).await;
+        parent.ready().await;
         tokio::time::sleep(Duration::from_millis(500)).await;
-        ws.send(Message::Text(
-            json!({"type": "shutdown"}).to_string().into(),
-        ))
-        .await
-        .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let state = Arc::new(OwnedSubmitterState::default());
     let submitter = OwnedSubmitterProbe {
         state: state.clone(),
@@ -3271,7 +2558,7 @@ async fn production_owner_coalesces_retry_and_releases_resources_on_shutdown() {
     assert!(retry.request());
 
     owner
-        .run(&mut bridge, &test_logger("production-owner-shutdown").await)
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
 
@@ -3289,7 +2576,7 @@ async fn production_owner_coalesces_retry_and_releases_resources_on_shutdown() {
         2
     );
     assert_eq!(state.operations.lock().unwrap().last(), Some(&"hide"));
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
@@ -3298,56 +2585,18 @@ async fn diagnostic_profiles_execute_exact_delayed_physical_and_logical_attempts
         (QuietTailProfile::OneRetry, 1usize),
         (QuietTailProfile::NoRetry, 0usize),
     ] {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
+        let (mut pipe, mut parent) = connection();
         let state = Arc::new(OwnedSubmitterState::default());
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut ws = accept_async(stream).await.unwrap();
-            let _auth = ws.next().await.unwrap().unwrap();
-            let first = json!({
-                "revision":1,
-                "native_fresh_render_generations":{"self":1},
-                "native_fresh_render_targets":{"self":"self:diagnostic"},
-                "native_quiet_tail_episodes":{"self":{"phase":"final","generation":1}},
-                "blocks":[block("self:diagnostic","self","one","",true)]
-            });
-            ws.send(Message::Text(
-                json!({"type":"snapshot","payload":first})
-                    .to_string()
-                    .into(),
-            ))
-            .await
-            .unwrap();
-            wait_for_owner_ready(&mut ws).await;
-            let second = json!({
-                "revision":2,
-                "native_fresh_render_generations":{"self":1},
-                "native_fresh_render_targets":{"self":"self:diagnostic"},
-                "native_quiet_tail_episodes":{"self":{"phase":"final","generation":1}},
-                "blocks":[block("self:diagnostic","self","two","",true)]
-            });
-            ws.send(Message::Text(
-                json!({"type":"snapshot","payload":second})
-                    .to_string()
-                    .into(),
-            ))
-            .await
-            .unwrap();
+        let core = tokio::spawn(async move {
+            let first = refreshed(scene(1, vec![block("self:diagnostic","self","one","",true)]), Some(episode(1, "self:diagnostic", NativeQuietTailPhase::Final, 1)), None);
+            parent.show(first).await;
+            parent.ready().await;
+            let second = refreshed(scene(2, vec![block("self:diagnostic","self","two","",true)]), Some(episode(1, "self:diagnostic", NativeQuietTailPhase::Final, 1)), None);
+            parent.show(second).await;
             let deadline = tokio::time::Instant::now() + Duration::from_millis(450);
-            while tokio::time::Instant::now() < deadline {
-                tokio::select! {
-                    _ = tokio::time::sleep_until(deadline) => break,
-                    _ = next_owner_message(&mut ws) => {}
-                }
-            }
-            ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-                .await
-                .unwrap();
+            tokio::time::sleep_until(deadline).await;
         });
-        let mut manifest = test_manifest();
-        manifest.bridge_url = format!("ws://{address}");
-        let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+        let snapshot = pipe.first_scene().await.unwrap().unwrap();
         let mut owner = NativePresentationOwner::new_with_profile(
             snapshot,
             CaptionRenderer::new_for_test().unwrap(),
@@ -3358,10 +2607,7 @@ async fn diagnostic_profiles_execute_exact_delayed_physical_and_logical_attempts
             profile,
         );
         owner
-            .run(
-                &mut bridge,
-                &test_logger("diagnostic-profile-attempts").await,
-            )
+            .run(&mut pipe, &test_logger())
             .await
             .unwrap();
         let retry_attempts = owner
@@ -3394,45 +2640,23 @@ async fn diagnostic_profiles_execute_exact_delayed_physical_and_logical_attempts
                 .count()
                 >= 1 + expected_retry_attempts
         );
-        server.await.unwrap();
+        core.await.unwrap();
     }
 }
 
 #[tokio::test]
 async fn production_owner_runs_independent_self_and_peer_fresh_schedules_to_exact_max() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "native_fresh_render_generations": {"self": u64::MAX, "peer": 0},
-            "blocks": [
+    let (mut pipe, mut parent) = connection();
+    let core = tokio::spawn(async move {
+        let first = refreshed(scene(1, vec![
                 block("self:auto", "self", "self", "", true),
                 block("peer:auto", "peer", "peer", "", true)
-            ]
-        });
-        ws.send(Message::Text(
-            json!({"type": "snapshot", "payload": first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
+            ]), Some(refresh(u64::MAX)), Some(refresh(0)));
+        parent.show(first).await;
+        parent.ready().await;
         tokio::time::sleep(Duration::from_millis(500)).await;
-        ws.send(Message::Text(
-            json!({"type": "shutdown"}).to_string().into(),
-        ))
-        .await
-        .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let state = Arc::new(OwnedSubmitterState::default());
     let submitter = OwnedSubmitterProbe {
         state: state.clone(),
@@ -3450,7 +2674,7 @@ async fn production_owner_runs_independent_self_and_peer_fresh_schedules_to_exac
     );
 
     owner
-        .run(&mut bridge, &test_logger("automatic-channel-retries").await)
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
 
@@ -3502,46 +2726,22 @@ async fn production_owner_runs_independent_self_and_peer_fresh_schedules_to_exac
         .count();
     assert_eq!(coalesced, 2);
     assert!(owner.resources_released());
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_stale_scene_cannot_satisfy_newer_schedule() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
-    let server_state = state.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "native_fresh_render_generations": {"self": 1},
-            "blocks": [block("self:stale", "self", "one", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
-        let second = json!({
-            "revision": 2,
-            "native_fresh_render_generations": {"self": 2},
-            "blocks": [block("self:stale", "self", "one", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":second})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+    let core_state = state.clone();
+    let core = tokio::spawn(async move {
+        let first = refreshed(scene(1, vec![block("self:stale", "self", "one", "", true)]), Some(refresh(1)), None);
+        parent.show(first).await;
+        parent.ready().await;
+        let second = refreshed(scene(2, vec![block("self:stale", "self", "one", "", true)]), Some(refresh(2)), None);
+        parent.show(second).await;
         wait_for_test_progress("stale-scene-first-submit", || {
-            server_state
+            core_state
                 .operations
                 .lock()
                 .unwrap()
@@ -3552,7 +2752,7 @@ async fn production_owner_stale_scene_cannot_satisfy_newer_schedule() {
         })
         .await;
         assert_eq!(
-            server_state
+            core_state
                 .operations
                 .lock()
                 .unwrap()
@@ -3562,7 +2762,7 @@ async fn production_owner_stale_scene_cannot_satisfy_newer_schedule() {
             1
         );
         wait_for_test_progress("stale-scene-second-submit", || {
-            server_state
+            core_state
                 .operations
                 .lock()
                 .unwrap()
@@ -3572,14 +2772,8 @@ async fn production_owner_stale_scene_cannot_satisfy_newer_schedule() {
                 >= 2
         })
         .await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -3594,7 +2788,7 @@ async fn production_owner_stale_scene_cannot_satisfy_newer_schedule() {
         1,
     );
     owner
-        .run(&mut bridge, &test_logger("stale-scene-owner").await)
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
     let audit = owner.fresh_retry_audit_for_test();
@@ -3648,49 +2842,25 @@ async fn production_owner_stale_scene_cannot_satisfy_newer_schedule() {
             .count(),
         2
     );
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_self_cancellation_leaves_peer_schedule_completing() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
-    let server_state = state.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "native_fresh_render_generations": {"self": 1, "peer": 2},
-            "blocks": [
+    let core_state = state.clone();
+    let core = tokio::spawn(async move {
+        let first = refreshed(scene(1, vec![
                 block("self:cancel-one", "self", "self", "", true),
                 block("peer:continue", "peer", "peer", "", true)
-            ]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
-        let second = json!({
-            "revision": 2,
-            "native_fresh_render_generations": {"self": 1, "peer": 2},
-            "blocks": [block("peer:continue", "peer", "peer", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":second})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+            ]), Some(refresh(1)), Some(refresh(2)));
+        parent.show(first).await;
+        parent.ready().await;
+        let second = refreshed(scene(2, vec![block("peer:continue", "peer", "peer", "", true)]), Some(refresh(1)), Some(refresh(2)));
+        parent.show(second).await;
         wait_for_test_progress("independent-cancel-peer-completes", || {
-            server_state
+            core_state
                 .operations
                 .lock()
                 .unwrap()
@@ -3700,14 +2870,8 @@ async fn production_owner_self_cancellation_leaves_peer_schedule_completing() {
                 >= 2
         })
         .await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -3722,7 +2886,7 @@ async fn production_owner_self_cancellation_leaves_peer_schedule_completing() {
         1,
     );
     owner
-        .run(&mut bridge, &test_logger("independent-cancel-owner").await)
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
     let audit = owner.fresh_retry_audit_for_test();
@@ -3763,38 +2927,22 @@ async fn production_owner_self_cancellation_leaves_peer_schedule_completing() {
             .count(),
         2
     );
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_coalesced_two_channel_submission_failure_bounds_both() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "native_fresh_render_generations": {"self": 1, "peer": 2},
-            "blocks": [
+    let (mut pipe, mut parent) = connection();
+    let core = tokio::spawn(async move {
+        let first = refreshed(scene(1, vec![
                 block("self:fail-both", "self", "self", "", true),
                 block("peer:fail-both", "peer", "peer", "", true)
-            ]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
+            ]), Some(refresh(1)), Some(refresh(2)));
+        parent.show(first).await;
+        parent.ready().await;
         tokio::time::sleep(Duration::from_millis(600)).await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let state = Arc::new(OwnedSubmitterState::default());
     let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
         snapshot,
@@ -3811,7 +2959,7 @@ async fn production_owner_coalesced_two_channel_submission_failure_bounds_both()
     );
     assert!(matches!(
         owner
-            .run(&mut bridge, &test_logger("coalesced-failure-owner").await)
+            .run(&mut pipe, &test_logger())
             .await
             .unwrap_err(),
         RuntimeFailure::OpenVr(_)
@@ -3834,41 +2982,21 @@ async fn production_owner_coalesced_two_channel_submission_failure_bounds_both()
         .runtime()
         .pending_presentation_causes_for_test()
         .is_empty());
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_coalesced_two_channel_shutdown_tears_down_both() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "native_fresh_render_generations": {"self": 1, "peer": 2},
-            "blocks": [
+    let (mut pipe, mut parent) = connection();
+    let core = tokio::spawn(async move {
+        let first = refreshed(scene(1, vec![
                 block("self:stop-both", "self", "self", "", true),
                 block("peer:stop-both", "peer", "peer", "", true)
-            ]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
+            ]), Some(refresh(1)), Some(refresh(2)));
+        parent.show(first).await;
+        parent.ready().await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let state = Arc::new(OwnedSubmitterState::default());
     let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
         snapshot,
@@ -3884,7 +3012,7 @@ async fn production_owner_coalesced_two_channel_shutdown_tears_down_both() {
         2,
     );
     owner
-        .run(&mut bridge, &test_logger("coalesced-shutdown-owner").await)
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
     let audit = owner.fresh_retry_audit_for_test();
@@ -3905,46 +3033,22 @@ async fn production_owner_coalesced_two_channel_shutdown_tears_down_both() {
         .runtime()
         .pending_presentation_causes_for_test()
         .is_empty());
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_replaces_channel_token_and_empty_snapshot_cancels_schedule() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
-    let server_state = state.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "native_fresh_render_generations": {"self": u64::MAX},
-            "blocks": [block("self:replace", "self", "one", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
-        let second = json!({
-            "revision": 2,
-            "native_fresh_render_generations": {"self": u64::MAX},
-            "blocks": [block("self:new-target", "self", "two", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":second})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+    let core_state = state.clone();
+    let core = tokio::spawn(async move {
+        let first = refreshed(scene(1, vec![block("self:replace", "self", "one", "", true)]), Some(refresh(u64::MAX)), None);
+        parent.show(first).await;
+        parent.ready().await;
+        let second = refreshed(scene(2, vec![block("self:new-target", "self", "two", "", true)]), Some(refresh(u64::MAX)), None);
+        parent.show(second).await;
         wait_for_test_progress("replacement-second-submit", || {
-            server_state
+            core_state
                 .operations
                 .lock()
                 .unwrap()
@@ -3954,19 +3058,9 @@ async fn production_owner_replaces_channel_token_and_empty_snapshot_cancels_sche
                 >= 2
         })
         .await;
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":{
-                "revision":3,
-                "native_fresh_render_generations":{"self":u64::MAX},
-                "blocks":[]
-            }})
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
+        parent.show(refreshed(scene(3, vec![]), Some(refresh(u64::MAX)), None)).await;
         wait_for_test_progress("replacement-empty-submit", || {
-            server_state
+            core_state
                 .operations
                 .lock()
                 .unwrap()
@@ -3976,14 +3070,8 @@ async fn production_owner_replaces_channel_token_and_empty_snapshot_cancels_sche
                 >= 3
         })
         .await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let retry_submitter = OwnedSubmitterProbe {
         state: state.clone(),
         fail_submit: false,
@@ -4001,7 +3089,7 @@ async fn production_owner_replaces_channel_token_and_empty_snapshot_cancels_sche
     let retry = owner.retry_handle();
 
     owner
-        .run(&mut bridge, &test_logger("replacement-empty-cancel").await)
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
 
@@ -4030,53 +3118,25 @@ async fn production_owner_replaces_channel_token_and_empty_snapshot_cancels_sche
         .iter()
         .any(|fact| fact.0 == "self" && fact.1 == u64::MAX && fact.2 == "cancelled"));
     assert_eq!(submit_count, 3);
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_preemption_preserves_due_and_completes_on_pending_snapshot() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
-    let server_state = state.clone();
+    let core_state = state.clone();
     let readiness_started = Arc::new(tokio::sync::Notify::new());
-    let server_readiness_started = readiness_started.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "native_fresh_render_generations": {"self": 7},
-            "native_fresh_render_targets": {"self": "self:preempt"},
-            "native_quiet_tail_episodes": {"self": {"phase": "final", "generation": 1}},
-            "blocks": [block("self:preempt", "self", "one", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
-        server_readiness_started.notified().await;
-        let second = json!({
-            "revision": 2,
-            "native_fresh_render_generations": {"self": 8},
-            "native_fresh_render_targets": {"self": "self:preempt"},
-            "native_quiet_tail_episodes": {"self": {"phase": "final", "generation": 1}},
-            "blocks": [block("self:preempt", "self", "two", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":second})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+    let core_readiness_started = readiness_started.clone();
+    let core = tokio::spawn(async move {
+        let first = refreshed(scene(1, vec![block("self:preempt", "self", "one", "", true)]), Some(episode(7, "self:preempt", NativeQuietTailPhase::Final, 1)), None);
+        parent.show(first).await;
+        parent.ready().await;
+        core_readiness_started.notified().await;
+        let second = refreshed(scene(2, vec![block("self:preempt", "self", "two", "", true)]), Some(episode(8, "self:preempt", NativeQuietTailPhase::Final, 1)), None);
+        parent.show(second).await;
         wait_for_test_progress("preemption-due-submit", || {
-            server_state
+            core_state
                 .operations
                 .lock()
                 .unwrap()
@@ -4086,14 +3146,8 @@ async fn production_owner_preemption_preserves_due_and_completes_on_pending_snap
                 >= 2
         })
         .await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let renderer = CaptionRenderer::new_for_test().unwrap();
     renderer.set_test_readiness_pending_yields_on_call(2, usize::MAX);
     renderer.set_test_readiness_started_notify_on_call(2, readiness_started);
@@ -4112,10 +3166,7 @@ async fn production_owner_preemption_preserves_due_and_completes_on_pending_snap
     );
 
     owner
-        .run(
-            &mut bridge,
-            &test_logger("generation-transfer-preemption").await,
-        )
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
 
@@ -4159,35 +3210,19 @@ async fn production_owner_preemption_preserves_due_and_completes_on_pending_snap
             .count(),
         2
     );
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_active_schedule_readiness_failure_is_terminal() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "native_fresh_render_generations": {"peer": 4},
-            "blocks": [block("peer:failure", "peer", "text", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
+    let (mut pipe, mut parent) = connection();
+    let core = tokio::spawn(async move {
+        let first = refreshed(scene(1, vec![block("peer:failure", "peer", "text", "", true)]), None, Some(refresh(4)));
+        parent.show(first).await;
+        parent.ready().await;
         tokio::time::sleep(Duration::from_millis(800)).await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let renderer = CaptionRenderer::new_for_test().unwrap();
     renderer.set_test_readiness_terminal_outcome_on_call(2, ReadinessOutcome::Failed);
     let state = Arc::new(OwnedSubmitterState::default());
@@ -4207,10 +3242,7 @@ async fn production_owner_active_schedule_readiness_failure_is_terminal() {
     let retry = owner.retry_handle();
 
     let failure = owner
-        .run(
-            &mut bridge,
-            &test_logger("active-schedule-readiness-failure").await,
-        )
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap_err();
 
@@ -4240,38 +3272,18 @@ async fn production_owner_active_schedule_readiness_failure_is_terminal() {
         .runtime()
         .pending_presentation_causes_for_test()
         .is_empty());
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_single_readiness_timeout_retries_without_submit_or_exit() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "native_fresh_render_generations": {"peer": 4},
-            "blocks": [block("peer:timeout", "peer", "text", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
+    let (mut pipe, mut parent) = connection();
+    let core = tokio::spawn(async move {
+        let first = refreshed(scene(1, vec![block("peer:timeout", "peer", "text", "", true)]), None, Some(refresh(4)));
+        parent.show(first).await;
+        parent.ready().await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let renderer = CaptionRenderer::new_for_test().unwrap();
     renderer.set_test_readiness_terminal_outcome_on_call(1, ReadinessOutcome::TimedOut);
     let state = Arc::new(OwnedSubmitterState::default());
@@ -4290,10 +3302,7 @@ async fn production_owner_single_readiness_timeout_retries_without_submit_or_exi
     );
 
     owner
-        .run(
-            &mut bridge,
-            &test_logger("single-readiness-timeout-retry").await,
-        )
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
 
@@ -4309,34 +3318,21 @@ async fn production_owner_single_readiness_timeout_retries_without_submit_or_exi
     );
     assert_eq!(owner.readiness_timeout_count_for_test(), 0);
     assert!(owner.resources_released());
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_overlay_hidden_reasserts_show_when_desired_visible() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
-    let server_state = state.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let snapshot = json!({
-            "revision": 1,
-            "blocks": [block("self:hidden", "self", "visible", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload": snapshot})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
+    let core_state = state.clone();
+    let core = tokio::spawn(async move {
+        let snapshot = scene(1, vec![block("self:hidden", "self", "visible", "", true)]);
+        parent.show(snapshot).await;
+        parent.ready().await;
         let waited = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                let shows = server_state
+                let shows = core_state
                     .operations
                     .lock()
                     .unwrap()
@@ -4351,13 +3347,8 @@ async fn production_owner_overlay_hidden_reasserts_show_when_desired_visible() {
         })
         .await;
         assert!(waited.is_ok(), "OverlayHidden did not reassert ShowOverlay");
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -4371,10 +3362,7 @@ async fn production_owner_overlay_hidden_reasserts_show_when_desired_visible() {
         2,
     );
     owner
-        .run(
-            &mut bridge,
-            &test_logger("overlay-hidden-reassert-show").await,
-        )
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
     let operations = state.operations.lock().unwrap().clone();
@@ -4383,43 +3371,24 @@ async fn production_owner_overlay_hidden_reasserts_show_when_desired_visible() {
         "unexpected visibility operations: {operations:?}"
     );
     assert!(owner.resources_released());
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_event_pump_preserves_idle_hide_tail() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
-    let server_state = state.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "blocks": [block("self:tail", "self", "visible", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload": first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
+    let core_state = state.clone();
+    let core = tokio::spawn(async move {
+        let first = scene(1, vec![block("self:tail", "self", "visible", "", true)]);
+        parent.show(first).await;
+        parent.ready().await;
 
-        let first_empty = json!({"revision":2,"blocks":[]});
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first_empty})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+        let first_empty = scene(2, vec![]);
+        parent.show(first_empty).await;
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                if server_state
+                if core_state
                     .operations
                     .lock()
                     .unwrap()
@@ -4428,35 +3397,23 @@ async fn production_owner_event_pump_preserves_idle_hide_tail() {
                 {
                     break;
                 }
-                tokio::select! {
-                    _ = tokio::task::yield_now() => {}
-                    _ = next_owner_message(&mut ws) => {}
-                }
+                tokio::task::yield_now().await;
             }
         })
         .await
         .expect("first transparent snapshot was not submitted");
         tokio::time::sleep(Duration::from_millis(150)).await;
-        let during_grace = server_state.operations.lock().unwrap().clone();
+        let during_grace = core_state.operations.lock().unwrap().clone();
         assert!(
             !during_grace.iter().any(|operation| *operation == "hide"),
             "transparent-frame grace hid early: {during_grace:?}"
         );
 
-        let replacement = json!({
-            "revision": 3,
-            "blocks": [block("self:tail-next", "self", "next", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":replacement})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+        let replacement = scene(3, vec![block("self:tail-next", "self", "next", "", true)]);
+        parent.show(replacement).await;
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                let operations = server_state.operations.lock().unwrap().clone();
+                let operations = core_state.operations.lock().unwrap().clone();
                 if operations
                     .iter()
                     .filter(|operation| **operation == "submit:text")
@@ -4465,15 +3422,12 @@ async fn production_owner_event_pump_preserves_idle_hide_tail() {
                 {
                     break;
                 }
-                tokio::select! {
-                    _ = tokio::task::yield_now() => {}
-                    _ = next_owner_message(&mut ws) => {}
-                }
+                tokio::task::yield_now().await;
             }
         })
         .await
         .expect("replacement content was not submitted during grace");
-        let after_replacement = server_state.operations.lock().unwrap().clone();
+        let after_replacement = core_state.operations.lock().unwrap().clone();
         assert!(
             !after_replacement
                 .iter()
@@ -4486,17 +3440,11 @@ async fn production_owner_event_pump_preserves_idle_hide_tail() {
             "empty-to-content grace churned visibility: {after_replacement:?}"
         );
 
-        let second_empty = json!({"revision":4,"blocks":[]});
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":second_empty})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+        let second_empty = scene(4, vec![]);
+        parent.show(second_empty).await;
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                let operations = server_state.operations.lock().unwrap().clone();
+                let operations = core_state.operations.lock().unwrap().clone();
                 if operations
                     .iter()
                     .filter(|operation| **operation == "submit:empty")
@@ -4505,39 +3453,28 @@ async fn production_owner_event_pump_preserves_idle_hide_tail() {
                 {
                     break;
                 }
-                tokio::select! {
-                    _ = tokio::task::yield_now() => {}
-                    _ = next_owner_message(&mut ws) => {}
-                }
+                tokio::task::yield_now().await;
             }
         })
         .await
         .expect("second transparent snapshot was not submitted");
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
-                if server_state.operations.lock().unwrap().contains(&"hide") {
+                if core_state.operations.lock().unwrap().contains(&"hide") {
                     break;
                 }
-                tokio::select! {
-                    _ = tokio::task::yield_now() => {}
-                    _ = next_owner_message(&mut ws) => {}
-                }
+                tokio::task::yield_now().await;
             }
         })
         .await
         .unwrap_or_else(|_| {
             panic!(
                 "transparent-frame grace did not expire: {:?}",
-                server_state.operations.lock().unwrap()
+                core_state.operations.lock().unwrap()
             )
         });
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -4551,124 +3488,58 @@ async fn production_owner_event_pump_preserves_idle_hide_tail() {
     );
     owner.set_readiness_no_progress_timeout_for_test(Duration::from_millis(200));
     owner
-        .run(
-            &mut bridge,
-            &test_logger("event-pump-preserves-idle-hide-tail").await,
-        )
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
     assert!(owner.resources_released());
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_process_quit_preserves_empty_handoff_hide_grace_and_shutdown() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
-    let server_state = state.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        ws.send(Message::Text(
-            json!({
-                "type":"snapshot",
-                "payload":{
-                    "revision":1,
-                    "blocks":[block("self:process-quit", "self", "visible", "", true)]
-                }
-            })
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":{"revision":2,"blocks":[]}})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+    let core_state = state.clone();
+    let core = tokio::spawn(async move {
+        parent.show(scene(1, vec![block("self:process-quit", "self", "visible", "", true)])).await;
+        parent.ready().await;
+        parent.show(scene(2, vec![])).await;
         wait_for_test_progress("successful empty submission", || {
-            server_state.empty_submitted_at.lock().unwrap().is_some()
+            core_state.empty_submitted_at.lock().unwrap().is_some()
         })
         .await;
 
-        for challenge_id in [2, 3, 4] {
-            if challenge_id == 3 {
-                assert!(!server_state.operations.lock().unwrap().contains(&"hide"));
-                let owned_pid = std::process::id();
-                let foreign_pid = owned_pid.wrapping_add(1).max(1);
-                server_state
-                    .runtime_events
-                    .lock()
-                    .unwrap()
-                    .extend((0..17).map(|index| OpenVrRuntimeEvent::ProcessQuit {
-                        source: if index % 2 == 0 {
-                            OpenVrEventSource::Overlay
-                        } else {
-                            OpenVrEventSource::System
-                        },
-                        pid: foreign_pid,
-                        old_pid: owned_pid,
-                        forced: index % 2 == 0,
-                        connection_lost: index % 3 == 0,
-                    }));
-                wait_for_test_progress("foreign ProcessQuit delivery", || {
-                    server_state.runtime_events.lock().unwrap().is_empty()
-                })
-                .await;
-            } else if challenge_id == 4 {
-                wait_for_test_progress("empty Hide grace completion", || {
-                    server_state.hide_requested_at.lock().unwrap().is_some()
-                })
-                .await;
-            }
-            ws.send(Message::Text(
-                json!({
-                    "type":"health_challenge",
-                    "challenge_id":challenge_id,
-                    "overlay_instance_id":"overlay-test",
-                    "runtime_generation":1
-                })
-                .to_string()
-                .into(),
-            ))
-            .await
-            .unwrap();
-            let status = tokio::time::timeout(Duration::from_secs(2), async {
-                loop {
-                    let message = next_owner_message(&mut ws).await;
-                    if message["type"] == "owner_status"
-                        && message["health_challenge_id"] == challenge_id
-                    {
-                        break message;
-                    }
-                }
-            })
-            .await
-            .expect("owner stopped answering health challenges");
-            assert_eq!(status["latest_applied_revision"], 2);
-            assert_eq!(status["latest_handoff_revision"], 2);
-            assert_eq!(status["current_covered_handoff"], true);
-            assert_eq!(status["observed_runtime_visible"], challenge_id != 4);
-            assert_eq!(status["desired_visible"], challenge_id != 4);
-            if challenge_id != 4 {
-                assert!(!server_state.operations.lock().unwrap().contains(&"hide"));
-            } else {
-                assert_eq!(status["classification"], "intentional_hidden");
-            }
-        }
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
+        assert_eq!(parent.next().await, json!({"type": "applied", "scene": 1}));
+        assert_eq!(parent.next().await, json!({"type": "applied", "scene": 2}));
+        assert!(!core_state.operations.lock().unwrap().contains(&"hide"));
+        let owned_pid = std::process::id();
+        let foreign_pid = owned_pid.wrapping_add(1).max(1);
+        core_state
+            .runtime_events
+            .lock()
+            .unwrap()
+            .extend((0..17).map(|index| OpenVrRuntimeEvent::ProcessQuit {
+                source: if index % 2 == 0 {
+                    OpenVrEventSource::Overlay
+                } else {
+                    OpenVrEventSource::System
+                },
+                pid: foreign_pid,
+                old_pid: owned_pid,
+                forced: index % 2 == 0,
+                connection_lost: index % 3 == 0,
+            }));
+        wait_for_test_progress("foreign ProcessQuit delivery", || {
+            core_state.runtime_events.lock().unwrap().is_empty()
+        })
+        .await;
+        assert!(!core_state.operations.lock().unwrap().contains(&"hide"));
+        wait_for_test_progress("empty Hide grace completion", || {
+            core_state.hide_requested_at.lock().unwrap().is_some()
+        })
+        .await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -4677,12 +3548,12 @@ async fn production_owner_process_quit_preserves_empty_handoff_hide_grace_and_sh
             observed: None,
         },
     );
-    let logger = test_logger("process-quit-empty-hide-grace").await;
-    tokio::time::timeout(Duration::from_secs(10), owner.run(&mut bridge, &logger))
+    let logger = test_logger();
+    tokio::time::timeout(Duration::from_secs(10), owner.run(&mut pipe, &logger))
         .await
         .expect("owner failed to finish graceful shutdown")
         .unwrap();
-    server.await.unwrap();
+    core.await.unwrap();
     assert!(owner.resources_released());
     assert_eq!(owner.readiness_timeout_count_for_test(), 0);
     assert!(owner.fresh_retry_schedules_for_test().is_empty());
@@ -4744,48 +3615,24 @@ async fn production_owner_own_process_quit_events_remain_fatal() {
             connection_lost: true,
         },
     ] {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
+        let (mut pipe, mut parent) = connection();
         let state = Arc::new(OwnedSubmitterState::default());
-        let server_state = state.clone();
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut ws = accept_async(stream).await.unwrap();
-            let _auth = ws.next().await.unwrap().unwrap();
-            ws.send(Message::Text(
+        let core_state = state.clone();
+        let core = tokio::spawn(async move {
+            parent.show(scene(1, vec![block("self:fatal-quit", "self", "visible", "", true)])).await;
+            parent.ready().await;
+            core_state.runtime_events.lock().unwrap().push_back(event);
+            assert_eq!(parent.next().await, json!({"type": "applied", "scene": 1}));
+            assert_eq!(
+                parent.next().await,
                 json!({
-                    "type":"snapshot",
-                    "payload":{
-                        "revision":1,
-                        "blocks":[block("self:fatal-quit", "self", "visible", "", true)]
-                    }
+                    "type": "failed",
+                    "reason": "openvr_failed",
+                    "native": {"stage": "event_process_quit", "code": 701}
                 })
-                .to_string()
-                .into(),
-            ))
-            .await
-            .unwrap();
-            wait_for_owner_ready(&mut ws).await;
-            server_state.runtime_events.lock().unwrap().push_back(event);
-            tokio::time::timeout(Duration::from_secs(2), async {
-                loop {
-                    let message = next_owner_message(&mut ws).await;
-                    if message["type"] == "owner_status"
-                        && message["classification"] == "terminal_failed"
-                    {
-                        assert_eq!(message["primary_failure_reason"], "openvr_failed");
-                        assert_eq!(message["cleanup_failure_reason"], Value::Null);
-                        assert_eq!(message["desired_visible"], false);
-                        break;
-                    }
-                }
-            })
-            .await
-            .expect("genuine quit event did not produce terminal failure");
+            );
         });
-        let mut manifest = test_manifest();
-        manifest.bridge_url = format!("ws://{address}");
-        let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+        let snapshot = pipe.first_scene().await.unwrap().unwrap();
         let mut owner = NativePresentationOwner::new(
             snapshot,
             CaptionRenderer::new_for_test().unwrap(),
@@ -4794,8 +3641,8 @@ async fn production_owner_own_process_quit_events_remain_fatal() {
                 observed: None,
             },
         );
-        let logger = test_logger("process-quit-owned-fatal").await;
-        let failure = tokio::time::timeout(Duration::from_secs(5), owner.run(&mut bridge, &logger))
+        let logger = test_logger();
+        let failure = tokio::time::timeout(Duration::from_secs(5), owner.run(&mut pipe, &logger))
             .await
             .expect("genuine quit event did not stop the owner")
             .unwrap_err();
@@ -4813,79 +3660,34 @@ async fn production_owner_own_process_quit_events_remain_fatal() {
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].1, 8);
         assert_eq!(batches[0].2, vec![event]);
-        server.await.unwrap();
+        core.await.unwrap();
         logger.shutdown().unwrap();
     }
 }
 
 #[tokio::test]
 async fn production_owner_empty_scene_stays_settled_during_silent_input() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "blocks": [block("self:idle-regression", "self", "caption", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
+    let core = tokio::spawn(async move {
+        let first = scene(1, vec![block("self:idle-regression", "self", "caption", "", true)]);
+        parent.show(first).await;
+        parent.ready().await;
 
-        let empty = json!({"revision":2,"blocks":[]});
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":empty})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+        let empty = scene(2, vec![]);
+        parent.show(empty).await;
         let idle_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            tokio::select! {
-                _ = tokio::time::sleep_until(idle_deadline) => break,
-                _ = next_owner_message(&mut ws) => {}
-            }
-        }
+        tokio::time::sleep_until(idle_deadline).await;
 
-        ws.send(Message::Text(
-            json!({
-                "type": "health_challenge",
-                "challenge_id": 77,
-                "overlay_instance_id": "overlay-test",
-                "runtime_generation": 1
-            })
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
-        loop {
-            let status = next_owner_message(&mut ws).await;
-            if status["type"] == "owner_status" && status["health_challenge_id"] == 77 {
-                assert_eq!(status["latest_handoff_revision"], 2);
-                assert_eq!(status["current_covered_handoff"], true);
-                assert_eq!(status["desired_visible"], false);
-                assert_eq!(status["classification"], "intentional_hidden");
-                assert_eq!(status["due_elapsed_ms"], 0);
-                break;
-            }
-        }
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
+        assert_eq!(
+            parent.said(),
+            [
+                json!({"type": "applied", "scene": 1}),
+                json!({"type": "applied", "scene": 2})
+            ]
+        );
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -4899,7 +3701,7 @@ async fn production_owner_empty_scene_stays_settled_during_silent_input() {
     );
 
     owner
-        .run(&mut bridge, &test_logger("empty-scene-silent-input").await)
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
     let operations = state.operations.lock().unwrap().clone();
@@ -4922,58 +3724,30 @@ async fn production_owner_empty_scene_stays_settled_during_silent_input() {
     assert_eq!(owner.successful_attempt_audit_for_test().len(), 2);
     assert_eq!(owner.readiness_timeout_count_for_test(), 0);
     assert!(owner.resources_released());
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_submits_new_text_after_idle_without_periodic_redraw() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
-    let server_state = state.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let snapshot = json!({
-            "revision": 1,
-            "native_fresh_render_generations": {"self": 1},
-            "blocks": [block("self:stable", "self", "stable", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":snapshot})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
+    let core_state = state.clone();
+    let core = tokio::spawn(async move {
+        let snapshot = refreshed(scene(1, vec![block("self:stable", "self", "stable", "", true)]), Some(refresh(1)), None);
+        parent.show(snapshot).await;
+        parent.ready().await;
         tokio::time::sleep(Duration::from_millis(3200)).await;
         assert_eq!(
-            server_state.operations.lock().unwrap().as_slice(),
+            core_state.operations.lock().unwrap().as_slice(),
             ["submit:text", "show"]
         );
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":{
-                "revision": 2,
-                "native_fresh_render_generations": {"self": 2},
-                "blocks": [block("self:stable", "self", "new after idle", "", true)]
-            }}).to_string().into(),
-        ))
-        .await
-        .unwrap();
+        parent.show(refreshed(scene(2, vec![block("self:stable", "self", "new after idle", "", true)]), Some(refresh(2)), None)).await;
         wait_for_test_progress("new caption after idle", || {
-            server_state.operations.lock().unwrap().len() == 3
+            core_state.operations.lock().unwrap().len() == 3
         })
         .await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -4985,10 +3759,7 @@ async fn production_owner_submits_new_text_after_idle_without_periodic_redraw() 
     owner.set_readiness_no_progress_timeout_for_test(Duration::from_millis(100));
 
     owner
-        .run(
-            &mut bridge,
-            &test_logger("stable-visible-no-false-stall").await,
-        )
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
     assert_eq!(owner.readiness_timeout_count_for_test(), 0);
@@ -5001,41 +3772,23 @@ async fn production_owner_submits_new_text_after_idle_without_periodic_redraw() 
         state.operations.lock().unwrap().as_slice(),
         ["submit:text", "show", "submit:text", "hide"]
     );
-    server.await.unwrap();
+    core.await.unwrap();
 }
 #[tokio::test]
 async fn cached_frame_rehandoff_reuses_completed_texture_without_fresh_progress_credit() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
-    let server_state = state.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let snapshot = json!({
-            "revision": 1,
-            "native_fresh_render_generations": {"self": 1},
-            "native_fresh_render_targets": {"self": "self:experiment"},
-            "native_quiet_tail_episodes": {
-                "self": {"phase": "final", "generation": 1}
-            },
-            "blocks": [block("self:experiment", "self", "stable", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":snapshot})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
+    let core_state = state.clone();
+    let core = tokio::spawn(async move {
+        let snapshot = refreshed(scene(1, vec![block("self:experiment", "self", "stable", "", true)]), Some(episode(1, "self:experiment", NativeQuietTailPhase::Final, 1)), None);
+        parent.show(snapshot).await;
+        parent.ready().await;
 
         let mut last_submit_count = 0;
         let mut stable_since = tokio::time::Instant::now();
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
-                let submit_count = server_state
+                let submit_count = core_state
                     .operations
                     .lock()
                     .unwrap()
@@ -5051,26 +3804,18 @@ async fn cached_frame_rehandoff_reuses_completed_texture_without_fresh_progress_
                 {
                     break;
                 }
-                tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_millis(5)) => {}
-                    _ = next_owner_message(&mut ws) => {}
-                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
         .await
         .unwrap_or_else(|_| {
             panic!(
                 "cached rehandoff schedule did not become observably quiescent; submissions={last_submit_count} operations={:?}",
-                server_state.operations.lock().unwrap()
+                core_state.operations.lock().unwrap()
             )
         });
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new_with_profile(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -5084,7 +3829,7 @@ async fn cached_frame_rehandoff_reuses_completed_texture_without_fresh_progress_
     );
     owner.set_handoff_experiment_for_test(HandoffExperiment::CachedFrameRehandoff);
     owner
-        .run(&mut bridge, &test_logger("cached-frame-rehandoff").await)
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
     let operations = state.operations.lock().unwrap().clone();
@@ -5125,48 +3870,26 @@ async fn cached_frame_rehandoff_reuses_completed_texture_without_fresh_progress_
         "experimental episode did not expire unsatisfied within its bounded deadline: {retry_audit:?}"
     );
     assert!(owner.resources_released());
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_surviving_peer_transition_never_hides_with_delayed_observation() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
-    let server_state = state.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "blocks": [
+    let core_state = state.clone();
+    let core = tokio::spawn(async move {
+        let first = scene(1, vec![
                 block("self:ending", "self", "self", "", true),
                 block("peer:survives", "peer", "peer", "", true)
-            ]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
+            ]);
+        parent.show(first).await;
+        parent.ready().await;
 
-        let second = json!({
-            "revision": 2,
-            "blocks": [block("peer:survives", "peer", "peer", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":second})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+        let second = scene(2, vec![block("peer:survives", "peer", "peer", "", true)]);
+        parent.show(second).await;
         wait_for_test_progress("surviving-peer-submit", || {
-            server_state
+            core_state
                 .operations
                 .lock()
                 .unwrap()
@@ -5177,13 +3900,8 @@ async fn production_owner_surviving_peer_transition_never_hides_with_delayed_obs
         })
         .await;
         tokio::time::sleep(Duration::from_millis(75)).await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -5196,7 +3914,7 @@ async fn production_owner_surviving_peer_transition_never_hides_with_delayed_obs
     );
 
     owner
-        .run(&mut bridge, &test_logger("surviving-peer-no-hide").await)
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
     assert_eq!(
@@ -5204,7 +3922,7 @@ async fn production_owner_surviving_peer_transition_never_hides_with_delayed_obs
         ["submit:text", "show", "submit:text", "hide"]
     );
     assert!(owner.resources_released());
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[derive(Debug, PartialEq)]
@@ -5251,30 +3969,22 @@ async fn exercise_spatial_scroll_recovery(scheduled_loss: bool) {
     use puripuly_heart_overlay::basic_scroll::Geometry;
     use SpatialReanchorOutcome::{Applied, PoseUnavailable};
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{}", listener.local_addr().unwrap());
+    let (mut pipe, mut parent) = connection();
     let (tx, mut receipts) = tokio::sync::mpsc::unbounded_channel();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        ws.next().await.unwrap().unwrap();
+    let core = tokio::spawn(async move {
         let a = slot_block("self:a", "a", 1, "self", "resident", "", true);
         let b = slot_block("peer:b", "b", 2, "peer", "recovered", "", true);
         let c = slot_block("self:c", "c", 3, "self", "fresh", "", true);
-        let snapshot = |revision, blocks| json!({"type":"snapshot", "payload": {
-            "revision":revision, "calibration":spatial_calibration(), "blocks":blocks
-        }});
-        ws.send(Message::Text(snapshot(1, vec![a.clone()]).to_string().into())).await.unwrap();
-        wait_for_owner_ready(&mut ws).await;
+        let snapshot = |revision, blocks| presentation_snapshot(revision, spatial_calibration(), blocks);
+        parent.show(snapshot(1, vec![a.clone()])).await;
+        parent.ready().await;
         assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(Applied));
         assert!(matches!(receive_tracking(&mut receipts).await, TrackingReceipt::Submit(ids, 0., _) if ids == ["self:a"]));
         let mut update = snapshot(2, vec![a, b.clone()]);
         if scheduled_loss {
-            update["payload"]["native_fresh_render_generations"] = json!({"peer":1});
-            update["payload"]["native_fresh_render_targets"] = json!({"peer":"peer:b"});
+            update = refreshed(update, None, Some(Refresh { target: Some("peer:b"), ..refresh(1) }));
         }
-        ws.send(Message::Text(update.to_string().into())).await.unwrap();
+        parent.show(update).await;
         assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(PoseUnavailable));
         if scheduled_loss {
             assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(PoseUnavailable));
@@ -5284,7 +3994,7 @@ async fn exercise_spatial_scroll_recovery(scheduled_loss: bool) {
         assert!(tokio::time::timeout(Duration::from_millis(240), receipts.recv()).await.is_err(),
             "recovery replayed motion or renewed a retry episode");
 
-        ws.send(Message::Text(snapshot(3, vec![b, c]).to_string().into())).await.unwrap();
+        parent.show(snapshot(3, vec![b, c])).await;
         assert_eq!(receive_tracking(&mut receipts).await, TrackingReceipt::Reanchor(Applied));
         let TrackingReceipt::Submit(ids, shift, start) = receive_tracking(&mut receipts).await else { panic!("missing new arrangement") };
         assert_eq!(ids, ["peer:b", "self:c"]);
@@ -5305,10 +4015,8 @@ async fn exercise_spatial_scroll_recovery(scheduled_loss: bool) {
         }
         assert!(saw_intermediate);
         tokio::time::resume();
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into())).await.unwrap();
-        ws
     });
-    let (mut bridge, initial) = BridgeClient::connect(&manifest).await.unwrap();
+    let initial = pipe.first_scene().await.unwrap().unwrap();
     let mut outcomes = VecDeque::from([Applied, PoseUnavailable]);
     if scheduled_loss { outcomes.push_back(PoseUnavailable); }
     outcomes.extend([Applied, Applied]);
@@ -5319,9 +4027,9 @@ async fn exercise_spatial_scroll_recovery(scheduled_loss: bool) {
     );
     owner.set_caption_motion_for_test(90.);
     owner.set_readiness_no_progress_timeout_for_test(Duration::from_millis(50));
-    let logger = test_logger("tracking-recovery").await;
-    let result = tokio::time::timeout(Duration::from_secs(5), owner.run(&mut bridge, &logger)).await;
-    let _socket = server.await.unwrap();
+    let logger = test_logger();
+    let result = tokio::time::timeout(Duration::from_secs(5), owner.run(&mut pipe, &logger)).await;
+    core.await.unwrap();
     result.expect("owner did not complete shutdown").unwrap();
     assert!(owner.resources_released());
     if scheduled_loss {
@@ -5343,30 +4051,16 @@ async fn production_owner_spatial_scroll_scheduled_loss_recovers_current_scene_w
 
 #[tokio::test]
 async fn production_owner_pose_wait_outlives_no_progress_budget_then_handoffs_same_occupant() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
-    let server_state = state.clone();
+    let core_state = state.clone();
     let pose_available_at = std::time::Instant::now() + Duration::from_millis(800);
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let snapshot = json!({
-            "revision": 1,
-            "calibration": spatial_calibration(),
-            "blocks": [block("self:pose-wait", "self", "tracked", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":snapshot})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+    let core = tokio::spawn(async move {
+        let snapshot = presentation_snapshot(1, spatial_calibration(), vec![block("self:pose-wait", "self", "tracked", "", true)]);
+        parent.show(snapshot).await;
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
-                if server_state
+                if core_state
                     .operations
                     .lock()
                     .unwrap()
@@ -5379,37 +4073,9 @@ async fn production_owner_pose_wait_outlives_no_progress_budget_then_handoffs_sa
         })
         .await
         .expect("initial pose-unavailable reanchor was not attempted");
-        ws.send(Message::Text(
-            json!({"type":"heartbeat"}).to_string().into(),
-        ))
-        .await
-        .unwrap();
-        ws.send(Message::Text(
-            json!({
-                "type":"health_challenge",
-                "challenge_id":2,
-                "overlay_instance_id":"overlay-test",
-                "runtime_generation":1
-            })
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
-        let challenged_status = tokio::time::timeout(Duration::from_secs(1), async {
-            loop {
-                let message = next_owner_message(&mut ws).await;
-                if message["type"] == "owner_status" && message["health_challenge_id"] == 2 {
-                    break message;
-                }
-            }
-        })
-        .await
-        .expect("pose wait stopped servicing challenged status");
-        assert_eq!(challenged_status["classification"], "pose_unavailable");
         tokio::time::sleep(Duration::from_millis(350)).await;
         assert!(
-            !server_state
+            !core_state
                 .operations
                 .lock()
                 .unwrap()
@@ -5418,21 +4084,15 @@ async fn production_owner_pose_wait_outlives_no_progress_budget_then_handoffs_sa
         );
         tokio::time::sleep(Duration::from_millis(550)).await;
         assert!(
-            server_state
+            core_state
                 .operations
                 .lock()
                 .unwrap()
                 .contains(&"submit:text"),
             "current occupant was not handed off after pose recovery"
         );
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -5448,7 +4108,7 @@ async fn production_owner_pose_wait_outlives_no_progress_budget_then_handoffs_sa
     owner.set_readiness_no_progress_timeout_for_test(Duration::from_millis(250));
 
     let result = owner
-        .run(&mut bridge, &test_logger("owner-pose-wait-recovery").await)
+        .run(&mut pipe, &test_logger())
         .await;
     let observed_operations = state.operations.lock().unwrap().clone();
     assert!(
@@ -5471,42 +4131,23 @@ async fn production_owner_pose_wait_outlives_no_progress_budget_then_handoffs_sa
             > 1
     );
     assert!(owner.resources_released());
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_preserves_primary_failure_and_reports_hide_cleanup_failure() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let snapshot = json!({
-            "revision": 1,
-            "blocks": [block("self:cleanup-primary", "self", "visible", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":snapshot})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
-        loop {
-            let message = next_owner_message(&mut ws).await;
-            if message["type"] == "owner_status" && message["classification"] == "terminal_failed" {
-                assert_eq!(message["primary_failure_reason"], "openvr_failed");
-                assert_eq!(message["cleanup_failure_reason"], "openvr_failed");
-                assert_eq!(message["confirmed_hide"], false);
-                break;
-            }
-        }
+    let (mut pipe, mut parent) = connection();
+    let core = tokio::spawn(async move {
+        let snapshot = scene(1, vec![block("self:cleanup-primary", "self", "visible", "", true)]);
+        parent.show(snapshot).await;
+        parent.ready().await;
+        assert_eq!(parent.next().await, json!({"type": "applied", "scene": 1}));
+        let failed = parent.next().await;
+        assert_eq!(failed["reason"], "openvr_failed");
+        assert_eq!(failed["native"]["stage"], "event_process_quit");
+        assert_eq!(failed["cleanup"]["native"]["stage"], "cleanup_hide");
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -5518,10 +4159,7 @@ async fn production_owner_preserves_primary_failure_and_reports_hide_cleanup_fai
     );
 
     let failure = owner
-        .run(
-            &mut bridge,
-            &test_logger("primary-plus-cleanup-failure").await,
-        )
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap_err();
     assert!(
@@ -5529,45 +4167,24 @@ async fn production_owner_preserves_primary_failure_and_reports_hide_cleanup_fai
         "primary terminal cause was replaced: {failure:?}"
     );
     assert!(owner.resources_released());
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_promotes_hide_cleanup_failure_after_successful_shutdown() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let snapshot = json!({
-            "revision": 1,
-            "blocks": [block("self:cleanup-only", "self", "visible", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":snapshot})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        loop {
-            let message = next_owner_message(&mut ws).await;
-            if message["type"] == "owner_status" && message["classification"] == "terminal_failed" {
-                assert_eq!(message["primary_failure_reason"], Value::Null);
-                assert_eq!(message["cleanup_failure_reason"], "openvr_failed");
-                assert_eq!(message["confirmed_hide"], false);
-                break;
-            }
-        }
+    let (mut pipe, mut parent) = connection();
+    let core = tokio::spawn(async move {
+        let snapshot = scene(1, vec![block("self:cleanup-only", "self", "visible", "", true)]);
+        parent.show(snapshot).await;
+        parent.ready().await;
+        parent.leave();
+        assert_eq!(parent.next().await, json!({"type": "applied", "scene": 1}));
+        let failed = parent.next().await;
+        assert_eq!(failed["reason"], "openvr_failed");
+        assert_eq!(failed["native"]["stage"], "cleanup_hide");
+        assert_eq!(failed.get("cleanup"), None);
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -5579,7 +4196,7 @@ async fn production_owner_promotes_hide_cleanup_failure_after_successful_shutdow
     );
 
     let failure = owner
-        .run(&mut bridge, &test_logger("cleanup-only-failure").await)
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap_err();
     assert!(
@@ -5587,191 +4204,7 @@ async fn production_owner_promotes_hide_cleanup_failure_after_successful_shutdow
         "cleanup failure was not terminal: {failure:?}"
     );
     assert!(owner.resources_released());
-    server.await.unwrap();
-}
-
-#[tokio::test]
-async fn production_owner_health_burst_cannot_starve_ready_producer() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let queued = Arc::new(tokio::sync::Notify::new());
-    let server_queued = queued.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "blocks": [block("peer:health-burst", "peer", "text", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        for challenge_id in 1..=64u64 {
-            ws.send(Message::Text(
-                json!({
-                    "type":"health_challenge",
-                    "challenge_id":challenge_id,
-                    "overlay_instance_id":"overlay-test",
-                    "runtime_generation":1
-                })
-                .to_string()
-                .into(),
-            ))
-            .await
-            .unwrap();
-        }
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        server_queued.notify_one();
-        while ws.next().await.is_some() {}
-    });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
-    queued.notified().await;
-    let state = Arc::new(OwnedSubmitterState::default());
-    let mut owner = NativePresentationOwner::new(
-        snapshot,
-        CaptionRenderer::new_for_test().unwrap(),
-        OwnedSubmitterProbe {
-            state: state.clone(),
-            fail_submit: false,
-            fail_on_submission: None,
-            submit_delay: Duration::ZERO,
-        },
-    );
-
-    owner
-        .run(&mut bridge, &test_logger("health-burst-fairness").await)
-        .await
-        .unwrap();
-    assert_eq!(
-        state
-            .operations
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|operation| operation.starts_with("submit"))
-            .count(),
-        1,
-        "health burst starved a ready producer"
-    );
-    drop(bridge);
-    server.await.unwrap();
-}
-
-#[tokio::test]
-async fn production_owner_health_flood_preserves_readiness_budget_and_reports_due_status() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let challenged_statuses = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let server_statuses = challenged_statuses.clone();
-    let sent_challenges = Arc::new(AtomicUsize::new(0));
-    let server_sent_challenges = sent_challenges.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "blocks": [block("peer:health-flood", "peer", "text", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        let (mut sink, mut source) = ws.split();
-        let reader = tokio::spawn(async move {
-            while let Some(Ok(Message::Text(payload))) = source.next().await {
-                let Ok(message) = serde_json::from_str::<Value>(&payload) else {
-                    continue;
-                };
-                if message["type"] == "owner_status" && !message["health_challenge_id"].is_null() {
-                    let mut statuses = server_statuses.lock().unwrap();
-                    if statuses.len() < 4096 {
-                        statuses.push(message);
-                    }
-                }
-            }
-        });
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        for challenge_id in 1..=100_000u64 {
-            if sink
-                .send(Message::Text(
-                    json!({
-                        "type":"health_challenge",
-                        "challenge_id":challenge_id,
-                        "overlay_instance_id":"overlay-test",
-                        "runtime_generation":1
-                    })
-                    .to_string()
-                    .into(),
-                ))
-                .await
-                .is_err()
-            {
-                break;
-            }
-            server_sent_challenges.fetch_add(1, Ordering::SeqCst);
-        }
-        drop(sink);
-        reader.await.unwrap();
-    });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
-    let renderer = CaptionRenderer::new_for_test().unwrap();
-    renderer.set_test_readiness_pending_yields_on_call(1, usize::MAX);
-    let mut owner = NativePresentationOwner::new(
-        snapshot,
-        renderer,
-        OwnedSubmitterProbe {
-            state: Arc::new(OwnedSubmitterState::default()),
-            fail_submit: false,
-            fail_on_submission: None,
-            submit_delay: Duration::ZERO,
-        },
-    );
-    owner.set_readiness_no_progress_timeout_for_test(Duration::from_millis(250));
-
-    let result = tokio::time::timeout(
-        Duration::from_secs(4),
-        owner.run(&mut bridge, &test_logger("health-flood-readiness").await),
-    )
-    .await
-    .expect("health flood starved the readiness deadline");
-    assert_eq!(result.unwrap_err(), RuntimeFailure::ReadinessStalled);
-    drop(bridge);
-    server.await.unwrap();
-    assert!(sent_challenges.load(Ordering::SeqCst) > 32);
-    let statuses = challenged_statuses.lock().unwrap();
-    let max_due_elapsed_ms = statuses
-        .iter()
-        .filter_map(|status| status["due_elapsed_ms"].as_u64())
-        .max()
-        .unwrap_or(0);
-    let observed_truthful_due = statuses.iter().any(|status| {
-        status["classification"] == "due"
-            && status["due_elapsed_ms"]
-                .as_u64()
-                .is_some_and(|elapsed| elapsed >= 5)
-            && status["current_covered_handoff"] == false
-            && status["latest_handoff_revision"].is_null()
-    });
-    assert!(
-        observed_truthful_due,
-        "health responses did not report in-flight due context: count={} max_due_elapsed_ms={max_due_elapsed_ms}",
-        statuses.len()
-    );
+    core.await.unwrap();
 }
 
 #[tokio::test]
@@ -5785,83 +4218,37 @@ async fn production_owner_scene_milestones_do_not_reset_no_progress_or_release_g
 }
 
 async fn exercise_readiness_no_progress_churn(self_scene: bool) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, parent) = connection();
     let churn_sent = Arc::new(AtomicUsize::new(0));
-    let server_churn_sent = churn_sent.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
+    let core_churn_sent = churn_sent.clone();
+    let core = tokio::spawn(async move {
         let first = if self_scene {
-            json!({
-                "revision": 1,
-                "native_fresh_render_generations": {"self": 1, "peer": 1},
-                "native_fresh_render_targets": {"self": "scene:self", "peer": "peer:timeouts"},
-                "native_quiet_tail_episodes": {
-                    "self": {"phase": "stream", "generation": 1},
-                    "peer": {"phase": "final", "generation": 1}
-                },
-                "blocks": [active_self_block("self:milestones", "synthetic source"),
-                    block("peer:timeouts", "peer", "synthetic peer", "", true)]
-            })
+            refreshed(scene(1, vec![active_self_block("self:milestones", "synthetic source"),
+                    block("peer:timeouts", "peer", "synthetic peer", "", true)]), Some(episode(1, "scene:self", NativeQuietTailPhase::Stream, 1)), Some(episode(1, "peer:timeouts", NativeQuietTailPhase::Final, 1)))
         } else {
-            json!({
-                "revision": 1,
-                "native_fresh_render_generations": {"peer": 4},
-                "blocks": [block("peer:timeouts", "peer", "text", "", true)]
-            })
+            refreshed(scene(1, vec![block("peer:timeouts", "peer", "text", "", true)]), None, Some(refresh(4)))
         };
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+        parent.show(first).await;
         tokio::time::sleep(Duration::from_millis(1500)).await;
         let churn_deadline = tokio::time::Instant::now() + Duration::from_secs(3);
         let mut revision = 2_u64;
         while tokio::time::Instant::now() < churn_deadline {
             let text = format!("text-{revision}");
             let snapshot = if self_scene {
-                json!({
-                    "revision": revision,
-                    "native_fresh_render_generations": {"self": 2 * revision - 1, "peer": 1},
-                    "native_fresh_render_targets": {"self": "scene:self", "peer": "peer:timeouts"},
-                    "native_quiet_tail_episodes": {
-                        "self": {"phase": "stream", "generation": 2 * revision - 1},
-                        "peer": {"phase": "final", "generation": 1}
-                    },
-                    "blocks": [active_self_block("self:milestones", &text),
-                        block("peer:timeouts", "peer", "synthetic peer", "", true)]
-                })
+                refreshed(scene(revision, vec![active_self_block("self:milestones", &text),
+                        block("peer:timeouts", "peer", "synthetic peer", "", true)]), Some(episode(2 * revision - 1, "scene:self", NativeQuietTailPhase::Stream, 2 * revision - 1)), Some(episode(1, "peer:timeouts", NativeQuietTailPhase::Final, 1)))
             } else {
-                json!({
-                    "revision": revision,
-                    "native_fresh_render_generations": {"peer": revision},
-                    "blocks": [block("peer:timeouts", "peer", &text, "", true)]
-                })
+                refreshed(scene(revision, vec![block("peer:timeouts", "peer", &text, "", true)]), None, Some(refresh(revision)))
             };
-            if ws
-                .send(Message::Text(
-                    json!({"type":"snapshot","payload":snapshot})
-                        .to_string()
-                        .into(),
-                ))
-                .await
-                .is_err()
-            {
+            if !parent.show(snapshot).await {
                 break;
             }
-            server_churn_sent.fetch_add(1, Ordering::SeqCst);
+            core_churn_sent.fetch_add(1, Ordering::SeqCst);
             revision += 1;
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let renderer = CaptionRenderer::new_for_test().unwrap();
     renderer.set_test_readiness_pending_yields(usize::MAX);
     renderer.set_test_readiness_pending_persists_across_cancellation(true);
@@ -5890,7 +4277,7 @@ async fn exercise_readiness_no_progress_churn(self_scene: bool) {
 
     let failure = tokio::time::timeout(
         Duration::from_millis(4000),
-        owner.run(&mut bridge, &test_logger("readiness-no-progress").await),
+        owner.run(&mut pipe, &test_logger()),
     )
     .await
     .expect("readiness no-progress deadline was starved by snapshot churn")
@@ -5912,6 +4299,8 @@ async fn exercise_readiness_no_progress_churn(self_scene: bool) {
     );
     assert!(owner.runtime().state().snapshot().revision > 10);
     assert!(owner.resources_released());
+    drop(pipe);
+    core.await.unwrap();
     if self_scene {
         assert_eq!(
             owner
@@ -5927,35 +4316,17 @@ async fn exercise_readiness_no_progress_churn(self_scene: bool) {
         assert!(owner.successful_attempt_audit_for_test().is_empty());
         assert!(owner.fresh_retry_schedules_for_test().is_empty());
     }
-    drop(bridge);
-    server.await.unwrap();
 }
 
 #[tokio::test]
-async fn production_owner_non_retry_disconnect_records_active_schedule_teardown() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "native_fresh_render_generations": {"peer": 32},
-            "blocks": [block("peer:disconnect", "peer", "text", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
+async fn production_owner_shutdown_records_active_schedule_teardown() {
+    let (mut pipe, mut parent) = connection();
+    let core = tokio::spawn(async move {
+        let first = refreshed(scene(1, vec![block("peer:disconnect", "peer", "text", "", true)]), None, Some(refresh(32)));
+        parent.show(first).await;
+        parent.ready().await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -5970,18 +4341,8 @@ async fn production_owner_non_retry_disconnect_records_active_schedule_teardown(
         2,
     );
 
-    let failure = owner
-        .run(
-            &mut bridge,
-            &test_logger("disconnect-active-schedule").await,
-        )
-        .await
-        .unwrap_err();
+    owner.run(&mut pipe, &test_logger()).await.unwrap();
 
-    assert!(matches!(
-        failure,
-        RuntimeFailure::RuntimeDisconnected | RuntimeFailure::Bridge(_)
-    ));
     assert_eq!(
         owner
             .fresh_retry_audit_for_test()
@@ -5990,39 +4351,19 @@ async fn production_owner_non_retry_disconnect_records_active_schedule_teardown(
             .count(),
         1
     );
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_slow_submission_has_no_catch_up_and_expires_cleanly() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
-        let first = json!({
-            "revision": 1,
-            "native_fresh_render_generations": {"self": 12},
-            "blocks": [block("self:slow", "self", "text", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type":"snapshot","payload":first})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
-        wait_for_owner_ready(&mut ws).await;
+    let (mut pipe, mut parent) = connection();
+    let core = tokio::spawn(async move {
+        let first = refreshed(scene(1, vec![block("self:slow", "self", "text", "", true)]), Some(refresh(12)), None);
+        parent.show(first).await;
+        parent.ready().await;
         tokio::time::sleep(Duration::from_millis(800)).await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let state = Arc::new(OwnedSubmitterState::default());
     let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
         snapshot,
@@ -6039,7 +4380,7 @@ async fn production_owner_slow_submission_has_no_catch_up_and_expires_cleanly() 
     );
 
     owner
-        .run(&mut bridge, &test_logger("slow-no-catch-up").await)
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
 
@@ -6064,12 +4405,12 @@ async fn production_owner_slow_submission_has_no_catch_up_and_expires_cleanly() 
     );
     assert!(!owner.runtime().redraw_requested());
     assert!(owner.resources_released());
-    server.await.unwrap();
+    core.await.unwrap();
 }
 
 #[tokio::test]
 async fn production_owner_releases_resources_on_terminal_submission_failure() {
-    let (mut bridge, server) = connect_test_bridge().await;
+    let (mut pipe, _parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
     let submitter = OwnedSubmitterProbe {
         state: state.clone(),
@@ -6085,7 +4426,7 @@ async fn production_owner_releases_resources_on_terminal_submission_failure() {
     let retry = owner.retry_handle();
 
     let failure = owner
-        .run(&mut bridge, &test_logger("production-owner-failure").await)
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap_err();
 
@@ -6094,188 +4435,88 @@ async fn production_owner_releases_resources_on_terminal_submission_failure() {
     assert!(!retry.request());
     assert_eq!(state.drops.load(Ordering::SeqCst), 1);
     assert_eq!(state.operations.lock().unwrap().last(), Some(&"hide"));
-    drop(bridge);
-    let _ = server.await.unwrap();
 }
 
 #[tokio::test]
 async fn runtime_cancels_pending_idle_hide_when_new_text_arrives() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
+    let (mut pipe, mut parent) = connection();
+    let core = tokio::spawn(async move {
+        parent.show(scene(1, vec![block("self:1", "self", "hello", "", true)])).await;
 
-        let _ = ws.next().await.unwrap().unwrap();
-        ws.send(Message::Text(
-            json!({
-                "type": "snapshot",
-                "payload": {
-                    "revision": 1,
-                    "calibration": OverlayPresentationCalibration::default(),
-                    "blocks": [block("self:1", "self", "hello", "", true)]
-                }
-            })
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
+        parent.ready().await;
 
-        consume_overlay_ready("idle-hide-cancel", &mut ws).await;
-
-        ws.send(Message::Text(
-            json!({
-                "type": "snapshot",
-                "payload": {
-                    "revision": 2,
-                    "calibration": OverlayPresentationCalibration::default(),
-                    "blocks": []
-                }
-            })
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
+        parent.show(scene(2, vec![])).await;
 
         tokio::time::sleep(Duration::from_millis(250)).await;
 
-        let third = json!({
-            "revision": 3,
-            "calibration": OverlayPresentationCalibration::default(),
-            "blocks": [block("self:2", "self", "back again", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type": "snapshot", "payload": third})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+        let third = scene(3, vec![block("self:2", "self", "back again", "", true)]);
+        parent.show(third).await;
 
         tokio::time::sleep(Duration::from_millis(650)).await;
-
-        ws.send(Message::Text(
-            json!({"type": "shutdown"}).to_string().into(),
-        ))
-        .await
-        .unwrap();
     });
 
-    let logger = test_logger("idle-hide-cancel").await;
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{}", address);
+    let logger = test_logger();
 
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let renderer = CaptionRenderer::new_for_test().unwrap();
     let mut runtime = OverlayRuntime::new(snapshot);
     let mut submitter = RecordingSubmitter::default();
 
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     runtime
-        .run_event_loop(&mut bridge, &renderer, &mut submitter, &logger)
+        .run_event_loop(&mut pipe, &renderer, &mut submitter, &logger)
         .await
         .unwrap();
 
-    server.await.unwrap();
+    core.await.unwrap();
 
     assert!(!submitter.visibility_changes.contains(&false));
 }
 
 #[tokio::test]
 async fn runtime_submits_text_frame_before_revealing_overlay_after_idle_hide() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let submit_progress = Arc::new(SharedSubmitProgress::default());
-    let server_progress = submit_progress.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
+    let core_progress = submit_progress.clone();
+    let core = tokio::spawn(async move {
+        parent.show(scene(1, vec![block("self:1", "self", "hello", "", true)])).await;
 
-        let _ = ws.next().await.unwrap().unwrap();
-        ws.send(Message::Text(
-            json!({
-                "type": "snapshot",
-                "payload": {
-                    "revision": 1,
-                    "calibration": OverlayPresentationCalibration::default(),
-                    "blocks": [block("self:1", "self", "hello", "", true)]
-                }
-            })
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
+        parent.ready().await;
 
-        consume_overlay_ready("idle-hide-submit-before-show", &mut ws).await;
-
-        ws.send(Message::Text(
-            json!({
-                "type": "snapshot",
-                "payload": {
-                    "revision": 2,
-                    "calibration": OverlayPresentationCalibration::default(),
-                    "blocks": []
-                }
-            })
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
+        parent.show(scene(2, vec![])).await;
 
         tokio::time::sleep(Duration::from_millis(650)).await;
 
-        let third = json!({
-            "revision": 3,
-            "calibration": OverlayPresentationCalibration::default(),
-            "blocks": [block("self:2", "self", "visible again", "", true)]
-        });
-        ws.send(Message::Text(
-            json!({"type": "snapshot", "payload": third})
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+        let third = scene(3, vec![block("self:2", "self", "visible again", "", true)]);
+        parent.show(third).await;
 
         wait_for_test_progress("reveal-order-text-submit", || {
-            server_progress.text_submits.load(Ordering::SeqCst) >= 2
+            core_progress.text_submits.load(Ordering::SeqCst) >= 2
         })
         .await;
-
-        ws.send(Message::Text(
-            json!({"type": "shutdown"}).to_string().into(),
-        ))
-        .await
-        .unwrap();
     });
 
-    let logger = test_logger("reveal-order-after-hide").await;
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{}", address);
+    let logger = test_logger();
 
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let renderer = CaptionRenderer::new_for_test().unwrap();
     let mut runtime = OverlayRuntime::new(snapshot);
     let mut submitter = RecordingSubmitter::default();
     submitter.progress = Some(submit_progress);
 
     runtime
-        .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+        .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
         .await
         .unwrap();
     runtime
-        .run_event_loop(&mut bridge, &renderer, &mut submitter, &logger)
+        .run_event_loop(&mut pipe, &renderer, &mut submitter, &logger)
         .await
         .unwrap();
 
-    server.await.unwrap();
+    core.await.unwrap();
 
     let hide_index = submitter
         .operations
@@ -6286,72 +4527,6 @@ async fn runtime_submits_text_frame_before_revealing_overlay_after_idle_hide() {
         &submitter.operations[hide_index + 1..hide_index + 3],
         &["submit:text", "show"]
     );
-}
-
-#[test]
-fn check_startup_contract_reports_current_contract_version() {
-    let output = Command::new(overlay_binary())
-        .arg("--check-startup-contract")
-        .output()
-        .unwrap();
-
-    assert!(output.status.success());
-    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(payload["contract_version"], EXPECTED_CONTRACT_VERSION);
-    assert_eq!(
-        payload["execution_contract"],
-        json!({"version":1,"revision":"r2"})
-    );
-    assert_eq!(
-        payload["native_presentation_retry"],
-        json!({"version":2,"ownership":"exclusive"})
-    );
-    assert_eq!(
-        payload["speaker_identity_presentation"],
-        json!({"version":2,"policy":"immutable_first_readable_style"})
-    );
-    assert!(payload.get("speaker_transition_presentation").is_none());
-}
-
-#[test]
-fn validate_manifest_rejects_old_transition_and_future_contract_versions() {
-    for contract_version in [12, 13, 14, 15, 16, 18] {
-        let manifest = OverlayManifest {
-            contract_version,
-            ..test_manifest()
-        };
-        let error = validate_manifest(&manifest).unwrap_err();
-        assert!(matches!(error, StartupError::ContractMismatch(_)));
-    }
-}
-
-#[tokio::test]
-async fn bridge_auth_failure_preserves_startup_error() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _ = ws.next().await;
-        ws.send(Message::Text(
-            json!({"type": "auth_error"}).to_string().into(),
-        ))
-        .await
-        .unwrap();
-    });
-
-    let manifest = OverlayManifest {
-        bridge_url: format!("ws://{}", address),
-        ..test_manifest()
-    };
-    let error = match BridgeClient::connect(&manifest).await {
-        Err(error) => puripuly_heart_overlay::runtime::startup_error_from_bridge_error(error),
-        Ok(_) => panic!("bridge unexpectedly authenticated"),
-    };
-    server.await.unwrap();
-    assert!(matches!(error, StartupError::BridgeAuth(_)));
-    assert_eq!(error.failure_reason(), "bridge_auth_failed");
-    assert_eq!(error.exit_code(), 12);
 }
 
 #[test]
@@ -6367,8 +4542,9 @@ fn cli_refuses_unknown_arguments() {
 
 #[test]
 fn cli_without_arguments_is_spoken_to_over_standard_input_and_output() {
-    let speak = |lines: &str| {
+    let speak = |lines: &str, environment: &[(&str, &str)]| {
         let mut child = Command::new(overlay_binary())
+            .envs(environment.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -6381,70 +4557,48 @@ fn cli_without_arguments_is_spoken_to_over_standard_input_and_output() {
             .write_all(lines.as_bytes())
             .unwrap();
         let output = child.wait_with_output().unwrap();
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("private-value"));
         (
             output.status.code(),
             String::from_utf8(output.stdout).unwrap(),
         )
     };
+    let start = |contract: u32| {
+        let surface = json!({"kind": "steamvr", "compatibility": false, "log_directory": "logs"});
+        format!("{}\n", json!({"type": "start", "contract": contract, "surface": surface}))
+    };
+    let failed = |reason: &str| format!("{{\"type\":\"failed\",\"reason\":\"{reason}\"}}\n");
 
-    assert_eq!(speak(""), (Some(0), String::new()));
-    let mismatch = r#"{"type":"start","contract":1,"surface":{"kind":"steamvr","compatibility":false,"log_directory":"logs"}}"#;
-    assert_eq!(
-        speak(&format!("{mismatch}\n")),
-        (
-            Some(10),
-            "{\"type\":\"failed\",\"reason\":\"contract_mismatch\"}\n".to_owned()
-        )
-    );
-}
-
-#[test]
-fn cli_emits_startup_failure_event_when_manifest_is_missing() {
-    let missing_path = unique_temp_file("missing-manifest", "json");
-    let output = Command::new(overlay_binary())
-        .arg("--config")
-        .arg(&missing_path)
-        .output()
-        .unwrap();
-
-    assert_eq!(output.status.code(), Some(1));
-    let stderr_events = parse_event_payloads(&output.stderr);
-    assert!(stderr_events
-        .iter()
-        .any(|event| event["type"] == "startup_error"));
+    assert_eq!(speak("", &[]), (Some(0), String::new()));
+    assert_eq!(speak(&start(1), &[]), (Some(10), failed("contract_mismatch")));
+    let handoff = "PURIPULY_OVERLAY_HANDOFF_EXPERIMENT";
+    let quiet_tail = "PURIPULY_OVERLAY_QUIET_TAIL_PROFILE";
+    for environment in [
+        &[(handoff, "private-value")][..],
+        &[(handoff, "cached_frame_rehandoff"), (quiet_tail, "private-value")],
+    ] {
+        assert_eq!(
+            speak(&start(RENDERER_CONTRACT), environment),
+            (Some(1), failed("manifest_invalid"))
+        );
+    }
 }
 
 #[tokio::test]
 async fn submission_return_after_native_wall_is_expired_not_credited() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
+    let (mut pipe, mut parent) = connection();
     let state = Arc::new(OwnedSubmitterState::default());
-    let server_state = state.clone();
-    let server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut ws = accept_async(stream).await.unwrap();
-        let _auth = ws.next().await.unwrap().unwrap();
+    let core_state = state.clone();
+    let core = tokio::spawn(async move {
         for (revision, generation) in [(1, 1), (2, 3)] {
-            let snapshot = json!({
-                "revision": revision,
-                "native_fresh_render_generations": {"self": generation},
-                "native_fresh_render_targets": {"self": "scene:self"},
-                "native_quiet_tail_episodes": {"self": {"phase": "stream", "generation": generation}},
-                "blocks": [active_self_block("self:slow-return", &format!("synthetic {revision}"))]
-            });
-            ws.send(Message::Text(
-                json!({"type":"snapshot","payload":snapshot})
-                    .to_string()
-                    .into(),
-            ))
-            .await
-            .unwrap();
+            let snapshot = refreshed(scene(revision, vec![active_self_block("self:slow-return", &format!("synthetic {revision}"))]), Some(episode(generation, "scene:self", NativeQuietTailPhase::Stream, generation)), None);
+            parent.show(snapshot).await;
             if revision == 1 {
-                wait_for_owner_ready(&mut ws).await;
+                parent.ready().await;
             }
         }
         wait_for_test_progress("late-return-current-submit", || {
-            server_state
+            core_state
                 .operations
                 .lock()
                 .unwrap()
@@ -6454,14 +4608,8 @@ async fn submission_return_after_native_wall_is_expired_not_credited() {
                 >= 2
         })
         .await;
-        ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
     });
-    let mut manifest = test_manifest();
-    manifest.bridge_url = format!("ws://{address}");
-    let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+    let snapshot = pipe.first_scene().await.unwrap().unwrap();
     let mut owner = NativePresentationOwner::new_with_profile(
         snapshot,
         CaptionRenderer::new_for_test().unwrap(),
@@ -6474,7 +4622,7 @@ async fn submission_return_after_native_wall_is_expired_not_credited() {
         QuietTailProfile::P05,
     );
     owner
-        .run(&mut bridge, &test_logger("late-submission-return").await)
+        .run(&mut pipe, &test_logger())
         .await
         .unwrap();
     let audit = owner.fresh_retry_audit_for_test();
@@ -6487,5 +4635,5 @@ async fn submission_return_after_native_wall_is_expired_not_credited() {
     assert_eq!(submissions[1].scene_generation, 2);
     assert!(submissions[1].render_generation > submissions[0].render_generation);
     assert!(owner.resources_released());
-    server.await.unwrap();
+    core.await.unwrap();
 }

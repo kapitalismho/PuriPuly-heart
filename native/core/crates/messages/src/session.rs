@@ -23,8 +23,6 @@ defined_names! {
 inline_names! {
     enum ProtocolErrorCode {
         IncompatibleProtocol = "incompatible_protocol",
-        Unauthorized = "unauthorized",
-        StaleInstance = "stale_instance",
         ClientsUnavailable = "clients_unavailable",
         Stopping = "stopping",
         InvalidMessage = "invalid_message",
@@ -59,12 +57,10 @@ objects! {
         name: String ["minLength": 1, "maxLength": 64],
         version: String ["maxLength": 64],
     }
-    struct Hello ("The first line. token and instance_id are needed only on a port. attend: this is the app's window, and the core must not keep listening without it.") [private] {
+    struct Hello ("The first line. attend: this is the app's window, and the core must not keep listening without it.") [private] {
         protocol: i64,
         client: ClientInfo,
     } optional {
-        token: String,
-        instance_id: String,
         attend: bool,
         feeds: Vec<Feed> ["uniqueItems": true],
     }
@@ -155,12 +151,10 @@ objects! {
     struct Closing {
         reason: ClosingReason,
     }
-    struct LaunchReport ("The line run-headless --attended prints. ready: this process is the core. running: another core already owns these settings. With a port, connect to it there; without one, keep talking on this process's standard input and output.") [private] {
+    struct LaunchReport ("The line run-headless --attended prints. ready: this process is the core. running: another core already owns these settings, and this process carries the lines to it. Either way, keep talking on this process's standard input and output.") [private] {
         state: LaunchPhase,
         protocol: i64,
     } optional {
-        port: u16,
-        token: String,
         instance_id: String,
         reason: String,
         diagnostic_id: String,
@@ -229,8 +223,6 @@ impl LaunchReport {
         Self {
             state,
             protocol: PROTOCOL_VERSION,
-            port: None,
-            token: None,
             instance_id: None,
             reason: None,
             diagnostic_id: None,

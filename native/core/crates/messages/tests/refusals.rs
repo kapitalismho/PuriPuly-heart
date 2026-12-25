@@ -83,8 +83,7 @@ fn first_lines_are_refused_as_python_refuses_them() {
 #[test]
 fn private_text_stays_out_of_debug_output() {
     let command = r#"{"type":"command","id":"0123456789abcdef","name":"text.submit","arguments":{"text":"hidden"}}"#;
-    let hello =
-        r#"{"type":"hello","protocol":2,"token":"hidden","client":{"name":"a","version":"1"}}"#;
+    let hello = r#"{"type":"hello","protocol":2,"client":{"name":"hidden","version":"1"}}"#;
     for line in [command, hello] {
         let shown = format!("{:?}", decode_client_message(line).unwrap());
         assert!(!shown.contains("hidden"), "{shown}");

@@ -9,7 +9,7 @@ import 'ui/fonts.dart';
 
 Future<void> main(List<String> arguments) async {
   if (arguments.firstOrNull == 'run-desktop-overlay') {
-    return runCaptions(arguments);
+    return runCaptions();
   }
   WidgetsFlutterBinding.ensureInitialized();
   final model = AppModel(arguments: arguments);

@@ -49,11 +49,16 @@ impl Files for Installed {
 }
 
 fn start(folder: Option<&Path>) -> GemmaHandle {
-    let program = |name| folder.map_or_else(PathBuf::new, |folder| stand_in::program(folder, name));
+    start_with(folder, "cpu")
+}
+
+fn start_with(folder: Option<&Path>, cpu: &str) -> GemmaHandle {
+    let program =
+        |name: &str| folder.map_or_else(PathBuf::new, |folder| stand_in::program(folder, name));
     puripuly_gemma::start(Setup {
         files: Arc::new(Installed(folder.map(Path::to_owned))),
         programs: Programs {
-            cpu: program("cpu"),
+            cpu: program(cpu),
             vulkan: program("vulkan"),
         },
         data: folder.map_or_else(PathBuf::new, Path::to_owned),
@@ -215,11 +220,30 @@ async fn a_prepared_gemma_stays_only_for_translation() {
     assert!(!seen.contains("second server"), "{seen}");
 }
 
+async fn a_failed_start_stays_told_until_another_service_is_chosen() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let gemma = start_with(Some(folder.path()), "missing");
+    let demand = Demand::new(gemma.clone(), Arc::default());
+    demand.choose(Some(Selection::cpu()));
+    for _ in 0..2 {
+        demand.configure(Arc::default(), true);
+        let failure = demand.prepare(true).await.expect_err("no program");
+        assert_eq!(failure.code, "model_assets.runtime_missing", "{failure}");
+        demand.configure(Arc::default(), false);
+        gemma.vacate(Package::SpeechCuda).await;
+        assert_eq!(gemma.status().stage, Stage::Failed);
+    }
+    demand.choose(None);
+    gemma.vacate(Package::SpeechCuda).await;
+    assert_eq!(gemma.status().stage, Stage::Idle);
+}
+
 #[tokio::main]
 async fn run() {
     gemma_is_asked_for_only_while_needed_whatever_the_order().await;
     a_prepared_gemma_stays_only_for_translation().await;
-    println!("test result: ok. 2 passed");
+    a_failed_start_stays_told_until_another_service_is_chosen().await;
+    println!("test result: ok. 3 passed");
 }
 
 fn main() {

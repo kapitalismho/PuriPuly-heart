@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use puripuly_base::Time;
 use puripuly_local::desk::{
-    Answer, DECODE_LIMIT_MS, Desk, Effect, Event, Heard, JobId, Note, Setup, TenantId, Trouble,
+    Answer, DECODE_LIMIT_MS, Desk, Effect, Event, Heard, JobId, Note, Setup, Stage, TenantId,
+    Trouble,
 };
 use puripuly_local::{Gpu, Model, Place, Route};
 
@@ -26,6 +27,7 @@ enum Input {
     Fetched(bool),
     Works,
     Breaks,
+    RunsOut,
     Exits,
     Wait(u64),
     ToNextWake,
@@ -79,7 +81,7 @@ struct World {
     released: u64,
     looks: bool,
     excused: bool,
-    broken: bool,
+    broken: u8,
     trail: Vec<String>,
 }
 
@@ -113,7 +115,7 @@ impl World {
             released: 0,
             looks: false,
             excused: false,
-            broken: false,
+            broken: 0,
             trail: Vec::new(),
         }
     }
@@ -215,7 +217,7 @@ impl World {
                 }
                 Event::Fetched(ready)
             }
-            Input::Works | Input::Breaks => {
+            Input::Works | Input::Breaks | Input::RunsOut => {
                 let works = input == Input::Works;
                 let child = world.child.as_mut()?;
                 if child.killed {
@@ -239,6 +241,8 @@ impl World {
                             })
                         } else if cancelled {
                             Err(Trouble::new("cancelled"))
+                        } else if input == Input::RunsOut {
+                            Err(Trouble::new("out_of_memory"))
                         } else {
                             Err(Trouble::new("decode_failure"))
                         })
@@ -284,7 +288,7 @@ impl World {
         let time = matches!(input, Input::Wait(_) | Input::ToNextWake);
         let outside = matches!(
             input,
-            Input::Works | Input::Breaks | Input::Exits | Input::Fetched(_)
+            Input::Works | Input::Breaks | Input::RunsOut | Input::Exits | Input::Fetched(_)
         );
         if world.is_held() && !outside && (idle || !time) {
             assert_eq!(closing, stopped, "{trail:?}: a model in use was stopped");
@@ -421,14 +425,6 @@ impl World {
                     child.killed |= kill;
                 }
                 Effect::Opened(tenant) => {
-                    if self
-                        .sitters
-                        .iter()
-                        .flatten()
-                        .all(|sitter| sitter.seat != Seat::Seated)
-                    {
-                        self.broken = false;
-                    }
                     let sitter = self.sitter(tenant).expect("a tenant");
                     assert_eq!(sitter.seat, Seat::Waiting);
                     sitter.seat = Seat::Seated;
@@ -483,19 +479,30 @@ impl World {
                         Answer::Expired => assert!(now.0 >= EXPIRY_MS, "{trail:?}"),
                         Answer::Heard { .. } => {
                             assert_eq!(answered, Some(job));
-                            self.broken = false;
+                            self.broken = 0;
                         }
                     }
                 }
-                Effect::Note(Note::Restarting(_)) => {
-                    assert!(!self.broken, "{trail:?}: restarted twice");
-                    self.broken = true;
+                Effect::Note(Note::Restarting(trouble)) => {
+                    let unread = self.place == Place::Cpu && &*trouble.code == "decode_failure";
+                    let allowed = if unread { 2 } else { 1 };
+                    assert!(self.broken < allowed, "{trail:?}: restarted too often");
+                    let route = self.child.as_ref().map(|child| child.route);
+                    assert!(
+                        route == Some(Route::Cuda) || &*trouble.code != "out_of_memory",
+                        "{trail:?}: started again without memory"
+                    );
+                    self.broken += 1;
                 }
-                Effect::Note(Note::Recovered | Note::GaveUp(_)) => self.broken = false,
+                Effect::Note(Note::Recovered | Note::GaveUp(_)) => self.broken = 0,
                 Effect::Note(_) => {}
             }
         }
         self.excused = false;
+        let serves = |sitter: &Sitter| self.desk.setup() == Some(&setup(self.place, sitter.other));
+        if !self.is_held() && !self.sitters.iter().flatten().any(serves) {
+            self.broken = 0;
+        }
         if let Some(wake) = self.desk.next_wake() {
             assert!(wake > self.now, "{trail:?} would spin");
         }
@@ -627,6 +634,7 @@ fn two_channels_share_one_worker_in_every_order() {
             Input::Off(1, true),
             Input::Works,
             Input::Breaks,
+            Input::RunsOut,
             Input::Exits,
             Input::ToNextWake,
         ],
@@ -634,6 +642,66 @@ fn two_channels_share_one_worker_in_every_order() {
         11,
         120_000,
     );
+}
+
+#[test]
+fn a_model_that_hangs_again_is_given_up_although_its_session_was_replaced() {
+    let gpus: Arc<[Gpu]> = [].into();
+    let mut world = World::new(Place::Gpu);
+    for input in [
+        Input::Open(0, false),
+        Input::Works,
+        Input::Works,
+        Input::Submit(0),
+        Input::Wait(EXPIRY_MS),
+        Input::Leave(0),
+        Input::Open(0, false),
+        Input::ToNextWake,
+    ] {
+        world = world.next(input, &gpus).expect("a step");
+    }
+    assert_eq!(world.now, Time(1 + DECODE_LIMIT_MS));
+    assert!(world.child.as_ref().is_some_and(|child| child.killed));
+    world.opened[0] = 0;
+    for input in [
+        Input::Exits,
+        Input::Works,
+        Input::Submit(0),
+        Input::Wait(EXPIRY_MS),
+        Input::Leave(0),
+        Input::Open(0, false),
+    ] {
+        world = world.next(input, &gpus).expect("a step");
+    }
+    assert!(world.desk.failure().is_none() && world.sitters[0].is_some());
+    world = world.next(Input::ToNextWake, &gpus).expect("a step");
+    let failure = world.desk.failure().map(|trouble| &*trouble.code);
+    assert_eq!(failure, Some("local_decode_timeout"));
+    assert!(world.sitters[0].is_none());
+}
+
+#[test]
+fn unreadable_speech_ends_a_processor_model_at_the_third_sentence_and_a_card_at_the_second() {
+    for (place, last) in [(Place::Cpu, 3), (Place::Gpu, 2)] {
+        let gpus: Arc<[Gpu]> = [].into();
+        let mut world = World::new(place);
+        world = world.next(Input::Open(0, false), &gpus).expect("a step");
+        for sentence in 1..=last {
+            while !matches!(world.desk.stage(), Stage::Ready(_)) {
+                let input = if world.child.as_ref().is_some_and(|child| child.closing) {
+                    Input::Exits
+                } else {
+                    Input::Works
+                };
+                world = world.next(input, &gpus).expect("a step");
+            }
+            world.sitters[0].as_mut().expect("a sitter").asked = 0;
+            for input in [Input::Submit(0), Input::Breaks] {
+                world = world.next(input, &gpus).expect("a step");
+            }
+            assert_eq!(world.sitters[0].is_none(), sentence == last, "{place:?}");
+        }
+    }
 }
 
 #[test]
@@ -676,6 +744,7 @@ fn cuda_gives_way_to_vulkan_in_every_order() {
             Input::Fetched(false),
             Input::Works,
             Input::Breaks,
+            Input::RunsOut,
             Input::Exits,
             Input::ToNextWake,
         ],

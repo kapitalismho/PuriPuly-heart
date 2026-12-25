@@ -10,7 +10,7 @@ use tokio::sync::watch;
 use url::Url;
 
 use crate::Source;
-use crate::broker::{Broker, Question, Started};
+use crate::broker::{Broker, Question};
 use crate::hardware;
 use crate::installation::now;
 use crate::machine::{
@@ -237,7 +237,7 @@ impl<'a> Attempt<'a> {
         }
         let state = state_of(&started.authorization_url)
             .ok_or_else(|| refused("discord_oauth_state_invalid", provider))?;
-        let limit = time_left(&started);
+        let limit = time_left(&started.expires_at, Timestamp::now());
         let url = started.authorization_url;
         self.inner
             .phase(Phase::AuthorizationRequired, Some(url.clone()));
@@ -425,9 +425,9 @@ fn state_of(authorization_url: &str) -> Option<String> {
     states.next().is_none().then_some(state)
 }
 
-fn time_left(started: &Started) -> Duration {
-    let left = started.expires_at.parse::<Timestamp>().ok().map(|until| {
-        let seconds = until.as_second() - Timestamp::now().as_second();
+fn time_left(expires_at: &str, now: Timestamp) -> Duration {
+    let left = expires_at.parse::<Timestamp>().ok().map(|until| {
+        let seconds = until.as_second() - now.as_second();
         seconds.clamp(1, LONGEST_SIGN_IN)
     });
     Duration::from_secs(left.unwrap_or(LONGEST_SIGN_IN).unsigned_abs())
@@ -435,4 +435,41 @@ fn time_left(started: &Started) -> Duration {
 
 fn failure(operation: &str, code: &str, category: FailureCategory) -> Failure {
     Failure::new("managed_auth", operation, code, category)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_lasts_as_long_as_the_broker_allows_but_no_longer_than_five_minutes() {
+        let now = "2026-04-08T06:00:00Z".parse().unwrap();
+        for (expires_at, seconds) in [
+            ("2026-04-08T06:00:45.000Z", 45),
+            ("2026-04-08T15:00:45+09:00", 45),
+            ("2026-04-08T06:10:00.000Z", 300),
+            ("2026-04-08T05:59:00.000Z", 1),
+            ("soon", 300),
+        ] {
+            assert_eq!(
+                time_left(expires_at, now).as_secs(),
+                seconds,
+                "{expires_at}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_authorization_page_carries_exactly_one_state() {
+        for (query, state) in [
+            ("client_id=1&state=a%2Fb", Some("a/b")),
+            ("client_id=1", None),
+            ("state=", None),
+            ("state=a&state=b", None),
+        ] {
+            let address = format!("https://discord.com/oauth2/authorize?{query}");
+            assert_eq!(state_of(&address).as_deref(), state, "{query}");
+        }
+        assert_eq!(state_of("state=a"), None);
+    }
 }

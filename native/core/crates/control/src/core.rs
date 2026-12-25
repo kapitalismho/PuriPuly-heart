@@ -78,6 +78,9 @@ pub(crate) enum Then {
     Recentre,
     ApplyPlacement,
     PutBack(Channel),
+    Translate {
+        by_person: bool,
+    },
 }
 
 pub(crate) struct Replacing<R> {
@@ -503,6 +506,10 @@ impl<R: Runtime> Core<R> {
 
     pub fn ready(&self) -> bool {
         self.service.is_some()
+    }
+
+    pub fn service(&self) -> Option<ServiceConfig> {
+        self.service.clone()
     }
 
     pub fn waits_for_gemma(&self) -> bool {
@@ -1106,10 +1113,24 @@ impl<R: Runtime> Shared<R> {
         if current {
             return End::Completed;
         }
+        if let Then::Translate { by_person } = then {
+            let translating = self.start_translating(by_person);
+            let Some(answer) = self.until_stopped(op, translating).await else {
+                return End::Stopped;
+            };
+            self.look(|core| {
+                if let Some(job) = core.jobs.get_mut(&op) {
+                    job.act = Some(boxed(move |shared: Arc<Self>, _| async move {
+                        Err(shared.once_gemma_runs(answer).await)
+                    }));
+                }
+            });
+            return End::Completed;
+        }
         let work = async {
             let configured = self.activate(renew).await;
             match then {
-                Then::Nothing | Then::PutBack(_) => {}
+                Then::Nothing | Then::PutBack(_) | Then::Translate { .. } => {}
                 Then::Recentre => self.runtime.recentre_captions().await,
                 Then::ApplyPlacement => {
                     let edit = captions::CalibrationEdit::Apply;

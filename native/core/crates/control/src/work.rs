@@ -73,25 +73,39 @@ pub(crate) fn translate<R: Runtime>(on: bool, by_person: bool) -> Plan<R> {
         resource: Resource::Translation,
         on,
     };
-    Plan::act(lane, move |shared: Arc<Shared<R>>| async move {
-        if !on {
-            let failures = shared.set_translating(false).await;
-            return Ok(shared.translation_answer(&failures));
-        }
+    if on {
+        return Plan::change(|held| Edited::save(held.settings.clone()))
+            .then(Then::Translate { by_person })
+            .on(lane);
+    }
+    Plan::act(lane, |shared: Arc<Shared<R>>| async move {
+        let failures = shared.set_translating(false).await;
+        Ok(shared.translation_answer(&failures))
+    })
+}
+
+impl<R: Runtime> Core<R> {
+    fn translates_once_gemma_runs(&self) -> bool {
+        self.translating && self.waits_for_gemma() && !self.settings.uses_direct_voice(Channel::Own)
+    }
+}
+
+impl<R: Runtime> Shared<R> {
+    pub async fn start_translating(self: &Arc<Self>, by_person: bool) -> Answer {
         if by_person {
-            shared.look_at_accounts().await;
-            if let Some(answer) = shared.look(sign_in_needed) {
-                return Ok(answer);
+            self.look_at_accounts().await;
+            if let Some(answer) = self.look(sign_in_needed) {
+                return answer;
             }
         }
-        let direct = shared.look(|core| core.settings.uses_direct_voice(Channel::Own));
+        let direct = self.look(|core| core.settings.uses_direct_voice(Channel::Own));
         let managed =
             |core: &mut Core<R>| service::account(&core.settings.intent.translation.connection);
-        if let Some(account) = shared.look(managed).filter(|_| !direct)
-            && let Err(reason) = shared.prepare_managed().await
+        if let Some(account) = self.look(managed).filter(|_| !direct)
+            && let Err(reason) = self.prepare_managed().await
         {
-            shared.set_translating(false).await;
-            return Ok(shared.look(|core| {
+            self.set_translating(false).await;
+            return self.look(|core| {
                 if core.evidence.managed_key(account) != ManagedKey::Ready {
                     let outcome = Outcome::new(Status::ActionRequired);
                     return outcome.with("action", account.as_str()).into();
@@ -104,20 +118,39 @@ pub(crate) fn translate<R: Runtime>(on: bool, by_person: bool) -> Plan<R> {
                     .with("translation_enabled", core.translating)
                     .with("runtime_ready", core.ready())
                     .into()
-            }));
+            });
         }
-        let settings = shared.look(|core| core.settings.clone());
-        let renewed = shared.renew_service(&settings).await;
-        if renewed.is_err() || !shared.look(|core| core.ready()) {
+        let settings = self.look(|core| core.settings.clone());
+        let renewed = self.renew_service(&settings).await;
+        if renewed.is_err() || !self.look(|core| core.ready()) {
             if let Err(failure) = &renewed {
-                shared.failures.report(failure);
+                self.failures.report(failure);
             }
-            shared.set_translating(false).await;
-            return Ok(shared.look(|core| core.untranslatable()));
+            self.set_translating(false).await;
+            return self.look(|core| core.untranslatable());
         }
-        let failures = shared.set_translating(true).await;
-        Ok(shared.translation_answer(&failures))
-    })
+        let failures = self.set_translating(true).await;
+        self.translation_answer(&failures)
+    }
+
+    pub async fn once_gemma_runs(self: &Arc<Self>, started: Answer) -> Answer {
+        while self.look(|core| core.translates_once_gemma_runs()) {
+            let failure = match self.runtime.prepare_gemma(true).await {
+                Ok(_) => break,
+                Err(failure) if failure.code.ends_with("superseded") => continue,
+                Err(failure) => failure,
+            };
+            let give_up = Plan::act(Lane::Ordered, |shared: Arc<Self>| async move {
+                if shared.look(|core| core.translates_once_gemma_runs()) {
+                    shared.set_translating(false).await;
+                }
+                Ok(Answer::applied())
+            });
+            self.run_own("translation.set", give_up.quiet()).await;
+            return self.gemma_failed(&failure);
+        }
+        started
+    }
 }
 
 fn sign_in_needed<R: Runtime>(core: &mut Core<R>) -> Option<Answer> {
@@ -383,7 +416,7 @@ pub(crate) fn verify_secret<R: Runtime>(name: String, value: String) -> Plan<R> 
 
 pub(crate) fn probe<R: Runtime>(channel: Channel) -> Plan<R> {
     Plan::act(Lane::Free, move |shared: Arc<Shared<R>>| async move {
-        let (settings, ready) = shared.look(|core| (core.settings.clone(), core.ready()));
+        let (settings, service) = shared.look(|core| (core.settings.clone(), core.service()));
         let languages = &settings.intent.languages;
         let (source, targets) = match channel {
             Channel::Own => (
@@ -404,13 +437,16 @@ pub(crate) fn probe<R: Runtime>(channel: Channel) -> Plan<R> {
             .map(|target| (target.to_owned(), TargetProbe::NotStarted))
             .collect();
         for (target, result) in &mut results {
-            *result = if ready {
+            *result = if service.is_some() {
                 shared.probe_target(source, target).await
             } else {
                 TargetProbe::Unavailable {
                     code: "translation_backend_unavailable",
                 }
             };
+            if shared.look(|core| core.service() != service) {
+                *result = TargetProbe::Stale;
+            }
             if *result != TargetProbe::Succeeded {
                 break;
             }

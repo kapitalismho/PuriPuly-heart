@@ -56,3 +56,23 @@ pub(crate) fn recycle(path: &Path, id: FileId) -> bool {
     let result = unsafe { SHFileOperationW(&mut operation) };
     result == 0 && !operation.fAnyOperationsAborted.as_bool()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_took_the_place_of_the_photo_is_not_recycled() {
+        let folder = tempfile::tempdir().unwrap();
+        let [photo, other] = ["photo.png", "other.png"].map(|name| folder.path().join(name));
+        std::fs::write(&photo, b"photo").unwrap();
+        std::fs::write(&other, b"other").unwrap();
+        let id = look(&photo).unwrap().id;
+        std::fs::remove_file(&photo).unwrap();
+        assert!(!recycle(&photo, id));
+        std::fs::rename(&other, &photo).unwrap();
+        assert!(!recycle(&photo, id));
+        assert_eq!(std::fs::read(&photo).unwrap(), b"other");
+        assert!(!recycle(folder.path(), look(folder.path()).unwrap().id));
+    }
+}

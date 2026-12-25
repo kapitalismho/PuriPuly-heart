@@ -1,3 +1,4 @@
+use super::super::calibration::{WristCalibration, WristReference};
 use super::*;
 use serde_json::json;
 const W: f32 = DEFAULT_PHOTO_WIDTH_M;
@@ -59,8 +60,15 @@ impl Fixture {
         let start = Instant::now();
         let mut wrist_base = IDENTITY;
         wrist_base[2][3] = -0.03;
-        let config = TemporaryInteractionConfig {
-            wrist_transform: Some(wrist_base),
+        let config = InteractionConfig {
+            wrist_calibration: Some(WristCalibration {
+                transform: wrist_base,
+                reference: WristReference {
+                    model: "synthetic".into(),
+                    serial: "synthetic".into(),
+                    handgrip_transform: IDENTITY,
+                },
+            }),
             ..Default::default()
         };
         let mut interaction = PhotoInteraction::new(config);
@@ -417,19 +425,6 @@ fn replacement_cancels_grab_retry_keeps_hold_and_failed_icon_never_requests() {
 }
 
 #[test]
-fn temporary_config_rejects_nonrigid_and_nonfinite_values() {
-    assert_eq!(TemporaryInteractionConfig::default().validate(), Ok(()));
-    let mut config = TemporaryInteractionConfig::default();
-    config.grab_m = f32::NAN;
-    assert_eq!(config.validate(), Err(PhotoError::Manifest));
-    config = Default::default();
-    let mut invalid = IDENTITY;
-    invalid[0][0] = 2.0;
-    config.wrist_transform = Some(invalid);
-    assert_eq!(config.validate(), Err(PhotoError::Manifest));
-}
-
-#[test]
 fn loss_role_change_replacement_removal_and_expiry_cancel_every_active_placement() {
     for placement in ["grab", "return", "held"] {
         for interruption in [
@@ -442,8 +437,6 @@ fn loss_role_change_replacement_removal_and_expiry_cancel_every_active_placement
             "deadline",
         ] {
             let mut f = Fixture::new(if placement == "held" { 1 } else { 0 });
-            f.interaction.config.debug_grab_volume = true;
-            f.interaction.config.debug_case_label = Some("Position B\nGrab 8 cm fixed".into());
             f.look();
             assert!(f.step(360, Some(input(true, 0.0))).grab);
             match placement {
@@ -490,8 +483,6 @@ fn loss_role_change_replacement_removal_and_expiry_cancel_every_active_placement
             );
             assert!(frame.icon.is_none(), "{placement}/{interruption}");
             assert!(frame.photo.is_none(), "{placement}/{interruption}");
-            assert!(frame.grab_volume.is_none(), "{placement}/{interruption}");
-            assert!(frame.case_label.is_none(), "{placement}/{interruption}");
             assert!(!frame.grab, "{placement}/{interruption}");
             assert!(!frame.pull, "{placement}/{interruption}");
             if matches!(interruption, "loss" | "roles" | "component") {
@@ -545,7 +536,7 @@ const REFERENCED_RIGHT_HANDGRIP: Transform = [
 ];
 
 fn referenced_center() -> [f32; 3] {
-    let wrist = TemporaryInteractionConfig::default().effective_wrist_transform(REFERENCED_RIGHT_HANDGRIP);
+    let wrist = InteractionConfig::default().effective_wrist_transform(REFERENCED_RIGHT_HANDGRIP);
     column(compose(REFERENCED_RIGHT, wrist), 3)
 }
 
@@ -599,7 +590,7 @@ fn assert_point_close(actual: Transform, expected: Transform) {
 
 fn referenced_fixture(attempt: u64) -> Fixture {
     let mut f = Fixture::new(attempt);
-    f.interaction.config.wrist_transform = None;
+    f.interaction.config.wrist_calibration = None;
     for ms in [0, 50, 150, 350] {
         f.step(ms, Some(referenced_input(false, 0.04)));
     }
@@ -689,148 +680,51 @@ fn common_rigid_motion_of_rotated_references_cannot_authorize_a_request() {
 }
 
 #[test]
-fn default_wrist_moves_with_component_position_but_explicit_matrix_remains_raw() {
-    for explicit in [false, true] {
-        let mut f = Fixture::new(0);
-        let raw_wrist = [
-            [0.268297781, 0.963336027, 0.0, 0.00846656],
-            [0.0, 0.0, 1.0, -0.005],
-            [0.963336027, -0.268297781, 0.0, 0.12473191],
-        ];
-        f.interaction.config = serde_json::from_value(if explicit {
-            json!({"wrist_transform": raw_wrist})
-        } else {
-            json!({})
-        })
-        .unwrap();
-        let mut sample = referenced_input(false, 0.04);
-        let mut floating_wrist = if explicit {
-            raw_wrist
-        } else {
-            compose(sample.right_handgrip, DEFAULT_WRIST)
-        };
-        for row in &mut floating_wrist {
-            row[3] += row[2] * WRIST_FLOAT_M;
-        }
-        for ms in [0, 50, 150, 350] {
-            f.step(ms, Some(sample));
-        }
-        assert_point_close(f.interaction.frame.icon.unwrap().transform, floating_wrist);
-        sample.right_handgrip[0][3] += 0.025;
-        sample.reference_epoch += 1;
-        assert!(f.step(360, Some(sample)).icon.is_none());
-        for ms in [410, 510, 610] {
-            f.step(ms, Some(sample));
-        }
-        let mut expected = floating_wrist;
-        if !explicit {
-            expected[0][3] += 0.025;
-        }
-        assert_point_close(f.interaction.frame.icon.unwrap().transform, expected);
+fn default_wrist_moves_with_component_position() {
+    let mut f = Fixture::new(0);
+    f.interaction.config = InteractionConfig::default();
+    let mut sample = referenced_input(false, 0.04);
+    let mut floating_wrist = compose(sample.right_handgrip, DEFAULT_WRIST);
+    for row in &mut floating_wrist {
+        row[3] += row[2] * WRIST_FLOAT_M;
     }
+    for ms in [0, 50, 150, 350] {
+        f.step(ms, Some(sample));
+    }
+    assert_point_close(f.interaction.frame.icon.unwrap().transform, floating_wrist);
+    sample.right_handgrip[0][3] += 0.025;
+    sample.reference_epoch += 1;
+    assert!(f.step(360, Some(sample)).icon.is_none());
+    for ms in [410, 510, 610] {
+        f.step(ms, Some(sample));
+    }
+    let mut expected = floating_wrist;
+    expected[0][3] += 0.025;
+    assert_point_close(f.interaction.frame.icon.unwrap().transform, expected);
 }
 
 #[test]
-fn explicit_photo_center_override_keeps_its_complete_raw_left_contract() {
-    let mut f = referenced_fixture(1);
-    let explicit = [
-        [0.0, -1.0, 0.0, 0.04],
-        [1.0, 0.0, 0.0, 0.12],
-        [0.0, 0.0, 1.0, -0.08],
-    ];
-    f.interaction.config.photo_transform = Some(explicit);
-    f.step(360, Some(referenced_input(true, 0.04)));
-    let half = f.step(380, Some(referenced_input(true, 0.10))).photo.unwrap();
-    assert_transform_close(half.transform, explicit);
-    assert_eq!(half.alpha, 1.0);
-    assert!((half.width - W * 0.5).abs() < 0.00001);
-    assert!(f.step(400, Some(referenced_input(true, 0.161))).pull);
-    let mut sample = referenced_input(true, 0.161);
-    sample.left[0][3] += 0.2;
-    let full = f.step(530, Some(sample)).photo.unwrap();
-    assert_eq!(full.width, W);
-    assert_eq!(full.alpha, 1.0);
-    assert_transform_close(full.transform, explicit);
-    sample.grip = false;
-    assert!(!f.step(540, Some(sample)).hidden);
-    let half = f.step(4615, Some(sample)).photo.unwrap();
-    assert!((half.alpha - 0.5).abs() < 0.00001);
-    assert!((half.width - W).abs() < 0.00001);
-    assert_transform_close(half.transform, compose(sample.left, explicit));
-    assert!(f.step(4690, Some(sample)).hidden);
-}
-
-#[test]
-fn watch_gate_and_optional_point_override_share_the_sphere() {
+fn the_grab_gate_is_a_sphere_around_the_wrist_point() {
     let radius = 0.10;
-    let volume = true;
-    let label = "Watch candidate\nRadius fixed: 10 cm";
-    let mut evidence = Vec::new();
-    for point_override in [None, Some([0.025, 0.12, 0.04])] {
-        let point = point_override.unwrap_or(column(DEFAULT_WRIST, 3));
-        for direction in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.57735026; 3]] {
-            for (offset, admitted) in [(-0.00001, true), (0.00001, false)] {
-                let mut f = Fixture::new(0);
-                f.interaction.config.wrist_transform = None;
-                f.interaction.config.wrist_handgrip_point_m = point_override;
-                f.interaction.config.grab_m = radius;
-                f.interaction.config.debug_grab_volume = volume;
-                f.interaction.config.debug_case_label = Some(label.into());
-                let mut sample = referenced_input(false, 0.0);
-                let local = f.interaction.config.effective_wrist_transform(sample.right_handgrip);
-                let mut base = DEFAULT_WRIST;
-                for (row, value) in base.iter_mut().zip(point) {
-                    row[3] = value + row[2] * WRIST_FLOAT_M;
-                }
-                let component_point = compose(sample.right_handgrip, base);
-                for i in 0..3 {
-                    assert!((local[i][3] - component_point[i][3]).abs() < 0.000001);
-                    assert!((local[i][2] - component_point[i][2]).abs() < 0.000001);
-                }
-                let center = compose(sample.right, local);
-                let left_point = compose(sample.left, sample.left_handgrip);
-                for i in 0..3 {
-                    sample.head[i][3] = center[i][3] + if i == 2 { 0.5 } else { 0.0 };
-                    sample.left[i][3] += center[i][3] + direction[i] * (radius + offset) - left_point[i][3];
-                }
-                for ms in [0, 50, 150, 350] {
-                    f.step(ms, Some(sample));
-                }
-                let ready = f.interaction.frame;
-                assert_eq!(ready.glow, admitted);
-                assert_eq!(ready.grab_volume.is_some(), volume);
-                assert_eq!(ready.case_label.unwrap().device, sample.right_index);
-                let rings = grab_ring_transforms(local, sample.right, sample.head);
-                let normals = rings.map(|ring| column(compose(sample.right, ring), 2));
-                for i in 0..3 {
-                    for j in 0..3 {
-                        assert!((dot(normals[i], normals[j]) - if i == j { 1.0 } else { 0.0 }).abs() < 0.00001);
-                    }
-                    let world = compose(sample.right, rings[i]);
-                    assert!(distance(world, center) < 0.000001);
-                    assert!(dot(normals[i], subtract(column(sample.head, 3), column(center, 3))) >= -0.000001);
-                    for angle in [0.0_f32, 0.7, 1.9, 3.8] {
-                        let mut p = IDENTITY;
-                        p[0][3] = radius * angle.cos();
-                        p[1][3] = radius * angle.sin();
-                        assert!((distance(compose(world, p), center) - radius).abs() < 0.000001);
-                    }
-                }
-                assert!((grab_ring_width(radius) * GRAB_RING_RADIUS_PX / GRAB_RING_SIZE as f32 - radius).abs() < 0.000001);
-                if admitted && direction == [1.0, 0.0, 0.0] {
-                    evidence.push(json!({
-                        "config": f.interaction.config, "input_head": sample.head,
-                        "raw_right": sample.right, "right_handgrip": sample.right_handgrip,
-                        "raw_left": sample.left, "left_handgrip": sample.left_handgrip,
-                        "world_gate_center_transform": center, "frame": ready,
-                        "padded_ring_width_m": grab_ring_width(radius),
-                        "texture_size": GRAB_RING_SIZE, "centerline_radius_px": GRAB_RING_RADIUS_PX,
-                        "source": "production PhotoInteraction with nonidentity synthetic components; not HMD evidence",
-                    }));
-                }
-                sample.grip = true;
-                assert_eq!(f.step(360, Some(sample)).grab, admitted);
+    for direction in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.57735026; 3]] {
+        for (offset, admitted) in [(-0.00001, true), (0.00001, false)] {
+            let mut f = Fixture::new(0);
+            f.interaction.config.wrist_calibration = None;
+            f.interaction.config.grab_m = radius;
+            let mut sample = referenced_input(false, 0.0);
+            let wrist = f.interaction.config.effective_wrist_transform(sample.right_handgrip);
+            let center = compose(sample.right, wrist);
+            let left_point = compose(sample.left, sample.left_handgrip);
+            for i in 0..3 {
+                sample.head[i][3] = center[i][3] + if i == 2 { 0.5 } else { 0.0 };
+                sample.left[i][3] += center[i][3] + direction[i] * (radius + offset) - left_point[i][3];
             }
+            for ms in [0, 50, 150, 350] {
+                f.step(ms, Some(sample));
+            }
+            assert_eq!(f.interaction.frame.glow, admitted);
+            sample.grip = true;
+            assert_eq!(f.step(360, Some(sample)).grab, admitted);
         }
     }
     for radius in [0.08, 0.10, 0.15] {
@@ -840,128 +734,6 @@ fn watch_gate_and_optional_point_override_share_the_sphere() {
         assert!(f.step(360, Some(input(true, radius))).grab);
         assert!(!f.step(380, Some(input(true, radius + 0.119))).pull);
         assert!(f.step(400, Some(input(true, radius + 0.121))).pull);
-    }
-    if let Some(directory) = std::env::var_os("PURIPULY_PHOTO341_EVIDENCE") {
-        let directory = std::path::PathBuf::from(directory);
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("watch-gate-geometry.json"), serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
-    }
-}
-
-#[test]
-fn diagnostics_stay_wrist_fixed_through_grab_return_hold_and_disappear_on_loss() {
-    let mut f = Fixture::new(1);
-    f.interaction.config.debug_grab_volume = true;
-    f.interaction.config.debug_case_label = Some("Radius 12 cm\nPosition B fixed".into());
-    f.look();
-    for (ms, grip, separation) in [(360, true, 0.0), (380, true, 0.121), (530, true, 0.121), (550, false, 0.121), (625, false, 0.121)] {
-        let mut sample = input(grip, separation);
-        sample.right[0][3] = 0.01 + (ms - 360) as f32 * 0.0001;
-        sample.left[0][3] += sample.right[0][3];
-        let frame = f.step(ms, Some(sample));
-        if ms == 380 { assert!(frame.pull); }
-        if ms == 530 { assert_eq!(frame.photo.unwrap().alpha, 1.0); }
-        for ring in frame.grab_volume.unwrap() {
-            assert_eq!(ring.device, sample.right_index);
-            assert!(distance(compose(sample.right, ring.transform), sample.right) < 0.000001);
-            assert_eq!(ring.alpha, frame.icon.unwrap().alpha);
-        }
-        assert_eq!(frame.case_label.unwrap().device, sample.right_index);
-    }
-    let lost = f.step(650, None);
-    assert!(lost.grab_volume.is_none());
-    assert!(lost.case_label.is_none());
-    let mut default = Fixture::new(0);
-    default.look();
-    assert!(default.interaction.frame.grab_volume.is_none());
-    assert!(default.interaction.frame.case_label.is_none());
-}
-
-#[test]
-fn quiesce_drains_grab_return_hold_and_release_without_admitting_new_grabs() {
-    for phase in ["grab", "return", "held", "release"] {
-        let mut f = Fixture::new(1);
-        f.look();
-        assert!(f.step(360, Some(input(true, 0.0))).grab);
-        if phase != "grab" {
-            assert!(f.step(380, Some(input(true, 0.12))).pull);
-        }
-        if matches!(phase, "held" | "release") {
-            f.step(530, Some(input(true, 0.12)));
-        }
-        if phase == "release" {
-            f.step(550, Some(input(false, 0.12)));
-        }
-        f.interaction.quiesce();
-        assert!(!f.interaction.quiescent(), "{phase}");
-        if phase == "grab" {
-            assert!(f.step(560, Some(input(true, 0.12))).pull);
-        }
-        let held = f.step(580, Some(input(true, 0.12)));
-        if phase != "release" {
-            assert!(held.photo.is_some());
-        }
-        assert!(!f.interaction.quiescent());
-        f.step(600, Some(input(false, 0.12)));
-        assert!(!f.interaction.quiescent());
-        f.step(674, Some(input(false, 0.12)));
-        assert!(!f.interaction.quiescent());
-        f.step(2000, Some(input(false, 0.0)));
-        assert!(!f.interaction.quiescent(), "{phase}");
-        f.step(4825, Some(input(false, 0.0)));
-        assert!(f.interaction.quiescent());
-        assert!(!f.step(4840, Some(input(true, 0.0))).grab);
-        assert!(!f.interaction.quiescent());
-        f.step(4850, None);
-        assert!(f.interaction.quiescent());
-        f.interaction.snapshot(Some(&f.photo), f.start + Duration::from_millis(4860), 5860);
-        assert!(f.interaction.quiescing());
-        f.photo.photo_id = "new-case-repeat".into();
-        f.interaction.snapshot(Some(&f.photo), f.start + Duration::from_millis(4870), 5870);
-        assert!(!f.interaction.quiescing());
-        for ms in [4880, 4930, 5030, 5230] {
-            f.step(ms, Some(input(false, 0.0)));
-        }
-        assert!(f.step(5240, Some(input(true, 0.0))).grab);
-    }
-}
-
-#[test]
-fn quiesce_before_press_blocks_admission_and_loss_cancels_safely() {
-    let mut f = Fixture::new(0);
-    f.look();
-    f.interaction.quiesce();
-    assert!(f.interaction.quiescent());
-    assert!(!f.step(360, Some(input(true, 0.0))).grab);
-    assert!(!f.interaction.quiescent());
-    assert!(!f.step(400, Some(input(true, 0.2))).pull);
-    f.step(420, None);
-    assert!(f.interaction.quiescent());
-    let mut f = Fixture::new(1);
-    f.look();
-    f.step(360, Some(input(true, 0.0)));
-    f.interaction.quiesce();
-    f.step(370, None);
-    assert!(f.interaction.quiescent());
-}
-
-#[test]
-fn ring_planes_face_either_head_side_without_moving_the_sphere() {
-    let sample = referenced_input(false, 0.0);
-    let wrist = TemporaryInteractionConfig::default().effective_wrist_transform(sample.right_handgrip);
-    let world = compose(sample.right, wrist);
-    for side in [-1.0, 1.0] {
-        let mut head = IDENTITY;
-        for i in 0..3 { head[i][3] = world[i][3] + side * [0.2, 0.3, 0.5][i]; }
-        let planes = grab_ring_transforms(wrist, sample.right, head);
-        for plane in planes {
-            assert!(valid_transform(plane));
-            let plane = compose(sample.right, plane);
-            assert!(distance(plane, world) < 0.000001);
-            assert!(dot(column(plane, 2), subtract(column(head, 3), column(world, 3))) > 0.0);
-            let normal = column(plane, 2);
-            assert!((dot(normal, normal) - 1.0).abs() < 0.00001);
-        }
     }
 }
 
@@ -1325,7 +1097,7 @@ fn regrab_during_fade_restores_opacity_and_the_left_hand_can_regrab_too() {
 }
 
 #[test]
-fn presses_away_from_the_photo_or_while_quiescing_never_regrab() {
+fn presses_away_from_the_photo_never_regrab() {
     let mut f = Fixture::new(1);
     let world = placed_photo(&mut f);
     let mut far = world;
@@ -1335,16 +1107,6 @@ fn presses_away_from_the_photo_or_while_quiescing_never_regrab() {
     away.right_grip = true;
     assert!(f.step(1010, Some(away)).photo_world);
     assert!(f.interaction.notes.iter().all(|note| !matches!(note, InteractionNote::PhotoRegrab { .. })));
-    let mut reach = hand_at(world);
-    f.step(1020, Some(reach));
-    f.interaction.quiesce();
-    reach.right_grip = true;
-    assert!(f.step(1030, Some(reach)).photo_world);
-    assert!(f.interaction.notes.iter().all(|note| !matches!(note, InteractionNote::PhotoRegrab { .. })));
-    assert!(!f.interaction.quiescent());
-    reach.right_grip = false;
-    f.step(4600, Some(reach));
-    assert!(f.interaction.quiescent());
 }
 
 #[test]

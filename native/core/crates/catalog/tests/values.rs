@@ -1183,16 +1183,21 @@ fn the_microphone_check_is_answered_as_python_answers_it() {
                     "opened" => (true, vec![]),
                     "quiet" => (true, vec![quiet, quiet]),
                     "loud" => (true, vec![quiet, loud]),
+                    "broken" => (true, vec![quiet, loud, spoken]),
                     _ => (true, vec![quiet, loud, spoken]),
                 };
-                let refused = route == "refused";
+                let failure_code = match route.as_str().unwrap() {
+                    "refused" => Some("source_open_failed"),
+                    "broken" => Some("capture_failed"),
+                    _ => None,
+                };
                 Tried {
                     opened,
                     frames: samples.len() as u32,
                     threshold: (!samples.is_empty()).then_some(0.5),
                     samples,
-                    failure_code: refused.then_some("source_open_failed"),
-                    failure: refused.then(some_failure),
+                    failure_code,
+                    failure: failure_code.map(|_| some_failure()),
                     ..Tried::new(Candidate {
                         host_api: "MME".into(),
                         device: format!("Microphone {index}"),
@@ -1242,7 +1247,10 @@ fn a_recognition_probe_is_answered_as_python_answers_it() {
         chosen.intent.stt.provider = serde_json::from_value(case["provider"].clone()).unwrap();
         chosen.intent.languages.source_language = "ko".into();
         let heard = |result| RecognitionProbe::Heard {
-            provider: "deepgram".into(),
+            provider: case["answer"]["exercised_provider"]
+                .as_str()
+                .unwrap()
+                .into(),
             samples: 19_110,
             rate: 16_000,
             result,

@@ -631,6 +631,39 @@ fn extensions_are_read_asked_and_heard_as_in_python() {
 }
 
 #[test]
+fn the_example_of_an_extension_works() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../docs/http-extensions/examples/mymemory.json");
+    let document = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let extension = Extension::parse(&document).unwrap();
+    assert_eq!(extension.id, "mymemory");
+    let outgoing = exchange(extension.clone(), BTreeMap::new()).unwrap();
+    assert_eq!(outgoing.method.as_str(), "POST");
+    assert_eq!(
+        outgoing.url.as_str(),
+        "https://api.mymemory.translated.net/get"
+    );
+    assert_eq!(
+        outgoing.headers["content-type"],
+        "application/x-www-form-urlencoded"
+    );
+    let fields: BTreeMap<_, _> = url::form_urlencoded::parse(&outgoing.body)
+        .into_owned()
+        .collect();
+    let expected = [("q", "안녕 \"x\" & ~*"), ("langpair", "ko|en"), ("mt", "1")];
+    let expected = expected.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    assert_eq!(fields, BTreeMap::from(expected));
+    let service = ServiceConfig::Extension {
+        extension: Arc::new(extension),
+        secrets: BTreeMap::new(),
+    };
+    let body = json!({"responseData": {"translatedText": "Hello"}});
+    let said = json!({"status": 200, "headers": {}, "body": body.to_string()});
+    let answer = answer::read(&service, &incoming(&said)).unwrap();
+    assert_eq!(answer.text, "Hello");
+}
+
+#[test]
 fn an_extension_folder_is_read_as_in_python() {
     let case = &values("extensions.json")["folder"];
     let directory =

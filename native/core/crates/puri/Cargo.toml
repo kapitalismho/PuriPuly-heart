@@ -28,4 +28,7 @@ uuid.workspace = true
 [dev-dependencies]
 anyhow.workspace = true
 puripuly-catalog.workspace = true
+puripuly-network.workspace = true
 quint-connect = "=0.1.2"
+tempfile.workspace = true
+url = "2"

@@ -12,6 +12,7 @@ struct Secrets {
     bearer: Regex,
     openai: Regex,
     url_login: Regex,
+    personal_path: Regex,
 }
 
 static SECRETS: LazyLock<Secrets> = LazyLock::new(|| {
@@ -21,12 +22,16 @@ static SECRETS: LazyLock<Secrets> = LazyLock::new(|| {
             r"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
         ),
         assignment: pattern(concat!(
-            r"(?i)\b(api[_-]?key|authorization|password|private[_-]?key|secret|session[_-]?token|token)\b",
-            r#"["']?\s*[:=]\s*["']?(?:Bearer\s+[A-Za-z0-9._~+\-/]{8,}|[^\s"',;}]+)"#,
+            r"(?i)\b([a-z0-9_-]*?(?:api[_-]?key|authorization|password|private[_-]?key|secret|token))\b",
+            r#"\\*["']?\s*[:=]\s*\\*["']?(?:Bearer\s+[A-Za-z0-9._~+\-/]{8,}|[^\s"',;}]+)"#,
         )),
         bearer: pattern(r"(?i)\bBearer\s+[A-Za-z0-9._~+\-/]{8,}"),
         openai: pattern(r"\bsk-[A-Za-z0-9][A-Za-z0-9._-]{8,}\b"),
         url_login: pattern(r"(?i)\b([a-z][a-z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@"),
+        personal_path: pattern(concat!(
+            r"(?i)[a-z]:(?:\\+|/+)(?:Users|Documents and Settings)(?:\\+|/+)",
+            r#"(?:[^\\/:*?"<>|\r\n]+(?:\\+|/+))*[^\s\\/:*?"'<>|,;]*"#,
+        )),
     }
 });
 
@@ -59,7 +64,8 @@ pub(crate) fn secrets(text: &str) -> Cow<'_, str> {
     let text = replace(text, &SECRETS.assignment, named);
     let text = replace(text, &SECRETS.bearer, "Bearer [redacted]");
     let text = replace(text, &SECRETS.openai, MARKER);
-    replace(text, &SECRETS.url_login, login)
+    let text = replace(text, &SECRETS.url_login, login);
+    replace(text, &SECRETS.personal_path, MARKER)
 }
 
 fn replace<'a>(text: Cow<'a, str>, pattern: &Regex, with: impl Replacer) -> Cow<'a, str> {
@@ -80,6 +86,15 @@ mod tests {
             ("Bearer abcdefgh12", "Bearer [redacted]"),
             ("use sk-abcdefghijk now", "use [redacted] now"),
             ("https://me:pw@host/x", "https://[redacted]@host/x"),
+            (
+                "access_token=runtime-access refreshToken: \"runtime-refresh\" idToken=x-1",
+                "access_token=[redacted] refreshToken=[redacted]\" idToken=[redacted]",
+            ),
+            (r"C:\Users\Alice\a.exe, D:/b.exe", "[redacted], D:/b.exe"),
+            (
+                r#"{"detail":"C:\\Users\\Kim Min Ji\\App Data\\a.exe is missing"}"#,
+                r#"{"detail":"[redacted] is missing"}"#,
+            ),
             ("nothing here\r\nat all ", "nothing here\nat all"),
         ] {
             assert_eq!(conversation(spoken).text, logged);

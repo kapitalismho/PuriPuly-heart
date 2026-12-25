@@ -43,8 +43,10 @@ fn main() {
         an_unreadable_key_keeps_the_route().await;
         a_folder_made_again_is_watched_again().await;
         the_numbers_belong_to_the_chosen_route().await;
+        only_the_newest_photo_since_it_is_on_is_offered().await;
+        a_new_key_takes_back_the_offer().await;
     });
-    println!("8 photo process checks passed");
+    println!("10 photo process checks passed");
 }
 
 fn append(path: &Path, line: &str) {
@@ -155,6 +157,8 @@ impl AccessTokens for SignedOut {
 
 struct World {
     folder: tempfile::TempDir,
+    settings: Settings,
+    secrets: SecretStore,
     asked: Arc<Mutex<Vec<Value>>>,
     saved: Arc<Mutex<State>>,
     photos: PhotoHandle,
@@ -198,10 +202,10 @@ impl World {
         places.fonts = folder.path().join("no-fonts");
         fs::write(&places.fonts, "").unwrap();
         let photos = start(Setup {
-            settings,
+            settings: settings.clone(),
             saved: PhotoState::default(),
             keeper,
-            secrets,
+            secrets: secrets.clone(),
             http: HttpClients::new(),
             managed: None,
             chatgpt: Arc::new(SignedOut),
@@ -213,6 +217,8 @@ impl World {
         assert_eq!(photos.status(false).await.route, Some("custom"));
         Self {
             folder,
+            settings,
+            secrets,
             asked,
             saved,
             photos,
@@ -324,7 +330,7 @@ async fn serve(listener: TcpListener, asked: Arc<Mutex<Vec<Value>>>) {
 
 async fn answer(mut stream: TcpStream, asked: Arc<Mutex<Vec<Value>>>) {
     let mut request = Vec::new();
-    let body = loop {
+    let (authorization, body) = loop {
         if stream.read_buf(&mut request).await.unwrap() == 0 {
             return;
         }
@@ -335,13 +341,14 @@ async fn answer(mut stream: TcpStream, asked: Arc<Mutex<Vec<Value>>>) {
         let length = head.split("content-length: ").nth(1).unwrap();
         let length: usize = length.lines().next().unwrap().parse().unwrap();
         if request.len() >= end + 4 + length {
-            break request.split_off(end + 4);
+            let key = head.split("authorization: ").nth(1);
+            let key = key.and_then(|key| key.lines().next()).unwrap_or_default();
+            break (key.to_owned(), request.split_off(end + 4));
         }
     };
-    asked
-        .lock()
-        .unwrap()
-        .push(serde_json::from_slice(&body).unwrap());
+    let mut body: Value = serde_json::from_slice(&body).unwrap();
+    body["authorization"] = authorization.into();
+    asked.lock().unwrap().push(body);
     let chunk = json!({"choices": [{"delta": {"content": ANSWER}, "finish_reason": "stop"}]});
     let answer = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {chunk}\n\ndata: [DONE]\n\n"
@@ -489,5 +496,77 @@ async fn an_unreadable_key_keeps_the_route() {
     assert_eq!(world.photos.status(false).await.route, Some("custom"));
     world.act("pull");
     world.until("one.png", PhotoPhase::Completed).await;
+    world.close().await;
+}
+
+async fn only_the_newest_photo_since_it_is_on_is_offered() {
+    let mut world = World::new("qwen3-vl").await;
+    let configure = async |world: &mut World, enabled| {
+        world.settings.photo.enabled = enabled;
+        world.photos.configure(world.settings.clone());
+        world.photos.status(false).await;
+        sleep(Duration::from_millis(300)).await;
+    };
+    configure(&mut world, false).await;
+    let off = world.take("off.png");
+    configure(&mut world, true).await;
+    append(&off, "more");
+    sleep(Duration::from_millis(300)).await;
+    let one = world.take("one.png");
+    world.until("one.png", PhotoPhase::Offer).await;
+    fs::copy(&one, one.with_file_name("copy.png")).unwrap();
+    world.until("copy.png", PhotoPhase::Offer).await;
+    fs::remove_file(one.with_file_name("copy.png")).unwrap();
+    let first = world.until("copy.png", PhotoPhase::Offer).await;
+    world.take("copy.png");
+    world
+        .when(|| {
+            let photo = world.shown().pop()??;
+            (photo.path == first.path && photo.photo_id != first.photo_id).then_some(())
+        })
+        .await;
+
+    let batch = world.folder.path().join("batch");
+    fs::create_dir(&batch).unwrap();
+    for name in ["c.png", "b.png", "a.png"] {
+        fs::write(batch.join(name), b"a photo").unwrap();
+        sleep(Duration::from_millis(20)).await;
+    }
+    fs::rename(&batch, world.folder.path().join("pictures/VRChat/batch")).unwrap();
+    world.until("a.png", PhotoPhase::Offer).await;
+    sleep(Duration::from_millis(300)).await;
+    let mut offered: Vec<_> = world
+        .shown()
+        .into_iter()
+        .flatten()
+        .map(|photo| photo.path.rsplit(['/', '\\']).next().unwrap().to_owned())
+        .collect();
+    offered.dedup();
+    assert_eq!(offered, ["one.png", "copy.png", "a.png"]);
+    world.close().await;
+}
+
+async fn a_new_key_takes_back_the_offer() {
+    let world = World::new("qwen3-vl").await;
+    let save = async |key: &str| {
+        let key = key.to_owned().into();
+        world.secrets.set("photo_api_key", key).await.unwrap();
+        world.photos.access_changed();
+    };
+    save("first").await;
+    world.photos.status(false).await;
+    world.take("one.png");
+    world.until("one.png", PhotoPhase::Offer).await;
+    save("second").await;
+    world
+        .when(|| world.shown().pop()?.is_none().then_some(()))
+        .await;
+    world.take("two.png");
+    world.until("two.png", PhotoPhase::Offer).await;
+    world.act("pull");
+    world.until("two.png", PhotoPhase::Completed).await;
+    let key = |body: &Value| body["authorization"].clone();
+    let keys: Vec<_> = world.asked.lock().unwrap().iter().map(key).collect();
+    assert_eq!(keys, ["bearer second"]);
     world.close().await;
 }

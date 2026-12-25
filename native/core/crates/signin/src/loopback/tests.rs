@@ -15,13 +15,7 @@ async fn open(loopback: &str, query: &str) -> (u16, String) {
 }
 
 fn anywhere(service: Service) -> Loopback {
-    let listener = exclusive(0).unwrap();
-    Loopback {
-        service,
-        port: listener.local_addr().unwrap().port(),
-        listener,
-        page: page::render("en").into(),
-    }
+    Loopback::bind_first(service, &[0], "en").unwrap()
 }
 
 #[tokio::test]
@@ -52,6 +46,29 @@ async fn refuses_what_was_not_asked_for(service: Service) {
     let returned = waiting.await.unwrap();
     assert_eq!(returned.answer.as_deref(), Ok("a/b c"));
     assert_eq!(returned.client_id.as_deref(), Some("me"));
+}
+
+#[tokio::test]
+async fn the_next_registered_address_is_used_when_a_port_is_taken() {
+    let registered: [(Service, &[u16], &str); 3] = [
+        (Service::ChatGpt, &[1455, 1456, 1457, 0], "/auth/callback"),
+        (
+            Service::Discord,
+            &[62187, 62188, 62189],
+            "/discord/callback",
+        ),
+        (Service::OpenRouter, &[3000], "/callback"),
+    ];
+    for (service, ports, path) in registered {
+        assert_eq!((service.ports(), service.path()), (ports, path));
+    }
+    let holder = anywhere(Service::Discord);
+    let taken = holder.port();
+    let next = Loopback::bind_first(Service::Discord, &[taken, 0], "en").unwrap();
+    assert_ne!(next.port(), taken);
+    let uri = format!("http://127.0.0.1:{}/discord/callback", next.port());
+    assert_eq!(next.redirect_uri(), uri);
+    assert!(Loopback::bind_first(Service::Discord, &[taken], "en").is_err());
 }
 
 #[tokio::test]

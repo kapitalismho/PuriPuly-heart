@@ -350,6 +350,8 @@ impl World {
     }
 
     fn happens(&mut self, event: Event) {
+        let before = self.current();
+        let ticks = matches!(event, Event::Tick);
         let mut effects = self
             .machine
             .on_event(self.now, event)
@@ -401,7 +403,21 @@ impl World {
                     assert!(quota.used > self.used && quota.used <= 20);
                     self.used = quota.used;
                 }
-                Effect::Release { capture, .. } => {
+                Effect::Release {
+                    capture,
+                    translated,
+                } => {
+                    let known = before.is_some_and(|(photo, _, phase)| {
+                        photo == number(capture.photo)
+                            && matches!(
+                                phase,
+                                PhotoPhase::Completed
+                                    | PhotoPhase::CompletedCorrected
+                                    | PhotoPhase::Partial
+                            )
+                    });
+                    assert_eq!(translated, known);
+                    assert!(!ticks || self.now >= capture.offered_until.after(590_000));
                     assert!(self.released.insert(number(capture.photo)));
                 }
                 Effect::Show => {

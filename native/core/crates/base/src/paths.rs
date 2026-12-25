@@ -48,3 +48,14 @@ pub fn shared_data() -> PathBuf {
         .map(|root| root.join("src").join("puripuly_heart").join("data"))
         .unwrap_or(installed)
 }
+
+pub fn onnx_runtime() -> PathBuf {
+    const FILE: &str = "onnxruntime.dll";
+    let installed = executable_directory().join(FILE);
+    if installed.is_file() {
+        return installed;
+    }
+    checkout()
+        .map(|root| root.join("build").join("onnxruntime").join(FILE))
+        .unwrap_or(installed)
+}

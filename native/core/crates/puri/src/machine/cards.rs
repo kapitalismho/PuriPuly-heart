@@ -250,7 +250,7 @@ impl Offer {
         let mut told = json!({
             "status": self.state.as_str(),
             "offer_id": self.id,
-            "displayed": true,
+            "displayed": self.displayed,
             "clicked": self.clicked,
         });
         if self.state == ReportState::Sent {

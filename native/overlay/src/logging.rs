@@ -68,11 +68,8 @@ pub struct OverlayLogger {
 }
 
 impl OverlayLogger {
-    pub async fn open(_log_dir: impl AsRef<std::path::Path>) -> io::Result<Self> {
-        Ok(Self::from_streams(
-            Box::new(std::io::stdout()),
-            Box::new(std::io::stderr()),
-        ))
+    pub fn open() -> Self {
+        Self::from_streams(Box::new(io::stdout()), Box::new(io::stderr()))
     }
 
     pub async fn warn(&self, message: impl AsRef<str>) -> io::Result<()> {
@@ -81,14 +78,6 @@ impl OverlayLogger {
 
     pub async fn error(&self, message: impl AsRef<str>) -> io::Result<()> {
         self.log_line("ERROR", message.as_ref())
-    }
-
-    pub async fn emit_stdout_event(&self, payload: &Value) -> io::Result<()> {
-        let result = self.write_reliable(true, format!("EVENT {payload}")).await;
-        if result.is_err() {
-            increment_saturating(&self.reliable_delivery_failures);
-        }
-        result
     }
 
     pub async fn emit_stderr_event(&self, payload: &Value) -> io::Result<()> {
@@ -481,7 +470,7 @@ mod tests {
     use super::*;
     use std::process::{Command, Stdio};
     use std::sync::atomic::AtomicBool;
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::Duration;
 
     #[derive(Clone, Default)]
     struct RecordingSink {
@@ -509,14 +498,6 @@ mod tests {
         }
     }
 
-    fn unique_log_dir(name: &str) -> std::path::PathBuf {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or(Duration::ZERO)
-            .as_nanos();
-        std::env::temp_dir().join(format!("puripuly-heart-overlay-logger-{name}-{nonce}"))
-    }
-
     async fn wait_for_bytes(sink: &RecordingSink, minimum: usize) {
         tokio::time::timeout(Duration::from_millis(100), async {
             while sink.bytes().len() < minimum {
@@ -525,17 +506,6 @@ mod tests {
         })
         .await
         .unwrap();
-    }
-
-    #[tokio::test]
-    async fn overlay_logger_does_not_create_dedicated_log_file() {
-        let log_dir = unique_log_dir("no-file");
-        let log_path = log_dir.join("puripuly_heart_overlay.log");
-
-        let logger = OverlayLogger::open(&log_dir).await.unwrap();
-        logger.warn("hello").await.unwrap();
-
-        assert!(!log_path.exists());
     }
 
     #[tokio::test]
@@ -649,7 +619,7 @@ mod tests {
         assert!(logger.dropped_records() >= 1);
 
         let event_result = logger
-            .emit_stdout_event(&serde_json::json!({"type": "overlay_ready"}))
+            .emit_stderr_event(&serde_json::json!({"type": "failed"}))
             .await;
         assert_eq!(event_result.unwrap_err().kind(), io::ErrorKind::TimedOut);
         assert_eq!(logger.reliable_delivery_failures(), 1);
@@ -767,7 +737,7 @@ mod tests {
         if let Ok(stream) = std::env::var("PURIPULY_LOG_PIPE_CHILD") {
             let runtime = tokio::runtime::Runtime::new().unwrap();
             runtime.block_on(async {
-                let logger = OverlayLogger::open(std::env::temp_dir()).await.unwrap();
+                let logger = OverlayLogger::open();
                 let payload = "x".repeat(MAX_LOG_RECORD_BYTES - 32);
                 for _ in 0..=DIAGNOSTIC_QUEUE_CAPACITY {
                     if stream == "stdout" {

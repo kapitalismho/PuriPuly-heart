@@ -629,11 +629,8 @@ enum FailureReason {
   bridgeFailed("bridge_failed"),
   renderFailed("render_failed"),
   openvrFailed("openvr_failed"),
-  runtimeDisconnected("runtime_disconnected"),
   stopped("stopped"),
-  shutdownCleanupFailed("shutdown_cleanup_failed"),
   windowRevealLost("window_reveal_lost"),
-  windowBoundsFailed("window_bounds_failed"),
   windowConfigurationFailed("window_configuration_failed"),
   runtimeCrashed("runtime_crashed"),
   unknown("unknown");

@@ -643,9 +643,6 @@ impl Machine {
                 lane.tail = 0;
             }
         }
-        if resumed {
-            self.prepare(now, effects);
-        }
         self.last_sound = Some(now);
         if voiced {
             self.burst += u64::from(!self.speaking);

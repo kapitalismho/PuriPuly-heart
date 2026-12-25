@@ -241,7 +241,7 @@ async fn warm_connections_are_asked_together_and_follow_the_readiness_and_the_si
     );
     translator.keep_ready(Readiness::Active);
     service
-        .until("six are ready", |heard| heard.open == 6)
+        .until("six are ready", |heard| heard.ready == 6)
         .await;
     translator.translate(plain()).await.unwrap();
     service

@@ -12,6 +12,7 @@ const LONGEST_MS: u64 = 30_000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Input {
+    Prepare,
     Speak,
     Hush,
     Mute,
@@ -126,7 +127,10 @@ impl Talk {
         }
         let news = |lane, news| Event::Lane { lane, news };
         let event = match input {
-            Input::Speak | Input::Hush | Input::MutedZeros if self.stopped => return None,
+            Input::Prepare | Input::Speak | Input::Hush | Input::MutedZeros if self.stopped => {
+                return None;
+            }
+            Input::Prepare => Event::Prepare,
             Input::Speak => {
                 talk.pieces += 1.0;
                 talk.spoke = Some(talk.now);
@@ -221,6 +225,12 @@ impl Talk {
             }
         };
         talk.happens(event);
+        if matches!(input, Input::Hush | Input::MutedZeros) {
+            assert!(
+                talk.lanes() <= self.lanes(),
+                "a session was opened without speech"
+            );
+        }
         for (index, connection) in talk.connections.iter().enumerate() {
             let named = matches!(input, Input::Break(broken) if broken == index);
             let rested = named && self.turn.voice.is_none() && !connection.failed;
@@ -240,6 +250,13 @@ impl Talk {
         }
         talk.check();
         Some(talk)
+    }
+
+    fn lanes(&self) -> usize {
+        self.connections
+            .iter()
+            .filter(|connection| connection.live.is_some())
+            .count()
     }
 
     fn pass(&mut self, milliseconds: u64) {
@@ -449,6 +466,7 @@ impl Write for Fingerprint {
 fn explore(first: Talk, depth: usize, waits: &[u64]) {
     let targets = first.connections.len();
     let mut inputs = vec![
+        Input::Prepare,
         Input::Speak,
         Input::Hush,
         Input::Mute,

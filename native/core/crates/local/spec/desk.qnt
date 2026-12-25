@@ -76,10 +76,13 @@ module desk {
     else if (s.repairing) s.giveUp()
     else { ...s, repairing: true, avoided: s.avoided or s.cuda }
 
-  pure def failRunning(s: Core): Core = {
-    val answer = if (s.withdrawn) s else s.tellTo("failed", s.running)
-    answer.idle().broke()
-  }
+  pure def answerFailed(s: Core): Core =
+    if (s.withdrawn) s.idle() else s.tellTo("failed", s.running).idle()
+
+  pure def failRunning(s: Core): Core = s.answerFailed().broke()
+
+  pure def runOut(s: Core): Core =
+    if (s.cuda or not(s.asks())) s.failRunning() else s.answerFailed().giveUp()
 
   pure def cannotStart(s: Core): Core =
     if (s.phase == "loading" and s.cuda) { ...s, avoided: true } else { ...s, looks: false }.giveUp()
@@ -100,11 +103,9 @@ module desk {
     else { ...s.tell("spawn vulkan"), cuda: false }.load()
   }
 
-  pure def seat(s: Core): Core = {
-    val fresh = if (s.somebody(Set("seated")) or not(s.asks())) s else { ...s, repairing: false }
-    fresh.eachChannel((t, who) =>
+  pure def seat(s: Core): Core =
+    s.eachChannel((t, who) =>
       if (t.seats.get(who) == "waiting") { ...t.tellTo("opened", who), seats: t.seats.set(who, "seated") } else t)
-  }
 
   pure def answerRelease(s: Core, what: str): Core =
     if (s.releasing) { ...s.tell(what), releasing: false } else s
@@ -116,7 +117,12 @@ module desk {
       running: s.queue.head().who, left: DECODE, queue: s.queue.tail(),
     }
 
-  pure def settle(rest: Core, hasNvidia: bool): Core =
+  pure def settle(before: Core, hasNvidia: bool): Core = {
+    val after = before.takeUp(hasNvidia)
+    { ...after, repairing: after.repairing and after.needs() }
+  }
+
+  pure def takeUp(rest: Core, hasNvidia: bool): Core =
     if (rest.phase == "stuck") rest.sendAway().answerRelease("kept")
     else if (rest.phase == "empty") {
       if (rest.asks()) rest.begin(false, hasNvidia)
@@ -310,6 +316,12 @@ module desk {
     happens(c.quiet().failRunning().stop(), false, "", false),
   }
 
+  action workerRunsOut = all {
+    c.phase == "ready",
+    c.runs(),
+    happens(c.quiet().runOut().stop(), false, "", false),
+  }
+
   action workerExits = all {
     lives,
     val after =
@@ -327,12 +339,12 @@ module desk {
 
   action step = any {
     sessionOpens, sentenceEnds, sessionCloses, channelGoesOff, userDeletes, appLooks, workerFinds, filesCome, workerLoads,
-    workerRefuses, workerAnswers, workerCancels, workerFails, workerExits, timePasses,
+    workerRefuses, workerAnswers, workerCancels, workerFails, workerRunsOut, workerExits, timePasses,
   }
 
   action busyStep = any {
     sessionOpens, sentenceEnds, sessionCloses, channelGoesOff, userDeletes, appLooks, workerFinds, workerLoads, workerAnswers,
-    workerCancels, workerFails,
+    workerCancels, workerFails, workerRunsOut,
     all { Set("stopping", "dying").contains(c.phase), workerExits },
   }
 

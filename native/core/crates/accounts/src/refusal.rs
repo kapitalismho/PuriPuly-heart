@@ -447,3 +447,36 @@ impl ReleaseTrouble {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use puripuly_network::TransportError;
+
+    use super::*;
+
+    #[test]
+    fn a_person_is_told_what_kept_the_request_from_arriving() {
+        let retry = "discord_auth.error.retry";
+        for (error, qq, discord) in [
+            (TransportError::Timeout, "network_timeout", retry),
+            (TransportError::Tls, "network_tls", retry),
+            (TransportError::Proxy, "network_proxy", retry),
+            (TransportError::Network, "network_network", retry),
+            (
+                TransportError::Misconfigured("invalid_proxy"),
+                "network_configuration",
+                "discord_auth.error.network_configuration",
+            ),
+        ] {
+            let qq = format!("qq_auth.error.{qq}");
+            for (source, id) in [(Source::Qq, qq.as_str()), (Source::Discord, discord)] {
+                let causes = Causes {
+                    request: Some(Rejection::transport("issue", error, true)),
+                    ..Causes::default()
+                };
+                let refusal = Refusal::of(Goal::SignIn(source), Trouble::Request, causes);
+                assert_eq!(refusal.message.unwrap().id, id, "{error:?}");
+            }
+        }
+    }
+}

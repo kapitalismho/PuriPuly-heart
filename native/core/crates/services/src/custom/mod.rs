@@ -30,7 +30,7 @@ const BETA: HeaderName = HeaderName::from_static("openai-beta");
 const OFFICIAL_RATE: usize = 24_000;
 const LIVE_TRANSCRIBE: &str = "gpt-live-transcribe";
 const CONNECTING: Duration = Duration::from_secs(5);
-const FAREWELL: Duration = Duration::from_secs(5);
+const FAREWELL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Dialect {
@@ -99,7 +99,6 @@ impl Custom {
             url,
             headers: self.headers().ok_or_else(unusable)?,
             fields: offline::fields(&self.settings.model, spoken(source), &extra),
-            within: offline::ANSWERING,
         })
     }
 

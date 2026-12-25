@@ -1,5 +1,4 @@
 use std::collections::VecDeque;
-use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,20 +8,17 @@ use futures_util::FutureExt;
 use serde_json::json;
 use puripuly_messages::renderer::Surface;
 use thiserror::Error;
-use tokio::io::{self, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::time::{sleep_until, Instant};
 
 use crate::basic_scroll::{CaptionOutput, Geometry, MAX_MOTION_HZ};
-use crate::bridge::{BridgeClient, BridgeError, BridgeIncoming, OverlayBridgeEvent};
 use crate::frame_cycle::{FrameCycleResult as FrameCycleOutcome, FrameProgress};
 use crate::logging::OverlayLogger;
-use crate::manifest::{
-    load_manifest, resolve_handoff_experiment_from_env, resolve_quiet_tail_profile_from_env,
-    validate_manifest, HandoffExperiment, OverlayManifest, QuietTailProfile,
-    EXPECTED_CONTRACT_VERSION,
+use crate::pipe::{Incoming, OwnerStatus, Pipe, PipeError};
+use crate::quiet_tail::{
+    resolve_handoff_experiment_from_env, resolve_quiet_tail_profile_from_env, HandoffExperiment,
+    QuietTailProfile,
 };
-use crate::pipe::Pipe;
 use crate::openvr::{
     perform_startup_preflight, OpenVrEventClass, OpenVrOverlay, OpenVrRuntimeEvent,
     OpenVrStartupPreflightError, OverlayFrameSubmitter, RuntimeStopReason, SpatialReanchorOutcome,
@@ -43,11 +39,11 @@ use crate::retry_episode::{
     FreshSchedule as NativeFreshSchedule, RetryEpisodes, RetryIntent,
     RETRY_AUDIT_CAPACITY as NATIVE_FRESH_AUDIT_CAPACITY,
 };
-use crate::runtime_diagnostics::{project_owner_status, NativeFailure, OwnerStatusInput};
+use crate::runtime_diagnostics::NativeFailure;
 use crate::spatial_policy::{SpatialDiagnostic, SpatialReanchorPolicy};
 use crate::state::{
     NativeQuietTailEpisode, NativeQuietTailPhase, OverlayPresentationBlockVariant,
-    OverlayPresentationSnapshot, OverlayPrivateNotice, OverlaySlot, OverlayState,
+    OverlayPresentationSnapshot, OverlaySlot, OverlayState,
 };
 use crate::turn_motion::SmoothScene;
 
@@ -59,19 +55,15 @@ use caption_scroll::LiveTurns;
 
 const EMPTY_OVERLAY_HIDE_DELAY: Duration = Duration::from_millis(500);
 const GPU_READINESS_OWNER_TIMEOUT: Duration = Duration::from_millis(50);
-const MAX_IGNORED_MESSAGES_BEFORE_READINESS_POLL: usize = 8;
 const MAX_OPENVR_EVENTS_PER_TURN: usize = 8;
 const OPENVR_EVENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
-const PRIVATE_NOTICE_MAX_TTL_MS: u64 = 86_400_000;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum StartupError {
-    #[error("manifest invalid: {0}")]
-    Manifest(String),
+    #[error("start invalid: {0}")]
+    Start(String),
     #[error("contract mismatch: {0}")]
     ContractMismatch(String),
-    #[error("bridge auth failed: {0}")]
-    BridgeAuth(String),
     #[error("SteamVR/OpenVR runtime is not installed")]
     SteamVrNotInstalled,
     #[error("SteamVR is not running")]
@@ -90,14 +82,12 @@ pub enum StartupError {
     ReadinessFailed,
     #[error("GPU readiness native failure: {0}")]
     ReadinessNative(NativeFailure),
-    #[error("runtime bridge failed: {0}")]
-    RuntimeBridge(String),
+    #[error("runtime pipe failed: {0}")]
+    RuntimePipe(String),
     #[error("runtime render failed: {0}")]
     RuntimeRender(NativeFailure),
     #[error("runtime OpenVR failed: {0}")]
     RuntimeOpenVr(NativeFailure),
-    #[error("runtime disconnected before ready")]
-    RuntimeDisconnected,
     #[error("runtime stopped before ready")]
     RuntimeStopped,
     #[error("GPU readiness made no progress")]
@@ -110,7 +100,6 @@ impl StartupError {
     pub fn exit_code(&self) -> i32 {
         match self {
             Self::ContractMismatch(_) => 10,
-            Self::BridgeAuth(_) => 12,
             Self::SteamVrNotInstalled
             | Self::SteamVrNotRunning
             | Self::HmdNotFound
@@ -123,11 +112,7 @@ impl StartupError {
             | Self::ReadinessStalled
             | Self::RuntimeRender(_)
             | Self::RuntimeOpenVr(_) => 21,
-            Self::Manifest(_)
-            | Self::Other(_)
-            | Self::RuntimeBridge(_)
-            | Self::RuntimeDisconnected
-            | Self::RuntimeStopped => 1,
+            Self::Start(_) | Self::Other(_) | Self::RuntimePipe(_) | Self::RuntimeStopped => 1,
         }
     }
 
@@ -146,9 +131,8 @@ impl StartupError {
 
     fn reason(&self) -> &'static str {
         match self {
-            Self::Manifest(_) => "manifest_invalid",
+            Self::Start(_) => "manifest_invalid",
             Self::ContractMismatch(_) => "contract_mismatch",
-            Self::BridgeAuth(_) => "bridge_auth_failed",
             Self::SteamVrNotInstalled => "steamvr_not_installed",
             Self::SteamVrNotRunning => "steamvr_not_running",
             Self::HmdNotFound => "hmd_not_found",
@@ -159,10 +143,9 @@ impl StartupError {
             Self::ReadinessFailed => "gpu_query_failed",
             Self::ReadinessNative(_) => "gpu_query_failed",
             Self::ReadinessStalled => "gpu_stalled",
-            Self::RuntimeBridge(_) => "bridge_failed",
+            Self::RuntimePipe(_) => "bridge_failed",
             Self::RuntimeRender(_) => "render_failed",
             Self::RuntimeOpenVr(_) => "openvr_failed",
-            Self::RuntimeDisconnected => "runtime_disconnected",
             Self::RuntimeStopped => "stopped",
             Self::Other(_) => "unknown",
         }
@@ -171,12 +154,10 @@ impl StartupError {
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum RuntimeFailure {
-    #[error("runtime disconnected")]
-    RuntimeDisconnected,
     #[error("runtime stopped")]
     Stopped,
-    #[error("runtime bridge error: {0}")]
-    Bridge(String),
+    #[error("runtime pipe error: {0}")]
+    Pipe(String),
     #[error("renderer draw failed: {0}")]
     Render(NativeFailure),
     #[error("openvr submit failed: {0}")]
@@ -207,35 +188,16 @@ impl RuntimeFailure {
 
     fn reason(&self) -> &'static str {
         match self {
-            Self::RuntimeDisconnected => "runtime_disconnected",
             Self::Stopped => "stopped",
             Self::ReadinessTimedOut => "gpu_readiness_late",
             Self::ReadinessCancelled => "gpu_readiness_cancelled",
             Self::ReadinessFailed => "gpu_query_failed",
             Self::ReadinessStalled => "gpu_stalled",
             Self::ReadinessNative(_) => "gpu_query_failed",
-            Self::Bridge(_) => "bridge_failed",
+            Self::Pipe(_) => "bridge_failed",
             Self::Render(_) => "render_failed",
             Self::OpenVr(_) => "openvr_failed",
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct ReadinessStatusContext {
-    due_started_at: Option<Instant>,
-    recovering: bool,
-}
-
-impl ReadinessStatusContext {
-    fn due_elapsed_ms(self) -> u64 {
-        self.due_started_at
-            .map(|started| {
-                Instant::now()
-                    .saturating_duration_since(started)
-                    .as_millis() as u64
-            })
-            .unwrap_or(0)
     }
 }
 
@@ -288,21 +250,10 @@ pub struct PresentationRuntime {
     handoff_experiment: HandoffExperiment,
     retained_frame: Option<RetainedFrame>,
     spatial_pose_unavailable: bool,
-    readiness_status_context: ReadinessStatusContext,
     last_renderer_degradation: Option<RendererDegradationSummary>,
-    diagnostic_dropped: u64,
-    reliable_delivery_failures: u64,
     scroll: Option<SmoothScene>,
     prepared_scroll: Option<PreparedScroll>,
     scroll_cadence: Duration,
-    private_notice: Option<ActivePrivateNotice>,
-    last_private_notice_revision: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ActivePrivateNotice {
-    text: String,
-    expires_at: Instant,
 }
 
 #[derive(Clone, Debug)]
@@ -331,7 +282,6 @@ struct RetainedFrame {
     backend: PresentationBackend,
     openvr_adapter_identity: crate::presentation::AdapterIdentity,
     renderer_adapter_identity: crate::presentation::AdapterIdentity,
-    private_notice: Option<String>,
     content_identity: u64,
 }
 
@@ -345,7 +295,6 @@ impl PartialEq for RetainedFrame {
             && self.backend == other.backend
             && self.openvr_adapter_identity == other.openvr_adapter_identity
             && self.renderer_adapter_identity == other.renderer_adapter_identity
-            && self.private_notice == other.private_notice
             && self.content_identity == other.content_identity
     }
 }
@@ -427,15 +376,10 @@ impl PresentationRuntime {
             spatial_pose_unavailable: false,
             handoff_experiment: HandoffExperiment::Off,
             retained_frame: None,
-            readiness_status_context: ReadinessStatusContext::default(),
             last_renderer_degradation: None,
-            diagnostic_dropped: 0,
-            reliable_delivery_failures: 0,
             scroll: None,
             prepared_scroll: None,
             scroll_cadence: Duration::ZERO,
-            private_notice: None,
-            last_private_notice_revision: 0,
         };
         if runtime.state.seed_snapshot(&snapshot) {
             runtime.redraw_requested = true;
@@ -513,140 +457,40 @@ impl PresentationRuntime {
         }
     }
 
-    pub fn private_notice_revision(&self) -> u64 {
-        self.last_private_notice_revision
-    }
-
-    pub fn visible_private_notice_text(&self) -> Option<&str> {
-        self.visible_private_notice_text_at(Instant::now())
-    }
-
-    fn visible_private_notice_text_at(&self, now: Instant) -> Option<&str> {
-        self.private_notice
-            .as_ref()
-            .filter(|notice| now < notice.expires_at)
-            .map(|notice| notice.text.as_str())
-    }
-
-    fn next_notice_due(&self) -> Option<Instant> {
-        self.private_notice.as_ref().map(|notice| notice.expires_at)
-    }
-
-    fn apply_private_notice(&mut self, notice: OverlayPrivateNotice) -> bool {
-        if self.stopped || notice.revision <= self.last_private_notice_revision {
-            return false;
-        }
-        self.last_private_notice_revision = notice.revision;
-        let now = Instant::now();
-        let previous_visible = self
-            .visible_private_notice_text_at(now)
-            .map(str::to_owned);
-        let next = (notice.ttl_ms > 0)
-            .then(|| notice.single_line_text())
-            .flatten()
-            .map(|text| {
-                let ttl_ms = notice.ttl_ms.min(PRIVATE_NOTICE_MAX_TTL_MS);
-                ActivePrivateNotice {
-                    text,
-                    expires_at: now + Duration::from_millis(ttl_ms),
-                }
-            });
-        let next_visible = next.as_ref().map(|notice| notice.text.clone());
-        self.private_notice = next;
-        if previous_visible != next_visible {
-            self.redraw_requested = true;
-            self.pending_presentation_causes.insert(PresentationCause {
-                kind: PresentationCauseKind::PrivateNotice,
-                channel: None,
-                trigger_generation: Some(notice.revision),
-            });
-        }
-        true
-    }
-
-    fn expire_private_notice(&mut self, now: Instant) -> bool {
-        let expired = self
-            .private_notice
-            .as_ref()
-            .is_some_and(|notice| now >= notice.expires_at);
-        if !expired {
-            return false;
-        }
-        self.private_notice = None;
-        self.redraw_requested = true;
-        self.pending_presentation_causes.insert(PresentationCause {
-            kind: PresentationCauseKind::PrivateNotice,
-            channel: None,
-            trigger_generation: Some(self.last_private_notice_revision),
-        });
-        true
-    }
-
-    async fn emit_owner_status(
+    fn log_status(
         &self,
-        bridge: &mut BridgeClient,
-        health_challenge_id: Option<u64>,
-        due_elapsed_ms: u64,
+        pipe: &mut Pipe,
         recovering: bool,
         terminal_failed: bool,
         due_active: bool,
-        primary_failure_reason: Option<&'static str>,
-        cleanup_failure_reason: Option<&'static str>,
-    ) -> Result<(), RuntimeFailure> {
-        let latest_handoff_revision = self
-            .last_presentation_correlation
-            .map(|correlation| correlation.scene_generation);
+    ) {
         let has_drawable_text = self.has_drawable_text();
-        let projection = project_owner_status(OwnerStatusInput {
-            overlay_instance_id: bridge.overlay_instance_id(),
-            runtime_generation: bridge.runtime_generation(),
-            health_challenge_id,
-            latest_applied_revision: self.state.snapshot().revision,
-            latest_handoff_revision,
-            desired_visible: self.desires_overlay_visible(|| has_drawable_text),
+        let desired_visible = self.desires_overlay_visible(|| has_drawable_text);
+        let classification = if terminal_failed {
+            "terminal_failed"
+        } else if self.spatial_pose_unavailable {
+            "pose_unavailable"
+        } else if recovering {
+            "recovering"
+        } else if due_active {
+            "due"
+        } else if has_drawable_text {
+            "healthy_idle"
+        } else if self.first_texture_submitted
+            && !desired_visible
+            && self.runtime_visibility_observed == Some(false)
+        {
+            "intentional_hidden"
+        } else {
+            "no_drawable_content"
+        };
+        pipe.log_status(OwnerStatus {
+            classification,
+            desired_visible,
             observed_runtime_visible: self.runtime_visibility_observed,
             steamvr_scene_app: self.steamvr_scene_app.map(SteamVrSceneApp::as_str),
             steamvr_version: self.steamvr_version.as_deref(),
-            has_drawable_text,
-            first_texture_submitted: self.first_texture_submitted,
-            spatial_pose_unavailable: self.spatial_pose_unavailable,
-            due_elapsed_ms,
-            recovering,
-            terminal_failed,
-            due_active,
-            in_flight_stage: self
-                .presentation_diagnostics
-                .records()
-                .back()
-                .map(|record| record.stage),
-            primary_failure_reason,
-            cleanup_failure_reason,
-            diagnostic_dropped: self.diagnostic_dropped,
-            reliable_delivery_failures: self.reliable_delivery_failures,
         });
-        bridge
-            .status(&projection.payload)
-            .await
-            .map_err(|error| RuntimeFailure::Bridge(error.to_string()))
-    }
-
-    async fn emit_readiness_health_status(
-        &self,
-        bridge: &mut BridgeClient,
-        health_challenge_id: u64,
-    ) -> Result<(), RuntimeFailure> {
-        let status = self.readiness_status_context;
-        self.emit_owner_status(
-            bridge,
-            Some(health_challenge_id),
-            status.due_elapsed_ms(),
-            status.recovering,
-            false,
-            status.due_started_at.is_some(),
-            None,
-            None,
-        )
-        .await
     }
 
     fn has_accepted_due_work(&self) -> bool {
@@ -715,7 +559,6 @@ impl PresentationRuntime {
         &self,
         blocks: &[CaptionBlock],
         presentation: &CaptionPresentation,
-        private_notice: Option<&str>,
         backend: PresentationBackend,
         openvr_adapter_identity: crate::presentation::AdapterIdentity,
         renderer_adapter_identity: crate::presentation::AdapterIdentity,
@@ -728,7 +571,6 @@ impl PresentationRuntime {
             && self.retained_frame.as_ref().is_some_and(|retained| {
                 retained.scene_generation == self.state.snapshot().revision
                     && retained.blocks.as_slice() == blocks
-                    && retained.private_notice.as_deref() == private_notice
                     && !retained.frame.is_fully_transparent()
                     && retained.frame.sampled_shift() == 0.
                     && (self.scroll.is_none() || self.prepared_scroll.as_ref().is_some_and(|p|
@@ -760,7 +602,7 @@ impl PresentationRuntime {
                 summary.heuristic_layout_fallbacks,
             ))
             .await
-            .map_err(|error| RuntimeFailure::Bridge(error.to_string()))
+            .map_err(|error| RuntimeFailure::Pipe(error.to_string()))
     }
 
     fn record_visibility_request(
@@ -790,26 +632,7 @@ impl PresentationRuntime {
         );
     }
 
-    pub async fn handle_event(&mut self, event: OverlayBridgeEvent) -> Result<(), RuntimeFailure> {
-        match event {
-            OverlayBridgeEvent::Shutdown => {
-                self.shutdown_presentation();
-                Ok(())
-            }
-        }
-    }
-
-    pub async fn handle_bridge_loss_for_test(&mut self) -> Result<(), RuntimeFailure> {
-        let was_ready = self.ready;
-        self.shutdown_presentation();
-        if was_ready {
-            Err(RuntimeFailure::RuntimeDisconnected)
-        } else {
-            Ok(())
-        }
-    }
-
-    fn shutdown_presentation(&mut self) {
+    pub fn shutdown_presentation(&mut self) {
         self.stopped = true;
         self.redraw_requested = false;
         self.hide_deadline = None;
@@ -821,54 +644,18 @@ impl PresentationRuntime {
         self.presentation_diagnostics.shutdown();
         self.last_presentation_correlation = None;
         self.last_presentation_backend = None;
-        self.private_notice = None;
         self.pending_presentation_causes = PresentationCauses::default();
     }
 
-    pub async fn emit_ready(
-        &mut self,
-        bridge: &mut BridgeClient,
-        logger: &OverlayLogger,
-    ) -> Result<(), RuntimeFailure> {
-        let ready_event = json!({
-            "type": "overlay_ready",
-            "overlay_instance_id": bridge.overlay_instance_id(),
-            "runtime_generation": bridge.runtime_generation(),
-            "capabilities": {
-                "execution_contract": {
-                    "version": 1,
-                    "revision": "r2"
-                },
-                "native_presentation_retry": {
-                    "version": 2,
-                    "ownership": "exclusive"
-                },
-                "speaker_identity_presentation": {
-                    "version": 2,
-                    "policy": "immutable_first_readable_style"
-                }
-            }
-        });
-        bridge
-            .ready(&ready_event)
-            .await
-            .map_err(|error| RuntimeFailure::Bridge(error.to_string()))?;
-        bridge
-            .announce(logger, &ready_event)
-            .await
-            .map_err(|error| RuntimeFailure::Bridge(error.to_string()))?;
-        self.ready = true;
-        Ok(())
-    }
 
     pub async fn submit_frame_if_needed<S: OverlayFrameSubmitter>(
         &mut self,
         renderer: &CaptionRenderer,
         openvr: &mut S,
-        bridge: &mut BridgeClient,
+        pipe: &mut Pipe,
         logger: &OverlayLogger,
     ) -> Result<(), RuntimeFailure> {
-        self.submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, false)
+        self.submit_frame_if_needed_with_timing(renderer, openvr, pipe, logger, false)
             .await
             .map(|_| ())
     }
@@ -876,7 +663,7 @@ impl PresentationRuntime {
     async fn wait_for_producer(
         &mut self,
         renderer: &CaptionRenderer,
-        bridge: &mut BridgeClient,
+        pipe: &mut Pipe,
         preemptible: bool,
         handoff: Option<(PresentationCorrelation, PresentationBackend)>,
     ) -> Result<Option<FrameCycleOutcome>, RuntimeFailure> {
@@ -892,38 +679,15 @@ impl PresentationRuntime {
         });
         let mut preempted = None;
         let outcome = if preemptible {
-            let deadline = started + GPU_READINESS_OWNER_TIMEOUT;
-            let mut ignored = 0;
-            loop {
-                tokio::select! {
-                    biased;
-                    message = bridge.next_message() => {
-                        match message {
-                            Ok(BridgeIncoming::HealthChallenge(challenge)) => {
-                                self.emit_readiness_health_status(bridge, challenge.challenge_id).await?;
-                            }
-                            Ok(BridgeIncoming::Heartbeat) => {}
-                            other => {
-                                preempted = Some(other);
-                                cancellation.cancel();
-                                break readiness.as_mut().now_or_never()
-                                    .unwrap_or(ReadinessOutcome::Cancelled);
-                            }
-                        }
-                        if Instant::now() >= deadline {
-                            break ReadinessOutcome::TimedOut;
-                        }
-                        ignored += 1;
-                        if ignored == MAX_IGNORED_MESSAGES_BEFORE_READINESS_POLL {
-                            ignored = 0;
-                            if let Some(done) = readiness.as_mut().now_or_never() {
-                                break done;
-                            }
-                        }
-                    }
-                    _ = sleep_until(deadline) => break ReadinessOutcome::TimedOut,
-                    done = &mut readiness => break done,
+            tokio::select! {
+                biased;
+                message = pipe.next() => {
+                    preempted = Some(message);
+                    cancellation.cancel();
+                    readiness.as_mut().now_or_never().unwrap_or(ReadinessOutcome::Cancelled)
                 }
+                _ = sleep_until(started + GPU_READINESS_OWNER_TIMEOUT) => ReadinessOutcome::TimedOut,
+                done = &mut readiness => done,
             }
         } else {
             readiness.await
@@ -950,7 +714,7 @@ impl PresentationRuntime {
         &mut self,
         renderer: &CaptionRenderer,
         openvr: &mut S,
-        bridge: &mut BridgeClient,
+        pipe: &mut Pipe,
         logger: &OverlayLogger,
         preemptible: bool,
     ) -> Result<FrameCycleOutcome, RuntimeFailure> {
@@ -958,7 +722,7 @@ impl PresentationRuntime {
             if self.scroll.is_some() && self.visibility_request_pending != Some(false) {
                 self.handle_hide_deadline(openvr).await?;
             }
-            if let Some(preempted) = self.wait_for_producer(renderer, bridge, preemptible, None).await? {
+            if let Some(preempted) = self.wait_for_producer(renderer, pipe, preemptible, None).await? {
                 return Ok(preempted);
             }
         }
@@ -972,7 +736,7 @@ impl PresentationRuntime {
         let mut recompose = false;
         loop {
             if let Some(outcome) = self.try_submit_frame(
-                renderer, openvr, bridge, logger, preemptible, recompose,
+                renderer, openvr, pipe, logger, preemptible, recompose,
             ).await? {
                 return Ok(outcome);
             }
@@ -984,17 +748,12 @@ impl PresentationRuntime {
         &mut self,
         renderer: &CaptionRenderer,
         openvr: &mut S,
-        bridge: &mut BridgeClient,
+        pipe: &mut Pipe,
         logger: &OverlayLogger,
         preemptible: bool,
         recompose: bool,
     ) -> Result<Option<FrameCycleOutcome>, RuntimeFailure> {
         let prepare_started = Instant::now();
-        self.expire_private_notice(prepare_started);
-        let private_notice = self
-            .visible_private_notice_text_at(prepare_started)
-            .map(str::to_owned);
-        renderer.set_private_notice(private_notice.as_deref());
         let mut expires_at = self.prepared_scroll.as_ref().and_then(|p| p.turns.next_expiry());
         let retired = expires_at.is_some_and(|end| end <= prepare_started);
         if retired {
@@ -1047,7 +806,6 @@ impl PresentationRuntime {
             && self.retained_frame_matches(
                 &blocks,
                 &presentation,
-                private_notice.as_deref(),
                 presentation_backend,
                 openvr_adapter_identity,
                 renderer_adapter_identity,
@@ -1058,17 +816,8 @@ impl PresentationRuntime {
             .as_ref()
             .filter(|_| cached_rehandoff)
             .map(|retained| retained.content_identity)
-            .or_else(|| {
-                let base = self
-                    .prepared_scroll
-                    .as_ref()
-                    .map(|prepared| prepared.content_identity)
-                    .unwrap_or_else(|| frame_content_identity(&blocks, &presentation));
-                Some(content_identity_with_notice(
-                    base,
-                    private_notice.as_deref(),
-                ))
-            });
+            .or_else(|| self.prepared_scroll.as_ref().map(|prepared| prepared.content_identity))
+            .or_else(|| Some(frame_content_identity(&blocks, &presentation)));
         let handoff_mode = if cached_rehandoff {
             HandoffMode::CachedFrameRehandoff
         } else {
@@ -1108,8 +857,7 @@ impl PresentationRuntime {
         }
         .expect("active presentation diagnostics owner");
         let cpu_prepare_us = duration_us(prepare_started.elapsed());
-        let has_drawable_text =
-            blocks.iter().any(CaptionBlock::has_drawable_text) || private_notice.is_some();
+        let has_drawable_text = blocks.iter().any(CaptionBlock::has_drawable_text);
         if has_drawable_text {
             if let Some(actual_visible) = openvr.observed_overlay_visible() {
                 self.note_observed_runtime_visible(actual_visible);
@@ -1210,7 +958,7 @@ impl PresentationRuntime {
                 .await?;
         }
         let self_block_count = visible_self_block_count(frame.layout());
-        if let Some(preempted) = self.wait_for_producer(renderer, bridge, preemptible,
+        if let Some(preempted) = self.wait_for_producer(renderer, pipe, preemptible,
             Some((presentation_correlation, presentation_backend))).await? {
             return Ok(Some(preempted));
         }
@@ -1279,7 +1027,7 @@ impl PresentationRuntime {
                     self.retain_failed_presentation_causes(presentation_correlation);
                     RuntimeFailure::Render(e.frame_failure())
                 })?);
-                if let Some(preempted) = self.wait_for_producer(renderer, bridge, preemptible,
+                if let Some(preempted) = self.wait_for_producer(renderer, pipe, preemptible,
                     Some((presentation_correlation, presentation_backend))).await? {
                     return Ok(Some(preempted));
                 }
@@ -1322,7 +1070,7 @@ impl PresentationRuntime {
         }
         self.retained_frame = (self.scroll.is_some() || has_drawable_text).then(|| RetainedFrame {
             frame, scene_generation, render_generation: presentation_correlation.render_generation,
-            blocks, presentation, private_notice, backend: presentation_backend,
+            blocks, presentation, backend: presentation_backend,
             openvr_adapter_identity, renderer_adapter_identity,
             content_identity: content_identity.unwrap(),
         });
@@ -1371,7 +1119,8 @@ impl PresentationRuntime {
         self.redraw_requested = false;
 
         if !self.ready {
-            self.emit_ready(bridge, logger).await?;
+            pipe.ready().map_err(|error| RuntimeFailure::Pipe(error.to_string()))?;
+            self.ready = true;
         }
 
         Ok(Some(if cached_rehandoff {
@@ -1383,7 +1132,7 @@ impl PresentationRuntime {
 
     pub async fn run_event_loop<S: OverlayFrameSubmitter>(
         &mut self,
-        bridge: &mut BridgeClient,
+        pipe: &mut Pipe,
         renderer: &CaptionRenderer,
         openvr: &mut S,
         logger: &OverlayLogger,
@@ -1391,7 +1140,6 @@ impl PresentationRuntime {
         let mut pending_message = None;
         loop {
             let hide_deadline = self.hide_deadline;
-            let notice_due = self.next_notice_due();
             let message = if let Some(message) = pending_message.take() {
                 Some(message)
             } else {
@@ -1400,20 +1148,13 @@ impl PresentationRuntime {
                         self.handle_hide_deadline(openvr).await?;
                         None
                     }
-                    _ = sleep_until(notice_due.unwrap_or_else(Instant::now)), if notice_due.is_some() => {
-                        self.expire_private_notice(Instant::now());
-                        pending_message = self.submit_frame_if_needed_with_timing(
-                            renderer, openvr, bridge, logger, true,
-                        ).await?.pending_message();
-                        None
-                    }
-                    message = bridge.next_message() => Some(message)
+                    message = pipe.next() => Some(message)
                 }
             };
             if let Some(message) = message {
-                if self.admit_bridge_message(message, bridge, logger).await? {
+                if self.admit(message)? {
                     pending_message = self.submit_frame_if_needed_with_timing(
-                        renderer, openvr, bridge, logger, true,
+                        renderer, openvr, pipe, logger, true,
                     ).await?.pending_message();
                 } else if self.stopped {
                     return Ok(());
@@ -1426,23 +1167,23 @@ impl PresentationRuntime {
         &mut self,
         renderer: &CaptionRenderer,
         openvr: &mut S,
-        bridge: &mut BridgeClient,
+        pipe: &mut Pipe,
         logger: &OverlayLogger,
     ) -> Result<(), RuntimeFailure> {
-        self.submit_initial_frame_cycle(renderer, openvr, bridge, logger).await.map(drop)
+        self.submit_initial_frame_cycle(renderer, openvr, pipe, logger).await.map(drop)
     }
 
     async fn submit_initial_frame_cycle<S: OverlayFrameSubmitter>(
         &mut self,
         renderer: &CaptionRenderer,
         openvr: &mut S,
-        bridge: &mut BridgeClient,
+        pipe: &mut Pipe,
         logger: &OverlayLogger,
     ) -> Result<FrameCycleOutcome, RuntimeFailure> {
         loop {
-            match self.submit_frame_if_needed_with_timing(renderer, openvr, bridge, logger, true).await? {
+            match self.submit_frame_if_needed_with_timing(renderer, openvr, pipe, logger, true).await? {
                 FrameCycleOutcome::Preempted(message) => {
-                    self.admit_bridge_message(message, bridge, logger).await?;
+                    self.admit(message)?;
                     if self.stopped {
                         return Ok(FrameCycleOutcome::NoWork);
                     }
@@ -1452,56 +1193,17 @@ impl PresentationRuntime {
         }
     }
 
-    async fn admit_bridge_message(
-        &mut self,
-        message: Result<BridgeIncoming, BridgeError>,
-        bridge: &mut BridgeClient,
-        logger: &OverlayLogger,
-    ) -> Result<bool, RuntimeFailure> {
+    fn admit(&mut self, message: Result<Incoming, PipeError>) -> Result<bool, RuntimeFailure> {
         match message {
-            Ok(BridgeIncoming::Heartbeat) => Ok(false),
-            Ok(BridgeIncoming::HealthChallenge(challenge)) => {
-                self.emit_owner_status(
-                    bridge,
-                    Some(challenge.challenge_id),
-                    0,
-                    false,
-                    false,
-                    false,
-                    None,
-                    None,
-                )
-                .await?;
-                Ok(false)
-            }
-            Ok(BridgeIncoming::Snapshot(snapshot)) => {
+            Ok(Incoming::Scene(snapshot)) => {
                 self.apply_snapshot(snapshot);
                 Ok(true)
             }
-            Ok(BridgeIncoming::PrivateNotice(notice)) => {
-                self.apply_private_notice(notice);
-                Ok(true)
+            Ok(Incoming::Closed) => {
+                self.shutdown_presentation();
+                Ok(false)
             }
-            Ok(BridgeIncoming::Event(event)) => {
-                self.handle_event(event).await?;
-                Ok(!self.stopped)
-            }
-            Err(BridgeError::Disconnected) => {
-                logger
-                    .error("runtime_disconnected")
-                    .await
-                    .map_err(|error| RuntimeFailure::Bridge(error.to_string()))?;
-                self.handle_bridge_loss_for_test().await?;
-                bridge
-                    .announce(logger, &json!({
-                        "type": "runtime_error",
-                        "failure_reason": "runtime_disconnected"
-                    }))
-                    .await
-                    .map_err(|error| RuntimeFailure::Bridge(error.to_string()))?;
-                Err(RuntimeFailure::RuntimeDisconnected)
-            }
-            Err(error) => Err(RuntimeFailure::Bridge(error.to_string())),
+            Err(error) => Err(RuntimeFailure::Pipe(error.to_string())),
         }
     }
 
@@ -1558,9 +1260,6 @@ impl PresentationRuntime {
     }
 
     fn has_drawable_text(&self) -> bool {
-        if self.visible_private_notice_text().is_some() {
-            return true;
-        }
         if let Some(prepared) = &self.prepared_scroll {
             if prepared.turns.next_expiry().is_none_or(|end| end > Instant::now()) {
                 return !prepared.blocks.is_empty();
@@ -1613,16 +1312,6 @@ impl PresentationRuntime {
 
 fn duration_us(duration: Duration) -> u64 {
     u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
-}
-
-fn content_identity_with_notice(base: u64, private_notice: Option<&str>) -> u64 {
-    let Some(private_notice) = private_notice else {
-        return base;
-    };
-    let mut hasher = DefaultHasher::new();
-    base.hash(&mut hasher);
-    private_notice.hash(&mut hasher);
-    hasher.finish()
 }
 
 fn frame_content_identity(blocks: &[CaptionBlock], presentation: &CaptionPresentation) -> u64 {
@@ -1902,15 +1591,13 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         }
     }
 
-    async fn flush_retry_diagnostics(&mut self, bridge: &BridgeClient, logger: &OverlayLogger) {
+    async fn flush_retry_diagnostics(&mut self, logger: &OverlayLogger) {
         for fact in self
             .retry_episodes
             .diagnostics_since(self.last_retry_diagnostic_sequence)
         {
             let correlation = fact.correlation;
             let _ = logger.warn(format!("native_retry {}", json!({
-                "overlay_instance_id": bridge.overlay_instance_id(),
-                "runtime_generation": bridge.runtime_generation(),
                 "sequence": fact.sequence,
                 "channel": fact.channel.name(),
                 "trigger_generation": fact.trigger_generation,
@@ -2127,7 +1814,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             self.readiness_retry_due,
             self.readiness_no_progress_deadline,
             scroll_due,
-            self.runtime.next_notice_due(),
         ]
         .into_iter()
         .flatten()
@@ -2140,27 +1826,8 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                 Some(Instant::now() + self.readiness_no_progress_timeout);
         }
     }
-    fn sync_runtime_readiness_status_context(&mut self) {
-        let due_started_at = self.readiness_no_progress_deadline.map(|deadline| {
-            deadline
-                .checked_sub(self.readiness_no_progress_timeout)
-                .unwrap_or(deadline)
-        });
-        self.runtime.readiness_status_context = ReadinessStatusContext {
-            due_started_at,
-            recovering: self.readiness_retry_due.is_some()
-                || self.readiness_timeouts_since_success > 0,
-        };
-    }
 
-    async fn emit_current_status(
-        &mut self,
-        bridge: &mut BridgeClient,
-        health_challenge_id: Option<u64>,
-        logger: &OverlayLogger,
-    ) -> Result<(), RuntimeFailure> {
-        self.runtime.diagnostic_dropped = logger.dropped_records();
-        self.runtime.reliable_delivery_failures = logger.reliable_delivery_failures();
+    fn log_current_status(&mut self, pipe: &mut Pipe) {
         self.runtime.steamvr_scene_app = self
             .openvr
             .as_ref()
@@ -2171,127 +1838,39 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                 .as_ref()
                 .and_then(|openvr| openvr.steamvr_version());
         }
-        let now = Instant::now();
-        let due_elapsed_ms = self
-            .readiness_no_progress_deadline
-            .map(|deadline| {
-                let started = deadline
-                    .checked_sub(self.readiness_no_progress_timeout)
-                    .unwrap_or(deadline);
-                now.saturating_duration_since(started).as_millis() as u64
-            })
-            .unwrap_or(0);
-        self.runtime
-            .emit_owner_status(
-                bridge,
-                health_challenge_id,
-                due_elapsed_ms,
-                self.readiness_retry_due.is_some() || self.readiness_timeouts_since_success > 0,
-                false,
-                self.readiness_no_progress_deadline.is_some(),
-                None,
-                None,
-            )
-            .await
-    }
-
-    async fn emit_terminal_status(
-        &mut self,
-        bridge: &mut BridgeClient,
-        primary_failure_reason: Option<&'static str>,
-        cleanup_failure_reason: Option<&'static str>,
-    ) -> Result<(), RuntimeFailure> {
-        let now = Instant::now();
-        let due_elapsed_ms = self
-            .readiness_no_progress_deadline
-            .map(|deadline| {
-                let started = deadline
-                    .checked_sub(self.readiness_no_progress_timeout)
-                    .unwrap_or(deadline);
-                now.saturating_duration_since(started).as_millis() as u64
-            })
-            .unwrap_or(0);
-        self.runtime
-            .emit_owner_status(
-                bridge,
-                None,
-                due_elapsed_ms,
-                false,
-                true,
-                self.readiness_no_progress_deadline.is_some(),
-                primary_failure_reason,
-                cleanup_failure_reason,
-            )
-            .await
+        self.runtime.log_status(
+            pipe,
+            self.readiness_retry_due.is_some() || self.readiness_timeouts_since_success > 0,
+            false,
+            self.readiness_no_progress_deadline.is_some(),
+        );
     }
 
     async fn finish_run(
         &mut self,
-        bridge: &mut BridgeClient,
+        pipe: &mut Pipe,
         logger: &OverlayLogger,
         result: Result<(), RuntimeFailure>,
     ) -> Result<(), RuntimeFailure> {
         let primary_failure_reason = result.as_ref().err().map(RuntimeFailure::failure_reason);
         let cleanup_result = self.teardown().await;
-        self.flush_retry_diagnostics(bridge, logger).await;
+        self.flush_retry_diagnostics(logger).await;
         let cleanup_failure_reason = cleanup_result
             .as_ref()
             .err()
             .map(RuntimeFailure::failure_reason);
-        self.runtime.diagnostic_dropped = logger.dropped_records();
-        self.runtime.reliable_delivery_failures = logger.reliable_delivery_failures();
         if primary_failure_reason.is_some() || cleanup_failure_reason.is_some() {
-            let terminal_status = self
-                .emit_terminal_status(bridge, primary_failure_reason, cleanup_failure_reason)
-                .await;
-            let _ = bridge.announce(logger, &json!({
-                "type": if self.runtime.ready_sent() { "runtime_error" } else { "startup_error" },
-                "overlay_instance_id": bridge.overlay_instance_id(),
-                "runtime_generation": bridge.runtime_generation(),
-                "failure_reason": primary_failure_reason.or(cleanup_failure_reason),
-                "primary_failure_reason": primary_failure_reason,
-                "cleanup_failure_reason": cleanup_failure_reason,
-                "native_failure": result.as_ref().err().and_then(RuntimeFailure::native_failure),
-                "cleanup_native_failure": cleanup_result.as_ref().err().and_then(RuntimeFailure::native_failure),
-                "diagnostic_dropped": logger.dropped_records(),
-                "reliable_delivery_failures": logger.reliable_delivery_failures(),
-                "evidence_state": if terminal_status.is_ok() { "retained" } else { "incomplete" },
-            })).await;
+            self.runtime.log_status(pipe, false, true, false);
         }
         if let Err(primary) = &result {
-            let _ = bridge.failed(primary, cleanup_result.as_ref().err());
+            let _ = pipe.failed(primary, cleanup_result.as_ref().err());
         } else if let Err(cleanup) = &cleanup_result {
-            let _ = bridge.failed(cleanup, None);
+            let _ = pipe.failed(cleanup, None);
         }
-        let outcome = match result {
-            Err(primary) => Err(primary),
-            Ok(()) => match cleanup_result {
-                Err(cleanup) => Err(cleanup),
-                Ok(()) => bridge
-                    .announce(logger, &json!({
-                        "type": "shutdown_complete",
-                        "overlay_instance_id": bridge.overlay_instance_id(),
-                        "runtime_generation": bridge.runtime_generation(),
-                        "stop_origin": if self.runtime_stop_reason.is_some() { "openvr" } else { "parent" },
-                        "stop_reason": self.runtime_stop_reason.map_or_else(
-                            || json!("app_requested"), |reason| json!(reason)
-                        ),
-                        "cleanup_succeeded": true,
-                    }))
-                    .await
-                    .map_err(|error| RuntimeFailure::Bridge(error.to_string())),
-            },
-        };
+        let outcome = result.and(cleanup_result);
         if let Some(directory) = self.caption_motion_trace_dir.take() {
             let (records, dropped_records) =
                 self.runtime.presentation_diagnostics.take_shutdown_trace();
-            let primary_failure_reason = primary_failure_reason.or_else(|| {
-                if cleanup_failure_reason.is_none() {
-                    outcome.as_ref().err().map(RuntimeFailure::failure_reason)
-                } else {
-                    None
-                }
-            });
             let trace = caption_motion_trace::ShutdownTrace {
                 schema_version: 1,
                 records,
@@ -2336,7 +1915,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
 
     async fn present_due_frame(
         &mut self,
-        bridge: &mut BridgeClient,
+        pipe: &mut Pipe,
         logger: &OverlayLogger,
     ) -> Result<Option<FrameCycleOutcome>, RuntimeFailure> {
         let causes = self.runtime.pending_presentation_causes;
@@ -2358,7 +1937,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         let renderer = self.renderer.as_ref().expect("active renderer");
         let openvr = self.openvr.as_mut().expect("active OpenVR session");
         let result = self.runtime.submit_frame_if_needed_with_timing(
-            renderer, openvr, bridge, logger, true,
+            renderer, openvr, pipe, logger, true,
         ).await;
         if self.runtime.confirmation_deadline.take().is_some()
             && matches!(result, Ok(FrameCycleOutcome::NoWork))
@@ -2468,7 +2047,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
     async fn run_due_fresh_attempt(
         &mut self,
         channels: Vec<FreshRetryChannel>,
-        bridge: &mut BridgeClient,
+        pipe: &mut Pipe,
         logger: &OverlayLogger,
     ) -> Result<FrameCycleOutcome, RuntimeFailure> {
         let now = Instant::now();
@@ -2497,13 +2076,12 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             return Ok(FrameCycleOutcome::NoWork);
         }
         self.arm_due_deadline();
-        self.sync_runtime_readiness_status_context();
         self.readiness_retry_due = None;
         for schedule in &due {
             self.runtime
                 .request_fresh_presentation_retry(schedule.channel, schedule.trigger_generation);
         }
-        let outcome = match self.present_due_frame(bridge, logger).await {
+        let outcome = match self.present_due_frame(pipe, logger).await {
             Ok(Some(outcome)) => outcome,
             Ok(None) => return Ok(FrameCycleOutcome::NoWork),
             Err(RuntimeFailure::ReadinessStalled) => return Err(RuntimeFailure::ReadinessStalled),
@@ -2627,31 +2205,28 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
 
     pub async fn run(
         &mut self,
-        bridge: &mut BridgeClient,
+        pipe: &mut Pipe,
         logger: &OverlayLogger,
     ) -> Result<(), RuntimeFailure> {
-        if let Err(error) = self.pump_openvr_events(bridge, logger).await {
-            return self.finish_run(bridge, logger, Err(error)).await;
+        if let Err(error) = self.pump_openvr_events(pipe) {
+            return self.finish_run(pipe, logger, Err(error)).await;
         }
         if self.runtime.is_stopped() {
-            return self.finish_run(bridge, logger, Ok(())).await;
+            return self.finish_run(pipe, logger, Ok(())).await;
         }
-        if let Err(error) = self.emit_current_status(bridge, None, logger).await {
-            return self.finish_run(bridge, logger, Err(error)).await;
-        }
+        self.log_current_status(pipe);
         self.next_status_due = Instant::now() + Duration::from_millis(250);
         if self.runtime.has_accepted_due_work() {
             self.arm_due_deadline();
         }
         if let Err(error) = self.reconcile_fresh_schedules(logger).await {
-            return self.finish_run(bridge, logger, Err(error)).await;
+            return self.finish_run(pipe, logger, Err(error)).await;
         }
-        self.sync_runtime_readiness_status_context();
         let initial_result = {
             let renderer = self.renderer.as_ref().expect("active renderer");
             let openvr = self.openvr.as_mut().expect("active OpenVR session");
             self.runtime
-                .submit_initial_frame_cycle(renderer, openvr, bridge, logger)
+                .submit_initial_frame_cycle(renderer, openvr, pipe, logger)
                 .await
         };
         match self.complete_frame_cycle(initial_result) {
@@ -2659,27 +2234,23 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                 self.capture_successful_attempt();
             }
             Ok(_) => {}
-            Err(error) => return self.finish_run(bridge, logger, Err(error)).await,
+            Err(error) => return self.finish_run(pipe, logger, Err(error)).await,
         }
         if self.runtime.is_stopped() {
-            return self.finish_run(bridge, logger, Ok(())).await;
+            return self.finish_run(pipe, logger, Ok(())).await;
         }
-        if let Err(error) = bridge.applied(self.runtime.state().snapshot().revision) {
-            let failure = RuntimeFailure::Bridge(error.to_string());
-            return self.finish_run(bridge, logger, Err(failure)).await;
+        if let Err(error) = pipe.applied(self.runtime.state().snapshot().revision) {
+            let failure = RuntimeFailure::Pipe(error.to_string());
+            return self.finish_run(pipe, logger, Err(failure)).await;
         }
         if let Err(error) = self.reconcile_fresh_schedules(logger).await {
-            return self.finish_run(bridge, logger, Err(error)).await;
+            return self.finish_run(pipe, logger, Err(error)).await;
         }
-        let result = self.run_owned_event_loop(bridge, logger).await;
-        self.finish_run(bridge, logger, result).await
+        let result = self.run_owned_event_loop(pipe, logger).await;
+        self.finish_run(pipe, logger, result).await
     }
 
-    async fn pump_openvr_events(
-        &mut self,
-        bridge: &mut BridgeClient,
-        logger: &OverlayLogger,
-    ) -> Result<(), RuntimeFailure> {
+    fn pump_openvr_events(&mut self, pipe: &mut Pipe) -> Result<(), RuntimeFailure> {
         let events = {
             let openvr = self.openvr.as_mut().expect("active OpenVR session");
             openvr.poll_runtime_events(MAX_OPENVR_EVENTS_PER_TURN)
@@ -2715,20 +2286,10 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             self.retry_sender = None;
             self.retry_receiver.close();
             self.runtime.shutdown_presentation();
-            bridge
+            pipe
                 .stopping(reason)
-                .map_err(|error| RuntimeFailure::Bridge(error.to_string()))?;
-            let admission = bridge
-                .announce(logger, &json!({
-                    "type": "runtime_stop_requested",
-                    "overlay_instance_id": bridge.overlay_instance_id(),
-                    "runtime_generation": bridge.runtime_generation(),
-                    "stop_origin": "openvr",
-                    "stop_reason": reason,
-                }))
-                .await
-                .map_err(|error| RuntimeFailure::Bridge(error.to_string()));
-            let acknowledgement = if quit_requested {
+                .map_err(|error| RuntimeFailure::Pipe(error.to_string()))?;
+            if quit_requested {
                 self.openvr
                     .as_mut()
                     .expect("active OpenVR session")
@@ -2736,8 +2297,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                     .map_err(|error| RuntimeFailure::OpenVr(error.native_failure().at("acknowledge_quit")))
             } else {
                 Ok(())
-            };
-            admission.and(acknowledgement)
+            }
         } else {
             Ok(())
         };
@@ -2791,7 +2351,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
 
     async fn run_owned_event_loop(
         &mut self,
-        bridge: &mut BridgeClient,
+        pipe: &mut Pipe,
         logger: &OverlayLogger,
     ) -> Result<(), RuntimeFailure> {
         let mut pending_message = None;
@@ -2801,8 +2361,8 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
         let real_time = self.renderer.as_ref()
             .is_some_and(|renderer| renderer.presentation_backend() != PresentationBackend::Test);
         loop {
-            self.flush_retry_diagnostics(bridge, logger).await;
-            self.pump_openvr_events(bridge, logger).await?;
+            self.flush_retry_diagnostics(logger).await;
+            self.pump_openvr_events(pipe)?;
             if self.runtime.is_stopped() {
                 return Ok(());
             }
@@ -2812,7 +2372,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
             {
                 return Err(RuntimeFailure::ReadinessStalled);
             }
-            self.sync_runtime_readiness_status_context();
             let hide_deadline = self.runtime.hide_deadline;
             let message = if let Some(message) = pending_message.take() {
                 Some(message)
@@ -2829,7 +2388,6 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                 tokio::select! {
                     _ = wake => {
                         let now = Instant::now();
-                        let notice_expired = self.runtime.expire_private_notice(now);
                         if self
                             .readiness_no_progress_deadline
                             .is_some_and(|deadline| deadline <= now)
@@ -2837,7 +2395,7 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                             return Err(RuntimeFailure::ReadinessStalled);
                         }
                         if now >= self.next_status_due {
-                            self.emit_current_status(bridge, None, logger).await?;
+                            self.log_current_status(pipe);
                             self.next_status_due = now
                                 + if self.readiness_no_progress_deadline.is_some() {
                                     Duration::from_millis(250)
@@ -2847,19 +2405,17 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                         }
                         let channels = self.due_fresh_channels(now);
                         if !channels.is_empty() {
-                            let outcome = self.run_due_fresh_attempt(channels, bridge, logger).await?;
+                            let outcome = self.run_due_fresh_attempt(channels, pipe, logger).await?;
                             pending_message = outcome.pending_message();
                         } else if self.readiness_retry_due.is_some_and(|due| due <= now)
                             || self.next_scroll_due().is_some_and(|due| due <= now)
-                            || notice_expired
                         {
                             self.readiness_retry_due = None;
                             self.runtime.redraw_requested = true;
                             if self.runtime.has_accepted_due_work() {
                                 self.arm_due_deadline();
                             }
-                            self.sync_runtime_readiness_status_context();
-                            if let Some(outcome) = self.present_due_frame(bridge, logger).await? {
+                            if let Some(outcome) = self.present_due_frame(pipe, logger).await? {
                                 if matches!(&outcome, FrameCycleOutcome::Submitted) {
                                     self.capture_successful_attempt();
                                 }
@@ -2882,9 +2438,8 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                         if self.runtime.has_accepted_due_work() {
                             self.arm_due_deadline();
                         }
-                        self.sync_runtime_readiness_status_context();
                         self.runtime.request_native_presentation_retry();
-                        match self.present_due_frame(bridge, logger).await? {
+                        match self.present_due_frame(pipe, logger).await? {
                             Some(outcome) => {
                                 if matches!(&outcome, FrameCycleOutcome::Submitted) {
                                     self.capture_successful_attempt();
@@ -2915,33 +2470,24 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                         self.runtime.handle_hide_deadline(openvr).await?;
                         None
                     }
-                    message = bridge.next_message() => Some(message),
+                    message = pipe.next() => Some(message),
                     _ = sleep_until(Instant::now() + OPENVR_EVENT_POLL_INTERVAL) => None,
                 }
             };
             if let Some(message) = message {
-                if let Ok(BridgeIncoming::HealthChallenge(challenge)) = &message {
-                    self.emit_current_status(bridge, Some(challenge.challenge_id), logger)
-                        .await?;
-                    continue;
-                }
                 let scene = match &message {
-                    Ok(BridgeIncoming::Snapshot(snapshot)) => Some(snapshot.revision),
+                    Ok(Incoming::Scene(snapshot)) => Some(snapshot.revision),
                     _ => None,
                 };
                 let current_handoff_due = scene
                     .is_some_and(|revision| revision > self.runtime.state().snapshot().revision);
-                if !self.runtime.admit_bridge_message(message, bridge, logger).await? {
-                    if self.runtime.is_stopped() {
-                        return Ok(());
-                    }
-                    continue;
+                if !self.runtime.admit(message)? {
+                    return Ok(());
                 }
                 if current_handoff_due && self.runtime.has_accepted_due_work() {
                     self.arm_due_deadline();
                 }
                 self.reconcile_fresh_schedules(logger).await?;
-                self.sync_runtime_readiness_status_context();
                 let captured_schedules =
                     self.submission_eligible_fresh_schedules(Instant::now(), current_handoff_due);
                 for schedule in &captured_schedules {
@@ -2952,11 +2498,11 @@ impl<S: OverlayFrameSubmitter> NativePresentationOwner<S> {
                             PresentationCauseKind::ActiveRetryIntent,
                         ));
                 }
-                let presented = self.present_due_frame(bridge, logger).await;
+                let presented = self.present_due_frame(pipe, logger).await;
                 if let (Ok(_), Some(revision)) = (&presented, scene) {
-                    bridge
+                    pipe
                         .applied(revision)
-                        .map_err(|error| RuntimeFailure::Bridge(error.to_string()))?;
+                        .map_err(|error| RuntimeFailure::Pipe(error.to_string()))?;
                 }
                 let outcome = match presented {
                     Ok(Some(outcome)) => outcome,
@@ -3065,86 +2611,12 @@ fn visible_self_block_count(layout: &CaptionLayoutResult) -> usize {
         .count()
 }
 
-pub fn startup_error_from_bridge_error(error: BridgeError) -> StartupError {
-    match error {
-        BridgeError::Auth(message) => StartupError::BridgeAuth(message),
-        BridgeError::Connect(message) | BridgeError::Protocol(message) => {
-            StartupError::Other(format!("bridge startup failed: {message}"))
-        }
-        BridgeError::Disconnected => {
-            StartupError::Other("bridge disconnected during startup".into())
-        }
-    }
-}
-
 fn startup_error_from_preflight(error: OpenVrStartupPreflightError) -> StartupError {
     match error {
         OpenVrStartupPreflightError::SteamVrNotInstalled => StartupError::SteamVrNotInstalled,
         OpenVrStartupPreflightError::SteamVrNotRunning => StartupError::SteamVrNotRunning,
         OpenVrStartupPreflightError::HmdNotFound => StartupError::HmdNotFound,
         OpenVrStartupPreflightError::Init(message) => StartupError::OpenVrInit(message),
-    }
-}
-
-pub async fn run_with_manifest(manifest: OverlayManifest) -> i32 {
-    let profile = manifest.caption_quiet_tail_profile();
-    run_with_manifest_and_profile(manifest, profile, HandoffExperiment::Off).await
-}
-
-async fn run_with_manifest_and_profile(
-    manifest: OverlayManifest,
-    quiet_tail_profile: QuietTailProfile,
-    handoff_experiment: HandoffExperiment,
-) -> i32 {
-    let logger = match OverlayLogger::open(&manifest.log_dir).await {
-        Ok(logger) => logger,
-        Err(error) => {
-            eprintln!("[overlay][ERROR] failed to initialize logging: {error}");
-            return 1;
-        }
-    };
-
-    let exit_code = 'runtime: {
-        if let Err(error) = validate_manifest(&manifest) {
-            emit_startup_failure(&logger, &error).await;
-            break 'runtime error.exit_code();
-        }
-
-        if manifest.app_version != env!("CARGO_PKG_VERSION") {
-            let _ = logger
-                .warn(&format!(
-                    "app_version mismatch accepted: manifest={} runtime={}",
-                    manifest.app_version,
-                    env!("CARGO_PKG_VERSION")
-                ))
-                .await;
-        }
-
-        let initialized = initialize_and_connect_runtime(&manifest, async {
-            perform_startup_preflight().map_err(startup_error_from_preflight)?;
-            initialize_runtime_resources(&manifest.overlay_instance_id, &logger).await
-        })
-        .await;
-        let (resources, bridge, snapshot) = match initialized {
-            Ok(initialized) => initialized,
-            Err(error) => {
-                emit_startup_failure(&logger, &error).await;
-                break 'runtime error.exit_code();
-            }
-        };
-        let captions = Captions {
-            resources,
-            snapshot,
-            log_directory: PathBuf::from(&manifest.log_dir),
-            quiet_tail_profile,
-            handoff_experiment,
-        };
-        captions.present(bridge, &logger).await
-    };
-    if logger.shutdown().is_err() && exit_code == 0 {
-        1
-    } else {
-        exit_code
     }
 }
 
@@ -3156,20 +2628,10 @@ async fn run_over_pipe() -> i32 {
             return 1;
         }
     };
-    let logger = match OverlayLogger::open("").await {
-        Ok(logger) => logger,
-        Err(error) => {
-            eprintln!("[overlay][ERROR] failed to initialize logging: {error}");
-            return 1;
-        }
-    };
+    let logger = OverlayLogger::open();
     let instance = std::process::id().to_string();
     let exit_code = match prepare_over_pipe(&mut pipe, &instance, &logger).await {
-        Ok(Some(captions)) => {
-            captions
-                .present(BridgeClient::over_pipe(pipe, instance), &logger)
-                .await
-        }
+        Ok(Some(captions)) => captions.present(pipe, &logger).await,
         Ok(None) => 0,
         Err(error) => {
             emit_startup_failure(&logger, &error).await;
@@ -3194,7 +2656,7 @@ async fn prepare_over_pipe(
         log_directory,
     } = start.surface
     else {
-        return Err(StartupError::Manifest(
+        return Err(StartupError::Start(
             "this program draws SteamVR captions only".into(),
         ));
     };
@@ -3206,7 +2668,10 @@ async fn prepare_over_pipe(
     };
     perform_startup_preflight().map_err(startup_error_from_preflight)?;
     let resources = initialize_runtime_resources(instance, logger).await?;
-    let scene = pipe.first_scene().await.map_err(startup_error_from_bridge_error)?;
+    let scene = pipe
+        .first_scene()
+        .await
+        .map_err(|error| StartupError::Other(error.to_string()))?;
     Ok(scene.map(|snapshot| Captions {
         resources,
         snapshot,
@@ -3227,7 +2692,7 @@ struct Captions {
 }
 
 impl Captions {
-    async fn present(self, mut bridge: BridgeClient, logger: &OverlayLogger) -> i32 {
+    async fn present(self, mut pipe: Pipe, logger: &OverlayLogger) -> i32 {
         let Self {
             resources: (renderer, openvr, motion),
             snapshot,
@@ -3260,9 +2725,8 @@ impl Captions {
             &log_directory,
             std::env::var_os("PURIPULY_CAPTION_MOTION_TRACE").as_deref(),
         );
-        let runtime_result = owner.run(&mut bridge, logger).await;
+        let runtime_result = owner.run(&mut pipe, logger).await;
         let reached_ready = owner.runtime().ready_sent();
-        let _ = bridge.close().await;
 
         if let Err(error) = runtime_result.as_ref() {
             if !reached_ready {
@@ -3274,7 +2738,6 @@ impl Captions {
 
         match runtime_result {
             Ok(()) => 0,
-            Err(RuntimeFailure::RuntimeDisconnected) => 1,
             Err(error) => {
                 let _ = logger
                     .error(format!(
@@ -3282,13 +2745,6 @@ impl Captions {
                         error.failure_reason(),
                         owner.runtime().state().snapshot().revision,
                     ))
-                    .await;
-                let _ = bridge
-                    .announce(logger, &json!({
-                        "type": "runtime_error",
-                        "failure_reason": error.failure_reason(),
-                        "native_failure": error.native_failure(),
-                    }))
                     .await;
                 1
             }
@@ -3305,69 +2761,11 @@ pub async fn run_cli(args: &[String]) -> i32 {
         return 0;
     }
 
-    if args.len() == 2 && args[1] == "--check-startup-contract" {
-        println!(
-            "{}",
-            json!({
-                "contract_version": EXPECTED_CONTRACT_VERSION,
-                "app_version": env!("CARGO_PKG_VERSION"),
-                "execution_contract": {"version": 1, "revision": "r2"},
-                "native_presentation_retry": {"version": 2, "ownership": "exclusive"},
-                "speaker_identity_presentation": {"version": 2, "policy": "immutable_first_readable_style"},
-            })
-        );
-        return 0;
-    }
-
     if args.len() == 1 {
         return run_over_pipe().await;
     }
-
-    if args.len() != 3 || args[1] != "--config" {
-        eprintln!(
-            "usage: PuriPulyHeartOverlay [--config <manifest.json> | --check-startup-contract | --version]"
-        );
-        return 2;
-    }
-
-    let manifest = match load_manifest(Path::new(&args[2])) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            eprintln!(
-                "[overlay][ERROR] startup_failure reason={}",
-                error.failure_reason()
-            );
-            emit_startup_failure_to_stderr(&error).await;
-            return error.exit_code();
-        }
-    };
-    if manifest.vr_compatibility_mode {
-        return run_with_manifest(manifest).await;
-    }
-
-    let handoff_experiment = match resolve_handoff_experiment_from_env() {
-        Ok(experiment) => experiment,
-        Err(error) => {
-            eprintln!(
-                "[overlay][ERROR] startup_failure reason={}",
-                error.failure_reason()
-            );
-            emit_startup_failure_to_stderr(&error).await;
-            return error.exit_code();
-        }
-    };
-    let quiet_tail_profile = match resolve_quiet_tail_profile_from_env(handoff_experiment) {
-        Ok(profile) => profile,
-        Err(error) => {
-            eprintln!(
-                "[overlay][ERROR] startup_failure reason={}",
-                error.failure_reason()
-            );
-            emit_startup_failure_to_stderr(&error).await;
-            return error.exit_code();
-        }
-    };
-    run_with_manifest_and_profile(manifest, quiet_tail_profile, handoff_experiment).await
+    eprintln!("usage: PuriPulyHeartOverlay [--version]");
+    2
 }
 
 fn startup_error_from_runtime_failure(error: RuntimeFailure) -> StartupError {
@@ -3379,8 +2777,7 @@ fn startup_error_from_runtime_failure(error: RuntimeFailure) -> StartupError {
         RuntimeFailure::ReadinessFailed => StartupError::ReadinessFailed,
         RuntimeFailure::ReadinessNative(failure) => StartupError::ReadinessNative(failure),
         RuntimeFailure::ReadinessStalled => StartupError::ReadinessStalled,
-        RuntimeFailure::Bridge(message) => StartupError::RuntimeBridge(message),
-        RuntimeFailure::RuntimeDisconnected => StartupError::RuntimeDisconnected,
+        RuntimeFailure::Pipe(message) => StartupError::RuntimePipe(message),
         RuntimeFailure::Stopped => StartupError::RuntimeStopped,
     }
 }
@@ -3391,17 +2788,6 @@ fn startup_error_from_openvr(error: crate::openvr::OpenVrError) -> StartupError 
 
 fn startup_error_from_renderer(error: crate::renderer::CaptionRenderError) -> StartupError {
     StartupError::RendererInit(error.native_failure())
-}
-
-async fn initialize_and_connect_runtime<R>(
-    manifest: &OverlayManifest,
-    initialize: impl Future<Output = Result<R, StartupError>>,
-) -> Result<(R, BridgeClient, OverlayPresentationSnapshot), StartupError> {
-    let resources = initialize.await?;
-    let (bridge, snapshot) = BridgeClient::connect(manifest)
-        .await
-        .map_err(startup_error_from_bridge_error)?;
-    Ok((resources, bridge, snapshot))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3531,24 +2917,22 @@ fn caption_block_for_strip(strip: &OverlaySlot) -> CaptionBlock {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::NativeFailure;
     use super::{
-        initialize_and_connect_runtime, startup_error_from_runtime_failure, FrameCycleOutcome,
+        startup_error_from_runtime_failure, FrameCycleOutcome,
         FreshRetryChannel, NativeFreshSchedule, NativePresentationOwner, OverlayRuntime,
-        RetainedFrame, RuntimeFailure, SnapshotApplyOutcome, StartupError,
+        RetainedFrame, RuntimeFailure, SnapshotApplyOutcome,
         NATIVE_FRESH_AUDIT_CAPACITY, NATIVE_FRESH_RETRY_MAX_COMPLETED,
     };
-    use crate::bridge::{BridgeClient, BridgeIncoming};
+    use crate::pipe::{Incoming, Line, Pipe, PipeError};
     use crate::logging::OverlayLogger;
-    use crate::manifest::{
-        HandoffExperiment, OverlayManifest, QuietTailProfile, EXPECTED_CONTRACT_VERSION,
-    };
+    use crate::quiet_tail::{HandoffExperiment, QuietTailProfile};
 
     #[test]
     fn runtime_and_startup_failure_reasons_preserve_first_distinct_cause() {
         assert_eq!(
-            RuntimeFailure::Bridge("send".into()).failure_reason(),
+            RuntimeFailure::Pipe("send".into()).failure_reason(),
             "bridge_failed"
         );
         assert_eq!(
@@ -3564,7 +2948,7 @@ mod tests {
             "gpu_readiness_late"
         );
         assert_eq!(
-            startup_error_from_runtime_failure(RuntimeFailure::Bridge("auth".into()))
+            startup_error_from_runtime_failure(RuntimeFailure::Pipe("send".into()))
                 .failure_reason(),
             "bridge_failed"
         );
@@ -3581,127 +2965,20 @@ mod tests {
         FontLanguageBucket, FontSource, RenderDiagnostics, RenderedFrame, StyleBucketSourceCount,
     };
     use crate::state::{
-        OverlayPresentationBlock, OverlayPresentationBlockVariant, OverlayPresentationCalibration,
-        OverlayPresentationSnapshot, OverlayPrivateNotice,
+        NativeFreshRenderGenerations, NativeQuietTailEpisode, NativeQuietTailEpisodes,
+        NativeQuietTailPhase, OverlayPresentationBlock, OverlayPresentationBlockVariant,
+        OverlayPresentationCalibration, OverlayPresentationSnapshot,
     };
-    use futures_util::{SinkExt, StreamExt};
     use serde_json::json;
     use std::io;
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
     };
-    use tokio::net::TcpListener;
-    use tokio_tungstenite::{accept_async, tungstenite::Message};
 
-    #[tokio::test(start_paused = true)]
-    async fn private_notice_replaces_extends_and_expires_without_replaying_stale_revisions() {
-        let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot::default());
-        assert_eq!(runtime.private_notice_revision(), 0);
-        assert_eq!(runtime.visible_private_notice_text(), None);
-
-        assert!(runtime.apply_private_notice(OverlayPrivateNotice {
-            revision: 1,
-            text: Some("  first notice ".into()),
-            ttl_ms: 1000,
-        }));
-        assert_eq!(runtime.private_notice_revision(), 1);
-        assert_eq!(runtime.visible_private_notice_text(), Some("first notice"));
-        assert!(runtime.redraw_requested);
-        assert!(runtime
-            .pending_presentation_causes
-            .to_vec()
-            .iter()
-            .any(|cause| cause.kind == PresentationCauseKind::PrivateNotice));
-        runtime.clear_redraw_flag();
-        runtime.pending_presentation_causes = PresentationCauses::default();
-
-        assert!(!runtime.apply_private_notice(OverlayPrivateNotice {
-            revision: 1,
-            text: Some("duplicate".into()),
-            ttl_ms: 1000,
-        }));
-        assert!(!runtime.redraw_requested);
-        assert_eq!(runtime.visible_private_notice_text(), Some("first notice"));
-
-        assert!(runtime.apply_private_notice(OverlayPrivateNotice {
-            revision: 2,
-            text: Some("second".into()),
-            ttl_ms: 500,
-        }));
-        assert_eq!(runtime.visible_private_notice_text(), Some("second"));
-        assert!(runtime.redraw_requested);
-        runtime.clear_redraw_flag();
-        runtime.pending_presentation_causes = PresentationCauses::default();
-
-        tokio::time::advance(Duration::from_millis(300)).await;
-        assert!(runtime.apply_private_notice(OverlayPrivateNotice {
-            revision: 3,
-            text: Some("second".into()),
-            ttl_ms: 1000,
-        }));
-        assert!(!runtime.redraw_requested);
-        assert!(runtime.pending_presentation_causes.to_vec().is_empty());
-        tokio::time::advance(Duration::from_millis(800)).await;
-        assert_eq!(runtime.visible_private_notice_text(), Some("second"));
-        tokio::time::advance(Duration::from_millis(250)).await;
-        assert_eq!(runtime.visible_private_notice_text(), None);
-
-        let now = Instant::now();
-        assert!(runtime.expire_private_notice(now));
-        assert!(runtime.redraw_requested);
-        assert!(!runtime.expire_private_notice(now));
-        assert!(!runtime.apply_private_notice(OverlayPrivateNotice {
-            revision: 3,
-            text: Some("replay".into()),
-            ttl_ms: 500,
-        }));
-        assert_eq!(runtime.visible_private_notice_text(), None);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn private_notice_clear_and_shutdown_never_replay() {
-        let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot::default());
-        assert!(runtime.apply_private_notice(OverlayPrivateNotice {
-            revision: 4,
-            text: Some("shown".into()),
-            ttl_ms: 10_000,
-        }));
-        runtime.clear_redraw_flag();
-        runtime.pending_presentation_causes = PresentationCauses::default();
-        assert!(runtime.apply_private_notice(OverlayPrivateNotice {
-            revision: 5,
-            text: None,
-            ttl_ms: 0,
-        }));
-        assert_eq!(runtime.visible_private_notice_text(), None);
-        assert_eq!(runtime.private_notice_revision(), 5);
-        assert!(runtime.redraw_requested);
-        assert!(runtime
-            .pending_presentation_causes
-            .to_vec()
-            .iter()
-            .any(|cause| cause.kind == PresentationCauseKind::PrivateNotice));
-        runtime.clear_redraw_flag();
-        runtime.pending_presentation_causes = PresentationCauses::default();
-        assert!(!runtime.apply_private_notice(OverlayPrivateNotice {
-            revision: 5,
-            text: None,
-            ttl_ms: 0,
-        }));
-        assert!(!runtime.redraw_requested);
-
-        runtime.shutdown_presentation();
-        assert!(!runtime.apply_private_notice(OverlayPrivateNotice {
-            revision: 6,
-            text: Some("after stop".into()),
-            ttl_ms: 500,
-        }));
-        assert_eq!(runtime.visible_private_notice_text(), None);
-        let restarted = OverlayRuntime::new(OverlayPresentationSnapshot::default());
-        assert_eq!(restarted.private_notice_revision(), 0);
-        assert_eq!(restarted.visible_private_notice_text(), None);
-    }
+    #[path = "../../../tests/parent/mod.rs"]
+    pub(crate) mod parent;
+    use parent::{connection, episode, refresh, refreshed, scene, Parent, Refresh};
 
     #[test]
     fn cached_rehandoff_requires_full_current_raster_and_control_identity() {
@@ -3733,14 +3010,12 @@ mod tests {
             backend: PresentationBackend::Test,
             openvr_adapter_identity: AdapterIdentity::Test,
             renderer_adapter_identity: AdapterIdentity::Test,
-            private_notice: None,
             content_identity: 42,
         });
 
         assert!(runtime.retained_frame_matches(
             &blocks,
             &presentation,
-            None,
             PresentationBackend::Test,
             AdapterIdentity::Test,
             AdapterIdentity::Test,
@@ -3751,7 +3026,6 @@ mod tests {
         assert!(!runtime.retained_frame_matches(
             &changed_blocks,
             &presentation,
-            None,
             PresentationBackend::Test,
             AdapterIdentity::Test,
             AdapterIdentity::Test,
@@ -3764,7 +3038,6 @@ mod tests {
         assert!(!runtime.retained_frame_matches(
             &blocks,
             &changed_presentation,
-            None,
             PresentationBackend::Test,
             AdapterIdentity::Test,
             AdapterIdentity::Test,
@@ -3779,7 +3052,6 @@ mod tests {
         assert!(!runtime.retained_frame_matches(
             &blocks,
             &presentation,
-            None,
             PresentationBackend::Test,
             AdapterIdentity::Test,
             AdapterIdentity::Test,
@@ -3926,25 +3198,20 @@ mod tests {
         fn snapshot(
             revision: u64,
             generation: u64,
-            phase: &str,
-            episode: u64,
+            phase: NativeQuietTailPhase,
+            episode_generation: u64,
         ) -> OverlayPresentationSnapshot {
-            serde_json::from_value(serde_json::json!({
-                "revision": revision,
-                "native_fresh_render_generations": {"peer": generation},
-                "native_fresh_render_targets": {"peer": "peer:stable"},
-                "native_quiet_tail_episodes": {"peer": {"phase": phase, "generation": episode}},
-                "blocks": [{
-                    "id": "peer:stable", "occupant_key": "peer:stable", "appearance_seq": 1,
-                    "channel": "peer", "block_variant": if phase == "final" { "finalized" } else { "active_peer" },
-                    "primary_text": "visible", "secondary_text": "", "secondary_enabled": false
-                }]
-            })).unwrap()
+            let mut stable = block("peer:stable", "peer", "visible", "", false);
+            if phase == NativeQuietTailPhase::Stream {
+                stable.block_variant = OverlayPresentationBlockVariant::ActivePeer;
+            }
+            let peer = episode(generation, "peer:stable", phase, episode_generation);
+            refreshed(scene(revision, vec![stable]), None, Some(peer))
         }
 
         let logger = OverlayLogger::from_streams(Box::new(std::io::sink()), Box::new(std::io::sink()));
         let mut owner = NativePresentationOwner::new_with_profile(
-            snapshot(1, 1, "stream", 7),
+            snapshot(1, 1, NativeQuietTailPhase::Stream, 7),
             CaptionRenderer::new_for_test().unwrap(),
             FakeOpenVr::default(),
             QuietTailProfile::P05,
@@ -3965,7 +3232,7 @@ mod tests {
             .accounting_mut(FreshRetryChannel::Peer)
             .unwrap()
             .completed = 2;
-        owner.runtime.apply_snapshot(snapshot(2, 2, "stream", 7));
+        owner.runtime.apply_snapshot(snapshot(2, 2, NativeQuietTailPhase::Stream, 7));
         owner.reconcile_fresh_schedules(&logger).await.unwrap();
         let replaced_generation = owner
             .retry_episodes
@@ -3985,7 +3252,7 @@ mod tests {
             .unwrap()
             .completed = 4;
         owner.retry_episodes.take_schedule(FreshRetryChannel::Peer);
-        owner.runtime.apply_snapshot(snapshot(3, 3, "stream", 7));
+        owner.runtime.apply_snapshot(snapshot(3, 3, NativeQuietTailPhase::Stream, 7));
         owner.reconcile_fresh_schedules(&logger).await.unwrap();
         assert!(owner
             .retry_episodes
@@ -4006,7 +3273,7 @@ mod tests {
             .unwrap();
         accounting.completed = 0;
         accounting.deadline = Instant::now() - Duration::from_millis(1);
-        owner.runtime.apply_snapshot(snapshot(4, 4, "stream", 7));
+        owner.runtime.apply_snapshot(snapshot(4, 4, NativeQuietTailPhase::Stream, 7));
         owner.reconcile_fresh_schedules(&logger).await.unwrap();
         assert!(owner
             .retry_episodes
@@ -4023,21 +3290,21 @@ mod tests {
             ..OverlayPresentationSnapshot::default()
         });
         owner.reconcile_fresh_schedules(&logger).await.unwrap();
-        owner.runtime.apply_snapshot(snapshot(7, 5, "stream", 7));
+        owner.runtime.apply_snapshot(snapshot(7, 5, NativeQuietTailPhase::Stream, 7));
         owner.reconcile_fresh_schedules(&logger).await.unwrap();
         assert!(owner
             .retry_episodes
             .schedule(FreshRetryChannel::Peer)
             .is_none());
 
-        owner.runtime.apply_snapshot(snapshot(8, 6, "stream", 8));
+        owner.runtime.apply_snapshot(snapshot(8, 6, NativeQuietTailPhase::Stream, 8));
         owner.reconcile_fresh_schedules(&logger).await.unwrap();
         assert!(owner
             .retry_episodes
             .schedule(FreshRetryChannel::Peer)
             .is_some());
 
-        owner.runtime.apply_snapshot(snapshot(9, 7, "final", 9));
+        owner.runtime.apply_snapshot(snapshot(9, 7, NativeQuietTailPhase::Final, 9));
         owner.reconcile_fresh_schedules(&logger).await.unwrap();
         let final_schedule = owner
             .retry_episodes
@@ -4050,18 +3317,9 @@ mod tests {
     #[tokio::test]
     async fn diagnostic_profiles_schedule_zero_or_exactly_one_delayed_due_completion() {
         fn snapshot(revision: u64, generation: u64) -> OverlayPresentationSnapshot {
-            serde_json::from_value(serde_json::json!({
-                "revision": revision,
-                "native_fresh_render_generations": {"self": generation},
-                "native_fresh_render_targets": {"self": "self:stable"},
-                "native_quiet_tail_episodes": {"self": {"phase": "final", "generation": 1}},
-                "blocks": [{
-                    "id": "self:stable", "occupant_key": "self:stable", "appearance_seq": 1,
-                    "channel": "self", "block_variant": "finalized", "primary_text": "visible",
-                    "secondary_text": "", "secondary_enabled": false
-                }]
-            }))
-            .unwrap()
+            let stable = block("self:stable", "self", "visible", "", false);
+            let own = episode(generation, "self:stable", NativeQuietTailPhase::Final, 1);
+            refreshed(scene(revision, vec![stable]), Some(own), None)
         }
 
         let logger = OverlayLogger::from_streams(Box::new(std::io::sink()), Box::new(std::io::sink()));
@@ -4069,7 +3327,7 @@ mod tests {
             snapshot(1, 1),
             CaptionRenderer::new_for_test().unwrap(),
             FakeOpenVr::default(),
-            crate::manifest::QuietTailProfile::NoRetry,
+            crate::quiet_tail::QuietTailProfile::NoRetry,
         );
         none.reconcile_fresh_schedules(&logger).await.unwrap();
         assert!(none
@@ -4081,7 +3339,7 @@ mod tests {
             snapshot(1, 1),
             CaptionRenderer::new_for_test().unwrap(),
             FakeOpenVr::default(),
-            crate::manifest::QuietTailProfile::OneRetry,
+            crate::quiet_tail::QuietTailProfile::OneRetry,
         );
         one.reconcile_fresh_schedules(&logger).await.unwrap();
         let scheduled = one
@@ -4459,86 +3717,6 @@ mod tests {
         }
     }
 
-    fn controlled_manifest(address: std::net::SocketAddr) -> OverlayManifest {
-        OverlayManifest {
-            contract_version: EXPECTED_CONTRACT_VERSION,
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
-            overlay_instance_id: "spatial-runtime-unit".to_string(),
-            bridge_url: format!("ws://{address}"),
-            session_token: "unit-token".to_string(),
-            parent_pid: 1,
-            startup_deadline_ms: 3000,
-            log_dir: std::env::temp_dir().display().to_string(),
-            log_level: "INFO".to_string(),
-            locale: "en".to_string(),
-            vr_compatibility_mode: false,
-        }
-    }
-
-    async fn wait_for_owner_ready(
-        ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-    ) {
-        ws.send(Message::Text(
-            json!({
-                "type": "health_challenge",
-                "challenge_id": 1,
-                "overlay_instance_id": "spatial-runtime-unit",
-                "runtime_generation": 1
-            })
-            .to_string()
-            .into(),
-        ))
-        .await
-        .unwrap();
-        let mut ready = false;
-        let mut healthy = false;
-        while !ready || !healthy {
-            let message = ws.next().await.unwrap().unwrap();
-            let payload: serde_json::Value =
-                serde_json::from_str(message.to_text().unwrap()).unwrap();
-            ready |= payload["type"] == "overlay_ready";
-            healthy |= payload["type"] == "owner_status" && payload["health_challenge_id"] == 1;
-        }
-    }
-
-    async fn controlled_test_bridge(
-        followup: Option<(Arc<tokio::sync::Notify>, OverlayPresentationSnapshot)>,
-    ) -> (BridgeClient, tokio::task::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut ws = accept_async(stream).await.unwrap();
-            let _auth = ws.next().await.unwrap().unwrap();
-            ws.send(Message::Text(
-                json!({
-                    "type": "snapshot",
-                    "payload": OverlayPresentationSnapshot::default()
-                })
-                .to_string()
-                .into(),
-            ))
-            .await
-            .unwrap();
-            if let Some((readiness_started, snapshot)) = followup {
-                readiness_started.notified().await;
-                ws.send(Message::Text(
-                    json!({"type": "snapshot", "payload": snapshot})
-                        .to_string()
-                        .into(),
-                ))
-                .await
-                .unwrap();
-            }
-            while ws.next().await.is_some() {}
-        });
-        let manifest = controlled_manifest(address);
-        let (bridge, _) = BridgeClient::connect(&manifest).await.unwrap();
-        (bridge, server)
-    }
-
-    type MotionSocket = tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>;
-
     #[derive(Clone, Copy, Debug, PartialEq)]
     struct SubmittedScroll {
         source: u64,
@@ -4586,16 +3764,10 @@ mod tests {
         }
     }
 
-    async fn send_motion_socket(ws: &mut MotionSocket, message: serde_json::Value) {
-        ws.send(Message::Text(message.to_string().into()))
-            .await
-            .unwrap();
-    }
-
     struct MotionHarness {
         owner: NativePresentationOwner<MotionSubmitter>,
-        bridge: BridgeClient,
-        ws: MotionSocket,
+        pipe: Pipe,
+        parent: Parent,
         logger: OverlayLogger,
         last_sequence: u64,
     }
@@ -4634,25 +3806,11 @@ mod tests {
             motion: super::CaptionMotion,
             lower_slot: bool,
         ) -> Self {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let manifest = controlled_manifest(listener.local_addr().unwrap());
-            let server = async {
-                let (stream, _) = listener.accept().await.unwrap();
-                let mut ws = accept_async(stream).await.unwrap();
-                ws.next().await.unwrap().unwrap();
-                send_motion_socket(
-                    &mut ws,
-                    json!({"type": "snapshot", "payload": {
-                        "revision": 1,
-                        "blocks": [initial],
-                        "lower_slot": lower_slot,
-                    }}),
-                )
-                .await;
-                ws
+            let (mut pipe, parent) = connection();
+            let snapshot = OverlayPresentationSnapshot {
+                lower_slot,
+                ..scene(1, vec![initial])
             };
-            let (connected, ws) = tokio::join!(BridgeClient::connect(&manifest), server);
-            let (mut bridge, snapshot) = connected.unwrap();
             let logger = controlled_logger(ControlledSink::new(ControlledSinkMode::Success));
             let mut owner = NativePresentationOwner::new_with_profile(
                 snapshot,
@@ -4667,7 +3825,7 @@ mod tests {
                 .submit_initial_frame_message_aware(
                     owner.renderer.as_ref().unwrap(),
                     owner.openvr.as_mut().unwrap(),
-                    &mut bridge,
+                    &mut pipe,
                     &logger,
                 )
                 .await
@@ -4675,8 +3833,8 @@ mod tests {
             assert!(owner.runtime.ready_sent());
             Self {
                 owner,
-                bridge,
-                ws,
+                pipe,
+                parent,
                 logger,
                 last_sequence: 0,
             }
@@ -4742,31 +3900,25 @@ mod tests {
         async fn window(
             &mut self,
             label: &str,
-            inputs: &[(u64, serde_json::Value)],
+            inputs: &[(u64, OverlayPresentationSnapshot)],
             dwell_ms: u64,
         ) -> serde_json::Value {
             let started = Instant::now();
             let drive = async {
                 for (offset_ms, payload) in inputs {
                     tokio::time::sleep_until(started + Duration::from_millis(*offset_ms)).await;
-                    send_motion_socket(
-                        &mut self.ws,
-                        json!({"type": "snapshot", "payload": payload}),
-                    )
-                    .await;
+                    self.parent.show(payload.clone()).await;
                 }
                 tokio::time::sleep_until(started + Duration::from_millis(dwell_ms)).await;
             };
             tokio::select! {
-                result = self.owner.run_owned_event_loop(&mut self.bridge, &self.logger) => {
+                result = self.owner.run_owned_event_loop(&mut self.pipe, &self.logger) => {
                     panic!("owner left {label}: {result:?}");
                 }
                 _ = drive => {}
             }
             self.require_complete_window(
-                inputs
-                    .last()
-                    .and_then(|(_, snapshot)| snapshot["revision"].as_u64()),
+                inputs.last().map(|(_, snapshot)| snapshot.revision),
             ).unwrap_or_else(|reason| panic!("incomplete window {label}: {reason}"));
             self.collect(label)
         }
@@ -4854,12 +4006,12 @@ mod tests {
         }
 
         async fn shutdown(self) {
-            self.finish(true).await.unwrap();
+            self.finish(false).await.unwrap();
         }
 
-        async fn finish(mut self, orderly: bool) -> Result<(), RuntimeFailure> {
+        async fn finish(mut self, mid_readiness: bool) -> Result<(), RuntimeFailure> {
             let interrupted_revision = self.owner.runtime.state.snapshot().revision + 1;
-            let pending_readiness = (!orderly).then(|| {
+            let pending_readiness = mid_readiness.then(|| {
                 let renderer = self.owner.renderer.as_ref().unwrap();
                 let call = self
                     .owner
@@ -4872,24 +4024,21 @@ mod tests {
                 renderer.set_test_readiness_started_notify_on_call(call, started.clone());
                 started
             });
-            let driver =
-                async {
-                    if let Some(started) = pending_readiness {
-                        send_motion_socket(&mut self.ws, json!({"type": "snapshot", "payload": {
-                        "revision": interrupted_revision,
-                        "blocks": [block("self:cancel", "self", "will be cancelled", "", true)],
-                    }})).await;
+            let driver = async {
+                if let Some(started) = pending_readiness {
+                    let interrupted = block("self:cancel", "self", "will be cancelled", "", true);
+                    self.parent
+                        .show(scene(interrupted_revision, vec![interrupted]))
+                        .await;
                     started.notified().await;
-                    self.ws.close(None).await.unwrap();
-                } else {
-                    send_motion_socket(&mut self.ws, json!({"type": "shutdown"})).await;
                 }
+                self.parent.leave();
             };
             let result = tokio::time::timeout(
                 Duration::from_secs(2),
                 async {
                     tokio::join!(
-                        self.owner.run_owned_event_loop(&mut self.bridge, &self.logger),
+                        self.owner.run_owned_event_loop(&mut self.pipe, &self.logger),
                         driver,
                     ).0
                 },
@@ -4898,11 +4047,10 @@ mod tests {
             .unwrap();
             let result = self
                 .owner
-                .finish_run(&mut self.bridge, &self.logger, result)
+                .finish_run(&mut self.pipe, &self.logger, result)
                 .await;
             assert!(self.owner.resources_released());
             assert!(self.owner.runtime.scroll.is_none());
-            let _ = self.bridge.close().await;
             self.logger.shutdown().unwrap();
             result
         }
@@ -4919,19 +4067,15 @@ mod tests {
             renderer, QuietTailProfile::P05, a.clone(),
             super::CaptionMotion::select(None, Some(90.)),
         ).await;
-        let update = |revision| json!({"type":"snapshot","payload":{
-            "revision": revision, "blocks": [a],
-            "native_fresh_render_generations": {"self": 1},
-            "native_fresh_render_targets": {"self": "self:a"}
-        }});
+        let update = |revision| refreshed(scene(revision, vec![a.clone()]), Some(Refresh { target: Some("self:a"), ..refresh(1) }), None);
         let drive = async {
-            send_motion_socket(&mut h.ws, update(2)).await;
+            h.parent.show(update(2)).await;
             started.notified().await;
-            send_motion_socket(&mut h.ws, update(3)).await;
+            h.parent.show(update(3)).await;
             tokio::time::sleep(Duration::from_millis(170)).await;
         };
         tokio::select! {
-            _ = h.owner.run_owned_event_loop(&mut h.bridge, &h.logger) => panic!("owner stopped"),
+            _ = h.owner.run_owned_event_loop(&mut h.pipe, &h.logger) => panic!("owner stopped"),
             result = tokio::time::timeout(Duration::from_secs(2), drive) => result.unwrap(),
         }
         assert_eq!(h.owner.runtime.state.snapshot().revision, 3);
@@ -4952,11 +4096,7 @@ mod tests {
             super::CaptionMotion::select(None, Some(90.)),
         ).await;
         tokio::time::pause();
-        h.owner.runtime.apply_snapshot(serde_json::from_value(json!({
-            "revision": 2, "blocks": [a],
-            "native_fresh_render_generations": {"self": 1},
-            "native_fresh_render_targets": {"self": "self:a"}
-        })).unwrap());
+        h.owner.runtime.apply_snapshot(refreshed(scene(2, vec![a]), Some(Refresh { target: Some("self:a"), ..refresh(1) }), None));
         h.owner.reconcile_fresh_schedules(&h.logger).await.unwrap();
         tokio::time::advance(super::NATIVE_FRESH_RETRY_DEADLINE - Duration::from_millis(3)).await;
         let channels = h.owner.due_fresh_channels(Instant::now());
@@ -4966,7 +4106,7 @@ mod tests {
             tokio::time::advance(Duration::from_millis(6)).await;
         };
         let (outcome, ()) = tokio::join!(
-            h.owner.run_due_fresh_attempt(channels, &mut h.bridge, &h.logger), delay,
+            h.owner.run_due_fresh_attempt(channels, &mut h.pipe, &h.logger), delay,
         );
         assert!(matches!(outcome.unwrap(), FrameCycleOutcome::NoWork));
         assert_eq!(h.owner.openvr.as_ref().unwrap().scroll_frames.len(), 1);
@@ -4985,11 +4125,11 @@ mod tests {
         renderer.set_test_readiness_terminal_outcome_on_call(2,crate::ReadinessOutcome::TimedOut);
         let mut h = MotionHarness::with_initial(renderer, QuietTailProfile::default(), a.clone()).await;
         h.collect("startup");
-        let result = h.window("recovery",&[(0,json!({"revision":2,"blocks":[a,b.clone()]}))],300).await;
+        let result = h.window("recovery",&[(0,scene(2, vec![a,b.clone()]))],300).await;
         assert_eq!(result["submissions"],1);
         assert!(result["stages"].as_array().unwrap().iter().any(|r|r["outcome"]=="timed_out"));
         assert!(h.owner.openvr.as_ref().unwrap().scroll_frames.iter().all(|f| f.shift == 0.));
-        let fresh = h.window("fresh",&[(0,json!({"revision":3,"blocks":[b,c]}))],350).await;
+        let fresh = h.window("fresh",&[(0,scene(3, vec![b,c]))],350).await;
         assert!(fresh["motion_submissions"].as_u64().unwrap() > 1);
         assert_eq!(h.owner.openvr.as_ref().unwrap().scroll_frames.last().unwrap().shift, 0.);
         h.shutdown().await;
@@ -5006,12 +4146,12 @@ mod tests {
         renderer.set_test_readiness_started_notify_on_call(2,started.clone());
         let mut h = MotionHarness::with_initial(renderer, QuietTailProfile::default(), a.clone()).await;
         let drive=async {
-            send_motion_socket(&mut h.ws,json!({"type":"snapshot","payload":{"revision":2,"blocks":[a,b]}})).await;
+            h.parent.show(scene(2, vec![a,b])).await;
             started.notified().await;
-            send_motion_socket(&mut h.ws,json!({"type":"snapshot","payload":{"revision":3,"blocks":[]}})).await;
+            h.parent.show(scene(3, vec![])).await;
             tokio::time::sleep(Duration::from_millis(70)).await;
         };
-        tokio::select! {_=h.owner.run_owned_event_loop(&mut h.bridge,&h.logger)=>panic!("owner stopped"),_=drive=>{}}
+        tokio::select! {_=h.owner.run_owned_event_loop(&mut h.pipe,&h.logger)=>panic!("owner stopped"),_=drive=>{}}
         let log = h.collect("canceled");
         let stages=log["stages"].as_array().unwrap();
         assert!(stages.iter().any(|r|r["scene_generation"]==2 && r["outcome"]=="cancelled"));
@@ -5019,7 +4159,7 @@ mod tests {
         assert!(stages.iter().any(|r|r["scene_generation"]==3 && r["stage"]=="submission_returned"));
         assert!(h.owner.runtime.caption_blocks().is_empty());
         assert!(h.owner.next_scroll_due().is_none());
-        let fresh=h.window("fresh",&[(0,json!({"revision":4,"blocks":[slot_block("self:fresh","fresh",3,"self","after clear")]}))],100).await;
+        let fresh=h.window("fresh",&[(0,scene(4, vec![slot_block("self:fresh","fresh",3,"self","after clear")]))],100).await;
         assert_eq!(fresh["submissions"],1);
         assert_eq!(h.owner.runtime.caption_blocks()[0].primary_text,"after clear");
         h.shutdown().await;
@@ -5036,10 +4176,7 @@ mod tests {
                 "readiness_recovery",
                 &[(
                     0,
-                    json!({
-                        "revision": 2,
-                        "blocks": [block("self:late", "self", "Late GPU", "", true)],
-                    }),
+                    scene(2, vec![block("self:late", "self", "Late GPU", "", true)]),
                 )],
                 330,
             )
@@ -5092,7 +4229,7 @@ mod tests {
         let role_only = quiet
             .window(
                 "role_only",
-                &[(0, json!({"revision": 2, "blocks": [equal]}))],
+                &[(0, scene(2, vec![equal.clone()]))],
                 70,
             )
             .await;
@@ -5100,7 +4237,7 @@ mod tests {
         let corrected = quiet
             .window(
                 "correction",
-                &[(0, json!({"revision": 3, "blocks": [changed]}))],
+                &[(0, scene(3, vec![changed.clone()]))],
                 280,
             )
             .await;
@@ -5116,25 +4253,13 @@ mod tests {
         preempted.collect("startup");
         equal.speaker_style = Some("gold".into());
         let drive = async {
-            send_motion_socket(
-                &mut preempted.ws,
-                json!({"type": "snapshot", "payload": {
-                    "revision": 2, "blocks": [equal]
-                }}),
-            )
-            .await;
+            preempted.parent.show(scene(2, vec![equal])).await;
             readiness_started.notified().await;
-            send_motion_socket(
-                &mut preempted.ws,
-                json!({"type": "snapshot", "payload": {
-                    "revision": 3, "blocks": [changed]
-                }}),
-            )
-            .await;
+            preempted.parent.show(scene(3, vec![changed.clone()])).await;
             tokio::time::sleep(Duration::from_millis(280)).await;
         };
         tokio::select! {
-            result = preempted.owner.run_owned_event_loop(&mut preempted.bridge, &preempted.logger) => {
+            result = preempted.owner.run_owned_event_loop(&mut preempted.pipe, &preempted.logger) => {
                 panic!("owner exited before the settled snapshot: {result:?}");
             }
             driven = tokio::time::timeout(Duration::from_secs(2), drive) => { driven.unwrap(); }
@@ -5155,7 +4280,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn caption_motion_trace_exports_only_after_owner_shutdown_or_disconnect() {
+    async fn caption_motion_trace_exports_only_after_owner_shutdown() {
         let root = std::env::temp_dir().join(format!(
             "caption-motion-trace-{}-{}",
             std::process::id(),
@@ -5165,10 +4290,10 @@ mod tests {
                 .as_nanos(),
         ));
         std::fs::create_dir(&root).unwrap();
-        for (name, opt_in, orderly) in [
-            ("off", None, true),
-            ("normal", Some("1"), true),
-            ("cancel", Some("1"), false),
+        for (name, opt_in, mid_readiness) in [
+            ("off", None, false),
+            ("normal", Some("1"), false),
+            ("cancel", Some("1"), true),
         ] {
             let dir = root.join(name);
             std::fs::create_dir(&dir).unwrap();
@@ -5182,18 +4307,11 @@ mod tests {
                 .owner
                 .configure_caption_motion_trace(&dir, opt_in.map(std::ffi::OsStr::new));
             harness.collect("startup");
-            let active = harness.window("active", &[(0, json!({
-                "revision": 2, "blocks": [block("self:trace", "self", "synthetic-private-caption-sentinel", "", true)]
-            }))], 280).await;
+            let active = harness.window("active", &[(0, scene(2, vec![block("self:trace", "self", "synthetic-private-caption-sentinel", "", true)]))], 280).await;
             assert!(active["submissions"].as_u64().unwrap() >= 2);
             assert_eq!(harness.window("idle", &[], 70).await["submissions"], 0);
             assert!(!output.exists());
-            let terminal = harness.finish(orderly).await;
-            if orderly {
-                terminal.unwrap();
-            } else {
-                assert_eq!(terminal.unwrap_err(), RuntimeFailure::RuntimeDisconnected);
-            }
+            harness.finish(mid_readiness).await.unwrap();
             if opt_in.is_none() {
                 assert!(!output.exists());
                 continue;
@@ -5202,19 +4320,15 @@ mod tests {
             assert!(!String::from_utf8_lossy(&bytes).contains("synthetic-private-caption-sentinel"));
             let trace: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(trace["schema_version"], 1);
-            assert_eq!(trace["completed"], orderly);
+            assert_eq!(trace["completed"], true);
             assert_eq!(trace["dropped_records"], 0);
             assert_eq!(trace["logger_dropped_records"], 0);
             assert_eq!(trace["reliable_delivery_failures"], 0);
             assert_eq!(trace["cleanup_failure_reason"], serde_json::Value::Null);
-            if orderly {
-                assert_eq!(trace["primary_failure_reason"], serde_json::Value::Null);
-                println!("CAPTION_MOTION_TRACE_FIXTURE {trace}");
-            } else {
-                assert_eq!(trace["primary_failure_reason"], "runtime_disconnected");
-            }
+            assert_eq!(trace["primary_failure_reason"], serde_json::Value::Null);
+            println!("CAPTION_MOTION_TRACE_FIXTURE {trace}");
             let records = trace["records"].as_array().unwrap();
-            if !orderly {
+            if mid_readiness {
                 assert!(records
                     .iter()
                     .any(|r| r["scene_generation"] == 3 && r["outcome"] == "cancelled"));
@@ -5231,150 +4345,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn startup_initialization_can_exceed_acceptance_budget_before_authentication() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let manifest = controlled_manifest(listener.local_addr().unwrap());
-        let initialization_release = Arc::new(tokio::sync::Notify::new());
-        let server_release = initialization_release.clone();
-        let server = tokio::spawn(async move {
-            assert!(
-                tokio::time::timeout(Duration::from_millis(2100), listener.accept())
-                    .await
-                    .is_err()
-            );
-            server_release.notify_one();
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut ws = accept_async(stream).await.unwrap();
-            let auth = ws.next().await.unwrap().unwrap();
-            let auth: serde_json::Value = serde_json::from_str(auth.to_text().unwrap()).unwrap();
-            assert_eq!(auth["type"], "auth");
-            ws.send(Message::Text(
-                json!({
-                    "type": "snapshot",
-                    "payload": {"revision": 9, "blocks": []}
-                })
-                .to_string()
-                .into(),
-            ))
-            .await
-            .unwrap();
-            wait_for_owner_ready(&mut ws).await;
-            ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-                .await
-                .unwrap();
-            while ws.next().await.is_some() {}
-        });
-        let start = Instant::now();
-        let initialized = initialize_and_connect_runtime(&manifest, async {
-            initialization_release.notified().await;
-            Ok((
-                CaptionRenderer::new_for_test().unwrap(),
-                FakeOpenVr::default(),
-            ))
-        });
-        let ((renderer, openvr), mut bridge, snapshot) =
-            tokio::time::timeout(Duration::from_secs(15), initialized)
-                .await
-                .unwrap()
-                .unwrap();
-        assert!(start.elapsed() > Duration::from_secs(2));
-        assert_eq!(snapshot.revision, 9);
-        let logger = controlled_logger(ControlledSink::new(ControlledSinkMode::Success));
-        let mut owner = NativePresentationOwner::new(snapshot, renderer, openvr);
-        tokio::time::timeout(Duration::from_secs(2), owner.run(&mut bridge, &logger))
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(owner.runtime().ready_sent());
-        let _ = bridge.close().await;
-        server.await.unwrap();
-        logger.shutdown().unwrap();
-    }
-
-    #[tokio::test]
-    async fn startup_initialization_failures_preserve_cause_without_authentication() {
-        for error in [
-            StartupError::SteamVrNotRunning,
-            StartupError::OpenVrInit(NativeFailure::new("openvr_init", Some(301))),
-            StartupError::RendererInit(NativeFailure::new("renderer_init", Some(-1))),
-        ] {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let manifest = controlled_manifest(listener.local_addr().unwrap());
-            let result =
-                initialize_and_connect_runtime::<()>(&manifest, async { Err(error.clone()) }).await;
-            assert!(matches!(result, Err(actual) if actual == error));
-            assert!(
-                tokio::time::timeout(Duration::from_millis(20), listener.accept())
-                    .await
-                    .is_err()
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn startup_bridge_rejection_releases_initialized_resources() {
-        struct Resources(Arc<AtomicUsize>);
-        impl Drop for Resources {
-            fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
-            }
-        }
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let manifest = controlled_manifest(listener.local_addr().unwrap());
-        let drops = Arc::new(AtomicUsize::new(0));
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut ws = accept_async(stream).await.unwrap();
-            let _auth = ws.next().await.unwrap().unwrap();
-            ws.send(Message::Text(
-                json!({"type":"auth_error"}).to_string().into(),
-            ))
-            .await
-            .unwrap();
-        });
-        let result =
-            initialize_and_connect_runtime(&manifest, async { Ok(Resources(drops.clone())) }).await;
-        assert!(matches!(result, Err(StartupError::BridgeAuth(_))));
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
-        server.await.unwrap();
-    }
-
-    #[tokio::test]
     async fn production_owner_openvr_event_flood_does_not_starve_snapshot_submit() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
+        let (mut pipe, mut parent) = connection();
         let state = Arc::new(EventFloodState::default());
-        let server_state = state.clone();
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut ws = accept_async(stream).await.unwrap();
-            let _auth = ws.next().await.unwrap().unwrap();
-            let first = json!({
-                "revision": 1,
-                "blocks": [block("self:flood-1", "self", "first", "", true)]
-            });
-            ws.send(Message::Text(
-                json!({"type":"snapshot","payload":first})
-                    .to_string()
-                    .into(),
-            ))
-            .await
-            .unwrap();
-            wait_for_owner_ready(&mut ws).await;
-            let second = json!({
-                "revision": 2,
-                "blocks": [block("self:flood-2", "self", "second", "", true)]
-            });
-            ws.send(Message::Text(
-                json!({"type":"snapshot","payload":second})
-                    .to_string()
-                    .into(),
-            ))
-            .await
-            .unwrap();
+        let core_state = state.clone();
+        let core = tokio::spawn(async move {
+            let first = scene(1, vec![block("self:flood-1", "self", "first", "", true)]);
+            parent.show(first).await;
+            parent.ready().await;
+            let second = scene(2, vec![block("self:flood-2", "self", "second", "", true)]);
+            parent.show(second).await;
             tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
-                    let submits = server_state
+                    let submits = core_state
                         .operations
                         .lock()
                         .unwrap()
@@ -5389,13 +4372,8 @@ mod tests {
             })
             .await
             .expect("second snapshot submit starved by OpenVR event flood");
-            ws.send(Message::Text(json!({"type":"shutdown"}).to_string().into()))
-                .await
-                .unwrap();
-            tokio::time::sleep(Duration::from_millis(50)).await;
         });
-        let manifest = controlled_manifest(address);
-        let (mut bridge, snapshot) = BridgeClient::connect(&manifest).await.unwrap();
+        let snapshot = pipe.first_scene().await.unwrap().unwrap();
         let stdout = ControlledSink::new(ControlledSinkMode::Success);
         let logger = controlled_logger(stdout.clone());
         let mut owner = NativePresentationOwner::new_with_retry_policy_for_test(
@@ -5409,7 +4387,7 @@ mod tests {
             2,
         );
 
-        owner.run(&mut bridge, &logger).await.unwrap();
+        owner.run(&mut pipe, &logger).await.unwrap();
 
         assert!(state.poll_calls.load(Ordering::SeqCst) >= 1);
         assert!(state.max_events_in_one_poll.load(Ordering::SeqCst) <= 8);
@@ -5424,109 +4402,67 @@ mod tests {
             2
         );
         assert!(owner.resources_released());
-        assert!(String::from_utf8(stdout.contents())
-            .unwrap()
-            .contains("\"type\":\"shutdown_complete\""));
         logger.shutdown().unwrap();
-        server.await.unwrap();
+        core.await.unwrap();
     }
 
     #[tokio::test]
-    async fn orderly_owner_teardown_emits_shutdown_complete_after_resource_release() {
-        let (mut bridge, server) = controlled_test_bridge(None).await;
-        let stdout = ControlledSink::new(ControlledSinkMode::Success);
-        let logger = controlled_logger(stdout.clone());
+    async fn a_teardown_reports_only_failures_and_no_private_detail() {
+        let (mut pipe, mut parent) = connection();
+        let logger = controlled_logger(ControlledSink::new(ControlledSinkMode::Success));
         let mut owner = NativePresentationOwner::new(
             OverlayPresentationSnapshot::default(),
             CaptionRenderer::new_for_test().unwrap(),
             FakeOpenVr::default(),
         );
-
-        owner
-            .finish_run(&mut bridge, &logger, Ok(()))
-            .await
-            .unwrap();
+        owner.finish_run(&mut pipe, &logger, Ok(())).await.unwrap();
         assert!(owner.resources_released());
-        stdout.wait_for_text("\"type\":\"shutdown_complete\"").await;
-        let emitted = String::from_utf8(stdout.contents()).unwrap();
-        assert!(emitted.contains("\"overlay_instance_id\":\"spatial-runtime-unit\""));
-        assert!(emitted.contains("\"runtime_generation\":1"));
-        logger.shutdown().unwrap();
-        drop(bridge);
-        server.await.unwrap();
-    }
+        assert!(parent.said().is_empty());
 
-    #[tokio::test]
-    async fn failed_owner_teardown_does_not_emit_shutdown_complete() {
-        let (mut bridge, server) = controlled_test_bridge(None).await;
-        let stdout = ControlledSink::new(ControlledSinkMode::Success);
-        let logger = controlled_logger(stdout.clone());
         let mut owner = NativePresentationOwner::new(
             OverlayPresentationSnapshot::default(),
             CaptionRenderer::new_for_test().unwrap(),
             HideFailureProbe,
         );
-
+        let cleanup = json!({"stage": "cleanup_hide", "code": null});
         assert!(matches!(
-            owner.finish_run(&mut bridge, &logger, Ok(())).await,
+            owner.finish_run(&mut pipe, &logger, Ok(())).await,
             Err(RuntimeFailure::OpenVr(_))
         ));
         assert!(owner.resources_released());
-        tokio::task::yield_now().await;
-        assert!(!String::from_utf8(stdout.contents())
-            .unwrap()
-            .contains("\"type\":\"shutdown_complete\""));
-        logger.shutdown().unwrap();
-        drop(bridge);
-        server.await.unwrap();
-    }
+        assert_eq!(
+            parent.said(),
+            [json!({"type": "failed", "reason": "openvr_failed", "native": cleanup})]
+        );
 
-    #[tokio::test]
-    async fn terminal_pipe_preserves_primary_cleanup_and_delivery_health_without_private_detail() {
-        let (mut bridge, server) = controlled_test_bridge(None).await;
-        let stdout = ControlledSink::new(ControlledSinkMode::Success);
-        let logger = controlled_logger(stdout.clone());
         let mut owner = NativePresentationOwner::new(
             OverlayPresentationSnapshot::default(),
             CaptionRenderer::new_for_test().unwrap(),
             HideFailureProbe,
         );
+        let render = crate::renderer::CaptionRenderError::Draw("private-token-body-path".into())
+            .native_failure()
+            .at("render_frame");
         let result = owner
-            .finish_run(
-                &mut bridge,
-                &logger,
-                Err(RuntimeFailure::Render(
-                    crate::renderer::CaptionRenderError::Draw("private-token-body-path".into())
-                        .native_failure().at("render_frame")
-                )),
-            )
+            .finish_run(&mut pipe, &logger, Err(RuntimeFailure::Render(render)))
             .await;
         assert!(matches!(result, Err(RuntimeFailure::Render(_))));
         assert!(owner.resources_released());
-        let emitted = String::from_utf8(stdout.contents()).unwrap();
-        let terminal = emitted
-            .lines()
-            .filter_map(|line| line.strip_prefix("EVENT "))
-            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-            .find(|value| value["type"] == "startup_error")
-            .unwrap();
-        assert_eq!(terminal["failure_reason"], "render_failed");
-        assert_eq!(terminal["primary_failure_reason"], "render_failed");
-        assert_eq!(terminal["cleanup_failure_reason"], "openvr_failed");
-        assert_eq!(terminal["native_failure"]["native_stage"], "render_frame");
-        assert_eq!(terminal["cleanup_native_failure"]["native_stage"], "cleanup_hide");
-        assert_eq!(terminal["diagnostic_dropped"], 0);
-        assert_eq!(terminal["reliable_delivery_failures"], 0);
-        assert!(!emitted.contains("private-token-body-path"));
-        assert!(!emitted.contains("\"type\":\"shutdown_complete\""));
+        let said = parent.said();
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0]["reason"], "render_failed");
+        assert_eq!(said[0]["native"]["stage"], "render_frame");
+        assert_eq!(
+            said[0]["cleanup"],
+            json!({"reason": "openvr_failed", "native": cleanup})
+        );
+        assert!(!said[0].to_string().contains("private-token-body-path"));
         logger.shutdown().unwrap();
-        drop(bridge);
-        server.await.unwrap();
     }
 
     #[tokio::test]
     async fn spatial_diagnostic_write_failure_cannot_block_pose_unavailable_texture_submit() {
-        let (mut bridge, server) = controlled_test_bridge(None).await;
+        let (mut pipe, _parent) = connection();
         let renderer = CaptionRenderer::new_for_test().unwrap();
         let logger = controlled_logger(ControlledSink::new(ControlledSinkMode::Error));
         let mut runtime = OverlayRuntime::new(OverlayPresentationSnapshot {
@@ -5547,14 +4483,12 @@ mod tests {
         };
 
         let result = runtime
-            .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &logger)
+            .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &logger)
             .await;
 
         assert!(result.is_ok());
         assert_eq!(submitter.operations, vec!["reanchor"]);
         assert!(runtime.redraw_requested);
-        drop(bridge);
-        server.await.unwrap();
     }
 
     #[tokio::test]
@@ -5573,8 +4507,12 @@ mod tests {
             native_fresh_render_generations: None,
             ..Default::default()
         };
-        let (mut bridge, server) =
-            controlled_test_bridge(Some((readiness_started.clone(), latest_snapshot))).await;
+        let (mut pipe, parent) = connection();
+        let core_readiness_started = readiness_started.clone();
+        let core = async {
+            core_readiness_started.notified().await;
+            parent.show(latest_snapshot).await;
+        };
         let renderer = CaptionRenderer::new_for_test().unwrap();
         renderer.set_test_readiness_pending_yields_on_call(1, usize::MAX);
         renderer.set_test_readiness_started_notify_on_call(1, readiness_started);
@@ -5611,30 +4549,28 @@ mod tests {
             operations: Vec::new(),
         };
 
-        let preempted = runtime
-            .submit_frame_if_needed_with_timing(
+        let (preempted, ()) = tokio::join!(
+            runtime.submit_frame_if_needed_with_timing(
                 &renderer,
                 &mut submitter,
-                &mut bridge,
+                &mut pipe,
                 &failing_logger,
                 true,
-            )
-            .await
-            .unwrap();
+            ),
+            core
+        );
 
-        let FrameCycleOutcome::Preempted(Ok(BridgeIncoming::Snapshot(snapshot))) = preempted else {
+        let FrameCycleOutcome::Preempted(Ok(Incoming::Scene(snapshot))) = preempted.unwrap() else {
             panic!("expected latest snapshot preemption");
         };
         assert!(submitter.operations.is_empty());
         runtime.apply_snapshot(snapshot);
         runtime
-            .submit_frame_if_needed(&renderer, &mut submitter, &mut bridge, &healthy_logger)
+            .submit_frame_if_needed(&renderer, &mut submitter, &mut pipe, &healthy_logger)
             .await
             .unwrap();
         assert_eq!(submitter.operations, vec!["reanchor", "submit"]);
         assert_eq!(runtime.state().snapshot().revision, 3);
-        drop(bridge);
-        server.await.unwrap();
     }
 
     #[test]
@@ -5857,10 +4793,6 @@ mod tests {
     }
     mod runtime_stop_tests {
         use super::*;
-        use futures_util::{SinkExt, StreamExt};
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use tokio::net::TcpListener;
-        use tokio_tungstenite::{accept_async, tungstenite::Message};
 
         struct StopProbe {
             events: Vec<OpenVrRuntimeEvent>,
@@ -5921,34 +4853,11 @@ mod tests {
                     for release_fails in [false, true] {
                         for (own_fault, quit_first) in [(false, false), (true, false), (true, true)]
                         {
-                            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-                            let address = listener.local_addr().unwrap();
-                            let server = tokio::spawn(async move {
-                                let (stream, _) = listener.accept().await.unwrap();
-                                let mut ws = accept_async(stream).await.unwrap();
-                                ws.next().await.unwrap().unwrap();
-                                ws.send(Message::Text(json!({
-                            "type": "snapshot", "payload": OverlayPresentationSnapshot::default()
-                        }).to_string().into())).await.unwrap();
-                                while ws.next().await.is_some() {}
-                            });
-                            let manifest = OverlayManifest {
-                                contract_version: EXPECTED_CONTRACT_VERSION,
-                                app_version: env!("CARGO_PKG_VERSION").into(),
-                                overlay_instance_id: "runtime-stop".into(),
-                                bridge_url: format!("ws://{address}"),
-                                session_token: "synthetic".into(),
-                                parent_pid: 1,
-                                startup_deadline_ms: 3000,
-                                log_dir: std::env::temp_dir().display().to_string(),
-                                log_level: "INFO".into(),
-                                locale: "en".into(),
-                                vr_compatibility_mode: false,
-                            };
-                            let (mut bridge, snapshot) =
-                                BridgeClient::connect(&manifest).await.unwrap();
-                            let stdout = ControlledSink::new(ControlledSinkMode::Success);
-                            let logger = controlled_logger(stdout.clone());
+                            let (mut pipe, mut parent) = connection();
+                            let snapshot = OverlayPresentationSnapshot::default();
+                            let logger = controlled_logger(ControlledSink::new(
+                                ControlledSinkMode::Success,
+                            ));
                             let acknowledgements = Arc::new(AtomicUsize::new(0));
                             let releases = Arc::new(AtomicUsize::new(0));
                             let foreign_quit = OpenVrRuntimeEvent::ProcessQuit {
@@ -5986,7 +4895,7 @@ mod tests {
                                 },
                             );
                             let retry = owner.retry_handle();
-                            let outcome = owner.run(&mut bridge, &logger).await;
+                            let outcome = owner.run(&mut pipe, &logger).await;
                             assert_eq!(outcome.is_ok(), !release_fails && !own_fault);
                             assert!(owner.resources_released());
                             assert!(!retry.request());
@@ -5995,62 +4904,30 @@ mod tests {
                                 acknowledgements.load(Ordering::SeqCst),
                                 usize::from(event == OpenVrRuntimeEvent::Quit)
                             );
-                            let events: Vec<serde_json::Value> =
-                                String::from_utf8(stdout.contents())
-                                    .unwrap()
-                                    .lines()
-                                    .filter_map(|line| line.strip_prefix("EVENT "))
-                                    .map(|line| serde_json::from_str(line).unwrap())
-                                    .collect();
-                            let admission = events
-                                .iter()
-                                .position(|value| value["type"] == "runtime_stop_requested")
-                                .unwrap();
-                            assert_eq!(events[admission]["stop_origin"], "openvr");
-                            assert_eq!(
-                                events[admission]["stop_reason"],
-                                if event == OpenVrRuntimeEvent::Quit {
-                                    "runtime_quit"
-                                } else {
-                                    "driver_requested_quit"
-                                }
-                            );
-                            let terminal = events
-                                .iter()
-                                .position(|value| value["type"] == "shutdown_complete");
-                            if release_fails || own_fault {
-                                assert!(terminal.is_none());
-                                if release_fails {
-                                    assert!(events
-                                        .iter()
-                                        .any(|value| value["cleanup_failure_reason"]
-                                            == "openvr_failed"));
-                                }
-                                if own_fault {
-                                    assert!(events
-                                        .iter()
-                                        .any(|value| value["primary_failure_reason"]
-                                            == "openvr_failed"));
-                                    assert!(
-                                        matches!(&outcome, Err(RuntimeFailure::OpenVr(reason)) if reason.native_stage == "event_process_quit" && reason.native_code == Some(701))
-                                    );
-                                }
+                            let mut said = parent.said();
+                            said.retain(|message| !matches!(message["type"].as_str(), Some("ready" | "applied")));
+                            let reason = if event == OpenVrRuntimeEvent::Quit {
+                                "runtime_quit"
                             } else {
-                                let terminal = terminal.unwrap();
-                                assert!(admission < terminal);
+                                "driver_requested_quit"
+                            };
+                            assert_eq!(said[0], json!({"type": "stopped", "reason": reason}));
+                            assert_eq!(said.len(), 1 + usize::from(outcome.is_err()));
+                            if own_fault {
+                                assert_eq!(said[1]["reason"], "openvr_failed");
                                 assert_eq!(
-                                    events[terminal]["stop_reason"],
-                                    events[admission]["stop_reason"]
+                                    said[1]["native"],
+                                    json!({"stage": "event_process_quit", "code": 701})
                                 );
-                                assert_eq!(events[terminal]["cleanup_succeeded"], true);
-                                assert!(!events
-                                    .iter()
-                                    .any(|value| value["type"] == "runtime_error"
-                                        || value["type"] == "startup_error"));
+                                assert_eq!(said[1].get("cleanup").is_some(), release_fails);
+                                assert!(
+                                    matches!(&outcome, Err(RuntimeFailure::OpenVr(reason)) if reason.native_stage == "event_process_quit" && reason.native_code == Some(701))
+                                );
+                            } else if release_fails {
+                                assert_eq!(said[1]["reason"], "openvr_failed");
+                                assert!(said[1].get("cleanup").is_none());
                             }
                             logger.shutdown().unwrap();
-                            drop(bridge);
-                            server.await.unwrap();
                         }
                     }
                 }
@@ -6070,18 +4947,4 @@ async fn emit_startup_failure(logger: &OverlayLogger, error: &StartupError) {
             "native_failure": error.native_failure(),
         }))
         .await;
-}
-
-async fn emit_startup_failure_to_stderr(error: &StartupError) {
-    let mut stderr = io::stderr();
-    let line = format!(
-        "EVENT {}\n",
-        json!({
-            "type": "startup_error",
-            "failure_reason": error.failure_reason(),
-            "native_failure": error.native_failure(),
-        })
-    );
-    let _ = stderr.write_all(line.as_bytes()).await;
-    let _ = stderr.flush().await;
 }

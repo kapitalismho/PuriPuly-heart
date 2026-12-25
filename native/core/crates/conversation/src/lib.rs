@@ -16,3 +16,4 @@ pub use machine::{
     Conversation, Effect, Event, GiveUp, Kind, Languages, Limits, Neighbours, Originals, Refusal,
     Request, Service, Settings, Ticket, TypedLine, TypingReason,
 };
+pub use text::AUTO;

@@ -409,12 +409,11 @@ impl Seeker {
     }
 }
 
-fn register(
-    daemon: &ServiceDaemon,
+fn announcements(
     types: ServiceTypes,
     query_port: u16,
     receive_port: u16,
-) -> mdns_sd::Result<()> {
+) -> mdns_sd::Result<[ServiceInfo; 2]> {
     let instance = format!("{}-{}", SERVICE_NAME.replace(' ', "-"), std::process::id());
     let properties = [
         ("txtvers", "1".to_owned()),
@@ -423,7 +422,7 @@ fn register(
         ("OSC_PORT", receive_port.to_string()),
         ("EXTENSIONS", String::new()),
     ];
-    for (service_type, port) in [(types.query, query_port), (types.osc, receive_port)] {
+    let announcement = |service_type, port| {
         let mut service = ServiceInfo::new(
             service_type,
             &instance,
@@ -434,6 +433,21 @@ fn register(
         )?;
         service.set_host_ttl(RECORD_SECONDS)?;
         service.set_other_ttl(RECORD_SECONDS)?;
+        Ok(service)
+    };
+    Ok([
+        announcement(types.query, query_port)?,
+        announcement(types.osc, receive_port)?,
+    ])
+}
+
+fn register(
+    daemon: &ServiceDaemon,
+    types: ServiceTypes,
+    query_port: u16,
+    receive_port: u16,
+) -> mdns_sd::Result<()> {
+    for service in announcements(types, query_port, receive_port)? {
         daemon.register(service)?;
     }
     Ok(())
@@ -712,6 +726,31 @@ pub mod tests {
         assert!(seeker.services.update(Kind::Query, "Pretend-Game-1", None));
         seeker.refresh(Cause::Timer).await;
         assert_eq!(seeker.schedule, Schedule::default());
+    }
+
+    #[test]
+    fn vrchat_is_told_where_we_receive_for_two_minutes() {
+        let instance = format!("PuriPuly-Heart-{}", std::process::id());
+        let announced = announcements(VRCHAT_SERVICES, 5_678, 4_321).unwrap();
+        for (service, (service_type, port)) in announced
+            .iter()
+            .zip([("_oscjson._tcp.local.", 5_678), ("_osc._udp.local.", 4_321)])
+        {
+            assert_eq!(service.get_fullname(), format!("{instance}.{service_type}"));
+            assert_eq!(service.get_port(), port);
+            assert_eq!(
+                (service.get_host_ttl(), service.get_other_ttl()),
+                (120, 120)
+            );
+            for (name, value) in [
+                ("txtvers", "1"),
+                ("NAME", "PuriPuly Heart"),
+                ("OSC_IP", "127.0.0.1"),
+                ("OSC_PORT", "4321"),
+            ] {
+                assert_eq!(service.get_property_val_str(name), Some(value), "{name}");
+            }
+        }
     }
 
     #[test]

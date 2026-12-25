@@ -804,6 +804,21 @@ async fn a_speech_folder_with_files_of_the_user_is_not_touched() {
     assert_eq!(code(app.models.delete(SPEECH).await), "install_failed");
     assert_eq!(fs::read(folder.join("notes.txt")).unwrap(), b"mine");
     assert_eq!(room.names(), [SPEECH.id()]);
+
+    fs::remove_dir_all(&folder).unwrap();
+    app.models.obtain(SPEECH).await.unwrap();
+    fs::write(folder.join("notes.txt"), "mine").unwrap();
+    assert_eq!(code(app.models.delete(SPEECH).await), "install_failed");
+    assert_eq!(fs::read(folder.join("notes.txt")).unwrap(), b"mine");
+    room.holds(SPEECH);
+
+    fs::remove_file(folder.join("notes.txt")).unwrap();
+    let another = r#"{"model_id":"another","engine":"engine","install_dirname":"another"}"#;
+    fs::write(folder.join(RECEIPT), another).unwrap();
+    let obtained = app.models.obtain(SPEECH).await.map(drop);
+    assert_eq!(code(obtained), "install_failed");
+    assert_eq!(code(app.models.delete(SPEECH).await), "install_failed");
+    assert!(folder.join("tokens.txt").is_file());
 }
 
 #[tokio::test]
@@ -930,14 +945,20 @@ async fn what_earlier_versions_left_is_cleared_away() {
     let room = Room::new().await;
     let app = room.app();
     app.models.obtain(TRANSLATION).await.unwrap();
+    app.models.obtain(SPEECH).await.unwrap();
     app.models.close().await;
     let id = TRANSLATION.id();
+    let speech = SPEECH.id();
     let token = "0123456789abcdef0123456789abcdef";
     let retired = "gemma-4-12b-it-qat-ud-q4-k-xl";
     let old_speech = "orukeet-q8-0-transcribe-cpu";
-    let receipt = format!(
-        r#"{{"manifest_version":1,"model_id":"{old_speech}","engine":"transcribe.cpp-cpu","install_dirname":"{old_speech}"}}"#
-    );
+    let old_qwen = "qwen3-asr-0.6b-int8-sherpa";
+    let half_gone = "parakeet-tdt-ctc-0.6b-ja-int8-sherpa";
+    let receipt = |id: &str, engine: &str| {
+        format!(
+            r#"{{"manifest_version":1,"model_id":"{id}","engine":"{engine}","install_dirname":"{id}"}}"#
+        )
+    };
     let make = |folder: &str, file: &str, content: &str| {
         fs::create_dir_all(room.models().join(folder)).unwrap();
         fs::write(room.models().join(folder).join(file), content).unwrap();
@@ -958,7 +979,35 @@ async fn what_earlier_versions_left_is_cleared_away() {
     )
     .unwrap();
     make(retired, "gemma-4-12B-it-qat-UD-Q4_K_XL.gguf", "");
-    make(old_speech, RECEIPT, &receipt);
+    let sherpa = receipt(old_qwen, "sherpa-onnx");
+    let pending = receipt(half_gone, "sherpa-onnx");
+    let old_speech_receipt = receipt(old_speech, "transcribe.cpp-cpu");
+    make(old_speech, RECEIPT, &old_speech_receipt);
+    let old_speech_staging = format!("{old_speech}.staging-{token}");
+    make(&old_speech_staging, RECEIPT, &old_speech_receipt);
+    make(half_gone, ".retirement-pending.json", &pending);
+    make(
+        &format!("{speech}.staging-{token}"),
+        "tokens.txt.partial",
+        "x",
+    );
+    make(
+        &format!("{speech}.staging-{token}"),
+        &format!(".hf-xet-request-{token}.json"),
+        "{}",
+    );
+    let recorded = [
+        old_qwen.to_owned(),
+        format!("{old_qwen}.staging-{token}"),
+        format!("{speech}.staging-is-ABCDE12345"),
+        format!("{speech}.deleting-{token}"),
+        format!("{speech}.backup"),
+    ];
+    for folder in &recorded {
+        make(folder, "recording.wav", "mine");
+    }
+    make(&recorded[0], RECEIPT, &sherpa);
+    make(&recorded[1], RECEIPT, &sherpa);
     make(&format!("{id}.staging-mine"), "x", "");
     make("parakeet-tdt-0.6b-v3-int8-sherpa", "mine.txt", "");
     make("someone-else", "x", "");
@@ -966,13 +1015,24 @@ async fn what_earlier_versions_left_is_cleared_away() {
     let app = room.app();
     app.until(TRANSLATION, |status| status == Status::Installed)
         .await;
-    let mut kept = [
+    let mut kept = vec![
         id.to_owned(),
+        speech.to_owned(),
         format!("{id}.staging-mine"),
         "parakeet-tdt-0.6b-v3-int8-sherpa".to_owned(),
         "someone-else".to_owned(),
     ];
+    kept.extend_from_slice(&recorded[..4]);
     kept.sort();
-    assert_eq!(room.names(), kept);
+    let (backups, names): (Vec<_>, Vec<_>) = room
+        .names()
+        .into_iter()
+        .partition(|name| name.starts_with(&format!("{speech}.kept-")));
+    assert_eq!(names, kept);
+    assert_eq!(backups.len(), 1);
+    for folder in recorded[..4].iter().chain(&backups) {
+        let recording = fs::read(room.models().join(folder).join("recording.wav"));
+        assert_eq!(recording.unwrap(), b"mine");
+    }
     room.holds(TRANSLATION);
 }

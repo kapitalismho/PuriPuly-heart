@@ -19,3 +19,4 @@ pub use catalog::{
 };
 pub use machine::{Snapshot, State, Status};
 pub use owner::{Installed, ModelsHandle, Release, Setup, start};
+pub use receipt::text as receipt;

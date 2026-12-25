@@ -161,8 +161,7 @@ module direct {
 
   pure def sound(s: Core, speech: bool): Core = {
     val awake = if (s.paused or s.quiet) s.change(l => { ...l, tail: 0 }) else s
-    val prepared = if (s.paused) awake.prepare() else awake
-    val burst = if (speech and not(s.speaking)) prepared.change(l => { ...l, failed: false }) else prepared
+    val burst = if (speech and not(s.speaking)) awake.change(l => { ...l, failed: false }) else awake
     val r = {
       ...burst,
       paused: false, quiet: false, soundAgo: 0, speaking: speech,
@@ -293,7 +292,7 @@ module direct {
     soundAgo: -1, speechAgo: -1, happened: [],
   })
 
-  action listenerPrepares = all { not(c.stopped), happens(now.prepare()) }
+  action microphoneIsKnownToBeOpen = all { not(c.stopped), happens(now.prepare()) }
 
   action userSpeaks = all { not(c.stopped), happens(now.sound(true)) }
 
@@ -392,7 +391,7 @@ module direct {
   }
 
   action step = any {
-    listenerPrepares, userSpeaks, userFallsSilent, userMutes, mutedMicrophoneDelivers, programStops, serverIsReady, soundIsWritten,
+    microphoneIsKnownToBeOpen, userSpeaks, userFallsSilent, userMutes, mutedMicrophoneDelivers, programStops, serverIsReady, soundIsWritten,
     serverTranslates, serverMustGo, sessionBreaks, sessionIsGone, timePasses, serverKeepsUp,
   }
 
@@ -401,7 +400,7 @@ module direct {
   }
 
   action mutingStep = any {
-    userSpeaks, userMutes, mutedMicrophoneDelivers, serverIsReady, serverKeepsUp, serverTranslates, sessionBreaks,
+    microphoneIsKnownToBeOpen, userSpeaks, userMutes, mutedMicrophoneDelivers, serverIsReady, serverKeepsUp, serverTranslates, sessionBreaks,
     sessionIsGone,
   }
 

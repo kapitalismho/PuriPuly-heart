@@ -210,7 +210,7 @@ impl Driver for Talk {
     fn step(&mut self, step: &Step) -> Result {
         switch!(step {
             init => *self = Talk::new(),
-            listenerPrepares => self.send(Event::Prepare),
+            microphoneIsKnownToBeOpen => self.send(Event::Prepare),
             userSpeaks => self.sound(0.5),
             userFallsSilent => self.sound(0.01),
             mutedMicrophoneDelivers => self.sound(0.0),

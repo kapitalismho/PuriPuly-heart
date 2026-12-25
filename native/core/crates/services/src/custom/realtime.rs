@@ -1,5 +1,4 @@
 use std::collections::{HashSet, VecDeque};
-use std::time::Duration;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -18,7 +17,6 @@ use crate::wire::WireEvent;
 
 const NORMAL: u16 = 1000;
 const UPDATING_MS: u64 = 5_000;
-const ANSWERING_MS: u64 = 20_000;
 const MOST_EARLY: usize = 8;
 const MOST_EARLY_BYTES: usize = 1024 * 1024;
 const REMEMBERED: usize = 4_096;
@@ -60,7 +58,7 @@ enum State {
 struct Turn {
     segment: SegmentId,
     upsampling: Upsampling,
-    until: Option<Time>,
+    asked: bool,
     item: Option<String>,
     early: Vec<(String, Answer)>,
     text: String,
@@ -95,13 +93,6 @@ struct Lost {
     again: bool,
 }
 
-pub(super) fn manners() -> Manners {
-    Manners {
-        final_within: Duration::from_millis(ANSWERING_MS + 5_000),
-        ..Manners::default()
-    }
-}
-
 fn unclear(cause: &str) -> Lost {
     let category = if cause == "ambiguous_unkeyed_terminal" {
         FailureCategory::Unknown
@@ -129,13 +120,13 @@ impl Realtime {
         }
     }
 
-    fn order(&mut self, now: Time, order: Order, effects: &mut Vec<Effect>) {
+    fn order(&mut self, order: Order, effects: &mut Vec<Effect>) {
         match order {
             Order::Begin { segment, .. } => {
                 self.turn = Some(Turn {
                     segment,
                     upsampling: Upsampling::default(),
-                    until: None,
+                    asked: false,
                     item: None,
                     early: Vec::new(),
                     text: String::new(),
@@ -161,7 +152,7 @@ impl Realtime {
             }
             Order::End { .. } => {
                 if let Some(turn) = &mut self.turn {
-                    turn.until = Some(now.after(ANSWERING_MS));
+                    turn.asked = true;
                     let message = json!({"type": "input_audio_buffer.commit"}).to_string();
                     self.outbox.say(Frame::Text(message), None, effects);
                 }
@@ -211,7 +202,7 @@ impl Realtime {
 
     fn ready(&mut self, effects: &mut Vec<Effect>) {
         self.state = State::Ready;
-        effects.push(Effect::News(News::Ready(manners())));
+        effects.push(Effect::News(News::Ready(Manners::default())));
     }
 
     fn wire(&mut self, now: Time, event: WireEvent, effects: &mut Vec<Effect>) -> Result<(), Lost> {
@@ -254,7 +245,7 @@ impl Realtime {
             error,
             SocketError::Closed(closed) if matches!(closed.code, Some(1000 | 1001))
         );
-        let asked = self.turn.as_ref().is_some_and(|turn| turn.until.is_some());
+        let asked = self.turn.as_ref().is_some_and(|turn| turn.asked);
         let cause = match () {
             () if polite => "connection_eof",
             () if writing && asked => "commit_write_failed",
@@ -313,7 +304,7 @@ impl Realtime {
         }
         let accepted = self.accepts(event, kind);
         let official = self.official;
-        let Some(turn) = self.turn.as_mut().filter(|turn| turn.until.is_some()) else {
+        let Some(turn) = self.turn.as_mut().filter(|turn| turn.asked) else {
             return if !official && self.turn.is_none() && item.is_none() {
                 Err(unclear("ambiguous_unkeyed_terminal"))
             } else {
@@ -350,7 +341,7 @@ impl Realtime {
     }
 
     fn committed(&mut self, item: Option<String>, effects: &mut Vec<Effect>) -> Result<(), Lost> {
-        let turn = self.turn.as_mut().filter(|turn| turn.until.is_some());
+        let turn = self.turn.as_mut().filter(|turn| turn.asked);
         let (Some(turn), Some(item)) = (turn, item.filter(|item| !self.items.contains(item)))
         else {
             return Ok(());
@@ -494,14 +485,7 @@ impl Realtime {
                 failure: failure::failure(PROVIDER, "readiness", "provider_not_ready", category),
                 again: true,
             };
-            return self.fail(lost, effects);
-        }
-        let until = self.turn.as_ref().and_then(|turn| turn.until);
-        if until.is_some_and(|until| now >= until) {
-            let category = FailureCategory::Timeout;
-            let failure = failure::failure(PROVIDER, "receive", "final_timeout", category);
-            self.close_turn(Outcome::Failed(failure), effects);
-            self.leave(effects);
+            self.fail(lost, effects);
         }
     }
 }
@@ -516,7 +500,7 @@ impl Machine for Realtime {
                 }
             }
             _ if self.state == State::Leaving => {}
-            Event::Order(order) => self.order(now, order, &mut effects),
+            Event::Order(order) => self.order(order, &mut effects),
             Event::Tick => self.tick(now, &mut effects),
         }
         effects
@@ -525,8 +509,7 @@ impl Machine for Realtime {
     fn wake(&self) -> Option<Time> {
         match self.state {
             State::Updating { until } => Some(until),
-            State::Ready => self.turn.as_ref()?.until,
-            State::Opening | State::Leaving => None,
+            State::Opening | State::Ready | State::Leaving => None,
         }
     }
 }

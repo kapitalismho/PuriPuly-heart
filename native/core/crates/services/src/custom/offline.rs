@@ -1,5 +1,4 @@
 use std::io;
-use std::time::Duration;
 
 use puripuly_base::speech::{Outcome, Position, Transcript};
 use puripuly_base::{Clock, Failure, FailureCategory};
@@ -18,7 +17,6 @@ use super::{PROVIDER, heard_text};
 use crate::failure;
 use crate::pcm::pcm16;
 
-pub(super) const ANSWERING: Duration = Duration::from_secs(50);
 const EXCERPT: usize = 240;
 
 pub(super) struct Offline {
@@ -26,7 +24,6 @@ pub(super) struct Offline {
     pub url: Url,
     pub headers: HeaderMap,
     pub fields: Vec<(String, String)>,
-    pub within: Duration,
 }
 
 struct Refused {
@@ -61,7 +58,6 @@ impl Formatter for Spaced {
 pub(super) fn manners() -> Manners {
     Manners {
         longest_session: None,
-        final_within: ANSWERING + Duration::from_secs(5),
         ..Manners::default()
     }
 }
@@ -149,9 +145,8 @@ impl Offline {
                     up_to,
                 });
             };
-            let asking = tokio::time::timeout(self.within, self.ask(&sound, accepted));
             let answer = tokio::select! {
-                answer = asking => answer.unwrap_or_else(|_| Err(late())),
+                answer = self.ask(&sound, accepted) => answer,
                 () = stopped(&mut orders, &mut finishing) => return,
             };
             match answer {
@@ -234,18 +229,6 @@ fn outcome(text: &str) -> Outcome {
         text: text.into(),
         ..Transcript::default()
     })
-}
-
-fn late() -> Refused {
-    Refused {
-        failure: failure::failure(
-            PROVIDER,
-            "receive",
-            "offline_total_timeout",
-            FailureCategory::Timeout,
-        ),
-        lost: Some(true),
-    }
 }
 
 fn refusal(status: u16, excerpt: &str) -> Refused {

@@ -819,13 +819,18 @@ impl Outcome {
                 rate,
                 result,
             } => {
+                let final_event = if provider == "gemini_transcribe" {
+                    "final_recognition_unit"
+                } else {
+                    "authoritative_turn_final"
+                };
                 put("exercised_provider", provider.into());
                 put("input_samples", samples.into());
                 put("sample_rate_hz", rate.into());
                 put("cleanup_complete", true.into());
                 let (status, result, code, failure) = match result {
                     Probed::Succeeded => {
-                        put("final_event", "authoritative_turn_final".into());
+                        put("final_event", final_event.into());
                         (Status::Applied, "succeeded", None, None)
                     }
                     Probed::Empty(failure) => (Status::Failed, "empty", no_result, Some(failure)),

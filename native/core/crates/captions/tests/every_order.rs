@@ -10,10 +10,12 @@ use puripuly_base::{
 use puripuly_captions::machine::{Effect, Event, Exit, Launch, Machine};
 use puripuly_captions::stage::{Block, Stage, StageEffect, StageEvent};
 use puripuly_captions::{
-    Cause, Command, Content, Guide, GuideRequest, Lifecycle, ReadingSpan, Settings, Target,
-    TextScale,
+    CalibrationEdit, Cause, Command, Content, Guide, GuideRequest, Lifecycle, Position,
+    ReadingSpan, Report, Settings, Target, TextScale, WindowSize,
 };
-use puripuly_messages::renderer::{FailureReason, FromRenderer, RendererFailure, StopReason};
+use puripuly_messages::renderer::{
+    Bounds, FailureReason, FromRenderer, InteractionMode, RendererFailure, StopReason,
+};
 
 const HEALTHY_MS: i64 = 60_000;
 const LIMIT: usize = 1_000_000;
@@ -782,13 +784,28 @@ fn a_renderer_is_supervised_in_every_order() {
     println!("supervision: {states} states");
 }
 
-struct Crashing {
+struct Watched {
     now: Time,
     machine: Machine,
 }
 
-impl Crashing {
-    fn does(&mut self, wait: u64, event: Event) -> bool {
+impl Watched {
+    fn started(settings: Settings) -> Self {
+        let mut renderer = Self {
+            now: Time::ZERO,
+            machine: Machine::new(settings),
+        };
+        assert!(renderer.starts(0, Event::Command(Command::Set(true))));
+        renderer
+    }
+
+    fn ready(settings: Settings) -> Self {
+        let mut renderer = Self::started(settings);
+        renderer.effects(0, Event::Renderer(FromRenderer::Ready));
+        renderer
+    }
+
+    fn effects(&mut self, wait: u64, event: Event) -> Vec<Effect> {
         self.now = self.now.after(wait);
         let effects = self.machine.on_event(self.now, event);
         if let Some(frame) = self.machine.next_frame(self.now) {
@@ -800,28 +817,213 @@ impl Crashing {
             );
         }
         effects
+    }
+
+    fn starts(&mut self, wait: u64, event: Event) -> bool {
+        self.effects(wait, event)
             .iter()
             .any(|effect| matches!(effect, Effect::Start(_)))
     }
 
     fn comes_back_after(&mut self, healthy: u64) -> bool {
-        self.does(0, Event::Renderer(FromRenderer::Ready));
-        self.does(healthy, Event::Exited(Exit::Code(Some(1))));
-        self.does(200, Event::Tick)
+        self.effects(0, Event::Renderer(FromRenderer::Ready));
+        self.effects(healthy, Event::Exited(Exit::Code(Some(1))));
+        self.starts(200, Event::Tick)
+    }
+}
+
+fn desktop() -> Settings {
+    Settings {
+        target: Target::Desktop,
+        ..Settings::default()
+    }
+}
+
+fn failed(reason: FailureReason) -> Event {
+    Event::Renderer(FromRenderer::Failed(RendererFailure {
+        reason,
+        phase: None,
+        native: None,
+        cleanup: None,
+    }))
+}
+
+fn exited(code: i32) -> Event {
+    Event::Exited(Exit::Code(Some(code)))
+}
+
+#[test]
+fn only_a_missing_steamvr_moves_captions_to_the_desktop() {
+    let missing = [
+        (
+            Event::NotStarted(Cause::SteamVrNotRunning),
+            Cause::SteamVrNotRunning,
+        ),
+        (
+            Event::NotStarted(Cause::SteamVrNotInstalled),
+            Cause::SteamVrNotInstalled,
+        ),
+        (
+            failed(FailureReason::SteamvrNotRunning),
+            Cause::SteamVrNotRunning,
+        ),
+        (
+            failed(FailureReason::SteamvrNotInstalled),
+            Cause::SteamVrNotInstalled,
+        ),
+    ];
+    let others = [
+        (
+            Event::NotStarted(Cause::MissingExecutable),
+            Cause::MissingExecutable,
+        ),
+        (failed(FailureReason::HmdNotFound), Cause::HmdNotFound),
+        (
+            failed(FailureReason::OpenvrInitFailed),
+            Cause::OpenVrInitFailed,
+        ),
+        (exited(10), Cause::ContractMismatch),
+        (exited(20), Cause::OpenVrInitFailed),
+        (exited(21), Cause::RendererInitFailed),
+        (exited(1), Cause::Unknown),
+    ];
+    let falls_back = missing.map(|(event, cause)| (event, cause, true));
+    let fails = others.map(|(event, cause)| (event, cause, false));
+    for (event, cause, falls_back) in falls_back.into_iter().chain(fails) {
+        let mut renderer = Watched::started(Settings::default());
+        let speaks = matches!(event, Event::Renderer(_));
+        let mut effects = renderer.effects(10, event);
+        if speaks {
+            effects.extend(renderer.effects(10, exited(0)));
+        }
+        let status = renderer.machine.status();
+        let onto_the_desktop = effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Start(Launch::Desktop { .. })));
+        assert_eq!(onto_the_desktop, falls_back, "{cause:?}");
+        assert_eq!(status.fallback, falls_back.then_some(cause));
+        if !falls_back {
+            assert_eq!(
+                (status.lifecycle, status.cause),
+                (Lifecycle::Failed, Some(cause))
+            );
+        }
+    }
+}
+
+#[test]
+fn a_window_that_stays_hidden_is_opened_once_more() {
+    let mut renderer = Watched::started(desktop());
+    renderer.effects(10, failed(FailureReason::WindowRevealLost));
+    assert!(renderer.starts(10, exited(1)));
+    let status = renderer.machine.status();
+    assert_eq!(
+        (status.lifecycle, status.recovering),
+        (Lifecycle::Recovering, Some(Cause::WindowRevealLost))
+    );
+    renderer.effects(10, failed(FailureReason::WindowRevealLost));
+    assert!(!renderer.starts(10, exited(1)));
+    let status = renderer.machine.status();
+    assert_eq!(
+        (status.lifecycle, status.cause),
+        (Lifecycle::Failed, Some(Cause::WindowRevealLost))
+    );
+}
+
+#[test]
+fn another_compatibility_mode_replaces_the_renderer() {
+    let mut renderer = Watched::ready(Settings::default());
+    let settings = Settings {
+        compatibility: true,
+        ..Settings::default()
+    };
+    let effects = renderer.effects(10, Event::Command(Command::Configure(settings)));
+    assert_eq!(effects, [Effect::Close]);
+    let effects = renderer.effects(10, exited(0));
+    let compatibility = true;
+    assert_eq!(effects, [Effect::Start(Launch::SteamVr { compatibility })]);
+}
+
+#[test]
+fn the_window_stays_where_the_user_left_it() {
+    let moved = |x: f64| {
+        Event::Renderer(FromRenderer::Moved(Bounds {
+            x,
+            y: 20.0,
+            width: 1344.0,
+            height: 336.0,
+        }))
+    };
+    let at = |x, y| Effect::Report(Report::WindowMoved(Some(Position { x, y })));
+    let mut settings = desktop();
+    let mut renderer = Watched::ready(settings.clone());
+
+    for (wait, x) in [(0, 1.0), (30, 2.0), (30, 3.0)] {
+        assert_eq!(renderer.effects(wait, moved(x)), []);
+    }
+    assert_eq!(renderer.effects(49, Event::Tick), []);
+    assert_eq!(renderer.effects(1, Event::Tick), [at(3.0, 20.0)]);
+
+    settings.window.size = WindowSize::Small;
+    let configure = Event::Command(Command::Configure(settings.clone()));
+    let effects = renderer.effects(0, configure);
+    let [Effect::Move(place), report] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(place.position, Some(Position { x: 99.0, y: 44.0 }));
+    assert_eq!(*report, at(99.0, 44.0));
+
+    renderer.effects(0, Event::Command(Command::Lock(true)));
+    assert!(renderer.machine.status().locked);
+    renderer.effects(0, moved(500.0));
+    assert_eq!(renderer.effects(1_000, Event::Tick), []);
+
+    let effects = renderer.effects(0, Event::Command(Command::ResetWindow));
+    let [report, unlock, Effect::Move(place)] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(*report, Effect::Report(Report::WindowMoved(None)));
+    assert_eq!(*unlock, Effect::Interaction(InteractionMode::Edit));
+    assert_eq!(place.position, None);
+    assert!(!renderer.machine.status().locked);
+}
+
+#[test]
+fn a_placement_being_edited_survives_other_settings() {
+    let mut settings = desktop();
+    let mut machine = Machine::new(settings.clone());
+    let tell =
+        |machine: &mut Machine, command| machine.on_event(Time::ZERO, Event::Command(command));
+    let edit = |edit| Command::Calibrate(edit);
+    tell(&mut machine, edit(CalibrationEdit::Begin));
+    tell(&mut machine, edit(CalibrationEdit::Distance(1.5)));
+    settings.calibration.distance = 0.75;
+    tell(&mut machine, Command::Configure(settings.clone()));
+    assert_eq!(machine.status().draft.unwrap().distance, 1.5);
+    tell(&mut machine, edit(CalibrationEdit::Cancel));
+    tell(&mut machine, edit(CalibrationEdit::Begin));
+    assert_eq!(machine.status().draft, Some(settings.calibration.clone()));
+    tell(&mut machine, edit(CalibrationEdit::Distance(1.25)));
+    settings.calibration.distance = 1.25;
+    assert_eq!(
+        tell(&mut machine, edit(CalibrationEdit::Apply)),
+        [Effect::Report(Report::Calibrated(settings.calibration))]
+    );
+    for wrong in [
+        CalibrationEdit::Distance(0.0),
+        CalibrationEdit::Distance(-1.0),
+        CalibrationEdit::Distance(f64::NAN),
+        CalibrationEdit::TextScale(0.0),
+        CalibrationEdit::BackgroundAlpha(1.1),
+        CalibrationEdit::Anchor("elsewhere".into()),
+    ] {
+        assert!(machine.accepts(&edit(wrong.clone())).is_err(), "{wrong:?}");
     }
 }
 
 #[test]
 fn restarts_are_counted_until_a_minute_passes() {
-    let machine = Machine::new(Settings {
-        target: Target::Desktop,
-        ..Settings::default()
-    });
-    let mut renderer = Crashing {
-        now: Time::ZERO,
-        machine,
-    };
-    assert!(renderer.does(0, Event::Command(Command::Set(true))));
+    let mut renderer = Watched::started(desktop());
     for healthy in [100, 100, 100, 60_000, 100, 100] {
         assert!(renderer.comes_back_after(healthy));
     }

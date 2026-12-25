@@ -1,16 +1,16 @@
-use puripuly_base::speech::{Boundary, Outcome, Position, SourceLanguage};
-use puripuly_base::{Channel, Clock, FailureCategory, Time};
+use puripuly_base::speech::{Outcome, Position, SourceLanguage};
+use puripuly_base::{Channel, FailureCategory};
 use puripuly_network::{HttpClients, Secret};
-use puripuly_recognition::{News, Order, Refusal, Session};
+use puripuly_recognition::{News, Order, Refusal};
 use puripuly_settings::{CustomStt, RealtimeProfile, SttProvider};
 use serde_json::json;
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
+use tokio::time::Instant;
 
-use crate::custom::{Custom, Realtime};
+use crate::custom::Custom;
 use crate::samples;
-use crate::session::{Effect, Event, Machine};
 use crate::stand_in::{StandIn, Talk, notices_silence};
-use crate::wire::WireEvent;
 
 fn service(server: &StandIn, provider: SttProvider) -> Custom {
     let settings = CustomStt {
@@ -131,37 +131,63 @@ async fn a_refused_file_costs_the_channel_only_what_it_must() {
 }
 
 #[tokio::test]
-async fn an_answer_that_never_comes_is_given_up() {
-    let server = StandIn::new().await;
-    let service = service(&server, SttProvider::CustomOffline);
-    let mut offline = service
-        .offline(&SourceLanguage::Fixed("en".into()))
-        .unwrap();
-    assert_eq!(offline.within, Duration::from_secs(50));
-    offline.within = Duration::from_millis(200);
-    let mut session = Session::start(|orders, news| offline.run(orders, news, Clock::default()));
-    for event in [samples::begin(1), samples::end(1, Boundary::Silence, 1_000)] {
-        let Event::Order(order) = event else {
-            unreachable!()
+async fn a_server_that_never_answers_holds_nobody_up() {
+    for provider in [SttProvider::CustomOffline, SttProvider::CustomRealtime] {
+        let server = StandIn::new().await;
+        let service = service(&server, provider.clone());
+        let mut talk = Talk::open(&service, Channel::Own);
+        let live = provider == SttProvider::CustomRealtime;
+        let mut caller = None;
+        if live {
+            let mut answered = server.answer().await;
+            assert_eq!(answered.read().await["type"], "session.update");
+            answered.tell(json!({"type": "session.updated"})).await;
+            caller = Some(answered);
+        }
+        let News::Ready(manners) = talk.news().await else {
+            panic!("{provider:?} is not ready");
         };
-        session.orders.send(order).unwrap();
+        assert_eq!(manners.final_within, Duration::from_secs(12));
+        talk.begin(1);
+        talk.sound(1);
+        talk.end(1);
+        let mut silent = None;
+        if let Some(caller) = &mut caller {
+            assert_eq!(caller.read().await["type"], "input_audio_buffer.append");
+            assert_eq!(caller.read().await["type"], "input_audio_buffer.commit");
+        } else {
+            silent = Some(server.called().await);
+        }
+        talk.order(Order::Close);
+        tokio::time::pause();
+        let since = Instant::now();
+        while talk.news().await != News::Released {}
+        assert!(since.elapsed() < Duration::from_secs(2), "{provider:?}");
+        tokio::time::resume();
+        drop((caller, silent));
     }
-    let mut news = Vec::new();
-    while let Some(told) = session.news.recv().await {
-        news.push(told);
-    }
-    let [
-        News::Ready(_),
-        News::Closed { outcome, .. },
-        News::Lost(refusal),
-        News::Released,
-    ] = &news[..]
-    else {
-        panic!("{news:?}");
-    };
-    assert!(matches!(outcome, Outcome::Failed(_)));
-    assert_eq!(&*refusal.failure.code, "stt.offline_total_timeout");
-    assert!(refusal.again);
+}
+
+#[tokio::test]
+async fn a_server_without_a_secure_line_is_not_called_again() {
+    let server = StandIn::new().await;
+    let service = Custom::new(
+        SttProvider::CustomRealtime,
+        CustomStt {
+            endpoint: format!("https://127.0.0.1:{}", server.port),
+            model: "whisper-1".into(),
+            ..CustomStt::default()
+        },
+        Secret::new("test-key"),
+        HttpClients::new(),
+    );
+    let mut talk = Talk::open(&service, Channel::Own);
+    let mut called = server.called().await;
+    called.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+    let refusal = result(&mut talk).await.unwrap_err();
+    assert!(!refusal.again);
+    assert_eq!(refusal.failure.category, FailureCategory::Connectivity);
+    assert_eq!(refusal.failure.fields["transport_error"], "tls");
 }
 
 #[tokio::test]
@@ -203,27 +229,4 @@ async fn a_live_line_does_not_ping_as_in_python() {
     let service = service(&server, SttProvider::CustomRealtime);
     let (_, line, _) = service.realtime(profile, &source).unwrap();
     assert_eq!(notices_silence(&line).await, None);
-}
-
-#[test]
-fn a_live_answer_that_never_comes_is_given_up() {
-    let mut machine = Realtime::new(false, String::new());
-    machine.on_event(Time::ZERO, Event::Wire(WireEvent::Opened));
-    machine.on_event(Time::ZERO, samples::begin(1));
-    machine.on_event(Time(100), samples::end(1, Boundary::Silence, 1_000));
-    machine.on_event(
-        Time(200),
-        samples::heard(&json!({"type": "input_audio_buffer.committed", "item_id": "one"})),
-    );
-    assert_eq!(machine.wake(), Some(Time(20_100)));
-    let effects = machine.on_event(Time(20_100), Event::Tick);
-    let told = samples::told(effects.clone());
-    assert!(told.lost.is_none(), "{effects:?}");
-    let Some(Outcome::Failed(failure)) = told.closed else {
-        panic!("{effects:?}");
-    };
-    assert_eq!(&*failure.code, "stt.final_timeout");
-    assert!(effects.contains(&Effect::Hang(1000)));
-    let late = machine.on_event(Time(20_200), Event::Order(Order::Finish));
-    assert!(late.is_empty());
 }

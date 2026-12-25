@@ -21,24 +21,8 @@ pub struct EarFiles {
 
 impl EarFiles {
     pub fn from_environment() -> Self {
-        let within = |root: PathBuf| {
-            ["site-packages", "onnxruntime", "capi", "onnxruntime.dll"]
-                .iter()
-                .fold(root, |path, part| path.join(part))
-        };
-        let directory = paths::executable_directory();
-        let installed = within(directory.clone());
-        let library = if installed.is_file() {
-            installed
-        } else {
-            directory
-                .ancestors()
-                .map(|root| within(root.join(".venv").join("Lib")))
-                .find(|path| path.is_file())
-                .unwrap_or(installed)
-        };
         Self {
-            library,
+            library: paths::onnx_runtime(),
             silero: paths::shared_data().join("vad").join("silero_vad.onnx"),
             smart_turn: models::smart_turn(),
         }

@@ -347,3 +347,87 @@ async fn turning_furigana_on_fetches_the_dictionary_once() {
     );
     assert_eq!(std::fs::read_dir(models.path()).unwrap().count(), 0);
 }
+
+#[tokio::test]
+async fn the_dictionary_comes_from_the_next_source_when_one_fails() {
+    let (asked, mut order) = tokio::sync::mpsc::unbounded_channel();
+    let good = vec![7; 1000];
+    let source = async |name: &'static str, status: &'static str, body: Vec<u8>| {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let asked = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let _ = asked.send(name);
+                let _ = stream.read(&mut [0; 4096]).await;
+                let length = body.len();
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n"
+                );
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(&body).await;
+            }
+        });
+        &*format!("http://{address}").leak()
+    };
+    let origin = source("origin", "503 Busy", Vec::new()).await;
+    let damaged = source("damaged", "200 OK", vec![0; 1000]).await;
+    let whole = source("whole", "200 OK", good.clone()).await;
+    let models = tempfile::tempdir().unwrap();
+    let store = |mirrors| {
+        let package = Package {
+            origin,
+            china_mirrors: mirrors,
+            bytes: 1000,
+            sha256: "df1329c8b6c7cf3740bbe2f8bab34d253a8d9534a79dceea18177081fdf9f0e9",
+            ..UNIDIC_LITE
+        };
+        Store::new(models.path(), package)
+    };
+    let mut names = || std::iter::from_fn(|| order.try_recv().ok()).collect::<Vec<_>>();
+    let never = CancellationToken::new();
+    for (china, expected) in [
+        (false, &["origin", "damaged", "whole"][..]),
+        (true, &["damaged", "whole"]),
+    ] {
+        let store = store([damaged, whole]);
+        let mut file = store
+            .download(&client(), china, &never, |_| {})
+            .await
+            .unwrap();
+        let mut content = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut content).unwrap();
+        assert!(content == good);
+        assert_eq!(names(), expected);
+    }
+    for (china, code) in [(false, "checksum_failed"), (true, "source_unavailable")] {
+        let store = store([damaged; 2]);
+        let failed = store.download(&client(), china, &never, |_| {}).await;
+        assert_eq!(failed.unwrap_err().failure("download").code, code);
+    }
+}
+
+#[tokio::test]
+async fn a_damaged_dictionary_is_fetched_again() {
+    let models = tempfile::tempdir().unwrap();
+    let source = serve(vec![0; 1000], 500).await;
+    let package = Package {
+        origin: source,
+        china_mirrors: [source; 2],
+        bytes: 1000,
+        converted_bytes: 4,
+        ..UNIDIC_LITE
+    };
+    let folder = models.path().join("unidic-lite-1.0.8-vibrato");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("system.dic"), "damn").unwrap();
+    let handle = ReadingsHandle::with(Store::new(models.path(), package), Ok(client()));
+    settled(&handle, DictionaryStatus::Invalid).await;
+    let japanese = Languages {
+        japanese: true,
+        ..Languages::default()
+    };
+    handle.configure(japanese, "en");
+    settled(&handle, DictionaryStatus::Downloading { percent: 15 }).await;
+    handle.close().await;
+}

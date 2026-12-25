@@ -13,7 +13,7 @@ pub fn repository() -> PathBuf {
 
 pub fn library() -> PathBuf {
     std::env::var_os("PURIPULY_ONNXRUNTIME").map_or_else(
-        || repository().join(".venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll"),
+        || repository().join("build/onnxruntime/onnxruntime.dll"),
         PathBuf::from,
     )
 }

@@ -4,10 +4,10 @@ use std::time::Duration;
 use puripuly_audio::microphone::{Choice, Purpose, State as MicrophoneState};
 use puripuly_audio::{Converter, Format};
 use puripuly_base::speech::{
-    BLOCK, Block, Boundary, Heard, Outcome, Position, RATE, Recognized, SegmentId,
+    BLOCK, Block, Boundary, Heard, Outcome, Position, RATE, Recognized, Recognizer, SegmentId,
 };
-use puripuly_base::{Channel, Failure, FailureCategory, Time};
-use puripuly_recognition::{self as recognition, Phase, Status, Stop};
+use puripuly_base::{Channel, Clock, Failure, FailureCategory, Time};
+use puripuly_recognition::{self as recognition, Phase, Service, Status, Stop};
 use puripuly_speech::{Cutting, Level, Mute, Settings, Setup, Timeline};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::watch;
@@ -90,6 +90,7 @@ fn level(block: &Block, threshold: f64) -> Level {
 }
 
 pub struct Probed {
+    pub provider: Arc<str>,
     pub samples: usize,
     pub text_found: Result<bool, Failure>,
 }
@@ -111,16 +112,28 @@ pub async fn probe(
         .keys
         .as_ref()
         .map_err(|failure| Failure::clone(failure))?;
-    let (recognition, recognized) = recognition::start(channel, tools.clock);
     let service = tools.service(channel, description, keys);
-    recognition.choose(Arc::new(recognizer(description, 0)), service);
-    recognition.start();
+    let recognizer = Arc::new(recognizer(description, 0));
+    let loads = plan.hearer.loads();
     let blocks = blocks(sound, rate, tools.clock.now());
+    asked(tools.clock, channel, recognizer, service, loads, blocks).await
+}
+
+async fn asked(
+    clock: Clock,
+    channel: Channel,
+    recognizer: Arc<Recognizer>,
+    service: Arc<dyn Service>,
+    loads: bool,
+    blocks: Vec<Block>,
+) -> Result<Probed, Failure> {
+    let (recognition, recognized) = recognition::start(channel, clock);
+    let mut provider = recognizer.provider.clone();
+    recognition.choose(recognizer, service);
+    recognition.start();
     let samples = blocks.iter().map(|block| block.samples.len()).sum();
     let mut status = recognition.watch();
-    if plan.hearer.loads()
-        && let Err(failure) = loaded(&mut status).await
-    {
+    if loads && let Err(failure) = loaded(&mut status).await {
         recognition.close().await;
         return Err(failure);
     }
@@ -143,14 +156,13 @@ pub async fn probe(
         boundary: Boundary::SourceEnded,
         silence_ms: 0,
         unfinished: false,
-        at: tools.clock.now(),
+        at: clock.now(),
     });
-    let text_found = answered(recognized, &mut status, || {
-        recognition.stop(Stop::WhenFinished);
-    })
-    .await;
+    let finish = || recognition.stop(Stop::WhenFinished);
+    let text_found = answered(recognized, &mut status, &mut provider, finish).await;
     recognition.close().await;
     text_found.map(|text_found| Probed {
+        provider,
         samples,
         text_found,
     })
@@ -193,6 +205,7 @@ async fn loaded(status: &mut watch::Receiver<Status>) -> Result<(), Failure> {
 async fn answered(
     mut recognized: UnboundedReceiver<Recognized>,
     status: &mut watch::Receiver<Status>,
+    provider: &mut Arc<str>,
     finish: impl FnOnce(),
 ) -> Result<Result<bool, Failure>, Failure> {
     let (mut found, mut failed, mut ready) = (false, None, false);
@@ -201,8 +214,13 @@ async fn answered(
         tokio::select! {
             biased;
             Some(recognized) = recognized.recv() => {
-                let Recognized::Closed { outcome, .. } = recognized else {
-                    continue;
+                let outcome = match recognized {
+                    Recognized::Closed { outcome, .. } => outcome,
+                    Recognized::Serving { server: Some(server), .. } => {
+                        *provider = server.service;
+                        continue;
+                    }
+                    _ => continue,
                 };
                 match outcome {
                     Outcome::Final(transcript) => found |= !transcript.text.trim().is_empty(),
@@ -238,4 +256,91 @@ fn no_backend() -> Failure {
         "recognition_backend_unavailable",
         FailureCategory::Unavailable,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use puripuly_base::speech::{SourceLanguage, Transcript};
+    use puripuly_recognition::stand_in::{Opened, StandIn, words};
+    use puripuly_recognition::{Manners, News, Order, Speech, Terms};
+
+    use super::*;
+
+    async fn probed(manners: Manners, outcome: Outcome) -> Result<Probed, Failure> {
+        let (service, mut opened) = StandIn::by_hand("rolling_free", Terms::default());
+        let continuous = manners.continuous;
+        let answering = async move {
+            let Opened {
+                mut orders, news, ..
+            } = opened.recv().await.unwrap();
+            news.send(News::Ready(manners)).unwrap();
+            let mut speech = Speech::Unit(1);
+            while let Some(order) = orders.recv().await {
+                match order {
+                    Order::Sound { segment, block } => {
+                        let up_to = Position(block.at.0 + block.samples.len() as u64);
+                        let segment = segment.filter(|_| !continuous);
+                        news.send(News::Sent { segment, up_to }).unwrap();
+                    }
+                    Order::End { segment, .. } if !continuous => {
+                        speech = Speech::Segment(segment);
+                        break;
+                    }
+                    Order::Finish => break,
+                    _ => {}
+                }
+            }
+            let joined = Vec::new();
+            news.send(News::Closed {
+                speech,
+                outcome,
+                joined,
+            })
+            .unwrap();
+            news.send(News::Released).unwrap();
+            while orders.recv().await.is_some() {}
+        };
+        let recognizer = Recognizer {
+            provider: "rolling_free".into(),
+            revision: 0,
+            source: SourceLanguage::Fixed("ko".into()),
+        };
+        let clock = Clock::default();
+        let blocks = blocks(&[0.1; 16_000], RATE as u32, clock.now());
+        let channel = Channel::Own;
+        let asking = asked(clock, channel, recognizer.into(), service, false, blocks);
+        let both = async { tokio::join!(asking, answering).0 };
+        timeout(Duration::from_secs(5), both).await.expect("an end")
+    }
+
+    #[tokio::test]
+    async fn only_words_that_were_finished_prove_recognition() {
+        let failure = || Failure::new("test", "receive", "stt.gone", FailureCategory::Provider);
+        let partial = Outcome::Partial(words("hel"), failure());
+        for (outcome, expected) in [
+            (Outcome::Final(words("hello")), Ok(true)),
+            (Outcome::Final(words(" ")), Ok(false)),
+            (Outcome::Final(Transcript::default()), Ok(false)),
+            (Outcome::Empty, Ok(false)),
+            (partial, Err("stt.gone")),
+            (Outcome::Failed(failure()), Err("stt.gone")),
+        ] {
+            for member in [None, Some("gemini_transcribe")] {
+                let manners = Manners {
+                    continuous: member.is_some(),
+                    member: member.map(Into::into),
+                    ..Manners::default()
+                };
+                let probed = probed(manners, outcome.clone()).await.unwrap();
+                assert_eq!(&*probed.provider, member.unwrap_or("rolling_free"));
+                assert_eq!(probed.samples, 16_000);
+                let found = probed.text_found.map_err(|failure| failure.code);
+                assert_eq!(
+                    found,
+                    expected.map_err(Into::into),
+                    "{outcome:?} {member:?}"
+                );
+            }
+        }
+    }
 }

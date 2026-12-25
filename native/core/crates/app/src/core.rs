@@ -1,3 +1,4 @@
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -99,13 +100,21 @@ async fn serve(config: HostConfig) -> i32 {
     let mut launching = launch.begin(control.clone(), attended);
     let code = tokio::select! {
         () = control.stop_requested() => 0,
-        Ok(()) = tokio::signal::ctrl_c() => INTERRUPTED,
+        Ok(()) = interrupted() => INTERRUPTED,
     };
     host.stop_accepting();
     launching.shutdown().await;
     control.close().await;
     host.finish().await;
     code
+}
+
+async fn interrupted() -> io::Result<()> {
+    let mut closed = tokio::signal::windows::ctrl_close()?;
+    tokio::select! {
+        asked = tokio::signal::ctrl_c() => asked,
+        _ = closed.recv() => Ok(()),
+    }
 }
 
 fn reason(refusal: Refusal) -> &'static str {

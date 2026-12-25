@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::net::UdpSocket;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -13,8 +13,7 @@ use puripuly_base::{Channel, Clock, Room, Time};
 use puripuly_link::{
     Addresses, Link, Listening, Original, Program, Report, Route, Setup, addresses, start,
 };
-use serde_json::Value;
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::{Instant, timeout};
 
 use crate::router::{NODES, Router};
@@ -170,7 +169,10 @@ fn node_words(mode: &str, port: u16) -> Vec<String> {
     let audit = std::env::temp_dir().join("puripuly-link-audit");
     vec![
         node,
-        path("tests/integration/private_p2p.cjs"),
+        path(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/real/private_p2p.cjs"
+        )),
         mode.to_owned(),
         path("native/p2p"),
         path("native/p2p/helper.cjs"),
@@ -300,79 +302,6 @@ impl Person {
                 Ok(Some(Report::Original(original))) => return Some(original),
                 Ok(Some(_)) => {}
                 Ok(None) | Err(_) => return None,
-            }
-        }
-    }
-}
-
-pub struct Python {
-    child: Child,
-    said: std::process::ChildStdin,
-    lines: UnboundedReceiver<Value>,
-    pub direct: bool,
-}
-
-impl Drop for Python {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-impl Python {
-    pub fn new(own: &str, network: &Network) -> Self {
-        let root = repository();
-        let python = std::env::var("PURIPULY_PYTHON").expect("PURIPULY_PYTHON names python.exe");
-        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/real/python_member.py");
-        let helper = serde_json::to_string(&node_words("helper", network.port)).expect("words");
-        let mut child = Command::new(python)
-            .arg(script)
-            .args([own, &helper])
-            .env("PYTHONPATH", root.join("src"))
-            .env("PYTHONIOENCODING", "utf-8")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("python");
-        let said = child.stdin.take().expect("piped");
-        let output = BufReader::new(child.stdout.take().expect("piped"));
-        let (sender, lines) = unbounded_channel();
-        std::thread::spawn(move || {
-            for line in output.lines().map_while(Result::ok) {
-                let _ = sender.send(serde_json::from_str(&line).expect("JSON"));
-            }
-        });
-        Self {
-            child,
-            said,
-            lines,
-            direct: false,
-        }
-    }
-
-    pub fn tell(&mut self, words: &Value) {
-        writeln!(self.said, "{words}").expect("python listens");
-    }
-
-    async fn next(&mut self, within: Duration) -> Option<Value> {
-        let line = timeout(within, self.lines.recv()).await.ok().flatten()?;
-        if line[0] == "direct" {
-            self.direct = line[1] == true;
-        }
-        Some(line)
-    }
-
-    pub async fn until_direct(&mut self, direct: bool) {
-        while self.direct != direct {
-            self.next(PATIENCE).await.expect("the route changes");
-        }
-    }
-
-    pub async fn hears(&mut self, within: Duration) -> Option<String> {
-        loop {
-            let line = self.next(within).await?;
-            if line[0] == "heard" {
-                return line[1].as_str().map(str::to_owned);
             }
         }
     }

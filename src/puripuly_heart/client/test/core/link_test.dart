@@ -51,7 +51,7 @@ void main() {
     core.phase.removeListener(look);
   }
 
-  test('a child without a port is spoken to over its own pipes', () async {
+  test('the core is spoken to over its own pipes', () async {
     unawaited(core.link.start());
     await reached(LinkPhase.ready);
 

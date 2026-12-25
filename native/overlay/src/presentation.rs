@@ -117,7 +117,6 @@ pub enum PresentationCauseKind {
     ActiveRetryIntent,
     NativeFreshRetry,
     CaptionMotion,
-    PrivateNotice,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -141,7 +140,6 @@ pub struct PresentationCauses {
     runtime_control: bool,
     external_retry: bool,
     caption_motion: bool,
-    private_notice: bool,
     active_self_retry_generation: Option<u64>,
     active_peer_retry_generation: Option<u64>,
     self_retry_generation: Option<u64>,
@@ -158,7 +156,6 @@ impl PresentationCauses {
             (PresentationCauseKind::RuntimeControl, _) => self.runtime_control = true,
             (PresentationCauseKind::ExternalRetry, _) => self.external_retry = true,
             (PresentationCauseKind::CaptionMotion, _) => self.caption_motion = true,
-            (PresentationCauseKind::PrivateNotice, _) => self.private_notice = true,
             (
                 PresentationCauseKind::ActiveRetryIntent,
                 Some(PresentationCauseChannel::SelfChannel),
@@ -198,7 +195,6 @@ impl PresentationCauses {
                 self.active_peer_retry_generation = None
             }
             (PresentationCauseKind::CaptionMotion, _) => self.caption_motion = false,
-            (PresentationCauseKind::PrivateNotice, _) => self.private_notice = false,
             _ => {}
         }
     }
@@ -219,19 +215,17 @@ impl PresentationCauses {
             (PresentationCauseKind::NativeFreshRetry, Some(PresentationCauseChannel::Peer)) => {
                 self.peer_retry_generation == cause.trigger_generation
             }
-            (PresentationCauseKind::PrivateNotice, _) => self.private_notice,
             _ => false,
         }
     }
 
     pub fn to_vec(self) -> Vec<PresentationCause> {
-        let mut causes = Vec::with_capacity(9);
+        let mut causes = Vec::with_capacity(8);
         for (present, kind) in [
             (self.startup, PresentationCauseKind::Startup),
             (self.runtime_control, PresentationCauseKind::RuntimeControl),
             (self.external_retry, PresentationCauseKind::ExternalRetry),
             (self.caption_motion, PresentationCauseKind::CaptionMotion),
-            (self.private_notice, PresentationCauseKind::PrivateNotice),
         ] {
             if present {
                 causes.push(PresentationCause {
@@ -289,7 +283,6 @@ impl PresentationCauses {
             && !self.runtime_control
             && !self.external_retry
             && !self.caption_motion
-            && !self.private_notice
             && self.scene_update_generation.is_none()
             && (self.self_retry_generation.is_some() || self.peer_retry_generation.is_some())
     }
@@ -415,7 +408,7 @@ impl PresentationDiagnostics {
             openvr_adapter_identity: AdapterIdentity::NotObservedStageOne,
             renderer_adapter_identity: AdapterIdentity::NotObservedStageOne,
             adapter_match: AdapterMatch::Unavailable,
-            retry_profile: crate::manifest::QuietTailProfile::default().id(),
+            retry_profile: crate::quiet_tail::QuietTailProfile::default().id(),
             observed_origin: Instant::now(),
             reason: "unspecified",
             handoff_mode: HandoffMode::Off,
@@ -1147,38 +1140,6 @@ mod tests {
                 .iter()
                 .any(|record| record.stage == PresentationStage::SubmissionReturned));
         }
-    }
-
-    #[test]
-    fn private_notice_cause_is_not_confirmation_only_and_removes_cleanly() {
-        let cause = PresentationCause {
-            kind: PresentationCauseKind::PrivateNotice,
-            channel: None,
-            trigger_generation: Some(9),
-        };
-        let retry = PresentationCause {
-            kind: PresentationCauseKind::NativeFreshRetry,
-            channel: Some(PresentationCauseChannel::SelfChannel),
-            trigger_generation: Some(1),
-        };
-        let mut causes = PresentationCauses::default();
-        causes.insert(retry);
-        assert!(causes.is_confirmation_only());
-        assert!(!causes.contains(cause));
-        causes.insert(cause);
-        assert!(!causes.is_confirmation_only());
-        assert!(causes.contains(cause));
-        let facts = causes.to_vec();
-        assert_eq!(facts.len(), 2);
-        assert!(facts
-            .iter()
-            .any(|fact| fact.kind == PresentationCauseKind::PrivateNotice));
-        assert!(facts
-            .iter()
-            .any(|fact| fact.kind == PresentationCauseKind::NativeFreshRetry));
-        causes.remove(cause);
-        assert!(causes.is_confirmation_only());
-        assert!(!causes.contains(cause));
     }
 
     #[test]

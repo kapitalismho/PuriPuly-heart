@@ -16,6 +16,7 @@ use crate::receipt;
 
 const LOCK: &str = ".local-asr-provisioning.lock";
 const TRANSFER: &str = ".hf-xet-transfer-";
+const TRANSFER_NOTES: &str = ".hf-xet-";
 const LEASE: &str = ".lease";
 const RETIREMENT: &str = ".retirement-pending.json";
 const FORGOTTEN: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -214,12 +215,35 @@ impl Place {
                 fs::rename(installed, backup).map_err(in_use)
             }
             Move::Adopt => rename_new(&self.staged(), &installed),
-            Move::DropBackup => Ok(remove(&backup)?),
+            Move::DropBackup if self.holds_only_ours(&backup) => Ok(remove(&backup)?),
+            Move::DropBackup => {
+                let kept = self.beside(&format!("kept-{}", Uuid::new_v4().simple()));
+                fs::rename(backup, kept).map_err(in_use)
+            }
             Move::Restore => match fs::remove_dir(&backup) {
                 Ok(()) => Ok(()),
                 Err(_) => rename_new(&backup, &installed),
             },
         }
+    }
+
+    fn holds_only_ours(&self, folder: &Path) -> bool {
+        let Item::Model(model) = &self.item else {
+            return true;
+        };
+        let Kind::Speech { .. } = model.kind else {
+            return true;
+        };
+        let names = model.files.iter().flat_map(|file| [file.path, file.remote]);
+        let partial = names.clone().map(|name| format!("{name}.partial"));
+        let notes = children(folder).map(|path| name(&path).into_owned());
+        let known: Vec<_> = names
+            .map(str::to_owned)
+            .chain(partial)
+            .chain([receipt::FILE.to_owned()])
+            .chain(notes.filter(|name| name.starts_with(TRANSFER_NOTES)))
+            .collect();
+        only_known_files(folder, &known).is_ok()
     }
 
     pub(crate) fn may_replace(&self) -> Result<(), Problem> {
@@ -266,10 +290,12 @@ impl Place {
                 else {
                     return false;
                 };
-                if *path == ours {
-                    return forgotten(path);
-                }
-                is_residue(rest)
+                let unused = if *path == ours {
+                    forgotten(path)
+                } else {
+                    is_residue(rest)
+                };
+                unused && self.holds_only_ours(path)
             })
             .collect()
     }
@@ -391,15 +417,15 @@ pub(crate) fn retired(root: &Path) -> Vec<PathBuf> {
             RETIRED.iter().any(|model| {
                 name.strip_prefix(model.id).is_some_and(|rest| {
                     if rest.is_empty() || rest == ".backup" {
-                        holds_retired(path, model)
-                    } else {
-                        rest.strip_prefix('.').is_some_and(|rest| {
-                            is_residue(rest)
-                                || rest
-                                    .strip_prefix("staging-")
-                                    .is_some_and(|source| Source::from_id(source).is_some())
-                        })
+                        return holds_retired(path, model);
                     }
+                    let unused = rest.strip_prefix('.').is_some_and(|rest| {
+                        is_residue(rest)
+                            || rest
+                                .strip_prefix("staging-")
+                                .is_some_and(|source| Source::from_id(source).is_some())
+                    });
+                    unused && (model.engine.is_empty() || holds_retired(path, model))
                 })
             })
         })
@@ -432,8 +458,10 @@ fn holds_retired(folder: &Path, model: &Retired) -> bool {
                 .iter()
                 .any(|file| folder.join(file.path).is_file());
     }
-    let known = only_known_files(folder, model.files, &receipts).is_ok();
-    known && (named(true) || model.files.iter().any(|file| is_file(folder, file, true)))
+    let files = model.files.iter().map(|file| file.path);
+    let known: Vec<_> = files.chain(receipts).collect();
+    only_known_files(folder, &known).is_ok()
+        && (named(true) || model.files.iter().any(|file| is_file(folder, file, true)))
 }
 
 pub(crate) fn inspect(folder: &Path, model: &Model) -> Found {
@@ -467,7 +495,9 @@ fn is_file(folder: &Path, asset: &Asset, read: bool) -> bool {
 }
 
 fn speech_folder_is_ours(folder: &Path, model: &Model) -> Result<(), Problem> {
-    only_known_files(folder, model.files, &[receipt::FILE])?;
+    let files = model.files.iter().map(|file| file.path);
+    let known: Vec<_> = files.chain([receipt::FILE]).collect();
+    only_known_files(folder, &known)?;
     let receipt = receipt::read(folder).ok().flatten();
     if let Some(receipt) = &receipt {
         if receipt::names_another(receipt, model) {
@@ -484,13 +514,9 @@ fn speech_folder_is_ours(folder: &Path, model: &Model) -> Result<(), Problem> {
     }
 }
 
-fn only_known_files(folder: &Path, files: &[Asset], receipts: &[&str]) -> Result<(), Problem> {
+fn only_known_files(folder: &Path, known: &[impl AsRef<Path>]) -> Result<(), Problem> {
     visit(folder, &mut |path, kind| {
-        let known = files
-            .iter()
-            .map(|file| file.path)
-            .chain(receipts.iter().copied());
-        let mut known = known.map(Path::new);
+        let mut known = known.iter().map(AsRef::as_ref);
         let expected = if kind.is_dir() {
             known.any(|file| file.starts_with(path))
         } else {

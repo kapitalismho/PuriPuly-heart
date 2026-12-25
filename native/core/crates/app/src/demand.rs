@@ -21,6 +21,8 @@ struct Wish {
     listening: bool,
     told: Option<(Selection, Arc<Prefix>)>,
     preparing: usize,
+    asked: u64,
+    failed: bool,
 }
 
 impl Demand {
@@ -33,6 +35,8 @@ impl Demand {
             listening: false,
             told: None,
             preparing: 0,
+            asked: 0,
+            failed: false,
         };
         Self {
             gemma,
@@ -61,7 +65,8 @@ impl Demand {
             let mut wish = self.wish();
             let selection = wish.selection.clone().ok_or_else(not_chosen)?;
             let package = selection.model().package();
-            let preparing = self.gemma.prepare(selection, wish.prefix()?, download);
+            let prefix = wish.prefix()?;
+            let preparing = wish.ask(&self.gemma, selection, prefix, download);
             (package, preparing, Preparation::of(self, &mut wish))
         };
         let prepared = preparing.await;
@@ -81,13 +86,14 @@ impl Demand {
         let mut wish = self.wish();
         change(&mut wish);
         let Some(selection) = wish.selection.clone() else {
-            if wish.told.take().is_some() {
+            let failed = std::mem::take(&mut wish.failed);
+            if wish.told.take().is_some() || failed {
                 self.gemma.release(false);
             }
             return;
         };
         if !wish.needs_gemma() {
-            if wish.told.take().is_some() {
+            if wish.told.take().is_some() && !wish.failed {
                 self.gemma.release(true);
             }
             return;
@@ -100,7 +106,7 @@ impl Demand {
             return;
         }
         wish.told = wanted;
-        let preparing = self.gemma.prepare(selection, prefix, true);
+        let preparing = wish.ask(&self.gemma, selection, prefix, true);
         tokio::spawn(async move {
             if let Err(failure) = preparing.await
                 && !failure.code.ends_with("cancelled")
@@ -113,6 +119,7 @@ impl Demand {
 
 struct Preparation<'a> {
     demand: &'a Demand,
+    asked: u64,
     failed: bool,
 }
 
@@ -121,6 +128,7 @@ impl<'a> Preparation<'a> {
         wish.preparing += 1;
         Self {
             demand,
+            asked: wish.asked,
             failed: false,
         }
     }
@@ -130,7 +138,9 @@ impl Drop for Preparation<'_> {
     fn drop(&mut self) {
         let mut wish = self.demand.wish();
         wish.preparing -= 1;
-        if !self.failed && wish.preparing == 0 && wish.told.is_none() {
+        if self.failed {
+            wish.failed |= wish.asked == self.asked;
+        } else if wish.preparing == 0 && wish.told.is_none() {
             self.demand.gemma.call_off();
         }
     }
@@ -147,6 +157,18 @@ fn not_chosen() -> Failure {
 }
 
 impl Wish {
+    fn ask(
+        &mut self,
+        gemma: &GemmaHandle,
+        selection: Selection,
+        prefix: Arc<Prefix>,
+        download: bool,
+    ) -> impl Future<Output = Result<(), Failure>> + Send + use<> {
+        self.asked += 1;
+        self.failed = false;
+        gemma.prepare(selection, prefix, download)
+    }
+
     fn needs_gemma(&self) -> bool {
         let direct = |channel| self.settings.uses_direct_voice(channel);
         self.translating || self.listening && !direct(Channel::Own) && !direct(Channel::Peer)
@@ -162,5 +184,71 @@ impl Wish {
             && languages.peer_source_mode == PeerSourceMode::Manual;
         let channel = if peer { Channel::Peer } else { Channel::Own };
         gemma_prefix(&convert::gemma_request(settings, channel))
+    }
+}
+
+#[cfg(test)]
+#[allow(dead_code, unused_imports)]
+mod tests {
+    use puripuly_settings::VoiceRoute;
+
+    use super::*;
+
+    fn wish(settings: &Settings) -> Wish {
+        Wish {
+            settings: Arc::new(settings.clone()),
+            translating: true,
+            selection: None,
+            talking: false,
+            listening: true,
+            told: None,
+            preparing: 0,
+            asked: 0,
+            failed: false,
+        }
+    }
+
+    #[test]
+    fn the_prompt_of_the_other_side_is_warmed_only_when_nothing_else_is_said() {
+        let mut settings = Settings::default();
+        let languages = &mut settings.intent.languages;
+        languages.source_language = "ko".into();
+        languages.target_language = "en".into();
+        languages.peer_source_language = "ja".into();
+        languages.peer_target_language = "ko".into();
+        languages.peer_source_mode = PeerSourceMode::Manual;
+        let prefix = |channel| {
+            let mut request = convert::gemma_request(&settings, channel);
+            request.source.text = "Hello.".into();
+            gemma_prefix(&request).unwrap()
+        };
+        let (own, peer) = (prefix(Channel::Own), prefix(Channel::Peer));
+        assert_ne!(own, peer);
+        assert_eq!(wish(&settings).prefix(), Ok(peer));
+        let mut detected = settings.clone();
+        detected.intent.languages.peer_source_mode = PeerSourceMode::Auto;
+        let mut direct = settings.clone();
+        direct.intent.translation.peer_voice_route = VoiceRoute::GeminiLiveTranslate;
+        let without_translation = Wish {
+            translating: false,
+            ..wish(&settings)
+        };
+        let talking = Wish {
+            talking: true,
+            ..wish(&settings)
+        };
+        let deaf = Wish {
+            listening: false,
+            ..wish(&settings)
+        };
+        for wish in [
+            without_translation,
+            talking,
+            deaf,
+            wish(&detected),
+            wish(&direct),
+        ] {
+            assert_eq!(wish.prefix(), Ok(own.clone()));
+        }
     }
 }

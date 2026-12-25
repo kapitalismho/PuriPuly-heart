@@ -106,6 +106,10 @@ impl Puri {
         })
     }
 
+    pub fn on_screen(&self, on: bool) {
+        self.tell(Request::Tell(Event::OnScreen(on)));
+    }
+
     pub fn cancel(&self) {
         self.tell(Request::Tell(Event::Cancel));
     }

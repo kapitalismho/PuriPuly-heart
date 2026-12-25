@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -21,12 +21,12 @@ thread_local! {
     static REQUESTS: RefCell<Option<Requests>> = const { RefCell::new(None) };
 }
 
-pub(crate) struct CloseWindow {
+pub struct CloseWindow {
     _finished: Sender<()>,
 }
 
 impl CloseWindow {
-    pub(crate) fn open(ask: Option<Box<dyn Fn() + Send>>) -> std::io::Result<Self> {
+    pub fn open(ask: Option<Box<dyn Fn() + Send>>) -> std::io::Result<Self> {
         let (sender, finished) = channel();
         std::thread::Builder::new()
             .name("close-window".to_owned())
@@ -81,7 +81,12 @@ fn serve() {
 
 fn ask() {
     REQUESTS.with_borrow(|requests| {
-        if let Some(ask) = requests.as_ref().and_then(|requests| requests.ask.as_ref()) {
+        if let Some(Requests {
+            ask: Some(ask),
+            finished,
+        }) = requests
+            && finished.try_recv() == Err(TryRecvError::Empty)
+        {
             ask();
         }
     });

@@ -123,7 +123,6 @@ final class CoreLink {
   final void Function() onStopped;
   final void Function(String text) onNoise;
 
-  static const _reconnectFor = Duration(seconds: 3);
   static const _handOverFor = Duration(seconds: 20);
   static const _exitFor = Duration(seconds: 15);
   static const _answerFor = Duration(seconds: 60);
@@ -137,8 +136,6 @@ final class CoreLink {
   _Child? _core;
   _Line? _line;
   _Line? _joining;
-  LaunchReport? _endpoint;
-  Future<bool>? _ended;
   LinkPhase _phase = LinkPhase.starting;
   LinkFailure? failure;
   Set<Feed> _feeds = {Feed.conversation, Feed.chat};
@@ -162,7 +159,7 @@ final class CoreLink {
     while (!_closing) {
       final report = await _launch();
       if (_closing) {
-        return _leave(report);
+        return;
       }
       if (report.state == LaunchReportState.failed) {
         if (report.reason == 'busy' && DateTime.now().isBefore(deadline)) {
@@ -176,10 +173,6 @@ final class CoreLink {
       if (report.protocol != protocolVersion) {
         return _fail(const LinkFailure('incompatible'));
       }
-      if (report.state == LaunchReportState.running && report.port != null) {
-        _ended = null;
-      }
-      _endpoint = report;
       if (await _connect()) {
         return;
       }
@@ -255,12 +248,13 @@ final class CoreLink {
         }
       }),
     );
-    _ended = process.exitCode.then((_) {
-      if (identical(_core, core)) {
-        _core = null;
-      }
-      return false;
-    });
+    unawaited(
+      process.exitCode.then((_) {
+        if (identical(_core, core)) {
+          _core = null;
+        }
+      }),
+    );
     final report = await first.future.timeout(
       _answerFor,
       onTimeout: () {
@@ -272,66 +266,32 @@ final class CoreLink {
         );
       },
     );
-    if (report.port != null || _closing) {
+    if (_closing) {
       core.hangUp();
     }
     return report;
   }
 
-  Future<bool> _connect() async {
-    final endpoint = _endpoint!;
-    final port = endpoint.port;
+  Future<bool> _connect() {
+    final core = _core;
+    if (core == null) {
+      return Future.value(false);
+    }
     final joined = Completer<bool>();
-    if (port == null) {
-      final core = _core;
-      if (core == null) {
-        return false;
-      }
-      final line = _Line(core.process.stdin, core.process.kill);
-      core.hear((text) => _receive(line, text, joined));
-      unawaited(core.over.then((_) => _dropped(line, joined)));
-      _join(line, endpoint);
-      return joined.future;
-    }
-    final Socket socket;
-    try {
-      socket = await Socket.connect(
-        InternetAddress.loopbackIPv4,
-        port,
-        timeout: const Duration(seconds: 2),
-      );
-    } on SocketException {
-      return false;
-    }
-    if (_closing) {
-      socket.destroy();
-      return false;
-    }
-    socket.setOption(SocketOption.tcpNoDelay, true);
-    final line = _Line(socket, socket.destroy);
-    void lost() {
-      socket.destroy();
-      _dropped(line, joined);
-    }
-
-    socket
-        .cast<List<int>>()
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(
-          (text) => _receive(line, text, joined),
-          onDone: lost,
-          onError: (_) => lost(),
-          cancelOnError: true,
-        );
-    _join(line, endpoint);
-    return joined.future;
-  }
-
-  void _join(_Line line, LaunchReport endpoint) {
+    final line = _Line(core.process.stdin, core.process.kill);
+    core.hear((text) => _receive(line, text, joined));
+    unawaited(core.over.then((_) => _dropped(line, joined)));
     _version = null;
     _joining = line;
-    line.write(_hello(endpoint));
+    line.write(
+      Hello(
+        protocol: protocolVersion,
+        client: const ClientInfo(name: 'app', version: '1'),
+        attend: true,
+        feeds: _feeds.toList(),
+      ),
+    );
+    return joined.future;
   }
 
   void refresh() => _line?.write(const Sync());
@@ -401,21 +361,6 @@ final class CoreLink {
 
   Future<void> _recover() async {
     _enter(LinkPhase.reconnecting);
-    final deadline = DateTime.now().add(_reconnectFor);
-    while (_endpoint!.port != null &&
-        !_closing &&
-        DateTime.now().isBefore(deadline)) {
-      if (await Future.any([_connect(), ?_ended])) {
-        return;
-      }
-      if (_core == null) {
-        break;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-    }
-    if (_closing) {
-      return;
-    }
     _core?.process.kill();
     _core = null;
     _dropPending(sentOnly: true);
@@ -493,32 +438,6 @@ final class CoreLink {
     (_line ?? _joining)?.write(Watch(feeds: feeds.toList()));
   }
 
-  Future<void> _leave(LaunchReport report) async {
-    if (report.port == null) {
-      return;
-    }
-    try {
-      final socket = await Socket.connect(
-        InternetAddress.loopbackIPv4,
-        report.port!,
-        timeout: const Duration(seconds: 2),
-      );
-      final line = _Line(socket, socket.destroy)..write(_hello(report));
-      await line.leave();
-    } on SocketException {
-      return;
-    }
-  }
-
-  Hello _hello(LaunchReport endpoint, {bool attend = true}) => Hello(
-    protocol: protocolVersion,
-    token: endpoint.token,
-    instanceId: endpoint.instanceId,
-    client: const ClientInfo(name: 'app', version: '1'),
-    attend: attend,
-    feeds: _feeds.toList(),
-  );
-
   static const _saving = {
     'settings',
     'presets',
@@ -564,51 +483,12 @@ final class CoreLink {
     if (left == null) {
       core.hangUp();
     }
-    await _gone(core.process);
-  }
-
-  Future<void> _gone(Process core) async {
-    var gone = false;
-    final exit = core.exitCode.then((_) => gone = true);
-    final deadline = DateTime.now().add(_exitFor);
-    while (!gone && DateTime.now().isBefore(deadline)) {
-      await exit.timeout(const Duration(seconds: 2), onTimeout: () => false);
-      if (!gone && await _serving()) {
-        return;
-      }
-    }
-    if (!gone) {
-      core.kill();
-    }
-  }
-
-  Future<bool> _serving() async {
-    final endpoint = _endpoint;
-    final port = endpoint?.port;
-    if (endpoint == null || port == null) {
-      return false;
-    }
-    Socket? socket;
-    try {
-      socket = await Socket.connect(
-        InternetAddress.loopbackIPv4,
-        port,
-        timeout: const Duration(seconds: 1),
-      );
-      _Line(socket, socket.destroy).write(_hello(endpoint, attend: false));
-      final first = await socket
-          .cast<List<int>>()
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .first
-          .timeout(const Duration(seconds: 1));
-      return (jsonDecode(first) as Map)['type'] == 'welcome';
-    } on Exception {
-      return false;
-    } on StateError {
-      return false;
-    } finally {
-      socket?.destroy();
-    }
+    await core.process.exitCode.timeout(
+      _exitFor,
+      onTimeout: () {
+        core.process.kill();
+        return -1;
+      },
+    );
   }
 }

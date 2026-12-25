@@ -1,6 +1,5 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
 use puripuly_base::speech::{Outcome, Recognizer};
 use puripuly_base::{Channel, Clock, Failure, FailureCategory};
@@ -15,7 +14,6 @@ use crate::packages::Packages;
 use crate::seat::{Attempt, Effect, End, Event, Seat, Task};
 use crate::worker::Programs;
 
-const FINAL_WITHIN: Duration = Duration::from_secs(45);
 const AUTOMATIC: &str = "local_cpu_auto";
 
 #[derive(Clone)]
@@ -224,12 +222,10 @@ impl Sitting {
                 told = told.recv() => match told {
                     Some(Told::Opened) => {
                         self.say(News::Ready(Manners {
-                            member: None,
-                            continuous: false,
                             at_once: 2,
                             longest_session: None,
                             closes_when_idle: None,
-                            final_within: FINAL_WITHIN,
+                            ..Manners::default()
                         }));
                         continue;
                     }

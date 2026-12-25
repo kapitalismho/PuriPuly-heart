@@ -371,3 +371,31 @@ pub fn text<'a>(fields: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
     let text = fields.get(name)?.as_str()?.trim();
     (!text.is_empty()).then_some(text)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use reqwest::header::HeaderValue;
+
+    use super::*;
+
+    #[test]
+    fn a_wait_may_be_a_number_of_seconds_or_a_date() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let date = |seconds| httpdate::fmt_http_date(now + Duration::from_secs(seconds));
+        for (value, wait) in [
+            (date(30), Some(30_000)),
+            (date(0), Some(0)),
+            ("Thu, 01 Jan 1970 00:00:00 GMT".to_owned(), Some(0)),
+            (date(172_800), Some(LONGEST_WAIT_MS)),
+            ("9".to_owned(), Some(9000)),
+            ("999999999999".to_owned(), Some(LONGEST_WAIT_MS)),
+            ("later".to_owned(), None),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(RETRY_AFTER, HeaderValue::from_str(&value).unwrap());
+            assert_eq!(wait_ms(&headers, now), wait, "{value}");
+        }
+    }
+}

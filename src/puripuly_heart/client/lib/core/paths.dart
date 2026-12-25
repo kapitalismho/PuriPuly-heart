@@ -1,7 +1,8 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+
+const _core = 'PuriPulyHeartCore.exe';
 
 final Directory sharedData = _findSharedData();
 
@@ -42,22 +43,26 @@ T? _fromSource<T>(T? Function(Directory folder) look) {
 }
 
 List<String> coreCommand() {
-  final override = Platform.environment['PURIPULY_HEART_CORE'];
-  if (override != null) {
-    return [for (final part in jsonDecode(override) as List) part as String];
-  }
   final executable = File(Platform.resolvedExecutable).parent;
-  final installed = File('${executable.path}/PuriPulyHeartCore.exe');
+  final installed = File('${executable.path}/$_core');
   if (installed.existsSync()) {
     return [installed.path];
   }
-  final python = _fromSource((folder) {
-    final file = File('${folder.path}/.venv/Scripts/python.exe');
-    return file.existsSync() ? file : null;
-  });
-  return python == null
-      ? [installed.path]
-      : [python.path, '-m', 'puripuly_heart.main'];
+  return [(_fromSource(builtCore) ?? installed).path];
+}
+
+File? builtCore(Directory checkout) {
+  final built = [
+    for (final profile in ['debug', 'release'])
+      File('${checkout.path}/native/core/target/$profile/$_core'),
+  ].where((core) => core.existsSync()).toList();
+  if (built.isEmpty) {
+    return null;
+  }
+  return built.reduce(
+    (one, other) =>
+        other.lastModifiedSync().isAfter(one.lastModifiedSync()) ? other : one,
+  );
 }
 
 File settingsFile(List<String> arguments) {

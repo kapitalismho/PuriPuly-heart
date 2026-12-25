@@ -3970,7 +3970,7 @@
       ]
     },
     "Hello": {
-      "description": "The first line. token and instance_id are needed only on a port. attend: this is the app's window, and the core must not keep listening without it.",
+      "description": "The first line. attend: this is the app's window, and the core must not keep listening without it.",
       "type": "object",
       "properties": {
         "type": {
@@ -3981,12 +3981,6 @@
         },
         "client": {
           "$ref": "#/$defs/ClientInfo"
-        },
-        "token": {
-          "type": "string"
-        },
-        "instance_id": {
-          "type": "string"
         },
         "attend": {
           "type": "boolean"
@@ -4178,8 +4172,6 @@
           "type": "string",
           "enum": [
             "incompatible_protocol",
-            "unauthorized",
-            "stale_instance",
             "clients_unavailable",
             "stopping",
             "invalid_message",
@@ -4483,7 +4475,7 @@
       ]
     },
     "LaunchReport": {
-      "description": "The line run-headless --attended prints. ready: this process is the core. running: another core already owns these settings. With a port, connect to it there; without one, keep talking on this process's standard input and output.",
+      "description": "The line run-headless --attended prints. ready: this process is the core. running: another core already owns these settings, and this process carries the lines to it. Either way, keep talking on this process's standard input and output.",
       "type": "object",
       "properties": {
         "state": {
@@ -4496,12 +4488,6 @@
         },
         "protocol": {
           "type": "integer"
-        },
-        "port": {
-          "type": "integer"
-        },
-        "token": {
-          "type": "string"
         },
         "instance_id": {
           "type": "string"

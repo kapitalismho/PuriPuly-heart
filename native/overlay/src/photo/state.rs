@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use puripuly_messages::photo::MOST_BLOCKS;
 
-use super::manifest::PhotoError;
+use super::setup::PhotoError;
 
 pub use puripuly_messages::photo::{
     FontHint, LayoutHint, Photo, PhotoBlock, PhotoImage, PhotoPhase, PhotoPreparation,

@@ -72,6 +72,8 @@ fn run(arguments: &[String]) {
             "second server"
         },
     );
+    let names: Vec<_> = std::env::vars().map(|(name, _)| name).collect();
+    fs::write(folder.join("environment"), names.join("\n")).expect("noted");
     if kind == "crashing" {
         std::process::exit(3);
     }

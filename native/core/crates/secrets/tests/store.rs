@@ -1,4 +1,4 @@
-use puripuly_secrets::{Backend, Secret, SecretStore, names};
+use puripuly_secrets::{Backend, SavedIdentity, Secret, SecretStore, names};
 
 fn secret(value: &str) -> Secret {
     Secret::from(value.to_owned())
@@ -90,4 +90,52 @@ async fn an_unreadable_key_is_reported_and_kept() {
         read(&store(&directory), names::OPENAI).await.as_deref(),
         Some("kept")
     );
+}
+
+async fn write_at_once(open: impl Fn() -> SecretStore) {
+    let names = |writer: usize| (0..8).map(move |index| format!("writer-{writer}-{index}"));
+    let writers: Vec<_> = (0..4)
+        .map(|writer| {
+            let store = open();
+            tokio::spawn(async move {
+                for name in names(writer) {
+                    store.set(&name, secret(&name)).await.unwrap();
+                }
+            })
+        })
+        .collect();
+    for writer in writers {
+        writer.await.unwrap();
+    }
+    let (first, second) = (open(), open());
+    let (first, second) = tokio::join!(
+        first.create_identity(SavedIdentity::default()),
+        second.create_identity(SavedIdentity::default())
+    );
+    let store = open();
+    store
+        .delete("managed_identity_ml_dsa_44_active")
+        .await
+        .unwrap();
+    assert_eq!(first.unwrap().public_key(), second.unwrap().public_key());
+    let mut lost = Vec::new();
+    for name in (0..4).flat_map(names) {
+        if read(&store, &name).await.as_deref() != Some(&*name) {
+            lost.push(name.clone());
+        }
+        store.delete(&name).await.unwrap();
+    }
+    assert_eq!(lost, [""; 0]);
+}
+
+#[tokio::test]
+async fn nothing_is_lost_when_several_programs_write_at_once() {
+    let directory = tempfile::tempdir().unwrap();
+    write_at_once(|| store(&directory)).await;
+    let service = format!("puripuly-test-{}", std::process::id());
+    write_at_once(|| {
+        let service = service.clone();
+        SecretStore::with_backend(Backend::CredentialManager { service })
+    })
+    .await;
 }

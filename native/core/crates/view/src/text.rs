@@ -90,6 +90,8 @@ fn fill(template: &str, value: impl Fn(&str) -> Option<String>) -> Option<String
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
     use super::*;
 
     #[test]
@@ -98,6 +100,28 @@ mod tests {
         assert_eq!(resolve_locale("ko-KR"), "ko");
         assert_eq!(resolve_locale("zh-TW"), "en");
         assert_eq!(resolve_locale(""), "en");
+    }
+
+    #[test]
+    fn every_language_has_the_same_texts_with_the_same_places() {
+        let shape = |texts: &'static Texts| -> BTreeMap<_, _> {
+            let places = |text: &'static str| -> BTreeSet<_> {
+                let opened = text.split('{').skip(1);
+                opened
+                    .filter_map(|rest| rest.split_once('}'))
+                    .map(|(name, _)| name)
+                    .collect()
+            };
+            texts.iter().map(|(id, text)| (id, places(text))).collect()
+        };
+        let english = shape(&CATALOGS[0].1);
+        for (locale, texts) in &CATALOGS[1..] {
+            let shape = shape(texts);
+            let differs = |id: &&String| shape.get(*id) != english.get(*id);
+            let differing: BTreeSet<_> = english.keys().chain(shape.keys()).copied().collect();
+            let differing: Vec<_> = differing.into_iter().filter(differs).collect();
+            assert!(differing.is_empty(), "{locale}: {differing:?}");
+        }
     }
 
     #[test]

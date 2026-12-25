@@ -159,6 +159,7 @@ impl World {
                     voiced: rest[1].as_bool().unwrap(),
                 });
             }
+            "prepare" => self.send(Event::Prepare),
             "pause" => self.send(Event::Paused),
             _ => self.server_does(kind, &text(0), rest),
         }

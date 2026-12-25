@@ -141,18 +141,6 @@ async fn resolve_bounded_gpu_readiness(
 
 #[cfg(windows)]
 const DEBUG_OVERLAY_DAMAGE_BOTTOM_PX: f32 = 112.0;
-#[cfg(windows)]
-const PRIVATE_NOTICE_FONT_SIZE_PX: f32 = 42.0;
-#[cfg(windows)]
-const PRIVATE_NOTICE_LINE_HEIGHT_PX: f32 = 52.0;
-#[cfg(windows)]
-const PRIVATE_NOTICE_BOTTOM_MARGIN_PX: f32 = 18.0;
-#[cfg(windows)]
-const PRIVATE_NOTICE_HORIZONTAL_MARGIN_PX: f32 = 48.0;
-#[cfg(windows)]
-fn private_notice_top_px(surface_height_px: f32) -> f32 {
-    (surface_height_px - PRIVATE_NOTICE_BOTTOM_MARGIN_PX - PRIVATE_NOTICE_LINE_HEIGHT_PX).max(0.0)
-}
 const DAMAGE_BAND_SAFETY_MARGIN_PX: f32 = 32.0;
 #[cfg(windows)]
 const CJK_WARMUP_SAMPLES: [(&str, &str); 4] = [
@@ -180,7 +168,6 @@ enum TextFormatCollectionRoute {
 pub struct CaptionRenderer {
     policy: CaptionLayoutPolicy,
     presentation: RefCell<CaptionPresentation>,
-    private_notice: RefCell<Option<String>>,
     fitting_history: RefCell<Vec<CaptionFittingMemory>>,
     backend: RefCell<RenderBackend>,
     openvr_adapter_identity: AdapterIdentity,
@@ -345,12 +332,9 @@ impl CaptionRenderer {
         let index = self.scroll_front.get().map_or(0, |i| 1 - i);
         let serial = self.pose_serial.get() + 1;
         self.pose_serial.set(serial);
-        let notice = self.private_notice.borrow().clone();
         let texture = match &mut *self.backend.borrow_mut() {
             #[cfg(windows)]
-            RenderBackend::Windows(w) => {
-                w.compose_pose(source, shifts, opacity, &self.policy, notice.as_deref())?
-            }
+            RenderBackend::Windows(w) => w.compose_pose(source, shifts, opacity)?,
             RenderBackend::Test(t) => TextureHandle::Test(t.scroll_outputs[index].clone()),
         };
         Ok(RenderedFrame {
@@ -358,7 +342,6 @@ impl CaptionRenderer {
             texture,
             output: Some((index, serial)),
             shift: shifts[0],
-            has_private_notice: notice.is_some(),
         })
     }
 
@@ -416,11 +399,6 @@ impl CaptionRenderer {
         column: Option<Geometry>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
         let presentation = self.presentation.borrow().clone();
-        let private_notice = if column.is_none() {
-            self.private_notice.borrow().clone()
-        } else {
-            None
-        };
         let (width, height) = self.policy.surface_size_for_presentation(&presentation);
         let mut fitting_history = self.fitting_history.borrow_mut();
         fitting_history.retain(|entry| {
@@ -457,7 +435,6 @@ impl CaptionRenderer {
             height,
             debug_overlay,
             column,
-            private_notice.as_deref(),
         )
     }
 
@@ -477,7 +454,6 @@ impl CaptionRenderer {
         let renderer = Self {
             policy,
             presentation: RefCell::new(CaptionPresentation::default()),
-            private_notice: RefCell::new(None),
             fitting_history: RefCell::new(Vec::with_capacity(2)),
             openvr_adapter_identity: output_adapter
                 .map(OpenVrOutputAdapter::requested_identity)
@@ -516,19 +492,6 @@ impl CaptionRenderer {
 
     pub fn set_presentation(&self, presentation: CaptionPresentation) {
         self.presentation.replace(presentation);
-    }
-
-    pub fn set_private_notice(&self, text: Option<&str>) {
-        let normalized = text.and_then(crate::state::single_line_notice_text);
-        let mut notice = self.private_notice.borrow_mut();
-        if *notice != normalized {
-            *notice = normalized;
-        }
-    }
-
-    #[doc(hidden)]
-    pub fn private_notice_text(&self) -> Option<String> {
-        self.private_notice.borrow().clone()
     }
 
     pub fn presentation_backend(&self) -> PresentationBackend {
@@ -729,7 +692,6 @@ pub struct RenderedFrame {
     texture: TextureHandle,
     output: Option<(usize, u64)>,
     shift: f64,
-    has_private_notice: bool,
 }
 
 #[derive(Debug)]
@@ -827,10 +789,7 @@ impl RenderedFrame {
         self.info().height
     }
     pub fn is_fully_transparent(&self) -> bool {
-        self.info().fully_transparent && !self.has_private_notice
-    }
-    pub fn has_private_notice(&self) -> bool {
-        self.has_private_notice
+        self.info().fully_transparent
     }
     pub fn diagnostics(&self) -> &RenderDiagnostics {
         &self.info().diagnostics
@@ -968,7 +927,6 @@ impl RenderBackend {
         height: u32,
         debug_overlay: Option<CaptionDebugOverlay>,
         column: Option<Geometry>,
-        private_notice: Option<&str>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
         match self {
             #[cfg(windows)]
@@ -980,13 +938,12 @@ impl RenderBackend {
                 height,
                 debug_overlay,
                 column,
-                private_notice,
             ),
             Self::Test(renderer) => {
                 let _ = presentation;
                 let layout =
                     policy.resolve_blocks_for_presentation(blocks, width, height, presentation);
-                renderer.render(layout, debug_overlay, private_notice)
+                renderer.render(layout, debug_overlay)
             }
         }
     }
@@ -1040,7 +997,6 @@ impl TestCaptionRenderer {
         &mut self,
         layout: ResolvedFrameLayout,
         debug_overlay: Option<CaptionDebugOverlay>,
-        private_notice: Option<&str>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
         let layout = prepare_layout_for_render(&mut self.previous_layout, layout);
         let fully_transparent = !resolved_layout_has_drawable_text(&layout);
@@ -1057,7 +1013,6 @@ impl TestCaptionRenderer {
             texture: TextureHandle::Test(TestTextureHandle::new()),
             output: None,
             shift: 0.,
-            has_private_notice: private_notice.is_some(),
             data: FrameData::Direct(FrameInfo {
                 width: public_layout.surface_width_px,
                 height: public_layout.surface_height_px,
@@ -1098,8 +1053,6 @@ struct WindowsCaptionRenderer {
     caches: WindowsRendererCaches,
     previous_layout: Option<ResolvedFrameLayout>,
     previous_debug_overlay_visible: bool,
-    private_notice_visual: Option<(String, ID2D1CommandList)>,
-    previous_private_notice_visible: bool,
     frame_text_format_cache_hits: u32,
     frame_text_format_cache_misses: u32,
     font_warmup_attempts: u32,
@@ -1215,8 +1168,6 @@ impl WindowsCaptionRenderer {
             caches: WindowsRendererCaches::default(),
             previous_layout: None,
             previous_debug_overlay_visible: false,
-            private_notice_visual: None,
-            previous_private_notice_visible: false,
             frame_text_format_cache_hits: 0,
             frame_text_format_cache_misses: 0,
             font_warmup_attempts: 0,
@@ -1721,64 +1672,6 @@ impl WindowsCaptionRenderer {
         }
     }
 
-    fn private_notice_visual(
-        &mut self,
-        policy: &CaptionLayoutPolicy,
-        text: &str,
-    ) -> Result<ID2D1CommandList, CaptionRenderError> {
-        if let Some((cached, visual)) = &self.private_notice_visual {
-            if cached == text {
-                return Ok(visual.clone());
-            }
-        }
-        let content_width_px =
-            DEFAULT_SURFACE_WIDTH_PX as f32 - PRIVATE_NOTICE_HORIZONTAL_MARGIN_PX * 2.0;
-        let fitted = self.layout_engine.ellipsize_single_line(
-            policy,
-            text,
-            content_width_px,
-            PRIVATE_NOTICE_FONT_SIZE_PX,
-        )?;
-        let text_layout = self.create_text_layout(
-            policy,
-            &fitted,
-            PRIVATE_NOTICE_FONT_SIZE_PX,
-            content_width_px,
-            PRIVATE_NOTICE_LINE_HEIGHT_PX,
-        )?;
-        unsafe {
-            self.cache_self_text_brush.SetOpacity(1.0);
-            self.cache_outline_brush.SetOpacity(1.0);
-        }
-        let visual = render_text_layout_to_command_list(
-            &self.d2d_context,
-            &self.d2d_factory,
-            &text_layout,
-            &self.cache_self_text_brush,
-            &self.cache_outline_brush,
-            outline_stroke_width_px(),
-        )?;
-        self.private_notice_visual = Some((text.to_string(), visual.clone()));
-        Ok(visual)
-    }
-
-    fn draw_private_notice(&self, visual: &ID2D1CommandList, surface_height_px: f32) {
-        let offset = Vector2 {
-            X: PRIVATE_NOTICE_HORIZONTAL_MARGIN_PX,
-            Y: private_notice_top_px(surface_height_px),
-        };
-        unsafe {
-            self.d2d_context.SetTransform(&identity_matrix());
-            self.d2d_context.DrawImage(
-                visual,
-                Some(&offset),
-                None,
-                D2D1_INTERPOLATION_MODE_LINEAR,
-                D2D1_COMPOSITE_MODE_SOURCE_OVER,
-            );
-        }
-    }
-
     fn prepare_line_visuals(
         &mut self,
         layout: &ResolvedFrameLayout,
@@ -1912,7 +1805,6 @@ impl WindowsCaptionRenderer {
         height: u32,
         debug_overlay: Option<CaptionDebugOverlay>,
         column: Option<Geometry>,
-        private_notice: Option<&str>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
         if self.layout_engine.diagnostic_guide_units.is_some()
             && (column.is_some() || debug_overlay.is_some())
@@ -2011,7 +1903,6 @@ impl WindowsCaptionRenderer {
             layout_has_drawable_text,
             diagnostics,
             debug_overlay,
-            private_notice,
             |w, block| w.draw_turn(policy, block, &prepared, None),
         )?;
         if self.layout_engine.diagnostic_guide_units.is_some() {
@@ -2028,7 +1919,6 @@ impl WindowsCaptionRenderer {
         layout_has_drawable_text: bool,
         mut diagnostics: RenderDiagnostics,
         debug_overlay: Option<CaptionDebugOverlay>,
-        private_notice: Option<&str>,
         draw_turn: impl Fn(&Self, &ResolvedBlockLayout) -> Result<(), CaptionRenderError>,
     ) -> Result<RenderedFrame, CaptionRenderError> {
         let (width, pixel_width, pixel_height) = (
@@ -2039,9 +1929,6 @@ impl WindowsCaptionRenderer {
         let debug_overlay_visual = debug_overlay
             .as_ref()
             .map(|overlay| self.build_debug_overlay_visual(policy, overlay))
-            .transpose()?;
-        let private_notice_visual = private_notice
-            .map(|text| self.private_notice_visual(policy, text))
             .transpose()?;
         let clear_alpha = effective_background_alpha(layout_has_drawable_text, presentation);
         let mut damage_band = layout.damage_band.unwrap_or(DamageBand {
@@ -2056,15 +1943,6 @@ impl WindowsCaptionRenderer {
                 .bottom_px
                 .max(DEBUG_OVERLAY_DAMAGE_BOTTOM_PX.min(layout.surface_height_px as f32));
             diagnostics.debug_overlay_clear_count += 1;
-        }
-        let should_clear_private_notice_band =
-            private_notice_visual.is_some() || self.previous_private_notice_visible;
-        if should_clear_private_notice_band {
-            let notice_top = private_notice_top_px(layout.surface_height_px as f32);
-            damage_band.top_px = damage_band.top_px.min(notice_top);
-            damage_band.bottom_px = damage_band
-                .bottom_px
-                .max(layout.surface_height_px as f32);
         }
         if self.raster_scale != 1. {
             damage_band = DamageBand {
@@ -2116,16 +1994,12 @@ impl WindowsCaptionRenderer {
                 self.draw_debug_overlay_visual(debug_overlay_visual);
                 diagnostics.debug_overlay_draw_count += 1;
             }
-            if let Some(private_notice_visual) = private_notice_visual.as_ref() {
-                self.draw_private_notice(private_notice_visual, layout.surface_height_px as f32);
-            }
             self.record_cache_sizes(&mut diagnostics);
             let public_layout: CaptionLayoutResult = layout.clone().into();
             Ok(RenderedFrame {
                 texture: TextureHandle::D3D11(self.texture.clone()),
                 output: None,
                 shift: 0.,
-                has_private_notice: private_notice_visual.is_some(),
                 data: FrameData::Direct(FrameInfo {
                     width: pixel_width,
                     height: pixel_height,
@@ -2159,7 +2033,6 @@ impl WindowsCaptionRenderer {
             (Ok(_), Err(error)) => Err(error),
             (Ok(frame), Ok(())) => {
                 self.previous_debug_overlay_visible = frame.debug_overlay_label().is_some();
-                self.previous_private_notice_visible = frame.has_private_notice();
                 Ok(frame)
             }
         }
@@ -2949,11 +2822,7 @@ fn bounds_intersect_damage_band(bounds: BlockBounds, damage_band: DamageBand) ->
 
 #[cfg(test)]
 mod tests {
-
-    use super::{
-        prepare_layout_for_render, resolve_bounded_gpu_readiness, CaptionRenderer,
-        GpuReadinessProbe,
-    };
+    use super::{prepare_layout_for_render, resolve_bounded_gpu_readiness, GpuReadinessProbe};
     use crate::presentation::{ReadinessCancellation, ReadinessOutcome};
     use crate::renderer::{
         BlockBounds, CaptionBlockVariant, CaptionChannel, FontResolver, FontSource,
@@ -2962,28 +2831,6 @@ mod tests {
     use std::cell::Cell;
     #[cfg(windows)]
     use std::time::Duration;
-
-    #[test]
-    fn private_notice_marks_frame_visible_without_captions_and_clears() {
-        let renderer = CaptionRenderer::new_for_test().unwrap();
-        let empty = renderer.render_empty_frame().unwrap();
-        assert!(empty.is_fully_transparent());
-        assert!(!empty.has_private_notice());
-
-        renderer.set_private_notice(Some("  notice   line  "));
-        assert_eq!(
-            renderer.private_notice_text().as_deref(),
-            Some("notice line")
-        );
-        let notice_frame = renderer.render_empty_frame().unwrap();
-        assert!(notice_frame.has_private_notice());
-        assert!(!notice_frame.is_fully_transparent());
-
-        renderer.set_private_notice(None);
-        let cleared = renderer.render_empty_frame().unwrap();
-        assert!(!cleared.has_private_notice());
-        assert!(cleared.is_fully_transparent());
-    }
 
     fn style_key(language: &str) -> TextStyleKey {
         FontResolver::with_bundle_available()

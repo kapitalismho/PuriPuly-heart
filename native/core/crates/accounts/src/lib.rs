@@ -13,6 +13,8 @@ mod rejection;
 #[cfg(test)]
 mod replay;
 mod saved;
+#[cfg(test)]
+mod stand_in;
 mod ticket;
 mod usage;
 #[cfg(test)]

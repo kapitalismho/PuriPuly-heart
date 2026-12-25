@@ -1,7 +1,6 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::time::{Duration, Instant};
 
-use super::manifest::PhotoError;
 use super::state::{Photo, PhotoPhase};
 use crate::openvr::{LegacyVrInput, TrackedHand};
 
@@ -24,25 +23,18 @@ pub(super) const DEFAULT_WRIST: Transform = [
 ];
 pub const DEFAULT_PHOTO_WIDTH_M: f32 = 0.45;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct TemporaryInteractionConfig {
+#[derive(Debug, Clone, Serialize)]
+pub struct InteractionConfig {
     pub grab_m: f32,
     pub icon_width_m: f32,
     pub photo_width_m: f32,
     pub forward_show_deg: f32,
     pub forward_hide_deg: f32,
     pub dwell_ms: u64,
-    pub wrist_transform: Option<Transform>,
-    pub wrist_handgrip_point_m: Option<[f32; 3]>,
-    pub debug_grab_volume: bool,
-    pub debug_case_label: Option<String>,
-    pub photo_transform: Option<Transform>,
     pub wrist_calibration: Option<super::calibration::WristCalibration>,
-    pub debug_calibrate_wrist: bool,
 }
 
-impl Default for TemporaryInteractionConfig {
+impl Default for InteractionConfig {
     fn default() -> Self {
         Self {
             grab_m: 0.10,
@@ -51,63 +43,19 @@ impl Default for TemporaryInteractionConfig {
             forward_show_deg: 40.0,
             forward_hide_deg: 45.0,
             dwell_ms: 50,
-            wrist_transform: None,
-            wrist_handgrip_point_m: None,
-            debug_grab_volume: false,
-            debug_case_label: None,
-            photo_transform: None,
             wrist_calibration: None,
-            debug_calibrate_wrist: false,
         }
     }
 }
 
-impl TemporaryInteractionConfig {
-    pub fn validate(&self) -> Result<(), PhotoError> {
-        if ![self.grab_m, self.icon_width_m, self.photo_width_m]
-            .iter()
-            .all(|v| v.is_finite() && *v > 0.0)
-            || self.photo_width_m < self.icon_width_m
-            || !(self.forward_show_deg.is_finite()
-                && self.forward_hide_deg.is_finite()
-                && self.forward_show_deg > 0.0
-                && self.forward_show_deg < self.forward_hide_deg
-                && self.forward_hide_deg < 90.0)
-            || self.dwell_ms > 5000
-            || self.wrist_transform.is_some_and(|t| !valid_transform(t))
-            || self.wrist_handgrip_point_m.is_some_and(|p| !p.iter().all(|v| v.is_finite()))
-            || (self.wrist_transform.is_some() && self.wrist_handgrip_point_m.is_some())
-            || self.wrist_calibration.as_ref().is_some_and(|calibration| {
-                !calibration.valid() || self.wrist_transform.is_some() || self.wrist_handgrip_point_m.is_some()
-            })
-            || self.debug_case_label.as_ref().is_some_and(|label| {
-                label.is_empty()
-                    || label.len() > 128
-                    || label.split('\n').count() > 2
-                    || label.split('\n').any(str::is_empty)
-                    || !label.bytes().all(|b| b == b'\n' || (b' '..=b'~').contains(&b))
-            })
-            || self.photo_transform.is_some_and(|t| !valid_transform(t))
-        {
-            return Err(PhotoError::Manifest);
-        }
-        Ok(())
-    }
-
+impl InteractionConfig {
     pub fn effective_wrist_transform(&self, handgrip: Transform) -> Transform {
-        let mut wrist = if let Some(calibration) = &self.wrist_calibration {
-            compose(handgrip, calibration.transform)
-        } else {
-            self.wrist_transform.unwrap_or_else(|| {
-                let mut base = DEFAULT_WRIST;
-                if let Some(point) = self.wrist_handgrip_point_m {
-                    for (row, value) in base.iter_mut().zip(point) {
-                        row[3] = value;
-                    }
-                }
-                compose(handgrip, base)
-            })
-        };
+        let mut wrist = compose(
+            handgrip,
+            self.wrist_calibration
+                .as_ref()
+                .map_or(DEFAULT_WRIST, |calibration| calibration.transform),
+        );
         for row in &mut wrist {
             row[3] += row[2] * WRIST_FLOAT_M;
         }
@@ -278,33 +226,6 @@ pub struct Placement {
     pub alpha: f32,
 }
 
-pub const GRAB_RING_SIZE: u32 = 256;
-pub const GRAB_RING_RADIUS_PX: f32 = 112.0;
-pub const CASE_LABEL_SIZE: [u32; 2] = [1024, 256];
-
-pub fn grab_ring_width(radius_m: f32) -> f32 {
-    radius_m * GRAB_RING_SIZE as f32 / GRAB_RING_RADIUS_PX
-}
-
-fn face_head(mut plane: Transform, right: Transform, head: Transform) -> Transform {
-    let world = compose(right, plane);
-    if dot(column(world, 2), subtract(column(head, 3), column(world, 3))) < 0.0 {
-        for row in &mut plane {
-            row[0] = -row[0];
-            row[2] = -row[2];
-        }
-    }
-    plane
-}
-
-pub fn grab_ring_transforms(wrist: Transform, right: Transform, head: Transform) -> [Transform; 3] {
-    [
-        IDENTITY,
-        [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0]],
-        [[0.0, 0.0, 1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0]],
-    ].map(|plane| face_head(compose(wrist, plane), right, head))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GripIgnored {
@@ -347,8 +268,6 @@ const NEAR_MISS_INTERVAL: Duration = Duration::from_millis(500);
 pub struct InteractionFrame {
     pub icon: Option<Placement>,
     pub photo: Option<Placement>,
-    pub grab_volume: Option<[Placement; 3]>,
-    pub case_label: Option<Placement>,
     pub glow: bool,
     pub pull: bool,
     pub hidden: bool,
@@ -380,7 +299,7 @@ struct PhotoMove {
 }
 
 pub struct PhotoInteraction {
-    pub config: TemporaryInteractionConfig,
+    pub config: InteractionConfig,
     key: Option<String>,
     roles: Option<(u32, u32, u64)>,
     grip: bool,
@@ -404,8 +323,6 @@ pub struct PhotoInteraction {
     deadline: Option<Instant>,
     offer_deadline: Option<Instant>,
     offer_pulled: bool,
-    quiescing: bool,
-    input_released: bool,
     last_near_miss: Option<Instant>,
     pub photo_pixels: [u32; 2],
     pub notes: Vec<InteractionNote>,
@@ -413,7 +330,7 @@ pub struct PhotoInteraction {
 }
 
 impl PhotoInteraction {
-    pub fn new(config: TemporaryInteractionConfig) -> Self {
+    pub fn new(config: InteractionConfig) -> Self {
         Self {
             config,
             key: None,
@@ -439,8 +356,6 @@ impl PhotoInteraction {
             deadline: None,
             offer_deadline: None,
             offer_pulled: false,
-            quiescing: false,
-            input_released: true,
             last_near_miss: None,
             photo_pixels: [16, 9],
             notes: Vec::new(),
@@ -452,10 +367,8 @@ impl PhotoInteraction {
         let key = photo.map(|p| p.photo_id.as_str());
         if self.key.as_deref() != key {
             let config = self.config.clone();
-            let quiescing = self.quiescing && key.is_none();
             *self = Self::new(config);
             self.key = key.map(str::to_owned);
-            self.quiescing = quiescing;
         }
         for (deadline, lifetime) in [
             (&mut self.offer_deadline, 10_000),
@@ -484,24 +397,6 @@ impl PhotoInteraction {
             .is_some_and(|deadline| now < deadline)
     }
 
-    pub fn quiesce(&mut self) {
-        self.quiescing = true;
-    }
-
-    pub fn quiescing(&self) -> bool {
-        self.quiescing
-    }
-
-    pub fn quiescent(&self) -> bool {
-        self.quiescing
-            && self.input_released
-            && self.grab.is_none()
-            && self.returning.is_none()
-            && !self.held
-            && self.moving.is_none()
-            && self.photo_alpha == 0.0
-    }
-
     fn touches(&self, world: Transform, point: [f32; 3]) -> bool {
         let offset = subtract(point, column(world, 3));
         let [width, height] = self.card_size();
@@ -515,13 +410,11 @@ impl PhotoInteraction {
     }
 
     fn photo_transform(&self) -> Transform {
-        self.config.photo_transform.unwrap_or_else(|| {
-            let mut transform = self.photo_anchor.unwrap();
-            for row in &mut transform {
-                row[3] += row[0] * self.card_size()[0] * self.photo_extent * 0.5;
-            }
-            transform
-        })
+        let mut transform = self.photo_anchor.unwrap();
+        for row in &mut transform {
+            row[3] += row[0] * self.card_size()[0] * self.photo_extent * 0.5;
+        }
+        transform
     }
 
     fn release_photo(&mut self, input: LegacyVrInput, now: Instant) {
@@ -546,11 +439,7 @@ impl PhotoInteraction {
             .map_or(0.0, |old| now.saturating_duration_since(old).as_secs_f32());
         self.notes.clear();
         let active = photo.is_some_and(|p| self.active(p, now));
-        self.input_released = input.is_none_or(|input| !input.grip);
         let Some(input) = input.filter(|_| active) else {
-            if input.is_none() {
-                self.input_released = true;
-            }
             if self.gaze {
                 self.notes.push(InteractionNote::IconHidden { facing_deg: None, forward_deg: None });
             }
@@ -683,11 +572,11 @@ impl PhotoInteraction {
             self.notes.push(InteractionNote::IconNearMiss { facing_deg, forward_deg });
         }
         let mut out = InteractionFrame {
-            glow: near && interactive && photo.can_pull() && !self.quiescing,
+            glow: near && interactive && photo.can_pull(),
             ..Default::default()
         };
         let regrab = self.photo_release.as_ref().filter(|_| {
-            !self.quiescing && self.grab.is_none() && !self.held && self.moving.is_none()
+            self.grab.is_none() && !self.held && self.moving.is_none()
         }).and_then(|release| {
             [
                 (Hand::Left, pressed, input.left, input.left_index, input.left_handgrip),
@@ -714,7 +603,6 @@ impl PhotoInteraction {
         if pressed
             && !regrabbed
             && self.moving.is_none()
-            && !self.quiescing
             && near
             && interactive
             && photo.can_pull()
@@ -736,7 +624,6 @@ impl PhotoInteraction {
         } else if pressed
             && !regrabbed
             && self.moving.is_none()
-            && !self.quiescing
             && photo.can_pull()
             && (photo.attempt_id > 0 || !self.offer_pulled)
             && self.grab.is_none()
@@ -865,24 +752,6 @@ impl PhotoInteraction {
                 width: self.config.icon_width_m,
                 alpha: self.icon_alpha,
             });
-            if self.config.debug_grab_volume {
-                out.grab_volume = Some(grab_ring_transforms(wrist_local, input.right, input.head).map(|transform| Placement {
-                    device: input.right_index,
-                    transform,
-                    width: grab_ring_width(self.config.grab_m),
-                    alpha: self.icon_alpha,
-                }));
-            }
-            if self.config.debug_case_label.is_some() {
-                let mut offset = IDENTITY;
-                offset[1][3] = -(if self.config.debug_grab_volume { self.config.grab_m } else { self.config.icon_width_m * 0.5 } + 0.045);
-                out.case_label = Some(Placement {
-                    device: input.right_index,
-                    transform: compose(icon_local, offset),
-                    width: 0.24,
-                    alpha: self.icon_alpha,
-                });
-            }
         } else if self
             .returning
             .as_ref()

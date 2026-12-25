@@ -72,7 +72,7 @@ impl Replay {
         let settings = Settings {
             own: languages(
                 "ko",
-                false,
+                channel == Channel::Own && detected,
                 match channel {
                     Channel::Own => list(&sequence["targets"])
                         .iter()
@@ -98,9 +98,9 @@ impl Replay {
             })),
         );
         let source = match (channel, detected) {
-            (Channel::Own, _) => SourceLanguage::Fixed("ko".into()),
+            (Channel::Own, false) => SourceLanguage::Fixed("ko".into()),
             (Channel::Peer, false) => SourceLanguage::Fixed("en".into()),
-            (Channel::Peer, true) => SourceLanguage::Detected {
+            (_, true) => SourceLanguage::Detected {
                 expected: Arc::default(),
             },
         };

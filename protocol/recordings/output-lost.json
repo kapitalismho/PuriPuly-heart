@@ -66,13 +66,6 @@
       }
     }
   ],
-  "differs": {
-    "core": "python",
-    "because": "Python does not notice that an output is gone and never opens it again, so only the sound of that time is lost. The outcome must be the same.",
-    "plays": {
-      "loopback_script": "3-5.5 lost"
-    }
-  },
   "expected": {
     "results": [
       {

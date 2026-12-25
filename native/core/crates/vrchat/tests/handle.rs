@@ -90,15 +90,18 @@ fn first_state() -> AvatarState {
     }
 }
 
-async fn manual(vrchat: &Vrchat) -> (VrchatHandle, UnboundedReceiver<VrchatEvent>) {
-    let connection = ConnectionSettings {
+fn connection(vrchat: &Vrchat) -> ConnectionSettings {
+    ConnectionSettings {
         mode: ConnectionMode::Manual,
         host: "127.0.0.1".to_owned(),
         send_port: vrchat.port(),
         receive_port: 0,
         mute_sync: false,
-    };
-    let (handle, events) = VrchatHandle::start(connection, ChatboxSettings::default());
+    }
+}
+
+async fn manual(vrchat: &Vrchat) -> (VrchatHandle, UnboundedReceiver<VrchatEvent>) {
+    let (handle, events) = VrchatHandle::start(connection(vrchat), ChatboxSettings::default());
     handle.publish(first_state());
     (handle, events)
 }
@@ -223,10 +226,23 @@ async fn refused_control_is_corrected_and_mute_is_reported() {
     };
     send(encoder::encode(&OscPacket::Message(muted)).unwrap()).await;
     let muted = until(&mut events, |event| match event {
-        VrchatEvent::Muted(muted) => muted,
+        VrchatEvent::Muted(muted) => Some(muted),
         _ => None,
     });
-    assert!(muted.await);
+    assert_eq!(muted.await, Some(true));
+
+    let free = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let another = free.local_addr().unwrap().port();
+    drop(free);
+    handle.connect(ConnectionSettings {
+        receive_port: another,
+        ..connection(&vrchat)
+    });
+    let unknown = until(&mut events, |event| match event {
+        VrchatEvent::Muted(muted) => Some(muted),
+        _ => None,
+    });
+    assert_eq!(unknown.await, None);
 
     let refused = handle.rediscover().await;
     assert_eq!(

@@ -276,3 +276,30 @@ fn openrouter_payment(failure: &Failure) -> &'static str {
         (_, None) => PLEASE_CHECK,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_passing_troubles_are_worth_another_try() {
+        let failed = |status| Failure {
+            status,
+            ..failure("openai", "translate", FailureCategory::Provider)
+        };
+        for passing in [
+            None,
+            Some(408),
+            Some(425),
+            Some(429),
+            Some(500),
+            Some(503),
+            Some(599),
+        ] {
+            assert!(retryable(&failed(passing)), "{passing:?}");
+        }
+        for lasting in [400, 401, 402, 403, 404, 413, 422] {
+            assert!(!retryable(&failed(Some(lasting))), "{lasting}");
+        }
+    }
+}

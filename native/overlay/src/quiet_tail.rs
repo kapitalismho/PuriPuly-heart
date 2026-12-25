@@ -1,15 +1,10 @@
-use std::path::Path;
-
-use serde::{Deserialize, Serialize};
-
 use crate::runtime::StartupError;
 
 pub const QUIET_TAIL_PROFILE_ENV: &str = "PURIPULY_OVERLAY_QUIET_TAIL_PROFILE";
 
 pub const HANDOFF_EXPERIMENT_ENV: &str = "PURIPULY_OVERLAY_HANDOFF_EXPERIMENT";
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum HandoffExperiment {
     #[default]
     Off,
@@ -25,8 +20,7 @@ impl HandoffExperiment {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuietTailProfile {
     P05,
     P10,
@@ -77,35 +71,6 @@ impl QuietTailProfile {
     }
 }
 
-pub const EXPECTED_CONTRACT_VERSION: u32 = 17;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OverlayManifest {
-    pub contract_version: u32,
-    pub app_version: String,
-    pub overlay_instance_id: String,
-    pub bridge_url: String,
-    pub session_token: String,
-    pub parent_pid: u32,
-    pub startup_deadline_ms: u32,
-    pub log_dir: String,
-    pub log_level: String,
-    pub locale: String,
-    #[serde(default)]
-    pub vr_compatibility_mode: bool,
-}
-
-impl OverlayManifest {
-    pub fn caption_quiet_tail_profile(&self) -> QuietTailProfile {
-        if self.vr_compatibility_mode {
-            QuietTailProfile::P05
-        } else {
-            QuietTailProfile::NoRetry
-        }
-    }
-}
-
 pub fn resolve_quiet_tail_profile_from_env(
     experiment: HandoffExperiment,
 ) -> Result<QuietTailProfile, StartupError> {
@@ -126,7 +91,7 @@ pub fn resolve_quiet_tail_profile(
         return Ok(QuietTailProfile::P05);
     };
     let Some(value) = value.to_str() else {
-        return Err(StartupError::Manifest(
+        return Err(StartupError::Start(
             "quiet tail profile environment value is invalid".to_string(),
         ));
     };
@@ -137,7 +102,7 @@ pub fn resolve_quiet_tail_profile(
         "p20" => Ok(QuietTailProfile::P20),
         "no_retry" => Ok(QuietTailProfile::NoRetry),
         "one_retry" => Ok(QuietTailProfile::OneRetry),
-        _ => Err(StartupError::Manifest(
+        _ => Err(StartupError::Start(
             "quiet tail profile environment value is unsupported".to_string(),
         )),
     }
@@ -154,31 +119,15 @@ pub fn resolve_handoff_experiment(
         return Ok(HandoffExperiment::Off);
     };
     let Some(value) = value.to_str() else {
-        return Err(StartupError::Manifest(
+        return Err(StartupError::Start(
             "handoff experiment environment value is invalid".to_string(),
         ));
     };
     match value {
         "off" => Ok(HandoffExperiment::Off),
         "cached_frame_rehandoff" => Ok(HandoffExperiment::CachedFrameRehandoff),
-        _ => Err(StartupError::Manifest(
+        _ => Err(StartupError::Start(
             "handoff experiment environment value is unsupported".to_string(),
         )),
     }
-}
-
-pub fn load_manifest(path: impl AsRef<Path>) -> Result<OverlayManifest, StartupError> {
-    let content =
-        std::fs::read_to_string(path).map_err(|error| StartupError::Manifest(error.to_string()))?;
-    serde_json::from_str(&content).map_err(|error| StartupError::Manifest(error.to_string()))
-}
-
-pub fn validate_manifest(manifest: &OverlayManifest) -> Result<(), StartupError> {
-    if manifest.contract_version != EXPECTED_CONTRACT_VERSION {
-        return Err(StartupError::ContractMismatch(format!(
-            "expected contract_version={} but received {}",
-            EXPECTED_CONTRACT_VERSION, manifest.contract_version
-        )));
-    }
-    Ok(())
 }

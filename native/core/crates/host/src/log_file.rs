@@ -90,7 +90,7 @@ pub struct ConversationLine<'a> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Trouble {
+pub enum Trouble {
     Write,
     Overflow,
 }
@@ -103,7 +103,7 @@ fn os_error(panic: &str) -> Option<i32> {
 }
 
 impl Log {
-    pub(crate) fn open(
+    pub fn open(
         directory: &Path,
         trouble: impl Fn(Trouble, Option<i32>) -> String + Send + Sync + 'static,
     ) -> io::Result<Self> {
@@ -612,6 +612,70 @@ mod tests {
                 .collect();
             assert_eq!(shape, "0000-00-00 00:00:00.000");
         }
+    }
+
+    #[test]
+    fn our_lines_lose_secrets_and_lines_of_others_lose_everything() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = Log::open(folder.path(), |_, _| String::new()).unwrap();
+        let ours = "puripuly_captions::owner";
+        let lines = [
+            (ours, "captions: off", "captions: off"),
+            (ours, "api_key=abc-1 left", "api_key=[redacted] left"),
+            (
+                ours,
+                "Authorization: Bearer abcdefgh-1",
+                "Authorization=[redacted]",
+            ),
+            (ours, "refused sk-abcdefghijkl", "refused [redacted]"),
+            (
+                ours,
+                "to wss://alice:super-secret@host/x",
+                "to wss://[redacted]@host/x",
+            ),
+            (
+                ours,
+                r#"answer {"password":"hunter2"}"#,
+                r#"answer {"password=[redacted]"}"#,
+            ),
+            (
+                ours,
+                "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\nnext",
+                "[redacted] next",
+            ),
+            (
+                ours,
+                r#"missing_executable {"detail":"C:\\Users\\Alice\\a.exe"}"#,
+                r#"missing_executable {"detail":"[redacted]"}"#,
+            ),
+            (
+                ours,
+                r"C:\Users\Alice\node.exe is missing",
+                "[redacted] is missing",
+            ),
+            (
+                "reqwest::connect",
+                "안녕 key",
+                "[Logging] untrusted_record_redacted level=WARNING logger=reqwest::connect message_len=6",
+            ),
+        ];
+        for (target, said, _) in lines {
+            log::Log::log(
+                &log,
+                &log::Record::builder()
+                    .level(Level::Warn)
+                    .target(target)
+                    .args(format_args!("{said}"))
+                    .build(),
+            );
+        }
+        log.close();
+        let text = std::fs::read_to_string(log.path()).unwrap();
+        for (line, (target, _, expected)) in text.lines().zip(lines) {
+            let (_, written) = line.split_once(&format!("{target}: ")).unwrap();
+            assert_eq!(written, expected);
+        }
+        assert_eq!(text.lines().count(), lines.len());
     }
 
     #[test]

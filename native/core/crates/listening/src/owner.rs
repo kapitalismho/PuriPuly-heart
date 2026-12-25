@@ -373,6 +373,7 @@ impl Owner {
                 if let Some(ear) = self.ear.as_ref().and_then(|ear| ear.ear.as_ref()) {
                     ear.mute(mute);
                 }
+                self.prepare_voice();
             }
             Request::Measure(on) => {
                 self.measuring = on;
@@ -536,6 +537,7 @@ impl Owner {
             Hearer::Recognizer(_) => Some(heard),
             Hearer::Voice(languages) => {
                 self.voice = Some(self.translate(plan, languages.clone(), heard));
+                self.prepare_voice();
                 None
             }
         };
@@ -547,6 +549,14 @@ impl Owner {
             captured: opened.captured,
         });
         self.tell_captured();
+    }
+
+    fn prepare_voice(&self) {
+        if self.mute == Mute::Open
+            && let Some(voice) = &self.voice
+        {
+            voice.direct.prepare();
+        }
     }
 
     fn translate(

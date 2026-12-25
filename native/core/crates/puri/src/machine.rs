@@ -66,6 +66,7 @@ pub(crate) enum Event {
     Heard(Arc<Heard>),
     Following(bool),
     Activity(Map),
+    OnScreen(bool),
     Ready(Job, Result<(), RelayFailure>),
     Found(Job, Box<Seen>),
     Classified(Job, Result<Map, RelayFailure>),
@@ -300,6 +301,7 @@ pub(crate) struct Offer {
     pub ticket: Option<String>,
     archive: Arc<Vec<Value>>,
     made: Option<Made>,
+    pub displayed: bool,
     clicked: bool,
 }
 
@@ -367,6 +369,7 @@ pub(crate) struct Machine {
     pub applied: Vec<Phrase>,
     pub dismissed: Vec<String>,
     pub dictation: Dictation,
+    pub on_screen: bool,
 }
 
 impl Asking {
@@ -477,6 +480,7 @@ impl Machine {
             applied: Vec::new(),
             dismissed: Vec::new(),
             dictation: Dictation::default(),
+            on_screen: false,
         }
     }
 
@@ -550,6 +554,7 @@ impl Machine {
             Event::Heard(turn) => self.dictation.heard(&turn),
             Event::Following(on) => self.activity.following(on),
             Event::Activity(event) => self.activity.record(seconds(now), &event),
+            Event::OnScreen(on) => self.on_screen = on,
             Event::Ready(job, ready) => self.ready(now, job, ready),
             Event::Found(job, seen) => self.found(job, seen),
             Event::Classified(job, answer) => self.classified(job, answer),

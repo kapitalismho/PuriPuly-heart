@@ -502,3 +502,20 @@ async fn connecting_ahead_sends_nothing_about_the_user() {
         assert!(asked.body.is_empty());
     }
 }
+
+#[tokio::test]
+async fn nothing_is_asked_with_more_than_the_service_takes() {
+    let service = StandIn::new(|_, which| token(which)).await;
+    let relay = service.relay().await;
+    let input = |length| [json!("x".repeat(length))];
+    let prompt = prompt();
+    let failure = relay.classify(&prompt, &input(64 * 1024)).await;
+    assert_eq!(failure.unwrap_err().problem, Problem::TooLarge);
+    let reply = Reply {
+        input: &input(1024 * 1024),
+        ..question()
+    };
+    let failure = relay.respond(&prompt, &reply, |_| {}).await;
+    assert_eq!(failure.unwrap_err().problem, Problem::TooLarge);
+    assert!(service.paths().is_empty() && prompt.left() == 15);
+}

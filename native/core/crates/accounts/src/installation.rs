@@ -365,3 +365,6 @@ pub(crate) fn now() -> String {
 fn failure(code: &str, category: FailureCategory) -> Failure {
     Failure::new(COMPONENT, OPERATION, code, category)
 }
+
+#[cfg(test)]
+mod tests;

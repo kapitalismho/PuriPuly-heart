@@ -925,21 +925,6 @@ impl OpenVrSession {
         }
     }
 
-    pub fn wrist_reference(&self) -> Option<crate::photo::calibration::WristReference> {
-        #[cfg(windows)]
-        {
-            let references = self.inner.hand_references.borrow();
-            let hand = references.hands[1].as_ref()?;
-            Some(crate::photo::calibration::WristReference {
-                model: hand.model.to_str().ok()?.to_owned(),
-                serial: hand.serial.to_str().ok()?.to_owned(),
-                handgrip_transform: hand.transform,
-            })
-        }
-        #[cfg(not(windows))]
-        { None }
-    }
-
     pub fn wrist_reference_matches(&self, reference: &crate::photo::calibration::WristReference) -> bool {
         #[cfg(windows)]
         {

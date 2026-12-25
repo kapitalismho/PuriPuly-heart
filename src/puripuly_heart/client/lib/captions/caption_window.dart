@@ -13,9 +13,9 @@ import 'parent.dart';
 import 'plan.dart';
 import 'scene.dart';
 
-Future<void> runCaptions(List<String> arguments) async {
+Future<void> runCaptions() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final captions = _Captions(CaptionParent(arguments));
+  final captions = _Captions();
   PlatformDispatcher.instance.onError = (error, trace) {
     unawaited(captions.fail('runtime_crashed', error, trace));
     return true;
@@ -24,9 +24,7 @@ Future<void> runCaptions(List<String> arguments) async {
 }
 
 final class _Captions extends ChangeNotifier {
-  _Captions(this._parent);
-
-  final CaptionParent _parent;
+  final _parent = CaptionParent();
   late final Catalog _texts;
   final _window = NativeWindow();
   final _planner = CaptionPlanner();
@@ -58,7 +56,7 @@ final class _Captions extends ChangeNotifier {
     );
     try {
       final fonts = loadFont(captionCjk);
-      final opening = await _parent.open(_receive, _lost);
+      final opening = await _parent.open(_receive);
       if (opening == null) {
         await _leave(0);
         return;
@@ -94,7 +92,6 @@ final class _Captions extends ChangeNotifier {
     } on Exception catch (error, trace) {
       return fail('window_configuration_failed', error, trace);
     }
-    _parent.visible();
     if (!_editing) {
       _tellMode();
     }
@@ -237,16 +234,14 @@ final class _Captions extends ChangeNotifier {
     _parent.moved(_place = at & _place!.size);
   }
 
-  void _lost(String reason) => unawaited(fail(reason));
-
   Future<void> fail(String reason, [Object? error, StackTrace? trace]) async {
     if (_leaving) {
       return;
     }
     if (error != null) {
-      stderr.writeln('$error\n${trace ?? ''}');
+      stderr.writeln('${error.runtimeType}\n${trace ?? ''}');
     }
-    _parent.failed(reason, phase: _phase, ready: _ready, place: _place);
+    _parent.failed(reason, phase: _phase);
     await _leave(1);
   }
 
@@ -256,9 +251,7 @@ final class _Captions extends ChangeNotifier {
     }
     _leaving = true;
     try {
-      _parent.leaving();
       await _window.retire();
-      _parent.left();
       await _parent.close();
     } finally {
       exit(code);

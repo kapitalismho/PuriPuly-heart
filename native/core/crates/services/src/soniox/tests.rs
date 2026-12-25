@@ -4,13 +4,13 @@ mod replay;
 mod wired;
 
 use puripuly_base::speech::{Boundary, Outcome};
-use puripuly_base::{Channel, Time};
-use puripuly_network::{Frame, HttpClients, Secret, SocketError, TransportError};
-use serde_json::Value;
+use puripuly_base::{Channel, FailureCategory, Time};
+use puripuly_network::{Closed, Frame, HttpClients, Secret, SocketError, TransportError};
+use serde_json::{Value, json};
 
 use super::assembly::Hearing;
 use super::*;
-use crate::samples::{self, begin, end, expected_runs, runs, told_at, values};
+use crate::samples::{self, begin, end, expected_runs, heard, runs, sound, told, told_at, values};
 use crate::session::{Effect, Event, Machine};
 use crate::wire::WireEvent;
 
@@ -245,5 +245,73 @@ fn a_line_is_resumed_only_while_the_service_remembers_it() {
         let opens = |effect: &Effect| matches!(effect, Effect::Open(_));
         assert_eq!(effects.iter().any(opens), resumed, "{effects:?}");
         assert_eq!(samples::told(effects).lost.is_none(), resumed);
+    }
+}
+
+const PLAIN: Hearing = Hearing {
+    languages: false,
+    speakers: false,
+};
+
+#[test]
+fn a_server_that_numbers_nothing_hears_a_sentence_of_any_length() {
+    let mut machine = opened(Channel::Own, PLAIN);
+    machine.on_event(Time(1), begin(1));
+    for number in 0..520 {
+        let effects = machine.on_event(Time(1), sound(1, number * 512, &[0.1; 512]));
+        let said = |effect: &Effect| matches!(effect, Effect::Say(Frame::Binary(_)));
+        assert!(effects.iter().any(said), "message {number}");
+        machine.on_event(Time(1), Event::Wire(WireEvent::Said));
+        let answer = json!({"tokens": [{"text": "a", "is_final": false}]});
+        assert!(
+            told(machine.on_event(Time(1), heard(&answer)))
+                .lost
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn a_refused_key_ends_a_session_that_is_being_resumed() {
+    for (status, category) in [
+        (401, FailureCategory::Authentication),
+        (403, FailureCategory::Authorization),
+    ] {
+        let mut machine = opened(Channel::Own, PLAIN);
+        let offer = json!({
+            "type": "reconnect",
+            "reconnect_token": "one",
+            "reconnect_url": "wss://example.test/again",
+        });
+        machine.on_event(Time(1), heard(&offer));
+        machine.on_event(Time(1), begin(1));
+        machine.on_event(Time(1), sound(1, 0, &[0.1; 512]));
+        let error = SocketError::Closed(Closed {
+            code: Some(1012),
+            reason: String::new(),
+        });
+        let mut effects = Vec::new();
+        for event in [
+            WireEvent::Lost {
+                writing: false,
+                error,
+            },
+            WireEvent::Gone,
+        ] {
+            effects.extend(machine.on_event(Time(1), Event::Wire(event)));
+        }
+        assert!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Open(_)))
+        );
+        let refused = WireEvent::Refused(SocketError::Refused {
+            status,
+            body: String::new(),
+        });
+        let effects = machine.on_event(Time(1), Event::Wire(refused));
+        let refusal = told(effects).lost.expect("the session is lost");
+        assert_eq!(&*refusal.failure.code, "stt.soniox_reconnect_refused");
+        assert_eq!((refusal.failure.category, refusal.again), (category, false));
     }
 }

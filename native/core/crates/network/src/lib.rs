@@ -5,10 +5,15 @@ mod secret;
 mod socket;
 
 use std::error::Error;
+use std::io;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use puripuly_base::{Failure, FailureCategory};
-use reqwest::{Client, Proxy, redirect};
+use reqwest::{Client, ClientBuilder, Proxy, redirect};
+use rustls::ClientConfig;
+
+use route::Proxies;
 
 pub use answer::Answer;
 pub use route::proxy_for;
@@ -20,13 +25,60 @@ const USER_AGENT: &str = concat!("PuriPulyHeart/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Clone)]
 pub struct HttpClients {
-    outside: Result<Client, TransportError>,
-    first_party: Result<Client, TransportError>,
-    broker: Result<Client, TransportError>,
+    outside: Arc<Outside>,
+    first_party: Arc<Outside>,
+    broker: Arc<Outside>,
     nearby: Result<Client, TransportError>,
     own_server: Result<Client, TransportError>,
     photo_server: Result<Client, TransportError>,
     extension: Result<Client, TransportError>,
+}
+
+type Settings = Arc<dyn Fn() -> Proxies + Send + Sync>;
+
+struct Outside {
+    settings: Settings,
+    build: Box<dyn Fn() -> Result<Client, TransportError> + Send + Sync>,
+    first: Pool,
+}
+
+struct Pool {
+    proxies: Proxies,
+    client: Result<Client, TransportError>,
+    next: OnceLock<Box<Pool>>,
+}
+
+impl Outside {
+    fn new(
+        settings: Settings,
+        build: impl Fn() -> Result<Client, TransportError> + Send + Sync + 'static,
+    ) -> Self {
+        let first = Pool {
+            proxies: settings(),
+            client: build(),
+            next: OnceLock::new(),
+        };
+        Self {
+            settings,
+            build: Box::new(build),
+            first,
+        }
+    }
+
+    fn client(&self) -> Result<&Client, TransportError> {
+        let proxies = (self.settings)();
+        let mut pool = &self.first;
+        while pool.proxies != proxies {
+            pool = pool.next.get_or_init(|| {
+                Box::new(Pool {
+                    proxies: proxies.clone(),
+                    client: (self.build)(),
+                    next: OnceLock::new(),
+                })
+            });
+        }
+        pool.client.as_ref().map_err(|error| *error)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,18 +102,23 @@ impl TransportError {
     }
 
     pub fn of(error: &reqwest::Error, through_proxy: bool) -> Self {
-        let mut io = false;
+        let mut io = None;
         let mut source: Option<&(dyn Error + 'static)> = Some(error);
         while let Some(cause) = source {
             if is_tls(cause) {
                 return Self::Tls;
             }
-            io |= cause.is::<std::io::Error>();
+            io = io.or(cause.downcast_ref::<io::Error>().map(io::Error::kind));
             source = cause.source();
+        }
+        if io == Some(io::ErrorKind::AddrNotAvailable)
+            && let Some(Err(unusable)) = error.url().map(proxy_for)
+        {
+            return unusable;
         }
         match () {
             () if error.is_timeout() => Self::Timeout,
-            () if through_proxy && error.is_connect() && !io => Self::Proxy,
+            () if through_proxy && error.is_connect() && io.is_none() => Self::Proxy,
             () => Self::Network,
         }
     }
@@ -80,9 +137,27 @@ impl From<TransportError> for Failure {
 
 fn is_tls(error: &(dyn Error + 'static)) -> bool {
     let inner = error
-        .downcast_ref::<std::io::Error>()
-        .and_then(std::io::Error::get_ref);
+        .downcast_ref::<io::Error>()
+        .and_then(io::Error::get_ref);
     error.is::<rustls::Error>() || inner.is_some_and(|inner| is_tls(inner))
+}
+
+fn builder(trust: ClientConfig, connect: Duration, read: Duration) -> ClientBuilder {
+    Client::builder()
+        .tls_backend_preconfigured(trust)
+        .http1_only()
+        .user_agent(USER_AGENT)
+        .redirect(redirect::Policy::none())
+        .referer(false)
+        .pool_idle_timeout(IDLE_CONNECTION)
+        .connect_timeout(connect)
+        .read_timeout(read)
+        .no_proxy()
+}
+
+fn finished(builder: ClientBuilder) -> Result<Client, TransportError> {
+    let client = builder.build();
+    client.map_err(|_| TransportError::Misconfigured(route::INVALID_TLS))
 }
 
 impl Default for HttpClients {
@@ -93,41 +168,35 @@ impl Default for HttpClients {
 
 impl HttpClients {
     pub fn new() -> Self {
+        Self::following(Arc::new(Proxies::now))
+    }
+
+    fn following(settings: Settings) -> Self {
         let seconds = Duration::from_secs;
-        let build =
-            |trust: Result<rustls::ClientConfig, TransportError>, connect, read, proxied: bool| {
-                let builder = Client::builder()
-                    .tls_backend_preconfigured(trust?)
-                    .http1_only()
-                    .user_agent(USER_AGENT)
-                    .redirect(redirect::Policy::none())
-                    .referer(false)
-                    .pool_idle_timeout(IDLE_CONNECTION)
-                    .connect_timeout(connect)
-                    .read_timeout(read)
-                    .no_proxy();
-                let builder = if proxied {
-                    builder.proxy(Proxy::custom(|url| route::proxy_for(url).ok().flatten()))
-                } else {
-                    builder
-                };
-                builder
-                    .build()
-                    .map_err(|_| TransportError::Misconfigured(route::INVALID_TLS))
+        let trusted = route::environment_trust();
+        let outside = |connect, read| {
+            let (trust, now) = (trusted.clone(), Arc::clone(&settings));
+            let build = move || {
+                let now = Arc::clone(&now);
+                let proxy = Proxy::custom(move |url| now().door_to(url));
+                finished(builder(trust.clone()?, connect, read).proxy(proxy))
             };
+            Arc::new(Outside::new(Arc::clone(&settings), build))
+        };
+        let direct = |connect, read| finished(builder(route::system_trust()?, connect, read));
         Self {
-            outside: build(route::environment_trust(), seconds(30), seconds(30), true),
-            first_party: build(route::environment_trust(), seconds(20), seconds(240), true),
-            broker: build(route::environment_trust(), seconds(10), seconds(60), true),
-            nearby: build(route::system_trust(), seconds(5), seconds(30), false),
-            own_server: build(route::system_trust(), seconds(5), seconds(120), false),
-            photo_server: build(route::system_trust(), seconds(20), seconds(300), false),
-            extension: build(route::system_trust(), seconds(10), seconds(10), false),
+            outside: outside(seconds(30), seconds(30)),
+            first_party: outside(seconds(20), seconds(240)),
+            broker: outside(seconds(10), seconds(60)),
+            nearby: direct(seconds(5), seconds(30)),
+            own_server: direct(seconds(5), seconds(120)),
+            photo_server: direct(seconds(20), seconds(300)),
+            extension: direct(seconds(10), seconds(10)),
         }
     }
 
     pub fn outside(&self) -> Result<&Client, TransportError> {
-        self.outside.as_ref().map_err(|error| *error)
+        self.outside.client()
     }
 
     pub fn nearby(&self) -> Result<&Client, TransportError> {
@@ -149,18 +218,46 @@ impl HttpClients {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::time::timeout;
 
     use super::*;
 
+    async fn head(stream: &mut TcpStream) -> Vec<u8> {
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.unwrap());
+        }
+        head
+    }
+
+    async fn listening() -> (TcpListener, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        (listener, address)
+    }
+
+    async fn ask(http: &HttpClients, url: &str) {
+        let answer = http.outside().unwrap().get(url).send().await.unwrap();
+        assert_eq!(answer.text().await.unwrap(), "ok");
+    }
+
+    async fn answer(stream: &mut TcpStream) -> String {
+        let asked = head(stream).await;
+        let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
+        stream.write_all(answer).await.unwrap();
+        String::from_utf8(asked).unwrap()
+    }
+
     #[tokio::test]
     async fn a_tunnel_the_proxy_does_not_open_is_a_proxy_error() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let (listener, address) = listening().await;
         let client = Client::builder()
             .tls_backend_preconfigured(route::system_trust().unwrap())
-            .proxy(Proxy::all(proxy).unwrap())
+            .proxy(Proxy::all(format!("http://{address}")).unwrap())
             .build()
             .unwrap();
         for answer in [
@@ -172,10 +269,7 @@ mod tests {
         ] {
             let refusing = async {
                 let (mut stream, _) = listener.accept().await.unwrap();
-                let mut asked = Vec::new();
-                while !asked.ends_with(b"\r\n\r\n") {
-                    asked.push(stream.read_u8().await.unwrap());
-                }
+                let asked = head(&mut stream).await;
                 assert!(asked.starts_with(b"CONNECT service.test:443 "));
                 stream.write_all(answer.as_bytes()).await.unwrap();
             };
@@ -183,6 +277,75 @@ mod tests {
             let (answered, ()) = tokio::join!(asking, refusing);
             let error = TransportError::of(&answered.unwrap_err(), true);
             assert_eq!(error, TransportError::Proxy, "{answer:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_changed_windows_proxy_applies_to_the_next_request() {
+        const URL: &str = "http://service.test/";
+        let (first, first_address) = listening().await;
+        let (second, second_address) = listening().await;
+        let windows = Arc::new(Mutex::new(first_address.clone()));
+        let now = Arc::clone(&windows);
+        let http =
+            HttpClients::following(Arc::new(move || Proxies::of_windows(&now.lock().unwrap())));
+        let change = |server: &str| server.clone_into(&mut windows.lock().unwrap());
+        let through = async |listener: &TcpListener| {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            assert!(
+                answer(&mut stream)
+                    .await
+                    .starts_with("GET http://service.test/ ")
+            );
+            stream
+        };
+
+        let ((), mut to_first) = tokio::join!(ask(&http, URL), through(&first));
+        change(&second_address);
+        let moved = async { tokio::join!(ask(&http, URL), through(&second)) };
+        let ((), mut to_second) = timeout(Duration::from_secs(5), moved)
+            .await
+            .expect("the old proxy was asked again");
+        change(&first_address);
+        tokio::join!(ask(&http, URL), answer(&mut to_first));
+
+        change("socks=127.0.0.1:1");
+        let refused = http.outside().unwrap().get(URL).send().await;
+        assert!(refused.unwrap_err().is_connect());
+        change(&second_address);
+        tokio::join!(ask(&http, URL), answer(&mut to_second));
+    }
+
+    #[tokio::test]
+    async fn a_connection_is_kept_through_a_pause_in_the_conversation() {
+        let (listener, address) = listening().await;
+        let http = HttpClients::following(Arc::new(|| Proxies::of_windows("")));
+        let url = format!("http://{address}/");
+        let first = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            answer(&mut stream).await;
+            stream
+        };
+        let ((), mut kept) = tokio::join!(ask(&http, &url), first);
+        for (pause, stays) in [(40, true), (50, false)] {
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(pause)).await;
+            tokio::time::resume();
+            let asking = ask(&http, &url);
+            let answering = async {
+                tokio::select! {
+                    asked = listener.accept() => {
+                        answer(&mut asked.unwrap().0).await;
+                        false
+                    }
+                    _ = kept.readable(), if stays => {
+                        answer(&mut kept).await;
+                        true
+                    }
+                }
+            };
+            let ((), reused) = tokio::join!(asking, answering);
+            assert_eq!(reused, stays, "{pause} s");
         }
     }
 }

@@ -279,3 +279,57 @@ impl Conversation {
 fn same(known: &Baselines, name: &str, given: &Value) -> bool {
     known.get(name).is_some_and(|(before, _)| before == given)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_conversation_forgets_whole_groups_from_the_front() {
+        let mut conversation = Conversation::default();
+        let context = |text: &str| -> Map {
+            let context = json!({ "modules": ["audio"], "missing": [], "audio": { "at": text } });
+            context.as_object().unwrap().clone()
+        };
+        let fill = |conversation: &mut Conversation, which: usize| {
+            conversation.begin(false);
+            conversation.display(Role::User, which.to_string(), None);
+            conversation.append(json!({ "type": "function_call", "call_id": which }));
+            conversation.append(json!({
+                "type": "function_call_output",
+                "call_id": which,
+                "output": "가".repeat(50_000),
+            }));
+            conversation.trim();
+        };
+        fill(&mut conversation, 0);
+        conversation.remember(&context("first"));
+        fill(&mut conversation, 1);
+        fill(&mut conversation, 2);
+        assert_eq!(conversation.items().len(), 6);
+        assert!(
+            !conversation
+                .news(context("first"), None)
+                .contains_key("audio")
+        );
+
+        fill(&mut conversation, 3);
+        let left: Vec<_> = conversation
+            .items()
+            .iter()
+            .map(|item| &item["call_id"])
+            .collect();
+        assert_eq!(left, [3, 3]);
+        let archived: Vec<_> = conversation
+            .said()
+            .iter()
+            .map(|said| said.archived)
+            .collect();
+        assert_eq!(archived, [true, true, true, false]);
+        assert!(
+            conversation
+                .news(context("first"), None)
+                .contains_key("audio")
+        );
+    }
+}

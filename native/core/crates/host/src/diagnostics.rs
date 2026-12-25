@@ -497,7 +497,10 @@ fn cause(failure: &Failure, at: &str, depth: usize, remaining: &mut usize) -> Ca
     for (name, value) in failure.fields.iter().take(MOST_FIELDS) {
         let safe = match value {
             Value::Null | Value::Bool(_) | Value::Number(_) => true,
-            Value::String(text) => is_token(text) && redact::secrets(text) == *text,
+            Value::String(text) => {
+                let line = format!("{name}={text}");
+                is_token(text) && redact::secrets(&line) == line
+            }
             Value::Array(_) | Value::Object(_) => false,
         };
         if safe && is_token(name) {
@@ -696,6 +699,8 @@ mod tests {
             .with("spoken", "안녕하세요")
             .with("sentence", "good morning")
             .with("key", "sk-abcdefghijkl")
+            .with("refreshToken", "runtime-refresh")
+            .with("detail", "D:/Users/alice/captions.exe")
             .with("nested", json!({"text": "hello"}))
             .with("port", 9000)
             .because(Failure::new(
@@ -705,12 +710,12 @@ mod tests {
                 FailureCategory::Unknown,
             ));
         let text = json!(record(&failure, &Circumstances::default(), None)).to_string();
-        for private in ["안녕", "morning", "sk-", "hello"] {
+        for private in ["안녕", "morning", "sk-", "refresh", "alice", "hello"] {
             assert!(!text.contains(private), "{private} in {text}");
         }
         let record: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(record["fields"], json!({"port": 9000}));
-        assert_eq!(record["detail"]["rejected_fields"], 4);
+        assert_eq!(record["detail"]["rejected_fields"], 6);
         assert_eq!(record["causes"][0]["rejected_fields"], 1);
         assert_eq!(record["category"], "network");
     }

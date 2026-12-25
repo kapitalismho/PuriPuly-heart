@@ -7,7 +7,7 @@ use puripuly_gemma::machine::{
     Effect, Event, Examined, Job, JobId, LINGER_MS, Machine, SLOTS, SlotId, Wanted,
 };
 use puripuly_gemma::slot::{Heard, Task, View};
-use puripuly_gemma::{Model, Prefix, Route, Selection, Trouble};
+use puripuly_gemma::{Model, Prefix, Reason, Route, Selection, Trouble};
 use puripuly_models::Package;
 
 const DRAIN: usize = 200;
@@ -730,5 +730,25 @@ fn cuda_is_avoided_once_after_a_crash_unless_gemma_was_let_go() {
         let looks = if route == Route::Cuda { 3 } else { 2 };
         let world = after(true, &[&crash[..], between, &found[..looks]].concat());
         assert_eq!(world.child.expect("a server").route, route, "{between:?}");
+    }
+}
+
+#[test]
+fn a_request_that_hangs_on_cuda_moves_gemma_to_vulkan() {
+    for hangs in [Withdraw, Loses(0)] {
+        let asked = [Ask(Gpu, 'a'), WorkDone, WorkDone, WorkDone, Ready];
+        let warmed = [Finishes(0), Finishes(0), Finishes(0), Finishes(0)];
+        let mut world = after(true, &[&asked[..], &warmed, &[Admits(0), hangs]].concat());
+        let route = |world: &World| world.child.as_ref().map(|child| child.route);
+        assert_eq!(route(&world), Some(Route::Cuda), "{hangs:?}");
+        while world.child.as_ref().is_some_and(|child| !child.killed) {
+            let next = [Sees(0), ToNextWake].into_iter();
+            world = next.clone().find_map(|input| world.next(input)).unwrap();
+        }
+        for input in [Dies, Ask(Gpu, 'a'), WorkDone, WorkDone] {
+            world = world.next(input).unwrap();
+        }
+        assert_eq!(route(&world), Some(Route::Vulkan), "{hangs:?}");
+        assert_eq!(world.machine.reason(), Some(Reason::CudaBroke));
     }
 }

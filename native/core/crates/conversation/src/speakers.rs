@@ -227,3 +227,32 @@ impl Colors {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_voice_never_has_the_color_of_a_connected_person() {
+        let mut colors = Colors::default();
+        let color = |colors: &mut Colors, label: &str| {
+            let speaker = Speaker {
+                service: "service".into(),
+                scope: "scope".into(),
+                label: label.into(),
+            };
+            match colors.voice(&Mark::Known(speaker), false) {
+                Voice::Known { color, .. } => color,
+                voice => panic!("{voice:?}"),
+            }
+        };
+        assert_eq!(color(&mut colors, "one"), Some(0));
+        assert_eq!(color(&mut colors, "two"), Some(1));
+        colors.reserve(vec![1, 2]);
+        assert_eq!(color(&mut colors, "one"), Some(0));
+        assert_eq!(color(&mut colors, "two"), Some(3));
+        assert_eq!(color(&mut colors, "three"), None);
+        colors.reserve(Vec::new());
+        assert_eq!(color(&mut colors, "three"), Some(2));
+    }
+}

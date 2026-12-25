@@ -51,3 +51,43 @@ pub fn environment(name: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_stored_under_the_names_users_already_have() {
+        let names = [
+            (OPENROUTER, "openrouter_api_key"),
+            (OPENAI, "openai_api_key"),
+            (DEEPSEEK, "deepseek_api_key"),
+            (DEEPGRAM, "deepgram_api_key"),
+            (GEMINI, "gemini_api_key"),
+            (GEMINI_TRANSCRIBE, "gemini_transcribe_api_key"),
+            (GOOGLE, "google_api_key"),
+            (ELEVENLABS, "elevenlabs_scribe_api_key"),
+            (SONIOX, "soniox_api_key"),
+            (LOCAL_LLM, "local_llm_api_key"),
+            (ALIBABA, "alibaba_api_key"),
+            (ALIBABA_BEIJING, "alibaba_api_key_beijing"),
+            (ALIBABA_SINGAPORE, "alibaba_api_key_singapore"),
+            (OPENROUTER_MANAGED_USER, "openrouter_managed_user_id"),
+            (
+                OPENROUTER_MANAGED_USER_INSTALLATION,
+                "openrouter_managed_user_installation_id",
+            ),
+            (
+                OPENROUTER_MANAGED_QQ_STATUS_AUTH,
+                "openrouter_managed_qq_status_auth",
+            ),
+            (
+                OPENROUTER_MANAGED_QQ_OPERATION_AUTH,
+                "openrouter_managed_qq_operation_auth",
+            ),
+        ];
+        for (name, stored) in names {
+            assert_eq!(name, stored);
+        }
+    }
+}

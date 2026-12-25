@@ -86,3 +86,36 @@ pub(crate) fn earlier(settings: &Path) -> Option<PhotoState> {
     }
     (state != PhotoState::default()).then_some(state)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_released_version_counted_is_taken_over() {
+        let folder = tempfile::tempdir().unwrap();
+        let settings = folder.path().join("settings.json");
+        assert_eq!(earlier(&settings), None);
+        let write = |name: &str, content: &str| {
+            std::fs::write(folder.path().join(name), content).unwrap();
+        };
+        write("settings.photo-helium.json", "not JSON");
+        assert_eq!(earlier(&settings), None);
+        write(
+            "settings.photo-helium.json",
+            r#"{"day": "2026-11-05", "used": 19}"#,
+        );
+        write(
+            "settings.photo-coordinates.json",
+            r#"{"identity": "custom-ab", "coordinates": "normalized_xyxy"}"#,
+        );
+        let state = earlier(&settings).unwrap();
+        let used = quota(&state).unwrap();
+        assert_eq!(
+            (used.day.to_string().as_str(), used.used),
+            ("2026-11-05", 19)
+        );
+        assert!(coordinates(&state, "custom-ab").is_some());
+        assert!(coordinates(&state, "custom-cd").is_none());
+    }
+}

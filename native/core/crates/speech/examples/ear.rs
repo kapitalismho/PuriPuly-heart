@@ -63,8 +63,7 @@ async fn main() -> Result<()> {
     let seconds: usize = arguments.next().map_or(Ok(20), |count| count.parse())?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
     let data = root.join("src/puripuly_heart/data");
-    let runtime =
-        Runtime::load(&root.join(".venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll"))?;
+    let runtime = Runtime::load(&root.join("build/onnxruntime/onnxruntime.dll"))?;
     let clip: Vec<f32> = hound::WavReader::open(wav)?
         .samples::<i16>()
         .map(|sample| Ok(f32::from(sample?) / 32768.0))

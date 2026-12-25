@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use puripuly_base::speech::{Outcome, Recognized, Recognizer, SpeakerChange, SpeechId, Transcript};
 use puripuly_base::{Channel, Piece, Seen, TargetState, Time, Turn, TurnId, Voice};
-use puripuly_conversation::{Conversation, Effect, Event, Kind, Limits, Settings, Ticket};
+use puripuly_conversation::{Conversation, Effect, Event, GiveUp, Kind, Limits, Settings, Ticket};
 
 use crate::common::{
     SERVICE, began, closed, conversation, ended, failure, guess, languages, recognizer, runs,
@@ -719,6 +719,28 @@ fn a_line_that_replaces_others_holds_back_the_line_after_it() {
 }
 
 #[test]
+fn a_sentence_of_punctuation_takes_its_early_piece_away() {
+    for ending in ["...", " ？！ "] {
+        let budget = Budget {
+            speeches: 2,
+            guesses: 1,
+            ..Budget::default()
+        };
+        let mut world = World::new("soniox", budget);
+        world.follow(&[Act::Begin, Act::Guess(0), Act::Sleep, Act::End]);
+        world.answer("w1a");
+        assert_eq!(world.pieces.len(), 1);
+        world.hear(ending, &[]);
+        assert!(world.pieces.is_empty(), "{ending}");
+        assert!(world.jobs.is_empty(), "{ending}");
+        world.follow(&[Act::Begin, Act::End]);
+        world.hear("w2a w2b", &[]);
+        world.answer("w2a w2b");
+        assert_eq!(world.lines(), ["w2a w2b"]);
+    }
+}
+
+#[test]
 fn speech_does_not_join_across_a_line_that_was_not_translated() {
     let budget = Budget {
         speeches: 3,
@@ -892,4 +914,46 @@ fn words_of_a_correction_that_is_cut_off_stay_in_the_history_once() {
         world.correct(text, &[a, a, b]);
         after(world, &[("w1a w1b", false), ("w1c.", true)]);
     }
+}
+
+#[test]
+fn the_oldest_of_nine_waiting_sentences_is_not_translated() {
+    let service = recognizer("local_cohere_nano", "en");
+    let settings = Settings {
+        concurrency: 1,
+        ..settings(&["en"])
+    };
+    let mut conversation = conversation(&settings, Limits::default());
+    let mut effects = Vec::new();
+    for number in 1..=10 {
+        let id = segment(Channel::Peer, number);
+        let at = Time(number * 100);
+        let words = Outcome::Final(Transcript {
+            text: format!("Line {number} is over.").into(),
+            ..Transcript::default()
+        });
+        for event in [
+            began(id, &service, at),
+            ended(id, at),
+            closed(id, &service, words, at),
+        ] {
+            effects.extend(conversation.on_event(at, event));
+        }
+        let gave_up = effects.iter().filter_map(|effect| match effect {
+            Effect::GaveUp { turn, reason, .. } => Some((*turn, *reason)),
+            _ => None,
+        });
+        let expected = if number == 10 {
+            vec![(TurnId(2), GiveUp::Overloaded)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(gave_up.collect::<Vec<_>>(), expected, "{number}");
+    }
+    let asked = effects.iter().filter_map(|effect| match effect {
+        Effect::Translate(request) => Some(&*request.source.text),
+        _ => None,
+    });
+    let asked: Vec<_> = asked.collect();
+    assert_eq!(asked, ["Line 1 is over."]);
 }

@@ -243,3 +243,22 @@ fn in_every_order_the_connections_stay_few_current_and_useful() {
     println!("{} states", seen.len());
     assert!(seen.len() > 10_000, "{}", seen.len());
 }
+
+#[test]
+fn a_connection_kept_ready_that_fails_is_tried_again_only_after_a_rest() {
+    for (readiness, kept_ready) in [(Readiness::Standby, 1), (Readiness::Active, 3)] {
+        let mut pool = Pool::new(3, 0);
+        let opened = pool.on_event(Event::Keep(readiness));
+        assert_eq!(opened.len(), kept_ready);
+        for effect in opened {
+            let Effect::Open(slot) = effect else {
+                panic!("{effect:?}")
+            };
+            assert_eq!(pool.on_event(Event::NotOpened(slot)), []);
+        }
+        assert_eq!(pool.on_event(Event::Keep(readiness)), []);
+        assert_eq!(pool.on_event(Event::Keep(Readiness::Resting)), []);
+        let again = pool.on_event(Event::Keep(Readiness::Standby));
+        assert!(matches!(again[..], [Effect::Open(_)]), "{again:?}");
+    }
+}

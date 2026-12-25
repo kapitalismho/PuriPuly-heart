@@ -11,7 +11,7 @@ const VERSION: u32 = 1;
 const LICENSE: &str = "Apache-2.0";
 const LICENSE_URL: &str = "https://www.apache.org/licenses/LICENSE-2.0";
 
-pub(crate) fn text(model: &Model, source: Source) -> String {
+pub fn text(model: &Model, source: Source) -> String {
     let receipt = match model.kind {
         Kind::Speech { engine } => json!({
             "manifest_version": VERSION,

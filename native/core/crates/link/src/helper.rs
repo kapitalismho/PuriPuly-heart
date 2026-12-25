@@ -249,3 +249,101 @@ impl Event {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shipped_helper_is_spoken_to_in_its_own_words() {
+        let hex = "ab".repeat(32);
+        let init = Init {
+            seed: [0xab; 32],
+            grants: r"C:\grants".into(),
+        };
+        assert_eq!(
+            init.write(),
+            format!(r#"{{"op":"init","seed":"{hex}","grants":"C:\\grants"}}"#)
+        );
+        let send = |grant| Command::Send {
+            link: 3,
+            grant,
+            body: b"{}".to_vec(),
+        };
+        for (command, line) in [
+            (
+                Command::Topic(Some([0xab; 32])),
+                format!(r#"{{"op":"topic","topic":"{hex}"}}"#).as_str(),
+            ),
+            (Command::Topic(None), r#"{"op":"topic","topic":null}"#),
+            (
+                Command::Retain {
+                    link: 3,
+                    current: true,
+                },
+                r#"{"op":"retain","link":3,"current":true}"#,
+            ),
+            (Command::Drop { link: 3 }, r#"{"op":"drop","link":3}"#),
+            (
+                send(Some(7)),
+                r#"{"op":"send","link":3,"grant":7,"body":"e30="}"#,
+            ),
+            (send(None), r#"{"op":"control","link":3,"body":"e30="}"#),
+            (Command::Stop, r#"{"op":"stop"}"#),
+        ] {
+            assert_eq!(command.write(), line);
+        }
+    }
+
+    #[test]
+    fn the_shipped_helper_is_understood() {
+        let (hex, long) = ("ab".repeat(32), "cd".repeat(64));
+        let connected = Event::Connected {
+            link: 3,
+            key: Key([0xab; 32]),
+            handshake: Box::new([0xcd; 64]),
+        };
+        for (line, event) in [
+            (
+                format!(r#"{{"event":"identity","key":"{hex}"}}"#).as_str(),
+                Event::Identity(Key([0xab; 32])),
+            ),
+            (r#"{"event":"bootstrapped"}"#, Event::Bootstrapped),
+            (r#"{"event":"listening"}"#, Event::Listening),
+            (
+                &format!(r#"{{"event":"connected","link":3,"key":"{hex}","handshake":"{long}"}}"#),
+                connected,
+            ),
+            (
+                r#"{"event":"frame","link":3,"body":"e30="}"#,
+                Event::Frame {
+                    link: 3,
+                    body: b"{}".to_vec(),
+                },
+            ),
+            (r#"{"event":"sent","link":3}"#, Event::Sent { link: 3 }),
+            (
+                r#"{"event":"disconnected","link":3}"#,
+                Event::Disconnected { link: 3 },
+            ),
+        ] {
+            assert!(Event::read(line.as_bytes()) == Some(event), "{line}");
+        }
+        for reason in [
+            "invalid_command",
+            "stdin_failed",
+            "internal_error",
+            "startup_timeout",
+            "bootstrap_failed",
+            "listen_failed",
+            "topic_failed",
+            "access_denied",
+        ] {
+            let line = format!(r#"{{"event":"error","reason":"{reason}"}}"#);
+            assert!(matches!(
+                Event::read(line.as_bytes()),
+                Some(Event::Failed(known)) if known.code() == reason
+            ));
+        }
+    }
+}

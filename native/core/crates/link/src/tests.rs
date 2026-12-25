@@ -16,8 +16,8 @@ use crate::people::People;
 use crate::session::{Say, Session};
 use crate::status::{Presence, Route, Status};
 use crate::wire::{
-    Field, Frame, Key, Original, Sealed, Secret, Token, Unit, bytes, derive, digest, packed, proof,
-    proves,
+    Field, Frame, Key, LONGEST_FRAME, Original, Sealed, Secret, Token, Unit, bytes, derive, digest,
+    packed, proof, proves,
 };
 
 macro_rules! exported {
@@ -353,4 +353,169 @@ fn one_among_others_does_what_python_does() {
             assert!(same(&shows, &shown), "{place}\n{shows}\n{shown}");
         }
     }
+}
+
+struct Two {
+    ada: Session,
+    bob: Session,
+    now: Time,
+    heard: Vec<(Arc<str>, Unit)>,
+    sent: Vec<Original>,
+}
+
+impl Two {
+    fn new() -> Self {
+        let mut two = Self {
+            ada: Session::new([1; 32]),
+            bob: Session::new([2; 32]),
+            now: Time::ZERO,
+            heard: Vec::new(),
+            sent: Vec::new(),
+        };
+        two.begin("usr_ada");
+        two.begin("usr_bob");
+        two.bob.connected(two.now, Key([1; 32]), [3; 64]);
+        two.ada.connected(two.now, Key([2; 32]), [3; 64]);
+        two.settle();
+        assert!(two.ada.direct() && two.bob.direct());
+        two
+    }
+
+    fn begin(&mut self, name: &str) {
+        let now = self.now;
+        let (session, own) = match name {
+            "usr_ada" => (&mut self.ada, Key([1; 32])),
+            _ => (&mut self.bob, Key([2; 32])),
+        };
+        session.start(now);
+        session.identified(now, own);
+        let room = Room {
+            instance: "wrld_one".into(),
+            members: ["usr_ada", "usr_bob"].map(Arc::from).into(),
+            own: Some(name.into()),
+            eligible: true,
+            names: Default::default(),
+        };
+        session.observe(now, Some(Arc::new(room)), true);
+        session.set_ready(now, true);
+        session.set_receiving(now, true);
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..8 {
+            self.flow();
+            self.now = self.now.after(500);
+            self.ada.tick(self.now);
+            self.bob.tick(self.now);
+        }
+        self.flow();
+    }
+
+    fn flow(&mut self) {
+        loop {
+            let says = [self.ada.take(), self.bob.take()];
+            if says.iter().all(Vec::is_empty) {
+                return;
+            }
+            let [ada, bob] = says;
+            for (says, from, to) in [(ada, 1, &mut self.bob), (bob, 2, &mut self.ada)] {
+                for say in says {
+                    match say {
+                        Say::Send(_, frame) => {
+                            to.receive(self.now, Key([from; 32]), Frame::read(&frame.write()));
+                            if let Frame::Original(original) = frame {
+                                self.sent.push(original);
+                            }
+                        }
+                        Say::Original(received) => {
+                            self.heard.push((received.sender, received.unit))
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    fn says(&mut self, name: &str, id: &str, text: &str) {
+        let session = match name {
+            "usr_ada" => &mut self.ada,
+            _ => &mut self.bob,
+        };
+        let unit = Unit {
+            id: id.into(),
+            text: text.into(),
+            delay_ms: 0,
+            sealed: None,
+        };
+        let scope = session.scope().expect("a room is shared");
+        session.publish(self.now, scope, unit);
+        self.flow();
+    }
+
+    fn hears(&self) -> Option<(&str, &str)> {
+        let (sender, unit) = self.heard.last()?;
+        Some((sender, &unit.id))
+    }
+}
+
+#[test]
+fn a_sentence_too_long_for_the_wire_is_left_to_the_game_until_the_next_start() {
+    for more in ["x", "가"] {
+        let mut two = Two::new();
+        two.says("usr_ada", "1", "x");
+        let length = |two: &Two| {
+            let original = two.sent.last().expect("something was sent").clone();
+            Frame::Original(original).write().len()
+        };
+        let room = LONGEST_FRAME - length(&two) + 1;
+        let longest = "한".repeat(room / 3) + &"x".repeat(room % 3);
+        two.says("usr_ada", "2", &longest);
+        assert_eq!(length(&two), LONGEST_FRAME);
+        assert_eq!(two.hears(), Some(("usr_ada", "2")));
+        assert!(
+            two.heard
+                .last()
+                .is_some_and(|(_, unit)| *unit.text == *longest)
+        );
+
+        two.says("usr_ada", "3", &(longest + more));
+        two.ada.set_ready(two.now, true);
+        two.settle();
+        assert_eq!(two.hears(), Some(("usr_ada", "2")));
+        assert!(!two.ada.ready(two.now) && !two.bob.direct());
+        two.says("usr_bob", "4", "x");
+        assert_eq!(two.hears(), Some(("usr_bob", "4")));
+
+        two.ada.stop(two.now);
+        two.begin("usr_ada");
+        two.settle();
+        two.says("usr_ada", "5", "x");
+        assert_eq!(two.hears(), Some(("usr_ada", "5")));
+        assert!(two.bob.direct());
+    }
+}
+
+#[test]
+fn an_unreadable_sentence_ends_sharing_unless_it_is_an_old_one() {
+    let mut two = Two::new();
+    two.says("usr_ada", "1", "x");
+    let current = two.sent.last().expect("something was sent").clone();
+    let unreadable = |generation| {
+        Some(Frame::Original(Original {
+            unit: None,
+            generation,
+            ..current.clone()
+        }))
+    };
+    let from = Key([1; 32]);
+    two.bob
+        .receive(two.now, from, unreadable(current.generation - 1));
+    assert!(two.bob.direct());
+    two.bob
+        .receive(two.now, from, unreadable(current.generation));
+    assert!(!two.bob.direct());
+    two.flow();
+    assert!(!two.ada.can_publish(two.now));
+    assert_eq!(two.heard.len(), 1);
 }

@@ -141,15 +141,29 @@ pub fn open(path: &Path) -> Result<Loaded, LoadError> {
     if fs::exists(path).map_err(LoadError::Unreadable)? {
         return load(path);
     }
-    let loading = Loading::current();
-    let locale = ui_locale(loading.locale.as_deref());
-    let settings = Settings::first_run(Some(locale), loading.telemetry_id);
+    let settings = first_run();
     save(path, &settings)?;
     Ok(Loaded {
         settings,
         migrated: false,
         backup: None,
     })
+}
+
+fn first_run() -> Settings {
+    let loading = Loading::current();
+    let locale = ui_locale(loading.locale.as_deref());
+    Settings::first_run(Some(locale), loading.telemetry_id)
+}
+
+pub fn store_telemetry(path: &Path, enabled: bool) -> Result<(), LoadError> {
+    let mut settings = if fs::exists(path).map_err(LoadError::Unreadable)? {
+        load(path)?.settings
+    } else {
+        first_run()
+    };
+    settings.set_telemetry(enabled);
+    Ok(save(path, &settings)?)
 }
 
 pub fn load(path: &Path) -> Result<Loaded, LoadError> {

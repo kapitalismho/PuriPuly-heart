@@ -38,9 +38,12 @@ const SILENCE: Kind = Kind {
 
 impl Talk {
     fn new(model: Model, channel: Channel, language: &str) -> Self {
-        let source = SourceLanguage::Fixed(language.into());
+        Self::of(model, channel, &SourceLanguage::Fixed(language.into()))
+    }
+
+    fn of(model: Model, channel: Channel, source: &SourceLanguage) -> Self {
         let mut talk = Self {
-            seat: Seat::new(1, Task::new(model, channel, &source)),
+            seat: Seat::new(1, Task::new(model, channel, source)),
             channel,
             now: Time(1_000),
             at: 0,
@@ -470,4 +473,58 @@ fn a_stop_by_hand_says_nothing_and_a_soft_stop_finishes_what_is_ended() {
             .collect::<Vec<_>>(),
         [1, 2]
     );
+}
+
+#[test]
+fn a_language_is_detected_only_when_it_is_not_the_one_that_was_given() {
+    let japanese = SourceLanguage::Fixed("ja".into());
+    let unknown = SourceLanguage::Detected {
+        expected: ["ja".into(), "en".into()].into(),
+    };
+    let text = "こんにちは。";
+    for (channel, source, said, detected, runs) in [
+        (Channel::Own, &japanese, None, None, None),
+        (Channel::Own, &japanese, Some(" "), None, None),
+        (Channel::Own, &japanese, Some("ja"), None, None),
+        (Channel::Own, &japanese, Some("zh"), Some("zh"), None),
+        (Channel::Peer, &japanese, Some("ja"), None, None),
+        (Channel::Peer, &japanese, Some("zh"), Some("zh"), None),
+        (Channel::Peer, &unknown, Some("ja"), Some("ja"), Some("ja")),
+        (Channel::Peer, &unknown, None, None, None),
+    ] {
+        let mut talk = Talk::of(Model::QwenGpu, channel, source);
+        talk.begin();
+        talk.hear(20, SPEECH);
+        let (job, _) = submitted(&talk.end(Boundary::Silence), false).unwrap();
+        let heard = Heard {
+            text: text.into(),
+            language: said.map(Into::into),
+            took: Duration::ZERO,
+        };
+        let answer = Answer::Heard {
+            heard,
+            decode_ms: 50,
+            queue_ms: 0,
+        };
+        let effects = talk.seat.on_event(talk.now, Event::Answer(job, answer));
+        let ended = effects.iter().find_map(|effect| match effect {
+            Effect::Closed {
+                end: End::Final(transcript),
+                ..
+            } => Some(transcript),
+            _ => None,
+        });
+        let transcript = ended.unwrap();
+        assert_eq!(
+            transcript.detected.as_deref(),
+            detected,
+            "{channel:?} {said:?}"
+        );
+        let found = transcript.languages.iter();
+        let found: Vec<_> = found
+            .map(|run| (run.text.clone(), &*run.language))
+            .collect();
+        let expected = runs.map(|language| (0..text.len(), language));
+        assert_eq!(found, Vec::from_iter(expected), "{channel:?} {said:?}");
+    }
 }

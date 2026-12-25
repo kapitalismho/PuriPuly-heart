@@ -45,10 +45,10 @@ void main() {
       FromRendererFailed(
         reason: FailureReason.openvrInitFailed,
         native: NativeFailure(stage: 'openvr_init', code: 301),
-        cleanup: CleanupFailure(reason: FailureReason.shutdownCleanupFailed),
+        cleanup: CleanupFailure(reason: FailureReason.openvrFailed),
       ),
       FromRendererFailed(
-        reason: FailureReason.windowBoundsFailed,
+        reason: FailureReason.windowRevealLost,
         phase: RendererPhase.connected,
       ),
       FromRendererStopped(reason: StopReason.runtimeQuit),

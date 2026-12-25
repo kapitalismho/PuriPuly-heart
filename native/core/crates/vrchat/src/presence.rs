@@ -196,8 +196,16 @@ pub async fn observe(host: IpAddr, port: u16) -> Presence {
 }
 
 pub async fn watch(
+    target: watch::Receiver<Option<(IpAddr, u16)>>,
+    events: mpsc::UnboundedSender<VrchatEvent>,
+) {
+    watch_with(target, events, observe).await;
+}
+
+async fn watch_with<F: Future<Output = Presence>>(
     mut target: watch::Receiver<Option<(IpAddr, u16)>>,
     events: mpsc::UnboundedSender<VrchatEvent>,
+    observe: impl Fn(IpAddr, u16) -> F,
 ) {
     let mut shown = false;
     loop {
@@ -241,5 +249,50 @@ mod tests {
         assert_eq!(status(&BTreeSet::new(), port), ListenerStatus::OtherProcess);
         assert_eq!(status(&us, 0), ListenerStatus::NotListening);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_result_counts_only_for_the_connection_it_was_asked_for() {
+        const DEAF: u16 = 1;
+        const SLOW_AND_DEAF: u16 = 2;
+        const HEARING: u16 = 3;
+        let connection = |port| Some((IpAddr::from(Ipv4Addr::LOCALHOST), port));
+        let (target, targets) = watch::channel(connection(DEAF));
+        let (sender, mut events) = mpsc::unbounded_channel();
+        let (asked, mut asks) = mpsc::unbounded_channel();
+        let late = std::sync::Arc::new(tokio::sync::Notify::new());
+        let released = late.clone();
+        let probe = move |_, port| {
+            let (asked, late) = (asked.clone(), late.clone());
+            async move {
+                let _ = asked.send(port);
+                if port == SLOW_AND_DEAF {
+                    late.notified().await;
+                }
+                Presence {
+                    vrchat_running: Some(true),
+                    listener: if port == HEARING {
+                        ListenerStatus::Matched
+                    } else {
+                        ListenerStatus::NotListening
+                    },
+                }
+            }
+        };
+        let watching = tokio::spawn(watch_with(targets, sender, probe));
+        assert_eq!(asks.recv().await, Some(DEAF));
+        let shown = events.recv().await;
+        assert!(matches!(shown, Some(VrchatEvent::OscDisabled(true))));
+
+        target.send_replace(connection(SLOW_AND_DEAF));
+        let cleared = events.recv().await;
+        assert!(matches!(cleared, Some(VrchatEvent::OscDisabled(false))));
+        assert_eq!(asks.recv().await, Some(SLOW_AND_DEAF));
+        target.send_replace(connection(HEARING));
+        released.notify_one();
+        assert_eq!(asks.recv().await, Some(HEARING));
+        drop(target);
+        watching.await.unwrap();
+        assert!(events.try_recv().is_err());
     }
 }

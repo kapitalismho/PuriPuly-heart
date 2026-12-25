@@ -5,7 +5,7 @@ use puripuly_network::{HttpClients, TransportError};
 use puripuly_secrets::Secret;
 use serde_json::Value;
 
-const ADDRESS: &str = "https://openrouter.ai/api/v1/key";
+pub const ADDRESS: &str = "https://openrouter.ai/api/v1/key";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const LONGEST_ANSWER: usize = 65_536;
 const USED_UP_USD: f64 = 0.0007;
@@ -37,9 +37,13 @@ impl Usage {
             .is_some_and(|remaining| remaining <= USED_UP_USD)
     }
 
-    pub async fn fetch(clients: &HttpClients, key: &Secret) -> Result<Self, Failure> {
+    pub async fn fetch(
+        clients: &HttpClients,
+        address: &str,
+        key: &Secret,
+    ) -> Result<Self, Failure> {
         let client = clients.outside().map_err(unreached)?;
-        let request = client.get(ADDRESS).bearer_auth(key.expose().trim());
+        let request = client.get(address).bearer_auth(key.expose().trim());
         let failed = |error: reqwest::Error| unreached(TransportError::of(&error, false));
         let mut response = request.timeout(TIMEOUT).send().await.map_err(failed)?;
         let status = response.status();

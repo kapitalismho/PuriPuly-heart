@@ -16,6 +16,20 @@ use tempfile::TempDir;
 
 use crate::stand_in::{alone, program};
 
+const HOSTILE: [&str; 10] = [
+    "LLAMA_ARG_CTX_SIZE",
+    "CUDA_VISIBLE_DEVICES",
+    "GGML_CUDA_NO_PINNED",
+    "GGML_VK_VISIBLE_DEVICES",
+    "HF_TOKEN",
+    "GGML_BACKEND_PATH",
+    "TRANSCRIBE_BACKENDS",
+    "PURIPULY_ASR_CUDA_DIR",
+    "APPDATA",
+    "PROGRAMDATA",
+];
+const HARMLESS: &str = "PURIPULY_STAND_IN_KEPT";
+
 struct Installed(PathBuf);
 
 impl Files for Installed {
@@ -324,6 +338,32 @@ async fn a_model_is_let_go_as_soon_as_its_server_ended() {
     room.check();
 }
 
+async fn a_lost_request_leaves_the_one_beside_it_its_answer() {
+    let room = Room::new("cpu", "vulkan");
+    let gemma = room.handle.with(gpu());
+    ask(&gemma, "warm").await.expect("an answer");
+    let (lost, other) = tokio::join!(ask(&gemma, "drop"), ask(&gemma, "work:500"));
+    assert!(lost.is_err());
+    assert_eq!(other.expect("an answer").text, "[work:500]");
+    ask(&gemma, "next").await.expect("an answer");
+    assert_eq!(room.count("start"), 2);
+    room.handle.close().await;
+    room.check();
+}
+
+async fn the_server_does_not_see_other_settings_of_llama() {
+    let room = Room::new("cpu", "vulkan");
+    let ready = room.handle.prepare(Selection::cpu(), prefix("a"), true);
+    ready.await.expect("ready");
+    let seen = fs::read_to_string(room.cache().join("environment")).expect("names");
+    let seen: Vec<_> = seen.lines().map(str::to_uppercase).collect();
+    for name in HOSTILE {
+        assert!(!seen.iter().any(|seen| seen == name), "{name}");
+    }
+    assert!(seen.iter().any(|seen| seen == HARMLESS));
+    room.handle.close().await;
+}
+
 #[tokio::main]
 async fn run() {
     a_prefix_is_warmed_once_and_restored_after_a_restart().await;
@@ -334,11 +374,16 @@ async fn run() {
     a_broken_answer_is_told_and_the_next_request_works().await;
     the_server_ends_with_its_owner_and_leaves_for_the_models().await;
     a_model_is_let_go_as_soon_as_its_server_ended().await;
-    println!("test result: ok. 8 passed");
+    a_lost_request_leaves_the_one_beside_it_its_answer().await;
+    the_server_does_not_see_other_settings_of_llama().await;
+    println!("test result: ok. 10 passed");
 }
 
 fn main() {
     if !stand_in::is_asked_for() {
+        for name in HOSTILE.into_iter().chain([HARMLESS]) {
+            unsafe { std::env::set_var(name, "1") };
+        }
         run();
     }
 }

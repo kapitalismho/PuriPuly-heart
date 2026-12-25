@@ -664,6 +664,18 @@ impl<R: Runtime> Shared<R> {
         }
     }
 
+    pub fn gemma_failed(&self, failure: &Failure) -> Answer {
+        if failure.code.ends_with(CANCELLED) {
+            return Outcome::new(Status::Cancelled).into();
+        }
+        if failure.code.ends_with("task_busy") {
+            let busy = json!({ "code": "task_busy" });
+            return Outcome::new(Status::Failed).with("error", busy).into();
+        }
+        let recorded = Diagnostic(self.failures.report(failure));
+        Answer::failed(&recorded, Message::new("operation.failed"))
+    }
+
     fn recognition_models(&self) -> Value {
         self.look(|core| {
             let failures = core.machines.model_failures(&self.failures);
@@ -829,16 +841,7 @@ pub(crate) fn prepare_gemma<R: Runtime>() -> Plan<R> {
                 let state = Machines::gemma_state(&status, &shared.failures);
                 Answer::applied().with("gemma", state.to_json())
             }
-            Err(failure) if failure.code.ends_with(CANCELLED) => {
-                Outcome::new(Status::Cancelled).into()
-            }
-            Err(failure) if failure.code.ends_with("task_busy") => Outcome::new(Status::Failed)
-                .with("error", json!({ "code": "task_busy" }))
-                .into(),
-            Err(failure) => {
-                let recorded = Diagnostic(shared.failures.report(&failure));
-                Answer::failed(&recorded, Message::new("operation.failed"))
-            }
+            Err(failure) => shared.gemma_failed(&failure),
         })
     })
     .cancellable()

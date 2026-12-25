@@ -110,6 +110,16 @@ impl Desk {
         self.send(Event::News(SessionId(session), Box::new(news)));
     }
 
+    fn kept(&self) -> &str {
+        match self.said.last() {
+            Some(Recognized::Closed {
+                outcome: Outcome::Partial(transcript, _),
+                ..
+            }) => &transcript.text,
+            said => panic!("the words were not kept: {said:?}"),
+        }
+    }
+
     fn wait(&mut self, milliseconds: u64) {
         let until = self.now.after(milliseconds);
         while let Some(wake) = self.machine.next_wake().filter(|wake| *wake <= until) {
@@ -408,14 +418,7 @@ fn the_unsent_sound_of_a_lost_session_goes_to_the_next_one() {
     desk.news(1, refusal(true, None));
     desk.news(1, News::Released);
     assert_eq!(desk.closed(), closed(&[(1, "stt.gone")]));
-    let Some(Recognized::Closed {
-        outcome: Outcome::Partial(transcript, _),
-        ..
-    }) = desk.said.last()
-    else {
-        panic!("the settled words were not kept");
-    };
-    assert_eq!(&*transcript.text, "settled");
+    assert_eq!(desk.kept(), "settled");
     desk.wait(800);
     desk.news(2, News::Ready(Manners::default()));
     assert_eq!(desk.positions(2), [5, 6, 7, 8, 9]);
@@ -435,6 +438,7 @@ fn a_late_result_fails_its_segment_and_not_the_channel() {
     assert!(desk.closed().is_empty());
     desk.wait(1);
     assert_eq!(desk.closed(), closed(&[(1, "stt.provider_final_timeout")]));
+    assert_eq!(desk.kept(), "all of it");
     assert_eq!(desk.count(1, &Order::Close), 1);
     assert_eq!(
         (desk.phase(), desk.machine.status().attempts),

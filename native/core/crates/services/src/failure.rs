@@ -69,11 +69,13 @@ pub(crate) fn socket(provider: &str, operation: &str, cause: &str, error: &Socke
     }
 }
 
+pub(crate) fn passing_status(status: u16) -> bool {
+    matches!(status, 408 | 429 | 500 | 502 | 503 | 504)
+}
+
 pub(crate) fn passing(error: &SocketError) -> bool {
     match error {
-        SocketError::Refused { status, .. } => {
-            matches!(status, 408 | 429 | 500 | 502 | 503 | 504)
-        }
+        SocketError::Refused { status, .. } => passing_status(*status),
         SocketError::Transport(error) => {
             matches!(
                 error,

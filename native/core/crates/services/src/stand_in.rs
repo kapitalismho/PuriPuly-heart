@@ -39,7 +39,7 @@ impl StandIn {
         Self { listener, port }
     }
 
-    async fn called(&self) -> TcpStream {
+    pub(crate) async fn called(&self) -> TcpStream {
         let called = timeout(PATIENCE, self.listener.accept()).await;
         called.expect("nobody called").unwrap().0
     }

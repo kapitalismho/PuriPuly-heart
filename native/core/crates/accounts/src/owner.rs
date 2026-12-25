@@ -10,7 +10,7 @@ use tokio::sync::{mpsc, watch};
 use crate::attempt::{self, Attempt, Proving, ReleaseWait};
 use crate::machine::Goal;
 use crate::saved::{Saved, key_name, stopped};
-use crate::usage::Usage;
+use crate::usage::{self, Usage};
 use crate::{HeldKey, Installation, Source, held_key};
 
 pub struct Setup {
@@ -118,6 +118,7 @@ pub(crate) struct Inner {
     pub(crate) clients: HttpClients,
     pub(crate) installation: Installation,
     pub(crate) open_page: fn(&str) -> bool,
+    usage_address: String,
     configuration: watch::Sender<Configuration>,
     turn: tokio::sync::Mutex<()>,
     observing: tokio::sync::Mutex<()>,
@@ -139,6 +140,13 @@ struct Checked {
 type Scope = (String, Option<String>);
 
 pub fn start(setup: Setup) -> (AccountsHandle, mpsc::UnboundedReceiver<Report>) {
+    start_with(setup, usage::ADDRESS.to_owned())
+}
+
+fn start_with(
+    setup: Setup,
+    usage_address: String,
+) -> (AccountsHandle, mpsc::UnboundedReceiver<Report>) {
     let (reports, reported) = mpsc::unbounded_channel();
     let selected = setup.configuration.selected;
     let saved = Saved::new(setup.keeper, setup.connection, setup.secrets);
@@ -155,6 +163,7 @@ pub fn start(setup: Setup) -> (AccountsHandle, mpsc::UnboundedReceiver<Report>) 
         clients: setup.clients,
         installation,
         open_page: setup.open_page,
+        usage_address,
         configuration,
         turn: tokio::sync::Mutex::default(),
         observing: tokio::sync::Mutex::default(),
@@ -545,7 +554,7 @@ impl Inner {
                 self.observe().await;
                 return Err(None);
             }
-            Ok(Some(key)) => Usage::fetch(&self.clients, &key).await,
+            Ok(Some(key)) => Usage::fetch(&self.clients, &self.usage_address, &key).await,
             Err(failure) => Err(failure),
         };
         let saved = self.saved.connection();
@@ -643,3 +652,6 @@ fn scope(saved: &ManagedConnection) -> Scope {
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+#[cfg(test)]
+mod tests;

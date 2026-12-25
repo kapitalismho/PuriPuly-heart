@@ -233,7 +233,7 @@ pub struct Desk {
     queue: Vec<Job>,
     gpus: Option<Arc<[Gpu]>>,
     without_cuda: BTreeMap<Arc<str>, &'static str>,
-    repairing: bool,
+    repairs: u8,
     looks: bool,
     unloads: bool,
     idle_since: Option<Time>,
@@ -252,7 +252,7 @@ impl Desk {
             queue: Vec::new(),
             gpus: None,
             without_cuda: BTreeMap::new(),
-            repairing: false,
+            repairs: 0,
             looks: false,
             unloads: false,
             idle_since: None,
@@ -491,7 +491,7 @@ impl Desk {
         };
         match answer {
             Ok(heard) => {
-                if std::mem::take(&mut self.repairing) {
+                if std::mem::take(&mut self.repairs) > 0 {
                     effects.push(Effect::Note(Note::Recovered));
                 }
                 if !running.withdrawn {
@@ -579,6 +579,9 @@ impl Desk {
             .iter()
             .any(|tenant| self.setup.as_ref() == Some(&tenant.setup))
             || self.is_held();
+        if !wanted {
+            self.repairs = 0;
+        }
         let busy = self.running_mut().is_some();
         match self.phase {
             Phase::Looking { .. } if self.tenants.is_empty() && !wanted && !self.looks => {
@@ -612,17 +615,10 @@ impl Desk {
     }
 
     fn seat(&mut self, effects: &mut Vec<Effect>) {
-        let mut alone = !self
-            .tenants
-            .iter()
-            .any(|tenant| tenant.seat == Seat::Seated);
         for tenant in &mut self.tenants {
             if matches!(tenant.seat, Seat::Waiting { .. })
                 && self.setup.as_ref() == Some(&tenant.setup)
             {
-                if std::mem::take(&mut alone) {
-                    self.repairing = false;
-                }
                 tenant.seat = Seat::Seated;
                 effects.push(Effect::Opened(tenant.id));
             }
@@ -756,17 +752,20 @@ impl Desk {
         if self.next_setup().is_none() {
             return;
         }
-        if self.repairing {
+        let on_cuda = self.stage() == Stage::Ready(Route::Cuda);
+        let allowed = match &*trouble.code {
+            "out_of_memory" | "backend_failure" if !on_cuda => 0,
+            "decode_failure" if self.place == Place::Cpu => 2,
+            _ => 1,
+        };
+        if self.repairs >= allowed {
             self.give_up(&trouble, effects);
             return;
         }
-        if let Phase::Ready {
-            route: Route::Cuda, ..
-        } = self.phase
-        {
+        if on_cuda {
             self.avoid_cuda("decode_failed");
         }
-        self.repairing = true;
+        self.repairs += 1;
         effects.push(Effect::Note(Note::Restarting(trouble)));
     }
 
@@ -774,7 +773,7 @@ impl Desk {
         effects.push(Effect::Note(Note::GaveUp(trouble.clone())));
         self.failure = Some(trouble.clone());
         self.without_cuda.clear();
-        self.repairing = false;
+        self.repairs = 0;
         let here: Vec<_> = self
             .tenants
             .iter()

@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::compositor::{PhotoCompositor, BLOCK_FADE};
 use super::image::PhotoImageOutput;
-use super::manifest::{PhotoError, PhotoImageConfig};
+use super::setup::{PhotoError, PhotoImageConfig};
 use super::prepare::recover_original;
 use super::state::{
     Photo, PhotoBlock, PhotoImage, PhotoPhase, PhotoPreparation, PhotoSnapshot, PhotoState,
@@ -32,8 +32,8 @@ fn default_size() -> [u32; 2] {
 }
 
 pub async fn run(path: &Path) -> Result<(), PhotoError> {
-    let bytes = std::fs::read(path).map_err(|_| PhotoError::Manifest)?;
-    let job: OfflineJob = serde_json::from_slice(&bytes).map_err(|_| PhotoError::Manifest)?;
+    let bytes = std::fs::read(path).map_err(|_| PhotoError::Start)?;
+    let job: OfflineJob = serde_json::from_slice(&bytes).map_err(|_| PhotoError::Start)?;
     let config = PhotoImageConfig {
         model_path: Some(job.model_path),
         runtime_path: job.runtime_path,

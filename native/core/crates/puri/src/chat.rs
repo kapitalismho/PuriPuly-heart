@@ -64,6 +64,12 @@ impl Shown {
             }
         }
         let state = state(machine);
+        if machine.on_screen
+            && let Some(ChatCard::Report(shown)) = state.cards.first()
+            && let Some(offer) = machine.offers.iter_mut().find(|offer| offer.id == shown.id)
+        {
+            offer.displayed = true;
+        }
         if !changed {
             if *before.state == state {
                 return None;

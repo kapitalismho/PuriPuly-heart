@@ -27,8 +27,7 @@ puripuly-messages = { path = "../core/crates/messages" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
-tokio-tungstenite = "0.28"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 unicode-normalization = "0.1"
 unicode-segmentation = "1.13.3"
 

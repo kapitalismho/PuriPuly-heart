@@ -604,14 +604,20 @@ fn reported(message: &Value) -> Lost {
                         .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
             })
     };
+    let status = message
+        .get("status_code")
+        .and_then(Value::as_u64)
+        .and_then(|status| u16::try_from(status).ok())
+        .filter(|status| (100..=599).contains(status));
+    let named = label(&["err_code"]).and_then(category);
+    let stated = status.map(|status| failure::status_category(PROVIDER, status));
     let mut failure = failure::failure(
         PROVIDER,
         "receive",
         "deepgram_service_error",
-        label(&["err_code"])
-            .and_then(category)
-            .unwrap_or(FailureCategory::Unknown),
+        named.or(stated).unwrap_or(FailureCategory::Unknown),
     );
+    failure.status = status;
     for (field, names) in [
         ("deepgram_code", &["err_code", "code", "variant"][..]),
         ("provider_code", &["code", "variant"]),
@@ -623,7 +629,7 @@ fn reported(message: &Value) -> Lost {
     }
     Lost {
         failure,
-        again: false,
+        again: named.is_none() && status.is_some_and(failure::passing_status),
     }
 }
 

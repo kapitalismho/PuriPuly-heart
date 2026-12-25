@@ -223,6 +223,7 @@ impl Driver for Room {
             }))),
             workerCancels => self.send(Event::Answered(Err(Trouble::new("cancelled")))),
             workerFails => self.send(Event::Answered(Err(Trouble::new("decode_failure")))),
+            workerRunsOut => self.send(Event::Answered(Err(Trouble::new("out_of_memory")))),
             workerExits => self.send(Event::Exited(Trouble::new("worker_process_exited"))),
             timePasses(seconds: u64) => {
                 let wake = self.desk.next_wake().map_or(u64::MAX, |wake| wake.since(self.now));

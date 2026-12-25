@@ -8,7 +8,7 @@ mod process;
 
 use std::ffi::OsString;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tokio::net::windows::named_pipe::NamedPipeClient;
 
@@ -31,7 +31,8 @@ pub trait Environment {
     fn discover(&self, settings: &Path) -> impl Future<Output = io::Result<Option<Instance>>>;
     fn list(&self) -> impl Future<Output = io::Result<Vec<Running>>>;
     fn connect(&self, pipe: &str) -> io::Result<NamedPipeClient>;
-    fn run_core(&self, settings: &Path) -> i32;
+    fn core_program(&self) -> PathBuf;
+    fn run_core(self, settings: &Path) -> i32;
 }
 
 pub fn run(arguments: impl IntoIterator<Item = OsString>, environment: impl Environment) -> i32 {

@@ -92,8 +92,12 @@ impl Service {
 
 impl Loopback {
     pub fn bind(service: Service, locale: &str) -> io::Result<Self> {
+        Self::bind_first(service, service.ports(), locale)
+    }
+
+    fn bind_first(service: Service, ports: &[u16], locale: &str) -> io::Result<Self> {
         let mut refused = None;
-        for port in service.ports() {
+        for port in ports {
             match exclusive(*port) {
                 Ok(listener) => {
                     return Ok(Self {

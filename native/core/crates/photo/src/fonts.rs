@@ -188,3 +188,83 @@ async fn fetch(http: &HttpClients, address: &str, folder: &Path, font: &Font) ->
         _ => Err(Unfit::Unwritable),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    const CATALOG: &str = "general|regular|x|1|aa|a/One.ttf
+general|bold|x|2|bb|a/Two.ttf
+ja|bold|x|3|cc|b/Three.otf
+ko|bold|x|4|dd|c/Four.otf";
+
+    #[test]
+    fn only_the_fonts_of_the_language_are_fetched_from_the_nearer_source_first() {
+        let files = |language| -> Vec<String> {
+            let fonts = listed(CATALOG, language);
+            fonts.iter().map(|font| font.file().to_owned()).collect()
+        };
+        assert_eq!(files("ja"), ["Three.otf"]);
+        assert_eq!(files("en"), ["Two.ttf"]);
+        let origin = "https://raw.githubusercontent.com/b/Three.otf".to_owned();
+        let mirror = format!("https://gh-proxy.com/{origin}");
+        let font = &listed(CATALOG, "ja")[0];
+        for (locales, order) in [
+            (["en", "zh-TW"], [&origin, &mirror]),
+            (["zh_CN", "zh-HK"], [&mirror, &origin]),
+        ] {
+            for locale in locales {
+                assert_eq!(font.addresses(prefers_china(locale)).each_ref(), order);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_whole_font_takes_the_place_of_a_damaged_one() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut asked = [0; 4096];
+                let length = stream.read(&mut asked).await.unwrap();
+                let (status, body) = match &asked[..length] {
+                    asked if asked.starts_with(b"GET /whole ") => ("200 OK", "font"),
+                    asked if asked.starts_with(b"GET /other ") => ("200 OK", "tnof"),
+                    asked if asked.starts_with(b"GET /longer ") => ("200 OK", "fonts"),
+                    asked if asked.starts_with(b"GET /cut ") => ("200 OK", "fon"),
+                    _ => ("404 Not Found", "font"),
+                };
+                let length = if body == "fon" { 4 } else { body.len() };
+                let answer = format!(
+                    "HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+        let folder = tempfile::tempdir().unwrap();
+        let font = Font {
+            size: 4,
+            digest: hex(&Sha256::digest(b"font")),
+            path: "a/One.ttf".to_owned(),
+        };
+        std::fs::write(folder.path().join("One.ttf"), "fomt").unwrap();
+        assert!(!font.is_at(folder.path()));
+        let http = HttpClients::new();
+        for (name, result) in [
+            ("other", Err(Unfit::Checksum)),
+            ("longer", Err(Unfit::Checksum)),
+            ("cut", Err(Unfit::Unreachable)),
+            ("missing", Err(Unfit::Unreachable)),
+            ("whole", Ok(())),
+        ] {
+            let address = format!("{origin}/{name}");
+            let fetched = fetch(&http, &address, folder.path(), &font).await;
+            assert_eq!(fetched, result, "{name}");
+            assert_eq!(font.is_at(folder.path()), result.is_ok(), "{name}");
+            assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+        }
+    }
+}

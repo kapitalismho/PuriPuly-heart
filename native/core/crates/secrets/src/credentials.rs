@@ -45,20 +45,8 @@ struct Credential {
 
 impl CredentialManager {
     pub(crate) fn open(service: &str) -> Result<Self, Failure> {
-        let mut hash = Sha256::new();
-        hash.update(account().map_err(|error| unavailable(&error))?);
-        hash.update([0]);
-        hash.update(service.to_lowercase());
-        let namespace: String = hash
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        let mutex = |group: &str| {
-            HSTRING::from(format!(
-                "Global\\puripuly-heart-credentials-{group}-{namespace}"
-            ))
-        };
+        let account = account().map_err(|error| unavailable(&error))?;
+        let mutex = |group| HSTRING::from(mutex_name(group, &account, service));
         Ok(Self {
             service: service.to_owned(),
             vault_mutex: mutex("vault"),
@@ -76,6 +64,19 @@ impl CredentialManager {
     pub(crate) fn lock_identity(&self) -> Result<ServiceLock, Failure> {
         ServiceLock::acquire(&self.identity_mutex)
     }
+}
+
+fn mutex_name(group: &str, account: &[u8], service: &str) -> String {
+    let mut hash = Sha256::new();
+    hash.update(account);
+    hash.update([0]);
+    hash.update(service.to_lowercase());
+    let namespace: String = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("Global\\puripuly-heart-credentials-{group}-{namespace}")
 }
 
 impl ServiceLock {

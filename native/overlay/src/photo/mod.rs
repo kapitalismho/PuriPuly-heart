@@ -1,4 +1,3 @@
-pub mod bridge;
 pub mod calibration;
 pub mod card;
 #[cfg(windows)]
@@ -8,12 +7,13 @@ mod gpu;
 pub mod image;
 pub mod interaction;
 mod icon;
-pub mod manifest;
 #[cfg(windows)]
 mod offline;
+pub mod pipe;
 pub mod prepare;
 pub mod processing;
 pub mod runtime;
+pub mod setup;
 pub mod state;
 mod telea;
 #[cfg(windows)]

@@ -334,7 +334,7 @@ impl<R: Runtime> Core<R> {
         let ready = self.ready() || on_trial;
         TranslationStatus {
             on: self.translating,
-            starting: false,
+            starting: self.schedule.starting(Resource::Translation),
             needs_key: !ready,
             ready,
         }

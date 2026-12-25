@@ -57,13 +57,6 @@
       }
     }
   ],
-  "differs": {
-    "core": "python",
-    "because": "Python tries another way only after a refusal and would wait forever, so it is refused instead. The outcome must be the same.",
-    "plays": {
-      "microphone_script": "0- refuse wasapi; 0- refuse converted"
-    }
-  },
   "expected": {
     "results": [
       {

@@ -4,7 +4,7 @@ mod wired;
 use puripuly_base::Time;
 use puripuly_base::speech::Outcome;
 use puripuly_network::{HttpClients, Secret};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::samples::{self, told_at, values};
@@ -63,6 +63,11 @@ fn answers_become_the_text_python_makes_of_them() {
                 let lost = told.lost.as_ref().expect(&place);
                 let again = idle || expected["ended"]["again"] == true;
                 assert_eq!(lost.again, again, "{place}");
+                if expected["ended"]["cause"] == "deepgram_service_error" {
+                    let category = failure::category_text(lost.failure.category);
+                    assert_eq!(category, expected["ended"]["category"], "{place}");
+                    assert_eq!(json!(lost.failure.status), expected["ended"]["status"]);
+                }
                 if expected["closed"]["text"].is_string() {
                     assert_eq!(last, spaced(&expected["closed"]["text"]), "{place}");
                 }

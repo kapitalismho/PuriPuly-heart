@@ -44,7 +44,7 @@ fn main() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
     let data = root.join("src/puripuly_heart/data");
     let library = std::env::var_os("PURIPULY_ONNXRUNTIME").map_or_else(
-        || root.join(".venv/Lib/site-packages/onnxruntime/capi/onnxruntime.dll"),
+        || root.join("build/onnxruntime/onnxruntime.dll"),
         PathBuf::from,
     );
     let runtime = Runtime::load(&library)?;

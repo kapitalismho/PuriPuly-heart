@@ -550,11 +550,8 @@
         "bridge_failed",
         "render_failed",
         "openvr_failed",
-        "runtime_disconnected",
         "stopped",
-        "shutdown_cleanup_failed",
         "window_reveal_lost",
-        "window_bounds_failed",
         "window_configuration_failed",
         "runtime_crashed",
         "unknown"

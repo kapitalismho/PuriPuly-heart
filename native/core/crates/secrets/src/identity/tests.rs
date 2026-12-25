@@ -147,7 +147,7 @@ fn an_identity_is_created_only_where_no_trace_exists() {
 }
 
 #[test]
-fn signatures_cover_the_same_text_as_in_python() {
+fn identities_are_stored_and_sign_as_python_accepted() {
     let raw = include_str!("../../../../../../protocol/values/identity/signatures.json");
     for Signer {
         saved,
@@ -170,11 +170,11 @@ fn signatures_cover_the_same_text_as_in_python() {
                 !verifies(&identity, &format!("{text} "), &signature),
                 "{proof:?}"
             );
-            let own = identity.sign(&proof);
-            assert!(verifies(&identity, &text, &own), "{proof:?}");
-            if identity.algorithm() == ED25519 {
-                assert_eq!(own, signature);
-            }
+            assert_eq!(identity.sign(&proof), signature, "{proof:?}");
+        }
+        if identity.algorithm() == ML_DSA_44 {
+            let record = seed_record(ACTIVE, &identity, "", &[2; 32]);
+            assert_eq!(record.expose(), secrets[ACTIVE]);
         }
     }
 }

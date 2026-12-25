@@ -103,7 +103,11 @@ impl Environment for StandIn {
         ClientOptions::new().open(pipe)
     }
 
-    fn run_core(&self, _: &Path) -> i32 {
+    fn core_program(&self) -> PathBuf {
+        env::current_exe().unwrap()
+    }
+
+    fn run_core(self, _: &Path) -> i32 {
         CORE_EXIT
     }
 }

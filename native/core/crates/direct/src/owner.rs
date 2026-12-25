@@ -35,6 +35,7 @@ pub struct Trouble {
 
 pub struct Direct {
     stop: oneshot::Sender<()>,
+    prepare: UnboundedSender<()>,
     released: oneshot::Receiver<()>,
     troubles: watch::Receiver<Vec<Trouble>>,
 }
@@ -58,6 +59,7 @@ pub fn translate(
     heard: UnboundedReceiver<Heard>,
 ) -> (Direct, UnboundedReceiver<Voiced>) {
     let (stop, stopped) = oneshot::channel();
+    let (prepare, wishes) = unbounded_channel();
     let (release, released) = oneshot::channel();
     let (troubles, watching) = watch::channel(Vec::new());
     let (voiced, spoken) = unbounded_channel();
@@ -71,11 +73,12 @@ pub fn translate(
         troubles,
     };
     tokio::spawn(async move {
-        owner.run(heard, inbox, stopped).await;
+        owner.run(heard, inbox, wishes, stopped).await;
         let _ = release.send(());
     });
     let direct = Direct {
         stop,
+        prepare,
         released,
         troubles: watching,
     };
@@ -85,6 +88,10 @@ pub fn translate(
 impl Direct {
     pub fn troubles(&self) -> watch::Receiver<Vec<Trouble>> {
         self.troubles.clone()
+    }
+
+    pub fn prepare(&self) {
+        let _ = self.prepare.send(());
     }
 
     pub async fn stop(self) {
@@ -155,12 +162,10 @@ impl Owner {
         mut self,
         mut heard: UnboundedReceiver<Heard>,
         mut inbox: UnboundedReceiver<(LaneId, LiveNews)>,
+        mut wishes: UnboundedReceiver<()>,
         mut stopped: oneshot::Receiver<()>,
     ) {
         let clock = self.setup.clock;
-        if self.setup.channel == Channel::Peer {
-            self.happens(Event::Prepare);
-        }
         let mut running = true;
         while running || !self.machine.is_over() {
             let wake = self.machine.next_wake().map(|at| clock.instant(at).into());
@@ -184,6 +189,7 @@ impl Owner {
                     Some(_) => continue,
                     None => Event::Stop,
                 },
+                Some(()) = wishes.recv() => Event::Prepare,
                 () = async { sleep_until(wake.unwrap()).await }, if wake.is_some() => Event::Tick,
             };
             running &= event != Event::Stop;

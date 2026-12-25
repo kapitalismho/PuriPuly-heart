@@ -651,7 +651,7 @@ impl Runtime for Parts {
         let plan = Plan::new(&self.settings(), channel, &self.secrets).await;
         let probed = listening::probe(&self.tools, channel, &plan, &sound, rate).await?;
         Ok(Recognized {
-            provider: plan.hearer.provider().into(),
+            provider: probed.provider,
             samples: probed.samples,
             rate: puripuly_base::speech::RATE as u32,
             text_found: probed.text_found,

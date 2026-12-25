@@ -11,20 +11,24 @@ use crate::TransportError;
 const INTERNET_SETTINGS: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
 
 pub(crate) const INVALID_TLS: &str = "invalid_tls_configuration";
+const CLOSED_DOOR: &str = "http://127.0.0.1:0";
 const INVALID_PROXY: &str = "invalid_proxy_configuration";
 const UNSUPPORTED_PROXY: &str = "unsupported_proxy_configuration";
 
 pub fn proxy_for(target: &Url) -> Result<Option<Url>, TransportError> {
-    let variables = std::env::vars_os().filter_map(|(name, value)| {
-        let name = name.into_string().ok()?;
-        Some((name, value.to_string_lossy().into_owned()))
-    });
-    Environment::read(variables).proxy_for(target, SystemProxies::read)
+    Proxies::now().proxy_for(target)
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) struct Proxies {
+    environment: Environment,
+    system: SystemProxies,
+}
+
+#[derive(Clone, PartialEq)]
 struct Environment(BTreeMap<String, String>);
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 struct SystemProxies {
     proxies: BTreeMap<String, String>,
     bypass: String,
@@ -45,20 +49,37 @@ impl Environment {
         });
         Self(proxies.collect())
     }
+}
 
-    fn proxy_for(
-        &self,
-        target: &Url,
-        system: impl FnOnce() -> SystemProxies,
-    ) -> Result<Option<Url>, TransportError> {
+impl Proxies {
+    pub(crate) fn now() -> Self {
+        let variables = std::env::vars_os().filter_map(|(name, value)| {
+            let name = name.into_string().ok()?;
+            Some((name, value.to_string_lossy().into_owned()))
+        });
+        Self {
+            environment: Environment::read(variables),
+            system: SystemProxies::read(),
+        }
+    }
+
+    pub(crate) fn door_to(&self, target: &Url) -> Option<Url> {
+        self.proxy_for(target)
+            .unwrap_or_else(|_| Some(Url::parse(CLOSED_DOOR).expect("a constant address")))
+    }
+
+    fn proxy_for(&self, target: &Url) -> Result<Option<Url>, TransportError> {
+        let Self {
+            environment: Environment(variables),
+            system,
+        } = self;
         let host = target
             .host_str()
             .unwrap_or_default()
             .trim_matches(['[', ']'])
             .to_lowercase();
         let port = target.port_or_known_default().unwrap_or_default();
-        if self
-            .0
+        if variables
             .get("no")
             .is_some_and(|excluded| excludes(excluded, &host, port))
         {
@@ -66,11 +87,10 @@ impl Environment {
         }
         let chosen = [target.scheme(), "all"]
             .into_iter()
-            .find_map(|scheme| self.0.get(scheme));
+            .find_map(|scheme| variables.get(scheme));
         if let Some(proxy) = chosen {
             return usable(proxy).map(Some);
         }
-        let system = system();
         let chosen = [target.scheme(), "all"]
             .into_iter()
             .find_map(|scheme| system.proxies.get(scheme));
@@ -107,14 +127,28 @@ fn excludes(excluded: &str, host: &str, port: u16) -> bool {
 
 fn usable(proxy: &str) -> Result<Url, TransportError> {
     let url = Url::parse(proxy).map_err(|_| TransportError::Misconfigured(INVALID_PROXY))?;
+    let is_address = url.has_host() && http::Uri::try_from(url.as_str()).is_ok();
     match url.scheme() {
-        "http" | "https" | "socks5" | "socks5h" if url.host_str().is_none_or(str::is_empty) => {
+        "http" | "https" | "socks5" | "socks5h" if !is_address => {
             Err(TransportError::Misconfigured(INVALID_PROXY))
         }
         "http" | "https" | "socks5h" => Ok(url),
         "socks5" => Url::parse(&format!("socks5h{}", &url.as_str()["socks5".len()..]))
             .map_err(|_| TransportError::Misconfigured(INVALID_PROXY)),
         _ => Err(TransportError::Misconfigured(UNSUPPORTED_PROXY)),
+    }
+}
+
+#[cfg(test)]
+impl Proxies {
+    pub(crate) fn of_windows(server: &str) -> Self {
+        Self {
+            environment: Environment::read(std::iter::empty()),
+            system: SystemProxies {
+                proxies: SystemProxies::parse(server),
+                bypass: String::new(),
+            },
+        }
     }
 }
 
@@ -253,11 +287,14 @@ mod tests {
     }
 
     fn chosen(environment: &Environment, server: &str, bypass: &str, target: &str) -> String {
-        let system = || SystemProxies {
-            proxies: SystemProxies::parse(server),
-            bypass: bypass.to_owned(),
+        let proxies = Proxies {
+            environment: environment.clone(),
+            system: SystemProxies {
+                proxies: SystemProxies::parse(server),
+                bypass: bypass.to_owned(),
+            },
         };
-        match environment.proxy_for(&target.parse().unwrap(), system) {
+        match proxies.proxy_for(&target.parse().unwrap()) {
             Ok(None) => "direct".to_owned(),
             Ok(Some(proxy)) => proxy.to_string(),
             Err(error) => error.reason().to_owned(),

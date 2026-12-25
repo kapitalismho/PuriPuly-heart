@@ -120,8 +120,8 @@ pub async fn say_copied(
     while let Some(report) = reports.recv().await {
         match report {
             ClipboardReport::Line(line) => {
-                if !contains_invitation(&line) {
-                    turns.submit(TypedLine::copied(&line)).await;
+                if let Some(line) = to_translate(&line) {
+                    turns.submit(Some(line)).await;
                 }
             }
             ClipboardReport::Failed(failure) => {
@@ -129,6 +129,11 @@ pub async fn say_copied(
             }
         }
     }
+}
+
+fn to_translate(copied: &str) -> Option<TypedLine> {
+    let line = TypedLine::copied(copied)?;
+    (!contains_invitation(copied)).then_some(line)
 }
 
 fn warn(failures: &Failures, failure: &Failure) {
@@ -140,4 +145,19 @@ fn warn(failures: &Failures, failure: &Failure) {
             ..Circumstances::default()
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::to_translate;
+
+    #[test]
+    fn a_copied_invitation_is_not_translated() {
+        let values = include_str!("../../../../../protocol/values/link/invitations.json");
+        let values: serde_json::Value = serde_json::from_str(values).unwrap();
+        let code = values["code"].as_str().unwrap();
+        assert!(to_translate("Nice to meet you").is_some());
+        assert!(to_translate(code).is_none());
+        assert!(to_translate(&format!("Join me: {code} !")).is_none());
+    }
 }

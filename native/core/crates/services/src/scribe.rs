@@ -25,7 +25,7 @@ const MODEL: &str = "scribe_v3_live";
 const MOST_TERMS: usize = 50;
 const LONGEST_TERM: usize = 20;
 const CONNECTING: Duration = Duration::from_secs(10);
-const FAREWELL: Duration = Duration::from_secs(5);
+const FAREWELL: Duration = Duration::from_secs(1);
 
 pub struct Scribe {
     http: HttpClients,

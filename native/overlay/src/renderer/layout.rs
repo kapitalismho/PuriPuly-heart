@@ -1052,30 +1052,6 @@ impl DirectWriteLayoutEngine {
         }
     }
 
-    pub(crate) fn ellipsize_single_line(
-        &self,
-        policy: &CaptionLayoutPolicy,
-        text: &str,
-        max_width_px: f32,
-        font_size_px: f32,
-    ) -> Result<String, crate::renderer::CaptionRenderError> {
-        let style = self.resolve_text_style(policy, None, text);
-        let measured = self
-            .measure_centered_line_for_resolved_style(
-                policy,
-                &style,
-                text,
-                max_width_px,
-                font_size_px,
-            )
-            .map_err(|error| crate::renderer::CaptionRenderError::from_windows("draw", error))?;
-        if measured.width_px <= max_width_px {
-            return Ok(text.to_string());
-        }
-        self.ellipsize_text(policy, &style, text, max_width_px, font_size_px)
-            .map_err(|error| crate::renderer::CaptionRenderError::from_windows("draw", error))
-    }
-
     fn wrap_primary_text(
         &self,
         policy: &CaptionLayoutPolicy,

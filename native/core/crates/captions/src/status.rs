@@ -205,6 +205,8 @@ macro_rules! causes {
         pub enum Cause { $($name),* }
 
         impl Cause {
+            pub const ALL: &[Self] = &[$(Self::$name),*];
+
             pub fn parse(code: &str) -> Self {
                 match code {
                     $($code => Self::$name,)*
@@ -240,17 +242,11 @@ causes! {
     GpuReadinessCancelled = "gpu_readiness_cancelled",
     GpuQueryFailed = "gpu_query_failed",
     GpuStalled = "gpu_stalled",
-    RuntimeDisconnected = "runtime_disconnected",
     WindowConfigurationFailed = "window_configuration_failed",
     NativeAcceptanceTimeout = "native_acceptance_timeout",
-    NativeOwnerUnresponsive = "native_owner_unresponsive",
-    UnsupportedBinary = "unsupported_binary",
     TerminationUnconfirmed = "termination_unconfirmed",
     WindowRevealLost = "window_reveal_lost",
-    WindowBoundsFailed = "window_bounds_failed",
-    RuntimeControlInvalid = "runtime_control_invalid",
     RuntimeCrashed = "runtime_crashed",
-    ShutdownCleanupFailed = "shutdown_cleanup_failed",
     Unknown = "unknown",
 }
 
@@ -263,11 +259,8 @@ impl Cause {
             | Self::StaleOverlayBuild
             | Self::VendoredOpenVrMissing
             | Self::PackagedOpenVrMissing
-            | Self::OpenVrHashMismatch
-            | Self::UnsupportedBinary => FailureCategory::Configuration,
-            Self::StartupTimeout
-            | Self::NativeAcceptanceTimeout
-            | Self::NativeOwnerUnresponsive => FailureCategory::Timeout,
+            | Self::OpenVrHashMismatch => FailureCategory::Configuration,
+            Self::StartupTimeout | Self::NativeAcceptanceTimeout => FailureCategory::Timeout,
             Self::SteamVrNotInstalled | Self::SteamVrNotRunning | Self::HmdNotFound => {
                 FailureCategory::Unavailable
             }
@@ -332,4 +325,19 @@ pub enum Guide {
     None,
     Pending,
     Ready(Arc<[ReadingSpan]>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_cause_has_a_text() {
+        let texts = include_str!("../../../../../src/puripuly_heart/data/i18n/en.json");
+        let texts: serde_json::Value = serde_json::from_str(texts).unwrap();
+        for cause in Cause::ALL {
+            let key = format!("settings.overlay.failure.{}", cause.as_str());
+            assert!(texts[&key].is_string(), "{key}");
+        }
+    }
 }

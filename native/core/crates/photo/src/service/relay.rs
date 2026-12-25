@@ -272,3 +272,28 @@ fn until_more(headers: &HeaderMap) -> u64 {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Allowance, allowance};
+
+    #[test]
+    fn only_a_possible_allowance_is_believed() {
+        let told = |told: serde_json::Value| allowance(told.as_object().unwrap());
+        let known = |remaining, daily| Some(Allowance { remaining, daily });
+        assert_eq!(told(json!({ "remaining": 0, "allowance": 5 })), known(0, 5));
+        assert_eq!(told(json!({ "remaining": 5, "allowance": 5 })), known(5, 5));
+        for wrong in [
+            json!({ "remaining": 6, "allowance": 5 }),
+            json!({ "remaining": -1, "allowance": 5 }),
+            json!({ "remaining": 0, "allowance": 0 }),
+            json!({ "remaining": 1.5, "allowance": 5 }),
+            json!({ "remaining": true, "allowance": 5 }),
+            json!({ "allowance": 5 }),
+        ] {
+            assert_eq!(told(wrong.clone()), None, "{wrong}");
+        }
+    }
+}

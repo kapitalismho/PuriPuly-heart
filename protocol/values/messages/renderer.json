@@ -152,12 +152,12 @@
         "code": 301
       },
       "cleanup": {
-        "reason": "shutdown_cleanup_failed"
+        "reason": "openvr_failed"
       }
     },
     {
       "type": "failed",
-      "reason": "window_bounds_failed",
+      "reason": "window_reveal_lost",
       "phase": "connected"
     },
     {

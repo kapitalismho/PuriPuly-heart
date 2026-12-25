@@ -171,26 +171,32 @@ async fn a_close_code_says_whether_to_come_again() {
 }
 
 #[tokio::test]
-async fn a_key_is_checked_by_the_first_answer() {
+async fn a_key_is_checked_by_the_first_answer_and_is_good_without_one() {
     let server = StandIn::new().await;
     let endpoint = Url::parse(&format!("ws://127.0.0.1:{}", server.port)).unwrap();
     let http = HttpClients::new();
     let key = Secret::new("test-key");
     for (answer, category) in [
-        (json!({"tokens": []}), None),
+        (Some(json!({"tokens": []})), None),
         (
-            json!({"error_code": 401, "error_message": "no"}),
+            Some(json!({"error_code": 401, "error_message": "no"})),
             Some(FailureCategory::Authentication),
         ),
+        (None, None),
     ] {
         let checking = check(&http, &key, &endpoint);
         let answering = async {
             let mut caller = server.answer().await;
             assert_eq!(caller.read().await["model"], "stt-rt-v6");
-            caller.tell(answer).await;
-            caller.is_left().await;
+            if let Some(answer) = answer {
+                caller.tell(answer).await;
+                caller.is_left().await;
+            } else {
+                tokio::time::pause();
+            }
+            caller
         };
-        let (checked, ()) = tokio::join!(checking, answering);
+        let (checked, _caller) = tokio::join!(checking, answering);
         assert_eq!(checked.err().map(|failure| failure.category), category);
     }
 }

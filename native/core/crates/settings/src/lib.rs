@@ -40,7 +40,9 @@ pub use settle::{
     valid_chatbox_source_format,
 };
 pub use state::*;
-pub use store::{LoadError, Loaded, Loading, SaveError, load, load_with, open, save, ui_locale};
+pub use store::{
+    LoadError, Loaded, Loading, SaveError, load, load_with, open, save, store_telemetry, ui_locale,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("invalid settings value: {0}")]

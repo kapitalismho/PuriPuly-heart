@@ -49,12 +49,6 @@ pub enum ToPhoto {
     ProbeHide { photo_id: String },
     #[serde(rename = "photo_debug_export")]
     DebugExport { photo_id: String, label: String },
-    #[serde(rename = "photo_debug_quiesce")]
-    DebugQuiesce { request_id: String },
-    #[serde(rename = "photo_debug_preview_source")]
-    DebugPreviewSource { photo_id: String },
-    #[serde(rename = "shutdown")]
-    Shutdown,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -104,10 +98,6 @@ pub enum FromPhoto {
     },
     #[serde(rename = "photo_shutdown_complete")]
     ShutdownComplete,
-    #[serde(rename = "photo_debug_quiescent")]
-    DebugQuiescent { request_id: String },
-    #[serde(rename = "photo_debug_wrist_calibrated")]
-    DebugWristCalibrated { calibration: Value },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

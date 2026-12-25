@@ -1,5 +1,4 @@
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
@@ -17,8 +16,7 @@ pub struct ReadingSpan {
     pub scheme: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(from = "WireReadings")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct CaptionReadings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub primary_reading_text: Option<Arc<str>>,
@@ -32,61 +30,6 @@ pub struct CaptionReadings {
     pub primary_reading_eligible: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub secondary_reading_eligible: bool,
-}
-
-#[derive(Deserialize)]
-struct WireReadings {
-    primary_reading_text: Option<serde_json::Value>,
-    secondary_reading_text: Option<serde_json::Value>,
-    primary_readings: Option<serde_json::Value>,
-    secondary_readings: Option<serde_json::Value>,
-    #[serde(default, deserialize_with = "optional_field")]
-    primary_reading_eligible: bool,
-    #[serde(default, deserialize_with = "optional_field")]
-    secondary_reading_eligible: bool,
-}
-
-impl From<WireReadings> for CaptionReadings {
-    fn from(wire: WireReadings) -> Self {
-        let (primary_reading_text, primary_readings, primary_reading_eligible) = decode_role(
-            wire.primary_reading_text,
-            wire.primary_readings,
-            wire.primary_reading_eligible,
-        );
-        let (secondary_reading_text, secondary_readings, secondary_reading_eligible) = decode_role(
-            wire.secondary_reading_text,
-            wire.secondary_readings,
-            wire.secondary_reading_eligible,
-        );
-        Self {
-            primary_reading_text,
-            primary_readings,
-            primary_reading_eligible,
-            secondary_reading_text,
-            secondary_readings,
-            secondary_reading_eligible,
-        }
-    }
-}
-
-fn decode_role(
-    alternate: Option<serde_json::Value>,
-    spans: Option<serde_json::Value>,
-    eligible: bool,
-) -> (Option<Arc<str>>, Option<Arc<[ReadingSpan]>>, bool) {
-    let alternate = alternate.map(serde_json::from_value).transpose();
-    let spans = spans.map(serde_json::from_value).transpose();
-    match (alternate, spans) {
-        (Ok(None), spans) => (None, spans.unwrap_or_default(), eligible),
-        (Ok(text), Ok(spans)) => (text, spans, eligible),
-        _ => (None, None, false),
-    }
-}
-
-fn optional_field<'de, D: Deserializer<'de>, T: Default + DeserializeOwned>(
-    d: D,
-) -> Result<T, D::Error> {
-    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or_default())
 }
 
 impl CaptionReadings {

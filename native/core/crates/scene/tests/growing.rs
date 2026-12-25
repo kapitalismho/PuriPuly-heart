@@ -7,6 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use jiff::{SignedDuration, Zoned};
 use puripuly_scene::{Report, SceneHandle, Setup, Sight, Wanted, start};
+use puripuly_settings::ProcessTarget;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::timeout;
 
@@ -21,6 +22,10 @@ struct Game {
 
 impl Game {
     fn start(program: &Path, logs: &Path, second: i64) -> Result<Self> {
+        Self::start_beside(program, logs, second, Stdio::null())
+    }
+
+    fn start_beside(program: &Path, logs: &Path, second: i64, other: Stdio) -> Result<Self> {
         let now = Zoned::now() + SignedDuration::from_secs(second);
         let name = now.strftime("output_log_%Y-%m-%d_%H-%M-%S.txt").to_string();
         let path = logs.join(name);
@@ -31,7 +36,7 @@ impl Game {
         let process = Command::new(program)
             .stdin(Stdio::piped())
             .stdout(log.try_clone()?)
-            .stderr(Stdio::null())
+            .stderr(other)
             .spawn()?;
         while !fs::read(&path)?.ends_with(b">") {
             std::thread::sleep(Duration::from_millis(20));
@@ -208,5 +213,70 @@ async fn a_growing_log_serves_all_three_uses() -> Result<()> {
     timeout(Duration::from_secs(2), scene.close()).await?;
     ensure!(*scene.people().borrow() == Some(1));
     ensure!(reports.recv().await.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn nobody_is_counted_while_the_log_of_the_game_is_uncertain() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let logs = folder.path().join("logs");
+    fs::create_dir(&logs)?;
+    let program = format!("puripuly-games-{}.exe", std::process::id());
+    let executable = folder.path().join(&program);
+    let shell = std::env::var_os("ComSpec").context("no ComSpec")?;
+    fs::copy(shell, &executable)?;
+    let any = Wanted {
+        room: true,
+        ..Wanted::default()
+    };
+    let chosen = Wanted {
+        program: Some(ProcessTarget::Vrchat(r"c:\games\vrchat.exe".into())),
+        ..any.clone()
+    };
+    let (scene, mut reports) = start(Setup {
+        directory: logs.clone(),
+        program,
+        wanted: any.clone(),
+    })?;
+    let absent = |sight: &Sight| sight.room.is_none() && sight.vrchat_required;
+    room(&mut reports, |sight| !sight.vrchat_required).await?;
+    scene.configure(chosen.clone());
+    room(&mut reports, absent).await?;
+    scene.configure(any.clone());
+    room(&mut reports, |sight| !sight.vrchat_required).await?;
+
+    let private = format!("{ROOM}~private({SELF})");
+    let mut game = Game::start(&executable, &logs, 0)?;
+    game.enter(&private, &[("Self", SELF), ("Peer", PEER)])?;
+    room(&mut reports, |sight| sight.room.is_some()).await?;
+    scene.configure(chosen);
+    room(&mut reports, absent).await?;
+    scene.configure(any);
+    room(&mut reports, |sight| sight.room.is_some()).await?;
+
+    let mut second = Game::start(&executable, &logs, 2)?;
+    room(&mut reports, absent).await?;
+    second.enter(&private, &[("Self", SELF)])?;
+    people(&scene, Some(1)).await?;
+    while let Ok(report) = reports.try_recv() {
+        ensure!(!matches!(report, Report::Room(Sight { room: Some(_), .. })));
+    }
+    drop(second);
+    room(&mut reports, |sight| sight.room.is_some()).await?;
+    drop(game);
+    room(&mut reports, |sight| !sight.vrchat_required).await?;
+
+    let name = Zoned::now() + SignedDuration::from_secs(3);
+    let name = name
+        .strftime("output_log_%Y-%m-%d_%H-%M-%S.txt")
+        .to_string();
+    let other = File::create_new(logs.join(name))?;
+    let mut game = Game::start_beside(&executable, &logs, 5, other.into())?;
+    game.enter(&private, &[("Self", SELF), ("Peer", PEER)])?;
+    people(&scene, Some(2)).await?;
+    while let Ok(report) = reports.try_recv() {
+        ensure!(!matches!(report, Report::Room(Sight { room: Some(_), .. })));
+    }
+    timeout(Duration::from_secs(2), scene.close()).await?;
     Ok(())
 }

@@ -362,5 +362,6 @@ async fn a_muted_microphone_lets_the_server_finish_and_leave() {
 #[tokio::test]
 async fn listen_opens_its_session_before_the_first_sound() {
     let talk = Talk::on(Channel::Peer, &["ko"]).await;
+    talk.direct.prepare();
     assert_eq!(talk.call().await.target, "ko");
 }

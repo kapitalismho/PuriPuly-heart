@@ -232,20 +232,13 @@ fn failed_surface_creation_does_not_shutdown_other_live_surface() {
 }
 
 #[test]
-fn diagnostic_surfaces_share_session_and_partial_creation_cleans_every_owned_handle() {
-    use crate::photo::manifest::PhotoManifest;
+fn photo_surfaces_share_session_and_partial_creation_cleans_every_owned_handle() {
     use crate::photo::runtime::PhotoOpenVrSurfaces;
-    let manifest: PhotoManifest = serde_json::from_value(serde_json::json!({
-        "protocol_version":crate::photo::manifest::PHOTO_PROTOCOL_VERSION, "role":"photo", "bridge_url":"ws://127.0.0.1:12345",
-        "session_token":"synthetic", "instance_id":"11111111-1111-4111-8111-111111111111",
-        "generation":1, "backend":"openvr", "image":{"debug_controls":true},
-        "interaction":{"debug_grab_volume":true,"debug_case_label":"Radius 12 cm\nPosition B fixed"}
-    })).unwrap();
-    for fail_at in [None, Some(4), Some(6), Some(7)] {
+    for fail_at in [None, Some(1), Some(2), Some(3)] {
         CALLS.with(|calls| *calls.borrow_mut() = Calls { fail_create_at: fail_at, ..Default::default() });
         let mut api = api();
         let session = session(&mut api);
-        let surfaces = PhotoOpenVrSurfaces::in_session(&manifest.setup(), session);
+        let surfaces = PhotoOpenVrSurfaces::in_session(session);
         if fail_at.is_some() {
             assert!(surfaces.is_err());
         } else {
@@ -256,8 +249,7 @@ fn diagnostic_surfaces_share_session_and_partial_creation_cleans_every_owned_han
                 let calls = calls.borrow();
                 assert_eq!(calls.shutdowns, 0);
                 assert_eq!(calls.keys.iter().collect::<std::collections::HashSet<_>>().len(), calls.keys.len());
-                assert!(calls.destroyed.contains(&1) && calls.destroyed.contains(&2));
-                assert!(!calls.destroyed.contains(&3));
+                assert_eq!(calls.destroyed, [1, 2, 3]);
             });
             drop(surfaces);
         }
@@ -503,7 +495,8 @@ fn legacy_grip_poses_and_haptic_hands_resolve_roles_fresh_and_fail_closed() {
 
 #[test]
 fn missing_invalid_or_replaced_handgrips_cancel_and_require_fresh_ready_grip() {
-    use crate::photo::interaction::{PhotoInteraction, TemporaryInteractionConfig, IDENTITY};
+    use crate::photo::calibration::{WristCalibration, WristReference};
+    use crate::photo::interaction::{compose, inverse, PhotoInteraction, InteractionConfig, IDENTITY};
     use crate::photo::state::Photo;
     use std::time::{Duration, Instant};
     for interruption in [
@@ -539,8 +532,16 @@ fn missing_invalid_or_replaced_handgrips_cancel_and_require_fresh_ready_grip() {
         let start = Instant::now();
         let mut wrist_base = IDENTITY;
         wrist_base[2][3] = -0.03;
-        let mut interaction = PhotoInteraction::new(TemporaryInteractionConfig {
-            wrist_transform: Some(wrist_base),
+        let handgrip = session.legacy_input().unwrap().right_handgrip;
+        let mut interaction = PhotoInteraction::new(InteractionConfig {
+            wrist_calibration: Some(WristCalibration {
+                transform: compose(inverse(handgrip), wrist_base),
+                reference: WristReference {
+                    model: "synthetic".into(),
+                    serial: "synthetic".into(),
+                    handgrip_transform: handgrip,
+                },
+            }),
             ..Default::default()
         });
         interaction.snapshot(Some(&photo), start, 1000);
@@ -607,7 +608,7 @@ fn missing_invalid_or_replaced_handgrips_cancel_and_require_fresh_ready_grip() {
         step(760);
         LEGACY.with(|calls| calls.borrow_mut().grip = true);
         assert!(step(770).grab, "{interruption}");
-        LEGACY.with(|calls| calls.borrow_mut().interaction_distance = Some(0.121));
+        LEGACY.with(|calls| calls.borrow_mut().interaction_distance = Some(0.3));
         assert!(step(790).pull, "{interruption}");
     }
 }

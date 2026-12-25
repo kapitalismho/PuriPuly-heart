@@ -304,6 +304,7 @@ impl Machine {
             ticket: None,
             archive: Arc::default(),
             made: None,
+            displayed: false,
             clicked: false,
         });
         result

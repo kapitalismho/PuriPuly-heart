@@ -530,6 +530,67 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_does_not_see_other_settings_of_the_user() {
+        let hostile = [
+            "LLAMA_ARG_CTX_SIZE",
+            "CUDA_VISIBLE_DEVICES",
+            "GGML_CUDA_NO_PINNED",
+            "GGML_VK_VISIBLE_DEVICES",
+            "HF_TOKEN",
+            "GGML_BACKEND_PATH",
+            "TRANSCRIBE_BACKENDS",
+            CUDA_FOLDER,
+            "APPDATA",
+            "PROGRAMDATA",
+        ];
+        for name in hostile.into_iter().chain(["PURIPULY_KEPT"]) {
+            unsafe { std::env::set_var(name, "1") };
+        }
+        let system = std::env::var("SystemRoot").unwrap();
+        let program = Path::new(r"C:\app\worker.exe");
+        for cuda in [None, Some(Path::new(r"C:\cuda"))] {
+            let command = command(program, Vec::new(), cuda);
+            let changed: std::collections::BTreeMap<_, _> = command
+                .as_std()
+                .get_envs()
+                .map(|(name, value)| {
+                    let value = value.map(|value| value.to_string_lossy().into_owned());
+                    (name.to_string_lossy().to_uppercase(), value)
+                })
+                .collect();
+            for name in hostile {
+                let folder = cuda.filter(|_| name == CUDA_FOLDER);
+                let folder = folder.map(|folder| folder.display().to_string());
+                assert_eq!(changed[name], folder, "{name}");
+            }
+            assert!(!changed.contains_key("PURIPULY_KEPT"));
+            let first = if cuda.is_some() { r"C:\cuda;" } else { "" };
+            let path = format!(r"{first}C:\app;{system}\System32;{system}");
+            assert_eq!(changed["PATH"], Some(path));
+        }
+    }
+
+    #[test]
+    fn kanaria_is_started_with_these_arguments() {
+        for with_words in [false, true] {
+            let program = Path::new(r"C:\app\worker.exe");
+            let arguments = kanaria_arguments(Path::new(r"C:\model"), program, with_words);
+            let mut expected = vec![
+                "--model-dir",
+                r"C:\model",
+                "--ort-dylib",
+                r"C:\app\onnxruntime.dll",
+                "--threads",
+                "2",
+                "--beam-size",
+                "4",
+            ];
+            expected.extend(with_words.then_some("--await-hotwords"));
+            assert_eq!(arguments, expected);
+        }
+    }
+
+    #[test]
     fn kanaria_is_understood() {
         assert!(matches!(
             from_kanaria(r#"{"event":"ready","protocol":1,"pid":4,"hotwords":{"accepted":2,"rejected":1}}"#),
@@ -562,6 +623,20 @@ mod tests {
             text(&load),
             r#"{"load":{"model":"m.gguf","backend":"cpu","device":"cpu","threads":2,"channel":"self"}}"#
         );
+        for (language, said) in [(Some("ja"), r#""ja""#), (None, "null")] {
+            let recognize = ToSpeech::Recognize {
+                id: 3,
+                channel: "peer",
+                language,
+                samples: 16,
+            };
+            assert_eq!(
+                text(&recognize),
+                format!(
+                    r#"{{"recognize":{{"id":3,"channel":"peer","language":{said},"samples":16}}}}"#
+                )
+            );
+        }
         assert_eq!(text(&ToSpeech::Look {}), r#"{"look":{}}"#);
         assert_eq!(text(&ToSpeech::Cancel { id: 7 }), r#"{"cancel":{"id":7}}"#);
         assert_eq!(

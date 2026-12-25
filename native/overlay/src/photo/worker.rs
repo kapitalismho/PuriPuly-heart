@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::image::{PhotoImageOutput, PhotoImageResult, PhotoImageWorker, PreparationStage, SourcePixels};
-use super::manifest::{PhotoError, PhotoImageConfig};
+use super::setup::{PhotoError, PhotoImageConfig};
 use super::prepare::recover_original;
 use super::processing::balloons::{paper_spots, printed_balloon, PaperSpot};
 use super::processing::{

@@ -1,40 +1,17 @@
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{ChildStderr, ChildStdin, Command, Stdio};
+use std::sync::mpsc;
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
 use puripuly_heart_overlay::photo::image::{
     PhotoImageBoundary, PhotoImageOutput, PhotoImageResult, PreparationStage,
 };
-use puripuly_heart_overlay::photo::manifest::{PhotoBackend, PhotoError, PhotoManifest};
-use puripuly_heart_overlay::photo::runtime::surface_identity;
+use puripuly_heart_overlay::photo::setup::PhotoError;
 use puripuly_heart_overlay::photo::state::{
     LayoutHint, Photo, PhotoBlock, PhotoImage, PhotoPhase, PhotoPreparation, PhotoState,
     SnapshotAdmission,
 };
 use serde_json::{json, Value};
-use tokio::net::{TcpListener, TcpStream};
-use tokio_tungstenite::{
-    accept_hdr_async,
-    tungstenite::{
-        handshake::server::{Callback, ErrorResponse, Request, Response},
-        Message,
-    },
-    WebSocketStream,
-};
-
-fn manifest() -> PhotoManifest {
-    PhotoManifest {
-        protocol_version: puripuly_heart_overlay::photo::manifest::PHOTO_PROTOCOL_VERSION,
-        role: "photo".into(),
-        bridge_url: "ws://127.0.0.1:12345".into(),
-        session_token: "isolated-synthetic-token".into(),
-        instance_id: "11111111-1111-4111-8111-111111111111".into(),
-        generation: 1,
-        backend: PhotoBackend::Probe,
-        image: Default::default(),
-        interaction: Default::default(),
-    }
-}
-
 fn photo() -> Photo {
     Photo {
         photo_id: "synthetic-photo-a".into(),
@@ -80,61 +57,6 @@ fn block(id: u64) -> PhotoBlock {
         font: Default::default(),
         translation: "가\n나".into(),
     }
-}
-
-#[test]
-fn photo_manifest_and_startup_contract_are_role_specific() {
-    let mut config = manifest();
-    assert_eq!(config.validate(), Ok(()));
-    for address in [
-        "ws://example.com:123",
-        "wss://127.0.0.1:123",
-        "ws://127.0.0.1:0",
-        "ws://127.0.0.1:123/private",
-    ] {
-        config.bridge_url = address.into();
-        assert_eq!(config.validate(), Err(PhotoError::Manifest));
-    }
-    config = manifest();
-    config.role = "caption".into();
-    assert_eq!(config.validate(), Err(PhotoError::Manifest));
-    let photo = surface_identity(&manifest().setup(), "photo");
-    let icon = surface_identity(&manifest().setup(), "icon");
-    assert_ne!(photo, icon);
-    assert!(photo.contains(&format!(".p{}.", std::process::id())));
-    config = manifest();
-    config.generation = 2;
-    assert_ne!(photo, surface_identity(&config.setup(), "photo"));
-}
-
-#[test]
-fn experiment_manifest_validates_points_labels_and_debug_authority() {
-    let mut config = manifest();
-    config.interaction.wrist_handgrip_point_m = Some([0.0, 0.04373328, 0.01863404]);
-    assert_eq!(config.validate(), Ok(()));
-    config.interaction.wrist_transform = Some(puripuly_heart_overlay::photo::interaction::IDENTITY);
-    assert_eq!(config.validate(), Err(PhotoError::Manifest));
-    config.interaction.wrist_transform = None;
-    config.interaction.wrist_handgrip_point_m = Some([0.0, f32::INFINITY, 0.0]);
-    assert_eq!(config.validate(), Err(PhotoError::Manifest));
-    config.interaction.wrist_handgrip_point_m = None;
-    config.interaction.debug_grab_volume = true;
-    assert_eq!(config.validate(), Err(PhotoError::Manifest));
-    config.image.debug_controls = true;
-    assert_eq!(config.validate(), Ok(()));
-    for label in ["", "one\ntwo\nthree", "one\n", "\ntwo", "tab\t", "bad\r", "한글", "\u{7f}"] {
-        config.interaction.debug_case_label = Some(label.into());
-        assert_eq!(config.validate(), Err(PhotoError::Manifest), "{label:?}");
-    }
-    config.interaction.debug_case_label = Some("a".repeat(129));
-    assert_eq!(config.validate(), Err(PhotoError::Manifest));
-    for label in ["a".repeat(128), "Position A\nGrab 8 cm fixed".into()] {
-        config.interaction.debug_case_label = Some(label);
-        assert_eq!(config.validate(), Ok(()));
-    }
-    config.interaction.debug_grab_volume = false;
-    config.image.debug_controls = false;
-    assert_eq!(config.validate(), Err(PhotoError::Manifest));
 }
 
 #[test]
@@ -310,37 +232,6 @@ async fn asynchronous_image_boundary_coalesces_full_inputs_and_rejects_stale_res
         .is_err());
 }
 
-async fn receive(socket: &mut WebSocketStream<TcpStream>) -> Value {
-    loop {
-        let message = tokio::time::timeout(Duration::from_secs(10), socket.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        if let Message::Text(text) = message {
-            let value: Value = serde_json::from_str(&text).unwrap();
-            if value["type"] == "photo_image_timing" {
-                assert_eq!(value.as_object().unwrap().len(), 6);
-                assert!(matches!(
-                    value["stage"].as_str(),
-                    Some("mask" | "erase" | "typeset" | "roi_upload" | "compose_gpu")
-                ));
-                let duration = value["duration_ms"].as_f64().unwrap();
-                assert!(duration.is_finite() && duration >= 0.0);
-                continue;
-            }
-            return value;
-        }
-    }
-}
-
-async fn send(socket: &mut WebSocketStream<TcpStream>, value: Value) {
-    socket
-        .send(Message::Text(value.to_string().into()))
-        .await
-        .unwrap();
-}
-
 struct ChildGuard(std::process::Child);
 impl Drop for ChildGuard {
     fn drop(&mut self) {
@@ -349,232 +240,136 @@ impl Drop for ChildGuard {
     }
 }
 
-struct RequireLayoutSupport;
+struct Pipe {
+    input: Option<ChildStdin>,
+    said: mpsc::Receiver<Value>,
+}
 
-impl Callback for RequireLayoutSupport {
-    fn on_request(self, request: &Request, response: Response) -> Result<Response, ErrorResponse> {
-        assert_eq!(request.headers()["x-puripuly-photo-layout"], "1");
-        Ok(response)
+impl Pipe {
+    fn send(&mut self, message: Value) {
+        writeln!(self.input.as_mut().unwrap(), "{message}").unwrap();
+    }
+
+    fn receive(&mut self) -> Value {
+        loop {
+            let value = self.said.recv_timeout(Duration::from_secs(10)).unwrap();
+            if value["type"] != "photo_image_timing" {
+                return value;
+            }
+            assert_eq!(value.as_object().unwrap().len(), 6);
+            assert!(matches!(
+                value["stage"].as_str(),
+                Some("mask" | "erase" | "typeset" | "roi_upload" | "compose_gpu")
+            ));
+            let duration = value["duration_ms"].as_f64().unwrap();
+            assert!(duration.is_finite() && duration >= 0.0);
+        }
+    }
+
+    fn leave(&mut self) {
+        self.input = None;
     }
 }
 
-async fn start_child(
-    config: &PhotoManifest,
-    name: &str,
-) -> (ChildGuard, WebSocketStream<TcpStream>, std::path::PathBuf) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let directory =
-        std::env::temp_dir().join(format!("puri339-native-{}-{name}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
-    let path = directory.join("launch.json");
-    let document = json!({
-        "protocol_version": config.protocol_version, "role": config.role,
-        "bridge_url": format!("ws://{}", listener.local_addr().unwrap()), "session_token": config.session_token,
-        "instance_id": config.instance_id, "generation": config.generation, "backend": config.backend,
-        "image": config.image,
-        "interaction": config.interaction,
-    });
-    std::fs::write(&path, document.to_string()).unwrap();
-    let child = ChildGuard(
-        std::process::Command::new(env!("CARGO_BIN_EXE_PuriPulyHeartOverlay"))
-            .args(["--role", "photo", "--config"])
-            .arg(&path)
+fn start(backend: &str) -> Value {
+    json!({
+        "type": "start", "contract": 1, "backend": backend, "model": "not-needed.onnx",
+        "runtime": "not-needed.dll", "wrist_calibration": {"broken": true},
+    })
+}
+
+fn start_child(start: Value) -> (ChildGuard, Pipe, ChildStderr) {
+    let mut child = ChildGuard(
+        Command::new(env!("CARGO_BIN_EXE_PuriPulyHeartOverlay"))
+            .args(["--role", "photo"])
             .env(
                 "PURIPULY_OVERLAY_QUIET_TAIL_PROFILE",
                 "invalid-caption-only-setting",
             )
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap(),
     );
-    let (stream, _) = tokio::time::timeout(Duration::from_secs(10), listener.accept())
-        .await
-        .unwrap()
-        .unwrap();
-    let socket = accept_hdr_async(stream, RequireLayoutSupport)
-        .await
-        .unwrap();
-    (child, socket, directory)
+    let output = BufReader::new(child.0.stdout.take().unwrap());
+    let (sender, said) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in output.lines() {
+            let _ = sender.send(serde_json::from_str(&line.unwrap()).unwrap());
+        }
+    });
+    let mut pipe = Pipe {
+        input: child.0.stdin.take(),
+        said,
+    };
+    pipe.send(start);
+    let stderr = child.0.stderr.take().unwrap();
+    (child, pipe, stderr)
+}
+
+fn test_directory(name: &str) -> std::path::PathBuf {
+    let directory =
+        std::env::temp_dir().join(format!("puri339-native-{}-{name}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    directory
 }
 
 #[test]
-fn the_photo_process_talks_over_its_pipes_and_leaves_when_its_input_closes() {
-    use std::io::{BufRead, BufReader, Write};
-    let mut child = ChildGuard(
-        std::process::Command::new(env!("CARGO_BIN_EXE_PuriPulyHeartOverlay"))
-            .args(["--role", "photo"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
-    let mut input = child.0.stdin.take().unwrap();
-    let mut answers = BufReader::new(child.0.stdout.take().unwrap()).lines();
-    let mut next = || serde_json::from_str::<Value>(&answers.next().unwrap().unwrap()).unwrap();
-    let mut finished = requested();
-    finished.blocks = vec![block(0)];
-    finished.phase = PhotoPhase::Completed;
-    for message in [
-        json!({"type":"start","contract":1,"backend":"probe","model":"m","runtime":"r","wrist_calibration":{"broken":true}}),
-        json!({"type":"photo_snapshot","revision":1,"photo":photo()}),
-        json!({"type":"photo_probe_pull","photo_id":"synthetic-photo-a","event_id":"pull-1"}),
-        json!({"type":"photo_snapshot","revision":2,"photo":finished}),
-        json!({"type":"photo_probe_hide","photo_id":"synthetic-photo-a"}),
-    ] {
-        writeln!(input, "{message}").unwrap();
-    }
-    assert_eq!(next()["type"], "photo_state_received");
-    assert_eq!(next(), json!({"type":"photo_ready"}));
-    let pull = json!({"type":"photo_pull","photo_id":"synthetic-photo-a","event_id":"pull-1"});
-    assert_eq!(next(), pull);
-    assert_eq!(next()["block_count"], 1);
-    assert_eq!(next(), json!({"type":"photo_hidden","photo_id":"synthetic-photo-a"}));
-    drop(input);
-    assert_eq!(next(), json!({"type":"photo_shutdown_complete"}));
-    assert!(child.0.wait().unwrap().success());
-}
-
-#[tokio::test]
-async fn actual_photo_process_authenticates_accumulates_pulls_replays_and_exits() {
-    let mut config = manifest();
-    let mut first_pid = 0;
+fn actual_photo_process_accumulates_pulls_replays_and_exits() {
     let mut retained = requested();
     retained.blocks = vec![block(0), block(1)];
     retained.blocks[0].layout = LayoutHint::Center;
     retained.phase = PhotoPhase::Completed;
     retained.first_block_drawn = true;
-    for run in 0..2 {
-        config.generation += run;
-        if run == 1 {
-            config.instance_id = "22222222-2222-4222-8222-222222222222".into();
-        }
-        let (mut child, mut socket, directory) =
-            start_child(&config, &format!("smoke-{run}")).await;
-        let pid = child.0.id();
-        if run == 0 {
-            first_pid = pid;
-        } else {
-            assert_ne!(pid, first_pid);
-        }
-        let auth = receive(&mut socket).await;
+    for initial in [photo(), retained.clone()] {
+        let (mut child, mut pipe, _stderr) = start_child(start("probe"));
+        pipe.send(json!({"type":"photo_snapshot","revision":1,"photo":initial}));
         assert_eq!(
-            auth,
-            json!({"type":"photo_auth","protocol_version":config.protocol_version,"role":"photo","session_token":config.session_token,"instance_id":config.instance_id,"generation":config.generation})
-        );
-        let initial = if run == 0 { photo() } else { retained.clone() };
-        send(
-            &mut socket,
-            json!({"type":"photo_snapshot","revision":1,"photo":initial}),
-        )
-        .await;
-        assert_eq!(
-            receive(&mut socket).await,
+            pipe.receive(),
             json!({"type":"photo_state_received","photo_id":"synthetic-photo-a","attempt_id":initial.attempt_id,"revision":1,"block_count":initial.blocks.len()})
         );
-        assert_eq!(receive(&mut socket).await, json!({"type":"photo_ready"}));
-        send(
-            &mut socket,
-            json!({"type":"photo_probe_pull","photo_id":"wrong-photo","event_id":"wrong"}),
-        )
-        .await;
-        send(
-            &mut socket,
-            json!({"type":"photo_probe_pull","photo_id":"synthetic-photo-a","event_id":"pull-1"}),
-        )
-        .await;
+        assert_eq!(pipe.receive(), json!({"type":"photo_ready"}));
+        let pull = json!({"type":"photo_pull","photo_id":"synthetic-photo-a","event_id":"pull-1"});
+        for (photo_id, event_id) in [
+            ("wrong-photo", "wrong"),
+            ("synthetic-photo-a", "pull-1"),
+            ("synthetic-photo-a", "pull-1"),
+        ] {
+            pipe.send(json!({"type":"photo_probe_pull","photo_id":photo_id,"event_id":event_id}));
+        }
+        assert_eq!(pipe.receive(), pull);
+        pipe.send(json!({"type":"photo_snapshot","revision":2,"photo":retained}));
+        assert_eq!(pipe.receive()["block_count"], 2);
+        pipe.send(json!({"type":"photo_snapshot","revision":1,"photo":null}));
+        pipe.send(json!({"type":"photo_probe_hide","photo_id":"synthetic-photo-a"}));
         assert_eq!(
-            receive(&mut socket).await,
-            json!({"type":"photo_pull","photo_id":"synthetic-photo-a","event_id":"pull-1"})
-        );
-        send(
-            &mut socket,
-            json!({"type":"photo_probe_pull","photo_id":"synthetic-photo-a","event_id":"pull-1"}),
-        )
-        .await;
-        send(
-            &mut socket,
-            json!({"type":"photo_snapshot","revision":2,"photo":retained}),
-        )
-        .await;
-        assert_eq!(receive(&mut socket).await["block_count"], 2);
-        send(
-            &mut socket,
-            json!({"type":"photo_snapshot","revision":1,"photo":null}),
-        )
-        .await;
-        send(
-            &mut socket,
-            json!({"type":"photo_probe_hide","photo_id":"synthetic-photo-a"}),
-        )
-        .await;
-        assert_eq!(
-            receive(&mut socket).await,
+            pipe.receive(),
             json!({"type":"photo_hidden","photo_id":"synthetic-photo-a"})
         );
-        send(&mut socket, json!({"type":"shutdown"})).await;
-        assert_eq!(
-            receive(&mut socket).await,
-            json!({"type":"photo_shutdown_complete"})
-        );
-        tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                if child.0.try_wait().unwrap().is_some() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
+        pipe.leave();
+        assert_eq!(pipe.receive(), json!({"type":"photo_shutdown_complete"}));
         assert!(child.0.wait().unwrap().success());
-        let mut stdout = String::new();
-        std::io::Read::read_to_string(&mut child.0.stdout.take().unwrap(), &mut stdout).unwrap();
-        let records: Vec<Value> = stdout
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(records.len(), 2);
-        assert_eq!(records[0]["pid"], pid);
-        assert_eq!(records[0]["backend"], "probe");
-        assert_eq!(records[0]["instance_id"], config.instance_id);
-        assert_eq!(records[1]["type"], "photo_shutdown_complete");
-        println!("actual photo child pid={pid} instance={} generation={} backend=probe exit=0 received_blocks=2", config.instance_id, config.generation);
-        std::fs::remove_dir_all(directory).unwrap();
     }
 }
 
-#[tokio::test]
-async fn actual_photo_process_rejects_authentication_and_unknown_messages() {
-    for (name, response) in [
-        ("auth-rejected", json!({"type":"auth_error"})),
-        ("unknown-message", json!({"type":"snapshot","payload":{}})),
+#[test]
+fn actual_photo_process_rejects_another_contract_and_unknown_messages() {
+    let mut other = start("probe");
+    other["contract"] = json!(2);
+    for (first, second, code) in [
+        (other, None, "manifest_invalid"),
+        (start("probe"), Some(json!({"type":"shutdown"})), "protocol_invalid"),
+        (start("probe"), Some(json!({"type":"photo_probe_hide","photo_id":"early"})), "protocol_invalid"),
     ] {
-        let (mut child, mut socket, directory) = start_child(&manifest(), name).await;
-        assert_eq!(receive(&mut socket).await["type"], "photo_auth");
-        send(&mut socket, response).await;
-        tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                if child.0.try_wait().unwrap().is_some() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
+        let (mut child, mut pipe, mut stderr) = start_child(first);
+        if let Some(second) = second {
+            pipe.send(second);
+        }
         assert!(!child.0.wait().unwrap().success());
-        let mut stderr = String::new();
-        std::io::Read::read_to_string(&mut child.0.stderr.take().unwrap(), &mut stderr).unwrap();
-        assert!(!stderr.contains("isolated-synthetic-token"));
-        assert!(!stderr.contains("synthetic-metadata"));
-        assert!(stderr.contains(if name == "auth-rejected" {
-            "authentication_rejected"
-        } else {
-            "protocol_invalid"
-        }));
-        std::fs::remove_dir_all(directory).unwrap();
+        let mut said = String::new();
+        stderr.read_to_string(&mut said).unwrap();
+        assert!(said.contains(code), "{said}");
     }
 }
 
@@ -617,19 +412,15 @@ async fn decoded_source_transfers_once_to_current_attempt_and_drops_on_replaceme
     assert!(original.upgrade().is_none());
 }
 
-#[tokio::test]
-async fn actual_photo_process_settles_retired_and_shutdown_preparations_before_exit() {
+#[test]
+fn actual_photo_process_settles_retired_and_shutdown_preparations_before_exit() {
     for replace in [true, false] {
-        let (mut child, mut socket, directory) = start_child(
-            &manifest(),
-            if replace {
-                "prepare-retired"
-            } else {
-                "prepare-shutdown"
-            },
-        )
-        .await;
-        assert_eq!(receive(&mut socket).await["type"], "photo_auth");
+        let directory = test_directory(if replace {
+            "prepare-retired"
+        } else {
+            "prepare-shutdown"
+        });
+        let (mut child, mut pipe, _stderr) = start_child(start("probe"));
         let source = directory.join("incomplete.png");
         std::fs::write(&source, b"incomplete").unwrap();
         let output = directory.join("output");
@@ -643,54 +434,32 @@ async fn actual_photo_process_settles_retired_and_shutdown_preparations_before_e
         current.expected_file_id = identity.clone();
         current.phase = PhotoPhase::Preparing;
         current.image = None;
-        send(
-            &mut socket,
-            json!({"type":"photo_snapshot","revision":1,"photo":current}),
-        )
-        .await;
-        assert_eq!(receive(&mut socket).await["type"], "photo_state_received");
-        assert_eq!(receive(&mut socket).await["type"], "photo_ready");
-        send(
-            &mut socket,
-            json!({"type":"photo_prepare","photo_id":current.photo_id,"attempt_id":1,
-            "source_path":source,"output_dir":output,"expected_file_id":identity}),
-        )
-        .await;
+        pipe.send(json!({"type":"photo_snapshot","revision":1,"photo":current}));
+        assert_eq!(pipe.receive()["type"], "photo_state_received");
+        assert_eq!(pipe.receive()["type"], "photo_ready");
+        pipe.send(json!({"type":"photo_prepare","photo_id":current.photo_id,"attempt_id":1,
+            "source_path":source,"output_dir":output,"expected_file_id":identity}));
         if replace {
             let mut replacement = photo();
             replacement.photo_id = "replacement".into();
-            send(
-                &mut socket,
-                json!({"type":"photo_snapshot","revision":2,"photo":replacement}),
-            )
-            .await;
-            assert_eq!(receive(&mut socket).await["revision"], 2);
+            pipe.send(json!({"type":"photo_snapshot","revision":2,"photo":replacement}));
+            assert_eq!(pipe.receive()["revision"], 2);
         } else {
-            send(&mut socket, json!({"type":"shutdown"})).await;
+            pipe.leave();
         }
         assert_eq!(
-            receive(&mut socket).await,
+            pipe.receive(),
             json!({"type":"photo_prepare_failed",
             "photo_id":current.photo_id,"attempt_id":1,"code":"preparation_cancelled"})
         );
         assert!(std::fs::read_dir(&output).unwrap().next().is_none());
         if replace {
-            send(&mut socket, json!({"type":"shutdown"})).await;
+            pipe.leave();
         }
         assert_eq!(
-            receive(&mut socket).await,
+            pipe.receive(),
             json!({"type":"photo_shutdown_complete"})
         );
-        tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                if child.0.try_wait().unwrap().is_some() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
         assert!(child.0.wait().unwrap().success());
         std::fs::remove_dir_all(directory).unwrap();
     }
@@ -752,9 +521,7 @@ async fn actual_openvr_hidden_texture_submission_survives_surface_and_child_sess
         compositor::PhotoCompositor, processing::WorkingPhoto, runtime::PhotoOpenVrSurfaces,
     };
     use windows::core::Interface;
-    let mut config = manifest();
-    config.backend = PhotoBackend::Openvr;
-    let mut surfaces = PhotoOpenVrSurfaces::new(&config.setup()).unwrap();
+    let mut surfaces = PhotoOpenVrSurfaces::new().unwrap();
     let adapter = surfaces.photo().unwrap().output_adapter();
     let mut compositor = PhotoCompositor::new(Some(&adapter)).unwrap();
     compositor
@@ -774,65 +541,44 @@ async fn actual_openvr_hidden_texture_submission_survives_surface_and_child_sess
         .unwrap()
         .set_overlay_texture(texture.texture().as_raw())
         .unwrap();
-    let (mut child, mut socket, directory) = start_child(&config, "actual-openvr-session").await;
-    assert_eq!(receive(&mut socket).await["type"], "photo_auth");
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":1,"photo":null}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 1);
-    assert_eq!(receive(&mut socket).await["type"], "photo_ready");
-    send(&mut socket, json!({"type":"shutdown"})).await;
+    let (mut child, mut pipe, _stderr) = start_child(start("openvr"));
+    pipe.send(json!({"type":"photo_snapshot","revision":1,"photo":null}));
+    assert_eq!(pipe.receive()["revision"], 1);
+    assert_eq!(pipe.receive()["type"], "photo_ready");
+    pipe.leave();
     assert_eq!(
-        receive(&mut socket).await["type"],
+        pipe.receive()["type"],
         "photo_shutdown_complete"
     );
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while child.0.try_wait().unwrap().is_none() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
     assert!(child.0.wait().unwrap().success());
     surfaces
         .photo()
         .unwrap()
         .set_overlay_texture(texture.texture().as_raw())
         .unwrap();
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[cfg(windows)]
 async fn actual_native_pipeline() {
-    use std::io::BufRead;
-    let mut config = manifest();
-    config.backend = PhotoBackend::Offscreen;
-    config.image.model_path = Some(
-        std::env::var_os("PURIPULY_PHOTO_MASK_MODEL")
-            .expect("explicit external selected model required")
-            .into(),
-    );
-    config.image.runtime_path = std::env::var_os("PURIPULY_PHOTO_ORT_RUNTIME").map(Into::into);
-    config.image.max_size = [320, 180];
-    config.image.debug_controls = true;
-    let name = "actual-image-pipeline";
-    let root = std::env::temp_dir().join(format!("puri339-native-{}-{name}", std::process::id()));
-    let exports = root.join("exports");
-    config.image.export_dir = Some(exports.clone());
-    let (mut child, mut socket, directory) = start_child(&config, name).await;
+    let directory = test_directory("actual-image-pipeline");
+    let exports = directory.join("exports");
+    let mut start = start("offscreen");
+    start["model"] = std::env::var("PURIPULY_PHOTO_MASK_MODEL")
+        .expect("explicit external selected model required")
+        .into();
+    start["runtime"] = std::env::var("PURIPULY_PHOTO_ORT_RUNTIME")
+        .expect("explicit external ONNX Runtime required")
+        .into();
+    start["export_directory"] = json!(exports);
+    let (mut child, mut pipe, stderr) = start_child(start);
     let (stages, mut stage_receiver) = tokio::sync::mpsc::unbounded_channel();
-    let stdout = child.0.stdout.take().unwrap();
     let reader = std::thread::spawn(move || {
-        for line in std::io::BufReader::new(stdout).lines() {
-            let value: Value = serde_json::from_str(&line.unwrap()).unwrap();
-            if stages.send(value).is_err() {
-                break;
+        for line in BufReader::new(stderr).lines() {
+            if let Ok(value) = serde_json::from_str::<Value>(&line.unwrap()) {
+                let _ = stages.send(value);
             }
         }
     });
-    assert_eq!(receive(&mut socket).await["type"], "photo_auth");
     let mut current = photo();
     current.shutter_unix_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -850,38 +596,26 @@ async fn actual_native_pipeline() {
     current.expected_file_id = puripuly_heart_overlay::photo::prepare::file_identity(
         &std::fs::File::open(&source).unwrap(),
     ).unwrap();
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":1,"photo":current}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 1);
-    assert_eq!(receive(&mut socket).await["type"], "photo_ready");
+    pipe.send(json!({"type":"photo_snapshot","revision":1,"photo":current}));
+    assert_eq!(pipe.receive()["revision"], 1);
+    assert_eq!(pipe.receive()["type"], "photo_ready");
     assert!(!exports.exists());
-    send(
-        &mut socket,
-        json!({"type":"photo_probe_pull","photo_id":current.photo_id,"event_id":"authorized-pull"}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["type"], "photo_pull");
+    pipe.send(json!({"type":"photo_probe_pull","photo_id":current.photo_id,"event_id":"authorized-pull"}));
+    assert_eq!(pipe.receive()["type"], "photo_pull");
     current.attempt_id = 1;
     current.phase = PhotoPhase::Preparing;
     current.visible = false;
     current.offer_open = false;
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":2,"photo":current}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 2);
+    pipe.send(json!({"type":"photo_snapshot","revision":2,"photo":current}));
+    assert_eq!(pipe.receive()["revision"], 2);
     let output = directory.join("prepared");
     std::fs::create_dir(&output).unwrap();
     let identity = puripuly_heart_overlay::photo::prepare::file_identity(
         &std::fs::File::open(&source).unwrap(),
     )
     .unwrap();
-    send(&mut socket,json!({"type":"photo_prepare","photo_id":current.photo_id,"attempt_id":1,"source_path":source,"output_dir":output,"expected_file_id":identity})).await;
-    let prepared = receive(&mut socket).await;
+    pipe.send(json!({"type":"photo_prepare","photo_id":current.photo_id,"attempt_id":1,"source_path":source,"output_dir":output,"expected_file_id":identity}));
+    let prepared = pipe.receive();
     assert_eq!(prepared["type"], "photo_prepared");
     let retained_source = std::path::PathBuf::from(prepared["source_path"].as_str().unwrap());
     std::fs::remove_file(&source).unwrap();
@@ -897,36 +631,20 @@ async fn actual_native_pipeline() {
         source: None,
         source_line_count: None,
     });
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":3,"photo":current}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 3);
+    pipe.send(json!({"type":"photo_snapshot","revision":3,"photo":current}));
+    assert_eq!(pipe.receive()["revision"], 3);
     let display = image_stage(&mut stage_receiver, "display_source_ready", None).await;
     assert_eq!(display["recovered"], false);
     image_stage(&mut stage_receiver, "bbox_candidate", None).await;
-    send(
-        &mut socket,
-        json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"bbox"}),
-    )
-    .await;
+    pipe.send(json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"bbox"}));
     let (original, bbox_metadata) = wait_export(&exports, "bbox").await;
     assert_eq!(bbox_metadata["blocks"].as_array().unwrap().len(), 0);
     current.preparations[0].source = Some("SOURCE".into());
     current.preparations[0].source_line_count = Some(1);
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":4,"photo":current}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 4);
+    pipe.send(json!({"type":"photo_snapshot","revision":4,"photo":current}));
+    assert_eq!(pipe.receive()["revision"], 4);
     image_stage(&mut stage_receiver, "Source", None).await;
-    send(
-        &mut socket,
-        json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"hidden-erase"}),
-    )
-    .await;
+    pipe.send(json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"hidden-erase"}));
     let (hidden, hidden_metadata) = wait_export(&exports, "hidden-erase").await;
     assert_eq!(hidden, original);
     assert_eq!(hidden_metadata["blocks"].as_array().unwrap().len(), 0);
@@ -938,12 +656,8 @@ async fn actual_native_pipeline() {
         font: Default::default(),
         translation: "Translated".into(),
     });
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":5,"photo":current}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 5);
+    pipe.send(json!({"type":"photo_snapshot","revision":5,"photo":current}));
+    assert_eq!(pipe.receive()["revision"], 5);
     for id in 1..3 {
         current.blocks.push(PhotoBlock {
             block_id: id,
@@ -958,21 +672,13 @@ async fn actual_native_pipeline() {
             font: Default::default(),
             translation: format!("Result {id}"),
         });
-        send(
-            &mut socket,
-            json!({"type":"photo_snapshot","revision":5+id,"photo":current}),
-        )
-        .await;
-        assert_eq!(receive(&mut socket).await["revision"], 5 + id);
+        pipe.send(json!({"type":"photo_snapshot","revision":5+id,"photo":current}));
+        assert_eq!(pipe.receive()["revision"], 5 + id);
     }
     let submitted = image_stage(&mut stage_receiver, "composed", Some(3)).await;
     assert_eq!(submitted["submitted"], false);
     tokio::time::sleep(Duration::from_millis(130)).await;
-    send(
-        &mut socket,
-        json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"complete"}),
-    )
-    .await;
+    pipe.send(json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"complete"}));
     let (complete, metadata) = wait_export(&exports, "complete").await;
     assert_ne!(complete, original);
     assert_eq!(
@@ -991,81 +697,41 @@ async fn actual_native_pipeline() {
     assert!(metadata["font"]["ink_ratio"].as_f64().unwrap() > 0.0);
     current.phase = PhotoPhase::Completed;
     current.visible = true;
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":8,"photo":current}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 8);
+    pipe.send(json!({"type":"photo_snapshot","revision":8,"photo":current}));
+    assert_eq!(pipe.receive()["revision"], 8);
     image_stage(&mut stage_receiver, "processing_released", None).await;
     current.visible = false;
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":9,"photo":current}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 9);
+    pipe.send(json!({"type":"photo_snapshot","revision":9,"photo":current}));
+    assert_eq!(pipe.receive()["revision"], 9);
     current.visible = true;
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":10,"photo":current}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 10);
+    pipe.send(json!({"type":"photo_snapshot","revision":10,"photo":current}));
+    assert_eq!(pipe.receive()["revision"], 10);
     current.attempt_id = 2;
     current.phase = PhotoPhase::Requesting;
     current.preparations.clear();
     current.blocks.clear();
     current.first_block_drawn = false;
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":11,"photo":current}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 11);
+    pipe.send(json!({"type":"photo_snapshot","revision":11,"photo":current}));
+    assert_eq!(pipe.receive()["revision"], 11);
     let recovered = image_stage(&mut stage_receiver, "display_source_ready", None).await;
     assert_eq!(recovered["recovered"], true);
-    send(
-        &mut socket,
-        json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"retry"}),
-    )
-    .await;
+    pipe.send(json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"retry"}));
     let (retry, retry_metadata) = wait_export(&exports, "retry").await;
     assert_eq!(retry, original);
     assert_eq!(retry_metadata["blocks"].as_array().unwrap().len(), 0);
     assert_eq!(retry_metadata["original_uploads"], 1);
     current.visible = true;
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":12,"photo":current}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 12);
-    send(
-        &mut socket,
-        json!({"type":"photo_probe_hide","photo_id":current.photo_id}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["type"], "photo_hidden");
+    pipe.send(json!({"type":"photo_snapshot","revision":12,"photo":current}));
+    assert_eq!(pipe.receive()["revision"], 12);
+    pipe.send(json!({"type":"photo_probe_hide","photo_id":current.photo_id}));
+    assert_eq!(pipe.receive()["type"], "photo_hidden");
     current.visible = false;
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":13,"photo":current}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 13);
+    pipe.send(json!({"type":"photo_snapshot","revision":13,"photo":current}));
+    assert_eq!(pipe.receive()["revision"], 13);
     current.visible = true;
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":14,"photo":current}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 14);
-    send(
-        &mut socket,
-        json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"reopen"}),
-    )
-    .await;
+    pipe.send(json!({"type":"photo_snapshot","revision":14,"photo":current}));
+    assert_eq!(pipe.receive()["revision"], 14);
+    pipe.send(json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"reopen"}));
     assert_eq!(
         wait_export(&exports, "reopen").await.1["original_uploads"],
         1
@@ -1078,113 +744,27 @@ async fn actual_native_pipeline() {
         font: Default::default(),
         translation: "Fresh result".into(),
     });
-    send(
-        &mut socket,
-        json!({"type":"photo_snapshot","revision":15,"photo":current}),
-    )
-    .await;
-    assert_eq!(receive(&mut socket).await["revision"], 15);
+    pipe.send(json!({"type":"photo_snapshot","revision":15,"photo":current}));
+    assert_eq!(pipe.receive()["revision"], 15);
     image_stage(&mut stage_receiver, "composed", Some(1)).await;
-    send(
-        &mut socket,
-        json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"retry-complete"}),
-    )
-    .await;
+    pipe.send(json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":"retry-complete"}));
     let (_, fresh_metadata) = wait_export(&exports, "retry-complete").await;
     let fresh_blocks = fresh_metadata["blocks"].as_array().unwrap();
     assert_eq!(fresh_blocks.len(), 1);
     assert_eq!(fresh_blocks[0]["block_id"], 4);
     assert_eq!(fresh_blocks[0]["kept"], false);
-    send(&mut socket, json!({"type":"shutdown"})).await;
+    pipe.leave();
     assert_eq!(
-        receive(&mut socket).await["type"],
+        pipe.receive()["type"],
         "photo_shutdown_complete"
     );
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while child.0.try_wait().unwrap().is_none() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
     assert!(child.0.wait().unwrap().success());
     reader.join().unwrap();
     std::fs::remove_dir_all(directory).unwrap();
 }
 
-#[tokio::test]
-async fn actual_photo_process_quiesce_latches_until_an_accepted_new_photo() {
-    let mut config = manifest();
-    config.image.debug_controls = true;
-    config.interaction.debug_case_label = Some("Position B\nGrab 8 cm fixed".into());
-    let (mut child, mut socket, directory) = start_child(&config, "quiesce").await;
-    assert_eq!(receive(&mut socket).await["type"], "photo_auth");
-    let current = requested();
-    send(&mut socket, json!({"type":"photo_snapshot","revision":1,"photo":current})).await;
-    assert_eq!(receive(&mut socket).await["revision"], 1);
-    assert_eq!(receive(&mut socket).await["type"], "photo_ready");
-    send(&mut socket, json!({"type":"photo_debug_quiesce","request_id":"first"})).await;
-    assert_eq!(receive(&mut socket).await, json!({"type":"photo_debug_quiescent","request_id":"first"}));
-    send(&mut socket, json!({"type":"photo_probe_pull","photo_id":current.photo_id,"event_id":"blocked"})).await;
-    send(&mut socket, json!({"type":"photo_debug_quiesce","request_id":"first"})).await;
-    send(&mut socket, json!({"type":"photo_snapshot","revision":2,"photo":current})).await;
-    assert_eq!(receive(&mut socket).await["revision"], 2);
-    let mut replacement = current.clone();
-    replacement.photo_id = "synthetic-photo-b".into();
-    send(&mut socket, json!({"type":"photo_snapshot","revision":1,"photo":replacement})).await;
-    send(&mut socket, json!({"type":"photo_probe_pull","photo_id":current.photo_id,"event_id":"still-blocked"})).await;
-    send(&mut socket, json!({"type":"photo_probe_hide","photo_id":current.photo_id})).await;
-    assert_eq!(receive(&mut socket).await["type"], "photo_hidden");
-    send(&mut socket, json!({"type":"photo_snapshot","revision":3,"photo":replacement})).await;
-    assert_eq!(receive(&mut socket).await["photo_id"], replacement.photo_id);
-    send(&mut socket, json!({"type":"photo_debug_quiesce","request_id":"first"})).await;
-    send(&mut socket, json!({"type":"photo_probe_pull","photo_id":replacement.photo_id,"event_id":"resumed"})).await;
-    assert_eq!(receive(&mut socket).await["event_id"], "resumed");
-    send(&mut socket, json!({"type":"photo_debug_quiesce","request_id":"second"})).await;
-    assert_eq!(receive(&mut socket).await, json!({"type":"photo_debug_quiescent","request_id":"second"}));
-    send(&mut socket, json!({"type":"photo_snapshot","revision":4,"photo":current})).await;
-    send(&mut socket, json!({"type":"photo_probe_pull","photo_id":replacement.photo_id,"event_id":"retired-does-not-resume"})).await;
-    send(&mut socket, json!({"type":"photo_probe_hide","photo_id":replacement.photo_id})).await;
-    assert_eq!(receive(&mut socket).await["type"], "photo_hidden");
-    send(&mut socket, json!({"type":"shutdown"})).await;
-    assert_eq!(receive(&mut socket).await["type"], "photo_shutdown_complete");
-    let status = child.0.wait().unwrap();
-    assert!(status.success());
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
-async fn actual_photo_process_rejects_unauthorized_or_invalid_quiesce() {
-    for (index, enabled, label, request) in [
-        (0, false, None, "id".to_owned()),
-        (1, true, None, "id".to_owned()),
-        (2, true, Some("Case"), String::new()),
-        (3, true, Some("Case"), "a".repeat(129)),
-        (4, true, Some("Case"), "한글".to_owned()),
-    ] {
-        let mut config = manifest();
-        config.image.debug_controls = enabled;
-        config.interaction.debug_case_label = label.map(str::to_owned);
-        let (mut child, mut socket, directory) = start_child(&config, &format!("quiesce-invalid-{index}")).await;
-        assert_eq!(receive(&mut socket).await["type"], "photo_auth");
-        send(&mut socket, json!({"type":"photo_snapshot","revision":1,"photo":null})).await;
-        assert_eq!(receive(&mut socket).await["type"], "photo_state_received");
-        assert_eq!(receive(&mut socket).await["type"], "photo_ready");
-        send(&mut socket, json!({"type":"photo_debug_quiesce","request_id":request})).await;
-        use std::io::Read;
-        assert!(!child.0.wait().unwrap().success());
-        let mut stderr = String::new();
-        child.0.stderr.as_mut().unwrap().read_to_string(&mut stderr).unwrap();
-        assert!(stderr.contains("protocol_invalid"));
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-}
-
 #[test]
-fn photo_protocol_requires_current_schema_and_immutable_capture_identity() {
-    let mut old_manifest = manifest();
-    old_manifest.protocol_version = 2;
-    assert_eq!(old_manifest.validate(), Err(PhotoError::Manifest));
+fn photo_protocol_requires_immutable_capture_identity() {
     let mut document = serde_json::to_value(photo()).unwrap();
     document.as_object_mut().unwrap().remove("expected_file_id");
     assert!(serde_json::from_value::<Photo>(document).is_err());
@@ -1196,31 +776,6 @@ fn photo_protocol_requires_current_schema_and_immutable_capture_identity() {
     let mut invalid = photo();
     invalid.expected_file_id[0] = "not-a-decimal-id".into();
     assert_eq!(PhotoState::default().apply(1, Some(invalid)), Err(PhotoError::Protocol));
-}
-
-#[cfg(windows)]
-#[tokio::test]
-async fn preview_source_control_rejects_non_offscreen_or_non_debug_children() {
-    for (index, backend, debug) in [
-        (0, PhotoBackend::Probe, false), (1, PhotoBackend::Probe, true),
-        (2, PhotoBackend::Offscreen, false),
-    ] {
-        let mut config = manifest();
-        config.backend = backend;
-        config.image.debug_controls = debug;
-        let (mut child, mut socket, directory) = start_child(&config, &format!("preview-gate-{index}")).await;
-        assert_eq!(receive(&mut socket).await["type"], "photo_auth");
-        send(&mut socket, json!({"type":"photo_snapshot","revision":1,"photo":null})).await;
-        assert_eq!(receive(&mut socket).await["type"], "photo_state_received");
-        assert_eq!(receive(&mut socket).await["type"], "photo_ready");
-        send(&mut socket, json!({"type":"photo_debug_preview_source","photo_id":"synthetic"})).await;
-        assert!(!child.0.wait().unwrap().success());
-        use std::io::Read;
-        let mut stderr = String::new();
-        child.0.stderr.as_mut().unwrap().read_to_string(&mut stderr).unwrap();
-        assert!(stderr.contains("protocol_invalid"));
-        std::fs::remove_dir_all(directory).unwrap();
-    }
 }
 
 #[tokio::test]
@@ -1332,26 +887,19 @@ fn no_text_photo_remains_reopenable_without_a_translation_layer() {
 #[cfg(windows)]
 #[tokio::test]
 async fn actual_same_photo_retry_with_a_distinct_equal_size_source_replaces_gpu_pixels() {
-    use std::io::BufRead;
-    let mut config = manifest();
-    config.backend = PhotoBackend::Offscreen;
-    config.image.debug_controls = true;
-    config.image.max_size = [64, 48];
-    config.image.model_path = Some("not-needed-for-original-only-retry.onnx".into());
-    let name = "equal-size-source-retry";
-    let root = std::env::temp_dir().join(format!("puri339-native-{}-{name}", std::process::id()));
-    let exports = root.join("exports");
-    config.image.export_dir = Some(exports.clone());
-    let (mut child, mut socket, directory) = start_child(&config, name).await;
+    let directory = test_directory("equal-size-source-retry");
+    let exports = directory.join("exports");
+    let mut start = start("offscreen");
+    start["export_directory"] = json!(exports);
+    let (mut child, mut pipe, stderr) = start_child(start);
     let (stages, mut stage_receiver) = tokio::sync::mpsc::unbounded_channel();
-    let stdout = child.0.stdout.take().unwrap();
     let reader = std::thread::spawn(move || {
-        for line in std::io::BufReader::new(stdout).lines() {
-            let value: Value = serde_json::from_str(&line.unwrap()).unwrap();
-            let _ = stages.send(value);
+        for line in BufReader::new(stderr).lines() {
+            if let Ok(value) = serde_json::from_str::<Value>(&line.unwrap()) {
+                let _ = stages.send(value);
+            }
         }
     });
-    assert_eq!(receive(&mut socket).await["type"], "photo_auth");
     let first = directory.join("first.png");
     let second = directory.join("second.png");
     image::RgbImage::from_pixel(64, 48, image::Rgb([210, 30, 40])).save(&first).unwrap();
@@ -1375,20 +923,20 @@ async fn actual_same_photo_retry_with_a_distinct_equal_size_source_replaces_gpu_
         current.image = Some(PhotoImage {
             path: source.to_string_lossy().into_owned(), width: 64, height: 48,
         });
-        send(&mut socket, json!({"type":"photo_snapshot","revision":attempt,"photo":current})).await;
-        assert_eq!(receive(&mut socket).await["revision"], attempt);
+        pipe.send(json!({"type":"photo_snapshot","revision":attempt,"photo":current}));
+        assert_eq!(pipe.receive()["revision"], attempt);
         if attempt == 1 {
-            assert_eq!(receive(&mut socket).await["type"], "photo_ready");
+            assert_eq!(pipe.receive()["type"], "photo_ready");
         }
         image_stage(&mut stage_receiver, "display_source_ready", None).await;
-        send(&mut socket, json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":label})).await;
+        pipe.send(json!({"type":"photo_debug_export","photo_id":current.photo_id,"label":label}));
         let (pixels, metadata) = wait_export(&exports, label).await;
         assert!(pixels.pixels().all(|pixel| pixel.0 == expected));
         assert_eq!(metadata["original_uploads"], attempt);
         assert_eq!(metadata["blocks"], json!([]));
     }
-    send(&mut socket, json!({"type":"shutdown"})).await;
-    assert_eq!(receive(&mut socket).await["type"], "photo_shutdown_complete");
+    pipe.leave();
+    assert_eq!(pipe.receive()["type"], "photo_shutdown_complete");
     assert!(child.0.wait().unwrap().success());
     reader.join().unwrap();
     std::fs::remove_dir_all(directory).unwrap();

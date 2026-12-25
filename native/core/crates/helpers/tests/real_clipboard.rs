@@ -67,7 +67,7 @@ fn run_elsewhere(test: &str) -> u32 {
             ..STARTUPINFOW::default()
         };
         let program = std::env::current_exe().unwrap();
-        let line = format!("\"{}\" --ignored --exact {test}", program.display());
+        let line = format!("\"{}\" --exact {test}", program.display());
         let mut line: Vec<u16> = line.encode_utf16().chain([0]).collect();
         let mut child = PROCESS_INFORMATION::default();
         CreateProcessW(
@@ -107,7 +107,6 @@ fn copy(text: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs a window station of its own; run by hand"]
 async fn copied_texts_arrive_only_while_it_is_on() {
     if own_station() == "WinSta0" {
         let before = unsafe { GetClipboardSequenceNumber() };

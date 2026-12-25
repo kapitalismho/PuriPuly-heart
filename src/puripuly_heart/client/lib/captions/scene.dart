@@ -100,7 +100,7 @@ bool isCjk(int rune) =>
     rune >= 0xF900 && rune <= 0xFAFF;
 
 final class CaptionBlock {
-  CaptionBlock(Block block, {int? expiry})
+  CaptionBlock(Block block)
     : id = block.id,
       occupant = block.occupantKey,
       order = block.appearanceSeq,
@@ -130,7 +130,7 @@ final class CaptionBlock {
         eligible: block.secondaryReadingEligible,
         readings: block.secondaryReadings,
       ),
-      expiry = block.expiresAtMs ?? expiry;
+      expiry = block.expiresAtMs;
 
   final String id;
   final String occupant;
@@ -154,29 +154,6 @@ final class CaptionScene {
     this.lower = false,
     this.divided = false,
   });
-
-  factory CaptionScene.fromSnapshot(Map<String, Object?> message) {
-    final payload = message['payload']! as Map<String, Object?>;
-    final blocks = payload['blocks']! as List<Object?>;
-    final expiries = message['caption_expires_at_ms'] as List<Object?>?;
-    return CaptionScene(
-      revision: payload['revision']! as int,
-      calibration: _placement(
-        Calibration.fromJson(payload['calibration']! as Map<String, Object?>),
-      ),
-      blocks: _ordered([
-        for (final (index, block) in blocks.indexed)
-          CaptionBlock(
-            Block.fromJson(block! as Map<String, Object?>),
-            expiry: expiries?.length == blocks.length
-                ? expiries![index] as int?
-                : null,
-          ),
-      ]),
-      lower: payload['lower_slot'] == true,
-      divided: payload['speaker_divider'] == true,
-    );
-  }
 
   factory CaptionScene.fromScene(ToRendererScene scene) => CaptionScene(
     revision: scene.number,

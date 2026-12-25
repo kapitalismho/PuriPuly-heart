@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use puripuly_base::{Channel, TargetState, Turn, TurnId, TurnPhase};
 use puripuly_catalog::turn_identity;
-use puripuly_conversation::{Request, Ticket};
+use puripuly_conversation::{AUTO, Request, Ticket};
 use puripuly_host::{ConversationLine, Log, Spoken};
 use puripuly_settings::language_info;
 
@@ -141,6 +141,9 @@ fn ending(state: &TargetState, phase: TurnPhase) -> Option<Ending> {
 }
 
 fn name(code: &str) -> &str {
+    if code == AUTO {
+        return "Unknown language";
+    }
     language_info(code).map_or(code, |language| language.name)
 }
 
@@ -148,12 +151,88 @@ fn name(code: &str) -> &str {
 mod tests {
     use std::sync::Arc;
 
-    use puripuly_base::Time;
+    use puripuly_base::{Origin, Target, Text, Time};
     use puripuly_conversation::{Conversation, Effect, Event, Limits, Service, TypedLine};
     use puripuly_settings::Settings;
 
     use super::*;
     use crate::convert;
+
+    #[test]
+    fn a_line_is_written_once_with_each_of_its_translations() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let log = Log::open(folder.path(), |_, _| String::new()).expect("a log");
+        let mut journal = Journal::new(log.clone());
+        let mut settings = Settings::default();
+        settings.intent.languages.secondary_target_language = "ja".into();
+        let settings = Arc::new(convert::speaking(&settings, true));
+        let mut conversation = Conversation::new(settings, Limits::default());
+        let service = Service {
+            insists: false,
+            slots: None,
+        };
+        let line = TypedLine::new("one").expect("text");
+        let mut events = vec![Event::Typed(line), Event::ServiceReplaced(Some(service))];
+        while let Some(event) = events.pop() {
+            for effect in conversation.on_event(Time::ZERO, event) {
+                match effect {
+                    Effect::Translate(request) => {
+                        journal.asked(&request);
+                        events.push(Event::Answered {
+                            ticket: request.ticket,
+                            result: Ok(format!("one in {}", request.target).into()),
+                        });
+                    }
+                    Effect::Turn(turn) => journal.moved(&turn),
+                    _ => {}
+                }
+            }
+        }
+
+        let text = |text: &str, language: &str| Text {
+            text: text.into(),
+            language: language.into(),
+        };
+        let mut cancelled = Turn {
+            id: TurnId(7),
+            place: TurnId(7),
+            after: None,
+            channel: Channel::Peer,
+            origin: Origin::Spoken,
+            source: text("two", AUTO),
+            heard: Arc::default(),
+            targets: ["en", "ja"]
+                .map(|language| Target {
+                    language: language.into(),
+                    state: TargetState::Pending,
+                })
+                .into(),
+            phase: TurnPhase::Closed,
+            started: Time::ZERO,
+        };
+        for index in 0..2 {
+            cancelled.targets[index].state = TargetState::Cancelled;
+            journal.moved(&cancelled);
+        }
+        log.flush();
+        let written = std::fs::read_to_string(log.path()).expect("the file");
+        let lines: Vec<_> = written
+            .lines()
+            .filter_map(|line| line.split_once(": "))
+            .map(|(_, line)| line)
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "[Context] utterance_id=00000000-0000-0000-0000-000000000001 context_count=0",
+                "[Conversation] Self · Manual · Original (Korean) · Original \"one\"",
+                "[Conversation] Self · Manual → Japanese · Translation \"one in ja\"",
+                "[Conversation] Self · Manual → English · Translation \"one in en\"",
+                "[Conversation] Peer · Listen · Original (Unknown language) · Original \"two\" · Outcome cancelled",
+                "[Conversation] Peer · Listen · Original (Unknown language) · Outcome cancelled",
+            ]
+        );
+    }
 
     #[test]
     fn a_line_that_never_appears_is_forgotten_with_its_last_request() {

@@ -115,3 +115,20 @@ fn blobs_decode_as_in_keyring() {
         assert_eq!(decoded, expected, "{blob}");
     }
 }
+
+#[test]
+fn version_3_0_0_and_this_one_exclude_each_other() {
+    let account: Vec<u8> = [1, 5, 0, 0, 0, 0, 0, 5]
+        .into_iter()
+        .chain(
+            [21_u32, 1, 2, 3, 1001]
+                .into_iter()
+                .flat_map(u32::to_le_bytes),
+        )
+        .collect();
+    assert_eq!(
+        mutex_name("vault", &account, "PuriPuly-Heart"),
+        "Global\\puripuly-heart-credentials-vault-\
+         1cad6213ad1915d6646deba6f5527a7aec88e546a6dd9cfe341153d6b11e5b02"
+    );
+}

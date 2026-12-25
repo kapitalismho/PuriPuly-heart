@@ -1,13 +1,19 @@
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use puripuly_base::paths;
 use puripuly_cli::{Environment, Instance, Running};
-use puripuly_host::HostConfig;
+use puripuly_host::{CloseWindow, HostConfig};
 use tokio::net::windows::named_pipe::NamedPipeClient;
 
 use crate::core;
 
-pub struct ThisUser;
+const CORE: &str = "PuriPulyHeartCore.exe";
+
+#[derive(Default)]
+pub struct ThisUser {
+    pub window: Option<CloseWindow>,
+}
 
 impl Environment for ThisUser {
     async fn discover(&self, settings: &Path) -> io::Result<Option<Instance>> {
@@ -32,7 +38,12 @@ impl Environment for ThisUser {
         puripuly_host::open(pipe)
     }
 
-    fn run_core(&self, settings: &Path) -> i32 {
+    fn core_program(&self) -> PathBuf {
+        paths::executable_directory().join(CORE)
+    }
+
+    fn run_core(self, settings: &Path) -> i32 {
+        drop(self.window);
         core::run(HostConfig {
             settings: Some(settings.to_owned()),
             ..HostConfig::default()

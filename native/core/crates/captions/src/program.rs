@@ -193,21 +193,26 @@ fn hash(content: &[u8]) -> String {
 }
 
 pub fn steamvr_absent() -> bool {
-    running_programs().is_some_and(|names| {
-        !names
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(STEAMVR_SERVER))
-    })
+    lacks_steamvr(&running_programs())
 }
 
-fn running_programs() -> Option<Vec<String>> {
+fn lacks_steamvr(running: &[String]) -> bool {
+    !running.is_empty()
+        && !running
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(STEAMVR_SERVER))
+}
+
+fn running_programs() -> Vec<String> {
     let mut entry = PROCESSENTRY32W {
         dwSize: size_of::<PROCESSENTRY32W>() as u32,
         ..Default::default()
     };
     let mut names = Vec::new();
     unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return names;
+        };
         let mut found = Process32FirstW(snapshot, &mut entry).is_ok();
         while found {
             let length = entry
@@ -220,7 +225,7 @@ fn running_programs() -> Option<Vec<String>> {
         }
         let _ = CloseHandle(snapshot);
     }
-    (!names.is_empty()).then_some(names)
+    names
 }
 
 pub fn centered(width: f64, height: f64) -> (f64, f64) {
@@ -256,6 +261,18 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, content).unwrap();
         path
+    }
+
+    #[test]
+    fn steamvr_is_missing_only_when_the_running_programs_are_known() {
+        for (running, missing) in [
+            (&[][..], false),
+            (&["explorer.exe", "VRServer.EXE"], false),
+            (&["explorer.exe", "vrserver.exe.bak"], true),
+        ] {
+            let running: Vec<_> = running.iter().copied().map(str::to_owned).collect();
+            assert_eq!(lacks_steamvr(&running), missing, "{running:?}");
+        }
     }
 
     #[test]

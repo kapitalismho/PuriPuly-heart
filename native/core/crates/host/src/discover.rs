@@ -48,7 +48,7 @@ pub async fn instances() -> io::Result<Vec<Instance>> {
     Ok(found)
 }
 
-async fn serving(pipe: String) -> io::Result<Option<Instance>> {
+pub(crate) async fn serving(pipe: String) -> io::Result<Option<Instance>> {
     Ok(match ask(&pipe).await? {
         Some(Answer {
             instance_id,

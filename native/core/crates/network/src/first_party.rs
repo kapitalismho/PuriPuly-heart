@@ -3,7 +3,7 @@ use reqwest::{Client, Response};
 use serde_json::{Map, Value};
 use url::{Host, Url};
 
-use crate::{HttpClients, TransportError, proxy_for};
+use crate::{HttpClients, Outside, TransportError, proxy_for};
 
 const LOOKED_AT: usize = 512;
 const DAY_MS: f64 = 86_400_000.0;
@@ -121,7 +121,7 @@ impl HttpClients {
 
     fn party<'a>(
         &'a self,
-        outside: &'a Result<Client, TransportError>,
+        outside: &'a Outside,
         url: &Url,
     ) -> Result<FirstParty<'a>, TransportError> {
         if url.scheme() == "http" && is_loopback(url) {
@@ -131,7 +131,7 @@ impl HttpClients {
             });
         }
         Ok(FirstParty {
-            client: outside.as_ref().map_err(|error| *error)?,
+            client: outside.client()?,
             proxied: proxy_for(url)?.is_some(),
         })
     }

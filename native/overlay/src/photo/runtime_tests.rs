@@ -1,20 +1,36 @@
 use super::*;
+use super::super::setup::PhotoImageConfig;
+use crate::runtime::tests::parent::Said;
+use tokio::sync::mpsc;
+
 const W: f32 = crate::photo::interaction::DEFAULT_PHOTO_WIDTH_M;
+
+fn setup(backend: PhotoBackend) -> PhotoSetup {
+    PhotoSetup {
+        backend,
+        image: PhotoImageConfig {
+            debug_controls: true,
+            ..Default::default()
+        },
+        interaction: Default::default(),
+    }
+}
+
+struct Core {
+    messages: mpsc::Sender<Result<ToPhoto, PhotoError>>,
+    said: mpsc::UnboundedReceiver<Value>,
+}
+
+fn connection() -> (PhotoPipe, Core) {
+    let (sender, messages) = mpsc::channel(8);
+    let (output, said) = mpsc::unbounded_channel();
+    let core = Core { messages: sender, said };
+    (PhotoPipe::over(messages, Said(output)), core)
+}
 
 #[test]
 fn feedback_requires_live_draw_and_is_once_per_attempt_even_after_snapshot_ack() {
-    let manifest = PhotoManifest {
-        protocol_version: PHOTO_PROTOCOL_VERSION,
-        role: "photo".into(),
-        bridge_url: "ws://127.0.0.1:12345".into(),
-        session_token: "synthetic".into(),
-        instance_id: "11111111-1111-4111-8111-111111111111".into(),
-        generation: 1,
-        backend: PhotoBackend::Probe,
-        image: Default::default(),
-        interaction: Default::default(),
-    };
-    let (mut runtime, _worker) = PhotoRuntime::new(&manifest.setup()).unwrap();
+    let (mut runtime, _worker) = PhotoRuntime::new(&setup(PhotoBackend::Probe)).unwrap();
     let photo = serde_json::from_value(json!({
         "photo_id":"synthetic", "path":"capture.png", "file_size":1, "shutter_unix_ms":1,
         "expected_file_id":["1","2"],
@@ -42,13 +58,7 @@ fn feedback_requires_live_draw_and_is_once_per_attempt_even_after_snapshot_ack()
 
 #[test]
 fn feedback_tracks_first_drawable_block_after_kept_prefix() {
-    let manifest: PhotoManifest = serde_json::from_value(json!({
-        "protocol_version":PHOTO_PROTOCOL_VERSION,"role":"photo","bridge_url":"ws://127.0.0.1:12345",
-        "session_token":"synthetic","instance_id":"11111111-1111-4111-8111-111111111111",
-        "generation":1,"backend":"probe"
-    }))
-    .unwrap();
-    let (mut runtime, _worker) = PhotoRuntime::new(&manifest.setup()).unwrap();
+    let (mut runtime, _worker) = PhotoRuntime::new(&setup(PhotoBackend::Probe)).unwrap();
     let photo = serde_json::from_value(json!({
         "photo_id":"synthetic","path":"capture.png","file_size":1,"shutter_unix_ms":1,
         "expected_file_id":["1","2"],
@@ -72,17 +82,17 @@ fn feedback_tracks_first_drawable_block_after_kept_prefix() {
 }
 
 #[cfg(windows)]
-async fn finish_render_frame(runtime: &mut PhotoRuntime, bridge: &mut PhotoBridge) -> Result<(), PhotoError> {
+async fn finish_render_frame(runtime: &mut PhotoRuntime, pipe: &mut PhotoPipe) -> Result<(), PhotoError> {
     if runtime.pending_frame.is_some() && !runtime.gpu_pending() {
-        runtime.complete_gpu(bridge).await?;
+        runtime.complete_gpu(pipe).await?;
     }
-    runtime.render_frame(bridge).await?;
+    runtime.render_frame(pipe).await?;
     loop {
         if runtime.gpu_pending() {
             runtime.compositor.as_mut().unwrap().wait_for_completion().await?;
         }
-        runtime.complete_gpu(bridge).await?;
-        runtime.render_frame(bridge).await?;
+        runtime.complete_gpu(pipe).await?;
+        runtime.render_frame(pipe).await?;
         if !runtime.gpu_pending()
             && !runtime.compositor.as_ref().unwrap().needs_frame(Instant::now())
         {
@@ -143,99 +153,10 @@ fn synthetic_drawable() -> (
 }
 
 #[cfg(windows)]
-impl PhotoRuntime {
-}
-
-#[tokio::test]
-async fn quiescent_bridge_ack_waits_for_interaction_and_release_or_loss() {
-    use super::super::interaction::{IDENTITY, PHOTO_LINGER};
-    use futures_util::{SinkExt, StreamExt};
-    use tokio::net::TcpListener;
-    use tokio_tungstenite::{accept_async, tungstenite::Message};
-    for (phase, loss) in [(0, false), (1, false), (2, false), (3, false), (2, true)] {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let manifest: PhotoManifest = serde_json::from_value(json!({
-            "protocol_version":PHOTO_PROTOCOL_VERSION, "role":"photo", "bridge_url":format!("ws://{}",listener.local_addr().unwrap()),
-            "session_token":"synthetic", "instance_id":"11111111-1111-4111-8111-111111111111",
-            "generation":1, "backend":"probe", "image":{"debug_controls":true},
-            "interaction":{"wrist_transform":IDENTITY,"debug_case_label":"Position B\nGrab 8 cm fixed"}
-        })).unwrap();
-        let current = json!({
-            "photo_id":"synthetic", "path":"synthetic.png", "file_size":1, "shutter_unix_ms":unix_ms(),
-            "expected_file_id":["1","2"],
-            "attempt_id":1, "phase":"completed", "offer_open":false, "visible":true, "image":null,
-            "preparations":[], "blocks":[], "failure_code":null, "first_block_drawn":false,
-            "excluded_blocks":[],
-        });
-        let server = async {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut socket = accept_async(stream).await.unwrap();
-            let auth = socket.next().await.unwrap().unwrap();
-            assert_eq!(serde_json::from_str::<serde_json::Value>(auth.to_text().unwrap()).unwrap()["type"], "photo_auth");
-            socket.send(Message::Text(json!({"type":"photo_snapshot","revision":1,"photo":current}).to_string().into())).await.unwrap();
-            socket
-        };
-        let (connection, mut socket) = tokio::join!(PhotoBridge::connect(&manifest), server);
-        let (mut bridge, first) = connection.unwrap();
-        let (mut runtime, _worker) = PhotoRuntime::new(&manifest.setup()).unwrap();
-        runtime.receive(first, &mut bridge).await.unwrap();
-        let receipt = socket.next().await.unwrap().unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(receipt.to_text().unwrap()).unwrap()["type"], "photo_state_received");
-        let clock = Instant::now();
-        let step = |runtime: &mut PhotoRuntime, ms, grip, separation| {
-            let mut head = IDENTITY;
-            head[2][3] = 0.5;
-            let mut left = IDENTITY;
-            left[0][3] = separation;
-            left[2][3] = 0.03;
-            runtime.interaction.step(runtime.state.photo(), Some(crate::openvr::LegacyVrInput {
-                head, left, right: IDENTITY, left_handgrip: IDENTITY, right_handgrip: IDENTITY,
-                reference_epoch:1, left_index:1, right_index:2, grip, right_grip:false,
-            }), clock + Duration::from_millis(ms))
-        };
-        let settled_ms = 600 + PHOTO_LINGER.as_millis() as u64 + 1000;
-        for ms in [0, 50, 150, 350] { step(&mut runtime, ms, false, 0.0); }
-        assert!(step(&mut runtime, 360, true, 0.0).grab);
-        if phase >= 1 { assert!(step(&mut runtime, 380, true, 0.12).pull); }
-        if phase >= 2 { assert!(step(&mut runtime, 530, true, 0.12).photo.is_some()); }
-        if phase >= 3 { assert!(step(&mut runtime, 550, false, 0.12).photo.is_some()); }
-        socket.send(Message::Text(json!({"type":"photo_debug_quiesce","request_id":"bounded-request"}).to_string().into())).await.unwrap();
-        let incoming = bridge.next().await.unwrap();
-        runtime.receive(incoming, &mut bridge).await.unwrap();
-        runtime.ack_quiescent(&mut bridge).await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_millis(20), socket.next()).await.is_err());
-        if loss {
-            runtime.interaction.step(runtime.state.photo(), None, clock + Duration::from_millis(600));
-        } else {
-            step(&mut runtime, 600, false, 0.12);
-            runtime.ack_quiescent(&mut bridge).await.unwrap();
-            assert!(tokio::time::timeout(Duration::from_millis(20), socket.next()).await.is_err());
-            step(&mut runtime, settled_ms, false, 0.0);
-        }
-        assert!(runtime.interaction.quiescent(), "phase={phase}, loss={loss}");
-        runtime.ack_quiescent(&mut bridge).await.unwrap();
-        let ack = tokio::time::timeout(Duration::from_secs(5), socket.next())
-            .await
-            .unwrap_or_else(|_| panic!("quiescent acknowledgement timed out: phase={phase}, loss={loss}"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(ack.to_text().unwrap()).unwrap(),
-            json!({"type":"photo_debug_quiescent","request_id":"bounded-request"}));
-        assert!(!step(&mut runtime, settled_ms + 40, true, 0.0).grab);
-        runtime.ack_quiescent(&mut bridge).await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_millis(20), socket.next()).await.is_err());
-    }
-}
-
-#[cfg(windows)]
-async fn next_photo_message(
-    socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
-    wait_ms: u64,
-) -> Option<serde_json::Value> {
-    use futures_util::StreamExt;
+async fn next_photo_message(core: &mut Core, wait_ms: u64) -> Option<Value> {
     loop {
-        let message = tokio::time::timeout(Duration::from_millis(wait_ms), socket.next()).await.ok()??.ok()?;
-        let value: serde_json::Value = serde_json::from_str(message.to_text().ok()?).ok()?;
+        let said = tokio::time::timeout(Duration::from_millis(wait_ms), core.said.recv());
+        let value = said.await.ok()??;
         if value["type"] != "photo_interaction" {
             return Some(value);
         }
@@ -243,11 +164,11 @@ async fn next_photo_message(
 }
 
 #[cfg(windows)]
-async fn next_source(runtime: &mut PhotoRuntime, bridge: &mut PhotoBridge) -> SourceCompletion {
+async fn next_source(runtime: &mut PhotoRuntime, pipe: &mut PhotoPipe) -> SourceCompletion {
     loop {
         match runtime.preparation.next_result().await.unwrap() {
             PreparationCompletion::Source(source) => return source,
-            PreparationCompletion::Metadata(metadata) => runtime.source_metadata(metadata, bridge).await.unwrap(),
+            PreparationCompletion::Metadata(metadata) => runtime.source_metadata(metadata, pipe).await.unwrap(),
             PreparationCompletion::Prepared(_) => panic!("Local source completion required"),
         }
     }
@@ -259,9 +180,6 @@ async fn first_grab_local_pixels_and_late_source_results_preserve_hold_fences() 
     use super::super::interaction::{compose, PHOTO_LINGER};
     use super::super::prepare::file_identity;
     use super::super::state::{Photo, PhotoPhase};
-    use futures_util::{SinkExt, StreamExt};
-    use tokio::net::TcpListener;
-    use tokio_tungstenite::{accept_async, tungstenite::Message};
     let directory = std::env::temp_dir().join(format!("puri341-grab-preview-{}", std::process::id()));
     std::fs::create_dir(&directory).unwrap();
     let source = directory.join("capture.png");
@@ -274,29 +192,17 @@ async fn first_grab_local_pixels_and_late_source_results_preserve_hold_fences() 
         "visible":false,"image":null,"preparations":[],"blocks":[],"failure_code":null,"first_block_drawn":false,
         "excluded_blocks":[],
     })).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let manifest: PhotoManifest = serde_json::from_value(json!({
-        "protocol_version":PHOTO_PROTOCOL_VERSION,"role":"photo","bridge_url":format!("ws://{}",listener.local_addr().unwrap()),
-        "session_token":"synthetic","instance_id":"11111111-1111-4111-8111-111111111111",
-        "generation":1,"backend":"offscreen","image":{"max_size":[320,180],"debug_controls":true}
-    })).unwrap();
-    let server = async {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut socket = accept_async(stream).await.unwrap();
-        let auth = socket.next().await.unwrap().unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(auth.to_text().unwrap()).unwrap()["type"], "photo_auth");
-        socket.send(Message::Text(json!({"type":"photo_snapshot","revision":1,"photo":photo}).to_string().into())).await.unwrap();
-        socket
-    };
-    let (connection, mut socket) = tokio::join!(PhotoBridge::connect(&manifest), server);
-    let (mut bridge, first) = connection.unwrap();
-    let (mut runtime, _worker) = PhotoRuntime::new(&manifest.setup()).unwrap();
-    runtime.receive(first, &mut bridge).await.unwrap();
-    assert_eq!(next_photo_message(&mut socket,2000).await.unwrap()["type"],"photo_state_received");
+    let (mut pipe, mut core) = connection();
+    let first = ToPhoto::Snapshot { revision: 1, photo: Some(photo.clone()) };
+    let mut setup = setup(PhotoBackend::Offscreen);
+    setup.image.max_size = [320, 180];
+    let (mut runtime, _worker) = PhotoRuntime::new(&setup).unwrap();
+    runtime.receive(first, &mut pipe).await.unwrap();
+    assert_eq!(next_photo_message(&mut core,2000).await.unwrap()["type"],"photo_state_received");
     let PreparationCompletion::Metadata(metadata) = runtime.preparation.next_result().await.unwrap() else {
         panic!("Photo dimensions must be available without a grab or pixel decode")
     };
-    runtime.source_metadata(metadata, &mut bridge).await.unwrap();
+    runtime.source_metadata(metadata, &mut pipe).await.unwrap();
     assert_eq!(runtime.source_dimensions, Some([180, 320]));
     assert!(runtime.compositor.as_ref().unwrap().dimensions().is_none());
     assert!(runtime.texture.is_none());
@@ -305,7 +211,7 @@ async fn first_grab_local_pixels_and_late_source_results_preserve_hold_fences() 
         let right = [[1.0,0.0,0.0,0.3],[0.0,0.0,-1.0,-0.2],[0.0,1.0,0.0,-0.4]];
         let right_handgrip = [[0.0,-1.0,0.0,0.11],[1.0,0.0,0.0,-0.04],[0.0,0.0,1.0,0.09]];
         let left_handgrip = [[1.0,0.0,0.0,0.14],[0.0,0.0,-1.0,-0.07],[0.0,1.0,0.0,0.03]];
-        let wrist = compose(right, super::super::interaction::TemporaryInteractionConfig::default().effective_wrist_transform(right_handgrip));
+        let wrist = compose(right, super::super::interaction::InteractionConfig::default().effective_wrist_transform(right_handgrip));
         let mut left = [[0.0,0.0,1.0,0.0],[0.0,1.0,0.0,0.0],[-1.0,0.0,0.0,0.0]];
         let pivot = compose(left, left_handgrip);
         let mut head = [[0.9800666,-0.19866933,0.0,0.0],[0.19866933,0.9800666,0.0,0.0],[0.0,0.0,1.0,0.0]];
@@ -318,16 +224,16 @@ async fn first_grab_local_pixels_and_late_source_results_preserve_hold_fences() 
         }
     };
     for ms in [0,50,150,350] {
-        runtime.interaction_input(Some(sample(false,0.0)),clock+Duration::from_millis(ms),&mut bridge).await.unwrap();
+        runtime.interaction_input(Some(sample(false,0.0)),clock+Duration::from_millis(ms),&mut pipe).await.unwrap();
     }
     assert!(runtime.source_request.is_none());
-    runtime.interaction_input(Some(sample(true,0.0)),clock+Duration::from_millis(360),&mut bridge).await.unwrap();
+    runtime.interaction_input(Some(sample(true,0.0)),clock+Duration::from_millis(360),&mut pipe).await.unwrap();
     assert!(runtime.interaction.frame.grab);
     assert!(runtime.source_request.is_some());
-    runtime.interaction_input(Some(sample(true,0.06)),clock+Duration::from_millis(380),&mut bridge).await.unwrap();
+    runtime.interaction_input(Some(sample(true,0.06)),clock+Duration::from_millis(380),&mut pipe).await.unwrap();
     let pending_placement = runtime.interaction.frame.photo.unwrap();
-    let completion = next_source(&mut runtime, &mut bridge).await;
-    runtime.preview_source(completion,&mut bridge).await.unwrap();
+    let completion = next_source(&mut runtime, &mut pipe).await;
+    runtime.preview_source(completion,&mut pipe).await.unwrap();
     assert_eq!(runtime.interaction.frame.photo.unwrap().alpha,1.0);
     assert!((runtime.interaction.frame.photo.unwrap().width-W*180.0/320.0*0.5).abs()<0.00001);
     assert_eq!(runtime.interaction.frame.photo.unwrap().transform, pending_placement.transform);
@@ -337,38 +243,38 @@ async fn first_grab_local_pixels_and_late_source_results_preserve_hold_fences() 
     let first_directory = std::env::var_os("PURIPULY_PHOTO341_EVIDENCE").map(std::path::PathBuf::from).unwrap_or_else(||directory.clone());
     std::fs::create_dir_all(&first_directory).unwrap();
     let first_path = first_directory.join("compiled-first-grab-before-pull.png");
-    finish_render_frame(&mut runtime, &mut bridge).await.unwrap();
+    finish_render_frame(&mut runtime, &mut pipe).await.unwrap();
     let compositor = runtime.compositor.as_mut().unwrap();
     compositor.save(&first_path).unwrap();
     assert_eq!(image::open(first_path).unwrap().into_rgb8(),pixels);
     runtime.preparation.start_source(runtime.source_request.clone().unwrap()).unwrap();
-    let late_release = next_source(&mut runtime, &mut bridge).await;
-    runtime.interaction_input(Some(sample(false,0.06)),clock+Duration::from_millis(400),&mut bridge).await.unwrap();
-    runtime.interaction_input(Some(sample(false,0.0)),clock+Duration::from_millis(550),&mut bridge).await.unwrap();
+    let late_release = next_source(&mut runtime, &mut pipe).await;
+    runtime.interaction_input(Some(sample(false,0.06)),clock+Duration::from_millis(400),&mut pipe).await.unwrap();
+    runtime.interaction_input(Some(sample(false,0.0)),clock+Duration::from_millis(550),&mut pipe).await.unwrap();
     assert!(runtime.interaction.frame.photo.is_some());
     let settled = clock + Duration::from_millis(400) + PHOTO_LINGER + Duration::from_secs(1);
-    runtime.interaction_input(Some(sample(false,0.0)),settled,&mut bridge).await.unwrap();
+    runtime.interaction_input(Some(sample(false,0.0)),settled,&mut pipe).await.unwrap();
     assert!(runtime.interaction.frame.photo.is_none());
-    runtime.preview_source(late_release,&mut bridge).await.unwrap();
+    runtime.preview_source(late_release,&mut pipe).await.unwrap();
     assert!(runtime.texture.is_some());
     assert!(runtime.interaction.frame.photo.is_none());
     assert_eq!(runtime.pull_sequence,0);
     assert!(!runtime.preparation_started);
     for (ms,grip,separation) in [(75,false,0.0),(100,false,0.0),(110,true,0.0),(130,true,0.06)] {
-        runtime.interaction_input(Some(sample(grip,separation)),settled+Duration::from_millis(ms),&mut bridge).await.unwrap();
+        runtime.interaction_input(Some(sample(grip,separation)),settled+Duration::from_millis(ms),&mut pipe).await.unwrap();
     }
     let partial = runtime.interaction.frame;
     assert_eq!(partial.photo.unwrap().alpha,1.0);
     assert!((partial.photo.unwrap().width-W*180.0/320.0*0.5).abs()<0.00001);
     assert_eq!(runtime.pull_sequence,0);
-    assert!(next_photo_message(&mut socket,20).await.is_none());
+    assert!(next_photo_message(&mut core,20).await.is_none());
     assert!(!runtime.drawn_reported);
     assert!(runtime.live_drawn_block.is_none());
     assert!(!runtime.take_haptic_grant());
     let evidence = std::env::var_os("PURIPULY_PHOTO341_EVIDENCE").map(std::path::PathBuf::from);
     let image_path = evidence.clone().unwrap_or_else(||directory.clone()).join("compiled-grab-before-pull.png");
     std::fs::create_dir_all(image_path.parent().unwrap()).unwrap();
-    finish_render_frame(&mut runtime, &mut bridge).await.unwrap();
+    finish_render_frame(&mut runtime, &mut pipe).await.unwrap();
     let compositor = runtime.compositor.as_mut().unwrap();
     compositor.save(&image_path).unwrap();
     let rendered = image::open(&image_path).unwrap().into_rgb8();
@@ -381,30 +287,30 @@ async fn first_grab_local_pixels_and_late_source_results_preserve_hold_fences() 
             "input_boundary":"Synthetic nonidentity native poses through the production interaction_input function; not OpenVR/HMD input",
         })).unwrap()).unwrap();
     }
-    runtime.interaction_input(Some(sample(true,0.121)),settled+Duration::from_millis(150),&mut bridge).await.unwrap();
-    assert_eq!(next_photo_message(&mut socket,2000).await.unwrap()["type"],"photo_pull");
+    runtime.interaction_input(Some(sample(true,0.121)),settled+Duration::from_millis(150),&mut pipe).await.unwrap();
+    assert_eq!(next_photo_message(&mut core,2000).await.unwrap()["type"],"photo_pull");
     assert_eq!(runtime.interaction.frame.photo.unwrap().alpha,1.0);
-    assert!(next_photo_message(&mut socket,20).await.is_none());
+    assert!(next_photo_message(&mut core,20).await.is_none());
     photo.attempt_id=1;
     photo.phase=PhotoPhase::Preparing;
     photo.offer_open=false;
     photo.visible=true;
-    runtime.receive(PhotoIncoming::Snapshot { revision:2,photo:Some(photo.clone()) },&mut bridge).await.unwrap();
-    assert_eq!(next_photo_message(&mut socket,2000).await.unwrap()["type"],"photo_state_received");
-    runtime.interaction_input(Some(sample(true,0.0)),settled+Duration::from_millis(170),&mut bridge).await.unwrap();
+    runtime.receive(ToPhoto::Snapshot { revision:2,photo:Some(photo.clone()) },&mut pipe).await.unwrap();
+    assert_eq!(next_photo_message(&mut core,2000).await.unwrap()["type"],"photo_state_received");
+    runtime.interaction_input(Some(sample(true,0.0)),settled+Duration::from_millis(170),&mut pipe).await.unwrap();
     assert!((runtime.interaction.frame.photo.unwrap().width-W*180.0/320.0).abs()<0.00001);
     assert_eq!(runtime.pull_sequence,1);
     assert_eq!(runtime.compositor.as_ref().unwrap().original_uploads,1);
-    runtime.interaction_input(None,settled+Duration::from_millis(190),&mut bridge).await.unwrap();
-    assert_eq!(next_photo_message(&mut socket,2000).await.unwrap()["type"],"photo_hidden");
+    runtime.interaction_input(None,settled+Duration::from_millis(190),&mut pipe).await.unwrap();
+    assert_eq!(next_photo_message(&mut core,2000).await.unwrap()["type"],"photo_hidden");
     assert!(runtime.interaction.frame.photo.is_none());
     runtime.preparation.start_source(runtime.source_request.clone().unwrap()).unwrap();
-    let late = next_source(&mut runtime, &mut bridge).await;
-    runtime.preview_source(late,&mut bridge).await.unwrap();
+    let late = next_source(&mut runtime, &mut pipe).await;
+    runtime.preview_source(late,&mut pipe).await.unwrap();
     assert!(runtime.interaction.frame.photo.is_none());
     assert_eq!(runtime.pull_sequence,1);
     runtime.preparation.start_source(runtime.source_request.clone().unwrap()).unwrap();
-    let stale_a = next_source(&mut runtime, &mut bridge).await;
+    let stale_a = next_source(&mut runtime, &mut pipe).await;
     let second = directory.join("second.png");
     image::RgbImage::from_pixel(320,180,image::Rgb([205,45,125])).save(&second).unwrap();
     let mut replacement = photo.clone();
@@ -415,19 +321,19 @@ async fn first_grab_local_pixels_and_late_source_results_preserve_hold_fences() 
     replacement.phase=PhotoPhase::Offer;
     replacement.offer_open=true;
     replacement.visible=false;
-    runtime.receive(PhotoIncoming::Snapshot { revision:3,photo:Some(replacement.clone()) },&mut bridge).await.unwrap();
+    runtime.receive(ToPhoto::Snapshot { revision:3,photo:Some(replacement.clone()) },&mut pipe).await.unwrap();
     assert!(runtime.source_dimensions.is_none());
-    assert_eq!(next_photo_message(&mut socket,2000).await.unwrap()["type"],"photo_state_received");
-    runtime.preview_source(stale_a,&mut bridge).await.unwrap();
+    assert_eq!(next_photo_message(&mut core,2000).await.unwrap()["type"],"photo_state_received");
+    runtime.preview_source(stale_a,&mut pipe).await.unwrap();
     assert!(runtime.texture.is_none());
     assert_eq!(runtime.compositor.as_ref().unwrap().metadata()["width"],serde_json::Value::Null);
     runtime.enqueue_preview_source();
-    let stale_b = next_source(&mut runtime, &mut bridge).await;
+    let stale_b = next_source(&mut runtime, &mut pipe).await;
     replacement.phase=PhotoPhase::Expired;
     replacement.offer_open=false;
-    runtime.receive(PhotoIncoming::Snapshot { revision:4,photo:Some(replacement) },&mut bridge).await.unwrap();
-    assert_eq!(next_photo_message(&mut socket,2000).await.unwrap()["type"],"photo_state_received");
-    runtime.preview_source(stale_b,&mut bridge).await.unwrap();
+    runtime.receive(ToPhoto::Snapshot { revision:4,photo:Some(replacement) },&mut pipe).await.unwrap();
+    assert_eq!(next_photo_message(&mut core,2000).await.unwrap()["type"],"photo_state_received");
+    runtime.preview_source(stale_b,&mut pipe).await.unwrap();
     assert!(runtime.texture.is_none());
     assert!(runtime.interaction.frame.photo.is_none());
     std::fs::write(&source,b"incomplete").unwrap();
@@ -437,22 +343,22 @@ async fn first_grab_local_pixels_and_late_source_results_preserve_hold_fences() 
     photo.offer_open=true;
     photo.visible=false;
     photo.shutter_unix_ms=unix_ms();
-    runtime.receive(PhotoIncoming::Snapshot { revision:5,photo:Some(photo) },&mut bridge).await.unwrap();
-    assert_eq!(next_photo_message(&mut socket,2000).await.unwrap()["type"],"photo_state_received");
+    runtime.receive(ToPhoto::Snapshot { revision:5,photo:Some(photo) },&mut pipe).await.unwrap();
+    assert_eq!(next_photo_message(&mut core,2000).await.unwrap()["type"],"photo_state_received");
     runtime.enqueue_preview_source();
-    let failed = next_source(&mut runtime, &mut bridge).await;
+    let failed = next_source(&mut runtime, &mut pipe).await;
     assert_eq!(failed.result.as_ref().err().copied(),Some("source_incomplete"));
-    runtime.preview_source(failed,&mut bridge).await.unwrap();
+    runtime.preview_source(failed,&mut pipe).await.unwrap();
     assert!(runtime.source_request.is_none());
     assert!(runtime.texture.is_none());
     assert!(!runtime.preparation_started);
     assert_eq!(runtime.pull_sequence,1);
-    assert!(next_photo_message(&mut socket,20).await.is_none());
+    assert!(next_photo_message(&mut core,20).await.is_none());
     pixels.save(&source).unwrap();
     runtime.enqueue_preview_source();
-    let recovered = next_source(&mut runtime, &mut bridge).await;
-    runtime.preview_source(recovered,&mut bridge).await.unwrap();
-    finish_render_frame(&mut runtime, &mut bridge).await.unwrap();
+    let recovered = next_source(&mut runtime, &mut pipe).await;
+    runtime.preview_source(recovered,&mut pipe).await.unwrap();
+    finish_render_frame(&mut runtime, &mut pipe).await.unwrap();
     assert!(runtime.texture.is_some());
     assert!(runtime.interaction.frame.photo.is_none());
     assert_eq!(runtime.pull_sequence,1);
@@ -465,20 +371,10 @@ async fn first_grab_local_pixels_and_late_source_results_preserve_hold_fences() 
 #[cfg(windows)]
 async fn pending_gpu_fixture() -> (
     PhotoRuntime,
-    PhotoBridge,
-    tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    PhotoPipe,
+    Core,
     super::super::state::Photo,
 ) {
-    use futures_util::{SinkExt, StreamExt};
-    use tokio::net::TcpListener;
-    use tokio_tungstenite::{accept_async, tungstenite::Message};
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let manifest: PhotoManifest = serde_json::from_value(json!({
-        "protocol_version":PHOTO_PROTOCOL_VERSION, "role":"photo",
-        "bridge_url":format!("ws://{}",listener.local_addr().unwrap()),
-        "session_token":"pending-gpu", "instance_id":"11111111-1111-4111-8111-111111111111",
-        "generation":1, "backend":"offscreen", "image":{"debug_controls":true},
-    })).unwrap();
     let photo: super::super::state::Photo = serde_json::from_value(json!({
         "photo_id":"pending-photo", "path":"synthetic.png", "file_size":1,
         "expected_file_id":["1","2"], "shutter_unix_ms":unix_ms(),
@@ -486,48 +382,37 @@ async fn pending_gpu_fixture() -> (
         "image":{"path":"synthetic.png","width":320,"height":180}, "preparations":[],
         "blocks":[], "excluded_blocks":[], "failure_code":null, "first_block_drawn":false,
     })).unwrap();
-    let server = async {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut socket = accept_async(stream).await.unwrap();
-        let auth = socket.next().await.unwrap().unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(auth.to_text().unwrap()).unwrap()["type"], "photo_auth");
-        socket.send(Message::Text(json!({"type":"photo_snapshot","revision":1,"photo":photo}).to_string().into())).await.unwrap();
-        socket
-    };
-    let (connection, mut socket) = tokio::join!(PhotoBridge::connect(&manifest), server);
-    let (mut bridge, first) = connection.unwrap();
-    let (mut runtime, _worker) = PhotoRuntime::new(&manifest.setup()).unwrap();
+    let (mut pipe, mut core) = connection();
+    let first = ToPhoto::Snapshot { revision: 1, photo: Some(photo.clone()) };
+    let (mut runtime, _worker) = PhotoRuntime::new(&setup(PhotoBackend::Offscreen)).unwrap();
     runtime.compositor.as_mut().unwrap().wait_for_completion().await.unwrap();
-    runtime.receive(first, &mut bridge).await.unwrap();
-    assert_eq!(next_photo_message(&mut socket, 2000).await.unwrap()["type"], "photo_state_received");
-    (runtime, bridge, socket, photo)
+    runtime.receive(first, &mut pipe).await.unwrap();
+    assert_eq!(next_photo_message(&mut core, 2000).await.unwrap()["type"], "photo_state_received");
+    (runtime, pipe, core, photo)
 }
 
 #[cfg(windows)]
 #[tokio::test]
-async fn pending_gpu_select_services_bridge_snapshot_hide_and_shutdown() {
-    use futures_util::SinkExt;
-    use tokio_tungstenite::tungstenite::Message;
-    let (mut runtime, mut bridge, mut socket, photo) = pending_gpu_fixture().await;
+async fn pending_gpu_select_services_pipe_snapshot_hide_and_shutdown() {
+    let (mut runtime, mut pipe, mut core, photo) = pending_gpu_fixture().await;
     runtime.compositor.as_mut().unwrap().set_original(synthetic_drawable().0, "synthetic.png").unwrap();
     runtime.compositor.as_mut().unwrap().hold_completion = true;
-    runtime.render_frame(&mut bridge).await.unwrap();
+    runtime.render_frame(&mut pipe).await.unwrap();
     let submitted = runtime.pending_frame.as_ref().unwrap().started;
-    let server = async {
-        for value in [
-            json!({"type":"photo_snapshot","revision":2,"photo":photo}),
-            json!({"type":"photo_probe_hide","photo_id":photo.photo_id}),
-            json!({"type":"shutdown"}),
+    let core = async {
+        for message in [
+            ToPhoto::Snapshot { revision: 2, photo: Some(photo.clone()) },
+            ToPhoto::ProbeHide { photo_id: photo.photo_id.clone() },
         ] {
-            socket.feed(Message::Text(value.to_string().into())).await.unwrap();
+            core.messages.send(Ok(message)).await.unwrap();
         }
-        socket.flush().await.unwrap();
-        let receipt = next_photo_message(&mut socket, 2000).await.unwrap();
+        let receipt = next_photo_message(&mut core, 2000).await.unwrap();
         assert_eq!(receipt["type"], "photo_state_received");
         assert_eq!(receipt["revision"], 2);
-        assert_eq!(next_photo_message(&mut socket, 2000).await.unwrap()["type"], "photo_hidden");
+        assert_eq!(next_photo_message(&mut core, 2000).await.unwrap()["type"], "photo_hidden");
+        core.messages = mpsc::channel(1).0;
     };
-    let (outcome, ()) = tokio::join!(runtime.run_events(&mut bridge), server);
+    let (outcome, ()) = tokio::join!(runtime.run_events(&mut pipe), core);
     outcome.unwrap();
     assert!(runtime.gpu_pending());
     assert_eq!(runtime.pending_frame.as_ref().unwrap().started, submitted);
@@ -544,17 +429,17 @@ async fn pending_gpu_select_services_bridge_snapshot_hide_and_shutdown() {
 async fn replaced_or_retried_attempt_cannot_publish_an_old_gpu_completion() {
     use super::super::typeset::PhotoTypesetter;
     for replacement in [false, true] {
-        let (mut runtime, mut bridge, mut socket, mut photo) = pending_gpu_fixture().await;
+        let (mut runtime, mut pipe, mut core, mut photo) = pending_gpu_fixture().await;
         runtime.compositor.as_mut().unwrap().set_original(synthetic_drawable().0, "synthetic.png").unwrap();
         runtime.compositor.as_mut().unwrap().hold_completion = true;
-        runtime.render_frame(&mut bridge).await.unwrap();
+        runtime.render_frame(&mut pipe).await.unwrap();
         let submitted = runtime.pending_frame.as_ref().unwrap().started;
         photo.attempt_id = 2;
         if replacement {
             photo.photo_id = "replacement-photo".into();
         }
-        runtime.receive(PhotoIncoming::Snapshot { revision:2, photo:Some(photo.clone()) }, &mut bridge).await.unwrap();
-        assert_eq!(next_photo_message(&mut socket, 2000).await.unwrap()["type"], "photo_state_received");
+        runtime.receive(ToPhoto::Snapshot { revision:2, photo:Some(photo.clone()) }, &mut pipe).await.unwrap();
+        assert_eq!(next_photo_message(&mut core, 2000).await.unwrap()["type"], "photo_state_received");
         assert!(runtime.gpu_pending());
         assert_eq!(runtime.pending_frame.as_ref().unwrap().started, submitted);
         assert!(runtime.texture.is_none());
@@ -566,16 +451,16 @@ async fn replaced_or_retried_attempt_cannot_publish_an_old_gpu_completion() {
         runtime.pending_gpu_blocks.push_back(1);
         compositor.hold_completion = false;
         compositor.wait_for_completion().await.unwrap();
-        runtime.complete_gpu(&mut bridge).await.unwrap();
+        runtime.complete_gpu(&mut pipe).await.unwrap();
         assert!(runtime.pending_frame.is_none());
         assert!(runtime.texture.is_none());
         assert_eq!(runtime.pending_gpu_blocks.iter().copied().collect::<Vec<_>>(), vec![1]);
         assert!(runtime.compositor.as_ref().unwrap().needs_frame(Instant::now()));
         assert!(runtime.compositor.as_ref().unwrap().first_drawn_block_in([0.0, 0.0, 1.0, 1.0]).is_none());
-        finish_render_frame(&mut runtime, &mut bridge).await.unwrap();
+        finish_render_frame(&mut runtime, &mut pipe).await.unwrap();
         assert!(runtime.texture.is_some());
         assert!(runtime.pending_gpu_blocks.is_empty());
-        assert_eq!(next_photo_message(&mut socket, 2000).await.unwrap()["block_id"], 1);
+        assert_eq!(next_photo_message(&mut core, 2000).await.unwrap()["block_id"], 1);
         assert_eq!(runtime.compositor.as_ref().unwrap().first_drawn_block_in([0.0, 0.0, 1.0, 1.0]), Some(1));
         assert_eq!(runtime.compositor.as_ref().unwrap().original_uploads, if replacement { 2 } else { 1 });
         assert!(!runtime.drawn_reported);
@@ -589,10 +474,10 @@ async fn replaced_or_retried_attempt_cannot_publish_an_old_gpu_completion() {
 #[tokio::test]
 async fn blocks_arriving_behind_a_fence_keep_their_timings_and_draw_cutoff() {
     use super::super::typeset::PhotoTypesetter;
-    let (mut runtime, mut bridge, mut socket, _photo) = pending_gpu_fixture().await;
+    let (mut runtime, mut pipe, mut core, _photo) = pending_gpu_fixture().await;
     runtime.compositor.as_mut().unwrap().set_original(synthetic_drawable().0, "synthetic.png").unwrap();
     runtime.compositor.as_mut().unwrap().hold_completion = true;
-    runtime.render_frame(&mut bridge).await.unwrap();
+    runtime.render_frame(&mut pipe).await.unwrap();
     for block_id in [1, 2] {
         let (working, region) = synthetic_drawable();
         let text = PhotoTypesetter::new().unwrap().typeset(&working, &region, "Pending block").unwrap();
@@ -605,15 +490,15 @@ async fn blocks_arriving_behind_a_fence_keep_their_timings_and_draw_cutoff() {
     let compositor = runtime.compositor.as_mut().unwrap();
     compositor.hold_completion = false;
     compositor.wait_for_completion().await.unwrap();
-    runtime.complete_gpu(&mut bridge).await.unwrap();
+    runtime.complete_gpu(&mut pipe).await.unwrap();
     assert!(runtime.texture.is_some());
     assert_eq!(runtime.pending_gpu_blocks.len(), 2);
     assert!(runtime.compositor.as_ref().unwrap().first_drawn_block_in([0.0, 0.0, 1.0, 1.0]).is_none());
-    runtime.render_frame(&mut bridge).await.unwrap();
-    finish_render_frame(&mut runtime, &mut bridge).await.unwrap();
+    runtime.render_frame(&mut pipe).await.unwrap();
+    finish_render_frame(&mut runtime, &mut pipe).await.unwrap();
     assert!(runtime.pending_gpu_blocks.is_empty());
     for block_id in [1, 2] {
-        let timing = next_photo_message(&mut socket, 2000).await.unwrap();
+        let timing = next_photo_message(&mut core, 2000).await.unwrap();
         assert_eq!(timing["block_id"], block_id);
         assert_eq!(timing["stage"], "compose_gpu");
     }
@@ -635,7 +520,7 @@ async fn verified_preview_private_handoff_and_fresh_retry_keep_one_original_uplo
     pixels.save(&camera_path).unwrap();
     let output_dir = directory.join("prepared");
     std::fs::create_dir(&output_dir).unwrap();
-    let (mut runtime, mut bridge, mut socket, mut photo) = pending_gpu_fixture().await;
+    let (mut runtime, mut pipe, mut core, mut photo) = pending_gpu_fixture().await;
     runtime.source_max_size = [320, 180];
     photo.photo_id = "verified-preview".into();
     photo.path = camera_path.to_string_lossy().into_owned();
@@ -647,21 +532,21 @@ async fn verified_preview_private_handoff_and_fresh_retry_keep_one_original_uplo
     photo.offer_open = true;
     photo.visible = false;
     photo.image = None;
-    runtime.receive(PhotoIncoming::Snapshot { revision:2, photo:Some(photo.clone()) }, &mut bridge).await.unwrap();
-    assert_eq!(next_photo_message(&mut socket, 2000).await.unwrap()["type"], "photo_state_received");
-    runtime.receive(PhotoIncoming::DebugPreviewSource { photo_id:photo.photo_id.clone() }, &mut bridge).await.unwrap();
-    let source = next_source(&mut runtime, &mut bridge).await;
-    runtime.preview_source(source, &mut bridge).await.unwrap();
-    finish_render_frame(&mut runtime, &mut bridge).await.unwrap();
+    runtime.receive(ToPhoto::Snapshot { revision:2, photo:Some(photo.clone()) }, &mut pipe).await.unwrap();
+    assert_eq!(next_photo_message(&mut core, 2000).await.unwrap()["type"], "photo_state_received");
+    runtime.enqueue_preview_source();
+    let source = next_source(&mut runtime, &mut pipe).await;
+    runtime.preview_source(source, &mut pipe).await.unwrap();
+    finish_render_frame(&mut runtime, &mut pipe).await.unwrap();
     assert_eq!(runtime.compositor.as_ref().unwrap().original_uploads, 1);
     runtime.preparation.start_source(runtime.source_request.clone().unwrap()).unwrap();
-    let late_source = next_source(&mut runtime, &mut bridge).await;
+    let late_source = next_source(&mut runtime, &mut pipe).await;
     photo.attempt_id = 1;
     photo.phase = PhotoPhase::Preparing;
     photo.offer_open = false;
     photo.visible = true;
-    runtime.receive(PhotoIncoming::Snapshot { revision:3, photo:Some(photo.clone()) }, &mut bridge).await.unwrap();
-    assert_eq!(next_photo_message(&mut socket, 2000).await.unwrap()["type"], "photo_state_received");
+    runtime.receive(ToPhoto::Snapshot { revision:3, photo:Some(photo.clone()) }, &mut pipe).await.unwrap();
+    assert_eq!(next_photo_message(&mut core, 2000).await.unwrap()["type"], "photo_state_received");
     let request = PrepareRequest {
         photo_id: photo.photo_id.clone(),
         attempt_id: 1,
@@ -669,36 +554,36 @@ async fn verified_preview_private_handoff_and_fresh_retry_keep_one_original_uplo
         output_dir: output_dir.to_string_lossy().into_owned(),
         expected_file_id: photo.expected_file_id.clone(),
     };
-    runtime.receive(PhotoIncoming::Prepare(request), &mut bridge).await.unwrap();
+    runtime.receive(ToPhoto::Prepare(request), &mut pipe).await.unwrap();
     let PreparationCompletion::Prepared(prepared) = runtime.preparation.next_result().await.unwrap() else {
         panic!("Identity- and signature-verified preparation required")
     };
     let private_path = prepared.result.as_ref().unwrap().source_path.clone();
     assert!(prepared.result.as_ref().unwrap().working.is_some());
-    runtime.prepared(prepared, &mut bridge).await.unwrap();
-    let receipt = next_photo_message(&mut socket, 2000).await.unwrap();
+    runtime.prepared(prepared, &mut pipe).await.unwrap();
+    let receipt = next_photo_message(&mut core, 2000).await.unwrap();
     assert_eq!(receipt["type"], "photo_prepared");
     assert_eq!(receipt["source_path"], private_path.to_string_lossy().as_ref());
     photo.phase = PhotoPhase::Requesting;
     photo.image = Some(serde_json::from_value(json!({
         "path":private_path, "width":320, "height":180,
     })).unwrap());
-    runtime.receive(PhotoIncoming::Snapshot { revision:4, photo:Some(photo.clone()) }, &mut bridge).await.unwrap();
-    assert_eq!(next_photo_message(&mut socket, 2000).await.unwrap()["type"], "photo_state_received");
-    runtime.preview_source(late_source, &mut bridge).await.unwrap();
+    runtime.receive(ToPhoto::Snapshot { revision:4, photo:Some(photo.clone()) }, &mut pipe).await.unwrap();
+    assert_eq!(next_photo_message(&mut core, 2000).await.unwrap()["type"], "photo_state_received");
+    runtime.preview_source(late_source, &mut pipe).await.unwrap();
     for attempt_id in [1, 2] {
         if attempt_id == 2 {
             photo.attempt_id = attempt_id;
-            runtime.receive(PhotoIncoming::Snapshot { revision:5, photo:Some(photo.clone()) }, &mut bridge).await.unwrap();
-            assert_eq!(next_photo_message(&mut socket, 2000).await.unwrap()["type"], "photo_state_received");
+            runtime.receive(ToPhoto::Snapshot { revision:5, photo:Some(photo.clone()) }, &mut pipe).await.unwrap();
+            assert_eq!(next_photo_message(&mut core, 2000).await.unwrap()["type"], "photo_state_received");
         }
         let working = Arc::new(WorkingPhoto::new(recover_original(&private_path).unwrap(), [320, 180]).unwrap());
         let input = Arc::new(runtime.state.snapshot().unwrap().clone());
         runtime.image_result(PhotoImageResult {
             input,
             output: PhotoImageOutput::Original { working, recovered:true },
-        }, &mut bridge).await.unwrap();
-        finish_render_frame(&mut runtime, &mut bridge).await.unwrap();
+        }, &mut pipe).await.unwrap();
+        finish_render_frame(&mut runtime, &mut pipe).await.unwrap();
         assert_eq!(runtime.compositor.as_ref().unwrap().original_uploads, 1);
         assert!(!runtime.drawn_reported);
         assert!(runtime.live_drawn_block.is_none());

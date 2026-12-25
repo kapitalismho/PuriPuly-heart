@@ -144,7 +144,7 @@ pub async fn start_in_background(
         "--ready-file".into(),
         ready.0.as_os_str().into(),
     ];
-    let process = Process::start_detached(&std::env::current_exe()?, &arguments)?;
+    let process = Process::start_detached(&environment.core_program(), &arguments)?;
     let deadline = Instant::now() + limit;
     while Instant::now() < deadline {
         let exit = process.exit_code()?;

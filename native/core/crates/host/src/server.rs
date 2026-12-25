@@ -6,7 +6,7 @@ use puripuly_messages::request::{
     MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Method, Opening, OpeningError, Outcome, Request,
     RequestError, Response, Subscription, decode_opening,
 };
-use puripuly_messages::{Hello, Map, ProtocolError, ProtocolErrorCode, ServerMessage, to_line};
+use puripuly_messages::{Map, ProtocolError, ProtocolErrorCode, ServerMessage, to_line};
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::windows::named_pipe::NamedPipeServer;
@@ -105,7 +105,7 @@ where
         return;
     }
     match decode_opening(line) {
-        Ok(Opening::Client(hello)) => match refuse_client(host, &hello) {
+        Ok(Opening::Client(hello)) => match refuse_client(host) {
             Some(code) => {
                 let error = ServerMessage::from(ProtocolError::new(code));
                 let _ = wire.send(to_line(&error)).await;
@@ -126,14 +126,7 @@ where
     }
 }
 
-fn refuse_client(host: &Inner, hello: &Hello) -> Option<ProtocolErrorCode> {
-    if hello
-        .instance_id
-        .as_ref()
-        .is_some_and(|id| *id != host.instance_id)
-    {
-        return Some(ProtocolErrorCode::StaleInstance);
-    }
+fn refuse_client(host: &Inner) -> Option<ProtocolErrorCode> {
     match *host.phase.borrow() {
         Phase::Starting => Some(ProtocolErrorCode::ClientsUnavailable),
         Phase::Serving => None,

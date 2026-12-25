@@ -1,7 +1,10 @@
 fn version_tuple(version: &str) -> [u16; 4] {
     let mut parts = [0; 4];
     for (index, part) in version.trim().split('.').enumerate() {
-        assert!(index < parts.len(), "version must have 1-4 numeric parts: {version:?}");
+        assert!(
+            index < parts.len(),
+            "version must have 1-4 numeric parts: {version:?}"
+        );
         parts[index] = part
             .parse::<u16>()
             .unwrap_or_else(|_| panic!("non-numeric version part {part:?} in {version:?}"));
@@ -30,6 +33,7 @@ pub fn render_version_rc(version: &str, description: &str, internal: &str) -> St
             "            VALUE \"FileDescription\", \"{description}\"\r\n",
             "            VALUE \"FileVersion\", \"{version}\"\r\n",
             "            VALUE \"InternalName\", \"{internal}\"\r\n",
+            "            VALUE \"LegalCopyright\", \"Copyright (C) 2026 salee\"\r\n",
             "            VALUE \"OriginalFilename\", \"{internal}.exe\"\r\n",
             "            VALUE \"ProductName\", \"PuriPuly <3\"\r\n",
             "            VALUE \"ProductVersion\", \"{version}\"\r\n",

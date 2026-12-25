@@ -73,3 +73,78 @@ pub(crate) fn make(bundle: &Bundle, diagnostics: &Value, log: Option<&[u8]>) -> 
     packed.flush()?;
     Ok(packed.finish()?.into())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+    use std::sync::Arc;
+
+    use super::*;
+
+    fn files(packed: &[u8]) -> Vec<(String, Vec<u8>)> {
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(packed));
+        let files = archive.entries().unwrap().map(|file| {
+            let mut file = file.unwrap();
+            let name = file.path().unwrap().to_str().unwrap().to_owned();
+            let mut content = Vec::new();
+            file.read_to_end(&mut content).unwrap();
+            (name, content)
+        });
+        files.collect()
+    }
+
+    #[test]
+    fn a_report_holds_what_support_reads() {
+        let bundle = Bundle {
+            ticket: "PP-0123456789ABCDEF".into(),
+            summary: "It does not hear me.".into(),
+            archive: Arc::new(vec![json!({ "role": "user", "content": "안녕" })]),
+            made: None,
+        };
+        let records: Vec<_> = (0..12)
+            .map(|which| json!({ "code": format!("code_{}", which.min(10)) }))
+            .collect();
+        let history = json!({ "availability": "retained_current_run", "records": records });
+        let known = diagnostics(Some(&history));
+        let latest: Vec<_> = (2..=10)
+            .rev()
+            .map(|which| format!("code_{which}"))
+            .collect();
+        assert_eq!(codes(&known), latest);
+
+        let names = |files: &[(String, Vec<u8>)]| -> Vec<String> {
+            files.iter().map(|(name, _)| name.clone()).collect()
+        };
+        let whole = files(&make(&bundle, &known, Some(b"a line")).unwrap());
+        assert_eq!(
+            names(&whole),
+            ["meta.json", "puri_chat.json", "runtime.log"]
+        );
+        let about: Value = serde_json::from_slice(&whole[0].1).unwrap();
+        assert_eq!(
+            about,
+            json!({
+                "ticket": "PP-0123456789ABCDEF",
+                "app_version": env!("CARGO_PKG_VERSION"),
+                "os": "Windows",
+                "agent_protocol": 3,
+                "summary": "It does not hear me.",
+                "diagnostic_codes": latest,
+                "diagnostics": known,
+                "missing_material": {},
+            })
+        );
+        let said: Vec<Value> = serde_json::from_slice(&whole[1].1).unwrap();
+        assert_eq!(said, *bundle.archive);
+        assert_eq!(whole[2].1, b"a line");
+
+        let poor = files(&make(&bundle, &diagnostics(None), None).unwrap());
+        assert_eq!(names(&poor), ["meta.json", "puri_chat.json"]);
+        let about: Value = serde_json::from_slice(&poor[0].1).unwrap();
+        assert_eq!(
+            about["missing_material"],
+            json!({ "runtime.log": "collection_failed", "diagnostics": "query_failed" })
+        );
+        assert_eq!(about["diagnostic_codes"], json!([]));
+    }
+}
