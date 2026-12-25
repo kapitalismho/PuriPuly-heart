@@ -1,7 +1,7 @@
 """Takes the place of a caption renderer on standard input and output and writes down every scene.
 
-replay.py names it in PURIPULY_STAND_IN_RENDERER, a JSON list of the program and its arguments. A
-core that talks to its renderers this way starts it instead of either of them.
+replay.py names it in PURIPULY_STAND_IN_RENDERER, a JSON list of the program and its arguments. The
+core starts it instead of either renderer.
 """
 
 from __future__ import annotations

@@ -1,10 +1,9 @@
 """A client that knows only the protocol: no application code, just its schema and a connection.
 
-A core that reports a port is reached there. One that does not is spoken to on its own input and
-output, and every further client opens its pipe.
+The core is spoken to on its own input and output, and every further client opens its pipe.
 
 Interactive use against a core started for the occasion:
-    python scripts/protocol/client.py launch -- python -m puripuly_heart.main run-headless ...
+    python scripts/protocol/client.py launch --config FILE
 """
 
 from __future__ import annotations
@@ -23,7 +22,10 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-SCHEMA = Path(__file__).resolve().parents[2] / "src/puripuly_heart/data/protocol/client.schema.json"
+ROOT = Path(__file__).resolve().parents[2]
+RUST = ROOT / "native/core"
+CORE = RUST / "target/debug/PuriPulyHeartCore.exe"
+SCHEMA = ROOT / "src/puripuly_heart/data/protocol/client.schema.json"
 MAX_LINE = 16 * 1024 * 1024
 
 
@@ -33,12 +35,15 @@ class ProtocolFailure(RuntimeError):
         super().__init__(json.dumps(self.message))
 
 
+type Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
+
+
 class LaunchReport(dict[str, Any]):
-    settings: str
-    streams: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
+    settings: Path
+    streams: Streams | None = None
 
 
-def pipe_name(settings: str) -> str:
+def pipe_name(settings: Path) -> str:
     whoami = ["whoami", "/user", "/fo", "csv", "/nh"]
     answer = subprocess.run(whoami, capture_output=True, text=True, check=True).stdout
     [(_, user)] = csv.reader(answer.splitlines())
@@ -46,7 +51,7 @@ def pipe_name(settings: str) -> str:
     return rf"\\.\pipe\puripuly-heart.{user}.{hashlib.sha256(path.encode('utf-8')).hexdigest()}"
 
 
-async def open_pipe(name: str) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+async def open_pipe(name: str) -> Streams:
     loop = asyncio.get_running_loop()
     reader = asyncio.StreamReader(limit=MAX_LINE, loop=loop)
     protocol = asyncio.StreamReaderProtocol(reader, loop=loop)
@@ -54,19 +59,15 @@ async def open_pipe(name: str) -> tuple[asyncio.StreamReader, asyncio.StreamWrit
     return reader, asyncio.StreamWriter(transport, protocol, reader, loop)
 
 
-async def open_endpoint(
-    endpoint: Mapping[str, Any] | LaunchReport,
-) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-    if "port" in endpoint:
-        return await asyncio.open_connection("127.0.0.1", endpoint["port"], limit=MAX_LINE)
-    streams, endpoint.streams = endpoint.streams, None
-    return streams or await open_pipe(await asyncio.to_thread(pipe_name, endpoint.settings))
+async def open_streams(report: LaunchReport) -> Streams:
+    streams, report.streams = report.streams, None
+    return streams or await open_pipe(await asyncio.to_thread(pipe_name, report.settings))
 
 
 class CoreClient:
     def __init__(
         self,
-        endpoint: Mapping[str, Any],
+        report: LaunchReport,
         *,
         name: str = "reference",
         feeds: Iterable[str] = (),
@@ -75,7 +76,7 @@ class CoreClient:
         check: Callable[[Mapping[str, Any]], None] | None = None,
         shown: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> None:
-        self.endpoint = endpoint
+        self.report = report
         self.name = name
         self.state: dict[str, Any] = {"sections": {}, "collections": {}}
         self.version: int | None = None
@@ -87,7 +88,6 @@ class CoreClient:
         self._hello = {
             "type": "hello",
             "protocol": protocol or json.loads(SCHEMA.read_text("utf-8"))["x-protocol"],
-            **{name: endpoint[name] for name in ("token", "instance_id") if name in endpoint},
             "client": {"name": name, "version": "1"},
             "attend": attend,
             "feeds": list(feeds),
@@ -108,7 +108,7 @@ class CoreClient:
         await self.close()
 
     async def connect(self) -> None:
-        self._reader, self._writer = await open_endpoint(self.endpoint)
+        self._reader, self._writer = await open_streams(self.report)
         await self.send(self._hello)
         first = await self._receive()
         if first is None or first["type"] != "welcome":
@@ -259,10 +259,11 @@ class CoreClient:
 
 
 class LaunchedCore:
-    """Starts a core the way a window does and reads where to reach it."""
+    """Starts a core the way a window does."""
 
-    def __init__(self, command: list[str], *, env: Mapping[str, str] | None = None) -> None:
-        self._command = command
+    def __init__(self, core: Path, settings: Path, *, env: Mapping[str, str] | None = None) -> None:
+        self._command = [str(core), "--config", str(settings), "run-headless", "--attended"]
+        self._settings = settings
         self._env = env
         self.process: asyncio.subprocess.Process
         self.report = LaunchReport()
@@ -282,11 +283,8 @@ class LaunchedCore:
         self.report = LaunchReport(json.loads(line))
         if self.report["state"] == "failed":
             raise ProtocolFailure(self.report)
-        if "port" in self.report:
-            self.process.stdin.close()
-        else:
-            self.report.settings = self._command[self._command.index("--config") + 1]
-            self.report.streams = self.process.stdout, self.process.stdin
+        self.report.settings = self._settings
+        self.report.streams = self.process.stdout, self.process.stdin
         return self
 
     def abandon(self) -> None:
@@ -303,8 +301,11 @@ class LaunchedCore:
             await self.process.wait()
 
 
-async def _session(command: list[str]) -> int:
-    async with LaunchedCore(command) as core, CoreClient(core.report, attend=True) as client:
+async def _session(core: Path, settings: Path) -> int:
+    async with (
+        LaunchedCore(core, settings) as launched,
+        CoreClient(launched.report, attend=True) as client,
+    ):
         print(json.dumps(client.state, ensure_ascii=False))
         while line := await asyncio.to_thread(sys.stdin.readline):
             request = json.loads(line)
@@ -321,10 +322,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="mode", required=True)
     launch = commands.add_parser("launch", help="start a core, print its state, relay commands")
-    launch.add_argument("command", nargs=argparse.REMAINDER)
+    launch.add_argument("--config", type=Path, required=True, help="the settings file it uses")
+    launch.add_argument("--core", type=Path, default=CORE, help="default: %(default)s")
     args = parser.parse_args()
-    command = args.command[1:] if args.command[:1] == ["--"] else args.command
-    return asyncio.run(_session(command))
+    return asyncio.run(_session(args.core, args.config))
 
 
 if __name__ == "__main__":

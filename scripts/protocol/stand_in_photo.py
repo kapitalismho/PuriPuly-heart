@@ -1,8 +1,7 @@
 """Takes the place of the process that offers and shows photos in the headset.
 
-PURIPULY_STAND_IN_PHOTO names it as a JSON array. The Python core adds --config and speaks over a
-WebSocket; a core that adds nothing speaks over standard input and output, one JSON message a
-line, begins with {"type": "start"} and ends by closing the input. The messages are the same.
+PURIPULY_STAND_IN_PHOTO names it as a JSON array. The core speaks over standard input and output,
+one JSON message a line, begins with {"type": "start"} and ends by closing the input.
 
 It writes every state it is shown to PURIPULY_STAND_IN_PHOTO_SHOWN and does what the user does,
 one line each, as PURIPULY_STAND_IN_PHOTO_ACTS gets longer:
@@ -13,7 +12,6 @@ hide    put the photo away
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import json
 import os
@@ -27,7 +25,6 @@ from typing import Any
 from PIL import Image
 
 LOOK_AGAIN_SECONDS = 0.02
-PROTOCOL_VERSION = 4
 
 Message = dict[str, Any]
 Send = Callable[[Message], Awaitable[None]]
@@ -132,41 +129,7 @@ def prepared(message: Message) -> Message:
     }
 
 
-async def over_socket(manifest: Message) -> None:
-    from websockets.asyncio.client import connect
-    from websockets.exceptions import ConnectionClosed
-
-    draws = {"X-Puripuly-Photo-Layout": "1", "X-Puripuly-Photo-Font": "1"}
-    async with connect(
-        manifest["bridge_url"], proxy=None, max_size=None, additional_headers=draws
-    ) as connection:
-
-        async def send(message: Message) -> None:
-            await connection.send(json.dumps(message))
-
-        async def messages() -> AsyncIterator[Message]:
-            with suppress(ConnectionClosed):
-                async for text in connection:
-                    message = json.loads(text)
-                    if message["type"] == "shutdown":
-                        await send({"type": "photo_shutdown_complete"})
-                        return
-                    yield message
-
-        await send(
-            {
-                "type": "photo_auth",
-                "protocol_version": PROTOCOL_VERSION,
-                "role": "photo",
-                "session_token": manifest["session_token"],
-                "instance_id": manifest["instance_id"],
-                "generation": manifest["generation"],
-            }
-        )
-        await PhotoWindow(send).run(messages())
-
-
-async def over_pipe() -> None:
+async def serve() -> None:
     async def send(message: Message) -> None:
         sys.stdout.write(json.dumps(message) + "\n")
         sys.stdout.flush()
@@ -182,15 +145,9 @@ async def over_pipe() -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=Path)
-    config = parser.parse_known_args()[0].config
-    if config is None:
-        sys.stdin.reconfigure(encoding="utf-8")
-        sys.stdout.reconfigure(encoding="utf-8")
-        asyncio.run(over_pipe())
-    else:
-        asyncio.run(over_socket(json.loads(config.read_text(encoding="utf-8"))))
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
+    asyncio.run(serve())
 
 
 if __name__ == "__main__":

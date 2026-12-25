@@ -1,9 +1,9 @@
-"""Replay the reference recordings against a core and compare what it does.
+"""Replay the reference recordings against the core and compare what it does.
 
-python scripts/protocol/replay.py                    every recording, with this repository's core
-python scripts/protocol/replay.py spoken-line        one of them
-python scripts/protocol/replay.py --core "a command" another core
-python scripts/protocol/replay.py --record           keep what this core does as the reference
+python scripts/protocol/replay.py               every recording, with this repository's debug build
+python scripts/protocol/replay.py spoken-line   one of them
+python scripts/protocol/replay.py --core PATH   another core
+python scripts/protocol/replay.py --record      keep what this core does as the reference
 
 When a recording differs, its profile with the core's log is kept in a folder of the temporary
 directory, named in the output; happened.jsonl there holds each step and each message the clients
@@ -15,9 +15,9 @@ translation requests with their context, the conversation, OSC messages, caption
 switches of the dashboard, and which sentences reached recognition, whole or in part.
 
 "microphone" and "loopback" are a WAV file, or a list of sentences from sound/ and pauses in
-seconds. "microphone_script" and "loopback_script" say what happens to the device, see
-stand_in_core.py. "heard" says how recognition behaves, see stand_in_services.py, and
-"recognition_opens_after" how many seconds a connection to it takes.
+seconds. "microphone_script" and "loopback_script" say what happens to the device, see below.
+"heard" says how recognition behaves, see stand_in_services.py, and "recognition_opens_after" how
+many seconds a connection to it takes.
 
 A translation is a text, a text for each language, or {"text": ...} or {"error": status}, both
 with "after": seconds or a condition.
@@ -82,8 +82,8 @@ Any other step is a condition to wait for, all of its parts together:
 "live", with the states it stayed in long enough to be seen and its last text; every alert, also one
 that is gone at the end; and what changed in the other sections between the first state and the last
 one. A recording with "whole_state" compares all of these sections instead of the changes, except
-the choices, which export_view.py covers. Ports, devices, revisions and the version of the program
-are left out. A recording made before "window" existed is played without it.
+the choices, which protocol/values/view covers. Ports, devices, revisions and the version of the
+program are left out.
 
 "levels" lists the channels whose level meter the window watches, as the settings do; "window" then
 holds, for each, whether it showed speech and which failures.
@@ -93,15 +93,29 @@ and "disagrees" names the sections that differ. "settings" lists settings whose 
 values are compared, or "presets" for the slots. "needs" names an installed speech model; without
 it the recording is skipped.
 
-Where the two cores differ on purpose, and only there, "differs" names the "core" it is about, says
-why in "because", and holds what this core "plays" instead of parts of the recording and the parts
-of the outcome that are "expected" of it instead.
+The core runs as it is shipped. These variables name what takes the place of the devices, and its
+proxy refuses every address that is not on this computer:
 
-A core under test is run as COMMAND --config FILE run-headless --attended, prints a LaunchReport,
-speaks the client protocol, and honours the variables described in stand_in_core.py. Its proxy
-refuses every address that is not on this computer. One that talks to its caption renderers over
-standard input and output starts the program in PURIPULY_STAND_IN_RENDERER instead of them, see
-stand_in_renderer.py.
+PURIPULY_STAND_IN_MICROPHONE  a WAV file heard once by whoever opens the microphone
+PURIPULY_STAND_IN_LOOPBACK    a WAV file heard once by whoever listens to the speakers
+PURIPULY_STAND_IN_RENDERER    the program in place of both caption windows, as JSON array, see
+                              stand_in_renderer.py
+PURIPULY_STAND_IN_PHOTO       the same for the photo process, see stand_in_photo.py
+PURIPULY_STAND_IN_VOICE_INPUT the same for the process that watches the hand for a voice command,
+                              see stand_in_voice_input.py
+PURIPULY_STAND_IN_GAME        the name of the process that counts as the game when its log is read
+
+What happens to the devices meanwhile stands in PURIPULY_STAND_IN_MICROPHONE_SCRIPT and
+PURIPULY_STAND_IN_LOOPBACK_SCRIPT, rules separated by semicolons:
+
+FROM-TO absent        the device is not there; FROM- without an end lasts forever
+FROM-TO silent        it is open and delivers nothing
+FROM-TO refuse WAY    microphone only: it does not open; so does "stuck", which keeps the opener
+                      waiting, and "zeros", which delivers silence. WAY is wasapi, converted (by
+                      Windows) or mme; without it the rule holds for all three
+
+Times are seconds since the device was first opened, or with @ since the core started. A device
+that was gone goes on where its sound would be by now.
 """
 
 from __future__ import annotations
@@ -113,7 +127,6 @@ import difflib
 import json
 import os
 import re
-import shlex
 import shutil
 import socket
 import struct
@@ -129,12 +142,11 @@ from pathlib import Path
 from typing import Any
 
 import psutil
-from client import CoreClient, LaunchedCore, ProtocolFailure
+from client import CORE, ROOT, CoreClient, LaunchedCore, ProtocolFailure
 from PIL import Image
 from stand_in_cloud import Cloud
 from stand_in_services import LIMIT_SECONDS, Condition, Services, Sound
 
-ROOT = Path(__file__).resolve().parents[2]
 RECORDINGS = ROOT / "protocol/recordings"
 REVISED = ("settings.apply", "languages.swap", "prompt.reset")
 SLOT_REVISED = ("presets.apply", "presets.save", "presets.clear", "presets.rename")
@@ -145,7 +157,6 @@ ARRIVED_SECONDS = 0.3
 FEW_CHANGES = 3
 KILLED_SECONDS = 5.0
 ABANDONED_SECONDS = 5.0
-ABANDONED_ON_PORT_SECONDS = 45.0
 NOT_SHOWN = ("send_port", "receive_port", "diagnostic_id", "revision")
 IDENTIFIER = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\b[0-9a-f]{32}\b")
 NOT_COMPARED = ("app", "live", "alerts")
@@ -487,7 +498,7 @@ async def ended(family: list[psutil.Process], seconds: float) -> list[str]:
 
 
 class Play:
-    def __init__(self, recording: Mapping[str, Any], core: list[str], directory: Path) -> None:
+    def __init__(self, recording: Mapping[str, Any], core: Path, directory: Path) -> None:
         self._recording = recording
         self._directory = directory
         self._happened: list[dict[str, Any]] = []
@@ -541,7 +552,6 @@ class Play:
             answers = recording.get("puri", []), recording.get("photos", [])
             self._cloud = Cloud(*answers, self._services.wait)
         self._core = core
-        self._command = [*core, "--config", str(self._config), "run-headless", "--attended"]
         self._launched: LaunchedCore | None = None
         self._clients: dict[str, CoreClient] = {}
         self._remembered: dict[str, dict[str, int]] = {}
@@ -586,7 +596,7 @@ class Play:
             self._outputs.close()
 
     async def _start(self) -> None:
-        launched = LaunchedCore(self._command, env=self._environment)
+        launched = LaunchedCore(self._core, self._config, env=self._environment)
         self._launched = await launched.__aenter__()
         self._window.meet_core()
         for name in self._recording.get("clients", ["replay"]):
@@ -686,7 +696,7 @@ class Play:
             await until(lambda: self._met(step), json.dumps(step, ensure_ascii=False))
 
     def _command_line(self, words: list[str]) -> dict[str, Any]:
-        asked = [*self._core, "cli", "--config", str(self._config), *words]
+        asked = [str(self._core), "cli", "--config", str(self._config), *words]
         answer = subprocess.run(
             asked, env=self._environment, capture_output=True, encoding="utf-8", timeout=60
         )
@@ -868,8 +878,7 @@ class Play:
             await client.vanish()
         self._clients = {}
         self._launched.abandon()
-        on_port = "port" in self._launched.report
-        left = await ended(family, ABANDONED_ON_PORT_SECONDS if on_port else ABANDONED_SECONDS)
+        left = await ended(family, ABANDONED_SECONDS)
         outcome["results"].append({"killed": "window", "left": left})
         return outcome
 
@@ -979,12 +988,6 @@ def pretty(value: object, *, sort_keys: bool = False) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2, sort_keys=sort_keys) + "\n"
 
 
-def own_differences(recording: Mapping[str, Any], core: list[str]) -> dict[str, Any]:
-    name = "python" if Path(core[0]).stem.startswith("python") else "rust"
-    differs = recording.get("differs", {})
-    return differs if differs.get("core") == name else {}
-
-
 def difference(expected: object, actual: object) -> None:
     sys.stdout.writelines(
         difflib.unified_diff(
@@ -996,31 +999,25 @@ def difference(expected: object, actual: object) -> None:
     )
 
 
-async def replay(path: Path, core: list[str], *, record: bool) -> bool:
+async def replay(path: Path, core: Path, *, record: bool) -> bool:
     recording = json.loads(path.read_text(encoding="utf-8"))
     if (model := recording.get("needs")) and not (MODELS / model).is_dir():
         print(f"skipped  {path.stem}: the speech model {model} is not installed")
         return True
-    differs = own_differences(recording, core)
     with tempfile.TemporaryDirectory(prefix="replay-", ignore_cleanup_errors=True) as directory:
-        play = Play({**recording, **differs.get("plays", {})}, core, Path(directory))
+        play = Play(recording, core, Path(directory))
         try:
             actual = await play.run()
         except Exception as exc:
             print(f"differs  {path.stem}: {type(exc).__name__}: {exc}")
             print(f"kept     {path.stem}: {play.keep(path.stem)}")
             return False
-        own = differs.get("expected", {})
         if record:
-            shared = {part: recording["expected"][part] for part in own}
-            own.update({part: actual[part] for part in own})
-            recording["expected"] = {**actual, **shared}
+            recording["expected"] = actual
             path.write_text(pretty(recording), encoding="utf-8", newline="\n")
             print(f"recorded {path.stem}")
             return True
-        expected = {**recording["expected"], **own}
-        if "window" not in expected:
-            del actual["window"]
+        expected = recording["expected"]
         if actual == expected:
             print(f"same     {path.stem}")
             return True
@@ -1030,7 +1027,7 @@ async def replay(path: Path, core: list[str], *, record: bool) -> bool:
     return False
 
 
-async def replay_all(names: list[str], core: list[str], *, record: bool, jobs: int) -> bool:
+async def replay_all(names: list[str], core: Path, *, record: bool, jobs: int) -> bool:
     paths = [RECORDINGS / f"{name}.json" for name in names] or sorted(RECORDINGS.glob("*.json"))
     turn = asyncio.Semaphore(jobs)
 
@@ -1046,16 +1043,12 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("names", nargs="*")
-    parser.add_argument("--core", help="command that starts the core under test")
+    parser.add_argument("--core", type=Path, default=CORE, help="default: %(default)s")
     parser.add_argument("--record", action="store_true")
     parser.add_argument("--jobs", type=int, default=4, help="how many play at once")
     args = parser.parse_args()
-    core = (
-        [part.strip('"') for part in shlex.split(args.core, posix=os.name != "nt")]
-        if args.core
-        else [sys.executable, str(Path(__file__).with_name("stand_in_core.py"))]
-    )
-    return 0 if asyncio.run(replay_all(args.names, core, record=args.record, jobs=args.jobs)) else 1
+    played = replay_all(args.names, args.core, record=args.record, jobs=args.jobs)
+    return 0 if asyncio.run(played) else 1
 
 
 if __name__ == "__main__":

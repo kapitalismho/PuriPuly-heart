@@ -1,6 +1,6 @@
-"""Derive the schemas and their Python and Dart types from the Rust messages crate.
+"""Derive the schemas and their Dart types from the Rust messages crate.
 
-python scripts/protocol/generate.py          write the five files
+python scripts/protocol/generate.py          write the four files
 python scripts/protocol/generate.py --check  fail when one is out of date
 """
 
@@ -15,12 +15,9 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-import black
-
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "native/core/Cargo.toml"
 SCHEMA = ROOT / "src/puripuly_heart/data/protocol/client.schema.json"
-PYTHON = ROOT / "src/puripuly_heart/protocol/messages.py"
 DART = ROOT / "src/puripuly_heart/client/lib/core/protocol.dart"
 RENDERER_SCHEMA = ROOT / "protocol/renderer.schema.json"
 RENDERER_DART = ROOT / "src/puripuly_heart/client/lib/captions/renderer.dart"
@@ -102,70 +99,6 @@ def _camel(name: str, *, upper: bool) -> str:
         return joined
     member = joined[:1].lower() + joined[1:]
     return f"{member}_" if member in RESERVED else member
-
-
-# Python
-
-
-def _python_type(schema: Schema) -> str:
-    schema, nullable = _nullable(schema)
-    name = _reference(schema)
-    if name is not None:
-        text = name
-    elif "const" in schema:
-        text = f"Literal[{json.dumps(schema['const'])}]"
-    elif "enum" in schema:
-        text = f"Literal[{', '.join(json.dumps(item) for item in schema['enum'])}]"
-    elif "anyOf" in schema or "oneOf" in schema:
-        parts = [_python_type(item) for item in schema.get("anyOf") or schema["oneOf"]]
-        text = " | ".join(dict.fromkeys(parts))
-    elif schema["type"] == "array":
-        text = f"list[{_python_type(schema['items'])}]"
-    elif schema["type"] == "object":
-        extra = schema.get("additionalProperties")
-        text = f"dict[str, {_python_type(extra) if isinstance(extra, dict) else 'object'}]"
-    else:
-        text = {"string": "str", "integer": "int", "number": "float", "boolean": "bool"}[
-            schema["type"]
-        ]
-    return f"{text} | None" if nullable else text
-
-
-def python_source(definitions: Definitions, version: int) -> str:
-    lines = [
-        f'"""{NOTICE}"""',
-        "",
-        "from __future__ import annotations",
-        "",
-        "from typing import Literal, NotRequired, TypedDict",
-        "",
-        f"PROTOCOL_VERSION = {version}",
-        "",
-    ]
-    for name, schema in definitions.all.items():
-        properties = schema.get("properties")
-        if properties is None:
-            lines += [f"type {name} = {_python_type(schema)}", ""]
-            continue
-        required = set(schema.get("required", ()))
-        entries = {
-            key: (_python_type(item) if key in required else f"NotRequired[{_python_type(item)}]")
-            for key, item in properties.items()
-        }
-        if all(key.isidentifier() for key in entries):
-            lines += ["", f"class {name}(TypedDict):"]
-            lines += [f"    {key}: {value}" for key, value in entries.items()] or ["    pass"]
-            lines += ["", ""]
-        else:
-            lines += ["", f"{name} = TypedDict(", f'    "{name}",', "    {"]
-            lines += [
-                f"        {json.dumps(key)}: {json.dumps(value)}," for key, value in entries.items()
-            ]
-            lines += ["    },", ")", ""]
-    return re.sub(r"\n{4,}", "\n\n\n", "\n".join(lines)).rstrip() + "\n"
-
-
-# Dart
 
 
 class Dart:
@@ -432,6 +365,7 @@ class Dart:
 
 def rust_schemas() -> tuple[str, str]:
     command = ["cargo", "run", "--quiet", "--manifest-path", str(MANIFEST)]
+    command += ["--target-dir", str(MANIFEST.with_name("target"))]
     command += ["-p", "puripuly-messages", "--example", "schema"]
     printed = subprocess.run(
         command, cwd=ROOT, stdout=subprocess.PIPE, encoding="utf-8", check=True
@@ -456,10 +390,8 @@ def outputs(client_schema: str, renderer_schema: str) -> dict[Path, str]:
         ),
     )
     renderer_dart = Dart(Definitions(renderer), sent=("FromRenderer",), received=("ToRenderer",))
-    style = black.Mode(line_length=100, target_versions={black.TargetVersion.PY314})
     return {
         SCHEMA: client_schema,
-        PYTHON: black.format_str(python_source(definitions, version), mode=style),
         DART: client_dart.source(f"const int protocolVersion = {version};"),
         RENDERER_SCHEMA: renderer_schema,
         RENDERER_DART: renderer_dart.source(

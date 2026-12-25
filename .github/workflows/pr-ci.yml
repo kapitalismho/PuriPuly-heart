@@ -15,6 +15,8 @@ on:
       - 'native/**/.cargo/**'
       - 'native/**/rust-toolchain'
       - 'native/**/rust-toolchain.toml'
+      - 'native/core/**/Cargo.toml'
+      - 'native/core/Cargo.lock'
       - 'native/overlay/Cargo.toml'
       - 'native/overlay/Cargo.lock'
       - 'native/overlay/probes/passive_input/Cargo.toml'
@@ -43,7 +45,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  python-style:
+  lint:
     name: Lint
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -57,98 +59,74 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           uv-version: ${{ env.UV_VERSION }}
-          sync-args: --extra dev
+          sync-args: --group dev
           lock-mode: locked
 
       - name: Ruff check
         run: uv run --locked ruff check .
 
-      - name: Cache Black results
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ runner.temp }}/black-cache
-          key: black-${{ runner.os }}-${{ env.PYTHON_VERSION }}-${{ hashFiles('uv.lock', 'pyproject.toml') }}-${{ github.sha }}
-          restore-keys: |
-            black-${{ runner.os }}-${{ env.PYTHON_VERSION }}-${{ hashFiles('uv.lock', 'pyproject.toml') }}-
-
       - name: Black check
-        env:
-          BLACK_CACHE_DIR: ${{ runner.temp }}/black-cache
         run: uv run --locked black --check .
 
-      - name: Check Python test selection
-        run: uv run --locked python scripts/ci/check_test_selection.py
-
-  python-contracts:
-    name: Contracts ${{ matrix.shard }}
-    runs-on: windows-latest
-    timeout-minutes: 25
-    if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - shard: 1/2
-            id: contracts-1
-            pytest-args: --numprocesses=2 --dist=loadfile --max-worker-restart=0 --capture=fd --shard=1/2 tests/domain tests/config tests/core
-          - shard: 2/2
-            id: contracts-2
-            pytest-args: --numprocesses=2 --dist=loadfile --max-worker-restart=0 --capture=fd --shard=2/2 tests/domain tests/config tests/core
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - name: Setup UV environment
-        uses: ./.github/actions/setup-uv-environment
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-          sync-args: --extra dev
-          lock-mode: locked
+          toolchain: "1.99.1"
+          components: rustfmt
 
-      - name: Run contract tests
-        run: uv run --locked pytest -ra --junitxml=contract-results.xml ${{ matrix.pytest-args }}
+      - name: Rust format check
+        run: cargo fmt --all --check --manifest-path native/core/Cargo.toml
 
-      - name: Upload contract results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: ${{ matrix.id }}-results
-          path: contract-results.xml
-
-  contracts:
+  core:
     name: Contracts
-    needs: python-contracts
-    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/native/core/target
     steps:
-      - name: Require every Contracts shard
-        env:
-          SHARDS_RESULT: ${{ needs.python-contracts.result }}
-        run: test "$SHARDS_RESULT" = success
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-  python-suite:
-    name: ${{ matrix.name }}
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: "1.99.1"
+          components: clippy
+
+      - name: Cache Rust build artifacts
+        id: rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: v1-core
+          workspaces: native/core
+          cache-targets: "true"
+
+      - name: Compile test dependencies for shared cache refresh
+        if: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && steps.rust-cache.outputs.cache-hit != 'true' }}
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo clippy --locked --workspace --all-targets --manifest-path native/core/Cargo.toml
+          cargo test --locked --workspace --no-run --manifest-path native/core/Cargo.toml
+
+      - name: Stage ONNX Runtime
+        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
+        shell: pwsh
+        run: ./scripts/ci/stage-onnxruntime.ps1
+
+      - name: Clippy
+        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
+        run: cargo clippy --locked --workspace --all-targets --manifest-path native/core/Cargo.toml -- -D warnings
+
+      - name: Cargo test
+        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
+        run: cargo test --locked --workspace --manifest-path native/core/Cargo.toml
+
+  tooling:
+    name: Tooling
     runs-on: windows-latest
     timeout-minutes: 25
     if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Runtime 1/2
-            id: runtime-1
-            pytest-args: --numprocesses=2 --dist=loadfile --max-worker-restart=0 --capture=fd --shard=1/2 tests/app
-          - name: Runtime 2/2
-            id: runtime-2
-            pytest-args: --numprocesses=2 --dist=loadfile --max-worker-restart=0 --capture=fd --shard=2/2 tests/app
-          - name: Providers
-            id: providers
-            pytest-args: --numprocesses=2 --dist=loadfile --max-worker-restart=0 --capture=fd tests/providers
-          - name: Tooling
-            id: tooling
-            pytest-args: --numprocesses=2 --dist=loadfile --max-worker-restart=0 --capture=fd tests/architecture tests/scripts tests/cli tests/release_evidence
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -158,18 +136,21 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           uv-version: ${{ env.UV_VERSION }}
-          sync-args: --extra dev
+          sync-args: --group dev
           lock-mode: locked
 
       - name: Run tests
-        run: uv run --locked pytest -ra --junitxml=python-results.xml ${{ matrix.pytest-args }}
+        run: uv run --locked pytest -ra --junitxml=tooling-results.xml
 
-      - name: Upload Python results
+      - name: Check the licenses of the Rust dependencies
+        run: uv run --locked python -m scripts.release.rust_licenses --check
+
+      - name: Upload results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: python-${{ matrix.id }}-results
-          path: python-results.xml
+          name: tooling-results
+          path: tooling-results.xml
 
   broker-ci:
     name: Broker
@@ -224,15 +205,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - name: Setup UV environment
-        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        uses: ./.github/actions/setup-uv-environment
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-          sync-args: --extra dev
-          lock-mode: locked
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
@@ -297,26 +269,3 @@ jobs:
       - name: Test the Kanaria ASR worker without model weights
         if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
         run: cargo test --locked --manifest-path native/kanaria_asr_worker/Cargo.toml --target-dir $env:KANARIA_TARGET_DIR
-
-      - name: Run overlay integration tests
-        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        env:
-          INTEGRATION: "1"
-          PYTHONIOENCODING: utf-8
-        run: >
-          uv run --locked pytest -ra
-          tests/core/runtime/test_overlay_runtime.py::test_overlay_runtime_receives_real_subprocess_shutdown_ack_before_reader_cleanup
-          --junitxml=overlay-integration-results.xml
-
-      - name: Require the integration result with no skips
-        if: ${{ always() && github.event_name != 'push' && github.event_name != 'schedule' }}
-        shell: bash
-        run: |
-          uv run --locked python -c "import xml.etree.ElementTree as ET; s=ET.parse('overlay-integration-results.xml').getroot().find('testsuite'); c={k: int(s.get(k, '0')) for k in ('tests', 'skipped', 'failures', 'errors')}; print(c); assert c == {'tests': 1, 'skipped': 0, 'failures': 0, 'errors': 0}, c"
-
-      - name: Upload overlay integration results
-        if: ${{ always() && github.event_name != 'push' && github.event_name != 'schedule' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: overlay-integration-results
-          path: overlay-integration-results.xml

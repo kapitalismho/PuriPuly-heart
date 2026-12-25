@@ -27,7 +27,7 @@ from benchmarks.photo.common import (
 from benchmarks.photo.core import CoreError
 from benchmarks.photo.parse import parse_round
 from benchmarks.photo.select import select_round
-from tests.release_evidence.photo.conftest import block
+from tests.scripts.photo.conftest import block
 
 
 def _synthetic_pricing() -> dict:

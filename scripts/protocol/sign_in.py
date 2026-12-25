@@ -1,8 +1,8 @@
 """Sign in with every account service, without a real account and without reaching the internet.
 
-python scripts/protocol/sign_in.py                    every service, with this repository's core
+python scripts/protocol/sign_in.py                    every service, with this repository's debug build
 python scripts/protocol/sign_in.py discord chatgpt    some of them
-python scripts/protocol/sign_in.py --core "a command" another core
+python scripts/protocol/sign_in.py --core PATH        another core
 python scripts/protocol/sign_in.py --record           write down what the windows are shown now
 
 The core is started unchanged and calls the addresses it always calls. HTTPS_PROXY and
@@ -11,7 +11,7 @@ repository's own broker on the Workers runtime; Discord, OpenRouter and OpenAI a
 file. A pass does not establish that the companies' real pages and servers still behave this way.
 Two of the scenarios kill the core while a key is on its way to it.
 What a window is shown until its core is closed is compared with protocol/recordings/sign_ins, in
-the form that replay.py describes for "window"; "differs" means the same as there.
+the form that replay.py describes for "window".
 
 Needs the Workers packages once: pnpm install --frozen-lockfile
 """
@@ -28,9 +28,7 @@ import http.server
 import json
 import os
 import re
-import shlex
 import ssl
-import sys
 import tempfile
 import threading
 import time
@@ -43,7 +41,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from client import CoreClient, LaunchedCore
+from client import CORE, ROOT, CoreClient, LaunchedCore
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -52,14 +50,12 @@ from replay import (
     KILLED_SECONDS,
     QUIET_SECONDS,
     RECORDINGS,
-    ROOT,
     SETTINGS,
     Window,
     difference,
     ended,
     free_port,
     isolated_environment,
-    own_differences,
     pretty,
     processes,
 )
@@ -514,7 +510,7 @@ class Road:
 
 
 class World:
-    def __init__(self, core: list[str], directory: Path) -> None:
+    def __init__(self, core: Path, directory: Path) -> None:
         self._core = core
         self._directory = directory
         self._profiles = 0
@@ -567,15 +563,13 @@ class World:
             APPDATA=str(home / "AppData/Roaming"),
             LOCALAPPDATA=str(home / "AppData/Local"),
             PURIPULY_HEART_SECRETS_PASSPHRASE="stand-in",
-            PYTHONUTF8="1",
             HTTPS_PROXY=self.road.url,
             HTTP_PROXY=self.road.url,
             NO_PROXY="127.0.0.1,localhost",
             SSL_CERT_FILE=str(self._authority),
         )
-        config = str(profile / "settings.json")
-        command = [*self._core, "--config", config, "run-headless", "--attended"]
-        async with LaunchedCore(command, env=environment) as launched:
+        settings = profile / "settings.json"
+        async with LaunchedCore(self._core, settings, env=environment) as launched:
             self.launched = launched
             window = Window()
             client = CoreClient(
@@ -923,7 +917,7 @@ SERVICES: dict[str, Callable[[World], Awaitable[None]]] = {
 }
 
 
-async def check(name: str, core: list[str], *, record: bool) -> bool:
+async def check(name: str, core: Path, *, record: bool) -> bool:
     kept = RECORDINGS / f"sign_ins/{name}.json"
     with tempfile.TemporaryDirectory(prefix="sign-in-", ignore_cleanup_errors=True) as directory:
         world = World(core, Path(directory))
@@ -935,12 +929,9 @@ async def check(name: str, core: list[str], *, record: bool) -> bool:
             print(f"fails  {name}: {str(exc) or type(exc).__name__}")
             return False
         refused = ", ".join(sorted(world.road.refused))
-    recording = json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else {}
-    own = own_differences(recording, core) or recording
     if record:
-        own["windows"] = world.windows
-        kept.write_text(pretty(recording), encoding="utf-8", newline="\n")
-    elif (expected := own["windows"]) != world.windows:
+        kept.write_text(pretty({"windows": world.windows}), encoding="utf-8", newline="\n")
+    elif (expected := json.loads(kept.read_text(encoding="utf-8"))["windows"]) != world.windows:
         print(f"fails  {name}: a window was shown something else")
         difference(expected, world.windows)
         return False
@@ -948,7 +939,7 @@ async def check(name: str, core: list[str], *, record: bool) -> bool:
     return True
 
 
-async def check_all(names: list[str], core: list[str], *, record: bool) -> bool:
+async def check_all(names: list[str], core: Path, *, record: bool) -> bool:
     return all([await check(name, core, record=record) for name in names or SERVICES])
 
 
@@ -957,17 +948,12 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("names", nargs="*", metavar="name", help=", ".join(SERVICES))
-    parser.add_argument("--core", help="command that starts the core under test")
+    parser.add_argument("--core", type=Path, default=CORE, help="default: %(default)s")
     parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
     if unknown := set(args.names) - set(SERVICES):
         parser.error(f"unknown service {', '.join(sorted(unknown))}")
-    core = (
-        [part.strip('"') for part in shlex.split(args.core, posix=os.name != "nt")]
-        if args.core
-        else [sys.executable, "-m", "puripuly_heart.main"]
-    )
-    return 0 if asyncio.run(check_all(args.names, core, record=args.record)) else 1
+    return 0 if asyncio.run(check_all(args.names, args.core, record=args.record)) else 1
 
 
 if __name__ == "__main__":

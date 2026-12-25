@@ -15,7 +15,7 @@ from benchmarks.photo.parse import analyze_arm_case, parse_round
 from benchmarks.photo.render import render_round
 from benchmarks.photo.replay import RecordedServer, replay_round
 from benchmarks.photo.review import blind_summary, review_round, review_summary_round
-from tests.release_evidence.photo.conftest import block
+from tests.scripts.photo.conftest import block
 
 
 def test_budget_ledger_refuses_request_beyond_limit(tmp_path):

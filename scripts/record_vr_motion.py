@@ -16,12 +16,12 @@ from uuid import uuid4
 
 from PIL import Image, ImageDraw, ImageFont
 
-from puripuly_heart.config.paths import user_config_dir
-from puripuly_heart.core.photo.bridge import PhotoBridge, valid_wrist_calibration
-from puripuly_heart.core.photo.process import PhotoProcessRunner, PhotoProcessSupervisor
 from scripts.steamvr_null import LOADER, ROOT, _running, _stage
 
 FONT = ROOT / "src/puripuly_heart/data/fonts/NotoSansCJK-Medium.ttc"
+MASK_MODEL = ROOT / "native/overlay/assets/photo/mbnv4_text_seg.onnx"
+MASK_RUNTIME = ROOT / "build/onnxruntime/onnxruntime.dll"
+WRIST = Path("puripuly-heart/photo-wrist-calibration.json")
 PRESSED = 0.5
 OFFER_SECONDS = 10
 MISSED_OFFERS = 3
@@ -223,19 +223,29 @@ async def voice_phase(recorder: Recorder, number: int, hand: str, count: int) ->
 
 
 class PracticePhotos:
-    def __init__(self, recorder: Recorder, bridge: PhotoBridge, home: Path) -> None:
+    def __init__(self, recorder: Recorder, process: asyncio.subprocess.Process, home: Path) -> None:
         self._recorder = recorder
-        self._bridge = bridge
+        self._process = process
         self._home = home
         self._revision = 0
         self._photo: dict | None = None
         self._changed = asyncio.Event()
+        self._ended = False
+        self.ready = False
         self.pulled = False
         self.released = False
         self.faded = False
 
-    def control(self, value: dict, generation: int) -> None:
+    async def listen(self) -> None:
+        async for line in self._process.stdout:
+            self._hear(json.loads(line))
+            self._changed.set()
+        self._ended = True
+        self._changed.set()
+
+    def _hear(self, value: dict) -> None:
         kind = value["type"]
+        self.ready |= kind == "photo_ready"
         if self._photo is None or value.get("photo_id") != self._photo["photo_id"]:
             return
         if kind == "photo_interaction":
@@ -247,12 +257,28 @@ class PracticePhotos:
             self.pulled = True
             self._photo |= {"attempt_id": 1, "phase": "requesting", "visible": True}
             self._publish()
-        self._changed.set()
+
+    def _tell(self, message: dict) -> None:
+        self._process.stdin.write(json.dumps(message).encode() + b"\n")
 
     def _publish(self) -> None:
         self._revision += 1
-        photo = None if self._photo is None else dict(self._photo)
-        self._bridge.publish({"type": "photo_snapshot", "revision": self._revision, "photo": photo})
+        self._tell({"type": "photo_snapshot", "revision": self._revision, "photo": self._photo})
+
+    async def start(self) -> None:
+        self._tell(
+            {
+                "type": "start",
+                "contract": 1,
+                "backend": "openvr",
+                "model": str(MASK_MODEL),
+                "runtime": str(MASK_RUNTIME),
+                "wrist_calibration": _saved_wrist(),
+            }
+        )
+        self._publish()
+        if not await self.until(lambda: self.ready, 20):
+            raise RuntimeError("사진 창을 켜지 못했어요")
 
     def offer(self, number: int, count: int) -> None:
         path = self._home / f"practice-{number}-{self._revision}.png"
@@ -296,84 +322,68 @@ class PracticePhotos:
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(timeout):
                 while not ready():
+                    if self._ended:
+                        raise RuntimeError("사진 창이 꺼졌어요. photo.log를 확인해 주세요")
                     self._changed.clear()
                     await self._changed.wait()
         return ready()
 
 
-class PracticeRunner(PhotoProcessRunner):
-    def __init__(self, executable: Path, env: Mapping[str, str]) -> None:
-        super().__init__(executable)
-        self._env = env
-
-    def prepare(self, manifest: dict) -> Path:
-        return self.executable_path
-
-    async def spawn(self, executable: Path, manifest_path: Path, *, task_factory: Callable):
-        with _environment(self._env):
-            return await super().spawn(executable, manifest_path, task_factory=task_factory)
-
-
-@contextlib.contextmanager
-def _environment(values: Mapping[str, str]):
-    before = {name: os.environ.get(name) for name in values}
-    os.environ.update(values)
-    try:
-        yield
-    finally:
-        for name, value in before.items():
-            if value is None:
-                del os.environ[name]
-            else:
-                os.environ[name] = value
-
-
 def _saved_wrist() -> dict | None:
-    path = user_config_dir() / "photo-wrist-calibration.json"
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        return json.loads((Path(os.environ["LOCALAPPDATA"]) / WRIST).read_text(encoding="utf-8"))
     except OSError, ValueError:
         return None
-    return {"wrist_calibration": value} if valid_wrist_calibration(value) else None
 
 
 @contextlib.asynccontextmanager
 async def practice_photos(
-    recorder: Recorder, overlay: Path, home: Path, env: Mapping[str, str]
+    recorder: Recorder, overlay: Path, home: Path, output: Path, env: Mapping[str, str]
 ) -> AsyncIterator[PracticePhotos]:
     stage = home / "photo"
     stage.mkdir(exist_ok=True)
     executable = stage / overlay.name
     shutil.copyfile(overlay, executable)
     shutil.copyfile(LOADER, stage / LOADER.name)
-    photos: PracticePhotos | None = None
-    bridge = PhotoBridge(control=lambda value, generation: photos.control(value, generation))
-    photos = PracticePhotos(recorder, bridge, stage)
-    supervisor = PhotoProcessSupervisor(
-        bridge=bridge,
-        renderer_changed=lambda generation: None,
-        diagnostic=lambda stage, fields: recorder.mark(f"photo_{stage}", **fields),
-        runner=PracticeRunner(executable, env),
-        interaction=_saved_wrist,
-        temporary_root=home,
-    )
-    try:
-        await supervisor.start()
-        async with asyncio.timeout(20):
-            await bridge.ready.wait()
-        yield photos
-    finally:
-        await supervisor.close()
-        await bridge.close()
+    with (output / "photo.log").open("wb") as log:
+        process = await asyncio.create_subprocess_exec(
+            executable,
+            "--role",
+            "photo",
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=log,
+            env={**os.environ, **env},
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        photos = PracticePhotos(recorder, process, stage)
+        listening = asyncio.create_task(photos.listen())
+        try:
+            await photos.start()
+            yield photos
+        finally:
+            process.stdin.close()
+            try:
+                await asyncio.wait_for(process.wait(), 5)
+            except TimeoutError:
+                process.kill()
+                await process.wait()
+            await listening
 
 
 async def photo_phase(
-    recorder: Recorder, number: int, count: int, overlay: Path, home: Path, env: Mapping[str, str]
+    recorder: Recorder,
+    number: int,
+    count: int,
+    overlay: Path,
+    home: Path,
+    output: Path,
+    env: Mapping[str, str],
 ) -> None:
     status = f"{number}/5 사진 당기기"
     title = "오른 손목의 아이콘을 왼손으로 당기기"
     detail = "왼손 그립으로 잡아서 쭉 당긴 뒤 놓으세요"
-    async with practice_photos(recorder, overlay, home, env) as photos:
+    async with practice_photos(recorder, overlay, home, output, env) as photos:
         if not await recorder.gate(status, title, GATE):
             return
         with recorder.recording(f"{number}-photo"):
@@ -475,7 +485,7 @@ async def record(
                         await voice_phase(recorder, phase, PHASES[phase], count)
                     elif phase == 3:
                         recorder.caption_height = CAPTION_HIGH
-                        await photo_phase(recorder, phase, count, overlay, home, env)
+                        await photo_phase(recorder, phase, count, overlay, home, output, env)
                         recorder.caption_height = CAPTION_LOW
                     elif phase == 4:
                         await daily_phase(recorder, phase, minutes)

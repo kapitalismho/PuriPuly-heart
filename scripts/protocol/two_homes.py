@@ -1,6 +1,7 @@
 """Two whole apps in two homes, each behind its own router, joined by Direct Link.
 
-python scripts/protocol/two_homes.py --core "a command"          every home with every pair of helpers
+python scripts/protocol/two_homes.py                             every home with every pair of helpers
+python scripts/protocol/two_homes.py --core PATH                 with another core than this one
 python scripts/protocol/two_homes.py --homes one-home --who rust-node
 python scripts/protocol/two_homes.py --scene evening             the friend comes after 5 minutes, the
                                                                  line fails twice, the address changes
@@ -43,7 +44,6 @@ import asyncio
 import contextlib
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -54,11 +54,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+from client import CORE, ROOT, RUST
 from replay import Play, no_internet
 
-ROOT = Path(__file__).resolve().parents[2]
 HOMES_FOLDER = ROOT / "scripts/protocol/homes"
-CORE = ROOT / "native/core/target/debug/PuriPulyHeartCore.exe"
 STAGED = ROOT / "build/p2p"
 WSL = str(Path(os.environ.get("SYSTEMROOT", "")) / "System32/wsl.exe")
 FOLDER = "/var/tmp/puripuly-homes"
@@ -118,7 +117,7 @@ def in_linux(path: Path) -> str:
 
 
 def build_core() -> None:
-    manifest, target = ROOT / "native/core/Cargo.toml", CORE.parents[1]
+    manifest, target = RUST / "Cargo.toml", CORE.parents[1]
     command = ["cargo", "build", "--quiet", "--locked", "-p", "puripuly-heart-core"]
     where = ["--manifest-path", str(manifest), "--target-dir", str(target)]
     subprocess.run([*command, *where], check=True)
@@ -149,7 +148,7 @@ tokio = {{ version = "1", features = ["full"] }}
 mkdir -p {FOLDER}/crate {FOLDER}/helpers
 cd {FOLDER}/crate
 cat > Cargo.toml
-cp '{in_linux(ROOT / "native/core/Cargo.lock")}' Cargo.lock
+cp '{in_linux(RUST / "Cargo.lock")}' Cargo.lock
 export PATH="$HOME/.cargo/bin:$PATH" CARGO_HOME={FOLDER}/cargo CARGO_TARGET_DIR={FOLDER}/target
 cargo build --quiet --release
 cp {FOLDER}/target/release/rust {FOLDER}/helpers/rust
@@ -245,11 +244,9 @@ class Lab:
 
 
 class Person(Play):
-    def __init__(
-        self, who: str, core: list[str], directory: Path, kind: str, helper: list[str]
-    ) -> None:
+    def __init__(self, who: str, core: Path, directory: Path, kind: str, helper: list[str]) -> None:
         if kind == "node":
-            core = [str(lay_out(Path(core[0]), directory / "app", helper)), *core[1:]]
+            core = lay_out(core, directory / "app", helper)
         mine, game = SENTENCES[who]
         recording = {
             "microphone": [3.0, mine, 5.0] * 80,
@@ -553,11 +550,11 @@ SCENES = {"friend": friend, "evening": evening, "room": room}
 
 
 async def run(
-    scene: str, homes: str, who: str, wait: float | None, core: list[str], number: int
+    scene: str, homes: str, who: str, wait: float | None, core: Path, number: int
 ) -> Findings:
     found = Findings()
     kinds = who.split("-")
-    installed = (Path(core[0]).parent / "p2p").is_dir()
+    installed = (core.parent / "p2p").is_dir()
     folder = tempfile.TemporaryDirectory(
         prefix="two-homes-",
         dir=None if installed else ROOT / "build",
@@ -599,7 +596,7 @@ async def run(
 
 
 async def run_all(arguments: argparse.Namespace) -> bool:
-    core = shlex.split(arguments.core, posix=False) if arguments.core else [str(CORE)]
+    core = arguments.core or CORE
     places = asyncio.Semaphore(arguments.jobs)
     runs = [
         (homes, who)
@@ -636,7 +633,7 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument(
-        "--core", help="the core to run, by default a debug build of this repository"
+        "--core", type=Path, help="the core to run, by default a debug build of this repository"
     )
     parser.add_argument("--scene", choices=SCENES, default="friend")
     parser.add_argument("--homes", nargs="+", choices=HOMES, default=list(HOMES))

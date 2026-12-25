@@ -1,4 +1,4 @@
-import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -7,15 +7,18 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
+from uuid import uuid4
 
-import httpx
 from PIL import Image, ImageDraw, ImageFont
 
-from puripuly_heart.core.photo.bridge import PhotoBridge
-from puripuly_heart.core.photo.image import load_prepared_photo
-from puripuly_heart.providers.photo import RelayPhotoConnection
+ROOT = Path(__file__).resolve().parents[3]
+MASK_MODEL = ROOT / "native/overlay/assets/photo/mbnv4_text_seg.onnx"
+MASK_RUNTIME = ROOT / "build/onnxruntime/onnxruntime.dll"
+PHOTO_ID = "issue-499-synthetic"
+PATIENCE_SECONDS = 30
 
 
 def generate(path: Path) -> None:
@@ -42,137 +45,126 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-async def prepare(executable: Path, output: Path, root: Path) -> dict:
+def tell(child: subprocess.Popen, message: dict) -> None:
+    child.stdin.write(json.dumps(message).encode() + b"\n")
+    child.stdin.flush()
+
+
+def hear(child: subprocess.Popen, kind: str) -> dict:
+    for line in child.stdout:
+        message = json.loads(line)
+        if message["type"] == kind:
+            return message
+        if message["type"] == "photo_prepare_failed":
+            raise RuntimeError(message["code"])
+    raise RuntimeError(f"the photo process ended or took too long before {kind}")
+
+
+def take_photo(child: subprocess.Popen, source: Path, directory: Path) -> dict:
+    stat = source.stat()
+    identity = [str(stat.st_dev), str(stat.st_ino)]
+    photo = {
+        "photo_id": PHOTO_ID,
+        "path": str(source),
+        "expected_file_id": identity,
+        "file_size": stat.st_size,
+        "shutter_unix_ms": time.time_ns() // 1_000_000,
+        "attempt_id": 0,
+        "phase": "offer",
+        "offer_open": True,
+        "visible": False,
+        "image": None,
+        "preparations": [],
+        "blocks": [],
+        "excluded_blocks": [],
+        "failure_code": None,
+        "first_block_drawn": False,
+    }
+    tell(
+        child,
+        {
+            "type": "start",
+            "contract": 1,
+            "backend": "probe",
+            "model": str(MASK_MODEL),
+            "runtime": str(MASK_RUNTIME),
+            "wrist_calibration": None,
+        },
+    )
+    tell(child, {"type": "photo_snapshot", "revision": 1, "photo": photo})
+    hear(child, "photo_ready")
+    tell(child, {"type": "photo_probe_pull", "photo_id": PHOTO_ID, "event_id": "synthetic-pull"})
+    hear(child, "photo_pull")
+    preparing = {"attempt_id": 1, "phase": "preparing", "offer_open": False, "visible": True}
+    tell(child, {"type": "photo_snapshot", "revision": 2, "photo": {**photo, **preparing}})
+    tell(
+        child,
+        {
+            "type": "photo_prepare",
+            "photo_id": PHOTO_ID,
+            "attempt_id": 1,
+            "source_path": str(source),
+            "output_dir": str(directory),
+            "expected_file_id": identity,
+        },
+    )
+    prepared = hear(child, "photo_prepared")
+    child.stdin.close()
+    hear(child, "photo_shutdown_complete")
+    return prepared
+
+
+def prepare(executable: Path, output: Path, root: Path) -> dict:
     source = root / "capture.png"
     generate(source)
     prepared_dir = root / "private"
     prepared_dir.mkdir()
-    stat = source.stat()
-    identity = (stat.st_dev, stat.st_ino)
-    photo_id = "issue-499-synthetic"
-    pulled = asyncio.Event()
-
-    def control(value: dict, generation: int) -> None:
-        if (
-            generation == 1
-            and value["type"] == "photo_pull"
-            and value["photo_id"] == photo_id
-            and value["event_id"] == "synthetic-pull"
-        ):
-            pulled.set()
-
-    bridge = PhotoBridge(control=control)
-    child = None
+    env = {name: os.environ[name] for name in ("SystemRoot", "WINDIR", "PATH")}
+    env |= dict.fromkeys(("TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA"), str(root))
+    child = subprocess.Popen(
+        [str(executable), "--role", "photo"],
+        env=env,
+        cwd=root,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    too_long = threading.Timer(PATIENCE_SECONDS, child.kill)
+    too_long.start()
     try:
-        await bridge.start()
-        manifest = await bridge.activate(1, backend="probe")
-        manifest_path = root / "launch.json"
-        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-        env = {
-            name: os.environ[name]
-            for name in ("SystemRoot", "WINDIR", "PATH")
-            if name in os.environ
-        }
-        env.update(
-            TEMP=str(root),
-            TMP=str(root),
-            USERPROFILE=str(root),
-            LOCALAPPDATA=str(root),
-            APPDATA=str(root),
-        )
-        child = await asyncio.create_subprocess_exec(
-            str(executable),
-            "--role",
-            "photo",
-            "--config",
-            str(manifest_path),
-            env=env,
-            cwd=root,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-        )
-        exited = asyncio.create_task(child.communicate())
-        ready = asyncio.create_task(bridge.ready.wait())
-        await asyncio.wait((exited, ready), return_when=asyncio.FIRST_COMPLETED, timeout=10)
-        if not ready.done() or exited.done():
-            ready.cancel()
-            raise RuntimeError(f"photo child not ready (exit={child.returncode})")
-        photo = {
-            "photo_id": photo_id,
-            "path": str(source),
-            "expected_file_id": list(map(str, identity)),
-            "file_size": stat.st_size,
-            "shutter_unix_ms": time.time_ns() // 1_000_000,
-            "attempt_id": 0,
-            "phase": "offer",
-            "offer_open": True,
-            "visible": False,
-            "image": None,
-            "preparations": [],
-            "blocks": [],
-            "excluded_blocks": [],
-            "failure_code": None,
-            "first_block_drawn": False,
-        }
-        bridge.publish({"type": "photo_snapshot", "revision": 1, "photo": photo})
-        assert bridge.send(
-            {"type": "photo_probe_pull", "photo_id": photo_id, "event_id": "synthetic-pull"}
-        )
-        await asyncio.wait_for(pulled.wait(), 5)
-        bridge.publish(
-            {
-                "type": "photo_snapshot",
-                "revision": 2,
-                "photo": {
-                    **photo,
-                    "attempt_id": 1,
-                    "phase": "preparing",
-                    "offer_open": False,
-                    "visible": True,
-                },
-            }
-        )
-        result = await bridge.prepare(photo_id, 1, source, prepared_dir, expected_file_id=identity)
-        prepared = await load_prepared_photo(result, directory=prepared_dir)
-        jpeg_path = Path(result["jpeg_path"])
-        with Image.open(jpeg_path) as jpeg:
-            assert jpeg.size == prepared.send_size == (1280, 720)
-        async with httpx.AsyncClient(trust_env=False) as client:
-
-            def forbidden_credential():
-                raise AssertionError("no app credentials permitted")
-
-            connection = RelayPhotoConnection(
-                "http://127.0.0.1/v1/photo",
-                forbidden_credential,
-                client=client,
-                allow_loopback_http=True,
-            )
-            body = connection._body(prepared, "ko")
-        assert bridge.send({"type": "shutdown"})
-        await asyncio.wait_for(asyncio.shield(exited), 10)
-        assert child.returncode == 0 and bridge.shutdown_complete.is_set()
-        shutil.copyfile(jpeg_path, output / "app-prepared.jpg")
-        (output / "app-request.json").write_text(
-            json.dumps(body, separators=(",", ":")), encoding="utf-8"
-        )
-        return {
-            "source_size": [prepared.source_width, prepared.source_height],
-            "source_bytes": stat.st_size,
-            "source_sha256": sha256(source.read_bytes()),
-            "jpeg_size": list(prepared.send_size),
-            "jpeg_bytes": jpeg_path.stat().st_size,
-            "jpeg_sha256": sha256(jpeg_path.read_bytes()),
-            "native_sha256": sha256(executable.read_bytes()),
-            "native_probe_shutdown_acknowledged": True,
-            "native_preparation_ms": prepared.preparation_ms,
-        }
+        prepared = take_photo(child, source, prepared_dir)
+        assert child.wait() == 0
     finally:
-        if child is not None and child.returncode is None:
-            child.kill()
-            await child.wait()
-        await bridge.close()
+        too_long.cancel()
+        child.kill()
+        child.wait()
+    jpeg_path = Path(prepared["jpeg_path"])
+    jpeg = jpeg_path.read_bytes()
+    with Image.open(jpeg_path) as picture:
+        size = list(picture.size)
+    assert size == [1280, 720]
+    shutil.copyfile(jpeg_path, output / "app-prepared.jpg")
+    request = {
+        "photo_protocol": 2,
+        "request_id": uuid4().hex,
+        "image_base64": base64.b64encode(jpeg).decode("ascii"),
+        "image_size": size,
+        "target_language": "ko",
+    }
+    (output / "app-request.json").write_text(
+        json.dumps(request, separators=(",", ":")), encoding="utf-8"
+    )
+    return {
+        "source_size": [prepared["width"], prepared["height"]],
+        "source_bytes": source.stat().st_size,
+        "source_sha256": sha256(source.read_bytes()),
+        "jpeg_size": size,
+        "jpeg_bytes": len(jpeg),
+        "jpeg_sha256": sha256(jpeg),
+        "native_sha256": sha256(executable.read_bytes()),
+        "native_probe_shutdown_acknowledged": True,
+        "native_preparation_ms": prepared["preparation_ms"],
+    }
 
 
 def main() -> None:
@@ -180,7 +172,7 @@ def main() -> None:
     if (output / "app-request.json").exists():
         raise SystemExit("Use a fresh output directory")
     with tempfile.TemporaryDirectory(prefix="prepare-", dir=output) as directory:
-        result = asyncio.run(prepare(executable, output, Path(directory)))
+        result = prepare(executable, output, Path(directory))
     (output / "app-fixture.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(json.dumps(result))
 
