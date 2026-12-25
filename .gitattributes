@@ -1,4 +1,4 @@
-/native/**/Cargo.lock text eol=lf
+/src/puripuly_heart/**/Cargo.lock text eol=lf
 /benchmarks/asr/inputs/*.json -text
 /benchmarks/asr/inputs/*.jsonl -text
 /benchmarks/translation/experiments/488/candidates/P2-flat/translation_prompt*.md text eol=lf

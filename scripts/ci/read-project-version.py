@@ -6,7 +6,7 @@ import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SOURCE = "native/core/Cargo.toml"
+SOURCE = "src/puripuly_heart/core/Cargo.toml"
 WORKERS = ("overlay", "voice_input", "asr_worker", "kanaria_asr_worker")
 IDENTITY = "installer/application-identity.iss"
 
@@ -17,7 +17,7 @@ def read_versions(root: Path) -> dict[str, str]:
 
     versions = {SOURCE: manifest(SOURCE)["workspace"]["package"]["version"]}
     for worker in WORKERS:
-        path = f"native/{worker}/Cargo.toml"
+        path = f"src/puripuly_heart/{worker}/Cargo.toml"
         versions[path] = manifest(path)["package"]["version"]
     identity = (root / IDENTITY).read_text(encoding="utf-8")
     versions[IDENTITY] = re.search(

@@ -11,7 +11,7 @@ void main() {
 
     File build(String profile, DateTime at) =>
         File(
-            '${checkout.path}/native/core/target/$profile/PuriPulyHeartCore.exe',
+            '${checkout.path}/src/puripuly_heart/core/target/$profile/PuriPulyHeartCore.exe',
           )
           ..createSync(recursive: true)
           ..setLastModifiedSync(at);

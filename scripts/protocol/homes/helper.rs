@@ -2,17 +2,17 @@
 
 extern crate self as puripuly_base;
 
-#[path = "../../../native/core/crates/link/src/helper.rs"]
+#[path = "../../../src/puripuly_heart/core/crates/link/src/helper.rs"]
 mod helper;
-#[path = "../../../native/core/crates/link/src/reach.rs"]
+#[path = "../../../src/puripuly_heart/core/crates/link/src/reach.rs"]
 mod reach;
-#[path = "../../../native/core/crates/link/src/silence.rs"]
+#[path = "../../../src/puripuly_heart/core/crates/link/src/silence.rs"]
 mod silence;
-#[path = "../../../native/core/crates/link/src/swarm.rs"]
+#[path = "../../../src/puripuly_heart/core/crates/link/src/swarm.rs"]
 mod swarm;
-#[path = "../../../native/core/crates/base/src/time.rs"]
+#[path = "../../../src/puripuly_heart/core/crates/base/src/time.rs"]
 mod time;
-#[path = "../../../native/core/crates/link/src/wire.rs"]
+#[path = "../../../src/puripuly_heart/core/crates/link/src/wire.rs"]
 mod wire;
 
 pub use time::{Clock, Time};

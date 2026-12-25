@@ -267,7 +267,7 @@ from the application's Silero VAD ONNX model.
 
 Modifications: PuriPuly applies a build-time Fun-ASR prompt overlay that maps
 validated ISO language codes to the checkpoint's documented Chinese language
-names. The overlay is maintained in native/asr_worker/cmake and is compiled
+names. The overlay is maintained in src/puripuly_heart/asr_worker/cmake and is compiled
 into transcribe.dll. It does not modify the downloaded model weights.
 
 Optional Windows x64 CUDA speech recognition runtime (downloaded separately, not included in the installer)

@@ -15,7 +15,7 @@ from uuid import uuid4
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[3]
-MASK_MODEL = ROOT / "native/overlay/assets/photo/mbnv4_text_seg.onnx"
+MASK_MODEL = ROOT / "src/puripuly_heart/overlay/assets/photo/mbnv4_text_seg.onnx"
 MASK_RUNTIME = ROOT / "build/onnxruntime/onnxruntime.dll"
 PHOTO_ID = "issue-499-synthetic"
 PATIENCE_SECONDS = 30

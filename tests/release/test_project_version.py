@@ -16,7 +16,7 @@ _SPEC.loader.exec_module(project_version)
 
 
 @pytest.mark.parametrize(
-    "changed", [None, "tag", project_version.IDENTITY, "native/voice_input/Cargo.toml"]
+    "changed", [None, "tag", project_version.IDENTITY, "src/puripuly_heart/voice_input/Cargo.toml"]
 )
 def test_release_version_must_agree_everywhere(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], changed: str | None

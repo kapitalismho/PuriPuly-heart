@@ -41,7 +41,7 @@ PACKAGED_RUNTIME_RELATIVE_DIR = Path("_runtime") / LLAMA_CPP_RUNTIME_DIRNAME
 PROVENANCE_RELATIVE_DIR = Path("third_party") / "llama.cpp"
 PROVENANCE_FILENAMES = ("LICENSE",)
 NOTICE_RELATIVE_PATH = Path("puripuly_heart") / "data" / "THIRD_PARTY_NOTICES.txt"
-DOWNLOAD_CATALOG = Path("native/core/crates/models/src/catalog.rs")
+DOWNLOAD_CATALOG = Path("src/puripuly_heart/core/crates/models/src/catalog.rs")
 _CATALOG_ARCHIVE = re.compile(r'url: "([^"]+)",\s*bytes: ([\d_]+),\s*sha256: "([0-9a-f]{64})"')
 _ON_DEMAND_PAYLOAD = re.compile(
     r"(?:ggml-cuda|cudart64_[\w.-]*|cublas(?:Lt)?64_[\w.-]*|nvrtc[\w.-]*)\.dll"

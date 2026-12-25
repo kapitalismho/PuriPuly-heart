@@ -17,7 +17,7 @@ from contextlib import suppress
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-EXECUTABLE = ROOT / "native/core/target/release/PuriPulyHeartCore.exe"
+EXECUTABLE = ROOT / "src/puripuly_heart/core/target/release/PuriPulyHeartCore.exe"
 EXECUTABLE_ENV = "PHOTO_CORE_EXECUTABLE"
 ANSWERS_WITHIN = 360.0
 ENDS_WITHIN = 15.0

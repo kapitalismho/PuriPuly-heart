@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-EXECUTABLE = ROOT / "native/core/target/release/PuriPulyHeartCore.exe"
+EXECUTABLE = ROOT / "src/puripuly_heart/core/target/release/PuriPulyHeartCore.exe"
 LONGEST_LINE = 2**26
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _executable = EXECUTABLE

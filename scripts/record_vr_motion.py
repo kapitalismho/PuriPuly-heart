@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFont
 from scripts.steamvr_null import LOADER, ROOT, _running, _stage
 
 FONT = ROOT / "src/puripuly_heart/data/fonts/NotoSansCJK-Medium.ttc"
-MASK_MODEL = ROOT / "native/overlay/assets/photo/mbnv4_text_seg.onnx"
+MASK_MODEL = ROOT / "src/puripuly_heart/overlay/assets/photo/mbnv4_text_seg.onnx"
 MASK_RUNTIME = ROOT / "build/onnxruntime/onnxruntime.dll"
 WRIST = Path("puripuly-heart/photo-wrist-calibration.json")
 PRESSED = 0.5

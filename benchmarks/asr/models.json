@@ -105,7 +105,7 @@
       },
       "provenance": {
         "family": "kanaria-v1.0",
-        "engine": "Parapper-ASR parapper-models ReazonSpeechOrtAsrEngine in the shipped native/kanaria_asr_worker process",
+        "engine": "Parapper-ASR parapper-models ReazonSpeechOrtAsrEngine in the shipped src/puripuly_heart/kanaria_asr_worker process",
         "source": {
           "repository": "https://github.com/Parakeet-Inc/Parapper-ASR",
           "commit": "88f91f47b455d60bb4bba8e6362e25aaa4324c65",

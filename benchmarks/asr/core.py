@@ -24,7 +24,7 @@ import psutil
 
 ROOT = Path(__file__).resolve().parents[2]
 RATE = 16000
-EXECUTABLE = ROOT / "native/core/target/release/PuriPulyHeartCore.exe"
+EXECUTABLE = ROOT / "src/puripuly_heart/core/target/release/PuriPulyHeartCore.exe"
 SEAL_REASONS = {
     "silence": "silence",
     "pause": "delivery_pause",

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-RUST = ROOT / "native/core"
+RUST = ROOT / "src/puripuly_heart/core"
 CORE = RUST / "target/debug/PuriPulyHeartCore.exe"
 SCHEMA = ROOT / "src/puripuly_heart/data/protocol/client.schema.json"
 MAX_LINE = 16 * 1024 * 1024

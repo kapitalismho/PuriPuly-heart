@@ -12,19 +12,19 @@ on:
       - '.cargo/**'
       - 'rust-toolchain'
       - 'rust-toolchain.toml'
-      - 'native/**/.cargo/**'
-      - 'native/**/rust-toolchain'
-      - 'native/**/rust-toolchain.toml'
-      - 'native/core/**/Cargo.toml'
-      - 'native/core/Cargo.lock'
-      - 'native/overlay/Cargo.toml'
-      - 'native/overlay/Cargo.lock'
-      - 'native/overlay/probes/passive_input/Cargo.toml'
-      - 'native/overlay/probes/passive_input/Cargo.lock'
-      - 'native/kanaria_asr_worker/Cargo.toml'
-      - 'native/kanaria_asr_worker/Cargo.lock'
-      - 'native/voice_input/Cargo.toml'
-      - 'native/voice_input/Cargo.lock'
+      - 'src/puripuly_heart/**/.cargo/**'
+      - 'src/puripuly_heart/**/rust-toolchain'
+      - 'src/puripuly_heart/**/rust-toolchain.toml'
+      - 'src/puripuly_heart/core/**/Cargo.toml'
+      - 'src/puripuly_heart/core/Cargo.lock'
+      - 'src/puripuly_heart/overlay/Cargo.toml'
+      - 'src/puripuly_heart/overlay/Cargo.lock'
+      - 'src/puripuly_heart/overlay/probes/passive_input/Cargo.toml'
+      - 'src/puripuly_heart/overlay/probes/passive_input/Cargo.lock'
+      - 'src/puripuly_heart/kanaria_asr_worker/Cargo.toml'
+      - 'src/puripuly_heart/kanaria_asr_worker/Cargo.lock'
+      - 'src/puripuly_heart/voice_input/Cargo.toml'
+      - 'src/puripuly_heart/voice_input/Cargo.lock'
       - '.github/workflows/pr-ci.yml'
 
   schedule:
@@ -75,14 +75,14 @@ jobs:
           components: rustfmt
 
       - name: Rust format check
-        run: cargo fmt --all --check --manifest-path native/core/Cargo.toml
+        run: cargo fmt --all --check --manifest-path src/puripuly_heart/core/Cargo.toml
 
   core:
     name: Contracts
     runs-on: windows-latest
     timeout-minutes: 45
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/native/core/target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/src/puripuly_heart/core/target
       PURIPULY_REQUIRE_QUINT: "1"
     steps:
       - name: Checkout
@@ -99,7 +99,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           prefix-key: v1-core
-          workspaces: native/core
+          workspaces: src/puripuly_heart/core
           cache-targets: "true"
 
       - name: Compile test dependencies for shared cache refresh
@@ -107,8 +107,8 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          cargo clippy --locked --workspace --all-targets --manifest-path native/core/Cargo.toml
-          cargo test --locked --workspace --no-run --manifest-path native/core/Cargo.toml
+          cargo clippy --locked --workspace --all-targets --manifest-path src/puripuly_heart/core/Cargo.toml
+          cargo test --locked --workspace --no-run --manifest-path src/puripuly_heart/core/Cargo.toml
 
       - name: Stage ONNX Runtime
         if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
@@ -121,11 +121,11 @@ jobs:
 
       - name: Clippy
         if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        run: cargo clippy --locked --workspace --all-targets --manifest-path native/core/Cargo.toml -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --manifest-path src/puripuly_heart/core/Cargo.toml -- -D warnings
 
       - name: Cargo test
         if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        run: cargo test --locked --workspace --manifest-path native/core/Cargo.toml
+        run: cargo test --locked --workspace --manifest-path src/puripuly_heart/core/Cargo.toml
 
   tooling:
     name: Tooling
@@ -221,10 +221,10 @@ jobs:
         shell: pwsh
         run: |
           $targets = @(
-            @{ Workspace = 'native/overlay'; Directory = 'ovt'; Env = 'CARGO_TARGET_DIR'; Output = 'relative-target' }
-            @{ Workspace = 'native/kanaria_asr_worker'; Directory = 'kat'; Env = 'KANARIA_TARGET_DIR'; Output = 'kanaria-relative-target' }
-            @{ Workspace = 'native/voice_input'; Directory = 'vit'; Env = 'VOICE_INPUT_TARGET_DIR'; Output = 'voice-input-relative-target' }
-            @{ Workspace = 'native/overlay/probes/passive_input'; Directory = 'pit'; Env = 'PASSIVE_INPUT_TARGET_DIR'; Output = 'passive-input-relative-target' }
+            @{ Workspace = 'src/puripuly_heart/overlay'; Directory = 'ovt'; Env = 'CARGO_TARGET_DIR'; Output = 'relative-target' }
+            @{ Workspace = 'src/puripuly_heart/kanaria_asr_worker'; Directory = 'kat'; Env = 'KANARIA_TARGET_DIR'; Output = 'kanaria-relative-target' }
+            @{ Workspace = 'src/puripuly_heart/voice_input'; Directory = 'vit'; Env = 'VOICE_INPUT_TARGET_DIR'; Output = 'voice-input-relative-target' }
+            @{ Workspace = 'src/puripuly_heart/overlay/probes/passive_input'; Directory = 'pit'; Env = 'PASSIVE_INPUT_TARGET_DIR'; Output = 'passive-input-relative-target' }
           )
           foreach ($entry in $targets) {
             $target = Join-Path $env:RUNNER_TEMP $entry.Directory
@@ -239,10 +239,10 @@ jobs:
         with:
           prefix-key: v3-overlay-target
           workspaces: |
-            native/overlay -> ${{ steps.overlay-target.outputs.relative-target }}
-            native/kanaria_asr_worker -> ${{ steps.overlay-target.outputs.kanaria-relative-target }}
-            native/voice_input -> ${{ steps.overlay-target.outputs.voice-input-relative-target }}
-            native/overlay/probes/passive_input -> ${{ steps.overlay-target.outputs.passive-input-relative-target }}
+            src/puripuly_heart/overlay -> ${{ steps.overlay-target.outputs.relative-target }}
+            src/puripuly_heart/kanaria_asr_worker -> ${{ steps.overlay-target.outputs.kanaria-relative-target }}
+            src/puripuly_heart/voice_input -> ${{ steps.overlay-target.outputs.voice-input-relative-target }}
+            src/puripuly_heart/overlay/probes/passive_input -> ${{ steps.overlay-target.outputs.passive-input-relative-target }}
           cache-targets: "true"
 
       - name: Compile native test dependencies for shared cache refresh
@@ -252,14 +252,14 @@ jobs:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          cargo test --locked --no-run --manifest-path native/overlay/Cargo.toml
-          cargo test --locked --no-run --manifest-path native/voice_input/Cargo.toml --target-dir $env:VOICE_INPUT_TARGET_DIR
-          cargo test --locked --no-run --manifest-path native/overlay/probes/passive_input/Cargo.toml --target-dir $env:PASSIVE_INPUT_TARGET_DIR
-          cargo test --locked --no-run --manifest-path native/kanaria_asr_worker/Cargo.toml --target-dir $env:KANARIA_TARGET_DIR
+          cargo test --locked --no-run --manifest-path src/puripuly_heart/overlay/Cargo.toml
+          cargo test --locked --no-run --manifest-path src/puripuly_heart/voice_input/Cargo.toml --target-dir $env:VOICE_INPUT_TARGET_DIR
+          cargo test --locked --no-run --manifest-path src/puripuly_heart/overlay/probes/passive_input/Cargo.toml --target-dir $env:PASSIVE_INPUT_TARGET_DIR
+          cargo test --locked --no-run --manifest-path src/puripuly_heart/kanaria_asr_worker/Cargo.toml --target-dir $env:KANARIA_TARGET_DIR
 
       - name: Cargo test
         if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        run: cargo test --locked --manifest-path native/overlay/Cargo.toml
+        run: cargo test --locked --manifest-path src/puripuly_heart/overlay/Cargo.toml
 
       - name: Test voice input and its passive probe without SteamVR
         if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
@@ -268,9 +268,9 @@ jobs:
           CMAKE_POLICY_VERSION_MINIMUM: "3.5"
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          cargo test --locked --manifest-path native/voice_input/Cargo.toml --target-dir $env:VOICE_INPUT_TARGET_DIR
-          cargo test --locked --manifest-path native/overlay/probes/passive_input/Cargo.toml --target-dir $env:PASSIVE_INPUT_TARGET_DIR
+          cargo test --locked --manifest-path src/puripuly_heart/voice_input/Cargo.toml --target-dir $env:VOICE_INPUT_TARGET_DIR
+          cargo test --locked --manifest-path src/puripuly_heart/overlay/probes/passive_input/Cargo.toml --target-dir $env:PASSIVE_INPUT_TARGET_DIR
 
       - name: Test the Kanaria ASR worker without model weights
         if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        run: cargo test --locked --manifest-path native/kanaria_asr_worker/Cargo.toml --target-dir $env:KANARIA_TARGET_DIR
+        run: cargo test --locked --manifest-path src/puripuly_heart/kanaria_asr_worker/Cargo.toml --target-dir $env:KANARIA_TARGET_DIR

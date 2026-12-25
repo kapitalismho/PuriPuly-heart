@@ -119,7 +119,7 @@ jobs:
         id: compiler-cache
         shell: pwsh
         env:
-          NATIVE_BUILD_CONFIG: ${{ hashFiles('rust-toolchain.toml', '.cargo/config', '.cargo/config.toml', 'scripts/ci/build-native-release-artifacts.ps1', 'scripts/ci/build-asr-worker-release.ps1', 'scripts/ci/build-voice-input-release.ps1', 'native/asr_worker/build.rs', 'native/asr_worker/cmake/**', 'native/core/crates/*/Cargo.toml', 'native/core/crates/*/build.rs', 'native/overlay/build.rs', 'native/voice_input/build.rs', 'native/windows_version.rs') }}
+          NATIVE_BUILD_CONFIG: ${{ hashFiles('rust-toolchain.toml', '.cargo/config', '.cargo/config.toml', 'scripts/ci/build-native-release-artifacts.ps1', 'scripts/ci/build-asr-worker-release.ps1', 'scripts/ci/build-voice-input-release.ps1', 'src/puripuly_heart/asr_worker/build.rs', 'src/puripuly_heart/asr_worker/cmake/**', 'src/puripuly_heart/core/crates/*/Cargo.toml', 'src/puripuly_heart/core/crates/*/build.rs', 'src/puripuly_heart/overlay/build.rs', 'src/puripuly_heart/voice_input/build.rs', 'src/puripuly_heart/windows_version.rs') }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -154,7 +154,7 @@ jobs:
           })
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
               for crate, target_dir in (("core", "core"), ("asr_worker", "asr"), ("overlay", "overlay-target"), ("voice_input", "overlay-target")):
-                  root = Path("native") / crate
+                  root = Path("src/puripuly_heart") / crate
                   manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
                   lock = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))
                   package = manifest.get("workspace", manifest)["package"]

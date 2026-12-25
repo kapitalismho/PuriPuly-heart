@@ -558,7 +558,7 @@ function Build-Installation {
 
     $coreTarget = Join-Path $BuildRoot "core"
     Invoke-Checked -FilePath $cargoCommand -ArgumentList @(
-        "build", "--manifest-path", "native/core/Cargo.toml", "--locked", "--release",
+        "build", "--manifest-path", "src/puripuly_heart/core/Cargo.toml", "--locked", "--release",
         "--package", "puripuly-heart-core", "--bins", "--target-dir", $coreTarget
     )
     foreach ($name in @($layout.core_executable, $layout.console_executable)) {
@@ -568,7 +568,7 @@ function Build-Installation {
 
     $overlayTarget = Join-Path $BuildRoot "overlay-target"
     Invoke-Checked -FilePath $cargoCommand -ArgumentList @(
-        "build", "--manifest-path", "native/overlay/Cargo.toml", "--locked", "--release",
+        "build", "--manifest-path", "src/puripuly_heart/overlay/Cargo.toml", "--locked", "--release",
         "--bin", "PuriPulyHeartOverlay", "--target-dir", $overlayTarget
     )
     Copy-Item -LiteralPath (Join-Path $overlayTarget "release\$($layout.overlay_executable)") -Destination $OutputDir

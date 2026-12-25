@@ -54,7 +54,7 @@ List<String> coreCommand() {
 File? builtCore(Directory checkout) {
   final built = [
     for (final profile in ['debug', 'release'])
-      File('${checkout.path}/native/core/target/$profile/$_core'),
+      File('${checkout.path}/src/puripuly_heart/core/target/$profile/$_core'),
   ].where((core) => core.existsSync()).toList();
   if (built.isEmpty) {
     return null;
