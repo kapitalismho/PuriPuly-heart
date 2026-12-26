@@ -1,0 +1,32 @@
+{
+  "windows": [
+    {
+      "live": {},
+      "latest": null,
+      "alerts": [
+        {
+          "message": {
+            "id": "discord_auth.error.retry",
+            "values": {}
+          },
+          "tone": "error"
+        },
+        {
+          "message": {
+            "id": "discord_auth.error.email_unverified",
+            "values": {}
+          },
+          "tone": "error"
+        },
+        {
+          "message": {
+            "id": "discord_auth.error.account_too_new",
+            "values": {}
+          },
+          "tone": "error"
+        }
+      ],
+      "changed": {}
+    }
+  ]
+}

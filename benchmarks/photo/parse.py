@@ -4,15 +4,6 @@ import math
 from collections import Counter
 from pathlib import Path
 
-from puripuly_heart.core.photo.image import PhotoImageError
-from puripuly_heart.core.photo.parsing import (
-    BboxReady,
-    BlockComplete,
-    PhotoBlockParser,
-    PhotoParseError,
-    SourceReady,
-)
-
 from .common import (
     capture_summary_max_requests,
     estimate_cost,
@@ -24,21 +15,26 @@ from .common import (
     new_stage_dir,
     normalize_pricing,
     percentile_or_none,
-    prepared_for_geometry,
     pricing_date,
     read_json,
+    send_geometry,
     sum_tokens,
     usage_tokens,
     write_json,
 )
+from .core import Core
+from .profiles import Masks
+
+UNREADABLE = "photo_parse_failed"
 
 
 def _hint_counts(blocks: list[dict]) -> dict:
-    layout = Counter(block.get("layout") or "none" for block in blocks)
-    font = Counter(block.get("font") or "none" for block in blocks)
+    layout = Counter(block["layout"] for block in blocks)
+    font = Counter(block["font"] for block in blocks)
+    font["none"] = font.pop("legacy", 0)
     return {
         "layout": dict(sorted(layout.items())),
-        "font": dict(sorted(font.items())),
+        "font": dict(sorted((+font).items())),
     }
 
 
@@ -71,105 +67,44 @@ def _cost_summary(case_results: dict[str, dict], pricing: dict | None) -> dict:
     }
 
 
+def _read(core: Core, raw: dict, case: dict, contour: bool) -> dict:
+    """The answer as the app reads it, with each find at the delta that completed it."""
+    geometry = send_geometry(case["width"], case["height"])
+    texts = [delta.get("text", "") for delta in raw.get("deltas", [])]
+    masks = Masks()
+    if contour:
+        texts = [masks.read(text) for text in texts]
+    answer = core.ask(
+        "read",
+        google=bool(raw.get("google")),
+        coordinates=raw.get("coordinates"),
+        size=[case["width"], case["height"]],
+        scale=geometry["scale"],
+        offset=[geometry["offset_x"], geometry["offset_y"]],
+        texts=texts,
+    )
+    boxes = [event for event in answer["events"] if event["kind"] == "bbox_ready"]
+    for event, points in zip(boxes, masks.contours, strict=False):
+        event["contour"] = points
+    return answer
+
+
 def analyze_arm_case(
-    raw: dict, case: dict, pricing: dict | None = None, *, contour: bool = False
+    core: Core, raw: dict, case: dict, pricing: dict | None = None, *, contour: bool = False
 ) -> tuple[dict, list[dict]]:
-    google = bool(raw.get("google"))
-    coordinates = raw.get("coordinates")
-    parser = PhotoBlockParser(google=google, custom=coordinates is not None, contour=contour)
-    prepared = prepared_for_geometry(Path(case["path"]), case["width"], case["height"])
     sent_t = raw.get("sent_t")
-    events: list[dict] = []
-    completed_blocks: list[dict] = []
-    wire_blocks: list[dict] = []
-    excluded: dict[int, str] = {}
-    preparations: dict[int, dict] = {}
-    first_block_ms = None
-    first_delta_ms = None
-    parsed_error = None
-    for delta in raw.get("deltas", []):
-        receive_t = delta["t"]
-        if first_delta_ms is None and isinstance(sent_t, (int, float)):
-            first_delta_ms = (receive_t - sent_t) * 1000.0
-        at_ms = (receive_t - sent_t) * 1000.0 if isinstance(sent_t, (int, float)) else None
-        try:
-            parsed_events = parser.feed(delta.get("text", ""))
-        except PhotoParseError as exc:
-            parsed_error = str(exc)
-            break
-        for event in parsed_events:
-            entry = {"kind": event.kind, "index": event.index, "at_ms": at_ms}
-            if isinstance(event, BboxReady):
-                entry["bbox"] = list(event.bbox)
-                if event.contour:
-                    entry["contour"] = event.contour
-                if event.index not in excluded:
-                    try:
-                        mapped = prepared.map_box(
-                            event.bbox, google=google, coordinates=coordinates
-                        )
-                    except PhotoImageError as error:
-                        excluded[event.index] = error.code
-                        mapped = None
-                    if mapped is not None:
-                        preparations[event.index] = {
-                            "bbox": [float(value) for value in mapped.bbox],
-                            "source": None,
-                        }
-            elif isinstance(event, SourceReady):
-                entry["bbox"] = list(event.bbox)
-                entry["source"] = event.source
-                entry["source_line_count"] = event.source_line_count
-                if event.index not in excluded:
-                    if not event.source.strip():
-                        excluded[event.index] = "photo_source_empty"
-                    elif event.index not in preparations:
-                        excluded[event.index] = "photo_box_invalid"
-                    else:
-                        preparations[event.index]["source"] = event.source
-            elif isinstance(event, BlockComplete):
-                entry["bbox"] = list(event.bbox)
-                entry["layout"] = event.layout
-                entry["font"] = event.font
-                block = {
-                    "bbox": list(event.bbox),
-                    "source": event.source,
-                    "translation": event.translation,
-                    "layout": event.layout,
-                    "font": event.font,
-                }
-                completed_blocks.append(block)
-                if event.index not in excluded:
-                    if not event.translation.strip():
-                        excluded[event.index] = "photo_translation_empty"
-                    elif event.index not in preparations:
-                        excluded[event.index] = "photo_box_invalid"
-                    else:
-                        preparation = preparations[event.index]
-                        wire = {
-                            "block_id": event.index,
-                            "bbox": preparation["bbox"],
-                            "source": event.source,
-                            "translation": event.translation,
-                        }
-                        if event.layout:
-                            wire["layout"] = event.layout
-                        if event.font:
-                            wire["font"] = event.font
-                        wire_blocks.append(wire)
-                        if first_block_ms is None and at_ms is not None:
-                            first_block_ms = at_ms
-            events.append(entry)
-    finish_error = parsed_error
-    response_block_count = None
-    if finish_error is None:
-        try:
-            finished = parser.finish()
-            response_block_count = len(finished)
-        except PhotoParseError as exc:
-            finish_error = str(exc)
-    if finish_error is not None:
-        wire_blocks = []
+    deltas = raw.get("deltas", [])
+
+    def after_sent(delta: int | None) -> float | None:
+        if delta is None or delta >= len(deltas) or not isinstance(sent_t, (int, float)):
+            return None
+        return (deltas[delta]["t"] - sent_t) * 1000.0
+
+    answer = _read(core, raw, case, contour)
+    events = [{"at_ms": after_sent(event.pop("delta")), **event} for event in answer["events"]]
+    completed_blocks = [event for event in events if event["kind"] == "block_complete"]
+    valid = answer["valid"]
+    wire_blocks = answer["blocks"] if valid else []
     finished_t = raw.get("finished_t")
     terminal_ms = (
         (finished_t - sent_t) * 1000.0
@@ -194,19 +129,17 @@ def analyze_arm_case(
         "status": raw.get("status"),
         "error_code": raw.get("error_code"),
         "sent": isinstance(sent_t, (int, float)),
-        "parse_valid": finish_error is None,
-        "parse_error": finish_error,
-        "response_block_count": response_block_count,
+        "parse_valid": valid,
+        "parse_error": None if valid else UNREADABLE,
+        "response_block_count": len(completed_blocks) if valid else None,
         "completed_block_events": len(completed_blocks),
         "blocks": wire_blocks,
-        "excluded": [
-            {"index": index, "reason": reason} for index, reason in sorted(excluded.items())
-        ],
+        "excluded": answer["excluded"],
         "hints": _hint_counts(completed_blocks),
         "events": events,
         "send_jpeg_sha256": raw.get("send_jpeg_sha256"),
-        "first_delta_ms": first_delta_ms,
-        "time_to_first_block_ms": first_block_ms,
+        "first_delta_ms": after_sent(0),
+        "time_to_first_block_ms": after_sent(answer["usable_from"]),
         "terminal_ms": terminal_ms,
         "tokens": tokens,
         "cost_usd": cost_usd,
@@ -262,7 +195,7 @@ def parse_round(round_dir: Path) -> dict:
             f"send image mismatch across arms in {image_consistency['mismatched']} case(s)"
         )
     max_requests = capture_summary_max_requests(round_dir)
-    with ledger_guard(round_dir) as ledger_info:
+    with ledger_guard(round_dir) as ledger_info, Core() as core:
         blocks_by_arm: dict[str, dict[str, list[dict]]] = {}
         arm_results: dict[str, dict] = {}
         for arm in arms:
@@ -280,6 +213,7 @@ def parse_round(round_dir: Path) -> dict:
             for case in cases:
                 raw = raw_rows[(arm, case["id"])]
                 result, wire_blocks = analyze_arm_case(
+                    core,
                     raw,
                     case,
                     pricing,

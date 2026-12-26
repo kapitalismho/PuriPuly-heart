@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Root,
     [Parameter(Mandatory = $true)][string]$Plan,
+    [Parameter(Mandatory = $true)][string]$CurrentManifest,
     [Parameter(Mandatory = $true)][string]$ResultFile,
     [string]$PreviousManifest
 )
@@ -16,9 +17,11 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
-public static class NativeLegacyCleanup
+public sealed class NativeLegacyCleanup
 {
     const uint ReadAttributes = 0x80;
     const uint GenericRead = 0x80000000;
@@ -143,114 +146,183 @@ public static class NativeLegacyCleanup
         for (int i = locks.Count - 1; i >= 0; i--) locks[i].Dispose();
     }
 
-    public static void CheckRoot(string root)
+    sealed class Identity
     {
+        public long Bytes;
+        public string Sha256;
+    }
+
+    static readonly Regex Bytecode = new Regex(@"^(.+?)\.[a-z]+-\d+(\.opt-\d+)?\.py[co]$", RegexOptions.IgnoreCase);
+    readonly string root;
+    readonly HashSet<string> current = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> currentDirectories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    readonly SortedDictionary<string, List<Identity>> owned = new SortedDictionary<string, List<Identity>>(StringComparer.OrdinalIgnoreCase);
+    public readonly List<string> Preserved = new List<string>();
+    public int Removed;
+
+    public NativeLegacyCleanup(string value)
+    {
+        root = TargetRoot(value);
         var locks = new List<SafeFileHandle>();
         try { LockAncestors(root, locks); }
         finally { Unlock(locks); }
     }
 
-    public sealed class Snapshot
+    static IEnumerable<string> Ancestors(string relative)
     {
-        public string Text;
-        public long Bytes;
-        public string Sha256;
+        for (string parent = Path.GetDirectoryName(relative); !String.IsNullOrEmpty(parent); parent = Path.GetDirectoryName(parent))
+            yield return parent;
     }
 
-    public static Snapshot ReadSnapshot(string root, string relative, string expectedSha256)
+    public void Ship(string path)
     {
-        string path = Path.Combine(root, Relative(relative));
-        var locks = new List<SafeFileHandle>();
-        try
+        string relative = Relative(path);
+        current.Add(relative);
+        foreach (string parent in Ancestors(relative)) currentDirectories.Add(parent);
+    }
+
+    static Identity Check(string path, long bytes, string sha256)
+    {
+        Relative(path);
+        if (bytes < 0 || sha256 == null || !Regex.IsMatch(sha256, "^[0-9a-f]{64}$")) throw new IOException("Invalid owned identity: " + path);
+        return new Identity { Bytes = bytes, Sha256 = sha256 };
+    }
+
+    void Own(string path, Identity identity)
+    {
+        string relative = Relative(path);
+        List<Identity> identities;
+        if (!owned.TryGetValue(relative, out identities)) owned.Add(relative, identities = new List<Identity>());
+        identities.Add(identity);
+    }
+
+    static string Digest(Stream stream)
+    {
+        using (var hash = SHA256.Create()) return BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+    }
+
+    public void ReadPlan(string file, string manifest)
+    {
+        string[] lines = File.ReadAllLines(file);
+        string manifestSha256;
+        using (FileStream stream = File.OpenRead(manifest)) manifestSha256 = Digest(stream);
+        if (lines.Length < 2 || lines[0] != "puripuly-heart/native-installer-cleanup/v3" || lines[1] != manifestSha256)
+            throw new IOException("Cleanup plan does not belong to this version's file list");
+        for (int i = 2; i < lines.Length; i++)
         {
-            if (!LockAncestors(Path.GetDirectoryName(path), locks)) return null;
-            bool absent;
-            using (SafeFileHandle handle = Open(path, GenericRead, false, out absent))
+            string[] fields = lines[i].Split('\t');
+            long bytes;
+            if (fields.Length != 3 || !Int64.TryParse(fields[0], out bytes)) throw new IOException("Invalid cleanup plan line: " + (i + 1));
+            if (Protected(fields[2])) throw new IOException("Protected user data is not a cleanup candidate: " + fields[2]);
+            if (current.Contains(Relative(fields[2]))) throw new IOException("Current file is not a cleanup candidate: " + fields[2]);
+            Own(fields[2], Check(fields[2], bytes, fields[1]));
+        }
+    }
+
+    public void OwnPrevious(string[] paths, long[] bytes, string[] hashes)
+    {
+        var identities = new Identity[paths.Length];
+        for (int i = 0; i < paths.Length; i++) identities[i] = Check(paths[i], bytes[i], hashes[i]);
+        for (int i = 0; i < paths.Length; i++)
+            if (!Protected(paths[i]) && !current.Contains(Relative(paths[i]))) Own(paths[i], identities[i]);
+    }
+
+    public void Run()
+    {
+        var modules = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var tops = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Parallel.ForEach(owned, entry => Try(() => RemoveFile(entry.Key, entry.Value)));
+        foreach (KeyValuePair<string, List<Identity>> entry in owned)
+        {
+            int separator = entry.Key.IndexOf('\\');
+            if (separator < 0) continue;
+            tops.Add(entry.Key.Substring(0, separator));
+            if (!entry.Key.EndsWith(".py", StringComparison.OrdinalIgnoreCase)) continue;
+            string directory = Path.GetDirectoryName(entry.Key);
+            HashSet<string> names;
+            if (!modules.TryGetValue(directory, out names))
+                modules.Add(directory, names = new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            names.Add(Path.GetFileNameWithoutExtension(entry.Key));
+        }
+        foreach (KeyValuePair<string, HashSet<string>> entry in modules)
+        {
+            string cache = Path.Combine(entry.Key, "__pycache__");
+            foreach (string name in Names(cache, false))
             {
-                if (absent) return null;
-                using (var stream = new FileStream(handle, FileAccess.Read))
-                using (var hash = SHA256.Create())
-                {
-                    long bytes = stream.Length;
-                    string digest = BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
-                    if (!String.IsNullOrEmpty(expectedSha256) && !String.Equals(digest, expectedSha256, StringComparison.Ordinal))
-                        throw new IOException("Ownership manifest SHA256 differs");
-                    stream.Position = 0;
-                    using (var reader = new StreamReader(stream, new System.Text.UTF8Encoding(false, true)))
-                        return new Snapshot { Text = reader.ReadToEnd(), Bytes = bytes, Sha256 = digest };
-                }
+                Match match = Bytecode.Match(name);
+                if (match.Success && entry.Value.Contains(match.Groups[1].Value))
+                    Try(() => RemoveFile(Path.Combine(cache, name), null));
             }
         }
-        finally { Unlock(locks); }
+        foreach (string top in tops) RemoveEmptyDirectories(top);
     }
 
-    public static bool File(string root, string relative, long bytes, string sha256)
+    void Try(Action action)
     {
-        if (bytes < 0) throw new IOException("Invalid owned file size");
-        return RemoveFile(root, relative, bytes, true, sha256, null, null);
+        try { action(); }
+        catch (Exception error) { lock (Preserved) Preserved.Add(error.GetBaseException().Message); }
     }
 
-    public static bool FileWithAlternatives(string root, string relative, long bytes, string sha256, long[] alternativeBytes, string[] alternativeHashes)
+    List<string> Names(string relative, bool directories)
     {
-        if (bytes < 0) throw new IOException("Invalid owned file size");
-        return RemoveFile(root, relative, bytes, true, sha256, alternativeBytes, alternativeHashes);
-    }
-
-    public static bool FileByHash(string root, string relative, string sha256)
-    {
-        return RemoveFile(root, relative, 0, false, sha256, null, null);
-    }
-
-    static bool RemoveFile(string root, string relative, long bytes, bool checkSize, string sha256, long[] alternativeBytes, string[] alternativeHashes)
-    {
-        relative = Relative(relative);
-        if (!Regex.IsMatch(sha256, "^[0-9a-f]{64}$")) throw new IOException("Invalid owned file identity");
-        if (alternativeBytes != null)
+        var names = new List<string>();
+        Try(() =>
         {
-            if (alternativeHashes == null || alternativeBytes.Length != alternativeHashes.Length)
-                throw new IOException("Invalid alternative owned identities");
-            for (int i = 0; i < alternativeBytes.Length; i++)
-                if (alternativeBytes[i] < 0 || !Regex.IsMatch(alternativeHashes[i], "^[0-9a-f]{64}$"))
-                    throw new IOException("Invalid alternative owned identity");
-        }
+            var directory = new DirectoryInfo(Path.Combine(root, relative));
+            if (!directory.Exists || (directory.Attributes & FileAttributes.ReparsePoint) != 0) return;
+            foreach (FileSystemInfo item in directory.GetFileSystemInfos())
+                if (((item.Attributes & FileAttributes.Directory) != 0) == directories && (item.Attributes & FileAttributes.ReparsePoint) == 0)
+                    names.Add(item.Name);
+        });
+        return names;
+    }
+
+    void RemoveEmptyDirectories(string relative)
+    {
+        foreach (string name in Names(relative, true)) RemoveEmptyDirectories(Path.Combine(relative, name));
+        if (!currentDirectories.Contains(relative)) Try(() => EmptyDirectory(relative));
+    }
+
+    void RemoveFile(string relative, List<Identity> identities)
+    {
         string path = Path.Combine(root, relative);
-        if (Absent(path)) return false;
+        if (Absent(path)) return;
         var locks = new List<SafeFileHandle>();
         try
         {
-            if (!LockAncestors(Path.GetDirectoryName(path), locks)) return false;
+            if (!LockAncestors(Path.GetDirectoryName(path), locks)) return;
             bool absent;
             using (SafeFileHandle handle = Open(path, GenericRead | DeleteAccess, false, out absent))
             {
-                if (absent) return false;
+                if (absent) return;
                 using (var stream = new FileStream(handle, FileAccess.Read))
-                using (var hash = SHA256.Create())
                 {
-                    bool sizeMatches = !checkSize || stream.Length == bytes;
-                    if (!sizeMatches && alternativeBytes != null)
-                        for (int i = 0; i < alternativeBytes.Length; i++)
-                            if (stream.Length == alternativeBytes[i]) { sizeMatches = true; break; }
-                    if (!sizeMatches) throw new IOException("Modified legacy file (size differs): " + path);
-                    string actual = BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
-                    bool matches = (!checkSize || stream.Length == bytes) && String.Equals(actual, sha256, StringComparison.Ordinal);
-                    if (!matches && alternativeBytes != null)
-                        for (int i = 0; i < alternativeBytes.Length; i++)
-                            if (stream.Length == alternativeBytes[i] && String.Equals(actual, alternativeHashes[i], StringComparison.Ordinal))
-                            { matches = true; break; }
-                    if (!matches) throw new IOException("Modified legacy file (SHA256 differs): " + path);
+                    if (identities != null && !Unchanged(stream, identities)) throw new IOException("Modified legacy file: " + path);
                     var disposition = new Disposition { Delete = true };
                     if (!SetFileInformationByHandle(handle, 4, ref disposition, 1))
                         throw new IOException(path + ": " + new Win32Exception(Marshal.GetLastWin32Error()).Message);
-                    return true;
+                    Interlocked.Increment(ref Removed);
                 }
             }
         }
         finally { Unlock(locks); }
     }
 
-    public static void EmptyDirectory(string root, string relative)
+    static bool Unchanged(FileStream stream, List<Identity> identities)
     {
-        string path = Path.Combine(root, Relative(relative));
+        string digest = null;
+        foreach (Identity identity in identities)
+        {
+            if (stream.Length != identity.Bytes) continue;
+            if (digest == null) digest = Digest(stream);
+            if (digest == identity.Sha256) return true;
+        }
+        return false;
+    }
+
+    void EmptyDirectory(string relative)
+    {
+        string path = Path.Combine(root, relative);
         var locks = new List<SafeFileHandle>();
         try
         {
@@ -271,163 +343,32 @@ public static class NativeLegacyCleanup
     }
 }
 '@
-    $document = Get-Content -LiteralPath $Plan -Raw -Encoding UTF8 | ConvertFrom-Json
-    if (($document.schema -ne 'puripuly-heart/native-installer-cleanup/v2') -or
-        ($document.inventory -isnot [Array]) -or
-        ([string]$document.native_manifest_sha256 -cnotmatch '^[0-9a-f]{64}$') -or
-        ([string]$document.legacy_manifest_sha256 -cnotmatch '^[0-9a-f]{64}$')) {
-        throw 'Invalid cleanup plan schema or manifest identity'
+    function Read-Inventory([string]$Path) {
+        $manifest = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (($manifest.schema -ne 'puripuly-heart/native-artifact-manifest/v1') -or ($manifest.inventory -isnot [Array])) {
+            throw 'Invalid native artifact ownership manifest'
+        }
+        , $manifest.inventory
     }
-    $target = [NativeLegacyCleanup]::TargetRoot($Root)
-    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-    $expectedDirectories = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-    foreach ($item in $document.inventory) {
-        if ([NativeLegacyCleanup]::Protected([string]$item.path)) { throw "Protected user data is not a cleanup candidate: $($item.path)" }
-        $relative = [NativeLegacyCleanup]::Relative([string]$item.path)
-        if (!$seen.Add($relative)) { throw "Duplicate owned path: $relative" }
-        if (($item.bytes -isnot [int]) -and ($item.bytes -isnot [long])) { throw "Invalid owned size: $relative" }
-        if (($item.bytes -lt 0) -or ([string]$item.sha256 -cnotmatch '^[0-9a-f]{64}$')) { throw "Invalid owned identity: $relative" }
-        if ($null -ne $item.PSObject.Properties['alternative_identities']) {
-            if (($item.alternative_identities -isnot [Array]) -or ($item.alternative_identities.Count -eq 0)) {
-                throw "Invalid alternative owned identities: $relative"
-            }
-            $identities = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-            [void]$identities.Add("$($item.bytes):$($item.sha256)")
-            foreach ($identity in $item.alternative_identities) {
-                $fields = @($identity.PSObject.Properties.Name)
-                if (($fields.Count -ne 2) -or ('bytes' -notin $fields) -or ('sha256' -notin $fields) -or
-                    (($identity.bytes -isnot [int]) -and ($identity.bytes -isnot [long])) -or
-                    ($identity.bytes -lt 0) -or ([string]$identity.sha256 -cnotmatch '^[0-9a-f]{64}$') -or
-                    !$identities.Add("$($identity.bytes):$($identity.sha256)")) {
-                    throw "Invalid or duplicate alternative owned identity: $relative"
-                }
-            }
-        }
-        $ancestor = [IO.Path]::GetDirectoryName($relative)
-        while ($ancestor) {
-            [void]$expectedDirectories.Add($ancestor)
-            $ancestor = [IO.Path]::GetDirectoryName($ancestor)
-        }
-    }
-    foreach ($directory in $expectedDirectories) {
-        if ($seen.Contains($directory)) { throw "Owned file is also a directory ancestor: $directory" }
-    }
-    [NativeLegacyCleanup]::CheckRoot($target)
-    function Read-CurrentPaths {
-        $currentSnapshot = [NativeLegacyCleanup]::ReadSnapshot($target, 'native-artifact-manifest.json', [string]$document.native_manifest_sha256)
-        if ($null -eq $currentSnapshot) { throw 'Current native artifact ownership manifest is missing' }
-        $current = $currentSnapshot.Text | ConvertFrom-Json
-        if (($current.schema -ne 'puripuly-heart/native-artifact-manifest/v1') -or ($current.inventory -isnot [Array])) {
-            throw 'Invalid current native artifact ownership manifest'
-        }
-        $paths = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-        foreach ($item in $current.inventory) {
-            [void]$paths.Add([NativeLegacyCleanup]::Relative([string]$item.path))
-        }
-        , $paths
-    }
-    $currentPaths = $null
-    $oldRuntime = [NativeLegacyCleanup]::ReadSnapshot($target, 'gpu-worker-runtime.json', $null)
-    $oldRuntimeFiles = @()
-    if ($null -ne $oldRuntime) {
-        $currentPaths = Read-CurrentPaths
-        $prior = $oldRuntime.Text | ConvertFrom-Json
-        if (($prior.schema_version -ne 1) -or ($prior.cpu_selection -cne 'upstream-cpuid') -or
-            ([string]$prior.build_id -cnotmatch '^[0-9a-f]{32}$') -or ($prior.files -isnot [Array])) {
-            throw 'Invalid retired GPU worker ownership inventory'
-        }
-        $priorPaths = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
-        foreach ($item in $prior.files) {
-            $name = [NativeLegacyCleanup]::Relative([string]$item.path)
-            if (($name -cnotmatch '^(PuriPulyHeartGpuWorker\.exe|transcribe\.dll|ggml\.dll|ggml-base\.dll|ggml-vulkan\.dll|ggml-cpu-[a-z0-9][a-z0-9_-]*\.dll)$') -or
-                ([string]$item.sha256 -cnotmatch '^[0-9a-f]{64}$') -or !$priorPaths.Add($name)) {
-                throw 'Invalid retired GPU worker ownership entry'
-            }
-            if (!$currentPaths.Contains($name)) { $oldRuntimeFiles += $item }
-        }
-        foreach ($required in @('PuriPulyHeartGpuWorker.exe', 'transcribe.dll', 'ggml.dll', 'ggml-base.dll', 'ggml-vulkan.dll', 'ggml-cpu-x64.dll')) {
-            if (!$priorPaths.Contains($required)) { throw 'Retired GPU worker ownership inventory is incomplete' }
-        }
-        if (@($priorPaths | Where-Object { $_ -cmatch '^ggml-cpu-' }).Count -lt 2) {
-            throw 'Retired GPU worker optimized CPU ownership inventory is incomplete'
-        }
-    }
-    $removed = 0
-    $preserved = New-Object 'System.Collections.Generic.List[string]'
-    $previousFiles = New-Object 'System.Collections.Generic.List[object]'
+    $cleanup = New-Object NativeLegacyCleanup $Root
+    foreach ($item in (Read-Inventory $CurrentManifest)) { $cleanup.Ship($item.path) }
+    $cleanup.ReadPlan($Plan, $CurrentManifest)
     if ($PreviousManifest) {
         try {
-            if ($null -eq $currentPaths) { $currentPaths = Read-CurrentPaths }
-            $previous = Get-Content -LiteralPath $PreviousManifest -Raw -Encoding UTF8 | ConvertFrom-Json
-            if (($previous.schema -ne 'puripuly-heart/native-artifact-manifest/v1') -or ($previous.inventory -isnot [Array])) {
-                throw 'Invalid previous native artifact ownership manifest'
+            $previous = Read-Inventory $PreviousManifest
+            foreach ($item in $previous) {
+                if (($item.bytes -isnot [int]) -and ($item.bytes -isnot [long])) { throw "Invalid previous owned size: $($item.path)" }
             }
-            foreach ($item in $previous.inventory) {
-                $relative = [NativeLegacyCleanup]::Relative([string]$item.path)
-                if ((($item.bytes -isnot [int]) -and ($item.bytes -isnot [long])) -or ($item.bytes -lt 0) -or
-                    ([string]$item.sha256 -cnotmatch '^[0-9a-f]{64}$')) {
-                    throw "Invalid previous owned identity: $relative"
-                }
-                if (!$currentPaths.Contains($relative) -and ($relative -ne 'gpu-worker-runtime.json') -and
-                    ![NativeLegacyCleanup]::Protected($relative)) {
-                    $previousFiles.Add($item)
-                }
-            }
+            $cleanup.OwnPrevious(
+                [string[]]@($previous | ForEach-Object { $_.path }),
+                [long[]]@($previous | ForEach-Object { $_.bytes }),
+                [string[]]@($previous | ForEach-Object { $_.sha256 }))
         } catch {
-            $previousFiles.Clear()
-            $preserved.Add("Previous version file list was not used: $($_.Exception.GetBaseException().Message)")
+            $cleanup.Preserved.Add("Previous version file list was not used: $($_.Exception.GetBaseException().Message)")
         }
     }
-    foreach ($item in $previousFiles) {
-        $ancestor = [IO.Path]::GetDirectoryName([NativeLegacyCleanup]::Relative([string]$item.path))
-        while ($ancestor) {
-            [void]$expectedDirectories.Add($ancestor)
-            $ancestor = [IO.Path]::GetDirectoryName($ancestor)
-        }
-        try {
-            if ([NativeLegacyCleanup]::File($target, [string]$item.path, [long]$item.bytes, [string]$item.sha256)) { $removed++ }
-        } catch {
-            $preserved.Add($_.Exception.GetBaseException().Message)
-        }
-    }
-    foreach ($item in $document.inventory) {
-        try {
-            if ($null -ne $item.PSObject.Properties['alternative_identities']) {
-                $sizes = [long[]]@($item.alternative_identities | ForEach-Object { $_.bytes })
-                $hashes = [string[]]@($item.alternative_identities | ForEach-Object { $_.sha256 })
-                if ([NativeLegacyCleanup]::FileWithAlternatives($target, [string]$item.path, [long]$item.bytes, [string]$item.sha256, $sizes, $hashes)) { $removed++ }
-            } elseif ([NativeLegacyCleanup]::File($target, [string]$item.path, [long]$item.bytes, [string]$item.sha256)) {
-                $removed++
-            }
-        } catch {
-            $preserved.Add($_.Exception.GetBaseException().Message)
-        }
-    }
-    $oldRuntimeFailed = $false
-    foreach ($item in $oldRuntimeFiles) {
-        try {
-            if ([NativeLegacyCleanup]::FileByHash($target, [string]$item.path, [string]$item.sha256)) { $removed++ }
-        } catch {
-            $oldRuntimeFailed = $true
-            $preserved.Add($_.Exception.GetBaseException().Message)
-        }
-    }
-    if (($null -ne $oldRuntime) -and !$oldRuntimeFailed) {
-        try {
-            if ([NativeLegacyCleanup]::File($target, 'gpu-worker-runtime.json', $oldRuntime.Bytes, $oldRuntime.Sha256)) { $removed++ }
-        } catch {
-            $preserved.Add($_.Exception.GetBaseException().Message)
-        }
-    }
-    $directories = @($expectedDirectories | Sort-Object @{Expression = { ($_ -split '\\').Count }; Descending = $true}, @{Expression = { $_ }})
-    foreach ($directory in $directories) {
-        try {
-            [NativeLegacyCleanup]::EmptyDirectory($target, $directory)
-        } catch {
-            $preserved.Add($_.Exception.GetBaseException().Message)
-        }
-    }
-    [IO.File]::WriteAllText($ResultFile, ("Removed legacy files: {0}; preserved inaccessible or changed paths: {1}.{2}{3}" -f $removed, $preserved.Count, [Environment]::NewLine, ($preserved -join [Environment]::NewLine)), (New-Object Text.UTF8Encoding($false)))
+    $cleanup.Run()
+    [IO.File]::WriteAllText($ResultFile, ("Removed legacy files: {0}; preserved inaccessible or changed paths: {1}.{2}{3}" -f $cleanup.Removed, $cleanup.Preserved.Count, [Environment]::NewLine, ($cleanup.Preserved -join [Environment]::NewLine)), (New-Object Text.UTF8Encoding($false)))
     exit 0
 }
 catch {

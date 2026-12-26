@@ -1,0 +1,343 @@
+{
+  "about": "A client may build on its own earlier edit, but not on settings another client has changed since.",
+  "clients": [
+    "app",
+    "other"
+  ],
+  "settings": [
+    "chatbox.source",
+    "languages.source",
+    "languages.target"
+  ],
+  "translations": {},
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "ko",
+          "languages.target": "en",
+          "languages.peer_source": "en",
+          "languages.peer_target": "ko",
+          "translation.selection": "local_llm",
+          "local_llm.base_url": "$services",
+          "local_llm.model": "stand-in",
+          "recognition.self": "custom_offline",
+          "recognition.peer": "custom_offline",
+          "stt.custom.endpoint": "$services",
+          "stt.custom.model": "stand-in",
+          "overlay.mode": "desktop"
+        }
+      }
+    },
+    {
+      "remember": "start"
+    },
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.target": "ja"
+        }
+      },
+      "client": "app",
+      "based_on": "start",
+      "wait": false
+    },
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "en"
+        }
+      },
+      "client": "app",
+      "based_on": "start"
+    },
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.target": "zh-CN"
+        }
+      },
+      "client": "other",
+      "based_on": "start"
+    },
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "chatbox.source": "on"
+        }
+      },
+      "client": "other",
+      "based_on": "start"
+    },
+    {
+      "quiet": 0.5
+    },
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.target": "zh-CN"
+        }
+      },
+      "client": "other"
+    },
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "ja"
+        }
+      },
+      "client": "app",
+      "based_on": "start"
+    },
+    {
+      "quiet": 0.5
+    },
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "ja"
+        }
+      },
+      "client": "app"
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "client": "app",
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "client": "app",
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "client": "other",
+        "command": "settings.apply",
+        "status": "rejected",
+        "message": "operation.changed_elsewhere"
+      },
+      {
+        "client": "other",
+        "command": "settings.apply",
+        "status": "rejected",
+        "message": "operation.changed_elsewhere"
+      },
+      {
+        "client": "other",
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "client": "app",
+        "command": "settings.apply",
+        "status": "rejected",
+        "message": "operation.changed_elsewhere"
+      },
+      {
+        "client": "app",
+        "command": "settings.apply",
+        "status": "applied"
+      }
+    ],
+    "settings": {
+      "chatbox.source": "off",
+      "languages.source": "ja",
+      "languages.target": "zh-CN"
+    },
+    "disagrees": {
+      "other": []
+    },
+    "requests": [],
+    "conversation": [],
+    "alerts": [],
+    "window": {
+      "alerts": [],
+      "changed": {
+        "accounts.managed.available": false,
+        "accounts.managed.provider": null,
+        "accounts.managed.remaining_visible": false,
+        "accounts.managed.selected": false,
+        "captions.target": "desktop",
+        "choices.languages.secondary_source.options.ja.reason": {
+          "id": "availability.language_in_use",
+          "values": {}
+        },
+        "choices.languages.secondary_source.options.ko.reason": {
+          "id": "settings.rejected.secondary_source",
+          "values": {}
+        },
+        "choices.languages.secondary_target.options.en.available": true,
+        "choices.languages.secondary_target.options.en.reason": null,
+        "choices.languages.secondary_target.options.en.selectable": true,
+        "choices.languages.secondary_target.options.zh-CN.available": false,
+        "choices.languages.secondary_target.options.zh-CN.reason": {
+          "id": "availability.language_in_use",
+          "values": {}
+        },
+        "choices.languages.secondary_target.options.zh-CN.selectable": false,
+        "choices.local_llm.base_url.applies": true,
+        "choices.local_llm.base_url.reason": null,
+        "choices.local_llm.extra_body_json.applies": true,
+        "choices.local_llm.extra_body_json.reason": null,
+        "choices.local_llm.model.applies": true,
+        "choices.local_llm.model.reason": null,
+        "choices.overlay.background_alpha.applies": true,
+        "choices.overlay.background_alpha.reason": null,
+        "choices.overlay.calibration.applies": false,
+        "choices.overlay.calibration.reason": {
+          "id": "availability.not_used.vr_captions",
+          "values": {}
+        },
+        "choices.overlay.desktop_size.applies": true,
+        "choices.overlay.desktop_size.reason": null,
+        "choices.overlay.swap_caption_languages.applies": true,
+        "choices.overlay.swap_caption_languages.reason": null,
+        "choices.recognition.peer.options.custom_offline.available": true,
+        "choices.recognition.peer.options.custom_offline.reason": null,
+        "choices.recognition.peer.options.custom_realtime.available": true,
+        "choices.recognition.peer.options.custom_realtime.reason": null,
+        "choices.recognition.self.options.custom_offline.available": true,
+        "choices.recognition.self.options.custom_offline.reason": null,
+        "choices.recognition.self.options.custom_realtime.available": true,
+        "choices.recognition.self.options.custom_realtime.reason": null,
+        "choices.recognition.self.options.local_kanaria_ja.reason": {
+          "id": "availability.asset_missing",
+          "values": {
+            "model": "Kanaria v1.0 Q8",
+            "scope": {
+              "id": "availability.scope.self",
+              "values": {}
+            }
+          }
+        },
+        "choices.stt.custom.endpoint.applies": true,
+        "choices.stt.custom.endpoint.reason": null,
+        "choices.stt.custom.extra_json.applies": true,
+        "choices.stt.custom.extra_json.reason": null,
+        "choices.stt.custom.model.applies": true,
+        "choices.stt.custom.model.reason": null,
+        "choices.translation.connection.options.managed.available": null,
+        "choices.translation.connection.options.managed.reason": null,
+        "choices.translation.connection.options.managed.selectable": null,
+        "choices.translation.connection.options.ollama.available": true,
+        "choices.translation.connection.options.ollama.selectable": true,
+        "choices.translation.connection.options.openrouter.available": null,
+        "choices.translation.connection.options.openrouter.reason": null,
+        "choices.translation.connection.options.openrouter.selectable": null,
+        "choices.translation.connection.options.openrouter_korea.available": null,
+        "choices.translation.connection.options.openrouter_korea.reason": null,
+        "choices.translation.connection.options.openrouter_korea.selectable": null,
+        "dashboard.listen.message": null,
+        "dashboard.talk.message": null,
+        "dashboard.talk.needs": null,
+        "dashboard.talk.needs.id": null,
+        "dashboard.talk.needs.kind": null,
+        "dashboard.translation.message": null,
+        "dashboard.translation.needs": null,
+        "dashboard.translation.needs.id": null,
+        "dashboard.translation.needs.kind": null,
+        "notices": [],
+        "notices.local_stt.message": null,
+        "notices.local_stt.tone": null,
+        "notices.local_stt.working": null,
+        "settings.values.languages.source": "ja",
+        "settings.values.languages.target": "zh-CN",
+        "settings.values.local_llm.base_url": "$services",
+        "settings.values.local_llm.model": "stand-in",
+        "settings.values.overlay.mode": "desktop",
+        "settings.values.recognition.peer": "custom_offline",
+        "settings.values.recognition.self": "custom_offline",
+        "settings.values.stt.custom.endpoint": "$services",
+        "settings.values.stt.custom.model": "stand-in",
+        "settings.values.translation.connection": "ollama",
+        "settings.values.translation.selection": "local_llm"
+      },
+      "latest": null,
+      "live": {}
+    },
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7,
+        16,
+        33
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17,
+        7,
+        16
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        8
+      ]
+    },
+    "scenes": [],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "off",
+      "captions": "off"
+    }
+  }
+}

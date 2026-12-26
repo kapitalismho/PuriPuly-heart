@@ -1,0 +1,20 @@
+[package]
+name = "puripuly-conversation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-base.workspace = true
+puripuly-settings.workspace = true
+unicode-script = "0.5"
+
+[dev-dependencies]
+anyhow.workspace = true
+quint-connect = "=0.1.2"
+serde.workspace = true
+serde_json.workspace = true

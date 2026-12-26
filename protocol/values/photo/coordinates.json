@@ -1,0 +1,40 @@
+{
+"measured": [
+{"blocks": [["north", [80, 105, 352, 162]], ["river", [916, 303, 1133, 359]], ["park", [362, 583, 558, 639]]], "coordinates": "pixel_xyxy"},
+{"blocks": [["NORTH", [80, 105, 352, 162]]], "coordinates": null},
+{"blocks": [[" RIVER ", [916, 303, 1133, 359]], [" PARK ", [362, 583, 558, 639]]], "coordinates": "pixel_xyxy"},
+{"blocks": [["north", [62, 146, 275, 225]], ["river", [716, 421, 885, 499]], ["park", [283, 810, 436, 888]]], "coordinates": "normalized_xyxy"},
+{"blocks": [["NORTH", [62, 146, 275, 225]]], "coordinates": null},
+{"blocks": [[" RIVER ", [716, 421, 885, 499]], [" PARK ", [283, 810, 436, 888]]], "coordinates": "normalized_xyxy"},
+{"blocks": [["north", [146, 62, 225, 275]], ["river", [421, 716, 499, 885]], ["park", [810, 283, 888, 436]]], "coordinates": "normalized_yxyx"},
+{"blocks": [["NORTH", [146, 62, 225, 275]]], "coordinates": null},
+{"blocks": [[" RIVER ", [421, 716, 499, 885]], [" PARK ", [810, 283, 888, 436]]], "coordinates": "normalized_yxyx"},
+{"blocks": [["NORTH", [80, 105, 352, 162]], ["RIVER", [421, 716, 499, 885]]], "coordinates": null},
+{"blocks": [["NORTH", [80, 105, 352, 162]], ["RIVER", [916, 303, 1133, 359]], ["EXIT", [0, 0, 9, 9]]], "coordinates": "pixel_xyxy"},
+{"blocks": [["NORTH", [80, 105, 2000, 162]], ["RIVER", [916, 303, 1133, 359]]], "coordinates": null},
+{"blocks": [], "coordinates": null}
+],
+"servers": [
+{"settings": {}, "key": "", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {}, "key": " own-key ", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {}, "key": "키", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {"model": " own-model ", "extra_body": {"b": {"z": 1, "a": 1e-05}, "a": "끝"}}, "key": "", "identity": "custom-f4f07a92327d946afbe75405df4a428fa8fd0d2e2429f403e87858bdd1063a91", "endpoint": "http://127.0.0.1:11434/v1/chat/completions", "coordinates": null},
+{"settings": {"model": " own-model ", "extra_body": {"b": {"z": 1, "a": 1e-05}, "a": "끝"}}, "key": " own-key ", "identity": "custom-4da0e103ac194197c6a82029de83abef4c375c27fc597c1d7a2f7c67c9659573", "endpoint": "http://127.0.0.1:11434/v1/chat/completions", "coordinates": null},
+{"settings": {"model": " own-model ", "extra_body": {"b": {"z": 1, "a": 1e-05}, "a": "끝"}}, "key": "키", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {"model": "gemma-4", "coordinates": "pixel_xyxy", "base_url": "https://photo.example/v1/"}, "key": "", "identity": "custom-3bc968ae11a08fd10b0792d0690c1625f8ea5ccbd2e3a1f36d0a84f9335443c9", "endpoint": "https://photo.example/v1/chat/completions", "coordinates": "pixel_xyxy"},
+{"settings": {"model": "gemma-4", "coordinates": "pixel_xyxy", "base_url": "https://photo.example/v1/"}, "key": " own-key ", "identity": "custom-8d8ebcd3e631aa84fa729b9e8f24c366e667f8cdc61cba5bf83e71dc693f4484", "endpoint": "https://photo.example/v1/chat/completions", "coordinates": "pixel_xyxy"},
+{"settings": {"model": "gemma-4", "coordinates": "pixel_xyxy", "base_url": "https://photo.example/v1/"}, "key": "키", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {"model": "own-model", "coordinates": "elsewhere"}, "key": "", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {"model": "own-model", "coordinates": "elsewhere"}, "key": " own-key ", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {"model": "own-model", "coordinates": "elsewhere"}, "key": "키", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {"model": "own-model", "base_url": "ftp://photo.example"}, "key": "", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {"model": "own-model", "base_url": "ftp://photo.example"}, "key": " own-key ", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {"model": "own-model", "base_url": "ftp://photo.example"}, "key": "키", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {"model": "own-model", "extra_body": {"stream": false}}, "key": "", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {"model": "own-model", "extra_body": {"stream": false}}, "key": " own-key ", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {"model": "own-model", "extra_body": {"stream": false}}, "key": "키", "identity": null, "endpoint": null, "coordinates": null},
+{"settings": {"model": "qwen2.5-vl"}, "key": "", "identity": "custom-bb63ceba219fe4ddd7c435ef22f1ce4b6e398c998007864882bb2de4d20f524b", "endpoint": "http://127.0.0.1:11434/v1/chat/completions", "coordinates": "pixel_xyxy"},
+{"settings": {"model": "qwen2.5-vl"}, "key": " own-key ", "identity": "custom-95c29f5df84508cc1cbcfdefc8b2a5b5d743de7742a8baec88dab0668360567e", "endpoint": "http://127.0.0.1:11434/v1/chat/completions", "coordinates": "pixel_xyxy"},
+{"settings": {"model": "qwen2.5-vl"}, "key": "키", "identity": null, "endpoint": null, "coordinates": null}
+]
+}

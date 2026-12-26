@@ -373,6 +373,18 @@ final class CoreState {
     final sections = update.sections;
     _put(app, sections.app);
     _put(choices, sections.choices);
+    if (update.parts?.choices case final part?) {
+      final held = choices.value!;
+      choices.value = ChoicesState(
+        checked: part.checked ?? held.checked,
+        fields: part.fields == null
+            ? held.fields
+            : {...held.fields, ...part.fields!},
+        calibration: part.calibration ?? held.calibration,
+        gpuDiscovered: part.gpuDiscovered ?? held.gpuDiscovered,
+        recentLanguages: part.recentLanguages ?? held.recentLanguages,
+      );
+    }
     if (sections.settings case final value?) {
       final raw = ((json['sections'] as Map)['settings'] as Map)['values'];
       settings.receive(value, (raw as Map).cast<String, Object?>());
@@ -382,6 +394,7 @@ final class CoreState {
       }
       _keep();
     } else if (sections.choices != null ||
+        update.parts?.choices != null ||
         sections.credentials != null ||
         sections.accounts != null) {
       settings.review();

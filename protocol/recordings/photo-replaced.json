@@ -1,0 +1,241 @@
+{
+  "about": "While the first photo is being read, a second one is taken. The first is given up: its answer, which comes later, is never shown. The second is offered, pulled and translated as usual.",
+  "photos": [
+    {
+      "after": {
+        "photo": {
+          "photo": "VRChat_2026-01-02_03-04-09.012_1280x720.png",
+          "phase": "offer"
+        }
+      },
+      "blocks": [
+        {
+          "bbox": [
+            80,
+            105,
+            352,
+            162
+          ],
+          "source": "公園",
+          "layout": "heading",
+          "translation": "공원"
+        }
+      ]
+    },
+    {
+      "blocks": [
+        {
+          "bbox": [
+            362,
+            583,
+            558,
+            639
+          ],
+          "source": "右へ\n200メートル",
+          "layout": "left",
+          "translation": "오른쪽으로\n200미터"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "wait": 1.5
+    },
+    {
+      "photo": "VRChat_2026-01-02_03-04-05.678_1280x720.png"
+    },
+    {
+      "photo": {
+        "phase": "offer",
+        "offer_open": true
+      }
+    },
+    {
+      "user": "pull"
+    },
+    {
+      "photo": {
+        "phase": "requesting"
+      }
+    },
+    {
+      "photo_requests": 1
+    },
+    {
+      "photo": "VRChat_2026-01-02_03-04-09.012_1280x720.png"
+    },
+    {
+      "photo": {
+        "photo": "VRChat_2026-01-02_03-04-09.012_1280x720.png",
+        "phase": "offer",
+        "offer_open": true
+      }
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "user": "pull"
+    },
+    {
+      "photo": {
+        "photo": "VRChat_2026-01-02_03-04-09.012_1280x720.png",
+        "phase": "completed"
+      }
+    },
+    {
+      "taps": 1
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "user": "pull",
+        "photo_requests_before": 0
+      },
+      {
+        "user": "pull",
+        "photo_requests_before": 1
+      }
+    ],
+    "requests": [],
+    "conversation": [],
+    "alerts": [],
+    "window": {
+      "alerts": [],
+      "changed": {},
+      "latest": null,
+      "live": {}
+    },
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0
+      ]
+    },
+    "scenes": [],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "off",
+      "captions": "off"
+    },
+    "photos": {
+      "shown": [
+        {
+          "photo": "VRChat_2026-01-02_03-04-05.678_1280x720.png",
+          "phase": "requesting",
+          "offer_open": false,
+          "visible": true,
+          "target_language": "ko",
+          "blocks": [],
+          "excluded_blocks": [],
+          "failure_code": null
+        },
+        {
+          "photo": "VRChat_2026-01-02_03-04-09.012_1280x720.png",
+          "phase": "completed",
+          "offer_open": false,
+          "visible": true,
+          "target_language": "ko",
+          "blocks": [
+            {
+              "block_id": 0,
+              "bbox": [
+                362.0,
+                583.0,
+                558.0,
+                639.0
+              ],
+              "source": "右へ\n200メートル",
+              "translation": "오른쪽으로\n200미터",
+              "layout": "left"
+            }
+          ],
+          "excluded_blocks": [],
+          "failure_code": null
+        }
+      ],
+      "taps": 1,
+      "asked": [
+        {
+          "image": [
+            1280,
+            720
+          ],
+          "text": "Target language: Korean.\nThe image is 1280x720 pixels.",
+          "wants": [
+            "bbox",
+            "source",
+            "layout",
+            "font",
+            "translation"
+          ]
+        },
+        {
+          "image": [
+            1280,
+            720
+          ],
+          "text": "Target language: Korean.\nThe image is 1280x720 pixels.",
+          "wants": [
+            "bbox",
+            "source",
+            "layout",
+            "font",
+            "translation"
+          ]
+        }
+      ]
+    }
+  }
+}

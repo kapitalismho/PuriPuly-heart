@@ -1,0 +1,3 @@
+[
+{"samples": [1, 32767, -32767], "sound": {"realtime_input": {"audio": {"data": "AQD_fwGA", "mime_type": "audio/pcm;rate=16000"}}}, "end": {"realtime_input": {"audioStreamEnd": true}}}
+]

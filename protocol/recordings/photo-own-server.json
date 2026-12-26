@@ -1,0 +1,270 @@
+{
+  "about": "The user's own server reads the photo. The core first shows it a picture it knows, sees that this model counts in thousandths of the picture, and puts the translation at the right pixels.",
+  "photos": [
+    {
+      "blocks": [
+        {
+          "bbox_2d": [
+            62,
+            146,
+            275,
+            225
+          ],
+          "source": "NORTH",
+          "translation": "NORTH"
+        },
+        {
+          "bbox_2d": [
+            716,
+            421,
+            885,
+            499
+          ],
+          "source": "RIVER",
+          "translation": "RIVER"
+        },
+        {
+          "bbox_2d": [
+            283,
+            810,
+            436,
+            888
+          ],
+          "source": "PARK",
+          "translation": "PARK"
+        }
+      ]
+    },
+    {
+      "blocks": [
+        {
+          "bbox_2d": [
+            500,
+            250,
+            750,
+            500
+          ],
+          "source": "出口",
+          "translation": "출구"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "photo.route": "custom",
+          "photo.base_url": "$photos",
+          "photo.model": "stand-in",
+          "photo.coordinates": "auto"
+        }
+      }
+    },
+    {
+      "wait": 1.5
+    },
+    {
+      "photo": "VRChat_2026-01-02_03-04-05.678_1280x720.png"
+    },
+    {
+      "photo": {
+        "phase": "offer",
+        "offer_open": true
+      }
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "user": "pull"
+    },
+    {
+      "photo": {
+        "phase": "completed"
+      }
+    },
+    {
+      "taps": 1
+    },
+    {
+      "command": "photo.refresh"
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "user": "pull",
+        "photo_requests_before": 0
+      },
+      {
+        "command": "photo.refresh",
+        "status": "applied"
+      }
+    ],
+    "requests": [],
+    "conversation": [],
+    "alerts": [],
+    "window": {
+      "alerts": [],
+      "changed": {
+        "choices.photo.base_url.applies": true,
+        "choices.photo.base_url.reason": null,
+        "choices.photo.coordinates.applies": true,
+        "choices.photo.coordinates.reason": null,
+        "choices.photo.extra_body_json.applies": true,
+        "choices.photo.extra_body_json.reason": null,
+        "choices.photo.model.applies": true,
+        "choices.photo.model.reason": null,
+        "choices.photo.route.applies": false,
+        "choices.photo.route.options.chatgpt.available": null,
+        "choices.photo.route.options.chatgpt.reason": null,
+        "choices.photo.route.options.chatgpt.selectable": null,
+        "choices.photo.route.options.custom.available": true,
+        "choices.photo.route.options.custom.selectable": true,
+        "choices.photo.route.options.managed.available": null,
+        "choices.photo.route.options.managed.selectable": null,
+        "choices.photo.route.options.openai.available": null,
+        "choices.photo.route.options.openai.reason": null,
+        "choices.photo.route.options.openai.selectable": null,
+        "choices.photo.route.reason": {
+          "id": "availability.not_used.photo",
+          "values": {}
+        },
+        "photo.available": "ready",
+        "photo.can_test_coordinates": true,
+        "photo.coordinates": "normalized_xyxy",
+        "photo.route": "custom",
+        "settings.values.photo.base_url": "$photos",
+        "settings.values.photo.model": "stand-in",
+        "settings.values.photo.route": "custom",
+        "settings.values.photo.selection": "custom"
+      },
+      "latest": null,
+      "live": {}
+    },
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0
+      ]
+    },
+    "scenes": [],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "off",
+      "captions": "off"
+    },
+    "photos": {
+      "shown": [
+        {
+          "photo": "VRChat_2026-01-02_03-04-05.678_1280x720.png",
+          "phase": "completed",
+          "offer_open": false,
+          "visible": true,
+          "target_language": "ko",
+          "blocks": [
+            {
+              "block_id": 0,
+              "bbox": [
+                640.0,
+                180.0,
+                960.0,
+                360.0
+              ],
+              "source": "出口",
+              "translation": "출구"
+            }
+          ],
+          "excluded_blocks": [],
+          "failure_code": null
+        }
+      ],
+      "taps": 1,
+      "asked": [
+        {
+          "instructions": "Locate all printed words. Return only JSON: {\"blocks\":[{\"bbox_2d\":[a,b,c,d],\"source\":\"word\",\"translation\":\"word\"}]}. One tight bounding box per word. Use your native bounding box coordinate order and units, as four integers. Copy the exact visible word into both source and translation.",
+          "image": [
+            1280,
+            720
+          ],
+          "text": "Locate the words in this 1280x720 image.",
+          "wants": [
+            "bbox_2d",
+            "source",
+            "translation"
+          ]
+        },
+        {
+          "instructions": "You translate text seen in a VR world into Korean for a VR user.\n\nTARGET\nSelect text-bearing targets using framing and scene context.\nInclude equally plausible targets and all their visible text.\n\nBLOCKS\nUse reading order. Treat each block as an area of lettering to replace, not a transcription of a row.\nOne paragraph or speech balloon = one block. Include ALL wrapped lines together, even in narrow columns. Translate the whole passage once. Do not produce a block per line.\nUse separate tight boxes for headings, subtitles, dates, times and inset text. Never box across an illustration; split a title on opposite sides of artwork into one box per side.\n日本語の縦書きは右の列を上から下まで読んでから左の列に移る。行を横につなげない。\nSeparate paragraphs, columns, list items, table rows, captions, labels, and menu items are separate blocks. A menu item and its price on the same row are one block.\nSkip arrows, icons, and other symbols that are not text.\n\nFIDELITY\nOnly use characters you can actually see: if a word is faint, tiny, or damaged, do not guess it from context or from what such signs usually say; mark it ? in the source and ? in the translation.\nWrite natural Korean that keeps the tone of the original.\nTranslate every language except Korean; Korean text is copied as is.\nKeep every number exactly and write units in Korean.\nTranslate the meaning of ordinary words; transliterate only proper names of places, people, and organizations, never substituting a different name, and use the same Korean for the same name everywhere.\nBrand, product, and software names may stay as written.\nUse natural, economical Korean that fits the design. Keep all details. Suggest \\n between balanced phrases in centered titles; let prose reflow and never stack letters.\n\nOUTPUT\nReturn only a JSON object {\"blocks\":[...]} with one object per block. If there is no text, return {\"blocks\":[]}. Emit each block in this order:\nbbox_2d: [xmin, ymin, xmax, ymax] as four integers tightly around its text, normalized to 0-1000;\nsource: exact source, with \\n for physical line breaks.\nlayout: choose the source design: bubble for speech balloons, strip for a narrow vertical sign or title (not dialogue), heading for large display text, item for list or table entries, left/center/right for aligned prose or captions, auto if uncertain;\nUse heading_left or heading_right only for a single-line display heading with a clear left or right alignment; otherwise use heading for display text.\nfont: match visible letterforms: sans, round or hand. When unclear, use the medium and context; auto if still uncertain.\ntranslation: translate the entire block into Korean, not a rewrite in the source language. Translate even long passages. If the block repeats the same thing in several languages, write it once in Korean.",
+          "image": [
+            1280,
+            720
+          ],
+          "text": "Target language: Korean.\nThe image is 1280x720 pixels.",
+          "wants": [
+            "bbox_2d",
+            "source",
+            "layout",
+            "font",
+            "translation"
+          ]
+        }
+      ]
+    }
+  }
+}

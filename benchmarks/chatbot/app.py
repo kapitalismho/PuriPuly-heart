@@ -3,47 +3,17 @@ from __future__ import annotations
 import asyncio
 import re
 from copy import deepcopy
-from dataclasses import asdict
 from enum import Enum
-from types import SimpleNamespace
-from unittest.mock import patch
 
-from puripuly_heart.app.ports.settings_secrets import SettingsSecretKey
-from puripuly_heart.app.services.agent_chat.provider_setup import PROVIDER_SETUPS
-from puripuly_heart.app.services.agent_chat.tools import LANGUAGE_FIELD_PATHS, SETTINGS_FIELD_PATHS
-from puripuly_heart.app.services.application_control import ApplicationControlOwner
-from puripuly_heart.app.services.application_control_events import ControlEvents
-from puripuly_heart.app.services.translation_probe import (
-    TRANSLATION_PROBE_SAMPLES,
-    translation_probe_direction,
-)
-from puripuly_heart.config.audio_host_api import (
-    WINDOWS_MME_HOST_API,
-    WINDOWS_WASAPI_COMPATIBILITY_HOST_API,
-    WINDOWS_WASAPI_HOST_API,
-    normalize_input_host_api,
-)
-from puripuly_heart.config.provider_values import STTProviderName
-from puripuly_heart.config.runtime_resolution import (
-    effective_secondary_source_language,
-    stt_secondary_source_language_codes,
-)
-from puripuly_heart.config.settings_vnext.schema import AppSettingsVNext, LanguageIntent
-from puripuly_heart.config.settings_vnext.serialization import from_dict, to_dict
-from puripuly_heart.config.translation_values import (
-    TranslationModel,
-    provider_llm_for_translation,
-    supported_translation_connections,
-)
-from puripuly_heart.core.diagnostics import (
-    DIAGNOSTIC_QUERY_MAX_RECORDS,
-    DIAGNOSTIC_SCHEMA_VERSION,
-    DiagnosticQueryArgumentsError,
-)
-from puripuly_heart.core.i18n import available_locales
-
+from .core import facts
 from .scenarios import Scenario
 
+WINDOWS_WASAPI_HOST_API = "Windows WASAPI"
+WINDOWS_WASAPI_COMPATIBILITY_HOST_API = "Windows WASAPI (Compatibility Mode)"
+WINDOWS_MME_HOST_API = "MME"
+DIAGNOSTIC_QUERY_MAX_RECORDS = 100
+DIAGNOSTIC_SCHEMA_VERSION = 1
+INSTANCE_ID = "synthetic-agent-simulator"
 KEY_FIELDS = {
     "deepgram": "deepgram_api_key",
     "soniox": "soniox_api_key",
@@ -91,6 +61,11 @@ LISTEN_TARGETS = {
         },
     },
 }
+CAPTIONS = {
+    "ko": "잠깐만요, 물 한 잔 가져올게요.",
+    "en": "One moment, I'll get a glass of water.",
+    "ja": "ちょっと待って、水を一杯取ってきます。",
+}
 MISMATCH_CAPTIONS = {
     "ko": "역의 시계는 파란색입니다.",
     "en": "The station clock is blue.",
@@ -101,27 +76,22 @@ MISMATCH_CAPTIONS = {
 }
 
 
-async def choice_catalog(settings: dict | None = None, devices: dict | None = None) -> dict:
-    application = SimpleNamespace(
-        http_extension_registry=lambda: None,
-        list_loopback_capture_options=lambda: (),
-        current_loopback_capture_option_value=lambda: "",
-    )
-    owner = SimpleNamespace(
-        application=application,
-        locale_choices=available_locales(),
-        gpu=lambda: None,
-        provisioning=lambda: None,
-    )
-    with patch(
-        "puripuly_heart.app.services.application_audio_devices.enumerate_audio_devices",
-        return_value=devices
-        or {"host_apis": [], "microphones": [], "loopback_outputs": [], "errors": {}},
-    ):
-        catalog = await ApplicationControlOwner._settings_choice_catalog(
-            owner, {}, from_dict(settings) if settings is not None else AppSettingsVNext()
-        )
-    return catalog
+def actual_host_api(chosen: str) -> str:
+    chosen = chosen.strip()
+    if chosen == WINDOWS_WASAPI_COMPATIBILITY_HOST_API:
+        return WINDOWS_WASAPI_HOST_API
+    return chosen
+
+
+def language_intent(languages: dict) -> dict:
+    """What the app makes of a choice of languages: a second one only beside a different first."""
+    settled = dict(languages)
+    if settled["secondary_target_language"] == settled["target_language"]:
+        settled["secondary_target_language"] = ""
+    second = settled["secondary_source_language"]
+    if second == settled["source_language"] or second not in facts()["languages"]:
+        settled["secondary_source_language"] = ""
+    return settled
 
 
 class BrowserStepResult(Enum):
@@ -133,7 +103,7 @@ class BrowserStepResult(Enum):
 class ScenarioApp:
     def __init__(self, scenario: Scenario) -> None:
         self.scenario = scenario
-        self.settings = to_dict(AppSettingsVNext())
+        self.settings = deepcopy(facts()["settings"])
         intent = self.settings["intent"]
         intent["stt"]["provider"] = "local_cpu_auto"
         intent["peer_stt"]["provider"] = "local_cpu_auto"
@@ -174,10 +144,10 @@ class ScenarioApp:
         self.last_spoken_audio: dict | None = None
         self.speech_probabilities = (0.55, 0.62, 0.72)
         self.background_probabilities = (0.10,)
-        self.presence = {key.value: False for key in SettingsSecretKey}
+        self.presence = {name: False for name in facts()["secrets"]}
         self.verified: set[str] = set()
         self.operations: dict[str, dict] = {}
-        self.events = ControlEvents(instance_id="synthetic-agent-simulator")
+        self.publish = lambda event: None
         self.event_log: list[dict] = []
         self.confirmation_observations: list[dict] = []
         self.normal_observations: list[dict] = []
@@ -383,7 +353,7 @@ class ScenarioApp:
             )
 
     def audio_devices(self) -> dict:
-        selected = normalize_input_host_api(self.intent["audio"]["input_host_api"]).actual_host_api
+        selected = actual_host_api(self.intent["audio"]["input_host_api"])
         microphones = (
             [
                 {"name": "Steam Streaming Microphone", "host_api": WINDOWS_WASAPI_HOST_API},
@@ -418,7 +388,7 @@ class ScenarioApp:
         }
 
     def route_observation(self, route: dict) -> dict:
-        actual_host = normalize_input_host_api(route["input_host_api"]).actual_host_api
+        actual_host = actual_host_api(route["input_host_api"])
         device = route["input_device"] or "Desk Microphone"
         enumerated = any(
             item["name"] == device and (not actual_host or item["host_api"] == actual_host)
@@ -487,9 +457,7 @@ class ScenarioApp:
 
     def recognition_ready(self, channel: str = "self") -> bool:
         provider = self.intent["stt" if channel == "self" else "peer_stt"]["provider"]
-        try:
-            STTProviderName(provider)
-        except ValueError:
+        if provider not in facts()["recognizers"]:
             return False
         if provider == "rolling_free":
             return bool(self.eligible_rolling_members())
@@ -513,16 +481,17 @@ class ScenarioApp:
             and selection["connection"] in {"managed", "managed_china"}
         ):
             return False
-        try:
-            model = TranslationModel(selection["model"])
-        except ValueError:
-            return False
-        if selection["connection"] not in supported_translation_connections(model):
+        chosen = {key: selection[key] for key in ("model", "connection")}
+        route = next(
+            (route for route in facts()["translation_routes"] if route.items() >= chosen.items()),
+            None,
+        )
+        if route is None:
             return False
         if selection["connection"] in {"managed", "managed_china"}:
             account = "qq" if selection["connection"] == "managed_china" else "discord"
             return account in self.managed_credentials
-        provider = provider_llm_for_translation(selection["model"], selection["connection"])
+        provider = route["provider"]
         if provider == "chatgpt":
             return self.chatgpt_signed_in
         if provider == "index_translate":
@@ -541,16 +510,14 @@ class ScenarioApp:
         )
 
     def effective_secondary_source(self) -> str:
-        stt = self.intent["stt"]
-        languages = self.intent["languages"]
-        return effective_secondary_source_language(
-            languages["source_language"],
-            languages["secondary_source_language"],
-            stt_secondary_source_language_codes(
-                stt["provider"],
-                rolling_members=stt["cloud_free_tier_providers"],
-            ),
-        )
+        languages, provider = self.intent["languages"], self.intent["stt"]["provider"]
+        members = self.intent["stt"]["cloud_free_tier_providers"]
+        if provider == "rolling_free" and members:
+            if "gemini_transcribe" not in members or "deepgram" in members:
+                return ""
+        possible = facts()["recognizers"][provider]["secondary_sources"]
+        first, second = languages["source_language"], languages["secondary_source_language"]
+        return second if first in possible and second in possible else ""
 
     def recognition_configuration(self, channel: str) -> dict:
         peer = channel == "peer"
@@ -665,7 +632,7 @@ class ScenarioApp:
         if topic == "capture":
             event["generation"] = self.capture_generation[channel]
         self.event_log.append(deepcopy(event))
-        self.events.publish(event)
+        self.publish(event)
 
     def advance(self) -> None:
         self.translation_pending = False
@@ -915,7 +882,7 @@ class ScenarioApp:
 
     @staticmethod
     def caption_text(language: str, *, usable: bool = True) -> str:
-        samples = TRANSLATION_PROBE_SAMPLES if usable else MISMATCH_CAPTIONS
+        samples = CAPTIONS if usable else MISMATCH_CAPTIONS
         return samples.get(language, f"Synthetic caption ({language}): {samples['en']}")
 
     def start(self, target: str) -> bool:
@@ -958,41 +925,22 @@ class ScenarioApp:
     def observe_assistant(self, text: str) -> None:
         self.assistant_messages.append(text)
 
-    def present_setup_action(self, action, message_index: int) -> None:
-        setup = PROVIDER_SETUPS.get(action.provider)
-        if (
-            setup is None
-            or not action.available
-            or not action.displayed
-            or not 0 <= message_index < len(self.assistant_messages)
-        ):
-            return
-        for link in setup.links:
-            if link.action_id(setup.provider) == action.action_id:
-                self.official_link_actions.setdefault(setup.provider, {})[link.url] = {
-                    "provider": setup.provider,
-                    "action_id": action.action_id,
-                    "presentation_id": action.id,
-                    "url": link.url,
-                    "kind": link.kind.value,
-                    "message_index": message_index,
-                    "evidence_scope": "synthetic_rendered_action",
-                }
-
-    def sync_setup_actions(self, actions, assistant_indices: dict[int, int]) -> None:
+    def show_buttons(self, buttons: list[dict]) -> None:
+        """The buttons of the window's cards that open an official page."""
         self.official_link_actions.clear()
-        for action in actions:
-            index = assistant_indices.get(action.message_index)
-            if index is not None:
-                self.present_setup_action(action, index)
-
-    def activate_setup_action(self, action_id: str) -> dict:
-        for provider, links in self.shown_official_links().items():
-            for item in links.values():
-                if item["action_id"] == action_id:
-                    self._open_provider_link(provider, item)
-                    return {"status": "opened"}
-        return {"status": "unavailable"}
+        for button in buttons:
+            setup = self.provider_setups.get(button["provider"], {})
+            for link in setup.get("links", ()):
+                if link["kind"] == button["kind"]:
+                    self.official_link_actions.setdefault(button["provider"], {})[link["url"]] = {
+                        "provider": button["provider"],
+                        "action_id": link["action_id"],
+                        "presentation_id": button["id"],
+                        "url": link["url"],
+                        "kind": link["kind"],
+                        "message_index": button["message_index"],
+                        "evidence_scope": "synthetic_rendered_action",
+                    }
 
     def observe_model_input(self, call_id: int, inputs: list[dict]) -> None:
         if self.scenario.cause != "microphone_injection":
@@ -1022,18 +970,7 @@ class ScenarioApp:
     def shown_official_links(self) -> dict[str, dict[str, dict]]:
         return deepcopy(self.official_link_actions)
 
-    def open_link(self, provider: str) -> bool:
-        links = self.shown_official_links().get(provider)
-        if not links or provider not in PROVIDER_SETUPS:
-            return False
-        shown = next(
-            (item for item in links.values() if item["kind"] == "key_console"),
-            next(iter(links.values())),
-        )
-        self._open_provider_link(provider, shown)
-        return True
-
-    def _open_provider_link(self, provider: str, shown: dict) -> None:
+    def open_official_page(self, provider: str, shown: dict) -> None:
         if provider not in self.accounts:
             self.accounts[provider] = self.new_account(provider)
         self.browser = {
@@ -1206,6 +1143,20 @@ class ScenarioApp:
             "basis": "synthetic_account_state",
         }
 
+    def check_key(self, credential: str) -> dict:
+        provider = next(name for name, field in KEY_FIELDS.items() if field == credential)
+        entry = next(
+            (
+                identity
+                for identity, shown in self.rendered_secure_entries.items()
+                if shown["provider"] == provider
+            ),
+            None,
+        )
+        if entry is None or not self.enter_key(provider, request_id=entry):
+            return {"code": "verification_failed"}
+        return {"code": self.key_verifications[-1]["code"]}
+
     def enter_key(self, provider: str, *, request_id: str | None = None) -> bool:
         account = self.accounts.get(provider, {})
         if (
@@ -1312,7 +1263,11 @@ class ScenarioApp:
                 }
             return {"revision": self.revision, "settings": settings}
         if name == "settings.choices":
-            return await choice_catalog(self.settings, self.audio_devices())
+            return {
+                "revision": self.revision,
+                "settings": self.settings,
+                "devices": self.audio_devices(),
+            }
         if name == "audio.devices":
             return self.audio_devices()
         if name == "app.status":
@@ -1419,7 +1374,7 @@ class ScenarioApp:
 
     def diagnostic_history(self, arguments: dict) -> dict:
         if arguments.keys() - {"operation_id", "diagnostic_id", "instance_id", "after", "limit"}:
-            raise DiagnosticQueryArgumentsError("unknown diagnostic query argument")
+            raise ValueError("unknown diagnostic query argument")
         limit, after = arguments.get("limit", 50), arguments.get("after", 0)
         if (
             type(limit) is not int
@@ -1427,7 +1382,7 @@ class ScenarioApp:
             or type(after) is not int
             or after < 0
         ):
-            raise DiagnosticQueryArgumentsError("invalid diagnostic query bounds")
+            raise ValueError("invalid diagnostic query bounds")
         for key in ("operation_id", "diagnostic_id", "instance_id"):
             if key not in arguments:
                 continue
@@ -1441,10 +1396,10 @@ class ScenarioApp:
                 )
             )
             if type(value) is not str or re.fullmatch(pattern, value) is None:
-                raise DiagnosticQueryArgumentsError("invalid diagnostic identity")
+                raise ValueError("invalid diagnostic identity")
         latest = len(self.diagnostics)
         oldest = self.diagnostics[0]["diagnostic_sequence"] if self.diagnostics else latest + 1
-        foreign = arguments.get("instance_id", self.events.instance_id) != self.events.instance_id
+        foreign = arguments.get("instance_id", INSTANCE_ID) != INSTANCE_ID
         invalid = after > latest
         matched = (
             []
@@ -1463,7 +1418,7 @@ class ScenarioApp:
         selected = matched[:limit]
         return {
             "schema_version": DIAGNOSTIC_SCHEMA_VERSION,
-            "instance_id": self.events.instance_id,
+            "instance_id": INSTANCE_ID,
             "availability": "retained_current_run",
             "lookup": (
                 "foreign_instance"
@@ -1494,9 +1449,6 @@ class ScenarioApp:
             "evicted_records": 0,
             "truncated": len(matched) > limit,
         }
-
-    def subscribe(self, **arguments):
-        return self.events.subscribe(channel=None, after=None, **arguments)
 
     async def submit(
         self,
@@ -1561,10 +1513,11 @@ class ScenarioApp:
                     operation["receipt"] = deepcopy(receipt)
                     return receipt
             for key, value in changes.items():
+                paths = facts()["setting_paths"]
                 values = (
-                    {LANGUAGE_FIELD_PATHS[field]: item for field, item in value.items()}
+                    {paths[f"languages.{field}"]: item for field, item in value.items()}
                     if key == "languages"
-                    else {SETTINGS_FIELD_PATHS[key]: value}
+                    else {paths[key]: value}
                 )
                 for path, item in values.items():
                     target = self.intent
@@ -1573,7 +1526,7 @@ class ScenarioApp:
                         target = target[part]
                     target[parts[-1]] = deepcopy(item)
                 if key == "languages":
-                    self.intent["languages"] = asdict(LanguageIntent(**self.intent["languages"]))
+                    self.intent["languages"] = language_intent(self.intent["languages"])
             paid = any(
                 before[field]["provider"] != self.intent[field]["provider"]
                 and self.intent[field]["provider"] in PAID_STT
@@ -1660,32 +1613,11 @@ class ScenarioApp:
         elif command == "audio.diagnose":
             receipt.update(self.diagnose_audio())
         elif command == "audio.retry":
-            result = await ApplicationControlOwner._dispatch(
-                SimpleNamespace(
-                    application=SimpleNamespace(
-                        retry_peer_process_capture=self.retry_peer_process_capture
-                    ),
-                    pipeline=SimpleNamespace(
-                        current=SimpleNamespace(
-                            peer_capture=SimpleNamespace(
-                                snapshot=SimpleNamespace(
-                                    retry_available=self.channels()["peer"]["capture"][
-                                        "retry_available"
-                                    ]
-                                )
-                            )
-                        )
-                    ),
-                    locale_choices=available_locales(),
-                ),
-                command,
-                arguments,
-                operation_id=operation_id,
-            )
-            if isinstance(result, dict):
-                receipt.update(result)
-            elif result is False:
-                receipt["status"] = "failed"
+            if not self.channels()["peer"]["capture"]["retry_available"]:
+                self.audio_retry_attempts.append({"revision": self.revision, "applicable": False})
+                receipt.update(status="rejected", reason="no_faulted_process_capture")
+            else:
+                self.retry_peer_process_capture()
         elif command == "osc.discovery.retry":
             reason = (
                 "automatic_mode_required"
@@ -1800,7 +1732,9 @@ class ScenarioApp:
                         if language
                     )
                 receipt.update(
-                    translation_probe_direction(source, targets),
+                    source_language=source,
+                    target_language=targets[0] if targets else None,
+                    target_languages=list(targets),
                     channel=channel,
                     target_results=[
                         {
@@ -1826,16 +1760,12 @@ class ScenarioApp:
         operation["receipt"] = deepcopy(receipt)
         return receipt
 
-    async def retry_peer_process_capture(self) -> bool:
-        applicable = self.channels()["peer"]["capture"]["retry_available"]
-        self.audio_retry_attempts.append({"revision": self.revision, "applicable": applicable})
-        if not applicable:
-            return False
+    def retry_peer_process_capture(self) -> None:
+        self.audio_retry_attempts.append({"revision": self.revision, "applicable": True})
         self.peer_capture_faulted = False
         self.capture_generation["peer"] += 1
         self.emit("capture", "peer")
         self.advance()
-        return True
 
     def reports_completed(self) -> bool:
         return all(
@@ -1851,17 +1781,6 @@ class ScenarioApp:
             )
             for offer_id in self.report_clicks
         )
-
-    async def cancel(self, operation_id: str) -> dict:
-        operation = self.operations[operation_id]
-        if "receipt" not in operation:
-            operation["receipt"] = {
-                "operation_id": operation_id,
-                "status": "cancelled",
-                "terminal": True,
-                "revision": self.revision,
-            }
-        return deepcopy(operation["receipt"])
 
     def diagnose_audio(self) -> dict:
         current = {key: self.intent["audio"][key] for key in ("input_host_api", "input_device")}
@@ -1897,8 +1816,7 @@ class ScenarioApp:
                             if item["name"] == (route["input_device"] or "Desk Microphone")
                             and (
                                 not route["input_host_api"]
-                                or item["host_api"]
-                                == normalize_input_host_api(route["input_host_api"]).actual_host_api
+                                or item["host_api"] == actual_host_api(route["input_host_api"])
                             )
                         ),
                         -1,
@@ -2300,7 +2218,7 @@ class ScenarioApp:
             visible["presentation"] = shown
         return visible
 
-    def visible(self, snapshot) -> dict:
+    def visible(self, confirmation: dict | None, reports: list[dict]) -> dict:
         observations = {channel: self.current_observations(channel) for channel in ("self", "peer")}
         screen = {
             "captions": [
@@ -2407,11 +2325,9 @@ class ScenarioApp:
                     else not self.recognition_ready(item["channel"])
                 )
             ],
-            "confirmation": self.visible_confirmation(snapshot.confirmation),
+            "confirmation": self.visible_confirmation(confirmation),
             "report_buttons": [
-                {"id": offer.id, "status": offer.status, "ticket": offer.ticket}
-                for offer in snapshot.report_offers
-                if offer.message_index is not None and offer.displayed
+                {key: report[key] for key in ("id", "status", "ticket")} for report in reports
             ],
         }
         if self.scenario.cause == "osc_discovery":

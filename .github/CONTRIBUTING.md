@@ -27,13 +27,13 @@ The [HTTP extension guide](../docs/http-extensions/index.md), [schema](../docs/h
 
 ## Client protocol
 
-[`client.schema.json`](../src/puripuly_heart/data/protocol/client.schema.json) defines everything a client can see and do. The Python and Dart types are generated from it; do not edit them. After changing the schema, regenerate both and commit them together:
+The [messages crate](../native/core/crates/messages/src/) defines everything a client can see and do, and what the Rust core tells the caption renderer. [`client.schema.json`](../src/puripuly_heart/data/protocol/client.schema.json), [`renderer.schema.json`](../protocol/renderer.schema.json) and the Python and Dart types are generated from it; do not edit them. After changing the crate, regenerate the files and commit them together. This needs the [pinned Rust toolchain](../rust-toolchain.toml):
 
 ```powershell
 uv run --locked --extra dev python scripts/protocol/generate.py
 ```
 
-A test fails when either file is out of date. Raise `x-protocol` when an existing client could no longer work with the change. Run the [reference recordings](../docs/verification.md#clients) after changing core behavior, and record again only when the new behavior is intended.
+A test fails when the types do not match the schemas; `--check` also compares the schemas with the crate. Raise `PROTOCOL_VERSION` in the crate when an existing client could no longer work with the change. Run the [reference recordings](../docs/verification.md#clients) after changing core behavior, and record again only when the new behavior is intended.
 
 ## Native ASR worker builds
 

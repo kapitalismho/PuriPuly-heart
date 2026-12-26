@@ -6,7 +6,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$manifest = Join-Path $PSScriptRoot '..\..\native\voice_input\Cargo.toml'
+$manifest = Join-Path $PSScriptRoot '..\..\src\puripuly_heart\voice_input\Cargo.toml'
 $worker = 'PuriPulyHeartVoiceInput'
 & cargo build --locked --release --manifest-path $manifest --bin $worker --target x86_64-pc-windows-msvc --target-dir $TargetDir
 if ($LASTEXITCODE -ne 0) { throw "Voice input worker Cargo build failed: $LASTEXITCODE" }

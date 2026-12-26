@@ -1,0 +1,54 @@
+[package]
+name = "puripuly-photo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-base.workspace = true
+puripuly-captions.workspace = true
+puripuly-child.workspace = true
+puripuly-messages.workspace = true
+puripuly-network.workspace = true
+puripuly-relay.workspace = true
+puripuly-secrets.workspace = true
+puripuly-settings.workspace = true
+base64 = "0.22"
+dunce = "1"
+futures-util = { version = "0.3", default-features = false }
+http-body = "1"
+jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
+log.workspace = true
+regex = "1"
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+tempfile.workspace = true
+tokio.workspace = true
+url = "2"
+uuid.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+anyhow.workspace = true
+http = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+quint-connect = "=0.1.2"
+
+[[test]]
+name = "photo_process"
+harness = false

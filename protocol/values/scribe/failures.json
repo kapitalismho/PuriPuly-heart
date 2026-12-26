@@ -1,0 +1,357 @@
+{
+ "errors": [
+  {
+   "error": "auth_error",
+   "category": "auth",
+   "again": false
+  },
+  {
+   "error": "chunk_size_exceeded",
+   "category": "unknown",
+   "again": false
+  },
+  {
+   "error": "error",
+   "category": "unknown",
+   "again": false
+  },
+  {
+   "error": "input_error",
+   "category": "unknown",
+   "again": false
+  },
+  {
+   "error": "insufficient_audio_activity",
+   "category": "unknown",
+   "again": true
+  },
+  {
+   "error": "invalid_request",
+   "category": "unknown",
+   "again": false
+  },
+  {
+   "error": "queue_overflow",
+   "category": "unknown",
+   "again": false
+  },
+  {
+   "error": "quota_exceeded",
+   "category": "quota",
+   "again": false
+  },
+  {
+   "error": "rate_limited",
+   "category": "rate_limit",
+   "again": true
+  },
+  {
+   "error": "resource_exhausted",
+   "category": "unknown",
+   "again": true
+  },
+  {
+   "error": "server_error",
+   "category": "unknown",
+   "again": true
+  },
+  {
+   "error": "session_time_limit_exceeded",
+   "category": "unknown",
+   "again": true
+  },
+  {
+   "error": "transcriber_error",
+   "category": "unknown",
+   "again": false
+  }
+ ],
+ "opening": [
+  {
+   "close": null,
+   "category": "network",
+   "again": true
+  },
+  {
+   "close": 1001,
+   "category": "unknown",
+   "again": true
+  },
+  {
+   "close": 1002,
+   "category": "unknown",
+   "again": false
+  },
+  {
+   "close": 1003,
+   "category": "unknown",
+   "again": false
+  },
+  {
+   "close": 1007,
+   "category": "unknown",
+   "again": false
+  },
+  {
+   "close": 1008,
+   "category": "unknown",
+   "again": false
+  },
+  {
+   "close": 1009,
+   "category": "unknown",
+   "again": false
+  },
+  {
+   "close": 1011,
+   "category": "unknown",
+   "again": true
+  },
+  {
+   "close": 1012,
+   "category": "unknown",
+   "again": true
+  },
+  {
+   "close": 1013,
+   "category": "unknown",
+   "again": true
+  },
+  {
+   "close": 1014,
+   "category": "unknown",
+   "again": true
+  },
+  {
+   "close": 4000,
+   "category": "unknown",
+   "again": false
+  },
+  {
+   "status": 301,
+   "category": "unknown",
+   "again": false
+  },
+  {
+   "status": 400,
+   "category": "invalid_response",
+   "again": false
+  },
+  {
+   "status": 401,
+   "category": "auth",
+   "again": false
+  },
+  {
+   "status": 402,
+   "category": "quota",
+   "again": false
+  },
+  {
+   "status": 403,
+   "category": "auth",
+   "again": false
+  },
+  {
+   "status": 404,
+   "category": "invalid_response",
+   "again": false
+  },
+  {
+   "status": 408,
+   "category": "timeout",
+   "again": true
+  },
+  {
+   "status": 422,
+   "category": "invalid_response",
+   "again": false
+  },
+  {
+   "status": 429,
+   "category": "rate_limit",
+   "again": true
+  },
+  {
+   "status": 500,
+   "category": "service_unavailable",
+   "again": true
+  },
+  {
+   "status": 501,
+   "category": "unknown",
+   "again": false
+  },
+  {
+   "status": 502,
+   "category": "service_unavailable",
+   "again": true
+  },
+  {
+   "status": 503,
+   "category": "service_unavailable",
+   "again": true
+  },
+  {
+   "status": 504,
+   "category": "service_unavailable",
+   "again": true
+  },
+  {
+   "transport": "timeout",
+   "category": "timeout",
+   "again": true
+  },
+  {
+   "transport": "network",
+   "category": "network",
+   "again": true
+  }
+ ],
+ "vocabularies": [
+  {
+   "terms": [],
+   "kept": []
+  },
+  {
+   "terms": [
+    "PuriPuly",
+    " 푸리풀리 ",
+    "a term that is longer than twenty letters",
+    "PuriPuly",
+    ""
+   ],
+   "kept": [
+    "PuriPuly",
+    "푸리풀리",
+    "a term that is longe"
+   ]
+  },
+  {
+   "terms": [
+    "word 0",
+    "word 1",
+    "word 2",
+    "word 3",
+    "word 4",
+    "word 5",
+    "word 6",
+    "word 7",
+    "word 8",
+    "word 9",
+    "word 10",
+    "word 11",
+    "word 12",
+    "word 13",
+    "word 14",
+    "word 15",
+    "word 16",
+    "word 17",
+    "word 18",
+    "word 19",
+    "word 20",
+    "word 21",
+    "word 22",
+    "word 23",
+    "word 24",
+    "word 25",
+    "word 26",
+    "word 27",
+    "word 28",
+    "word 29",
+    "word 30",
+    "word 31",
+    "word 32",
+    "word 33",
+    "word 34",
+    "word 35",
+    "word 36",
+    "word 37",
+    "word 38",
+    "word 39",
+    "word 40",
+    "word 41",
+    "word 42",
+    "word 43",
+    "word 44",
+    "word 45",
+    "word 46",
+    "word 47",
+    "word 48",
+    "word 49",
+    "word 50",
+    "word 51",
+    "word 52",
+    "word 53",
+    "word 54",
+    "word 55",
+    "word 56",
+    "word 57",
+    "word 58",
+    "word 59",
+    "word 60",
+    "word 61",
+    "word 62",
+    "word 63",
+    "word 64",
+    "word 65",
+    "word 66",
+    "word 67",
+    "word 68",
+    "word 69"
+   ],
+   "kept": [
+    "word 0",
+    "word 1",
+    "word 2",
+    "word 3",
+    "word 4",
+    "word 5",
+    "word 6",
+    "word 7",
+    "word 8",
+    "word 9",
+    "word 10",
+    "word 11",
+    "word 12",
+    "word 13",
+    "word 14",
+    "word 15",
+    "word 16",
+    "word 17",
+    "word 18",
+    "word 19",
+    "word 20",
+    "word 21",
+    "word 22",
+    "word 23",
+    "word 24",
+    "word 25",
+    "word 26",
+    "word 27",
+    "word 28",
+    "word 29",
+    "word 30",
+    "word 31",
+    "word 32",
+    "word 33",
+    "word 34",
+    "word 35",
+    "word 36",
+    "word 37",
+    "word 38",
+    "word 39",
+    "word 40",
+    "word 41",
+    "word 42",
+    "word 43",
+    "word 44",
+    "word 45",
+    "word 46",
+    "word 47",
+    "word 48",
+    "word 49"
+   ]
+  }
+ ]
+}

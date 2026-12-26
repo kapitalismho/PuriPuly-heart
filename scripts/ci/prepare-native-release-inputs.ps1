@@ -8,10 +8,8 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 Set-StrictMode -Version Latest
 
-foreach ($absolutePath in @($PinnedInputRoot)) {
-    if (-not [System.IO.Path]::IsPathFullyQualified($absolutePath)) {
-        throw "Native input preparation requires absolute paths: $absolutePath"
-    }
+if (-not [System.IO.Path]::IsPathFullyQualified($PinnedInputRoot)) {
+    throw "Native input preparation requires an absolute path: $PinnedInputRoot"
 }
 
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\.."))
@@ -21,16 +19,15 @@ $spec = Get-Content -LiteralPath $inputSpecPath -Raw -Encoding utf8 | ConvertFro
 New-Item -ItemType Directory -Path $PinnedInputRoot -Force | Out-Null
 
 function Test-PinnedInput {
-    param([string]$Path, [AllowNull()][string]$Sha256)
+    param([string]$Path, [string]$Sha256)
     return (Test-Path -LiteralPath $Path -PathType Leaf) -and
-        (-not $Sha256 -or (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $Sha256)
+        (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $Sha256
 }
 
 foreach ($property in $spec.inputs.PSObject.Properties) {
     $filename = $property.Name
     $expected = $property.Value
-    $digestProperty = $expected.PSObject.Properties["sha256"]
-    $sha256 = if ($null -ne $digestProperty) { $digestProperty.Value } else { $null }
+    $sha256 = $expected.sha256
     $destination = Join-Path $PinnedInputRoot $filename
     if (Test-PinnedInput -Path $destination -Sha256 $sha256) {
         Write-Host "Using cached native input: $filename"
@@ -49,7 +46,6 @@ foreach ($property in $spec.inputs.PSObject.Properties) {
             }
         }
     }
-
 }
 
 Write-Host "Prepared pinned native inputs: $PinnedInputRoot"
