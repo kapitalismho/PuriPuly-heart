@@ -1,4 +1,6 @@
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::rc::Rc;
 
 use puripuly_control::schedule::{
     Author, Base, Effect, End, Event, KeepId, KeyId, KeyStore, Lane, OpId, Resource, Save,
@@ -50,6 +52,7 @@ fn a_stale_stop_leaves_a_queued_start_alone() {
 const A: Author = Author::Session(SessionId(1));
 const B: Author = Author::Session(SessionId(2));
 const KEY: KeyId = KeyId(1);
+const MOST_STATES: usize = 400_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Command {
@@ -145,20 +148,20 @@ enum Act {
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct World {
+struct World<const COUNT: usize> {
     schedule: Schedule,
-    status: Vec<Status>,
-    base: Vec<u64>,
-    saved: Vec<Option<u64>>,
-    unchanged: Vec<bool>,
-    key: Vec<bool>,
-    key_changed: Vec<bool>,
-    key_before: Vec<Option<usize>>,
-    key_moved_on: Vec<bool>,
-    proven: Vec<bool>,
+    status: [Status; COUNT],
+    base: [u64; COUNT],
+    saved: [Option<u64>; COUNT],
+    unchanged: [bool; COUNT],
+    key: [bool; COUNT],
+    key_changed: [bool; COUNT],
+    key_before: [Option<usize>; COUNT],
+    key_moved_on: [bool; COUNT],
+    proven: [bool; COUNT],
     held: BTreeMap<KeyId, usize>,
     begun_keys: Vec<usize>,
-    activation_failed: Vec<bool>,
+    activation_failed: [bool; COUNT],
     order: Vec<usize>,
     lane: Option<usize>,
     aside: Option<usize>,
@@ -191,23 +194,22 @@ fn slot(resource: Resource) -> usize {
     }
 }
 
-impl World {
-    fn new(commands: &[Command]) -> Self {
-        let count = commands.len();
+impl<const COUNT: usize> World<COUNT> {
+    fn new() -> Self {
         Self {
             schedule: Schedule::default(),
-            status: vec![Status::Unsent; count],
-            base: vec![0; count],
-            saved: vec![None; count],
-            unchanged: vec![false; count],
-            key: vec![false; count],
-            key_changed: vec![false; count],
-            key_before: vec![None; count],
-            key_moved_on: vec![false; count],
-            proven: vec![false; count],
+            status: [Status::Unsent; COUNT],
+            base: [0; COUNT],
+            saved: [None; COUNT],
+            unchanged: [false; COUNT],
+            key: [false; COUNT],
+            key_changed: [false; COUNT],
+            key_before: [None; COUNT],
+            key_moved_on: [false; COUNT],
+            proven: [false; COUNT],
             held: BTreeMap::new(),
             begun_keys: Vec::new(),
-            activation_failed: vec![false; count],
+            activation_failed: [false; COUNT],
             order: Vec::new(),
             lane: None,
             aside: None,
@@ -226,8 +228,8 @@ impl World {
         }
     }
 
-    fn act(&self, commands: &[Command], act: Act) -> Option<Result<World, String>> {
-        let mut world = self.clone();
+    fn act(&self, commands: &[Command], act: Act) -> Option<Result<Self, String>> {
+        let mut world;
         let event = match act {
             Act::Submit(index) => {
                 let twin_first = index > 0
@@ -236,6 +238,7 @@ impl World {
                 if self.status[index] != Status::Unsent || twin_first {
                     return None;
                 }
+                world = self.clone();
                 world.status[index] = Status::Waiting;
                 world.order.push(index);
                 Event::Submitted(world.submission(commands, index))
@@ -246,14 +249,15 @@ impl World {
                 };
                 let op = OpId(index as u64);
                 let end = match (ok, asked) {
+                    (_, Asked::File) | (false, Asked::Run) => return None,
                     (true, _) => End::Completed,
                     (false, Asked::CheckKey) => End::Failed,
                     (false, Asked::Verify) if commands[index].has_check() => End::Failed,
                     (false, _) => End::Degraded,
                 };
+                world = self.clone();
                 match asked {
-                    Asked::File => return None,
-                    Asked::Run if !ok => return None,
+                    Asked::File => unreachable!("nobody answers a wait for the file"),
                     Asked::Run => {
                         world.switched(commands[index]);
                         Event::Ended { op, end }
@@ -312,21 +316,25 @@ impl World {
                 }
             }
             Act::Same(index) => {
-                let Status::Running { asked, .. } = self.status[index] else {
+                let Status::Running {
+                    asked: asked @ (Asked::StoreKey | Asked::Save),
+                    ..
+                } = self.status[index]
+                else {
                     return None;
                 };
                 let op = OpId(index as u64);
+                world = self.clone();
                 match asked {
                     Asked::StoreKey => {
                         world.holds(commands, index);
                         let key = KeyStore::Unchanged;
                         Event::KeyStored { op, key }
                     }
-                    Asked::Save => {
+                    _ => {
                         let save = Save::Unchanged;
                         Event::Saved { op, save }
                     }
-                    _ => return None,
                 }
             }
             Act::Another(index) | Act::Overtaken(index) => {
@@ -341,6 +349,7 @@ impl World {
                 if self.status[index] != stores || !holds_one || self.proven[index] != checked {
                     return None;
                 }
+                world = self.clone();
                 let key = if checked {
                     world.key_moved_on[index] = true;
                     KeyStore::Overtaken
@@ -358,6 +367,7 @@ impl World {
                 let Status::Running { stopping: true, .. } = self.status[index] else {
                     return None;
                 };
+                world = self.clone();
                 world.switched(commands[index]);
                 Event::Ended {
                     op: OpId(index as u64),
@@ -374,6 +384,7 @@ impl World {
                 if matches!(commands[index], Command::Key { .. }) {
                     return None;
                 }
+                world = self.clone();
                 world.never_starts(commands[index]);
                 Event::Saved {
                     op: OpId(index as u64),
@@ -381,13 +392,19 @@ impl World {
                 }
             }
             Act::Look(author) => {
-                world.seen[client(author)] = self.schedule.ledger().revision();
-                return (world != *self).then_some(Ok(world));
+                let revision = self.schedule.ledger().revision();
+                if self.seen[client(author)] == revision {
+                    return None;
+                }
+                world = self.clone();
+                world.seen[client(author)] = revision;
+                return Some(Ok(world));
             }
             Act::Cancel(index) => {
                 if self.status[index] == Status::Unsent {
                     return None;
                 }
+                world = self.clone();
                 if let Command::Switch(resource, true) = commands[index]
                     && !matches!(self.status[index], Status::Settled(_))
                 {
@@ -399,6 +416,7 @@ impl World {
                 if self.keeps[index] != Kept::Unsent {
                     return None;
                 }
+                world = self.clone();
                 world.keeps[index] = Kept::Waiting;
                 Event::KeepAsked(KeepId(index as u64))
             }
@@ -406,6 +424,7 @@ impl World {
                 if self.keeps[index] != Kept::Writing {
                     return None;
                 }
+                world = self.clone();
                 world.keeps[index] = Kept::Answered;
                 Event::Kept {
                     keep: KeepId(index as u64),
@@ -416,6 +435,7 @@ impl World {
                 if self.elsewhere {
                     return None;
                 }
+                world = self.clone();
                 world.elsewhere = true;
                 Event::Changed {
                     author: Author::Core,
@@ -426,6 +446,7 @@ impl World {
                 if self.frozen {
                     return None;
                 }
+                world = self.clone();
                 world.frozen = true;
                 Event::Frozen
             }
@@ -973,7 +994,7 @@ impl World {
     }
 }
 
-fn explore(commands: &[Command], acts: &[Act], reachable: &[Verdict]) {
+fn explore<const COUNT: usize>(commands: &[Command; COUNT], acts: &[Act], reachable: &[Verdict]) {
     let every: Vec<Act> = (0..commands.len())
         .flat_map(|index| {
             [
@@ -986,31 +1007,36 @@ fn explore(commands: &[Command], acts: &[Act], reachable: &[Verdict]) {
         })
         .chain(acts.iter().copied())
         .collect();
-    let start = World::new(commands);
-    let mut from: HashMap<World, Option<(World, Act)>> = HashMap::from([(start.clone(), None)]);
+    let start = Rc::new(World::<COUNT>::new());
+    let mut from = HashMap::with_capacity(MOST_STATES);
+    from.insert(Rc::clone(&start), None);
     let mut queue = VecDeque::from([start]);
     while let Some(world) = queue.pop_front() {
         for &act in &every {
-            let Some(next) = world.act(commands, act) else {
-                continue;
+            let broken = match world.act(commands, act) {
+                None => continue,
+                Some(Err(rule)) => rule,
+                Some(Ok(next)) => match from.entry(Rc::new(next)) {
+                    Entry::Occupied(_) => continue,
+                    Entry::Vacant(new) => match new.key().rules(commands) {
+                        Err(rule) => rule,
+                        Ok(()) => {
+                            queue.push_back(Rc::clone(new.key()));
+                            new.insert(Some((Rc::clone(&world), act)));
+                            continue;
+                        }
+                    },
+                },
             };
-            let next = next
-                .and_then(|next| next.rules(commands).map(|()| next))
-                .unwrap_or_else(|rule| {
-                    let (mut path, mut at) = (vec![act], &world);
-                    while let Some(Some((before, act))) = from.get(at) {
-                        path.push(*act);
-                        at = before;
-                    }
-                    path.reverse();
-                    panic!("{rule}: {path:?} ({} states seen)", from.len());
-                });
-            if !from.contains_key(&next) {
-                from.insert(next.clone(), Some((world.clone(), act)));
-                queue.push_back(next);
+            let (mut path, mut at) = (vec![act], &world);
+            while let Some(Some((before, act))) = from.get(at) {
+                path.push(*act);
+                at = before;
             }
+            path.reverse();
+            panic!("{broken}: {path:?} ({} states seen)", from.len());
         }
-        assert!(from.len() < 400_000, "state space no longer finite");
+        assert!(from.len() < MOST_STATES, "state space no longer finite");
     }
     println!("{} states", from.len());
     for verdict in reachable {

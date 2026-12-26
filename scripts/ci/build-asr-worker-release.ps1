@@ -1,9 +1,13 @@
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = "Release")]
 param(
     [Parameter(Mandatory = $true)]
     [string]$TargetDir,
-    [Parameter(Mandatory = $true)]
-    [string]$OutputDir
+    [Parameter(Mandatory = $true, ParameterSetName = "Release")]
+    [string]$OutputDir,
+    [Parameter(Mandatory = $true, ParameterSetName = "Test")]
+    [switch]$Test,
+    [Parameter(ParameterSetName = "Test")]
+    [string[]]$CargoArguments = @()
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,7 +20,7 @@ foreach ($relative in @("Include\vulkan\vulkan.h", "Lib\vulkan-1.lib", "Bin\glsl
     }
 }
 $TargetDir = [System.IO.Path]::GetFullPath($TargetDir)
-$OutputDir = [System.IO.Path]::GetFullPath($OutputDir)
+if (-not $Test) { $OutputDir = [System.IO.Path]::GetFullPath($OutputDir) }
 $buildId = [Guid]::NewGuid().ToString("N")
 New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
 $environment = @{}
@@ -36,14 +40,20 @@ try {
     $env:TRANSCRIBE_CMAKE_ARGS = "-DTRANSCRIBE_USE_SYSTEM_BLAS=OFF -DTRANSCRIBE_USE_OPENMP=OFF -DCMAKE_SUPPRESS_REGENERATION=ON -DCMAKE_PROJECT_transcribe_INCLUDE=`"$languagePatch`" -DPURIPULY_FUNASR_PATCH_SHA256=$patchFingerprint"
     $env:CMAKE_PREFIX_PATH = $env:VULKAN_SDK
     $env:RUSTFLAGS = "-C target-cpu=x86-64"
-    & cargo build --manifest-path src/puripuly_heart/asr_worker/Cargo.toml --locked --release --bin PuriPulyHeartASRWorker --target x86_64-pc-windows-msvc --target-dir $TargetDir
-    if ($LASTEXITCODE -ne 0) { throw "ASR worker Cargo build failed: $LASTEXITCODE" }
-    $release = Join-Path $TargetDir "x86_64-pc-windows-msvc\release"
-    $sources = Get-Content -LiteralPath (Join-Path $release "asr-worker-runtime-sources.json") -Raw | ConvertFrom-Json
+    if ($Test) {
+        $profileName = "debug"
+        $cargoCommand = @("test")
+    } else {
+        $profileName = "release"
+        $cargoCommand = @("build", "--release", "--bin", "PuriPulyHeartASRWorker")
+    }
+    & cargo @cargoCommand --manifest-path src/puripuly_heart/asr_worker/Cargo.toml --locked --target x86_64-pc-windows-msvc --target-dir $TargetDir @CargoArguments
+    if ($LASTEXITCODE -ne 0) { throw "ASR worker Cargo $($cargoCommand[0]) failed: $LASTEXITCODE" }
+    $profileDir = Join-Path $TargetDir "x86_64-pc-windows-msvc\$profileName"
+    $sources = Get-Content -LiteralPath (Join-Path $profileDir "asr-worker-runtime-sources.json") -Raw | ConvertFrom-Json
     if ($sources.schema_version -ne 1) { throw "Unsupported ASR runtime source inventory" }
     $files = [ordered]@{}
-    $worker = Join-Path $release "PuriPulyHeartASRWorker.exe"
-    $files["PuriPulyHeartASRWorker.exe"] = $worker
+    if (-not $Test) { $files["PuriPulyHeartASRWorker.exe"] = Join-Path $profileDir "PuriPulyHeartASRWorker.exe" }
     foreach ($property in $sources.files.PSObject.Properties) {
         $source = [string]$property.Value
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing current-build runtime: $source" }
@@ -52,7 +62,7 @@ try {
     foreach ($name in @("transcribe.dll", "ggml.dll", "ggml-base.dll", "ggml-vulkan.dll", "ggml-cpu-x64.dll")) {
         if (-not $files.Contains($name)) { throw "Missing required ASR runtime: $name" }
     }
-    $actual = @(Get-ChildItem -LiteralPath $release -Filter "*.dll" -File | ForEach-Object { $_.Name })
+    $actual = @(Get-ChildItem -LiteralPath $profileDir -Filter "*.dll" -File | ForEach-Object { $_.Name })
     $expected = @($sources.files.PSObject.Properties.Name)
     if (@(Compare-Object $actual $expected).Count -ne 0) { throw "Current-build runtime inventory differs from installed DLLs" }
     $linkManifest = Get-Content -LiteralPath $sources.link_manifest -Raw | ConvertFrom-Json
@@ -71,6 +81,7 @@ try {
     if (@(Compare-Object $installedDlls $expected).Count -ne 0) {
         throw "ASR runtime inventory differs from the current CMake installation manifest"
     }
+    if ($Test) { return }
     New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
     $oldInventory = Join-Path $OutputDir "asr-worker-runtime.json"
     if (Test-Path -LiteralPath $oldInventory) {

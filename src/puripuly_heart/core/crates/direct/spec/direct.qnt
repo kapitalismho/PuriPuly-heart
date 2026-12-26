@@ -43,6 +43,7 @@ module direct {
     sessions: int -> Session,
     goals: int -> Goal,
     voice: str,
+    beganSinceTick: bool,
     closed: bool,
     closedFor: int,
     speaking: bool,
@@ -115,7 +116,7 @@ module direct {
   pure def carries(l: Session): bool = l.hasSpeech or l.queue.select(speech => speech).length() > 0
 
   pure def begin(s: Core): Core =
-    if (s.voice == "none") { ...s, voice: "open" }.note("began") else s
+    if (s.voice == "none") { ...s, voice: "open", beganSinceTick: true }.note("began") else s
 
   pure def endVoice(s: Core, how: str): Core =
     if (s.voice == "none") s
@@ -252,6 +253,7 @@ module direct {
   pure def moment(s: Core): Core = {
     val aged = {
       ...s,
+      beganSinceTick: false,
       soundAgo: older(s.soundAgo), speechAgo: older(s.speechAgo), closedFor: s.closedFor + 1,
       goals: s.goals.keys().mapBy(t => { ...s.goals.get(t), textAgo: s.goals.get(t).textAgo + 1 }),
     }.change(l => {
@@ -289,7 +291,7 @@ module direct {
   action init = happens({
     sessions: targets.mapBy(_ => NoSession), goals: targets.mapBy(_ => NoGoal),
     voice: "none", closed: false, closedFor: 0, speaking: false, paused: true, quiet: false, stopped: false,
-    soundAgo: -1, speechAgo: -1, happened: [],
+    soundAgo: -1, speechAgo: -1, beganSinceTick: false, happened: [],
   })
 
   action microphoneIsKnownToBeOpen = all { not(c.stopped), happens(now.prepare()) }
@@ -419,7 +421,10 @@ module direct {
     (l.leaving implies Set("none", "waiting").contains(l.stage)) and (l.stage == "waiting" implies l.leaving)
   })
   val onlyOpenSessionsWrite = targets.forall(t => c.sessions.get(t).writing != "" implies c.sessions.get(t).stage == "open")
-  val everythingEnds = c.voice != "none" implies c.speechAgo >= 0 and c.speechAgo <= SETTLED
+  val everythingEnds = c.voice != "none" implies and {
+    c.speechAgo >= 0,
+    c.speechAgo >= SETTLED implies c.beganSinceTick and c.moment().voice == "none",
+  }
   val nothingAfterTheStop = c.stopped implies c.voice == "none" and targets.forall(t => c.sessions.get(t).stage == "none")
   val textIsShown = targets.exists(t => c.goals.get(t).text) implies c.voice == "shown"
 

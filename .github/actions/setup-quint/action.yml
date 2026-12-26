@@ -1,0 +1,22 @@
+name: Setup Quint
+description: Install Quint and initialize its evaluator before parallel tests.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      id: cache
+      with:
+        path: |
+          ~/.quint
+          ~/quint
+        key: quint-0.35.1-${{ runner.os }}-${{ runner.arch }}
+    - shell: pwsh
+      run: |
+        $PSNativeCommandUseErrorActionPreference = $true
+        if ('${{ steps.cache.outputs.cache-hit }}' -ne 'true') {
+          npm install --prefix "$HOME/quint" @informalsystems/quint@0.35.1
+        }
+        $bin = "$HOME/quint/node_modules/.bin"
+        $bin >> $env:GITHUB_PATH
+        $program = if ($IsWindows) { 'quint.cmd' } else { 'quint' }
+        & "$bin/$program" run src/puripuly_heart/core/crates/accounts/spec/trial.qnt --main trial --max-samples 1 --max-steps 1

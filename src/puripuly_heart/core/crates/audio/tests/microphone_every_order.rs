@@ -1,5 +1,7 @@
-use std::collections::hash_map::Entry;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt::Write;
+use std::sync::LazyLock;
 
 use puripuly_audio::Format;
 use puripuly_audio::microphone::opener::{
@@ -40,9 +42,9 @@ enum Happening {
     ToNextWake,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 struct Device {
-    name: String,
+    name: &'static str,
     way: Way,
     saved: bool,
     opened: bool,
@@ -66,14 +68,14 @@ struct World {
     unread: bool,
     looks: usize,
     device: Option<Device>,
-    failed: BTreeSet<(String, Way)>,
-    refused: BTreeSet<(String, Way)>,
-    silent: BTreeSet<(String, Way)>,
+    failed: BTreeSet<(&'static str, Way)>,
+    refused: BTreeSet<(&'static str, Way)>,
+    silent: BTreeSet<(&'static str, Way)>,
     returns: usize,
     returning: bool,
     deaf_returns: usize,
-    stuck: BTreeSet<(String, Way)>,
-    probing: Option<((String, Way), Time)>,
+    stuck: BTreeSet<(&'static str, Way)>,
+    probing: Option<((&'static str, Way), Time)>,
     asks_on: bool,
     patient_until: Option<Time>,
     waiting: Option<Time>,
@@ -81,7 +83,7 @@ struct World {
     answers_at_once: bool,
 }
 
-fn choices() -> [Choice; 3] {
+static CHOICES: LazyLock<[Choice; 3]> = LazyLock::new(|| {
     [
         Choice::saved("Windows WASAPI", "saved"),
         Choice {
@@ -93,7 +95,7 @@ fn choices() -> [Choice; 3] {
             ..Choice::saved("Windows WASAPI", "saved")
         },
     ]
-}
+});
 
 fn listing((present, default): &(BTreeSet<&'static str>, Option<&'static str>)) -> Listing {
     let endpoint = |name: &&'static str| Endpoint {
@@ -160,7 +162,7 @@ impl World {
     }
 
     fn saved(&self) -> Option<&'static str> {
-        if choices()[self.wanted?].device.is_empty() {
+        if CHOICES[self.wanted?].device.is_empty() {
             self.known_default
         } else {
             self.known.get("saved").copied()
@@ -172,7 +174,7 @@ impl World {
     }
 
     fn next_attempt(&self) -> Option<(&'static str, Way)> {
-        let choice = &choices()[self.wanted?];
+        let choice = &CHOICES[self.wanted?];
         let saved = self.saved();
         let default = self
             .known_default
@@ -181,14 +183,10 @@ impl World {
             .into_iter()
             .flatten()
             .flat_map(|name| choice.ways.iter().map(move |way| (name, *way)))
-            .find(|(name, way)| {
-                let call = ((*name).to_owned(), *way);
-                !self.failed.contains(&call)
-                    && !self.stuck.contains(&call)
-                    && self
-                        .probing
-                        .as_ref()
-                        .is_none_or(|(probed, _)| *probed != call)
+            .find(|call| {
+                !self.failed.contains(call)
+                    && !self.stuck.contains(call)
+                    && self.probing.is_none_or(|(probed, _)| probed != *call)
             })
     }
 
@@ -211,26 +209,34 @@ impl World {
             })
     }
 
+    fn stays_on_the_fallback(&self) -> bool {
+        self.nothing_happens_on_the_fallback()
+            && self
+                .device
+                .and_then(|device| device.heard)
+                .is_some_and(|heard| self.now.since(heard) >= RETURN_MS[RETURN_MS.len() - 1])
+    }
+
     fn way_refused(&mut self) {
-        let device = self.device.as_ref().unwrap();
-        let call = (device.name.clone(), device.way);
-        self.refused.insert(call.clone());
+        let device = self.device.unwrap();
+        let call = (device.name, device.way);
+        self.refused.insert(call);
         self.failed.insert(call);
     }
 
     fn way_unheard(&mut self) {
-        let device = self.device.as_ref().unwrap();
-        let call = (device.name.clone(), device.way);
+        let device = self.device.unwrap();
+        let call = (device.name, device.way);
         if device.opened {
-            self.silent.insert(call.clone());
+            self.silent.insert(call);
         }
         self.failed.insert(call);
         self.deaf_returns += usize::from(std::mem::take(&mut self.returning));
     }
 
-    fn call_came_back(&mut self, call: &(String, Way)) {
-        if self.failed.contains(call) && !self.silent.contains(call) {
-            self.refused.insert(call.clone());
+    fn call_came_back(&mut self, call: (&'static str, Way)) {
+        if self.failed.contains(&call) && !self.silent.contains(&call) {
+            self.refused.insert(call);
         }
     }
 
@@ -250,7 +256,7 @@ impl World {
     fn lost(&mut self) {
         self.left();
         self.returning = false;
-        let device = self.device.clone().unwrap();
+        let device = self.device.unwrap();
         let settled = device
             .heard
             .is_some_and(|heard| self.now.since(heard) >= SETTLED_MS);
@@ -271,27 +277,39 @@ impl World {
     }
 
     fn next(&self, happening: Happening) -> Option<Self> {
-        let mut world = match happening {
-            Happening::Works => self.step(Happening::Opened)?.step(Happening::Sound)?,
-            Happening::StaysSilent => self.step(Happening::Opened)?.step(Happening::ToNextWake)?,
-            _ => self.step(happening)?,
-        };
-        if happening == Happening::ToNextWake {
-            for _ in 0..RETURN_MS[RETURN_MS.len() - 1] / STALL_MS {
-                if !world.nothing_happens_on_the_fallback() {
-                    break;
-                }
-                world = world.step(happening)?;
-            }
-        }
-        while world.answers_at_once && world.looks > 0 {
-            world = world.step(Happening::Listed)?;
-        }
+        let mut world = self.clone();
+        world.advance(happening)?;
         Some(world)
     }
 
-    fn step(&self, happening: Happening) -> Option<Self> {
-        let mut world = self.clone();
+    fn advance(&mut self, happening: Happening) -> Option<()> {
+        match happening {
+            Happening::Works => {
+                self.step(Happening::Opened)?;
+                self.step(Happening::Sound)?;
+            }
+            Happening::StaysSilent => {
+                self.step(Happening::Opened)?;
+                self.step(Happening::ToNextWake)?;
+            }
+            _ => self.step(happening)?,
+        }
+        if happening == Happening::ToNextWake {
+            for _ in 0..RETURN_MS[RETURN_MS.len() - 1] / STALL_MS {
+                if !self.nothing_happens_on_the_fallback() {
+                    break;
+                }
+                self.step(happening)?;
+            }
+        }
+        while self.answers_at_once && self.looks > 0 {
+            self.step(Happening::Listed)?;
+        }
+        Some(())
+    }
+
+    fn step(&mut self, happening: Happening) -> Option<()> {
+        let world = self;
         world.asks_on = false;
         let mut waited = false;
         let event = match happening {
@@ -306,7 +324,7 @@ impl World {
                 world.returns = 0;
                 world.returning = false;
                 world.deaf_returns = 0;
-                Event::Wanted(Some(choices()[choice].clone()))
+                Event::Wanted(Some(CHOICES[choice].clone()))
             }
             Happening::Stop => {
                 world.wanted.take()?;
@@ -316,22 +334,21 @@ impl World {
             Happening::Listed | Happening::NotListed => {
                 world.looks = world.looks.checked_sub(1)?;
                 let seen = std::mem::take(&mut world.seen);
-                if happening == Happening::Listed {
+                world.unread = happening == Happening::NotListed;
+                Event::Listed((happening == Happening::Listed).then(|| {
+                    let listing = listing(&seen);
                     if (&world.known, world.known_default) != (&seen.0, seen.1) {
                         world.deaf_returns = 0;
                     }
-                    (world.known, world.known_default) = seen.clone();
-                    let known = world.known.clone();
-                    world.failed.retain(|(name, _)| known.contains(&**name));
-                    world.refused.retain(|(name, _)| known.contains(&**name));
-                    world.silent.retain(|(name, _)| known.contains(&**name));
-                    world.stuck.retain(|(name, _)| known.contains(&**name));
-                    world.probing = world
-                        .probing
-                        .filter(|((name, _), _)| known.contains(&**name));
-                }
-                world.unread = happening == Happening::NotListed;
-                Event::Listed((happening == Happening::Listed).then(|| listing(&seen)))
+                    (world.known, world.known_default) = seen;
+                    let known = &world.known;
+                    world.failed.retain(|(name, _)| known.contains(name));
+                    world.refused.retain(|(name, _)| known.contains(name));
+                    world.silent.retain(|(name, _)| known.contains(name));
+                    world.stuck.retain(|(name, _)| known.contains(name));
+                    world.probing = world.probing.filter(|((name, _), _)| known.contains(name));
+                    listing
+                }))
             }
             Happening::Appears(name) => {
                 if !world.present.insert(name) {
@@ -382,7 +399,7 @@ impl World {
                     return None;
                 }
                 device.hangs = true;
-                return Some(world);
+                return Some(());
             }
             Happening::Breaks => {
                 if !world.device.as_ref()?.opened || world.device.as_ref()?.closing {
@@ -392,10 +409,9 @@ impl World {
                 Event::Broke(LOST)
             }
             Happening::Ended => {
-                let device = world.device.as_ref()?;
+                let device = world.device?;
                 if device.closing {
-                    let call = (device.name.clone(), device.way);
-                    world.call_came_back(&call);
+                    world.call_came_back((device.name, device.way));
                 } else {
                     world.lost();
                 }
@@ -405,26 +421,26 @@ impl World {
             Happening::ProbeAnswers(works) => {
                 let ((name, way), _) = world.probing.take()?;
                 world.asks_on = true;
-                if works && world.on_fallback() && world.saved() == Some(&*name) {
-                    world.failed.remove(&(name.clone(), way));
-                    world.refused.remove(&(name.clone(), way));
-                    world.silent.remove(&(name.clone(), way));
+                if works && world.on_fallback() && world.saved() == Some(name) {
+                    world.failed.remove(&(name, way));
+                    world.refused.remove(&(name, way));
+                    world.silent.remove(&(name, way));
                     world.returns = (world.returns + 1).min(RETURN_MS.len() - 1);
                     world.returning = true;
-                } else if world.on_fallback() && world.saved() == Some(&*name) {
-                    world.failed.insert((name.clone(), way));
-                    world.refused.insert((name.clone(), way));
-                    world.silent.remove(&(name.clone(), way));
+                } else if world.on_fallback() && world.saved() == Some(name) {
+                    world.failed.insert((name, way));
+                    world.refused.insert((name, way));
+                    world.silent.remove(&(name, way));
                 }
                 world.waiting = world.waiting.filter(|_| world.next_attempt().is_none());
-                let call = call(&name, way);
+                let call = call(name, way);
                 Event::Returned { call, works }
             }
             Happening::Frees => {
                 let (name, way) = world.stuck.pop_first()?;
-                world.call_came_back(&(name.clone(), way));
+                world.call_came_back((name, way));
                 world.waiting = world.waiting.filter(|_| world.next_attempt().is_none());
-                let call = call(&name, way);
+                let call = call(name, way);
                 Event::Returned { call, works: false }
             }
             Happening::ToNextWake => {
@@ -453,14 +469,8 @@ impl World {
                 Event::Tick
             }
         };
-        let live = world
-            .device
-            .clone()
-            .filter(|device| waited && !device.closing);
-        if live
-            .as_ref()
-            .is_some_and(|device| device.heard.is_none() && device.due <= world.now)
-        {
+        let live = world.device.filter(|device| waited && !device.closing);
+        if live.is_some_and(|device| device.heard.is_none() && device.due <= world.now) {
             world.way_unheard();
         }
         if live.is_some_and(|device| {
@@ -487,7 +497,7 @@ impl World {
         }
         world.asks_on = false;
         world.check(happening);
-        Some(world)
+        Some(())
     }
 
     fn carry_out(&mut self, happening: Happening, effects: Vec<Effect>) {
@@ -501,14 +511,12 @@ impl World {
                     self.waiting = None;
                     assert!(self.wanted.is_some(), "opened although stopped");
                     assert!(self.device.is_none(), "two streams after {happening:?}");
-                    assert_eq!(
-                        Some((&*device.name, way)),
-                        self.next_attempt(),
-                        "after {happening:?}"
-                    );
+                    let next = self.next_attempt();
+                    assert_eq!(Some((&*device.name, way)), next, "after {happening:?}");
+                    let (name, way) = next.unwrap();
                     self.device = Some(Device {
-                        saved: self.saved() == Some(&*device.name),
-                        name: device.name.to_string(),
+                        saved: self.saved() == Some(name),
+                        name,
                         way,
                         opened: false,
                         due: self.now.after(CALL_MS),
@@ -535,9 +543,10 @@ impl World {
                     self.stuck.insert((device.name, device.way));
                 }
                 Effect::Probe { device, way } => {
-                    let call = (device.name.to_string(), way);
                     assert!(self.on_fallback(), "asked in vain after {happening:?}");
-                    assert_eq!(self.saved(), Some(&*device.name));
+                    let saved = self.saved();
+                    assert_eq!(saved, Some(&*device.name));
+                    let call = (saved.unwrap(), way);
                     let heard = self
                         .device
                         .as_ref()
@@ -626,7 +635,7 @@ impl World {
         {
             assert_eq!(
                 self.next_attempt().map(|(name, _)| name),
-                Some(&*open.name),
+                Some(open.name),
                 "after {happening:?}"
             );
         }
@@ -651,7 +660,7 @@ impl World {
             {
                 break;
             }
-            world = [
+            let answered = [
                 Happening::Frees,
                 Happening::Listed,
                 Happening::ProbeAnswers(true),
@@ -659,16 +668,19 @@ impl World {
                 Happening::Sound,
             ]
             .into_iter()
-            .find_map(|happening| world.next(happening))
-            .or_else(|| {
-                let closing = world.device.as_ref().is_some_and(|device| device.closing);
-                world.next(if closing {
-                    Happening::Ended
-                } else {
-                    Happening::ToNextWake
-                })
-            })
-            .unwrap();
+            .any(|happening| world.advance(happening).is_some());
+            if answered {
+                continue;
+            }
+            if world.device.is_some_and(|device| device.closing) {
+                world.advance(Happening::Ended).unwrap();
+                continue;
+            }
+            let before = world.stays_on_the_fallback().then(|| world.key());
+            world.advance(Happening::ToNextWake).unwrap();
+            if before.is_some_and(|before| before == world.key()) {
+                break;
+            }
         }
         world
     }
@@ -694,75 +706,86 @@ impl World {
     }
 
     fn key(&self) -> String {
-        let mut text = format!("{self:?}");
-        if let Some(from) = text.find("attempts: [")
-            && let Some(length) = text[from..].find("] }, wanted")
-        {
-            text.replace_range(from..from + length, "");
+        let text = format!("{self:?}");
+        let (before, attempts) = text.split_at(text.find("attempts: [").unwrap());
+        let after = &attempts[attempts.find("] }, wanted").unwrap()..];
+        let parts = [before, after].map(|part| {
+            let times = part.match_indices("Time(");
+            (
+                part,
+                Vec::from_iter(times.map(|(at, name)| at + name.len())),
+            )
+        });
+        let follows =
+            |part: &str, at: usize, name: &str| part.as_bytes()[..at].ends_with(name.as_bytes());
+        let heard = parts.iter().any(|(part, times)| {
+            times
+                .iter()
+                .any(|at| follows(part, *at, "heard: Some(Time("))
+        });
+        let mut key = String::with_capacity(before.len() + after.len());
+        for (part, times) in parts {
+            let mut copied = 0;
+            for at in times {
+                let end = at + part[at..].find(')').unwrap();
+                let past = heard
+                    && ["asked: Time(", "opened: Some((Time(", "due: Time("]
+                        .iter()
+                        .any(|name| follows(part, at, name));
+                let relative = if past {
+                    0
+                } else {
+                    let oldest = if follows(part, at, "patient_until: Some(Time(") {
+                        0
+                    } else if !self.silent.is_empty() && follows(part, at, "heard: Some(Time(") {
+                        -(RETURN_MS[RETURN_MS.len() - 1] as i64)
+                    } else {
+                        -(SETTLED_MS as i64)
+                    };
+                    let time: i64 = part[at..end].parse().unwrap();
+                    (time - self.now.0 as i64).max(oldest)
+                };
+                key.push_str(&part[copied..at]);
+                write!(key, "{relative}").unwrap();
+                copied = end;
+            }
+            key.push_str(&part[copied..]);
         }
-        let mut key = String::with_capacity(text.len());
-        let heard = text.contains("heard: Some(");
-        let mut rest = text.as_str();
-        while let Some(at) = rest.find("Time(") {
-            let (before, number) = rest.split_at(at + 5);
-            let end = number.find(')').unwrap();
-            let time: i64 = number[..end].parse().unwrap();
-            let oldest = if before.ends_with("patient_until: Some(Time(") {
-                0
-            } else if before.ends_with("heard: Some(Time(") && !self.silent.is_empty() {
-                -(RETURN_MS[RETURN_MS.len() - 1] as i64)
-            } else {
-                -(SETTLED_MS as i64)
-            };
-            let past = heard
-                && ["asked: ", "opened: Some((", "due: "]
-                    .iter()
-                    .any(|name| before.ends_with(&format!("{name}Time(")));
-            let relative = if past {
-                0
-            } else {
-                (time - self.now.0 as i64).max(oldest)
-            };
-            key.push_str(before);
-            key.push_str(&relative.to_string());
-            rest = &number[end..];
-        }
-        key.push_str(rest);
         key
     }
 }
 
 fn explore(first: World, happenings: &[Happening]) {
-    let mut known: HashMap<String, Option<(String, Happening)>> =
-        HashMap::from([(first.key(), None)]);
-    let mut queue = VecDeque::from([first]);
+    let mut known = BTreeMap::from([(first.key(), 0)]);
+    let mut reached: Vec<Option<(usize, Happening)>> = vec![None];
+    let mut queue = VecDeque::from([(0, first)]);
     let mut opened = 0;
     let mut failed = 0;
-    while let Some(world) = queue.pop_front() {
-        let from = world.key();
-        let broken = |known: &HashMap<String, Option<(String, Happening)>>, last| {
+    while let Some((from, world)) = queue.pop_front() {
+        let broken = |reached: &[Option<(usize, Happening)>], last| {
             let mut path = Vec::from_iter(last);
-            let mut at = &from;
-            while let Some(Some((before, happened))) = known.get(at) {
-                path.push(*happened);
+            let mut at = from;
+            while let Some((before, happened)) = reached[at] {
+                path.push(happened);
                 at = before;
             }
             path.reverse();
             panic!("broken by {path:?}")
         };
         if std::panic::catch_unwind(|| world.comes_back()).is_err() {
-            broken(&known, None);
+            broken(&reached, None);
         }
         for happening in happenings {
             let Ok(next) = std::panic::catch_unwind(|| world.next(*happening)) else {
-                broken(&known, Some(*happening))
+                broken(&reached, Some(*happening))
             };
             let Some(next) = next else { continue };
             if let Entry::Vacant(unknown) = known.entry(next.key()) {
                 opened += usize::from(next.opener.status().stage == Stage::Open);
                 failed += usize::from(next.opener.status().stage == Stage::Failed);
-                unknown.insert(Some((from.clone(), *happening)));
-                queue.push_back(next);
+                unknown.insert(reached.len());
+                queue.push_back((reached.len(), next));
+                reached.push(Some((from, *happening)));
                 assert!(known.len() < LIMIT, "not every order was tried");
             }
         }

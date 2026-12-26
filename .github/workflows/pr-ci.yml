@@ -2,352 +2,256 @@ name: PR CI
 
 on:
   pull_request:
-    branches:
-      - dev
-
+    branches: [dev]
   push:
-    branches:
-      - dev
+    branches: [dev]
     paths:
       - '.cargo/**'
-      - 'rust-toolchain'
-      - 'rust-toolchain.toml'
+      - 'rust-toolchain*'
       - 'src/puripuly_heart/**/.cargo/**'
-      - 'src/puripuly_heart/**/rust-toolchain'
-      - 'src/puripuly_heart/**/rust-toolchain.toml'
-      - 'src/puripuly_heart/core/**/Cargo.toml'
-      - 'src/puripuly_heart/core/Cargo.lock'
-      - 'src/puripuly_heart/overlay/Cargo.toml'
-      - 'src/puripuly_heart/overlay/Cargo.lock'
-      - 'src/puripuly_heart/overlay/probes/passive_input/Cargo.toml'
-      - 'src/puripuly_heart/overlay/probes/passive_input/Cargo.lock'
-      - 'src/puripuly_heart/kanaria_asr_worker/Cargo.toml'
-      - 'src/puripuly_heart/kanaria_asr_worker/Cargo.lock'
-      - 'src/puripuly_heart/voice_input/Cargo.toml'
-      - 'src/puripuly_heart/voice_input/Cargo.lock'
+      - 'src/puripuly_heart/**/rust-toolchain*'
+      - 'src/puripuly_heart/**/Cargo.toml'
+      - 'src/puripuly_heart/**/Cargo.lock'
       - '.github/workflows/pr-ci.yml'
-
+      - '.github/actions/setup-quint/**'
   schedule:
-    - cron: "0 3 * * 1,4"
-
+    - cron: '17 3 * * *'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      source-sha:
+        type: string
+        required: true
 
 permissions:
   contents: read
 
-env:
-  PYTHON_VERSION: "3.14.10"
-  UV_VERSION: "0.13.12"
-  NODE_VERSION: "24.22.1"
-
 concurrency:
-  group: pr-ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
-  cancel-in-progress: true
+  group: checks-${{ inputs.source-sha || github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: '3.14.10'
+  UV_VERSION: '0.13.12'
 
 jobs:
+  plan:
+    name: Select checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      core: ${{ steps.plan.outputs.core }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - id: plan
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python -m scripts.ci.verify --github
+
   lint:
     name: Lint
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'lint')
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - name: Setup UV environment
+      - *checkout
+      - &python
         uses: ./.github/actions/setup-uv-environment
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           uv-version: ${{ env.UV_VERSION }}
           sync-args: --group dev
           lock-mode: locked
-
-      - name: Ruff check
-        run: uv run --locked ruff check .
-
-      - name: Black check
-        run: uv run --locked black --check .
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
-          toolchain: "1.99.1"
+          toolchain: '1.99.1'
           components: rustfmt
-
-      - name: Rust format check
-        run: cargo fmt --all --check --manifest-path src/puripuly_heart/core/Cargo.toml
+      - run: python -m scripts.ci.verify --job lint
 
   core-clippy:
     name: Core Clippy
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'core-clippy')
     runs-on: windows-latest
     timeout-minutes: 20
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/src/puripuly_heart/core/target
-      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - *checkout
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
-          toolchain: "1.99.1"
+          toolchain: '1.99.1'
           components: clippy
-
-      - name: Cache Rust build artifacts
-        id: rust-cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           prefix-key: v2-core
           workspaces: src/puripuly_heart/core
-          cache-targets: "true"
-          cache-on-failure: "true"
-
-      - name: Clippy
-        if: ${{ (github.event_name != 'push' && github.event_name != 'schedule') || steps.rust-cache.outputs.cache-hit != 'true' }}
-        run: cargo clippy --locked --workspace --all-targets --manifest-path src/puripuly_heart/core/Cargo.toml -- -D warnings
+          save-if: &save-cache ${{ github.ref == 'refs/heads/dev' && !inputs.source-sha }}
+      - run: python -m scripts.ci.verify --job core-clippy
 
   core-tests:
-    name: Core tests (${{ matrix.name }})
+    name: Core tests (${{ matrix.part }})
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'core-tests')
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - part: control
-            name: control
-          - part: speech
-            name: sound and recognition
-          - part: talk
-            name: conversation and translation
-          - part: output
-            name: captions and photos
-          - part: accounts
-            name: accounts and Puri
-          - part: links
-            name: Direct Link
-          - part: rest
-            name: everything else
-    env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/src/puripuly_heart/core/target
-      PURIPULY_REQUIRE_QUINT: "1"
+        include: ${{ fromJSON(needs.plan.outputs.core) }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - name: Setup Rust toolchain
+      - *checkout
+      - &rust
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
-          toolchain: "1.99.1"
-
-      - name: Cache Rust build artifacts
-        id: rust-cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+          toolchain: '1.99.1'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           prefix-key: v2-core
           key: ${{ matrix.part }}
           workspaces: src/puripuly_heart/core
-          cache-targets: "true"
-          cache-on-failure: "true"
-
-      - name: Report the processor
-        shell: pwsh
-        run: (Get-CimInstance Win32_Processor).Name
-
-      - name: Compile test dependencies for shared cache refresh
-        if: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && steps.rust-cache.outputs.cache-hit != 'true' }}
-        shell: pwsh
-        run: ./scripts/ci/test-core.ps1 -Part ${{ matrix.part }} -CargoArguments --no-run
-
-      - name: Stage ONNX Runtime
-        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        shell: pwsh
-        run: ./scripts/ci/stage-onnxruntime.ps1
-
-      - name: Cache Quint
-        id: quint-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+          save-if: *save-cache
+      - uses: ./.github/actions/setup-quint
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: matrix.part == 'links'
         with:
-          path: |
-            ~/.quint
-            ~/quint
-          key: quint-0.35.1-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Install Quint
-        shell: pwsh
+          node-version: '24.23.0'
+          cache: npm
+          cache-dependency-path: native/p2p/package-lock.json
+      - name: Cargo test and Quint replay
+        env:
+          CORE_PACKAGES: ${{ matrix.packages }}
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          if ('${{ steps.quint-cache.outputs.cache-hit }}' -ne 'true') {
-            npm install --prefix "$HOME/quint" @informalsystems/quint@0.35.1
-          }
-          "$HOME/quint/node_modules/.bin" >> $env:GITHUB_PATH
-          & "$HOME/quint/node_modules/.bin/quint.cmd" run src/puripuly_heart/core/crates/accounts/spec/trial.qnt --main trial --max-samples 1 --max-steps 1
-
-      - name: Cargo test
-        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        shell: pwsh
-        run: ./scripts/ci/test-core.ps1 -Part ${{ matrix.part }} -CargoArguments --no-fail-fast
+          (Get-CimInstance Win32_Processor).Name
+          python -m scripts.ci.verify --job core-tests
 
   contracts:
     name: Contracts
-    needs: [core-clippy, core-tests]
-    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'contracts')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
-      - name: Require Clippy and every core test job
-        env:
-          CLIPPY_RESULT: ${{ needs.core-clippy.result }}
-          TESTS_RESULT: ${{ needs.core-tests.result }}
-        run: test "$CLIPPY_RESULT" = success && test "$TESTS_RESULT" = success
+      - *checkout
+      - uses: ./.github/actions/setup-quint
+      - name: Check Quint invariants
+        run: python -m scripts.ci.verify --job contracts
 
   tooling:
     name: Tooling
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'tooling')
     runs-on: windows-latest
     timeout-minutes: 25
-    if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - name: Setup UV environment
-        uses: ./.github/actions/setup-uv-environment
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          uv-version: ${{ env.UV_VERSION }}
-          sync-args: --group dev
-          lock-mode: locked
-
-      - name: Run tests
-        run: uv run --locked pytest -ra --junitxml=tooling-results.xml
-
-      - name: Check the licenses of the Rust dependencies
-        run: uv run --locked python -m scripts.release.rust_licenses --check
+      - *checkout
+      - *python
+      - run: python -m scripts.ci.verify --job tooling
         env:
-          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-
-      - name: Upload results
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: tooling-results
           path: tooling-results.xml
 
   broker-ci:
     name: Broker
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'broker-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - *checkout
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
         with:
           version: 10.34.9
-
-      - name: Setup Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: '24.22.1'
           cache: pnpm
-
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Run broker tests
-        run: pnpm exec vitest run services/broker/tests --exclude "services/broker/tests/deploy-smoke/**"
-
-      - name: Run agent relay tests
-        run: pnpm --filter @puripuly-heart/agent-relay test
-
-      - name: Build agent relay bundle offline
-        env:
-          WRANGLER_SEND_METRICS: "false"
-          CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false"
-        run: |
-          pnpm --filter @puripuly-heart/agent-relay exec wrangler deploy --dry-run --config wrangler.jsonc --outdir "${{ runner.temp }}/agent-relay-bundle"
-          test -s "${{ runner.temp }}/agent-relay-bundle/index.js"
-
-      - name: Build homepage bundle offline
-        env:
-          WRANGLER_SEND_METRICS: "false"
-          CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false"
-        run: pnpm --filter @puripuly-heart/homepage exec wrangler deploy --dry-run --config wrangler.jsonc
+      - run: python -m scripts.ci.verify --job broker-ci
 
   native-overlay:
     name: Overlay
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'native-overlay')
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
-        with:
-          toolchain: "1.99.1"
-
+      - *checkout
+      - *rust
       - name: Configure short Cargo targets
         id: overlay-target
         shell: pwsh
         run: |
-          $targets = @(
-            @{ Workspace = 'src/puripuly_heart/overlay'; Directory = 'ovt'; Env = 'CARGO_TARGET_DIR'; Output = 'relative-target' }
-            @{ Workspace = 'src/puripuly_heart/kanaria_asr_worker'; Directory = 'kat'; Env = 'KANARIA_TARGET_DIR'; Output = 'kanaria-relative-target' }
-            @{ Workspace = 'src/puripuly_heart/voice_input'; Directory = 'vit'; Env = 'VOICE_INPUT_TARGET_DIR'; Output = 'voice-input-relative-target' }
-            @{ Workspace = 'src/puripuly_heart/overlay/probes/passive_input'; Directory = 'pit'; Env = 'PASSIVE_INPUT_TARGET_DIR'; Output = 'passive-input-relative-target' }
-          )
-          foreach ($entry in $targets) {
-            $target = Join-Path $env:RUNNER_TEMP $entry.Directory
-            $relative = [System.IO.Path]::GetRelativePath((Join-Path $PWD $entry.Workspace), $target)
-            "$($entry.Env)=$target" >> $env:GITHUB_ENV
-            "$($entry.Output)=$relative" >> $env:GITHUB_OUTPUT
+          $targets = @{
+            'overlay' = 'ovt'
+            'kanaria_asr_worker' = 'kat'
+            'voice_input' = 'vit'
+            'overlay/probes/passive_input' = 'pit'
           }
-
-      - name: Cache Rust build artifacts
-        id: rust-cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+          'workspaces<<END' >> $env:GITHUB_OUTPUT
+          foreach ($entry in $targets.GetEnumerator()) {
+            $folder = "src/puripuly_heart/$($entry.Key)"
+            $target = Join-Path $env:RUNNER_TEMP $entry.Value
+            $relative = [IO.Path]::GetRelativePath((Join-Path $PWD $folder), $target)
+            "$folder -> $relative" >> $env:GITHUB_OUTPUT
+          }
+          'END' >> $env:GITHUB_OUTPUT
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           prefix-key: v3-overlay-target
-          workspaces: |
-            src/puripuly_heart/overlay -> ${{ steps.overlay-target.outputs.relative-target }}
-            src/puripuly_heart/kanaria_asr_worker -> ${{ steps.overlay-target.outputs.kanaria-relative-target }}
-            src/puripuly_heart/voice_input -> ${{ steps.overlay-target.outputs.voice-input-relative-target }}
-            src/puripuly_heart/overlay/probes/passive_input -> ${{ steps.overlay-target.outputs.passive-input-relative-target }}
-          cache-targets: "true"
+          workspaces: ${{ steps.overlay-target.outputs.workspaces }}
+          save-if: *save-cache
+      - run: python -m scripts.ci.verify --job native-overlay
 
-      - name: Compile native test dependencies for shared cache refresh
-        if: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && steps.rust-cache.outputs.cache-hit != 'true' }}
-        shell: pwsh
-        env:
-          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+  flutter-client:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'flutter-client')
+    uses: ./.github/workflows/flutter-client.yml
+    with:
+      source-sha: ${{ inputs.source-sha || github.sha }}
+
+  asr-worker:
+    name: ASR worker
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'asr-worker')
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *rust
+      - uses: ./.github/actions/setup-vulkan
+      - name: Locate worker build directory
+        id: target
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          cargo test --locked --no-run --manifest-path src/puripuly_heart/overlay/Cargo.toml
-          cargo test --locked --no-run --manifest-path src/puripuly_heart/voice_input/Cargo.toml --target-dir $env:VOICE_INPUT_TARGET_DIR
-          cargo test --locked --no-run --manifest-path src/puripuly_heart/overlay/probes/passive_input/Cargo.toml --target-dir $env:PASSIVE_INPUT_TARGET_DIR
-          cargo test --locked --no-run --manifest-path src/puripuly_heart/kanaria_asr_worker/Cargo.toml --target-dir $env:KANARIA_TARGET_DIR
+          $workspace = Join-Path $PWD 'src/puripuly_heart/asr_worker'
+          $target = Join-Path $env:RUNNER_TEMP 'asr-test'
+          "relative=$([IO.Path]::GetRelativePath($workspace, $target))" >> $env:GITHUB_OUTPUT
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: src/puripuly_heart/asr_worker -> ${{ steps.target.outputs.relative }}
+          key: ${{ hashFiles('.github/actions/setup-vulkan/action.yml', 'scripts/ci/build-asr-worker-release.ps1', 'src/puripuly_heart/asr_worker/cmake/**') }}
+          save-if: *save-cache
+      - run: python -m scripts.ci.verify --job asr-worker
 
-      - name: Cargo test
-        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        run: cargo test --locked --manifest-path src/puripuly_heart/overlay/Cargo.toml
-
-      - name: Test voice input and its passive probe without SteamVR
-        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        shell: pwsh
+  gate:
+    name: Merge Gate
+    needs: [plan, lint, core-clippy, core-tests, contracts, tooling, broker-ci, native-overlay, flutter-client, asr-worker]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - *checkout
+      - name: Require every selected check
         env:
-          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          cargo test --locked --manifest-path src/puripuly_heart/voice_input/Cargo.toml --target-dir $env:VOICE_INPUT_TARGET_DIR
-          cargo test --locked --manifest-path src/puripuly_heart/overlay/probes/passive_input/Cargo.toml --target-dir $env:PASSIVE_INPUT_TARGET_DIR
-
-      - name: Test the Kanaria ASR worker without model weights
-        if: ${{ github.event_name != 'push' && github.event_name != 'schedule' }}
-        run: cargo test --locked --manifest-path src/puripuly_heart/kanaria_asr_worker/Cargo.toml --target-dir $env:KANARIA_TARGET_DIR
+          NEEDS: ${{ toJSON(needs) }}
+        run: python -m scripts.ci.verify --gate
