@@ -905,7 +905,24 @@ impl OpenVrSession {
         #[cfg(windows)]
         {
             Ok(Self {
-                inner: Rc::new(WindowsOpenVrSession::new()?),
+                inner: Rc::new(WindowsOpenVrSession::new(
+                    openvr_sys::EVRApplicationType_VRApplication_Overlay,
+                )?),
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            Err(OpenVrError::Init("OpenVR requires Windows".into()))
+        }
+    }
+
+    pub fn attach() -> Result<Self, OpenVrError> {
+        #[cfg(windows)]
+        {
+            Ok(Self {
+                inner: Rc::new(WindowsOpenVrSession::new(
+                    openvr_sys::EVRApplicationType_VRApplication_Background,
+                )?),
             })
         }
         #[cfg(not(windows))]
@@ -1125,8 +1142,8 @@ struct WindowsOpenVrSession {
 
 #[cfg(windows)]
 impl WindowsOpenVrSession {
-    fn new() -> Result<Self, OpenVrError> {
-        let runtime = initialize_overlay_runtime()?;
+    fn new(application: openvr_sys::EVRApplicationType) -> Result<Self, OpenVrError> {
+        let runtime = initialize_runtime(application)?;
         let overlay_api = initialize_overlay_api()?;
         let system_api = initialize_system_api()?;
         let compositor_api = initialize_compositor_api().ok();
@@ -1413,7 +1430,9 @@ struct WindowsOpenVrOverlay {
 #[cfg(windows)]
 impl WindowsOpenVrOverlay {
     fn new(overlay_instance_id: &str) -> Result<Self, OpenVrError> {
-        Self::in_session(Rc::new(WindowsOpenVrSession::new()?), overlay_instance_id)
+        let session =
+            WindowsOpenVrSession::new(openvr_sys::EVRApplicationType_VRApplication_Overlay)?;
+        Self::in_session(Rc::new(session), overlay_instance_id)
     }
 
     fn in_session(
@@ -1965,13 +1984,12 @@ impl Drop for WindowsOpenVrOverlay {
 }
 
 #[cfg(windows)]
-fn initialize_overlay_runtime() -> Result<OpenVrRuntimeLease, OpenVrError> {
+fn initialize_runtime(
+    application: openvr_sys::EVRApplicationType,
+) -> Result<OpenVrRuntimeLease, OpenVrError> {
     let mut init_error = openvr_sys::EVRInitError_VRInitError_None;
     unsafe {
-        openvr_sys::VR_InitInternal(
-            &mut init_error,
-            openvr_sys::EVRApplicationType_VRApplication_Overlay,
-        );
+        openvr_sys::VR_InitInternal(&mut init_error, application);
     }
     if init_error != openvr_sys::EVRInitError_VRInitError_None {
         return Err(OpenVrError::Native(crate::runtime_diagnostics::NativeFailure::new(

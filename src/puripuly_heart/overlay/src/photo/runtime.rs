@@ -36,7 +36,7 @@ pub struct PhotoOpenVrSurfaces {
 
 impl PhotoOpenVrSurfaces {
     pub fn new() -> Result<Self, PhotoError> {
-        let session = OpenVrSession::new().map_err(|_| PhotoError::OpenVr)?;
+        let session = OpenVrSession::attach().map_err(|_| PhotoError::OpenVr)?;
         Self::in_session(session)
     }
 
