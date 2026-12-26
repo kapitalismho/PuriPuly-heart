@@ -11,6 +11,7 @@ import {
 } from './test-support/abuse-controls';
 import {
   applyBrokerMigrations,
+  createMigratedBrokerDatabase,
   readBrokerMigrationSql,
 } from './test-support/migrations';
 
@@ -46,6 +47,25 @@ function withLegacyDatabase(run: (db: DatabaseSync) => void): void {
 }
 
 describe('broker migration behavior', () => {
+  it('hands tests an isolated database equal to the full migration chain', () => {
+    const snapshot = (db: DatabaseSync) => ({
+      schema: db.prepare('SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name').all(),
+      rows: db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all().map(({ name }) => ({
+        name,
+        rows: db.prepare(`SELECT * FROM "${name}"`).all().map(({ updated_at: _updatedAt, ...row }) => row),
+      })),
+      foreignKeys: db.prepare('PRAGMA foreign_keys').get(),
+    });
+    const used = createMigratedBrokerDatabase();
+    used.exec(`DELETE FROM broker_config;
+      DROP TABLE managed_key_deliveries;
+      INSERT INTO broker_request_events (endpoint, observed_at) VALUES ('used', 'now')`);
+
+    withMigratedDatabase((db) => {
+      expect(snapshot(createMigratedBrokerDatabase())).toEqual(snapshot(db));
+    });
+  });
+
   it('adds installation rotation without changing existing binding, entitlement, or managed operation records', () => {
     const db = new DatabaseSync(':memory:');
     try {

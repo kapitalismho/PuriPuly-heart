@@ -153,6 +153,63 @@ describe('managed key delivery ACK foundation', () => {
     expect(staleRows.map((row) => row.delivery_id)).toEqual([stale.deliveryId]);
   });
 
+  it('orders due and unreconciled deliveries together without scanning settled history', async () => {
+    let listing = { sql: '', params: [] as (string | number | bigint | null)[] };
+    const env = createTestBrokerEnv({ afterAll: ({ sql, params }) => { listing = { sql, params }; } });
+    const insert = (
+      id: string,
+      delivery: { status: string; expiresAt: string; failedAt?: string; reason?: string },
+      operation?: { state: string; outcome: 'created' | 'cleaned' },
+    ) => {
+      const operationId = operation ? `ph-mop-v1_${id}` : null;
+      const hash = Buffer.from(id).toString('hex').padEnd(64, '0');
+      if (operation) {
+        env.__db.prepare(
+          `INSERT INTO managed_operations (operation_id, issue_source, subject_ref, state, attempt_count, current_attempt_index,
+             resume_token_hash, auth_expires_at, failure_reason, client_action)
+           VALUES (?, 'qq', 'subject', ?, 1, 1, ?, '2026-07-05T01:00:00.000Z', ?, 'wait')`,
+        ).run(operationId, operation.state, `ph-mop-resume-v1_${hash}`, operation.state === 'FAILED' ? 'authorization_expired' : null);
+        env.__db.prepare(
+          `INSERT INTO managed_operation_attempts (operation_id, attempt_index, provider_key_name, outcome, legacy_cleanup_state)
+           VALUES (?, 1, ?, ?, 'resolved')`,
+        ).run(operationId, id, operation.outcome);
+      }
+      env.__db.prepare(
+        `INSERT INTO managed_key_deliveries (delivery_id, issue_source, managed_credential_ref, ack_token_hash, status, created_at,
+           expires_at, acknowledged_at, failed_at, failure_reason, operation_id, attempt_index)
+         VALUES (?, 'qq', ?, ?, ?, '2026-07-04T00:00:00.000Z', ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        id, `ref-${id}`, `ph-delivery-ack-token-v1_${hash}`, delivery.status, delivery.expiresAt,
+        delivery.status === 'acknowledged' ? delivery.expiresAt : null, delivery.failedAt ?? null, delivery.reason ?? null,
+        operationId, operation ? 1 : null,
+      );
+    };
+    const claimed = 'stale_delivery_cleanup_claimed';
+    insert('ack-active', { status: 'acknowledged', expiresAt: '2026-07-04T00:01:00.000Z' }, { state: 'ACTIVE', outcome: 'created' });
+    insert('cleaned', { status: 'expired', expiresAt: '2026-07-04T00:01:00.000Z', failedAt: '2026-07-04T00:02:00.000Z', reason: 'photo_access_revoked' }, { state: 'FAILED', outcome: 'cleaned' });
+    insert('fresh', { status: 'pending', expiresAt: '2026-07-05T00:30:00.000Z' });
+    insert('claim-held', { status: 'expired', expiresAt: '2026-07-04T00:01:00.000Z', failedAt: '2026-07-05T00:09:00.000Z', reason: claimed });
+    insert('retry-later', { status: 'cleanup_required', expiresAt: '2026-07-04T00:01:00.000Z', failedAt: '2026-07-05T00:00:00.000Z' });
+    insert('ack-pending', { status: 'acknowledged', expiresAt: '2026-07-05T00:04:00.000Z' }, { state: 'DELIVERY_PENDING', outcome: 'created' });
+    insert('ack-failed', { status: 'acknowledged', expiresAt: '2026-07-05T00:03:00.000Z' }, { state: 'FAILED', outcome: 'created' });
+    insert('expired-pending', { status: 'pending', expiresAt: '2026-07-05T00:01:00.000Z' });
+    insert('claim-abandoned', { status: 'expired', expiresAt: '2026-07-04T00:01:00.000Z', failedAt: '2026-07-04T23:40:00.000Z', reason: claimed });
+    insert('retry-due', { status: 'cleanup_required', expiresAt: '2026-07-04T00:01:00.000Z', failedAt: '2026-07-04T18:00:00.000Z' });
+
+    const now = new Date('2026-07-05T00:10:00.000Z');
+    const due = ['retry-due', 'claim-abandoned', 'expired-pending', 'ack-failed', 'ack-pending'];
+    const list = async (limit: number) =>
+      (await listStalePendingManagedKeyDeliveries(env.BROKER_DB, { now, limit })).map((row) => row.delivery_id);
+    expect(await list(10)).toEqual(due);
+    expect(await list(4)).toEqual(due.slice(0, 4));
+
+    const plan = (env.__db.prepare(`EXPLAIN QUERY PLAN ${listing.sql}`).all(...listing.params) as Array<{ detail: string }>)
+      .map(({ detail }) => detail);
+    expect(plan.filter((detail) => /^SCAN (?!candidate$)/u.test(detail))).toEqual([]);
+    expect(plan).toContainEqual(expect.stringContaining('idx_managed_operations_failed_unsettled'));
+    expect(plan).toContainEqual(expect.stringContaining('idx_managed_key_deliveries_cleanup_claimed'));
+  });
+
   it('serves ACK route safe public errors and keeps missing-owner ACK pending', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-07-05T00:01:00.000Z'));

@@ -259,7 +259,7 @@ impl Route {
     };
     pub(crate) const DEEPSEEK: Self = Self {
         models: &[DEEPSEEK_FLASH],
-        preferences: Preferences::Only("inference-net"),
+        preferences: Preferences::Only("inference-net/fp8"),
     };
     pub(crate) const DEEPSEEK_WAFER: Self = Self {
         models: &[DEEPSEEK_FLASH],

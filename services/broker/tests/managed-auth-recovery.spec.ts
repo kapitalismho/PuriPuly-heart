@@ -325,12 +325,12 @@ describe('source-specific resume policy', () => {
     expect(recovered.status).toBe(200); expect(await recovered.json()).toHaveProperty('openrouter_api_key'); expect(provider.creates).toBe(1);
   });
 
-  it('rejects legacy unbound QQ authority without rebinding and still cleans its old resource', async () => {
+  it.each([['status', STATUS_PATH], ['resume', RESUME_PATH]])('rejects legacy unbound QQ authority on %s without rebinding and still cleans its old resource', async (_route, path) => {
     vi.useFakeTimers(); vi.setSystemTime(now);
     const env = createTestBrokerEnv(); const provider = controlledProvider(); vi.stubGlobal('fetch', provider.fetchImpl);
     const seeded = await seedRecoverableOperation(env, 'qq', now, null);
     provider.keys.set(seeded.hash, { hash: seeded.hash, name: seeded.keyName, limit: 0.07, disabled: false });
-    const result = await workerPost(env, RESUME_PATH, { ...seeded.authority, installation_id: 'unverified-resumer' });
+    const result = await workerPost(env, path, { ...seeded.authority, installation_id: 'unverified-resumer' });
     expect(result.status).toBe(200); expect(await result.json()).toMatchObject({ state: 'FAILED', client_action: 'action_required' });
     expect(provider.creates).toBe(0);
     expect(await getManagedOperation(env.BROKER_DB, seeded.operationId)).toMatchObject({ installation_id: null });

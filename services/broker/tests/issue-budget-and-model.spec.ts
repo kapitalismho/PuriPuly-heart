@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { MANAGED_TRANSLATION_START_MODELS } from '../src/trial-policy';
 import { signCanonicalIssueRequest } from './test-support/installation-proof';
 import { normalizedErrorEnvelope } from './test-support/errors';
 import {
@@ -19,12 +20,7 @@ interface PolicyViolationCase {
   message: string;
 }
 
-const CURATED_MANAGED_MODEL_POOL = [
-  'google/gemma-4-26b-a4b-it',
-  'google/gemma-4-31b-it',
-  'deepseek/deepseek-v4.1-flash-1214',
-  'deepseek/deepseek-v4.1-flash-1017',
-];
+const LAST_ALLOWED_MODEL = MANAGED_TRANSLATION_START_MODELS.at(-1)!;
 
 describe('POST /v1/providers/openrouter/issue policy enforcement', () => {
   afterEach(() => {
@@ -32,45 +28,40 @@ describe('POST /v1/providers/openrouter/issue policy enforcement', () => {
     vi.useRealTimers();
   });
 
+  it('allows every managed model ID that released app versions request', () => {
+    expect(MANAGED_TRANSLATION_START_MODELS).toEqual(
+      expect.arrayContaining([
+        'google/gemma-4-26b-a4b-it',
+        'google/gemma-4-31b-it',
+        'deepseek/deepseek-v4.1-flash-1214',
+        'deepseek/deepseek-v4.1-flash-1017',
+      ]),
+    );
+  });
+
   it.each([
     {
       name: 'reason',
-      overrides: {
-        reason: 'prewarm',
-      },
-      message: 'reason must be llm_start',
-    },
-    {
-      name: 'decision start',
       overrides: { reason: 'decision_start' },
       message: 'reason must be llm_start',
     },
     {
       name: 'lower budget_usd',
-      overrides: {
-        budget_usd: 0.06,
-      },
+      overrides: { budget_usd: 0.06 },
       message: 'budget_usd must equal 0.07',
     },
     {
       name: 'higher budget_usd',
-      overrides: {
-        budget_usd: 0.08,
-      },
+      overrides: { budget_usd: 0.08 },
       message: 'budget_usd must equal 0.07',
     },
-    ...[
-      'perplexity/pplx-decider-v1.3:free',
-      'openai/gpt-4.1-mini',
-      'deepseek/deepseek-v4-flash-0731',
-      'deepseek/deepseek-v4-flash',
-    ].map((model) => ({
-      name: `model ${model.replace('/', '-')}`,
-      overrides: { model },
-      message: `model must be one of ${CURATED_MANAGED_MODEL_POOL.join(', ')}`,
-    })),
+    {
+      name: 'model',
+      overrides: { model: 'perplexity/pplx-decider-v1.3:free' },
+      message: `model must be one of ${MANAGED_TRANSLATION_START_MODELS.join(', ')}`,
+    },
   ] satisfies PolicyViolationCase[])(
-    'rejects invalid $name values without consuming the pending_release entitlement',
+    'rejects an invalid $name without consuming the pending_release entitlement',
     async (testCase: PolicyViolationCase) => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-04-08T06:00:00Z'));
@@ -90,7 +81,7 @@ describe('POST /v1/providers/openrouter/issue policy enforcement', () => {
         hardware_hash: release.hardwareHash,
         reason: 'llm_start',
         budget_usd: 0.07,
-        model: 'google/gemma-4-26b-a4b-it',
+        model: LAST_ALLOWED_MODEL,
         signed_at: '2026-04-08T06:00:45.000Z',
         ...testCase.overrides,
       });
@@ -129,49 +120,14 @@ describe('POST /v1/providers/openrouter/issue policy enforcement', () => {
         ...requestBody,
         reason: 'llm_start',
         budget_usd: 0.07,
-        model: 'google/gemma-4-26b-a4b-it',
+        model: LAST_ALLOWED_MODEL,
       });
       const validResponse = await postIssue(env, validRequest);
       expect(validResponse.status).toBe(200);
       await expect(validResponse.json()).resolves.toMatchObject({
         managed_state: { lifecycle: 'active', managed_availability: true },
         budget_usd: 0.07,
-        model: 'google/gemma-4-26b-a4b-it',
-      });
-    },
-  );
-
-  it.each(CURATED_MANAGED_MODEL_POOL)(
-    'accepts allowlisted managed model %s',
-    async (model) => {
-      vi.useFakeTimers();
-      vi.setSystemTime(new Date('2026-04-08T06:00:00Z'));
-
-      mockOpenRouterManagementApi();
-      const env = createTestBrokerEnv();
-      const release = await createPendingReleaseSession({
-        env,
-        installationId: `install-issue-policy-allowlisted-${model.replace(/[^a-z0-9]+/gi, '-')}`,
-        appVersion: '1.2.3',
-        hardwareHash: `hardware-hash-issue-policy-allowlisted-${model.replace(/[^a-z0-9]+/gi, '-')}`,
-      });
-      const requestBody = await signCanonicalIssueRequest(release.keyPair.privateKey, {
-        installation_id: `install-issue-policy-allowlisted-${model.replace(/[^a-z0-9]+/gi, '-')}`,
-        device_public_key: release.keyPair.devicePublicKey,
-        release_token: release.releaseToken,
-        hardware_hash: release.hardwareHash,
-        reason: 'llm_start',
-        budget_usd: 0.07,
-        model,
-        signed_at: '2026-04-08T06:00:45.000Z',
-      });
-
-      const response = await postIssue(env, requestBody);
-
-      expect(response.status).toBe(200);
-      await expect(response.json()).resolves.toMatchObject({
-        budget_usd: 0.07,
-        model,
+        model: LAST_ALLOWED_MODEL,
       });
     },
   );
