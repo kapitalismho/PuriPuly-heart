@@ -26,7 +26,7 @@ Discord, QQ, and managed services process authentication data, account reference
 
 ## 4. Network activity even with statistics off
 
-The app checks GitHub for updates at startup and downloads models from services such as Hugging Face or ModelScope. Authentication and external features communicate independently of usage statistics; local models and disabled statistics do not make the app fully offline.
+The app checks GitHub for updates at startup and downloads models from services such as Hugging Face or ModelScope. On compatible NVIDIA systems it may download CUDA runtime files from GitHub and `files.pythonhosted.org`. Authentication and external features communicate independently of usage statistics; local models and disabled statistics do not make the app fully offline.
 
 OpenRouter sign-in returns through the project homepage (`puripulyheart.salee.sarl`), which passes the one-time authorization code to the app on your device; Cloudflare processes ordinary request metadata, and the project does not store the code. OpenRouter requests name the app by that address without adding user data.
 
@@ -38,9 +38,9 @@ Update/download requests contain no statistics identifier, conversations, or aud
 
 ## 5. Local information and deletion
 
-Settings, models, and logs live mainly in `%LOCALAPPDATA%\puripuly-heart`. The runtime log holds recognized text and translations, rotates at 20 MiB with one backup, and is not automatically uploaded; it may be incomplete. Bounded metadata-only diagnostics stay in memory and reset on restart; authenticated local diagnostic queries expose no conversation text or raw logs.
+Settings, models, and logs live mainly in `%LOCALAPPDATA%\puripuly-heart`. The runtime log holds recognized text and translations, rotates at 20 MiB with one backup, and is not automatically uploaded; it may be incomplete. Local diagnostic queries return limited metadata kept in memory until restart, not conversation text or raw logs.
 
-The app's interface runs separately from its engine and talks to it over an authenticated connection that stays on your device. Live conversation text and Puri chat go only to a connected program that asks for them. Saved keys are never sent back over that connection.
+The window and engine communicate locally on your device. Other programs running under the same Windows account can connect to the engine. Live conversation text and Puri chat go only to clients that request them. Saved keys are not part of ordinary state updates, but a client can explicitly request a saved key for display.
 
 Credentials live in Windows Credential Manager or encrypted files. Known secret patterns are redacted from logs, but ordinary sensitive prose may remain; review logs before sharing. Removing the app data folder does not remove all credentials or external-service records.
 

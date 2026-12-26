@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/version-3.0.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" />
-  <img src="https://img.shields.io/badge/python-3.14-yellow" alt="Python" />
+  <img src="https://img.shields.io/badge/Rust-1.99.1-000000" alt="Rust 1.99.1" />
   <img src="https://img.shields.io/badge/Flutter-3.50.4-02569B" alt="Flutter 3.50.4" />
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="Platform" />
 </p>
@@ -77,7 +77,8 @@ PuriPuly — двусторонний голосовой переводчик д
 → При использовании локального ASR нехватка вычислительных ресурсов может замедлить обработку. В таком случае рекомендуем переключиться на облачный сервис STT.
 
 - **Как обрабатываются личные данные?**
-→ Голос и текст разговоров не отправляются на серверы PuriPuly. Кроме того, весь исходный код открыт в этом репозитории, поэтому вы можете напрямую проверить сетевую активность программы.
+→ **При переводе речи ваш голос и содержание разговоров не отправляются на серверы PuriPuly.** Весь исходный код открыт в этом репозитории, поэтому вы можете сами проверить сетевую активность приложения.  
+  Если вы используете облачные модели, необходимые аудио или текст передаются напрямую провайдеру. [Переписка с Puri и отчёты, которые вы сами отправляете в поддержку](../../PRIVACY.md#6-puri-assistant-and-voluntary-support-reports), проходят через серверы PuriPuly.
 
 ### [📥 Скачать](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
 
@@ -155,7 +156,7 @@ PuriPuly — двусторонний голосовой переводчик д
 ## Локальные модели
 
 В PuriPuly встроены следующие локальные модели. Также можно подключать API, совместимые с OpenAI.
-GPU-инференс работает на Vulkan. Подходит для любого производителя — хоть Radeon, хоть Arc.
+Для вычислений на GPU используется Vulkan, в том числе на Radeon и Arc. На совместимых видеокартах NVIDIA можно использовать и CUDA.
 
 **ASR**
 
@@ -174,7 +175,7 @@ GPU-инференс работает на Vulkan. Подходит для лю�
 | Модель | Среда выполнения | Квантование |
 |---|---|---|
 | Gemma 4 E4B IT QAT | CPU / GPU | UD Q4_K_XL |
-| Gemma 4 26B A4B IT QAT | Только GPU (Vulkan) | UD Q4_K_XL |
+| Gemma 4 26B A4B IT QAT | Только GPU | UD Q4_K_XL |
 | OpenAI-совместимый API | — | — |
 
 ---
@@ -186,7 +187,7 @@ GPU-инференс работает на Vulkan. Подходит для лю�
 1. Скачайте последнюю версию со [страницы загрузки](https://github.com/kapitalismho/PuriPuly-heart/releases/latest).
 2. Установите PuriPuly.
 3. Нажмите кнопку **TALK**.
-4. Нажмите **TRANS**. При новой установке используется Index без API-ключа; при необходимости пройдите предложенную авторизацию или настройку.
+4. Нажмите **TRANS**. После установки приложение использует Index-Translate 35B без API-ключа. Если модель отвечает медленно или недоступна, приложение может перевести текст с помощью 9B, не меняя настройки. Если появятся подсказки, следуйте им.
 5. Нажмите кнопку **CAPTIONS** для включения субтитров в VR.
 6. *(Необязательно)* Нажмите кнопку **LISTEN** для включения перевода речи собеседника.
 
@@ -454,39 +455,7 @@ PuriPuly работает лучше всего с облачным ASR.
 
 ## Разработка
 
-Для разработки нужны Windows x64 и обычная сборка CPython **3.14.10** с GIL. Сначала установите Python. Версию [uv](https://docs.astral.sh/uv/) возьмите из `UV_VERSION` в [конфигурации CI](../../.github/workflows/pr-ci.yml). Выполняйте команды из корня репозитория.
-
-### Установка
-
-```powershell
-uv sync --locked --extra dev --python 3.14.10
-```
-
-### GUI
-
-Для GUI также нужен [Flutter](https://docs.flutter.dev/get-started) **3.50.4**. Окно само запускает основную часть приложения через Python из `.venv` в репозитории. Подробнее — в [руководстве по проверке](../verification.md#shared-entrypoints-and-evidence).
-
-```powershell
-Push-Location src/puripuly_heart/client
-flutter run -d windows
-Pop-Location
-```
-
-### CLI
-
-CLI позволяет запускать приложение без GUI и управлять уже работающим приложением. Команды описаны в [руководстве по CLI](../cli.md).
-
-```powershell
-uv run python -m puripuly_heart.main cli --help
-```
-
-### Проверка
-
-```powershell
-uv run --locked black --check .
-uv run --locked ruff check .
-uv run --locked python scripts/ci/check_test_selection.py
-```
+В ветке `dev` у приложения для Windows интерфейс на Flutter и ядро на Rust. Python используется для инструментов разработки и тестов производительности. См. [запуск из исходников](../verification.md#running-from-source), [управление через CLI](../cli.md) и [руководство для участников](../../.github/CONTRIBUTING.md).
 
 ---
 

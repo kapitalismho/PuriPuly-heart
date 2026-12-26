@@ -31,7 +31,7 @@ GitHub and SignPath access must use MFA. The accepted test setup does not establ
 
 - `PuriPulyHeart.exe`
 - `PuriPulyHeartOverlay.exe`
-- `PuriPulyHeartGpuWorker.exe`
+- `PuriPulyHeartGpuWorker.exe` (legacy target, no longer packaged)
 - `PuriPulyHeart-Setup-<version>.exe`
 - The generated Inno Setup uninstaller, installed as `unins*.exe`
 
@@ -62,7 +62,7 @@ Link the tag, source SHA, workflow run, submitted artifacts, signing requests, v
 
 ## Privacy
 
-The prepared installer displays the full [Privacy Policy](PRIVACY.md) offline in English, Korean, Japanese, Simplified Chinese, and Traditional Chinese.
+The installer displays a [privacy summary](installer/privacy/) offline in English, Korean, Japanese, Simplified Chinese, and Traditional Chinese, with a link to the full [Privacy Policy](PRIVACY.md).
 
 Usage statistics default to ON, with agreement preselected. Declining turns statistics OFF before first launch without blocking installation. Upgrades retain the choice unless changed; Settings also allows changes. This is opt-out, not affirmative opt-in.
 

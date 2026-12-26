@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/version-3.0.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" />
-  <img src="https://img.shields.io/badge/python-3.14-yellow" alt="Python" />
+  <img src="https://img.shields.io/badge/Rust-1.99.1-000000" alt="Rust 1.99.1" />
   <img src="https://img.shields.io/badge/Flutter-3.50.4-02569B" alt="Flutter 3.50.4" />
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="Platform" />
 </p>
@@ -77,7 +77,8 @@ PuriPuly 是一款实时翻译你和对方语音的 Windows 双向语音翻译�
 → 使用本地 ASR 时，若计算资源不足，处理时间可能会变长。此时建议切换为云端 STT 服务。
 
 - **个人数据如何处理？**
-→ 语音和对话内容不会发送到 PuriPuly 服务器。此外，所有代码均在当前代码库中公开，您可以直接验证网络行为。
+→ **语音翻译时，您的语音和对话内容不会发送到 PuriPuly 服务器。** 所有源代码均在本仓库公开，您可以自行验证网络行为。  
+  使用云端模型时，所需的音频或文本会直接发送给相应的服务商。[您与 Puri 的聊天以及您主动提交的支持报告](../../PRIVACY.md#6-puri-assistant-and-voluntary-support-reports)会经过 PuriPuly 服务器。
 
 ### [📥 下载](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
 
@@ -155,7 +156,7 @@ PuriPuly 是一款实时翻译你和对方语音的 Windows 双向语音翻译�
 ## 本地模型
 
 PuriPuly 内置了以下本地模型，还可以连接 OpenAI 兼容 API。
-GPU 推理基于 Vulkan。无论是 Radeon 还是 Arc，都不受厂商限制。
+GPU 推理支持 Vulkan，Radeon 和 Arc 显卡也能使用。兼容的 NVIDIA 显卡还可使用 CUDA。
 
 **ASR**
 
@@ -174,7 +175,7 @@ GPU 推理基于 Vulkan。无论是 Radeon 还是 Arc，都不受厂商限制。
 | 模型 | 运行环境 | 量化 |
 |---|---|---|
 | Gemma 4 E4B IT QAT | CPU / GPU | UD Q4_K_XL |
-| Gemma 4 26B A4B IT QAT | 仅 GPU (Vulkan) | UD Q4_K_XL |
+| Gemma 4 26B A4B IT QAT | 仅 GPU | UD Q4_K_XL |
 | OpenAI 兼容 API | — | — |
 
 ---
@@ -186,7 +187,7 @@ GPU 推理基于 Vulkan。无论是 Radeon 还是 Arc，都不受厂商限制。
 1. 从[下载页面](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)下载最新版本
 2. 安装 PuriPuly
 3. 点击 **TALK** 按钮
-4. 点击 **TRANS**。新安装默认使用无需 API 密钥的 Index；如有提示，请完成认证或设置。
+4. 点击 **TRANS**。新安装默认使用无需 API 密钥的 Index-Translate 35B。如果响应缓慢或服务不可用，应用可以在不更改设置的情况下使用 9B 翻译。如有提示，请按指引完成设置。
 5. 点击 **CAPTIONS** 按钮开启 VR 字幕
 6. （可选）点击 **LISTEN** 按钮开启对方语音翻译
 
@@ -454,39 +455,7 @@ PuriPuly 与云端 ASR 结合时能提供最佳体验。
 
 ## 开发
 
-开发环境使用 Windows x64 和启用 GIL 的标准版 CPython **3.14.10**。请先安装 Python；[uv](https://docs.astral.sh/uv/) 的版本以 [PR CI 中的 `UV_VERSION`](../../.github/workflows/pr-ci.yml) 为准。以下命令均在仓库根目录运行。
-
-### 安装
-
-```powershell
-uv sync --locked --extra dev --python 3.14.10
-```
-
-### GUI
-
-GUI 还需要 [Flutter](https://docs.flutter.dev/get-started) **3.50.4**。窗口会使用仓库 `.venv` 中的 Python 启动核心程序。详情请参阅[验证指南](../verification.md#shared-entrypoints-and-evidence)。
-
-```powershell
-Push-Location src/puripuly_heart/client
-flutter run -d windows
-Pop-Location
-```
-
-### CLI
-
-CLI 可以在无 GUI 模式下启动应用，也可以控制已运行的应用。详细命令请参阅 [CLI 指南](../cli.md)。
-
-```powershell
-uv run python -m puripuly_heart.main cli --help
-```
-
-### 验证
-
-```powershell
-uv run --locked black --check .
-uv run --locked ruff check .
-uv run --locked python scripts/ci/check_test_selection.py
-```
+`dev` 分支的 Windows 应用采用 Flutter 界面和 Rust 核心。Python 用于开发工具和基准测试。请参阅[从源码运行](../verification.md#running-from-source)、[命令行操作](../cli.md)和[贡献指南](../../.github/CONTRIBUTING.md)。
 
 ---
 

@@ -27,4 +27,4 @@ The upstream notice contains conflicting Apache wording. The font metadata and t
 
 ## Verification
 
-Compare the font beside the executable that actually renders with [SHA256SUMS.txt](SHA256SUMS.txt). A matching file in the source checkout does not establish that a staged binary found it. See the [renderer staging layout](../../native/overlay/README.md#build-and-verification).
+Compare the font the [renderer](../../src/puripuly_heart/overlay/README.md#build-and-verification) loads with [SHA256SUMS.txt](SHA256SUMS.txt). A matching source file does not verify the staged copy.

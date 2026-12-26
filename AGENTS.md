@@ -1,20 +1,17 @@
-## General
+## Working here
 
 - Add code comments only when explicitly requested.
-- Give every piece of state one owner. Prefer a design in which a mistake cannot be written over code that checks for it.
-- Check outside data once, where it enters, and trust it inside.
-- Do not modify README files, `docs/architecture.md`, `PRIVACY.md`, `CONTRIBUTING.md`, `docs/cli.md`, `docs/verification.md`, `docs/vrchat-osc.md`, or `.github/release-template.md` unless explicitly requested. Report resulting drift by file and mismatch.
-- [Architecture](docs/architecture.md) maps symptoms to the components that own the result.
+- Change README files, `docs/architecture.md`, `docs/cli.md`, `docs/verification.md`, `docs/vrchat-osc.md`, `PRIVACY.md`, `.github/CONTRIBUTING.md` or `.github/release-template.md` only on explicit request. Otherwise report drift by file and mismatch. Correct inaccurate guidance in unprotected docs.
+- Keep lasting decisions and evidence limits in the guides. Leave individual scenarios, procedures and results on the issue or PR.
 
 ## Verification
 
-- A product behavior change requires observing that behavior in the running app. Choose the smallest path that reaches the promised result. Prefer the [CLI](docs/cli.md) for control; observe presentation and exercise interactions on the affected surface. Missing access leaves that claim unverified.
-- [Verification](docs/verification.md) maps inputs to observations and their limits. For isolated Windows GUI checks use its [child-process launch](docs/verification.md#isolated-windows-gui-from-an-agent); a named service waiting for readiness can hang.
-- Protect against meaningful failures with the cheapest evidence that can show them: types, then a model of event order, then a code test. None replaces product observation. For comparisons, expand only when the result could change a decision.
+- Use the cheapest protection that catches a meaningful failure: the compiler, Quint for event order, or a code test. These are not required steps for every change.
+- For product changes, the fourth layer is essential: operate the running app yourself and observe the promised result. Prefer the [CLI](docs/cli.md) for control. Check appearance and interactions on the affected surface. What you cannot observe remains unverified.
+- [Architecture](docs/architecture.md) maps symptoms to responsibilities. [Verification](docs/verification.md) covers isolation, inputs and what each observation proves. Expand comparisons only when the result could change a decision.
 
-## Shared work context
+## Shared knowledge
 
-- Use this GitHub repository (issues, PRs, Project) as the shared knowledge base; read the current issue and governing decisions before acting, and preserve scope and exclusions.
-- Narrow current work with Issue Types, area labels, and the [Project queue](https://github.com/users/kapitalismho/projects/2/views/8) ([README](https://github.com/users/kapitalismho/projects/2/views/8?pane=info)); membership is not authorization.
-- For prior decisions, search open and closed issues (lexical for names/errors, hybrid for symptoms) and confirm in the source thread; older work may lack current metadata.
-- Publish GitHub updates in English without sensitive data, keeping decisions, verification scenarios, and results on their issue or PR. Fix inaccurate guidance in unprotected docs.
+- Read the current GitHub issue and governing decisions. Preserve scope and exclusions. Issue Types, area labels and the [Project queue](https://github.com/users/kapitalismho/projects/2/views/8) narrow current work; membership is not authorization.
+- Search open and closed issues for prior decisions (lexical for names or errors, hybrid for symptoms). Confirm them in the original thread; older work may lack current metadata.
+- Publish GitHub updates in English without sensitive data.

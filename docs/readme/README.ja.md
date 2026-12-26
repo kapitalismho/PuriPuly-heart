@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/version-3.0.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" />
-  <img src="https://img.shields.io/badge/python-3.14-yellow" alt="Python" />
+  <img src="https://img.shields.io/badge/Rust-1.99.1-000000" alt="Rust 1.99.1" />
   <img src="https://img.shields.io/badge/Flutter-3.50.4-02569B" alt="Flutter 3.50.4" />
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="Platform" />
 </p>
@@ -76,7 +76,8 @@ VRChatやDiscordを含む、さまざまな環境で使えます。
 → ローカルASRを使用している際、マシンスペックが不足していると処理が遅くなることがあります。その場合はクラウドSTTサービスへの切り替えをおすすめします。
 
 - **個人データはどのように扱われますか？**
-→ PuriPulyのサーバーに音声や会話の内容が送信されることはありません。また、すべてのコードがこのリポジトリで公開されているため、ネットワークの動作を直接確認・検証できます。
+→ **音声翻訳の際、PuriPulyのサーバーに音声や会話の内容が送信されることはありません。** すべてのソースコードをこのリポジトリで公開しているので、通信の仕組みをご自身で確認できます。  
+  クラウドモデルを使う場合、必要な音声やテキストは提供元に直接送信されます。[Puriとのチャットや、ご自身で送信するサポートレポート](../../PRIVACY.md#6-puri-assistant-and-voluntary-support-reports)はPuriPulyのサーバーを経由します。
 
 ### [📥 ダウンロード](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
 
@@ -154,7 +155,7 @@ VRChatやDiscordを含む、さまざまな環境で使えます。
 ## ローカルモデル
 
 PuriPulyには、次のローカルモデルが搭載されています。さらにOpenAI互換APIにも接続できます。
-GPU推論はVulkanを使用しています。RadeonでもArcでも、ベンダーを問わず使用できます。
+GPU推論はVulkanに対応しており、RadeonやArcでも使えます。対応するNVIDIA製GPUではCUDAも使えます。
 
 **ASR**
 
@@ -173,7 +174,7 @@ GPU推論はVulkanを使用しています。RadeonでもArcでも、ベンダ�
 | モデル | 実行環境 | 量子化 |
 |---|---|---|
 | Gemma 4 E4B IT QAT | CPU / GPU | UD Q4_K_XL |
-| Gemma 4 26B A4B IT QAT | GPU専用 (Vulkan) | UD Q4_K_XL |
+| Gemma 4 26B A4B IT QAT | GPU専用 | UD Q4_K_XL |
 | OpenAI互換API | — | — |
 
 ---
@@ -185,7 +186,7 @@ GPU推論はVulkanを使用しています。RadeonでもArcでも、ベンダ�
 1. [ダウンロードページ](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)から最新バージョンをダウンロード
 2. PuriPulyをインストール
 3. **TALK** ボタンをクリック
-4. **TRANS** をクリック。新規インストールではAPIキー不要のIndexを使います。認証・設定を求められた場合は完了してください。
+4. **TRANS** をクリック。初期設定ではAPIキー不要のIndex-Translate 35Bを使います。応答が遅い場合や利用できない場合は、設定を変えずに9Bで翻訳できます。設定画面が表示されたら案内に従ってください。
 5. **CAPTIONS** ボタンを押してVR字幕をオン
 6. （任意）**LISTEN** ボタンを押して相手の音声翻訳をオン
 
@@ -453,39 +454,7 @@ PuriPulyはクラウドASRと組み合わせると最良の体験になります
 
 ## 開発
 
-Windows x64 と通常の GIL 有効版 CPython **3.14.10** を使用します。先に Python をインストールし、[uv](https://docs.astral.sh/uv/) のバージョンは [PR CI の `UV_VERSION`](../../.github/workflows/pr-ci.yml) に合わせてください。以下のコマンドはリポジトリのルートで実行します。
-
-### セットアップ
-
-```powershell
-uv sync --locked --extra dev --python 3.14.10
-```
-
-### GUI
-
-GUI には [Flutter](https://docs.flutter.dev/get-started) **3.50.4** も必要です。ウィンドウは、チェックアウト内の `.venv` にある Python で本体を起動します。詳細は[検証ガイド](../verification.md#shared-entrypoints-and-evidence)を参照してください。
-
-```powershell
-Push-Location src/puripuly_heart/client
-flutter run -d windows
-Pop-Location
-```
-
-### CLI
-
-CLIでGUIなしにアプリを起動したり、起動済みのアプリを操作したりできます。コマンドの詳細は[CLIガイド](../cli.md)を参照してください。
-
-```powershell
-uv run python -m puripuly_heart.main cli --help
-```
-
-### 検証
-
-```powershell
-uv run --locked black --check .
-uv run --locked ruff check .
-uv run --locked python scripts/ci/check_test_selection.py
-```
+`dev` ブランチのWindowsアプリは、Flutterの画面とRustのコアで構成されています。Pythonは開発ツールとベンチマークに使用します。[ソースからの起動](../verification.md#running-from-source)、[CLIでの操作](../cli.md)、[貢献ガイド](../../.github/CONTRIBUTING.md)をご覧ください。
 
 ---
 

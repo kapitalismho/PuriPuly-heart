@@ -5,7 +5,7 @@
 - VRChat setting: **Action Menu > Settings > OSC > Enable**
 - Automatic: OSCQuery discovery and dynamic receive port
 - Manual: send `9000`, receive `9001` by default
-- Off: stop control traffic and preserve manual ports
+- Off: stop avatar controls and preserve manual ports. This does not silence Self chatbox output.
 
 ## Progressive Self chatbox translations
 
@@ -127,6 +127,7 @@
 | 14 | GPT-6 Luna |
 | 15 | Gemma 4 26B A4B GPU |
 | 16 | Index-Translate 35B |
+| 17 | Index-Translate 9B |
 
 - Used by: `PuriPuly_Translator`
 - IDs `1` and `2` are legacy aliases for Gemma 4 26B + 31B; published state uses `0`.
@@ -146,4 +147,4 @@
 - Sending `0` does nothing.
 - The published value is the active preset only while current settings still match it. After any later change, it reads `0` until a preset is applied again.
 
-Implementation: [parameter schema](../src/puripuly_heart/core/osc/control_schema.py), [control runtime](../src/puripuly_heart/app/services/osc/control_runtime.py).
+[Parameter definitions](../src/puripuly_heart/core/crates/vrchat/src/parameters.rs) · [Control behavior](../src/puripuly_heart/core/crates/vrchat/src/controls.rs)

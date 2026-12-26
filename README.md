@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/version-3.0.0-blue" alt="Version" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later" />
-  <img src="https://img.shields.io/badge/python-3.14-yellow" alt="Python" />
+  <img src="https://img.shields.io/badge/Rust-1.99.1-000000" alt="Rust 1.99.1" />
   <img src="https://img.shields.io/badge/Flutter-3.50.4-02569B" alt="Flutter 3.50.4" />
   <img src="https://img.shields.io/badge/platform-Windows-lightgrey" alt="Platform" />
 </p>
@@ -77,7 +77,8 @@ It works in many environments, including VRChat and Discord.
 → When using local ASR, processing times can be slow if compute resources are limited. In this case, we recommend switching to a cloud STT service.
 
 - **How is personal data handled?**
-→ Voice and conversation contents are never sent to PuriPuly servers. In addition, all source code is publicly available in this repository, so you can verify its network behavior directly.
+→ **Voice translation never sends your audio or conversation to PuriPuly servers.** All source code is public in this repository, so you can verify the network behavior yourself.  
+  If you use cloud models, the audio or text they need goes directly to the provider. [Puri chat and support reports you choose to send](PRIVACY.md#6-puri-assistant-and-voluntary-support-reports) go through PuriPuly servers.
 
 ### [📥 Download](https://github.com/kapitalismho/PuriPuly-heart/releases/latest)
 
@@ -154,7 +155,7 @@ It works in many environments, including VRChat and Discord.
 ## Local Models
 
 PuriPuly comes with the following local models built in. You can also connect OpenAI-compatible APIs.
-GPU inference runs on Vulkan. It works regardless of the vendor — Radeon or Arc alike.
+GPU inference supports Vulkan, including on Radeon and Arc. Compatible NVIDIA cards can also use CUDA.
 
 **ASR**
 
@@ -173,7 +174,7 @@ GPU inference runs on Vulkan. It works regardless of the vendor — Radeon or Ar
 | Model | Runtime | Quantization |
 |---|---|---|
 | Gemma 4 E4B IT QAT | CPU / GPU | UD Q4_K_XL |
-| Gemma 4 26B A4B IT QAT | GPU only (Vulkan) | UD Q4_K_XL |
+| Gemma 4 26B A4B IT QAT | GPU only | UD Q4_K_XL |
 | OpenAI-compatible API | — | — |
 
 ---
@@ -185,7 +186,7 @@ GPU inference runs on Vulkan. It works regardless of the vendor — Radeon or Ar
 1. Download the latest version from the [Download page](https://github.com/kapitalismho/PuriPuly-heart/releases/latest).
 2. Install PuriPuly.
 3. Click the **TALK** button.
-4. Click **TRANS**. New installations use Index without an API key; complete authentication or setup if prompted.
+4. Click **TRANS**. New installations use Index-Translate 35B without an API key. If it's slow or unavailable, the app can use 9B without changing your selection. Complete setup if prompted.
 5. Click the **CAPTIONS** button to turn on VR subtitles.
 6. (Optional) Click the **LISTEN** button to enable translation of the other person's voice.
 
@@ -453,39 +454,7 @@ See [`docs/architecture.md`](docs/architecture.md).
 
 ## Development
 
-Requires Windows x64, standard GIL-enabled CPython **3.14.10**, and [uv](https://docs.astral.sh/uv/) **0.13.12**, matching the CI pins. The GUI also needs [Flutter](https://docs.flutter.dev/get-started) **3.50.4**. Install the selected Python explicitly before synchronizing the environment. Run these commands from the repository root.
-
-### Setup
-
-```powershell
-uv sync --locked --extra dev --python 3.14.10
-```
-
-### GUI
-
-```powershell
-Push-Location src/puripuly_heart/client
-flutter run -d windows
-Pop-Location
-```
-
-The window starts the Python core from the checkout's `.venv`.
-
-### CLI
-
-The CLI can run the application without a GUI or control an already-running application. See the [CLI guide](docs/cli.md) for commands.
-
-```powershell
-uv run python -m puripuly_heart.main cli --help
-```
-
-### Verification
-
-```powershell
-uv run --locked black --check .
-uv run --locked ruff check .
-uv run --locked python scripts/ci/check_test_selection.py
-```
+The Windows app on `dev` pairs a Flutter interface with a Rust core. Python is for development tools and benchmarks. See [running from source](docs/verification.md#running-from-source), [CLI control](docs/cli.md) and [contributing](.github/CONTRIBUTING.md).
 
 ---
 
