@@ -94,7 +94,9 @@ impl World {
                 Effect::TrialEnded { route, how } => {
                     self.routes.trial_ended(self.now, route, how);
                 }
-                Effect::AnsweredAsUsual => unreachable!("only Index asks for it"),
+                Effect::AnsweredAsUsual | Effect::OtherRouteAnswered(_) | Effect::FirstRouteWon => {
+                    unreachable!("only Index asks for it")
+                }
                 Effect::Won(runner) => {
                     assert_eq!(line.phase, "asking");
                     line.phase = "answered".to_owned();

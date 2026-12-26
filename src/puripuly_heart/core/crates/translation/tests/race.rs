@@ -8,7 +8,7 @@ use puripuly_translation::race::{
 };
 use serde_json::{Value, json};
 
-const MOST_STATES: usize = 400_000;
+const MOST_STATES: usize = 1_000_000;
 const CHECKS_IN_A_ROW: u8 = 1;
 const LINES_IN_A_ROW: u8 = 3;
 const FIRST_CHECK: usize = 100;
@@ -61,6 +61,8 @@ impl World {
                 Effect::MovedTo(route) => routes.moved_to(Time(now), route),
                 Effect::TrialEnded { route, how } => routes.trial_ended(Time(now), route, how),
                 Effect::AnsweredAsUsual => routes.answered_as_usual(Time(now)),
+                Effect::OtherRouteAnswered(answered) => routes.other_route_answered(answered),
+                Effect::FirstRouteWon => routes.first_route_won(),
                 Effect::Won(runner) => {
                     self.cancels.retain(|(_, call)| *call != at);
                     self.seen.push((now, at, "won", name(runner)));
@@ -245,6 +247,7 @@ struct Reached {
     came_back: bool,
     late_answers: bool,
     held: bool,
+    waited_past_trial: bool,
     checked: HashSet<bool>,
     overtaken: bool,
 }
@@ -253,12 +256,13 @@ impl Order {
     fn carry_out(&mut self, effects: Vec<Effect>, reached: &mut Reached) {
         for effect in effects {
             match effect {
-                Effect::Start { runner, .. } => {
+                Effect::Start { runner, endpoint } => {
                     assert!(!self.ended, "nothing starts after the result");
                     assert!(!self.asked.contains(&runner), "nobody is asked twice");
                     let has_other_routes =
                         [TWO_ROUTES, THREE_ROUTES, LARGE_THEN_SMALL_INDEX].contains(&self.plan);
-                    let other = has_other_routes && matches!(runner, Runner::Step(2..));
+                    let other =
+                        has_other_routes && endpoint > 0 && matches!(runner, Runner::Step(2..));
                     assert!(
                         !other || !self.refused,
                         "another route is not asked what was refused"
@@ -305,6 +309,14 @@ impl Order {
                     assert_eq!(self.plan, LARGE_THEN_SMALL_INDEX);
                     self.routes.answered_as_usual(self.now);
                 }
+                Effect::OtherRouteAnswered(answered) => {
+                    assert_eq!(self.plan, LARGE_THEN_SMALL_INDEX);
+                    self.routes.other_route_answered(answered);
+                }
+                Effect::FirstRouteWon => {
+                    assert_eq!(self.plan, LARGE_THEN_SMALL_INDEX);
+                    self.routes.first_route_won();
+                }
                 Effect::Won(runner) => {
                     assert!(!self.ended, "one result");
                     assert!(self.answered, "only an answer wins");
@@ -317,6 +329,10 @@ impl Order {
                     assert!(self.running.is_empty(), "nothing is given up while it runs");
                     self.ended = true;
                     reached.lost = true;
+                    if self.plan == LARGE_THEN_SMALL_INDEX && self.routes.current() > 0 {
+                        let (_, asked) = self.routes.clone().begin(self.now);
+                        assert_eq!(asked.len(), 2, "the next line asks both models");
+                    }
                 }
             }
         }
@@ -356,6 +372,8 @@ impl Order {
         }
         if let Event::Answered(_) = event {
             reached.late_answers |= next.ended;
+            reached.waited_past_trial |=
+                event == Event::Answered(Runner::Trial) && !next.ended && next.trials == 0;
             next.answered = true;
         }
         if let Event::Failed {
@@ -529,7 +547,7 @@ fn every_order_of_three_lines_on_three_routes_ends_well() {
 fn every_order_of_lines_and_checks_on_both_index_models_ends_well() {
     let reached = every_order(LARGE_THEN_SMALL_INDEX);
     assert!(reached.lost && reached.came_back && reached.late_answers);
-    assert!(reached.held && reached.overtaken);
+    assert!(reached.held && reached.overtaken && reached.waited_past_trial);
     assert_eq!(reached.checked, HashSet::from([true, false]));
     assert_eq!(reached.routes, HashSet::from([0, 1]));
     assert_eq!(
