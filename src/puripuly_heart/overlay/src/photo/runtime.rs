@@ -20,7 +20,7 @@ use super::interaction::compose;
 #[cfg(windows)]
 use super::icon::{self, IconState};
 use crate::openvr::{
-    OpenVrEventClass, OpenVrOverlay, OpenVrSession, OverlayFrameSubmitter,
+    OpenVrEventClass, OpenVrOverlay, OpenVrSession, OverlayFrameSubmitter, RuntimeStopReason,
 };
 
 pub fn surface_identity(surface: &str) -> String {
@@ -75,17 +75,22 @@ impl PhotoOpenVrSurfaces {
             .flatten()
     }
 
-    fn poll(&mut self) -> Result<(), PhotoError> {
+    fn asked_to_quit(&mut self) -> Result<bool, PhotoError> {
         for surface in self.surfaces() {
-            if surface
-                .poll_runtime_events(32)
-                .iter()
-                .any(|event| event.classify() == OpenVrEventClass::Fatal)
-            {
-                return Err(PhotoError::OpenVr);
+            for event in surface.poll_runtime_events(32) {
+                match event.classify() {
+                    OpenVrEventClass::Fatal => return Err(PhotoError::OpenVr),
+                    OpenVrEventClass::StopRequested(reason) => {
+                        if reason == RuntimeStopReason::RuntimeQuit {
+                            surface.acknowledge_quit_exiting().map_err(|_| PhotoError::OpenVr)?;
+                        }
+                        return Ok(true);
+                    }
+                    OpenVrEventClass::Ignore | OpenVrEventClass::Reconfigure => {}
+                }
             }
         }
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -314,7 +319,9 @@ impl PhotoRuntime {
                     self.render_frame(pipe).await?;
                 }
                 _ = tick.tick() => {
-                    if let Backend::OpenVr(surfaces) = &mut self.backend { surfaces.poll()?; }
+                    if let Backend::OpenVr(surfaces) = &mut self.backend {
+                        if surfaces.asked_to_quit()? { break; }
+                    }
                     self.interaction_tick(pipe).await?;
                     self.render_frame(pipe).await?;
                 }
