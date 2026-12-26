@@ -28,6 +28,17 @@ describe('POST /v1/providers/openrouter/issue policy enforcement', () => {
     vi.useRealTimers();
   });
 
+  it('allows every managed model ID that released app versions request', () => {
+    expect(MANAGED_TRANSLATION_START_MODELS).toEqual(
+      expect.arrayContaining([
+        'google/gemma-4-26b-a4b-it',
+        'google/gemma-4-31b-it',
+        'deepseek/deepseek-v4.1-flash-1214',
+        'deepseek/deepseek-v4.1-flash-1017',
+      ]),
+    );
+  });
+
   it.each([
     {
       name: 'reason',
