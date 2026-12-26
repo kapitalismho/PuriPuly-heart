@@ -1,0 +1,29 @@
+[package]
+name = "puripuly-direct"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-base.workspace = true
+puripuly-network.workspace = true
+puripuly-services.workspace = true
+puripuly-settings.workspace = true
+log.workspace = true
+regex = "1"
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+puripuly-recognition.workspace = true
+hound = "3"
+quint-connect = "=0.1.2"
+serde.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite = "0.29"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

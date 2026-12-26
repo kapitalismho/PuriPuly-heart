@@ -1,0 +1,12 @@
+[
+ {
+  "salt": "salt-1",
+  "machine": "01234567-89ab-cdef-0123-456789abcdef",
+  "hash": "xQeGnXcLPtzG5TYu6AXNH3WiAA3_v8nvhyymKDeWguw"
+ },
+ {
+  "salt": " salt-2 ",
+  "machine": " 01234567-89AB-CDEF-0123-456789ABCDEF \n",
+  "hash": "yYgFGMS1u1fUMOKj25rC6uE2NHK0ZeaIpOQ3vogPRLU"
+ }
+]

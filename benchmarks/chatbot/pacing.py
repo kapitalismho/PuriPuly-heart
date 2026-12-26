@@ -8,9 +8,7 @@ from contextlib import asynccontextmanager
 from heapq import nlargest
 from time import monotonic
 
-from puripuly_heart.app.ports.agent_chat import AgentTransportError
-from puripuly_heart.app.services.agent_chat.modules import MODULES
-from puripuly_heart.app.services.agent_chat.routing import classification_input
+from .relay_context import MODULES
 
 WINDOW_SECONDS = 60.1
 GOOGLE_INTERVAL_SECONDS = 10.1
@@ -31,8 +29,12 @@ async def wait_until(deadline: float) -> float:
     return monotonic() - start
 
 
-class MeasurementStopped(AgentTransportError):
+class MeasurementStopped(RuntimeError):
     """Let the app finish its turn without dispatching another provider call."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 class MuseCampaignPacing:
@@ -66,21 +68,22 @@ class MuseCampaignPacing:
         start = monotonic()
         await self._google_idle.wait()
         self._ensure_running()
-        # The owner trims its active memory inside send(). Bound it outside its clock using
-        # real message sizes; the actual production-serialized state is checked at dispatch.
-        history = nlargest(
-            4,
-            (m for m in messages if m.role in ("user", "assistant")),
-            key=lambda m: _json_bytes({"role": m.role, "content": m.text[:600]}),
+        # The app trims its active memory while sending. Bound it outside its clock using real
+        # message sizes; the question it really asks is checked at dispatch.
+        said = (
+            {"role": row["role"], "content": row["text"][:600]}
+            for row in messages
+            if row["role"] in ("user", "assistant")
         )
-        preview = classification_input(
-            text,
-            recent_messages=history,
-            active_task="\0" * 240,
-            last_puri_action="\0" * 240,
-            previous_modules=MODULES,
-        )
-        reserve = min(GOOGLE_TPM, self._reserve(preview))
+        largest = {
+            "current_message": text,
+            "recent_messages": nlargest(4, said, key=_json_bytes),
+            "active_task": "\0" * 240,
+            "last_puri_action": "\0" * 240,
+            "previous_modules": ["core", *MODULES],
+        }
+        content = json.dumps(largest, ensure_ascii=False, separators=(",", ":"))
+        reserve = min(GOOGLE_TPM, self._reserve([{"role": "user", "content": content}]))
         await wait_until(self.google_ready)
         while self._recent_tokens() + reserve > GOOGLE_TPM:
             await wait_until(self._receipts[0][0])

@@ -43,7 +43,7 @@ if (-not $OrtArchive) {
 $worker = 'PuriPulyHeartKanariaASRWorker'
 Push-Location $repoRoot
 try {
-    & cargo build --manifest-path native/kanaria_asr_worker/Cargo.toml --locked --release --bin $worker --target x86_64-pc-windows-msvc --target-dir $TargetDir
+    & cargo build --manifest-path src/puripuly_heart/kanaria_asr_worker/Cargo.toml --locked --release --bin $worker --target x86_64-pc-windows-msvc --target-dir $TargetDir
     if ($LASTEXITCODE -ne 0) { throw "Kanaria ASR worker Cargo build failed: $LASTEXITCODE" }
 } finally {
     Pop-Location

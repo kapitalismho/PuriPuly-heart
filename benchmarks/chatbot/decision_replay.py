@@ -1,17 +1,13 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import math
 from collections import Counter
-from dataclasses import asdict
 from pathlib import Path
-from time import monotonic
-
-from puripuly_heart.app.ports.agent_chat import AgentTransportError
-from puripuly_heart.app.services.agent_chat.routing import extract_decision
 
 from . import pacing
+from .core import CoreError, Rehearsal
+from .relay import RecordingRelay
 from .relay_context import (
     DECIDER,
     GOOGLE,
@@ -25,7 +21,7 @@ from .relay_context import (
 ORIGINAL_DECISION_BUDGET_SECONDS = 1.0
 
 
-def _measurement(call: dict, target: str) -> dict:
+async def _measurement(call: dict, target: str, puri: Rehearsal) -> dict:
     response = call_receipt(call)
     status = call["status"]
     usage = response.get("usage")
@@ -33,7 +29,7 @@ def _measurement(call: dict, target: str) -> dict:
     if exclusion := candidate_exclusion(call, target):
         status = exclusion
     elif status == "completed":
-        decision = asdict(extract_decision(response))
+        decision = await puri.ask("decide", answer=response)
         if decision["reason"] == "classification_refused":
             status = "refused"
             decision = None
@@ -125,7 +121,9 @@ async def replay_decisions(
     build,
     cases,
     output,
-    transport_factory,
+    relay,
+    broker,
+    upstream_factory,
     min_interval=pacing.OPENROUTER_INTERVAL_SECONDS,
 ):
     if not math.isfinite(min_interval) or min_interval < pacing.OPENROUTER_INTERVAL_SECONDS:
@@ -183,47 +181,44 @@ async def replay_decisions(
         for attempt_id, calls in attempts.items():
             if not calls:
                 continue
-            transport = transport_factory()
+            puri = Rehearsal()
+            measured = RecordingRelay(upstream_factory(), relay.removesuffix("/v1/respond"), None)
             try:
+                await measured.start()
+                await puri.start()
+                await puri.open(locale="en", relay=measured.address + "/v1/respond", broker=broker)
                 for call in calls:
                     row = {
                         "attempt_id": attempt_id,
                         "call_id": call["id"],
                         "turn": call["turn"],
                         "input_sha256": call["input_sha256"],
-                        "google": _measurement(call, GOOGLE),
+                        "google": await _measurement(call, GOOGLE, puri),
                         "app_decision": call.get("decision"),
                     }
                     captured = {}
                     try:
-                        await transport.prepare()
                         captured["pacing_wait_seconds"] = await pacing.wait_until(next_dispatch)
-                        started = monotonic()
                         next_dispatch = pacing.monotonic() + min_interval
-                        try:
-                            async with asyncio.timeout(budget):
-                                captured["response"] = await transport.classify(**call["request"])
-                        finally:
-                            captured["elapsed_seconds"] = monotonic() - started
-                        captured["status"] = "completed"
-                    except (TimeoutError, AgentTransportError, asyncio.CancelledError) as error:
-                        captured["status"] = (
-                            "timeout"
-                            if isinstance(error, TimeoutError)
-                            else (
-                                "cancelled"
-                                if isinstance(error, asyncio.CancelledError)
-                                else "failed"
-                            )
+                        asked = len(measured.calls)
+                        outcome = await puri.ask(
+                            "classify", input=call["request"]["input"], seconds=budget
                         )
-                        captured["code"] = getattr(error, "code", type(error).__name__)
-                        if (receipt := getattr(error, "provider_receipt", None)) is not None:
-                            captured["provider_receipt"] = receipt
-                        if isinstance(error, asyncio.CancelledError):
-                            raise
+                        recorded = measured.calls[asked] if len(measured.calls) > asked else {}
+                        captured.update(
+                            {
+                                key: recorded[key]
+                                for key in ("response", "provider_receipt")
+                                if key in recorded and outcome["status"] != "timeout"
+                            },
+                            **outcome,
+                        )
+                    except CoreError as error:
+                        captured.update(status="failed", code=error.code)
+                        raise
                     finally:
                         if "status" in captured:
-                            row["decider"] = _measurement(captured, DECIDER)
+                            row["decider"] = await _measurement(captured, DECIDER, puri)
                             left, right = row["google"]["decision"], row["decider"]["decision"]
                             row["differences"] = (
                                 [
@@ -251,7 +246,8 @@ async def replay_decisions(
                         summary["stopped_reason"] = row["decider"]["status"]
                         break
             finally:
-                await transport.close()
+                await puri.close()
+                await measured.close()
             if "stopped_reason" in summary:
                 break
         for side in ("google", "decider"):

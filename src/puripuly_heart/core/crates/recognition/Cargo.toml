@@ -1,0 +1,24 @@
+[package]
+name = "puripuly-recognition"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+stand-in = []
+
+[dependencies]
+puripuly-base.workspace = true
+log.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+puripuly-recognition = { path = ".", features = ["stand-in"] }
+anyhow.workspace = true
+quint-connect = "=0.1.2"
+serde.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

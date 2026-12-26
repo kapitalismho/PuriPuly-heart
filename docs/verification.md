@@ -12,6 +12,14 @@ Match the loaded build and [CLI host](cli.md#entry-point-and-host-lifecycle) to 
 
 **Windows source GUI:** Install the Flutter version pinned in [upstream-inputs.json](../native/windows_host/upstream-inputs.json) and run `uv sync --locked --extra dev --extra build`. Then run `flutter run -d windows` in [src/puripuly_heart/client](../src/puripuly_heart/client/). The app starts the core from the checkout's `.venv`. Restart it after Python changes. Release builds do not look for the checkout; use a debug or profile build from source.
 
+**Rust core:** Build it with `cargo build --locked --manifest-path native/core/Cargo.toml -p puripuly-heart-core`. The window starts the command in `PURIPULY_HEART_CORE`, a JSON list, instead of the Python core:
+
+```powershell
+$env:PURIPULY_HEART_CORE = ConvertTo-Json -Compress @("$PWD\native\core\target\debug\PuriPulyHeartCore.exe")
+```
+
+Give it a copy of the settings, never the file a Python core is using. It finds the native speech library in the checkout's `.venv`.
+
 ### Isolated Windows GUI from an agent
 
 Build the window once with `flutter build windows --debug` in `src/puripuly_heart/client`, using your normal environment. Then use a persistent Python cell. In a **copy** of the environment, point `USERPROFILE` at a temporary `profile`, and `APPDATA` and `LOCALAPPDATA` at its `AppData\Roaming` and `AppData\Local`. Create the directories. `config` is the path of a disposable settings file there; without the file, the app opens its first-run questions.
@@ -25,7 +33,7 @@ client = [str(Path(".venv/Scripts/python.exe").resolve()), "-m", "puripuly_heart
           "cli", "--config", str(config)]
 ```
 
-Within a startup deadline, check `gui.poll()` for early exit and run `[*client, "app", "status"]` with `env=env` and a timeout. On failure read `gui.log` for the window and `AppData\Local\puripuly-heart\puripuly_heart.log` for the core. For visual checks, observe the window itself. If the display is off, ask the owner to wake it. Stop with `[*client, "app", "stop"]` in the same environment with a timeout; the window closes with its core. Then use `gui.wait(timeout=15)` before cleanup.
+Within a startup deadline, check `gui.poll()` for early exit and run `[*client, "app", "status"]` with `env=env` and a timeout. On failure read `gui.log` for the window and `puripuly_heart.log` beside the settings file for the core. For visual checks, observe the window itself. If the display is off, ask the owner to wake it. Stop with `[*client, "app", "stop"]` in the same environment with a timeout; the window closes with its core. Then use `gui.wait(timeout=15)` before cleanup.
 
 ### Clients
 
@@ -36,11 +44,13 @@ uv run --locked python scripts/protocol/client.py launch -- python -m puripuly_h
 {"name": "text.submit", "arguments": {"text": "hello"}}
 ```
 
+For the [Rust core](architecture.md#rust-core), put the path of `PuriPulyHeartCore.exe` in place of `python -m puripuly_heart.main`.
+
 `settings.apply` also needs the `revision` shown in the `settings` section. For scripts, import `CoreClient` and `LaunchedCore` from the same file.
 
-[replay.py](../scripts/protocol/replay.py) plays the [reference recordings](../protocol/recordings/) against a core and compares command results, conversation, OSC messages and caption scenes. `--core "<command>"` tests another core, and `--record` replaces the reference, so use it only when the new behavior is intended. Its [stand-in core](../scripts/protocol/stand_in_core.py) replaces the microphone, loopback and caption window, and recognition and translation answer with the recorded text. A match does not establish real devices, providers or anything drawn on screen.
+[replay.py](../scripts/protocol/replay.py) plays the [reference recordings](../protocol/recordings/) against a core and compares command results, translation requests, conversation, OSC messages, caption scenes, dashboard switches and which sentences reached recognition. It does not compare timing, interim text or logs. A recording that needs a missing speech model is skipped. `--core "<command>"` tests another core, `--jobs 4` runs four recordings at once, and `--record` replaces the reference, so use it only when the new behavior is intended. Its [stand-in core](../scripts/protocol/stand_in_core.py) replaces the microphone, loopback and caption window, and recognition and translation answer with the recorded text. The stand-in devices can also refuse to open, stay silent, disappear and return. A match does not establish real devices, providers or anything drawn on screen.
 
-To check recovery, drop the connection without `bye`, reconnect and compare the state with a client that stayed. To check two clients, let both change the same thing and one leave midway.
+To check recovery, drop the connection without `bye`, reconnect and compare the state with a client that stayed. A recording can also kill the speech worker, the core or the window. To check two clients, let both change the same thing and one leave midway.
 
 ## Settings and application management
 
@@ -56,7 +66,7 @@ For an incoming [OSC setting](vrchat-osc.md), use owned loopback ports and echo 
 
 Feed a known phrase through Self or, with consent, Peer. Match the channel and turn in [events](cli.md#events-and-privacy) from final transcript to translation. A [prepared recording](../benchmarks/asr/README.md#prepared-application-input) supplied at the capture source exercises voice detection, recognition and publication without a physical microphone.
 
-[Audio tests](cli.md#peer-capture-and-audio-tests) stop before recognition. [Backend probes](cli.md#independent-component-checks) bypass capture and publication. [Voice command interpretation](cli.md#voice-input) starts with a transcript and returns a plan without executing it.
+[Recognizing a WAV file](cli.md#recognizing-wav-files) runs cutting and recognition alone. [Audio tests](cli.md#peer-capture-and-audio-tests) stop before recognition. [Backend probes](cli.md#independent-component-checks) bypass capture and publication. [Voice command interpretation](cli.md#voice-input) starts with a transcript and returns a plan without executing it.
 
 For local CPU ASR changes, run the [Japanese benchmark](../benchmarks/asr/README.md) on frozen inputs and compare candidates serially on the same machine. Keep hint modes and the term suite separate from the no-hint primary cells, freeze protocol files before inference, and record runtime evidence and judge spend. Benchmark output does not establish application capture, caption publication or translation behavior; observe those through the running app.
 

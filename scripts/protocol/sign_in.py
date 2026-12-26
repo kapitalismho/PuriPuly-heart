@@ -1,13 +1,17 @@
 """Sign in with every account service, without a real account and without reaching the internet.
 
-python scripts/protocol/sign_in.py                    every service, with this repository's core
+python scripts/protocol/sign_in.py                    every service, with this repository's debug build
 python scripts/protocol/sign_in.py discord chatgpt    some of them
-python scripts/protocol/sign_in.py --core "a command" another core
+python scripts/protocol/sign_in.py --core PATH        another core
+python scripts/protocol/sign_in.py --record           write down what the windows are shown now
 
 The core is started unchanged and calls the addresses it always calls. HTTPS_PROXY and
 SSL_CERT_FILE lead them here, and an address nobody plays is refused. Key issuance is this
 repository's own broker on the Workers runtime; Discord, OpenRouter and OpenAI are played by this
 file. A pass does not establish that the companies' real pages and servers still behave this way.
+Two of the scenarios kill the core while a key is on its way to it.
+What a window is shown until its core is closed is compared with protocol/recordings/sign_ins, in
+the form that replay.py describes for "window".
 
 Needs the Workers packages once: pnpm install --frozen-lockfile
 """
@@ -24,11 +28,7 @@ import http.server
 import json
 import os
 import re
-import shlex
-import shutil
 import ssl
-import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -41,12 +41,25 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from client import CoreClient, LaunchedCore
+from client import CORE, ROOT, CoreClient, LaunchedCore
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.x509.oid import NameOID
-from replay import ROOT, SETTINGS, free_port, isolated_environment
+from replay import (
+    KILLED_SECONDS,
+    QUIET_SECONDS,
+    RECORDINGS,
+    SETTINGS,
+    Window,
+    difference,
+    ended,
+    free_port,
+    isolated_environment,
+    pretty,
+    processes,
+)
+from stand_in_cloud import workers
 from websockets.asyncio.server import serve
 
 BROKER = "puripuly-broker.salee.sarl"
@@ -55,6 +68,8 @@ COMPANIES = ("discord.com", "openrouter.ai", "auth.openai.com", OPENAI)
 HOMEPAGE = (ROOT / "services/homepage/public/index.html").read_text(encoding="utf-8")
 DISCORD_EPOCH_MS = 1420070400000
 QQ_SECRET = "stand-in-qq-secret"
+ANSWER_SECONDS = 0.3
+REMAINING_ATTEMPTS = 4
 LINE = "오늘 저녁에 같이 놀래?"
 PLAN_SCOPE = "chatgpt.tokens.use.direct"
 CHINA = {
@@ -103,6 +118,7 @@ class Companies:
         self.access_tokens: set[str] = set()
         self.token_seconds = 3600
         self.scopes: str | None = None
+        self.refuses_next_code = False
         self.used: list[str] = []
         self._signing = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         companies = self
@@ -234,6 +250,7 @@ class Companies:
                 }
             if route == "POST /api/v1/chat/completions":
                 self.used.append(bearer)
+                time.sleep(ANSWER_SECONDS)
                 return 200, {
                     "id": "stand-in",
                     "object": "chat.completion",
@@ -301,6 +318,9 @@ class Companies:
         issued: dict[str, Any] = {}
         if form["grant_type"] == "authorization_code":
             grant = self._grant(form["code"], form["code_verifier"], form["redirect_uri"])
+            if self.refuses_next_code:
+                self.refuses_next_code = False
+                return 400, {"error": "invalid_grant"}
             issued["id_token"] = self._identity(form["client_id"], grant["nonce"])
         elif form["refresh_token"] in self.refresh_tokens:
             self.refresh_tokens.remove(form["refresh_token"])
@@ -341,6 +361,7 @@ class Companies:
                 await socket.send(json.dumps({"type": "error", "status": 401, "error": {}}))
                 continue
             self.used.append(bearer)
+            await asyncio.sleep(ANSWER_SECONDS)
             for event in (
                 {"type": "response.output_text.delta", "delta": "Through ChatGPT."},
                 {"type": "response.completed", "response": {"id": "stand-in"}},
@@ -419,6 +440,8 @@ class Road:
         self.refused: set[str] = set()
         self.lose_answer_to: str | None = None
         self.lost = 0
+        self.keep_waiting = False
+        self.waiting = asyncio.Event()
         self.url = ""
 
     async def __aenter__(self) -> Road:
@@ -471,6 +494,9 @@ class Road:
                 if losing:
                     self.lose_answer_to = None
                     self.lost += 1
+                    if self.keep_waiting:
+                        self.waiting.set()
+                        continue
                     return
                 writer.write(data)
                 await writer.drain()
@@ -484,7 +510,7 @@ class Road:
 
 
 class World:
-    def __init__(self, core: list[str], directory: Path) -> None:
+    def __init__(self, core: Path, directory: Path) -> None:
         self._core = core
         self._directory = directory
         self._profiles = 0
@@ -492,35 +518,22 @@ class World:
         self.road: Road
         self._authority: Path
         self.shown: list[dict[str, Any]] = []
+        self.windows: list[dict[str, Any]] = []
 
     @asynccontextmanager
     async def running(self) -> AsyncIterator[World]:
-        node = shutil.which("node")
-        expect(node, "node is not installed")
-        broker = subprocess.Popen(
-            [
-                str(node),
-                str(Path(__file__).with_name("stand_in_broker.mjs")),
-                f"http://127.0.0.1:{self.companies.port}",
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-        )
         try:
-            line = await asyncio.to_thread(broker.stdout.readline)
-            expect(line, "the broker did not start; run pnpm install --frozen-lockfile")
-            inside = {
-                **dict.fromkeys(COMPANIES, self.companies.port),
-                BROKER: json.loads(line)["port"],
-            }
-            self._authority, context = certificates(self._directory)
-            async with serve(self.companies.respond_live, "127.0.0.1", 0) as live:
-                port = next(iter(live.sockets)).getsockname()[1]
-                async with Road(inside, port, context) as self.road:
-                    yield self
+            async with workers(self.companies.port) as self.workers:
+                inside = {
+                    **dict.fromkeys(COMPANIES, self.companies.port),
+                    BROKER: self.workers.broker,
+                }
+                self._authority, context = certificates(self._directory)
+                async with serve(self.companies.respond_live, "127.0.0.1", 0) as live:
+                    port = next(iter(live.sockets)).getsockname()[1]
+                    async with Road(inside, port, context) as self.road:
+                        yield self
         finally:
-            broker.stdin.close()
-            broker.wait(20)
             self.companies.close()
 
     def profile(self) -> Path:
@@ -537,7 +550,7 @@ class World:
         return directory
 
     @asynccontextmanager
-    async def app(self, profile: Path) -> AsyncIterator[CoreClient]:
+    async def app(self, profile: Path, *, killed: bool = False) -> AsyncIterator[CoreClient]:
         home = profile / "home"
         environment = {
             name: value
@@ -550,23 +563,51 @@ class World:
             APPDATA=str(home / "AppData/Roaming"),
             LOCALAPPDATA=str(home / "AppData/Local"),
             PURIPULY_HEART_SECRETS_PASSPHRASE="stand-in",
-            PYTHONUTF8="1",
             HTTPS_PROXY=self.road.url,
             HTTP_PROXY=self.road.url,
             NO_PROXY="127.0.0.1,localhost",
             SSL_CERT_FILE=str(self._authority),
         )
-        config = str(profile / "settings.json")
-        command = [*self._core, "--config", config, "run-headless", "--attended"]
-        async with LaunchedCore(command, env=environment) as launched:
+        settings = profile / "settings.json"
+        async with LaunchedCore(self._core, settings, env=environment) as launched:
+            self.launched = launched
+            window = Window()
             client = CoreClient(
-                launched.report, name="sign-in", attend=True, feeds=("conversation",)
+                launched.report,
+                name="sign-in",
+                attend=True,
+                feeds=("conversation",),
+                shown=window.show,
             )
             async with client:
                 try:
                     yield client
+                    if not killed:
+                        await remaining(client)
+                        await quiet(client)
+                        self.windows.append(window.outcome())
                 finally:
                     self.shown.extend(client.messages)
+
+    async def killed(self, profile: Path, at: str) -> None:
+        """The core dies while the broker's answer to its sign-in is on the way."""
+        self.road.waiting.clear()
+        self.road.lose_answer_to, self.road.keep_waiting = at, True
+        async with self.app(profile, killed=True) as app:
+            _, finished = await app.start(
+                "accounts.sign_in", provider="discord", open_browser=False, enable_translation=True
+            )
+            state = await app.wait(
+                lambda state: (state["accounts"]["sign_in"] or {}).get("authorization_url")
+            )
+            url = self.companies.consent(state["accounts"]["sign_in"]["authorization_url"])
+            page = asyncio.create_task(self.browse(url))
+            await asyncio.wait_for(self.road.waiting.wait(), 60)
+            family = processes(self.launched.process.pid)
+            self.launched.process.kill()
+            expect(not await ended(family, KILLED_SECONDS), "a killed core left a process behind")
+            await asyncio.gather(page, finished, return_exceptions=True)
+        self.road.keep_waiting = False
 
     async def browse(self, url: str) -> None:
         def open_page() -> None:
@@ -589,10 +630,24 @@ class World:
         await asyncio.wait({page, finished}, return_when=asyncio.FIRST_COMPLETED)
         if not finished.done():
             url = page.result()["accounts"]["sign_in"]["authorization_url"]
+            again = self.companies.refuses_next_code
             with contextlib.suppress(urllib.error.HTTPError):
                 await self.browse(self.companies.consent(url, decline=decline))
+            if again:
+                await self.next_page(app, url)
         page.cancel()
         return outcome(await asyncio.wait_for(finished, 60))
+
+    async def next_page(self, app: CoreClient, first: str) -> None:
+        shown = await app.wait(
+            lambda state: (
+                (url := (state["accounts"]["sign_in"] or {}).get("authorization_url"))
+                and url != first
+                and url
+            )
+        )
+        url = shown["accounts"]["sign_in"]["authorization_url"]
+        await self.browse(self.companies.consent(url))
 
     async def translated(self, app: CoreClient) -> str:
         if not app.sections["dashboard"]["translation"]["on"]:
@@ -615,6 +670,24 @@ class World:
             if path.is_file() and path.suffix != ".pem":
                 words.update(CREDENTIAL_WORDS.findall(path.read_text("utf-8", errors="replace")))
         expect(not words, f"{len(words)} credentials reached a client or a readable file")
+
+
+async def remaining(client: CoreClient) -> None:
+    """The share that is left may come late, and a second question at the same time is dropped."""
+    for _ in range(REMAINING_ATTEMPTS):
+        managed = client.sections["accounts"]["managed"]
+        if not managed["credential_present"] or managed["remaining_percent"] is not None:
+            return
+        await client.command("accounts.refresh")
+        await quiet(client)
+
+
+async def quiet(client: CoreClient) -> None:
+    since, seen = time.monotonic(), client.version
+    while time.monotonic() - since < QUIET_SECONDS:
+        await asyncio.sleep(0.05)
+        if client.version != seen:
+            since, seen = time.monotonic(), client.version
 
 
 def outcome(answer: Mapping[str, Any]) -> tuple[str, str | None]:
@@ -702,6 +775,36 @@ async def discord_interrupted(world: World) -> None:
     expect(len(world.companies.keys) == 1, "trying again issued a second key")
 
 
+async def discord_killed(world: World) -> None:
+    """Killed before the key arrives, the core gets another one; the lost key is then gone."""
+    keys = world.companies.keys
+    computer = world.profile()
+    await world.killed(computer, "/discord/issue")
+    expect(len(keys) == 1, "no key had been issued")
+    lost = set(keys)
+    async with world.app(computer) as app:
+        _, finished = await app.start(
+            "accounts.sign_in", provider="discord", open_browser=False, enable_translation=True
+        )
+        told(outcome(await asyncio.wait_for(finished, 60)), "applied", "discord_auth.success")
+        expect(await world.translated(app) == "Through OpenRouter.", "wrong translation")
+    expect(len(keys) == 1 and lost.isdisjoint(keys), "the key that never arrived still exists")
+
+
+async def discord_killed_late(world: World) -> None:
+    computer = world.profile()
+    await world.killed(computer, "/managed-key-delivery/ack")
+    expect(len(world.companies.keys) == 1, "no key had been issued")
+    async with world.app(computer) as app:
+        told(
+            await world.sign_in(app, "discord", enable_translation=True),
+            "applied",
+            "discord_auth.success",
+        )
+        expect(await world.translated(app) == "Through OpenRouter.", "wrong translation")
+    expect(len(world.companies.keys) == 1, "trying again issued a second key")
+
+
 async def qq(world: World) -> None:
     number = "10001"
     credential = hmac.new(QQ_SECRET.encode(), number.encode(), hashlib.sha256).hexdigest()
@@ -743,6 +846,10 @@ async def openrouter(world: World) -> None:
         expect(await world.translated(app) == "Through OpenRouter.", "wrong after restart")
 
 
+def asks_for_chatgpt(app: CoreClient) -> bool:
+    return "availability.chatgpt_sign_in" in json.dumps(app.sections, ensure_ascii=False)
+
+
 async def chatgpt(world: World) -> None:
     companies = world.companies
     computer = world.profile()
@@ -761,11 +868,14 @@ async def chatgpt(world: World) -> None:
         companies.scopes = None
         companies.refresh_tokens.clear()
         companies.token_seconds = 1
+        companies.refuses_next_code = True
+        expect(asks_for_chatgpt(app), "the sign-in is not asked for")
         told(
             await world.sign_in(app, "chatgpt", select_translation=True, enable_translation=True),
             "applied",
             "chatgpt_auth.success",
         )
+        expect(not asks_for_chatgpt(app), "the sign-in is still asked for")
         account = app.sections["accounts"]["chatgpt"]
         expect(account["email"] == "stand-in@example.test", "the account is not shown")
         companies.token_seconds = 3600
@@ -799,13 +909,16 @@ SERVICES: dict[str, Callable[[World], Awaitable[None]]] = {
     "discord": discord,
     "discord-refused": discord_refused,
     "discord-interrupted": discord_interrupted,
+    "discord-killed": discord_killed,
+    "discord-killed-late": discord_killed_late,
     "qq": qq,
     "openrouter": openrouter,
     "chatgpt": chatgpt,
 }
 
 
-async def check(name: str, core: list[str]) -> bool:
+async def check(name: str, core: Path, *, record: bool) -> bool:
+    kept = RECORDINGS / f"sign_ins/{name}.json"
     with tempfile.TemporaryDirectory(prefix="sign-in-", ignore_cleanup_errors=True) as directory:
         world = World(core, Path(directory))
         try:
@@ -816,12 +929,18 @@ async def check(name: str, core: list[str]) -> bool:
             print(f"fails  {name}: {str(exc) or type(exc).__name__}")
             return False
         refused = ", ".join(sorted(world.road.refused))
+    if record:
+        kept.write_text(pretty({"windows": world.windows}), encoding="utf-8", newline="\n")
+    elif (expected := json.loads(kept.read_text(encoding="utf-8"))["windows"]) != world.windows:
+        print(f"fails  {name}: a window was shown something else")
+        difference(expected, world.windows)
+        return False
     print(f"works  {name}" + (f" (refused: {refused})" if refused else ""))
     return True
 
 
-async def check_all(names: list[str], core: list[str]) -> bool:
-    return all([await check(name, core) for name in names or SERVICES])
+async def check_all(names: list[str], core: Path, *, record: bool) -> bool:
+    return all([await check(name, core, record=record) for name in names or SERVICES])
 
 
 def main() -> int:
@@ -829,16 +948,12 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("names", nargs="*", metavar="name", help=", ".join(SERVICES))
-    parser.add_argument("--core", help="command that starts the core under test")
+    parser.add_argument("--core", type=Path, default=CORE, help="default: %(default)s")
+    parser.add_argument("--record", action="store_true")
     args = parser.parse_args()
     if unknown := set(args.names) - set(SERVICES):
         parser.error(f"unknown service {', '.join(sorted(unknown))}")
-    core = (
-        [part.strip('"') for part in shlex.split(args.core, posix=os.name != "nt")]
-        if args.core
-        else [sys.executable, "-m", "puripuly_heart.main"]
-    )
-    return 0 if asyncio.run(check_all(args.names, core)) else 1
+    return 0 if asyncio.run(check_all(args.names, args.core, record=args.record)) else 1
 
 
 if __name__ == "__main__":

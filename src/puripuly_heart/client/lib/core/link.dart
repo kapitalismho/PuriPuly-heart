@@ -55,6 +55,55 @@ final class _Pending {
   bool sent = false;
 }
 
+final class _Line {
+  _Line(this._out, this.drop) {
+    unawaited(_out.done.catchError((_) {}));
+  }
+
+  final IOSink _out;
+  final void Function() drop;
+
+  void write(ClientMessage message) =>
+      _out.add(utf8.encode('${jsonEncode(message.toJson())}\n'));
+
+  Future<void> leave() async {
+    write(const Bye());
+    try {
+      await _out.flush();
+      await _out.close();
+    } on IOException {
+      drop();
+    }
+  }
+}
+
+final class _Child {
+  _Child(this.process)
+    : _lines = process.stdout
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())
+          .listen(null) {
+    final silent = Completer<void>();
+    _lines
+      ..onDone(silent.complete)
+      ..onError((_) {});
+    over = Future.any([
+      silent.future,
+      process.exitCode.then(
+        (_) => Future<void>.delayed(const Duration(seconds: 1)),
+      ),
+    ]);
+  }
+
+  final Process process;
+  final StreamSubscription<String> _lines;
+  late final Future<void> over;
+
+  void hear(void Function(String line) onLine) => _lines.onData(onLine);
+
+  void hangUp() => unawaited(process.stdin.close().catchError((_) {}));
+}
+
 final class CoreLink {
   CoreLink({
     required this.command,
@@ -74,7 +123,6 @@ final class CoreLink {
   final void Function() onStopped;
   final void Function(String text) onNoise;
 
-  static const _reconnectFor = Duration(seconds: 3);
   static const _handOverFor = Duration(seconds: 20);
   static const _exitFor = Duration(seconds: 15);
   static const _answerFor = Duration(seconds: 60);
@@ -85,11 +133,9 @@ final class CoreLink {
   ].join();
   final _pending = <String, _Pending>{};
   final _restarts = <DateTime>[];
-  Process? _core;
-  Socket? _socket;
-  Socket? _joining;
-  LaunchReport? _endpoint;
-  Future<bool>? _ended;
+  _Child? _core;
+  _Line? _line;
+  _Line? _joining;
   LinkPhase _phase = LinkPhase.starting;
   LinkFailure? failure;
   Set<Feed> _feeds = {Feed.conversation, Feed.chat};
@@ -113,7 +159,7 @@ final class CoreLink {
     while (!_closing) {
       final report = await _launch();
       if (_closing) {
-        return _leave(report);
+        return;
       }
       if (report.state == LaunchReportState.failed) {
         if (report.reason == 'busy' && DateTime.now().isBefore(deadline)) {
@@ -127,10 +173,6 @@ final class CoreLink {
       if (report.protocol != protocolVersion) {
         return _fail(const LinkFailure('incompatible'));
       }
-      if (report.state == LaunchReportState.running) {
-        _ended = null;
-      }
-      _endpoint = report;
       if (await _connect()) {
         return;
       }
@@ -151,9 +193,9 @@ final class CoreLink {
   }
 
   Future<LaunchReport> _launch() async {
-    final Process core;
+    final Process process;
     try {
-      core = await Process.start(
+      process = await Process.start(
         command.first,
         [
           ...command.skip(1),
@@ -171,9 +213,8 @@ final class CoreLink {
         reason: 'missing',
       );
     }
-    _core = core;
-    unawaited(core.stdin.close().catchError((_) {}));
-    core.stderr
+    final core = _core = _Child(process);
+    process.stderr
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen((line) {
@@ -182,47 +223,42 @@ final class CoreLink {
           }
         }, onError: (_) {});
     final first = Completer<LaunchReport>();
-    core.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(
-          (line) {
-            if (first.isCompleted) {
-              return;
-            }
-            try {
-              first.complete(
-                LaunchReport.fromJson(
-                  (jsonDecode(line) as Map).cast<String, Object?>(),
-                ),
-              );
-            } on FormatException {
-              return;
-            }
-          },
-          onDone: () {
-            if (!first.isCompleted) {
-              first.complete(
-                const LaunchReport(
-                  state: LaunchReportState.failed,
-                  protocol: protocolVersion,
-                  reason: 'exited',
-                ),
-              );
-            }
-          },
-          onError: (_) {},
-        );
-    _ended = core.exitCode.then((_) {
-      if (identical(_core, core)) {
-        _core = null;
+    core.hear((line) {
+      if (first.isCompleted) {
+        return;
       }
-      return false;
+      try {
+        if (jsonDecode(line) case final Map<String, Object?> json) {
+          first.complete(LaunchReport.fromJson(json));
+        }
+      } on FormatException {
+        return;
+      }
     });
-    return first.future.timeout(
+    unawaited(
+      core.over.then((_) {
+        if (!first.isCompleted) {
+          first.complete(
+            const LaunchReport(
+              state: LaunchReportState.failed,
+              protocol: protocolVersion,
+              reason: 'exited',
+            ),
+          );
+        }
+      }),
+    );
+    unawaited(
+      process.exitCode.then((_) {
+        if (identical(_core, core)) {
+          _core = null;
+        }
+      }),
+    );
+    final report = await first.future.timeout(
       _answerFor,
       onTimeout: () {
-        core.kill();
+        process.kill();
         return const LaunchReport(
           state: LaunchReportState.failed,
           protocol: protocolVersion,
@@ -230,57 +266,41 @@ final class CoreLink {
         );
       },
     );
+    if (_closing) {
+      core.hangUp();
+    }
+    return report;
   }
 
-  Future<bool> _connect() async {
-    final endpoint = _endpoint!;
-    final Socket socket;
-    try {
-      socket = await Socket.connect(
-        InternetAddress.loopbackIPv4,
-        endpoint.port!,
-        timeout: const Duration(seconds: 2),
-      );
-    } on SocketException {
-      return false;
+  Future<bool> _connect() {
+    final core = _core;
+    if (core == null) {
+      return Future.value(false);
     }
-    if (_closing) {
-      socket.destroy();
-      return false;
-    }
-    socket.setOption(SocketOption.tcpNoDelay, true);
     final joined = Completer<bool>();
+    final line = _Line(core.process.stdin, core.process.kill);
+    core.hear((text) => _receive(line, text, joined));
+    unawaited(core.over.then((_) => _dropped(line, joined)));
     _version = null;
-    socket
-        .cast<List<int>>()
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(
-          (line) => _receive(socket, line, joined),
-          onDone: () => _dropped(socket, joined),
-          onError: (_) => _dropped(socket, joined),
-          cancelOnError: true,
-        );
-    unawaited(socket.done.catchError((_) {}));
-    _joining = socket;
-    _write(socket, _hello(endpoint));
+    _joining = line;
+    line.write(
+      Hello(
+        protocol: protocolVersion,
+        client: const ClientInfo(name: 'app', version: '1'),
+        attend: true,
+        feeds: _feeds.toList(),
+      ),
+    );
     return joined.future;
   }
 
-  void refresh() {
-    if (_socket case final socket?) {
-      _write(socket, const Sync());
-    }
-  }
+  void refresh() => _line?.write(const Sync());
 
-  void _write(Socket socket, ClientMessage message) =>
-      socket.write('${jsonEncode(message.toJson())}\n');
-
-  void _receive(Socket socket, String line, Completer<bool> joined) {
-    final json = jsonDecode(line) as Map<String, Object?>;
+  void _receive(_Line line, String text, Completer<bool> joined) {
+    final json = jsonDecode(text) as Map<String, Object?>;
     switch (json['type']) {
       case 'welcome':
-        _socket = socket;
+        _line = line;
         _joining = null;
         if (!joined.isCompleted) {
           joined.complete(true);
@@ -288,7 +308,7 @@ final class CoreLink {
       case 'state':
         final previous = json['previous'] as int?;
         if (previous != null && previous != _version) {
-          _write(socket, const Sync());
+          line.write(const Sync());
           return;
         }
         _version = json['version'] as int;
@@ -320,21 +340,20 @@ final class CoreLink {
           onStopped();
         }
       case 'error':
-        socket.destroy();
+        line.drop();
     }
   }
 
-  void _dropped(Socket socket, Completer<bool> joined) {
-    socket.destroy();
+  void _dropped(_Line line, Completer<bool> joined) {
     if (!joined.isCompleted) {
       _joining = null;
       joined.complete(false);
       return;
     }
-    if (!identical(_socket, socket)) {
+    if (!identical(_line, line)) {
       return;
     }
-    _socket = null;
+    _line = null;
     if (!_closing) {
       unawaited(_recover());
     }
@@ -342,20 +361,7 @@ final class CoreLink {
 
   Future<void> _recover() async {
     _enter(LinkPhase.reconnecting);
-    final deadline = DateTime.now().add(_reconnectFor);
-    while (!_closing && DateTime.now().isBefore(deadline)) {
-      if (await Future.any([_connect(), ?_ended])) {
-        return;
-      }
-      if (_core == null) {
-        break;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-    }
-    if (_closing) {
-      return;
-    }
-    _core?.kill();
+    _core?.process.kill();
     _core = null;
     _dropPending(sentOnly: true);
     final now = DateTime.now();
@@ -385,8 +391,8 @@ final class CoreLink {
   }
 
   void _send(String id, _Pending pending) {
-    final socket = _socket;
-    if (socket == null) {
+    final line = _line;
+    if (line == null) {
       return;
     }
     if (!pending.sent) {
@@ -394,8 +400,7 @@ final class CoreLink {
         ..sent = true
         ..sentRevision = pending.revision?.call();
     }
-    _write(
-      socket,
+    line.write(
       Command(
         id: id,
         name: pending.name,
@@ -425,47 +430,13 @@ final class CoreLink {
   }
 
   void cancel(String id) {
-    final socket = _socket;
-    if (socket != null) {
-      _write(socket, Cancel(id: id));
-    }
+    _line?.write(Cancel(id: id));
   }
 
   void watch(Set<Feed> feeds) {
     _feeds = feeds;
-    final socket = _socket ?? _joining;
-    if (socket != null) {
-      _write(socket, Watch(feeds: feeds.toList()));
-    }
+    (_line ?? _joining)?.write(Watch(feeds: feeds.toList()));
   }
-
-  Future<void> _leave(LaunchReport report) async {
-    if (report.port == null) {
-      return;
-    }
-    try {
-      final socket = await Socket.connect(
-        InternetAddress.loopbackIPv4,
-        report.port!,
-        timeout: const Duration(seconds: 2),
-      );
-      _write(socket, _hello(report));
-      _write(socket, const Bye());
-      await socket.flush();
-      await socket.close();
-    } on SocketException {
-      return;
-    }
-  }
-
-  Hello _hello(LaunchReport endpoint, {bool attend = true}) => Hello(
-    protocol: protocolVersion,
-    token: endpoint.token!,
-    instanceId: endpoint.instanceId!,
-    client: const ClientInfo(name: 'app', version: '1'),
-    attend: attend,
-    feeds: _feeds.toList(),
-  );
 
   static const _saving = {
     'settings',
@@ -503,64 +474,21 @@ final class CoreLink {
     _closing = true;
     _dropPending();
     _phase = LinkPhase.closed;
-    final socket = _socket ?? _joining;
     final core = _core;
-    if (socket != null) {
-      _write(socket, const Bye());
-      try {
-        await socket.flush();
-        await socket.close();
-      } on SocketException {
-        socket.destroy();
-      }
+    final left = (_line ?? _joining)?.leave();
+    if (core == null) {
+      await left?.timeout(_exitFor, onTimeout: () {});
+      return;
     }
-    if (core != null) {
-      await _gone(core);
+    if (left == null) {
+      core.hangUp();
     }
-  }
-
-  Future<void> _gone(Process core) async {
-    var gone = false;
-    final exit = core.exitCode.then((_) => gone = true);
-    final deadline = DateTime.now().add(_exitFor);
-    while (!gone && DateTime.now().isBefore(deadline)) {
-      await exit.timeout(const Duration(seconds: 2), onTimeout: () => false);
-      if (!gone && await _serving()) {
-        return;
-      }
-    }
-    if (!gone) {
-      core.kill();
-    }
-  }
-
-  Future<bool> _serving() async {
-    final endpoint = _endpoint;
-    if (endpoint == null) {
-      return false;
-    }
-    Socket? socket;
-    try {
-      socket = await Socket.connect(
-        InternetAddress.loopbackIPv4,
-        endpoint.port!,
-        timeout: const Duration(seconds: 1),
-      );
-      unawaited(socket.done.catchError((_) {}));
-      _write(socket, _hello(endpoint, attend: false));
-      final first = await socket
-          .cast<List<int>>()
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .first
-          .timeout(const Duration(seconds: 1));
-      return (jsonDecode(first) as Map)['type'] == 'welcome';
-    } on Exception {
-      return false;
-    } on StateError {
-      return false;
-    } finally {
-      socket?.destroy();
-    }
+    await core.process.exitCode.timeout(
+      _exitFor,
+      onTimeout: () {
+        core.process.kill();
+        return -1;
+      },
+    );
   }
 }

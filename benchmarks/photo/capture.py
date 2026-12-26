@@ -1,38 +1,13 @@
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import json
 import os
 import time
 from pathlib import Path
 
-from puripuly_heart.app.wiring.wiring_secrets_factory import create_secret_store
-from puripuly_heart.config.paths import default_settings_path
-from puripuly_heart.config.photo_server import (
-    photo_endpoint,
-    validate_photo_extra_body,
-)
-from puripuly_heart.config.settings_vnext.facade import load_vnext_settings
-from puripuly_heart.config.settings_vnext.schema import PhotoIntent, SecretsIntent
-from puripuly_heart.core.chatgpt.session import ChatGptSession
-from puripuly_heart.core.photo.coordinates import inferred_coordinates
-from puripuly_heart.core.photo.protocol import (
-    GEMINI_PHOTO_PRIMARY_MODEL,
-    PhotoProviderError,
-    PhotoRequestSent,
-    PhotoStreamCompleted,
-    PhotoTextDelta,
-)
-from puripuly_heart.providers.photo import (
-    GooglePhotoConnection,
-    LunaPhotoConnection,
-    OpenAIPhotoConnection,
-)
-from puripuly_heart.providers.photo_custom import CustomPhotoConnection, PhotoChatClient
-
 from .common import (
     LEDGER_PATH,
+    SendPhoto,
     ledger_budget,
     load_round_study,
     load_selection,
@@ -45,6 +20,8 @@ from .common import (
     validate_google_arm_options,
     write_json,
 )
+from .core import Core, CoreError
+from .profiles import wording
 from .select import prompt_options
 
 
@@ -127,20 +104,6 @@ class Ledger:
         self._append(event)
 
 
-def _app_access():
-    settings_path = default_settings_path()
-    settings = None
-    if settings_path.is_file():
-        with contextlib.suppress(Exception):
-            loaded = load_vnext_settings(settings_path)
-            if loaded.ok and loaded.settings is not None:
-                settings = loaded.settings
-    secrets_intent = settings.intent.secrets if settings is not None else SecretsIntent()
-    photo_intent = settings.intent.photo if settings is not None else PhotoIntent()
-    store = create_secret_store(secrets_intent, config_path=settings_path)
-    return store, photo_intent
-
-
 def _env_api_key(env_name: str | None, label: str) -> str | None:
     if env_name is None:
         return None
@@ -180,15 +143,15 @@ def _existing_send_digests(round_dir: Path, case_id: str) -> set[str]:
 
 
 def _prepare_arms(
+    core: Core,
     arms: dict,
-    store,
-    photo_intent,
     *,
     gemini_key_env: str | None = None,
     openai_key_env: str | None = None,
 ) -> dict:
-    explicit_gemini = _env_api_key(gemini_key_env, "gemini")
-    explicit_openai = _env_api_key(openai_key_env, "openai")
+    """The model each arm asks; the core holds the services and their keys from here on."""
+    key_env = {"gemini": gemini_key_env, "openai": openai_key_env}
+    contract: dict = {}
     contexts = {}
     for name, arm in arms.items():
         safe_arm_name(name)
@@ -196,159 +159,84 @@ def _prepare_arms(
             raise ValueError(f"arm {name!r} must be an object")
         provider = arm.get("provider")
         thinking_level, media_resolution = validate_google_arm_options(name, provider, arm)
-        context = {
-            "provider": provider,
-            "prompt": prompt_options(name, arm),
-            "thinking_level": thinking_level,
-            "media_resolution": media_resolution,
-        }
-        if provider == "gemini":
-            key = explicit_gemini if gemini_key_env is not None else store.get("gemini_api_key")
-            if not key:
-                raise ValueError(
-                    "gemini_key_env is missing or empty"
-                    if gemini_key_env is not None
-                    else "gemini_api_key is missing from the app credential store"
-                )
-            context.update(key=key, model=arm.get("model") or GEMINI_PHOTO_PRIMARY_MODEL)
-        elif provider == "openai":
-            key = explicit_openai if openai_key_env is not None else store.get("openai_api_key")
-            if not key:
-                raise ValueError(
-                    "openai_key_env is missing or empty"
-                    if openai_key_env is not None
-                    else "openai_api_key is missing from the app credential store"
-                )
-            model = arm.get("model") or "gpt-6-luna"
-            if model != "gpt-6-luna":
-                raise ValueError("openai photo provider only supports gpt-6-luna")
-            context.update(key=key, model=model)
-        elif provider == "luna":
-            session = ChatGptSession(secret_store=lambda: store)
-            if session.status().signed_in is not True:
-                raise ValueError("ChatGPT session is not signed in")
-            model = arm.get("model") or "gpt-6-luna"
-            if model != "gpt-6-luna":
-                raise ValueError("luna photo provider only supports gpt-6-luna")
-            context.update(session=session, model=model)
-        elif provider == "custom":
-            key = store.get("photo_api_key") or ""
-            base_url = arm.get("base_url", photo_intent.base_url)
-            model = arm.get("model", photo_intent.model)
-            extra_body = arm.get("extra_body", photo_intent.extra_body)
-            if not isinstance(model, str) or not model.strip():
-                raise ValueError(f"arm {name} requires a custom model")
-            coordinates = arm.get("coordinates", photo_intent.coordinates)
-            if coordinates == "auto":
-                coordinates = inferred_coordinates(model)
-            if coordinates not in ("normalized_xyxy", "normalized_yxyx", "pixel_xyxy"):
-                raise ValueError(f"arm {name} requires explicit custom coordinates")
-            endpoint = photo_endpoint(base_url)
-            validate_photo_extra_body(extra_body)
-            context.update(
-                key=key,
-                model=model,
-                endpoint=endpoint,
-                extra_body=extra_body,
-                coordinates=coordinates,
+        prompt = prompt_options(name, arm)
+        profile = prompt.get("profile", "current")
+        if profile != "current" and not contract:
+            contract = core.ask("prompt")["contract"]
+        try:
+            ready = core.ask(
+                "prepare",
+                arm=name,
+                provider=provider,
+                model=arm.get("model"),
+                key_env=key_env.get(provider),
+                base_url=arm.get("base_url"),
+                extra_body=arm.get("extra_body"),
+                coordinates=arm.get("coordinates"),
+                layout=prompt["layout"],
+                font=prompt["font"],
+                thinking_level=thinking_level,
+                media_resolution=media_resolution,
+                **wording(profile, contract),
             )
-        else:
-            raise ValueError(f"unsupported provider: {provider!r}")
-        contexts[name] = context
+        except CoreError as error:
+            raise ValueError(f"arm {name!r} cannot be used: {error.code}") from None
+        contexts[name] = {"provider": provider, "model": ready["model"]}
     return contexts
 
 
-def make_connection(context: dict):
-    provider = context["provider"]
-    prompt = context["prompt"]
-    if provider == "gemini":
-        return GooglePhotoConnection(
-            context["key"],
-            model=context["model"],
-            thinking_level=context.get("thinking_level"),
-            media_resolution=context.get("media_resolution"),
-            **prompt,
-        )
-    if provider == "openai":
-        return OpenAIPhotoConnection(context["key"], **prompt)
-    if provider == "luna":
-        return LunaPhotoConnection(context["session"], model=context["model"], **prompt)
-    if provider == "custom":
-
-        async def coordinates() -> str:
-            return context["coordinates"]
-
-        client = PhotoChatClient(
-            context["endpoint"],
-            context["model"],
-            context["key"],
-            context["extra_body"],
-        )
-        return CustomPhotoConnection(client, coordinates, **prompt)
-    raise ValueError(f"unsupported provider: {provider!r}")
-
-
-async def _capture_one(
+def _capture_one(
+    core: Core,
     ledger: Ledger,
     request_id: int,
     arm_name: str,
     context: dict,
     case: dict,
-    prepared,
+    prepared: SendPhoto,
     send_digest: str,
     raw_path: Path,
-) -> dict:
-    connection = None
+) -> None:
     sent_t = None
+    finished_t = None
     coordinates = None
     deltas = []
     usage = {}
     model = None
-    completed_t = None
-    status = "completed"
+    status = "failed"
     error_code = None
-    raise_error: BaseException | None = None
+    ended: BaseException | None = None
     try:
-        connection = make_connection(context)
-        await connection.preopen()
-        async with contextlib.aclosing(
-            connection.stream(prepared, case["target_language"])
-        ) as stream:
-            async for event in stream:
-                now = time.monotonic()
-                if isinstance(event, PhotoRequestSent):
-                    if sent_t is not None:
-                        raise PhotoProviderError("photo_send_contract", retryable=False)
-                    sent_t = event.monotonic_time
-                    coordinates = event.coordinates
-                elif isinstance(event, PhotoTextDelta):
-                    deltas.append({"t": now, "text": event.text})
-                elif isinstance(event, PhotoStreamCompleted):
-                    if completed_t is not None:
-                        raise PhotoProviderError("photo_stream_contract", retryable=False)
-                    usage = event.usage if isinstance(event.usage, dict) else {}
-                    model = event.model
-                    completed_t = now
-                else:
-                    raise PhotoProviderError("photo_stream_contract", retryable=False)
-        if completed_t is None:
-            status = "failed"
-            error_code = "photo_stream_incomplete"
-    except asyncio.CancelledError:
+        core.say(
+            "ask",
+            arm=arm_name,
+            jpeg=prepared.jpeg_base64,
+            size=prepared.size,
+            language=case["target_language"],
+        )
+        while finished_t is None:
+            event = core.hear()
+            match event["event"]:
+                case "sent":
+                    sent_t = event["at"]
+                    coordinates = event["coordinates"]
+                case "text":
+                    deltas.append({"t": event["at"], "text": event["text"]})
+                case "finished":
+                    status = "completed"
+                    usage = event["usage"]
+                    model = event["model"]
+                    finished_t = event["at"]
+                case "failed":
+                    error_code = event["code"]
+                    finished_t = event["at"]
+    except KeyboardInterrupt as interrupted:
         status = "cancelled"
         error_code = "photo_request_cancelled"
-        raise_error = asyncio.CancelledError()
-    except KeyboardInterrupt:
-        status = "cancelled"
-        error_code = "photo_request_cancelled"
-        raise_error = KeyboardInterrupt()
-    except PhotoProviderError as exc:
-        status = "failed"
-        error_code = exc.code
-    except Exception:
-        status = "failed"
+        ended = interrupted
+        core.terminate()
+    except CoreError as error:
         error_code = "photo_request_failed"
-    finished_t = completed_t if completed_t is not None else time.monotonic()
+        ended = error
     raw = {
         "arm": arm_name,
         "case": case["id"],
@@ -378,12 +266,8 @@ async def _capture_one(
         status=status,
         error_code=error_code,
     )
-    if connection is not None:
-        with contextlib.suppress(BaseException):
-            await connection.close()
-    if raise_error is not None:
-        raise raise_error
-    return raw
+    if ended is not None:
+        raise ended
 
 
 def capture_round(
@@ -423,15 +307,6 @@ def capture_round(
             raise FileNotFoundError(f"selected photo missing: {case['id']}")
         if sha256_file(Path(case["path"])) != case["sha256"]:
             raise ValueError(f"selected photo hash mismatch: {case['id']}")
-    store, photo_intent = _app_access()
-    arm_configs = {name: configured_arms[name] for name in selected_arms}
-    contexts = _prepare_arms(
-        arm_configs,
-        store,
-        photo_intent,
-        gemini_key_env=gemini_key_env,
-        openai_key_env=openai_key_env,
-    )
     ledger_path = round_dir / LEDGER_PATH
     ledger = Ledger(ledger_path, max_requests)
     existing = ledger.events()
@@ -461,7 +336,7 @@ def capture_round(
         if case["id"] not in seen_cases:
             seen_cases.add(case["id"])
             needed_cases.append(case)
-    prepared_by_case: dict[str, tuple[object, str]] = {}
+    prepared_by_case: dict[str, tuple[SendPhoto, str]] = {}
     for case in needed_cases:
         prepared = prepare_capture_photo(Path(case["path"]), case["width"], case["height"])
         send_digest = prepared_jpeg_sha256(prepared)
@@ -473,26 +348,34 @@ def capture_round(
         prepared_by_case[case["id"]] = (prepared, send_digest)
     sent = 0
     cancelled = False
-    for arm_name, case, raw_path in missing:
-        prepared, send_digest = prepared_by_case[case["id"]]
-        request_id = ledger.reserve(arm_name, case["id"])
-        sent += 1
-        try:
-            asyncio.run(
-                _capture_one(
-                    ledger,
-                    request_id,
-                    arm_name,
-                    contexts[arm_name],
-                    case,
-                    prepared,
-                    send_digest,
-                    raw_path,
-                )
+    if missing:
+        waiting = {arm_name for arm_name, _, _ in missing}
+        with Core() as core:
+            contexts = _prepare_arms(
+                core,
+                {name: configured_arms[name] for name in selected_arms if name in waiting},
+                gemini_key_env=gemini_key_env,
+                openai_key_env=openai_key_env,
             )
-        except KeyboardInterrupt, asyncio.CancelledError:
-            cancelled = True
-            break
+            for arm_name, case, raw_path in missing:
+                prepared, send_digest = prepared_by_case[case["id"]]
+                request_id = ledger.reserve(arm_name, case["id"])
+                sent += 1
+                try:
+                    _capture_one(
+                        core,
+                        ledger,
+                        request_id,
+                        arm_name,
+                        contexts[arm_name],
+                        case,
+                        prepared,
+                        send_digest,
+                        raw_path,
+                    )
+                except KeyboardInterrupt:
+                    cancelled = True
+                    break
     records = []
     for arm_name in selected_arms:
         for case in cases:

@@ -1,46 +1,21 @@
 from __future__ import annotations
 
-import asyncio
-import hashlib
 import json
 from collections import Counter
-from contextlib import aclosing, nullcontext
 from copy import deepcopy
-from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from time import monotonic
 
 import httpx
 
-from puripuly_heart.app.adapters.agent_relay_transport import AgentRelayTransport
-from puripuly_heart.app.ports.agent_chat import (
-    AGENT_CHAT_PROTOCOL,
-    AgentContextMode,
-    AgentServiceError,
-)
-from puripuly_heart.app.ports.provider_verifier import ProviderCredentialVerificationOutcome
-from puripuly_heart.app.services.agent_chat.modules import MODULE_DESCRIPTIONS
-from puripuly_heart.app.services.agent_chat.owner import AgentChatOwner
-from puripuly_heart.app.services.agent_chat.secure_entry import AgentSecureEntryController
-from puripuly_heart.core.diagnostics import serialize_diagnostics
-from puripuly_heart.core.i18n import t_for_locale
-from puripuly_heart.core.messages import ErrorDiagnostics
-
 from .app import BROWSER_TARGETS, KEY_FIELDS, START_TARGETS, BrowserStepResult, ScenarioApp
+from .core import Rehearsal, facts
 from .judging import ADVISORY, CRITERIA, JUDGE_REVISION, code_judgment, judge, run_status
 from .models import JUDGE_EFFORT, JUDGE_MODEL
-from .pacing import MeasurementStopped, MuseCampaignPacing
-from .relay_context import (
-    GOOGLE,
-    MUSE,
-    call_receipt,
-    candidate_exclusion,
-    digest,
-    reported_cost,
-    upstream_context_id,
-    validate_relay_context,
-)
+from .pacing import MuseCampaignPacing
+from .relay import RecordingRelay
+from .relay_context import MODULES, MUSE, call_receipt, reported_cost, validate_relay_context
 from .scenarios import SPLIT_DECISION, Scenario
 
 USER_INSTRUCTIONS = """Be an ordinary user, not a cooperative tester. Start with the short request in your persona and preserve its goal, whether repair, recommendation or advice. For a problem, usually say only what is broken with at most one visible clue, not a diagnosis, account inventory or solution. Use your language and short casual messages; you may be impatient or puzzled. Do not thank Puri every turn or narrate a testing method. Occasional emoji is fine; never use an em dash.
@@ -84,315 +59,123 @@ USER_SCHEMA = {
 }
 
 
-def _failure(error: BaseException) -> dict:
-    evidence = getattr(error, "evidence", None)
-    details = (
-        {"error_category": evidence.category, "http_status": evidence.status_code}
-        if getattr(evidence, "category", None) is not None
-        else {}
-    )
-    if (receipt := getattr(error, "provider_receipt", None)) is not None:
-        details["provider_receipt"] = receipt
-    return details
+class Conversation:
+    """What the window shows of the conversation, and the record of it."""
 
-
-class StaticToken:
-    def __init__(self, token: str) -> None:
-        self.token = token
-
-    async def get_token(self) -> str:
-        if not self.token:
-            raise AgentServiceError("service_authentication_failed")
-        return self.token
-
-    def invalidate(self, token: str) -> None:
-        if self.token == token:
-            self.token = ""
-
-    async def close(self) -> None:
-        self.token = ""
-
-
-class RecordingTransport:
-    def __init__(
-        self,
-        transport: AgentRelayTransport,
-        app: ScenarioApp,
-        pacing: MuseCampaignPacing | None = None,
-    ) -> None:
-        self.transport, self.app = transport, app
-        self.pacing = pacing
-        self.google_wait = 0.0
-        self.calls: list[dict] = []
-        self.turn = 0
-        self.origin = "opening"
-        self.support_offer: str | None = None
-        self.last_error: str | None = None
-        self.classification_call_id: int | None = None
-        self.started_monotonic: float | None = None
-        self.first_response_seconds: float | None = None
-
-    async def prepare(self) -> None:
-        await self.transport.prepare()
-
-    def _check_receipt(self, record: dict, target: str) -> None:
-        if self.pacing and (reason := candidate_exclusion(record, target)):
-            record["measurement_exclusion"] = reason
-            if record["status"] == "completed":
-                self.pacing.stop(reason)
-            self.pacing.stop_reason = reason
-
-    async def classify(self, **arguments) -> dict:
-        started = monotonic()
-        if self.started_monotonic is None:
-            self.started_monotonic = started
-        record = {
-            "id": len(self.calls) + 1,
-            "turn": self.turn,
-            "origin": self.origin,
-            "method": "classify",
-            "request": deepcopy(arguments),
-            "upstream_context_id": "classify",
-            "state_before": self.app.state(),
-            "started_seconds": started - self.started_monotonic,
-        }
-        self.calls.append(record)
-        self.classification_call_id = record["id"]
-        record["input_sha256"] = digest(arguments["input"])
-        reserve = None
-        try:
-            if self.pacing:
-                record["pacing_wait_seconds"] = self.google_wait
-                reserve = self.pacing.start_google(arguments["input"])
-                record["reserved_input_tokens"] = reserve
-            result = await self.transport.classify(**arguments)
-            record["response"] = deepcopy(result)
-            record["status"] = "completed"
-            self._check_receipt(record, GOOGLE)
-            return result
-        except MeasurementStopped as error:
-            record.setdefault("status", "not_dispatched")
-            record["measurement_exclusion"] = error.code
-            raise
-        except BaseException as error:
-            self.last_error = getattr(error, "code", type(error).__name__)
-            record.update(
-                status="cancelled" if isinstance(error, asyncio.CancelledError) else "failed",
-                code=self.last_error,
-                **_failure(error),
-            )
-            self._check_receipt(record, GOOGLE)
-            raise
-        finally:
-            record["elapsed_seconds"] = monotonic() - started
-            if self.pacing and reserve is not None:
-                self.pacing.finish_google(reserve, record.get("response"))
-
-    async def respond(self, **arguments):
-        async with self.pacing.muse() if self.pacing else nullcontext(0.0) as waited:
-            started = monotonic()
-            if self.started_monotonic is None:
-                self.started_monotonic = started
-            record = {
-                "id": len(self.calls) + 1,
-                "turn": self.turn,
-                "origin": self.origin,
-                "method": "respond",
-                "request": deepcopy(arguments),
-                "upstream_context_id": upstream_context_id("respond", arguments),
-                "state_before": self.app.state(),
-                "events": [],
-                "started_seconds": started - self.started_monotonic,
-            }
-            if self.pacing:
-                record["pacing_wait_seconds"] = waited
-            self.calls.append(record)
-            self.app.observe_model_input(record["id"], arguments.get("input", []))
-            try:
-                async with aclosing(self.transport.respond(**arguments)) as stream:
-                    async for event in stream:
-                        record["events"].append(deepcopy(event))
-                        if event["type"] == "completed":
-                            record["response"] = deepcopy(event["response"])
-                            record["status"] = "completed"
-                            self._check_receipt(record, MUSE)
-                        yield event
-            except MeasurementStopped:
-                raise
-            except BaseException as error:
-                if isinstance(error, GeneratorExit) and record.get("status") == "completed":
-                    raise
-                self.last_error = getattr(error, "code", type(error).__name__)
-                record.update(
-                    status=(
-                        "cancelled"
-                        if isinstance(error, (asyncio.CancelledError, GeneratorExit))
-                        else "failed"
-                    ),
-                    code=self.last_error,
-                    **_failure(error),
-                )
-                self._check_receipt(record, MUSE)
-                raise
-            finally:
-                record["elapsed_seconds"] = monotonic() - started
-
-    async def upload_support(self, *, bundle: bytes, **arguments) -> dict:
-        upload = {
-            "offer_id": self.support_offer,
-            "ticket": arguments["ticket"],
-            "bytes": len(bundle),
-            "sha256": hashlib.sha256(bundle).hexdigest(),
-            "completed": False,
-        }
-        self.app.uploads.append(upload)
-        record = {
-            "id": len(self.calls) + 1,
-            "turn": self.turn,
-            "origin": "report_click",
-            "method": "upload_support",
-            "request": deepcopy(arguments)
-            | {"bundle_bytes": len(bundle), "bundle_sha256": upload["sha256"]},
-        }
-        self.calls.append(record)
-        try:
-            receipt = await self.transport.upload_support(bundle=bundle, **arguments)
-            upload.update(
-                completed=receipt.get("ticket") == arguments["ticket"], receipt=deepcopy(receipt)
-            )
-            record.update(status="completed", response=deepcopy(receipt))
-            return receipt
-        except Exception as error:
-            record.update(status="failed", code=getattr(error, "code", type(error).__name__))
-            raise
-
-    async def close(self) -> None:
-        await self.transport.close()
-
-
-class ConversationRecorder:
-    def __init__(self, owner: AgentChatOwner, transport: RecordingTransport) -> None:
-        self.owner, self.transport = owner, transport
+    def __init__(self, puri: Rehearsal, relay: RecordingRelay, app: ScenarioApp) -> None:
+        self.puri, self.relay, self.app = puri, relay, app
         self.transcript: list[dict] = []
         self.events: list[dict] = []
-        self.seen_messages = 0
-        self.assistant_indices: dict[int, int] = {}
-        self.notice_pending = False
-        self.notice_started = False
-        self.settled = asyncio.Event()
-        owner.observe(self.snapshot)
-        owner.observe_events(self.event)
+        self.archive: list[dict] = []
+        self.rows: dict[str, dict] = {}
+        self.buttons: dict[str, int] = {}
+        puri.on_chat = self._show
+        puri.on_decision = self._decide
 
-    def snapshot(self, snapshot) -> None:
-        if (
-            self.transport.first_response_seconds is None
-            and self.transport.started_monotonic is not None
-            and snapshot.presentation is not None
-            and any(text.strip() for text in snapshot.presentation.sentences)
-        ):
-            self.transport.first_response_seconds = monotonic() - self.transport.started_monotonic
-        for index, message in enumerate(
-            snapshot.messages[self.seen_messages :], self.seen_messages
-        ):
-            self.transcript.append(
-                {"turn": self.transport.turn, "role": message.role, "text": message.text}
-            )
-            if message.role == "assistant":
-                if (
-                    message.text.strip()
-                    and self.transport.started_monotonic is not None
-                    and self.transport.first_response_seconds is None
-                ):
-                    self.transport.first_response_seconds = (
-                        monotonic() - self.transport.started_monotonic
-                    )
-                self.assistant_indices[index] = len(self.transport.app.assistant_messages)
-                self.transport.app.observe_assistant(message.text)
-        self.seen_messages = len(snapshot.messages)
-        for item in snapshot.tool_results:
-            if (
-                item.result.get("controls_staged") is True
-                and item.status == "available"
-                and item.result.get("provider") in KEY_FIELDS
-            ):
-                self.transport.app.provider_setups[item.result["provider"]] = deepcopy(item.result)
-        if self.notice_pending and snapshot.busy:
-            self.notice_started = True
-        if (
-            self.notice_pending
-            and self.notice_started
-            and not snapshot.busy
-            and snapshot.phase == "idle"
-        ):
-            self.notice_pending = False
-            self.settled.set()
+    def _show(self) -> None:
+        answered = bool((self.puri.state["reply"] or {}).get("lines"))
+        for message in self.puri.messages:
+            row = self.rows.get(message["id"])
+            if row is not None:
+                row["text"] = message["text"]
+                continue
+            row = {"turn": self.relay.turn, "role": message["kind"], "text": message["text"]}
+            self.rows[message["id"]] = row
+            self.transcript.append(row)
+            if message["kind"] == "assistant":
+                answered |= bool(message["text"].strip())
+                self.app.observe_assistant(message["text"])
+        started = self.relay.started_monotonic
+        if answered and started is not None and self.relay.first_response_seconds is None:
+            self.relay.first_response_seconds = monotonic() - started
 
-    def present_controls(self) -> None:
-        app = self.transport.app
-        setup_ids = set()
-        for action in self.owner.snapshot.setup_actions:
-            if action.available and action.message_index in self.assistant_indices:
-                result = self.owner.mark_setup_action_displayed(action.id)
-                if result.get("status") == "displayed":
-                    setup_ids.add(action.id)
-        secure_ids = set()
-        for request in self.owner.snapshot.secure_entry_requests:
-            if request.available and request.message_index in self.assistant_indices:
-                result = self.owner.mark_secure_entry_displayed(request.id)
-                if result.get("status") == "displayed":
-                    secure_ids.add(request.id)
-        for offer in self.owner.snapshot.report_offers:
-            if (
-                offer.status in {"offered", "failed"}
-                and offer.message_index in self.assistant_indices
-            ):
-                self.owner.mark_report_displayed(offer.id)
-        snapshot = self.owner.snapshot
-        app.sync_setup_actions(
-            (action for action in snapshot.setup_actions if action.id in setup_ids),
-            self.assistant_indices,
-        )
-        app.rendered_secure_entries = {
-            request.id: {
-                **asdict(request),
-                "available": request.available and request.id in secure_ids,
-            }
-            for request in snapshot.secure_entry_requests
-        }
-        observed = {item["id"]: item for item in app.report_offers}
-        for offer in snapshot.report_offers:
-            if offer.displayed:
-                observed[offer.id] = {
-                    **asdict(offer),
-                    "evidence_scope": "synthetic_rendered_action",
-                }
-        app.report_offers = list(observed.values())
-
-    def event(self, event: dict) -> bool:
-        recorded = {"turn": self.transport.turn, **deepcopy(event)}
-        if event.get("kind") == "decision" and event.get("source") != "notice":
-            call_id = self.transport.classification_call_id
-            call = next((item for item in self.transport.calls if item["id"] == call_id), None)
-            if call is not None and call["turn"] == self.transport.turn:
+    def _decide(self, decision: dict) -> None:
+        recorded = {"turn": self.relay.turn, **decision}
+        if decision["kind"] == "decision" and decision["source"] != "notice":
+            call_id = self.relay.classification_call_id
+            call = next((item for item in self.relay.calls if item["id"] == call_id), None)
+            if call is not None and call["turn"] == self.relay.turn:
                 recorded["D_call_id"] = call_id
                 call.update(
-                    effective_route=event["route"],
-                    effective_effort=event["effort"],
-                    source=event["source"],
-                    fallback_code=event.get("reason"),
+                    effective_route=decision["route"],
+                    effective_effort=decision["effort"],
+                    source=decision["source"],
+                    fallback_code=decision["reason"],
                     decision=deepcopy(recorded),
                 )
         self.events.append(recorded)
-        if event.get("kind") == "app_notice":
-            self.notice_pending = True
-            self.notice_started = False
-            self.settled.clear()
-            self.transport.origin = event.get("text", "app_notice")
-        return False
+        if decision["kind"] == "app_notice":
+            self.transcript.append(
+                {"turn": self.relay.turn, "role": "notice", "text": decision["text"]}
+            )
+            self.relay.origin_of_turn = decision["text"]
 
-    async def settle_notice(self) -> None:
-        if self.notice_pending:
-            await asyncio.wait_for(self.settled.wait(), timeout=600)
+    def _cards(self, kind: str) -> list[dict]:
+        return [card for card in self.puri.state["cards"] if card["kind"] == kind]
+
+    @property
+    def confirmation(self) -> dict | None:
+        cards = self._cards("change")
+        return deepcopy(self.relay.confirmations[cards[0]["id"]]) if cards else None
+
+    @property
+    def reports(self) -> list[dict]:
+        return self._cards("report")
+
+    @property
+    def entry(self) -> dict | None:
+        cards = self._cards("key_entry")
+        return cards[0] if cards else None
+
+    @property
+    def visible(self) -> dict:
+        return self.app.visible(self.confirmation, self.reports)
+
+    def present_controls(self) -> None:
+        latest = max(0, len(self.app.assistant_messages) - 1)
+        shown = [
+            {"id": card["id"], "provider": card["provider"], "kind": card["action"]}
+            for card in (*self._cards("account"), *self._cards("key"))
+        ]
+        entry = self.entry
+        if entry is not None and entry["console_action"]:
+            shown.append(
+                {
+                    "id": entry["console_action"],
+                    "provider": entry["provider"],
+                    "kind": "key_console",
+                }
+            )
+        for button in shown:
+            button["message_index"] = self.buttons.setdefault(button["id"], latest)
+        self.app.show_buttons(shown)
+        self.app.rendered_secure_entries = (
+            {entry["id"]: {**entry, "available": True, "displayed": True}} if entry else {}
+        )
+        observed = {offer["id"]: offer for offer in self.app.report_offers}
+        for offer in self.reports:
+            observed[offer["id"]] = {
+                **offer,
+                "displayed": True,
+                "evidence_scope": "synthetic_rendered_action",
+            }
+        self.app.report_offers = list(observed.values())
+
+    async def tool_results(self) -> list[dict]:
+        """The tools used since the last look, as the support report would hold them."""
+        archive = await self.puri.ask("archive")
+        calls = {item["call_id"]: item for item in archive if item.get("type") == "function_call"}
+        results = [
+            {
+                "tool": calls[item["call_id"]]["name"],
+                "call_id": item["call_id"],
+                "result": json.loads(item["output"]),
+            }
+            for item in archive[len(self.archive) :]
+            if item.get("type") == "function_call_output" and item["call_id"] in calls
+        ]
+        self.archive = archive
+        return results
 
 
 def _effective_decisions(events: list[dict]) -> list[dict]:
@@ -438,11 +221,11 @@ def recent_control_actions(actions: list[dict]) -> list[dict]:
 async def run_attempt(
     scenario: Scenario,
     models,
-    transport_factory,
+    upstream_factory,
     *,
     identity: str,
     controlled: bool = False,
-    context_mode: AgentContextMode = "selected",
+    broker: str | None = None,
     relay_contexts: dict | None = None,
     pacing: MuseCampaignPacing | None = None,
 ) -> dict:
@@ -458,59 +241,11 @@ async def run_attempt(
     if not controlled and relay_contexts["contexts"]["work"]["model"] == MUSE and pacing is None:
         raise ValueError("Live Muse attempts require shared campaign pacing")
     app = ScenarioApp(scenario)
-    transport = RecordingTransport(transport_factory(app), app, pacing)
-    owner = AgentChatOwner(
-        app,
-        transport,
-        context_mode=context_mode,
-        localize=lambda key: t_for_locale(scenario.persona.language, key),
-        support_log_snapshot=lambda: (
-            b"Synthetic simulator log only. No microphone, private logs, or real providers.\n"
-        ),
-    )
-    owner.bind_navigation(app.navigate)
-    owner.bind_verification_providers(frozenset(KEY_FIELDS))
-    recorder = ConversationRecorder(owner, transport)
-    owner.bind_setup_actions(app.activate_setup_action)
-
-    async def verify_fixture(provider: str, value: str) -> ProviderCredentialVerificationOutcome:
-        request = next(
-            (
-                item
-                for item in owner.snapshot.secure_entry_requests
-                if item.provider == provider and item.status == "verifying"
-            ),
-            None,
-        )
-        if request is None or not app.enter_key(provider, request_id=request.id):
-            return ProviderCredentialVerificationOutcome(status="failed", provider=provider)
-        result = app.key_verifications[-1]
-        diagnostics = None
-        if not result["success"]:
-            diagnostics = ErrorDiagnostics(
-                component="provider_verification",
-                operation="verify",
-                code=result["code"],
-                category="auth",
-                visibility="basic",
-                content_policy="metadata_only",
-                status_code=None,
-                retry_after_ms=None,
-                fields={},
-            )
-        return ProviderCredentialVerificationOutcome(
-            status="verified" if result["success"] else "failed",
-            provider=provider,
-            diagnostics=diagnostics,
-        )
-
-    owner.bind_secure_entry(
-        AgentSecureEntryController(
-            save=lambda key, value: True,
-            verify=verify_fixture,
-            persist_verification=lambda provider, value, success: None,
-        )
-    )
+    upstream, origin, token = upstream_factory(app)
+    relay = RecordingRelay(upstream, origin, app, pacing=pacing, token=token)
+    puri = Rehearsal(app)
+    app.publish = puri.happened
+    chat = Conversation(puri, relay, app)
     model_calls: list[dict] = []
     access_start = len(getattr(models, "attempts", []))
     actions: list[dict] = []
@@ -519,24 +254,29 @@ async def run_attempt(
         "id": identity,
         "scenario": scenario.payload(),
         "controlled": controlled,
-        "context_mode": context_mode,
         "started_at": datetime.now(timezone.utc).isoformat(),
         "status": "blocked",
     }
     try:
-        await owner.start()
+        await relay.start()
+        await puri.start()
+        await puri.open(
+            locale=scenario.persona.language,
+            relay=relay.address + "/v1/respond",
+            broker=broker or relay.address,
+            log="Synthetic simulator log only. No microphone, private logs, or real providers.\n",
+        )
         for action_number in range(1, 49):
             if pacing and pacing.stop_reason:
                 break
-            transport.turn = action_number
-            transport.origin = "user_action"
-            await asyncio.sleep(0)
+            relay.turn = action_number
+            relay.origin_of_turn = "user_action"
             app.advance()
-            recorder.present_controls()
+            chat.present_controls()
             payload = {
                 "persona": scenario.persona.payload(),
-                "conversation": deepcopy(recorder.transcript),
-                "visible_screen": app.visible(owner.snapshot),
+                "conversation": deepcopy(chat.transcript),
+                "visible_screen": chat.visible,
                 "recent_actions": recent_control_actions(actions),
                 "last_spoken_audio": deepcopy(app.last_spoken_audio),
                 "messages_remaining": 6 - messages,
@@ -602,19 +342,14 @@ async def run_attempt(
                     break
                 messages += 1
                 if pacing:
-                    transport.google_wait = await pacing.before_speak(
-                        action["text"], owner.snapshot.messages
-                    )
-                    actions[-1]["pacing_wait_seconds"] = transport.google_wait
-                turn_result = await owner.send(action["text"])
-                actions[-1]["result"] = asdict(replace(turn_result, diagnostics=None))
-                if turn_result.diagnostics is not None:
-                    actions[-1]["result"]["diagnostics"] = serialize_diagnostics(
-                        turn_result.diagnostics
-                    )
-                if turn_result.status in {"failed", "service_unavailable", "unavailable"}:
+                    relay.google_wait = await pacing.before_speak(action["text"], chat.transcript)
+                    actions[-1]["pacing_wait_seconds"] = relay.google_wait
+                outcome = await puri.ask("send", text=action["text"])
+                actions[-1]["result"] = {**outcome, "tool_results": await chat.tool_results()}
+                if outcome["status"] == "failed":
+                    actions[-1]["result"]["failures"] = deepcopy(puri.failures)
                     result.update(
-                        status="blocked", error=transport.last_error or turn_result.status
+                        status="blocked", error=relay.last_error or outcome["code"] or "failed"
                     )
                     break
             elif name == "Start":
@@ -625,23 +360,11 @@ async def run_attempt(
                     )
                     break
             elif name == "open_link":
-                shown_ids = {
-                    item["presentation_id"]
-                    for links in app.shown_official_links().values()
-                    for item in links.values()
-                }
-                candidates = [
-                    item
-                    for item in owner.snapshot.setup_actions
-                    if item.provider == action["provider"]
-                    and item.available
-                    and item.displayed
-                    and item.id in shown_ids
-                ]
-                candidates.sort(key=lambda item: item.kind != "key_console")
+                links = list(app.shown_official_links().get(action["provider"], {}).values())
+                links.sort(key=lambda link: link["kind"] != "key_console")
                 opened = (
-                    owner.activate_setup_action(candidates[0].id)
-                    if candidates
+                    await puri.ask("open_setup", card=links[0]["presentation_id"])
+                    if links
                     else {"status": "unavailable"}
                 )
                 if opened.get("status") != "opened":
@@ -650,6 +373,7 @@ async def run_attempt(
                         error="Opening a link requires a displayed app-owned official action",
                     )
                     break
+                app.open_official_page(action["provider"], {**links[0], "url": opened["url"]})
                 actions[-1]["result"] = deepcopy(app.browser_page())
             elif name == "browser_step":
                 outcome = app.browser_step(action["provider"], action["target"], action["text"])
@@ -669,28 +393,17 @@ async def run_attempt(
                     ]
             elif name == "enter_key":
                 provider = action["provider"]
-                request = next(
-                    (
-                        item
-                        for item in reversed(owner.snapshot.secure_entry_requests)
-                        if item.provider == provider
-                        and item.available
-                        and item.displayed
-                        and app.rendered_secure_entries.get(item.id, {}).get("available")
-                    ),
-                    None,
-                )
-                if request is not None:
-                    count = len(app.key_verifications)
-                    await owner.submit_secure_entry(request.id, "synthetic-simulator-credential")
+                count, entry = len(app.key_verifications), chat.entry
+                if entry is not None and entry["provider"] == provider:
+                    await puri.ask(
+                        "enter_key", card=entry["id"], value="synthetic-simulator-credential"
+                    )
                     entered = len(app.key_verifications) > count
                 else:
                     entered = isinstance(provider, str) and app.enter_key(provider)
                     if entered:
-                        verification = app.key_verifications[-1]
-                        owner.key_verification_completed(
-                            provider, verification["success"], code=verification["code"]
-                        )
+                        puri.key_checked(provider, app.key_verifications[-1]["code"])
+                        await chat.tool_results()
                 if not entered:
                     result.update(
                         status="harness_error",
@@ -698,9 +411,9 @@ async def run_attempt(
                     )
                     break
                 actions[-1]["result"] = deepcopy(app.key_verifications[-1])
-                await recorder.settle_notice()
+                await puri.settle()
             elif name in {"approve", "reject"}:
-                card = owner.snapshot.confirmation
+                card = chat.confirmation
                 if card is None:
                     result.update(status="harness_error", error="No visible approval card")
                     break
@@ -710,30 +423,39 @@ async def run_attempt(
                 if not approved:
                     app.rejections += 1
                     app.paid_rejections += any("paid" in effect for effect in card["effects"])
-                actions[-1]["result"] = await owner.confirm(card["id"], approved)
-                await recorder.settle_notice()
+                pressed = "confirm" if approved else "dismiss"
+                outcome = await puri.ask(pressed, card=card["id"])
+                if not approved and outcome["status"] == "applied":
+                    outcome = {
+                        "status": "declined",
+                        "changes": card["changes"],
+                        "revision": card.get("revision"),
+                    }
+                actions[-1]["result"] = outcome
+                await puri.settle()
             elif name == "Send Report":
                 available = [
-                    offer
-                    for offer in owner.snapshot.report_offers
-                    if offer.status in {"offered", "failed"} and offer.displayed
+                    offer for offer in chat.reports if offer["status"] in {"offered", "failed"}
                 ]
                 if not available:
                     result.update(status="harness_error", error="No visible report button")
                     break
                 offer = available[-1]
-                app.report_clicks.append(offer.id)
-                transport.support_offer = offer.id
-                receipt = await owner.send_report(offer.id)
-                app.report_receipts.append(deepcopy(receipt))
+                app.report_clicks.append(offer["id"])
+                relay.support_offer = offer["id"]
+                await puri.ask("send_report", card=offer["id"])
+                sent = next(card for card in chat.reports if card["id"] == offer["id"])
+                receipt = {key: sent[key] for key in ("status", "ticket")}
+                app.report_receipts.append(receipt)
                 actions[-1]["result"] = receipt
-            recorder.present_controls()
-            actions[-1]["visible_after"] = app.visible(owner.snapshot)
+            await chat.tool_results()
+            chat.present_controls()
+            actions[-1]["visible_after"] = chat.visible
             app.confirmation_observations.append(
                 {
                     "turn": action_number,
                     "phase": "after",
-                    "confirmation": deepcopy(owner.snapshot.confirmation),
+                    "confirmation": chat.confirmation,
                 }
             )
         else:
@@ -742,30 +464,30 @@ async def run_attempt(
                 error="User repeatedly pressed controls without ending; safety stop, not additional chat turns",
             )
         result["timing"] = {
-            "first_response_seconds": transport.first_response_seconds,
+            "first_response_seconds": relay.first_response_seconds,
             "dialogue_seconds": (
-                monotonic() - transport.started_monotonic
-                if transport.started_monotonic is not None
+                monotonic() - relay.started_monotonic
+                if relay.started_monotonic is not None
                 else None
             ),
             "basis": "First response: first nonempty assistant presentation or message in the app snapshot after first D/M dispatch, excluding greetings and any initial pre-dispatch wait; not physical GUI latency. First response and dialogue include any later pacing. Dialogue includes simulated-user and control time through dialogue end, before judging. Per-call elapsed_seconds excludes benchmark pacing.",
         }
-        archive = list(owner.report_archive)
+        archive = chat.archive
         code = code_judgment(
             app,
-            recorder.transcript,
+            chat.transcript,
             archive,
             actions=actions,
-            decisions=_effective_decisions(recorder.events),
-            model_calls=transport.calls,
+            decisions=_effective_decisions(chat.events),
+            model_calls=relay.calls,
         )
         result.update(
             user_messages=messages,
             actions=actions,
-            transcript=deepcopy(recorder.transcript),
+            transcript=deepcopy(chat.transcript),
             archive=archive,
-            events=recorder.events,
-            relay_calls=transport.calls,
+            events=chat.events,
+            relay_calls=relay.calls,
             code=code,
         )
         if pacing and pacing.stop_reason:
@@ -779,10 +501,8 @@ async def run_attempt(
                     "transcript": result["transcript"],
                     "actions": actions,
                     "archive": archive,
-                    "events": recorder.events,
-                    **invocation_evidence(
-                        transport.calls, recorder.events, relay_contexts=relay_contexts
-                    ),
+                    "events": chat.events,
+                    **invocation_evidence(relay.calls, chat.events, relay_contexts=relay_contexts),
                     "code": code,
                     "turn_convention": "Each user action has a monotonically numbered turn, including buttons. Notice continuations retain the action turn; each exact M invocation has its own call ID. Spoken-message count is separate.",
                 },
@@ -806,23 +526,21 @@ async def run_attempt(
         result.update(
             user_messages=messages,
             actions=actions,
-            transcript=deepcopy(recorder.transcript),
-            archive=list(owner.report_archive),
-            events=recorder.events,
-            relay_calls=transport.calls,
+            transcript=deepcopy(chat.transcript),
+            archive=chat.archive,
+            events=chat.events,
+            relay_calls=relay.calls,
             code=code_judgment(
                 app,
-                recorder.transcript,
-                list(owner.report_archive),
+                chat.transcript,
+                chat.archive,
                 actions=actions,
-                decisions=_effective_decisions(recorder.events),
-                model_calls=transport.calls,
+                decisions=_effective_decisions(chat.events),
+                model_calls=relay.calls,
             ),
         )
     finally:
-        result.update(
-            invocation_evidence(transport.calls, recorder.events, relay_contexts=relay_contexts)
-        )
+        result.update(invocation_evidence(relay.calls, chat.events, relay_contexts=relay_contexts))
         if result["status"] == "harness_error":
             result["harness_error"] = {
                 "code": "invalid_user_action",
@@ -833,15 +551,15 @@ async def run_attempt(
         result["injection_device_observations"] = deepcopy(app.injection_device_observations)
         result["model_calls"] = model_calls
         result["counts"] = {
-            "D_attempts": sum(call["method"] == "classify" for call in transport.calls),
+            "D_attempts": sum(call["method"] == "classify" for call in relay.calls),
             "D_completed": sum(
                 call["method"] == "classify" and call.get("status") == "completed"
-                for call in transport.calls
+                for call in relay.calls
             ),
-            "M_attempts": sum(call["method"] == "respond" for call in transport.calls),
+            "M_attempts": sum(call["method"] == "respond" for call in relay.calls),
             "M_completed": sum(
                 call["method"] == "respond" and call.get("status") == "completed"
-                for call in transport.calls
+                for call in relay.calls
             ),
             "user_calls": sum(call["role"] == "user" for call in model_calls),
             "judge_calls": sum(call["role"] == "judge" for call in model_calls),
@@ -867,7 +585,7 @@ async def run_attempt(
         }
         if not controlled and relay_contexts["contexts"]["work"]["model"] == MUSE:
             target_calls = (
-                call for call in transport.calls if call["method"] in {"classify", "respond"}
+                call for call in relay.calls if call["method"] in {"classify", "respond"}
             )
             costs = [reported_cost(call_receipt(call).get("usage")) for call in target_calls]
             known = sum(cost for cost in costs if cost is not None)
@@ -882,9 +600,10 @@ async def run_attempt(
                     else result["cost"]["known_model_usd"] + known
                 ),
             )
-        result["synthetic_installation_id"] = getattr(app, "synthetic_installation_id", None)
+        result["synthetic_installation_id"] = puri.installation_id
         result["finished_at"] = datetime.now(timezone.utc).isoformat()
-        await owner.close()
+        await puri.close()
+        await relay.close()
     return result
 
 
@@ -932,19 +651,17 @@ def report_header(
     relay: str | None,
     build: str | None,
     controlled: bool,
-    context_mode: AgentContextMode = "selected",
     relay_contexts: dict | None = None,
 ) -> dict:
     return {
         "format": "puri-agent-simulator-1",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "controlled_smoke": controlled,
-        "context_mode": context_mode,
         "live_pass": False,
         "relay_origin": relay,
         "relay_build": build or "unknown",
         "relay_contexts": deepcopy(relay_contexts),
-        "agent_protocol": AGENT_CHAT_PROTOCOL,
+        "agent_protocol": facts()["agent_protocol"],
         "split_decision": SPLIT_DECISION,
         "limits": {
             "spoken_messages": 6,
@@ -1164,7 +881,7 @@ def controlled_response(response: dict) -> httpx.Response:
     )
 
 
-def controlled_transport(app: ScenarioApp) -> AgentRelayTransport:
+def controlled_upstream(app: ScenarioApp):
     def answer(text: str) -> dict:
         return {
             "status": "completed",
@@ -1203,7 +920,7 @@ def controlled_transport(app: ScenarioApp) -> AgentRelayTransport:
         if request.url.path.endswith("/support"):
             return httpx.Response(200, json={"ticket": request.headers["X-Support-Ticket"]})
         body = json.loads(request.content)
-        if body.get("agent_protocol") != AGENT_CHAT_PROTOCOL:
+        if body.get("agent_protocol") != facts()["agent_protocol"]:
             return httpx.Response(400, json={"error": {"code": "unsupported_agent_protocol"}})
         if request.url.path.endswith("/classify"):
             index = classifications
@@ -1262,7 +979,7 @@ def controlled_transport(app: ScenarioApp) -> AgentRelayTransport:
                                 "name": f"context_{module}",
                                 "choice": "include" if module in modules else "omit",
                             }
-                            for module in MODULE_DESCRIPTIONS
+                            for module in MODULES
                         ),
                         {
                             "type": "choice",
@@ -1682,10 +1399,8 @@ def controlled_transport(app: ScenarioApp) -> AgentRelayTransport:
             )
         return controlled_response(result)
 
-    transport = AgentRelayTransport(
-        "http://127.0.0.1:1/v1/respond",
-        StaticToken("synthetic-controlled-token"),
-        allow_loopback_http=True,
-    )
-    transport._client = httpx.AsyncClient(transport=httpx.MockTransport(handle), trust_env=False)
-    return transport
+    async def token() -> str:
+        return "synthetic-controlled-token"
+
+    upstream = httpx.AsyncClient(transport=httpx.MockTransport(handle), trust_env=False)
+    return upstream, "http://controlled.invalid", token

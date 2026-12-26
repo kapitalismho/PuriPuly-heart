@@ -1,0 +1,838 @@
+[
+ {
+  "case": "nothing",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {},
+  "expected": {
+   "state": "absent"
+  }
+ },
+ {
+  "case": "only an own key",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "openrouter_api_key": "own"
+  },
+  "expected": {
+   "state": "absent"
+  }
+ },
+ {
+  "case": "only an installation id",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {},
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "only a release token",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": true
+  },
+  "secrets": {},
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "only a claim source",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": true
+  },
+  "secrets": {},
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "only a pending installation id",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "other_traces": false
+  },
+  "secrets": {},
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "legacy",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw"
+  },
+  "expected": {
+   "state": "ready",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "algorithm": "ed25519"
+  }
+ },
+ {
+  "case": "legacy with a padded id",
+  "saved": {
+   "installation_id": " 01961ad7-a7c1-7000-8000-0123456789ab ",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw"
+  },
+  "expected": {
+   "state": "ready",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "algorithm": "ed25519"
+  }
+ },
+ {
+  "case": "legacy without an id",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "legacy with another id",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-aaaaaaaaaaaa",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "legacy with the id of a pending operation",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw"
+  },
+  "expected": {
+   "state": "ready",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "algorithm": "ed25519"
+  }
+ },
+ {
+  "case": "legacy with the id of the managed user",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw",
+   "openrouter_managed_user_installation_id": "01961ad7-a7c1-7000-8000-0123456789ab"
+  },
+  "expected": {
+   "state": "ready",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "algorithm": "ed25519"
+  }
+ },
+ {
+  "case": "legacy with a broken id",
+  "saved": {
+   "installation_id": "broken",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "legacy with a foreign private key",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "legacy with a stage",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw",
+   "managed_identity_ml_dsa_44_stage": "pph-id:2:managed_identity_ml_dsa_44_stage:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:FFAQK_ogzsAcdyuX8fQQEcqzPz6mU1xwOL67fzV3_yA"
+  },
+  "expected": {
+   "state": "ready",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "algorithm": "ed25519"
+  }
+ },
+ {
+  "case": "legacy with a prepared rotation",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw",
+   "managed_identity_ml_dsa_44_stage": "pph-id:2:managed_identity_ml_dsa_44_stage:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:FFAQK_ogzsAcdyuX8fQQEcqzPz6mU1xwOL67fzV3_yA",
+   "managed_identity_rotation_intent": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo"
+  },
+  "expected": {
+   "state": "ready",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "algorithm": "ed25519"
+  }
+ },
+ {
+  "case": "prepared rotation without its stage",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw",
+   "managed_identity_rotation_intent": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "prepared rotation with a wrong marker",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw",
+   "managed_identity_ml_dsa_44_stage": "pph-id:2:managed_identity_ml_dsa_44_stage:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:FFAQK_ogzsAcdyuX8fQQEcqzPz6mU1xwOL67fzV3_yA",
+   "managed_identity_rotation_intent": "unknown"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "prepared rotation of another key",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+   "managed_device_public_key": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+   "managed_identity_binding": "xnNWkfaPIspvNtPSbXiR-qZcOHhRV3OrsJ6NUFpYizI",
+   "managed_identity_ml_dsa_44_stage": "pph-id:2:managed_identity_ml_dsa_44_stage:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:FFAQK_ogzsAcdyuX8fQQEcqzPz6mU1xwOL67fzV3_yA",
+   "managed_identity_rotation_intent": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "stage without a legacy key",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_stage": "pph-id:2:managed_identity_ml_dsa_44_stage:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:FFAQK_ogzsAcdyuX8fQQEcqzPz6mU1xwOL67fzV3_yA",
+   "managed_identity_rotation_intent": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "stage copied to the active slot",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw",
+   "managed_identity_ml_dsa_44_stage": "pph-id:2:managed_identity_ml_dsa_44_stage:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:FFAQK_ogzsAcdyuX8fQQEcqzPz6mU1xwOL67fzV3_yA",
+   "managed_identity_rotation_intent": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo",
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_stage:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:FFAQK_ogzsAcdyuX8fQQEcqzPz6mU1xwOL67fzV3_yA"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "legacy with a commit",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw",
+   "managed_identity_rotation_committed": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "active",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab::AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:1JGm7sgwv2dB6kwfNLHMSo6Fud9TG8aldFysb6ZAo4E"
+  },
+  "expected": {
+   "state": "ready",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "public_key": "ml-dsa-44:yVsOIAZOfa6XiLYs_RRhm9rZh6CARrq21Mg3OZZc9TsHzs1knqlW4PDh2ehS-34OSNGtlVnBSI0tLDtn3nq1OGkZJKk3uIRwVFO-RO0ibEXa9OHYkaKH_cxKpN25KC0VEbQn3xUs6LQrxNy6olP1wVE2AiFM5q2nE1zW-N4CK8EWwqFeRDdxf6e8hM1SnnmQmaQVzohZSxLlJQhry0wm9gHe6HnLIqm7uAKbg32B2M09paOczdr9wSOXDVOaxHJjJWyB3rI7MFa02TbHU75GuDdzNSv-TG6KYayZPFcCOQWujs_xQz5br5JhqvNXixyWxhgI1O9jNGFbARdtuPSmEjC5PTk8Rv40JScU_gKzUuNFhM_rKxjuXMCMEFwczeJ53aNYVgkoXmy25fEQQ4pcyKnEeHu3XtJC9CJpFozzf55ArCQmnNUCVHp0i-oumb_JzMxNTGtMkDSPb8ECm30yif84mEbfNUBmThmB09-TcWwUZ8BiswpL82iTZ4J3ty3gBn0VbSaTMue86cOP2wmH2q-FUSOXLctOBG3iE0Vaf3QpyNrRmRToFAdy4cLU_GIOFHzAc7vxMKNKYHauFbrGzjUD6kbDhRXPCMU6G1670Whh3hDrWEOKC_EjtZJ2TAiiFbUtZzYfg9rFj7HMxAwmr5Cr8jRbflax9gOQl1enqfDbzpqMTjyqUlKW5VhwBl9z5CCQ-DiQE_TBaZEjFPlWb8Btel5Mu8rt6q3_O4xmH0wHyVWRT2OS2X51GoE2roVqx6kQZIrKoRnW9yyNPF82oQMV4YycBS_1pAz_n-N-MgOC_0pvgY767d6zqRmbtwoBc0ya4uW6nIWnaYWXUQ48F82mVmdjeYmtou57GSYH08CmWc3jggbxvdiNHuMgfhJ_0qP-fOilhgD8zymckfofL6h4MFw_uIWlMsgMfYsPKqnDhEGWSU7iXNqE5dKCyuppCIF12ZY2JQqUOL8WHaajQJ7Aofecqo2uM8SfQrqqrqtoS45mu23kLiiBEKs5xwKxsshyhTUPB7T9G2Ye6HVW8HYTh8Lmznacq3e64jgnEjRL943-F2Ju0eszKmADaDJs60gPHPqDoSjFGbfts_616lAAM5E_lY3shVYMYmAwxFSGcTkiOR4LbM6FKuTuLnjbEQRpjZsienpADXEI6EuXTmvxZlpNJFu8kYitcwV6Kv9wKqx1l-TbiazYuzdBVLIYvPJTv5ovYw_NZ5vtVqrau8i6IutW5ibJGYPjqVIco5EDtLIS6YeMCEZUC-RooIODHOSMjuAi0uqfHFqXk4CWA9EAf9pOfD8XHslsW_DSamxza3REqWUMvMDU6tCzMQzv-_T9fpJZUaQWg1r9_QDWsUBNIvP_mj4UTRQxvKqOmQeEhAHfnnThbFnOP-oryG1CFfO02BVYzXENTA1ozS-WDGHjf98T45GtNg_kncC0QPFUahfCfx1EYco7XNj_8luBbNx7AOoe2xeLxAE_NF5q0aqz6QV8RHMRV4k5vY9-4N4yUmOx6Ffs6-COlLDnVp3ZIN0RpMAher1J_x4DruzLXOhcXZQvwjblzBqRgAcE_AFhVoyZj-k_oxf6A-ZlVBQU52G9-ImjYlRGqrs_FSAjCyOzy84cYulRfc16fS2LmoG2dTAShVzv57JeFMVvqvlJlQeJgkWiTMN-TL5IW2RRhUr45S_aACJUrWe1nC7QlUfsjfpomSiPp3l-ntT7j6aO4gEHl-i7sjj4U-ebEZdJhQ",
+   "algorithm": "ml-dsa-44"
+  }
+ },
+ {
+  "case": "active without a saved id",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab::AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:1JGm7sgwv2dB6kwfNLHMSo6Fud9TG8aldFysb6ZAo4E"
+  },
+  "expected": {
+   "state": "ready",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "public_key": "ml-dsa-44:yVsOIAZOfa6XiLYs_RRhm9rZh6CARrq21Mg3OZZc9TsHzs1knqlW4PDh2ehS-34OSNGtlVnBSI0tLDtn3nq1OGkZJKk3uIRwVFO-RO0ibEXa9OHYkaKH_cxKpN25KC0VEbQn3xUs6LQrxNy6olP1wVE2AiFM5q2nE1zW-N4CK8EWwqFeRDdxf6e8hM1SnnmQmaQVzohZSxLlJQhry0wm9gHe6HnLIqm7uAKbg32B2M09paOczdr9wSOXDVOaxHJjJWyB3rI7MFa02TbHU75GuDdzNSv-TG6KYayZPFcCOQWujs_xQz5br5JhqvNXixyWxhgI1O9jNGFbARdtuPSmEjC5PTk8Rv40JScU_gKzUuNFhM_rKxjuXMCMEFwczeJ53aNYVgkoXmy25fEQQ4pcyKnEeHu3XtJC9CJpFozzf55ArCQmnNUCVHp0i-oumb_JzMxNTGtMkDSPb8ECm30yif84mEbfNUBmThmB09-TcWwUZ8BiswpL82iTZ4J3ty3gBn0VbSaTMue86cOP2wmH2q-FUSOXLctOBG3iE0Vaf3QpyNrRmRToFAdy4cLU_GIOFHzAc7vxMKNKYHauFbrGzjUD6kbDhRXPCMU6G1670Whh3hDrWEOKC_EjtZJ2TAiiFbUtZzYfg9rFj7HMxAwmr5Cr8jRbflax9gOQl1enqfDbzpqMTjyqUlKW5VhwBl9z5CCQ-DiQE_TBaZEjFPlWb8Btel5Mu8rt6q3_O4xmH0wHyVWRT2OS2X51GoE2roVqx6kQZIrKoRnW9yyNPF82oQMV4YycBS_1pAz_n-N-MgOC_0pvgY767d6zqRmbtwoBc0ya4uW6nIWnaYWXUQ48F82mVmdjeYmtou57GSYH08CmWc3jggbxvdiNHuMgfhJ_0qP-fOilhgD8zymckfofL6h4MFw_uIWlMsgMfYsPKqnDhEGWSU7iXNqE5dKCyuppCIF12ZY2JQqUOL8WHaajQJ7Aofecqo2uM8SfQrqqrqtoS45mu23kLiiBEKs5xwKxsshyhTUPB7T9G2Ye6HVW8HYTh8Lmznacq3e64jgnEjRL943-F2Ju0eszKmADaDJs60gPHPqDoSjFGbfts_616lAAM5E_lY3shVYMYmAwxFSGcTkiOR4LbM6FKuTuLnjbEQRpjZsienpADXEI6EuXTmvxZlpNJFu8kYitcwV6Kv9wKqx1l-TbiazYuzdBVLIYvPJTv5ovYw_NZ5vtVqrau8i6IutW5ibJGYPjqVIco5EDtLIS6YeMCEZUC-RooIODHOSMjuAi0uqfHFqXk4CWA9EAf9pOfD8XHslsW_DSamxza3REqWUMvMDU6tCzMQzv-_T9fpJZUaQWg1r9_QDWsUBNIvP_mj4UTRQxvKqOmQeEhAHfnnThbFnOP-oryG1CFfO02BVYzXENTA1ozS-WDGHjf98T45GtNg_kncC0QPFUahfCfx1EYco7XNj_8luBbNx7AOoe2xeLxAE_NF5q0aqz6QV8RHMRV4k5vY9-4N4yUmOx6Ffs6-COlLDnVp3ZIN0RpMAher1J_x4DruzLXOhcXZQvwjblzBqRgAcE_AFhVoyZj-k_oxf6A-ZlVBQU52G9-ImjYlRGqrs_FSAjCyOzy84cYulRfc16fS2LmoG2dTAShVzv57JeFMVvqvlJlQeJgkWiTMN-TL5IW2RRhUr45S_aACJUrWe1nC7QlUfsjfpomSiPp3l-ntT7j6aO4gEHl-i7sjj4U-ebEZdJhQ",
+   "algorithm": "ml-dsa-44"
+  }
+ },
+ {
+  "case": "active with another id",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-aaaaaaaaaaaa",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab::AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:1JGm7sgwv2dB6kwfNLHMSo6Fud9TG8aldFysb6ZAo4E"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "active without a saved id beside another pending id",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": "01961ad7-a7c1-7000-8000-aaaaaaaaaaaa",
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab::AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:1JGm7sgwv2dB6kwfNLHMSo6Fud9TG8aldFysb6ZAo4E"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "active without a saved id beside another user",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab::AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:1JGm7sgwv2dB6kwfNLHMSo6Fud9TG8aldFysb6ZAo4E",
+   "openrouter_managed_user_installation_id": "01961ad7-a7c1-7000-8000-aaaaaaaaaaaa"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "active beside another user",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab::AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:1JGm7sgwv2dB6kwfNLHMSo6Fud9TG8aldFysb6ZAo4E",
+   "openrouter_managed_user_installation_id": "01961ad7-a7c1-7000-8000-aaaaaaaaaaaa"
+  },
+  "expected": {
+   "state": "ready",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "public_key": "ml-dsa-44:yVsOIAZOfa6XiLYs_RRhm9rZh6CARrq21Mg3OZZc9TsHzs1knqlW4PDh2ehS-34OSNGtlVnBSI0tLDtn3nq1OGkZJKk3uIRwVFO-RO0ibEXa9OHYkaKH_cxKpN25KC0VEbQn3xUs6LQrxNy6olP1wVE2AiFM5q2nE1zW-N4CK8EWwqFeRDdxf6e8hM1SnnmQmaQVzohZSxLlJQhry0wm9gHe6HnLIqm7uAKbg32B2M09paOczdr9wSOXDVOaxHJjJWyB3rI7MFa02TbHU75GuDdzNSv-TG6KYayZPFcCOQWujs_xQz5br5JhqvNXixyWxhgI1O9jNGFbARdtuPSmEjC5PTk8Rv40JScU_gKzUuNFhM_rKxjuXMCMEFwczeJ53aNYVgkoXmy25fEQQ4pcyKnEeHu3XtJC9CJpFozzf55ArCQmnNUCVHp0i-oumb_JzMxNTGtMkDSPb8ECm30yif84mEbfNUBmThmB09-TcWwUZ8BiswpL82iTZ4J3ty3gBn0VbSaTMue86cOP2wmH2q-FUSOXLctOBG3iE0Vaf3QpyNrRmRToFAdy4cLU_GIOFHzAc7vxMKNKYHauFbrGzjUD6kbDhRXPCMU6G1670Whh3hDrWEOKC_EjtZJ2TAiiFbUtZzYfg9rFj7HMxAwmr5Cr8jRbflax9gOQl1enqfDbzpqMTjyqUlKW5VhwBl9z5CCQ-DiQE_TBaZEjFPlWb8Btel5Mu8rt6q3_O4xmH0wHyVWRT2OS2X51GoE2roVqx6kQZIrKoRnW9yyNPF82oQMV4YycBS_1pAz_n-N-MgOC_0pvgY767d6zqRmbtwoBc0ya4uW6nIWnaYWXUQ48F82mVmdjeYmtou57GSYH08CmWc3jggbxvdiNHuMgfhJ_0qP-fOilhgD8zymckfofL6h4MFw_uIWlMsgMfYsPKqnDhEGWSU7iXNqE5dKCyuppCIF12ZY2JQqUOL8WHaajQJ7Aofecqo2uM8SfQrqqrqtoS45mu23kLiiBEKs5xwKxsshyhTUPB7T9G2Ye6HVW8HYTh8Lmznacq3e64jgnEjRL943-F2Ju0eszKmADaDJs60gPHPqDoSjFGbfts_616lAAM5E_lY3shVYMYmAwxFSGcTkiOR4LbM6FKuTuLnjbEQRpjZsienpADXEI6EuXTmvxZlpNJFu8kYitcwV6Kv9wKqx1l-TbiazYuzdBVLIYvPJTv5ovYw_NZ5vtVqrau8i6IutW5ibJGYPjqVIco5EDtLIS6YeMCEZUC-RooIODHOSMjuAi0uqfHFqXk4CWA9EAf9pOfD8XHslsW_DSamxza3REqWUMvMDU6tCzMQzv-_T9fpJZUaQWg1r9_QDWsUBNIvP_mj4UTRQxvKqOmQeEhAHfnnThbFnOP-oryG1CFfO02BVYzXENTA1ozS-WDGHjf98T45GtNg_kncC0QPFUahfCfx1EYco7XNj_8luBbNx7AOoe2xeLxAE_NF5q0aqz6QV8RHMRV4k5vY9-4N4yUmOx6Ffs6-COlLDnVp3ZIN0RpMAher1J_x4DruzLXOhcXZQvwjblzBqRgAcE_AFhVoyZj-k_oxf6A-ZlVBQU52G9-ImjYlRGqrs_FSAjCyOzy84cYulRfc16fS2LmoG2dTAShVzv57JeFMVvqvlJlQeJgkWiTMN-TL5IW2RRhUr45S_aACJUrWe1nC7QlUfsjfpomSiPp3l-ntT7j6aO4gEHl-i7sjj4U-ebEZdJhQ",
+   "algorithm": "ml-dsa-44"
+  }
+ },
+ {
+  "case": "active beside a legacy key",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab::AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:1JGm7sgwv2dB6kwfNLHMSo6Fud9TG8aldFysb6ZAo4E",
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "active beside a marker",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab::AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:1JGm7sgwv2dB6kwfNLHMSo6Fud9TG8aldFysb6ZAo4E",
+   "managed_identity_rotation_intent": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "active of a later version",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:3:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab::AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:1JGm7sgwv2dB6kwfNLHMSo6Fud9TG8aldFysb6ZAo4E"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "active with a wrong seed",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab::AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:1JGm7sgwv2dB6kwfNLHMSo6Fud9TG8aldFysb6ZAo4E"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "active with a padded seed",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab::AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=:1JGm7sgwv2dB6kwfNLHMSo6Fud9TG8aldFysb6ZAo4E"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "active with a wrong print",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab::AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "active with an upper-case id",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961AD7-A7C1-7000-8000-0123456789AB::AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:1JGm7sgwv2dB6kwfNLHMSo6Fud9TG8aldFysb6ZAo4E"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "active with a long tail",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab::AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:1JGm7sgwv2dB6kwfNLHMSo6Fud9TG8aldFysb6ZAo4Exxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "rotated, committed",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_rotation_intent": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo",
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:YgOay-mIj9Zg7qBN_9QRST2gXG6GWfoSO3aZoM7kU-4",
+   "managed_identity_rotation_committed": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo"
+  },
+  "expected": {
+   "state": "ready",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "public_key": "ml-dsa-44:yVsOIAZOfa6XiLYs_RRhm9rZh6CARrq21Mg3OZZc9TsHzs1knqlW4PDh2ehS-34OSNGtlVnBSI0tLDtn3nq1OGkZJKk3uIRwVFO-RO0ibEXa9OHYkaKH_cxKpN25KC0VEbQn3xUs6LQrxNy6olP1wVE2AiFM5q2nE1zW-N4CK8EWwqFeRDdxf6e8hM1SnnmQmaQVzohZSxLlJQhry0wm9gHe6HnLIqm7uAKbg32B2M09paOczdr9wSOXDVOaxHJjJWyB3rI7MFa02TbHU75GuDdzNSv-TG6KYayZPFcCOQWujs_xQz5br5JhqvNXixyWxhgI1O9jNGFbARdtuPSmEjC5PTk8Rv40JScU_gKzUuNFhM_rKxjuXMCMEFwczeJ53aNYVgkoXmy25fEQQ4pcyKnEeHu3XtJC9CJpFozzf55ArCQmnNUCVHp0i-oumb_JzMxNTGtMkDSPb8ECm30yif84mEbfNUBmThmB09-TcWwUZ8BiswpL82iTZ4J3ty3gBn0VbSaTMue86cOP2wmH2q-FUSOXLctOBG3iE0Vaf3QpyNrRmRToFAdy4cLU_GIOFHzAc7vxMKNKYHauFbrGzjUD6kbDhRXPCMU6G1670Whh3hDrWEOKC_EjtZJ2TAiiFbUtZzYfg9rFj7HMxAwmr5Cr8jRbflax9gOQl1enqfDbzpqMTjyqUlKW5VhwBl9z5CCQ-DiQE_TBaZEjFPlWb8Btel5Mu8rt6q3_O4xmH0wHyVWRT2OS2X51GoE2roVqx6kQZIrKoRnW9yyNPF82oQMV4YycBS_1pAz_n-N-MgOC_0pvgY767d6zqRmbtwoBc0ya4uW6nIWnaYWXUQ48F82mVmdjeYmtou57GSYH08CmWc3jggbxvdiNHuMgfhJ_0qP-fOilhgD8zymckfofL6h4MFw_uIWlMsgMfYsPKqnDhEGWSU7iXNqE5dKCyuppCIF12ZY2JQqUOL8WHaajQJ7Aofecqo2uM8SfQrqqrqtoS45mu23kLiiBEKs5xwKxsshyhTUPB7T9G2Ye6HVW8HYTh8Lmznacq3e64jgnEjRL943-F2Ju0eszKmADaDJs60gPHPqDoSjFGbfts_616lAAM5E_lY3shVYMYmAwxFSGcTkiOR4LbM6FKuTuLnjbEQRpjZsienpADXEI6EuXTmvxZlpNJFu8kYitcwV6Kv9wKqx1l-TbiazYuzdBVLIYvPJTv5ovYw_NZ5vtVqrau8i6IutW5ibJGYPjqVIco5EDtLIS6YeMCEZUC-RooIODHOSMjuAi0uqfHFqXk4CWA9EAf9pOfD8XHslsW_DSamxza3REqWUMvMDU6tCzMQzv-_T9fpJZUaQWg1r9_QDWsUBNIvP_mj4UTRQxvKqOmQeEhAHfnnThbFnOP-oryG1CFfO02BVYzXENTA1ozS-WDGHjf98T45GtNg_kncC0QPFUahfCfx1EYco7XNj_8luBbNx7AOoe2xeLxAE_NF5q0aqz6QV8RHMRV4k5vY9-4N4yUmOx6Ffs6-COlLDnVp3ZIN0RpMAher1J_x4DruzLXOhcXZQvwjblzBqRgAcE_AFhVoyZj-k_oxf6A-ZlVBQU52G9-ImjYlRGqrs_FSAjCyOzy84cYulRfc16fS2LmoG2dTAShVzv57JeFMVvqvlJlQeJgkWiTMN-TL5IW2RRhUr45S_aACJUrWe1nC7QlUfsjfpomSiPp3l-ntT7j6aO4gEHl-i7sjj4U-ebEZdJhQ",
+   "algorithm": "ml-dsa-44"
+  }
+ },
+ {
+  "case": "rotated, provisional",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_stage": "pph-id:2:managed_identity_ml_dsa_44_stage:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:FFAQK_ogzsAcdyuX8fQQEcqzPz6mU1xwOL67fzV3_yA",
+   "managed_identity_rotation_intent": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo",
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:YgOay-mIj9Zg7qBN_9QRST2gXG6GWfoSO3aZoM7kU-4",
+   "managed_identity_rotation_legacy": "pph-id:2:ed25519:01961ad7-a7c1-7000-8000-0123456789ab:pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_identity_rotation_primary": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo:primary:RbephsXny8KCCnK7oO6bwZWEC9leuF84ppzkdJUCTmI"
+  },
+  "expected": {
+   "state": "ready",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "public_key": "ml-dsa-44:yVsOIAZOfa6XiLYs_RRhm9rZh6CARrq21Mg3OZZc9TsHzs1knqlW4PDh2ehS-34OSNGtlVnBSI0tLDtn3nq1OGkZJKk3uIRwVFO-RO0ibEXa9OHYkaKH_cxKpN25KC0VEbQn3xUs6LQrxNy6olP1wVE2AiFM5q2nE1zW-N4CK8EWwqFeRDdxf6e8hM1SnnmQmaQVzohZSxLlJQhry0wm9gHe6HnLIqm7uAKbg32B2M09paOczdr9wSOXDVOaxHJjJWyB3rI7MFa02TbHU75GuDdzNSv-TG6KYayZPFcCOQWujs_xQz5br5JhqvNXixyWxhgI1O9jNGFbARdtuPSmEjC5PTk8Rv40JScU_gKzUuNFhM_rKxjuXMCMEFwczeJ53aNYVgkoXmy25fEQQ4pcyKnEeHu3XtJC9CJpFozzf55ArCQmnNUCVHp0i-oumb_JzMxNTGtMkDSPb8ECm30yif84mEbfNUBmThmB09-TcWwUZ8BiswpL82iTZ4J3ty3gBn0VbSaTMue86cOP2wmH2q-FUSOXLctOBG3iE0Vaf3QpyNrRmRToFAdy4cLU_GIOFHzAc7vxMKNKYHauFbrGzjUD6kbDhRXPCMU6G1670Whh3hDrWEOKC_EjtZJ2TAiiFbUtZzYfg9rFj7HMxAwmr5Cr8jRbflax9gOQl1enqfDbzpqMTjyqUlKW5VhwBl9z5CCQ-DiQE_TBaZEjFPlWb8Btel5Mu8rt6q3_O4xmH0wHyVWRT2OS2X51GoE2roVqx6kQZIrKoRnW9yyNPF82oQMV4YycBS_1pAz_n-N-MgOC_0pvgY767d6zqRmbtwoBc0ya4uW6nIWnaYWXUQ48F82mVmdjeYmtou57GSYH08CmWc3jggbxvdiNHuMgfhJ_0qP-fOilhgD8zymckfofL6h4MFw_uIWlMsgMfYsPKqnDhEGWSU7iXNqE5dKCyuppCIF12ZY2JQqUOL8WHaajQJ7Aofecqo2uM8SfQrqqrqtoS45mu23kLiiBEKs5xwKxsshyhTUPB7T9G2Ye6HVW8HYTh8Lmznacq3e64jgnEjRL943-F2Ju0eszKmADaDJs60gPHPqDoSjFGbfts_616lAAM5E_lY3shVYMYmAwxFSGcTkiOR4LbM6FKuTuLnjbEQRpjZsienpADXEI6EuXTmvxZlpNJFu8kYitcwV6Kv9wKqx1l-TbiazYuzdBVLIYvPJTv5ovYw_NZ5vtVqrau8i6IutW5ibJGYPjqVIco5EDtLIS6YeMCEZUC-RooIODHOSMjuAi0uqfHFqXk4CWA9EAf9pOfD8XHslsW_DSamxza3REqWUMvMDU6tCzMQzv-_T9fpJZUaQWg1r9_QDWsUBNIvP_mj4UTRQxvKqOmQeEhAHfnnThbFnOP-oryG1CFfO02BVYzXENTA1ozS-WDGHjf98T45GtNg_kncC0QPFUahfCfx1EYco7XNj_8luBbNx7AOoe2xeLxAE_NF5q0aqz6QV8RHMRV4k5vY9-4N4yUmOx6Ffs6-COlLDnVp3ZIN0RpMAher1J_x4DruzLXOhcXZQvwjblzBqRgAcE_AFhVoyZj-k_oxf6A-ZlVBQU52G9-ImjYlRGqrs_FSAjCyOzy84cYulRfc16fS2LmoG2dTAShVzv57JeFMVvqvlJlQeJgkWiTMN-TL5IW2RRhUr45S_aACJUrWe1nC7QlUfsjfpomSiPp3l-ntT7j6aO4gEHl-i7sjj4U-ebEZdJhQ",
+   "algorithm": "ml-dsa-44"
+  }
+ },
+ {
+  "case": "rotated, provisional, without a kept key",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_stage": "pph-id:2:managed_identity_ml_dsa_44_stage:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:FFAQK_ogzsAcdyuX8fQQEcqzPz6mU1xwOL67fzV3_yA",
+   "managed_identity_rotation_intent": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo",
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:YgOay-mIj9Zg7qBN_9QRST2gXG6GWfoSO3aZoM7kU-4",
+   "managed_identity_rotation_primary": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo:primary:RbephsXny8KCCnK7oO6bwZWEC9leuF84ppzkdJUCTmI"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "rotated, with a wrong approval",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_stage": "pph-id:2:managed_identity_ml_dsa_44_stage:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:FFAQK_ogzsAcdyuX8fQQEcqzPz6mU1xwOL67fzV3_yA",
+   "managed_identity_rotation_intent": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo",
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:YgOay-mIj9Zg7qBN_9QRST2gXG6GWfoSO3aZoM7kU-4",
+   "managed_identity_rotation_legacy": "pph-id:2:ed25519:01961ad7-a7c1-7000-8000-0123456789ab:pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_identity_rotation_primary": "unknown"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "rotated, with a wrong commit",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_rotation_intent": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo",
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:YgOay-mIj9Zg7qBN_9QRST2gXG6GWfoSO3aZoM7kU-4",
+   "managed_identity_rotation_committed": "unknown"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "rotated, without a marker",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:YgOay-mIj9Zg7qBN_9QRST2gXG6GWfoSO3aZoM7kU-4",
+   "managed_identity_rotation_committed": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "rotated, with a wrong marker",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_rotation_intent": "unknown",
+   "managed_identity_ml_dsa_44_active": "pph-id:2:managed_identity_ml_dsa_44_active:ml-dsa-44:01961ad7-a7c1-7000-8000-0123456789ab:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI:YgOay-mIj9Zg7qBN_9QRST2gXG6GWfoSO3aZoM7kU-4",
+   "managed_identity_rotation_committed": "pph-rotate:1:0KVHPJVzVVyAI1_6mu5WI2Lp1CkmiTFRCFcfkstABNo"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "legacy without managed_device_private_key",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "legacy without managed_device_public_key",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_identity_binding": "NHpC1DpCmj9gaLdwKdMpHbDmFgr3gDsk9zOOQ_BJ2Bw"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "legacy without managed_identity_binding",
+  "saved": {
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+   "managed_device_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "only managed_device_private_key",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_private_key": "kept"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "only managed_device_public_key",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_device_public_key": "kept"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "only managed_identity_binding",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "managed_identity_binding": "kept"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "only openrouter_managed_api_key",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "openrouter_managed_api_key": "kept"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "only openrouter_managed_user_id",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "openrouter_managed_user_id": "kept"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "only openrouter_managed_user_installation_id",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "openrouter_managed_user_installation_id": "kept"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ },
+ {
+  "case": "only openrouter_managed_qq_api_key",
+  "saved": {
+   "installation_id": "",
+   "pending_installation_id": null,
+   "other_traces": false
+  },
+  "secrets": {
+   "openrouter_managed_qq_api_key": "kept"
+  },
+  "expected": {
+   "state": "needs_recovery"
+  }
+ }
+]

@@ -10,9 +10,8 @@ import math
 import shutil
 import statistics
 import time
+from dataclasses import dataclass
 from pathlib import Path
-
-from puripuly_heart.core.photo.image import PreparedPhoto, send_size
 
 WORKING_MAX_SIZE = (1920, 1080)
 LEDGER_PATH = Path("capture") / "ledger.jsonl"
@@ -36,6 +35,13 @@ _RATE_KEYS = frozenset(
         "source",
     }
 )
+
+
+@dataclass(frozen=True, slots=True)
+class SendPhoto:
+    jpeg_base64: str
+    size: tuple[int, int]
+    send_size: tuple[int, int]
 
 
 def read_json(path: Path):
@@ -93,7 +99,7 @@ def working_size(width: int, height: int, max_size: tuple[int, int] = WORKING_MA
 
 
 def send_geometry(width: int, height: int) -> dict:
-    send_width, send_height = send_size(width, height)
+    send_width, send_height = (720, 1280) if height > width else (1280, 720)
     scale, fitted_width, fitted_height = fit_dimensions(width, height, send_width, send_height)
     return {
         "width": width,
@@ -108,21 +114,7 @@ def send_geometry(width: int, height: int) -> dict:
     }
 
 
-def prepared_for_geometry(source_path: Path, width: int, height: int) -> PreparedPhoto:
-    geometry = send_geometry(width, height)
-    return PreparedPhoto(
-        jpeg_base64="",
-        source_path=Path(source_path),
-        source_width=width,
-        source_height=height,
-        scale=geometry["scale"],
-        offset_x=geometry["offset_x"],
-        offset_y=geometry["offset_y"],
-        preparation_ms=0.0,
-    )
-
-
-def prepare_capture_photo(source_path: Path, width: int, height: int) -> PreparedPhoto:
+def prepare_capture_photo(source_path: Path, width: int, height: int) -> SendPhoto:
     from PIL import Image
 
     geometry = send_geometry(width, height)
@@ -147,19 +139,14 @@ def prepare_capture_photo(source_path: Path, width: int, height: int) -> Prepare
             canvas.paste(fitted, (geometry["offset_x"], geometry["offset_y"]))
     output = io.BytesIO()
     canvas.save(output, format="JPEG", quality=85)
-    return PreparedPhoto(
+    return SendPhoto(
         jpeg_base64=base64.b64encode(output.getvalue()).decode("ascii"),
-        source_path=Path(source_path),
-        source_width=width,
-        source_height=height,
-        scale=geometry["scale"],
-        offset_x=geometry["offset_x"],
-        offset_y=geometry["offset_y"],
-        preparation_ms=0.0,
+        size=(width, height),
+        send_size=(geometry["send_width"], geometry["send_height"]),
     )
 
 
-def prepared_jpeg_sha256(prepared: PreparedPhoto) -> str:
+def prepared_jpeg_sha256(prepared: SendPhoto) -> str:
     return hashlib.sha256(base64.b64decode(prepared.jpeg_base64, validate=True)).hexdigest()
 
 

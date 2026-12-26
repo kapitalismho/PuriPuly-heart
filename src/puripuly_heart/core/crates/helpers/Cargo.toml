@@ -1,0 +1,39 @@
+[package]
+name = "puripuly-helpers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-base.workspace = true
+puripuly-network.workspace = true
+puripuly-settings.workspace = true
+clipboard-win = "5"
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+log.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+url = "2"
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_DataExchange",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
+] }
+tokio = { workspace = true, features = ["test-util"] }

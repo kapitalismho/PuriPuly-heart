@@ -1,3 +1,9 @@
+"""Replay the app's local Gemma requests on two GPU backends of llama.cpp, side by side.
+
+The launch arguments, request bodies, prompt and model hashes come from protocol/values, where the
+tests of the Rust core hold the shipped app to them.
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -8,11 +14,11 @@ import json
 import os
 import platform
 import re
+import socket
 import statistics
 import subprocess
 import sys
 import tempfile
-from dataclasses import asdict, replace
 from pathlib import Path
 from time import perf_counter
 
@@ -20,27 +26,23 @@ import httpx
 import psutil
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "src")]
+sys.path.insert(0, str(ROOT))
 
 from benchmarks.asr.resources import ResourceSampler, display_drivers, sha256
-from puripuly_heart.config.prompts import resolve_system_prompt
-from puripuly_heart.core.gpu_devices import managed_process_environment
-from puripuly_heart.core.local_translation.assets import e4b_gemma_spec, gemma_26b_spec
-from puripuly_heart.core.local_translation.devices import parse_llama_list_devices
-from puripuly_heart.core.local_translation.runtime import (
-    _allocate_loopback_port,
-    validate_gemma_runtime_version,
+
+VALUES = ROOT / "protocol/values"
+GEMMA = json.loads((VALUES / "gemma/decisions.json").read_text(encoding="utf-8"))
+PROMPTS = json.loads((VALUES / "gemma/prompts.json").read_text(encoding="utf-8"))
+CATALOG = json.loads((VALUES / "models/catalog.json").read_text(encoding="utf-8"))
+WARM_UP, TRANSLATE = (r["body"] for r in GEMMA["requests"] if r["path"] == "/completion")
+BUILD, COMMIT = next(
+    found.groups()
+    for version in GEMMA["versions"]
+    if version["fits"]
+    and (found := re.search(r"build (\d+), commit ([0-9a-f]{40})\)", version["text"]))
 )
-from puripuly_heart.core.local_translation.runtime_profile import (
-    GEMMA_RUNTIME_PROFILE_VERSION,
-    LLAMA_CPP_BUILD,
-    LLAMA_CPP_COMMIT,
-    build_gemma_server_command,
-)
-from puripuly_heart.core.orchestrator.translation_request import render_translation_system_prompt
-from puripuly_heart.providers.llm.error_details import LLMResponseError
-from puripuly_heart.providers.llm.managed_gemma import HttpxManagedGemmaTransport
-from puripuly_heart.providers.llm.messages import build_translation_user_message
+VERSION = re.compile(r"^version: \S+ \(build (\d{1,9}), commit ([0-9a-f]{9,40})\)\r?$", re.M)
+DEVICE = re.compile(r"((?:Vulkan|CUDA)\d+)\s*:\s*(.+?)(?:\s*\([^)]*\))?", re.I)
 
 
 def host():
@@ -187,8 +189,19 @@ async def sample_gpu(gpu, process, result):
 
 
 def environment(server):
-    env = managed_process_environment(server)
-    if os.name != "nt":
+    excluded = {"HF_TOKEN", "GGML_BACKEND_PATH"}
+    if os.name == "nt":
+        excluded |= {"APPDATA", "PROGRAMDATA", "PATH"}
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.upper().startswith(("LLAMA_ARG_", "CUDA_", "GGML_CUDA_", "GGML_VK_"))
+        and name.upper() not in excluded
+    }
+    if os.name == "nt":
+        system = Path(os.environ["SystemRoot"])
+        env["PATH"] = os.pathsep.join(map(str, (server.parent, system / "System32", system)))
+    else:
         env["CUDA_DISABLE_PTX_JIT"] = "1"
         env["LD_LIBRARY_PATH"] = os.pathsep.join(
             filter(None, (str(server.parent), env.get("LD_LIBRARY_PATH")))
@@ -196,29 +209,78 @@ def environment(server):
     return env
 
 
-async def probe(server, backend, gpu):
-    await validate_gemma_runtime_version(server)
-    probe = subprocess.run(
-        [server, "--list-devices"],
+def ask_server(server, question):
+    answer = subprocess.run(
+        [server, question],
         env=environment(server),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         encoding="utf-8",
         errors="replace",
         timeout=30,
+        check=True,
     )
-    devices = [
-        d
-        for d in parse_llama_list_devices(probe.stdout)
-        if d.device_id.startswith(backend) and gpu.casefold() in d.display_name.casefold()
-    ]
-    if probe.returncode or len(devices) != 1:
-        raise RuntimeError(f"Expected one {backend} device matching {gpu}: {probe.stdout}")
-    device = devices[0]
+    return answer.stdout
+
+
+def probe(server, backend, gpu):
+    version = VERSION.search(text := ask_server(server, "--version"))
+    if not version or version[1] != BUILD or not COMMIT.startswith(version[2]):
+        raise RuntimeError(f"Expected llama.cpp build {BUILD} ({COMMIT}): {text}")
+    listing = ask_server(server, "--list-devices")
+    found = filter(None, (DEVICE.fullmatch(line.strip()) for line in listing.splitlines()))
+    names = {
+        device: name
+        for device, name in (match.groups() for match in found)
+        if device.startswith(backend) and gpu.casefold() in name.casefold()
+    }
+    if len(names) != 1:
+        raise RuntimeError(f"Expected one {backend} device matching {gpu}: {listing}")
+    ((device, name),) = names.items()
+    return {"device": device, "name": name, "server_sha256": sha256(server)}
+
+
+def server_command(server, model, path, device, port):
+    launch = next(
+        launch["command"]
+        for launch in GEMMA["launches"]
+        if launch["model"] == model and launch["route"] == "vulkan"
+    )
+    cache = launch.index("--slot-save-path")
+    command = [str(server), *launch[1:cache], *launch[cache + 2 :], "--verbosity", "4"]
+    for option, value in (("--model", path), ("--device", device), ("--port", port)):
+        command[command.index(option) + 1] = str(value)
+    return command
+
+
+async def wait_until_ready(client):
+    while True:
+        try:
+            if (await client.get("/health")).status_code == 200:
+                return
+        except httpx.TransportError:
+            pass
+        await asyncio.sleep(0.15)
+
+
+async def complete(client, body, slot, prompt, message):
+    messages = [{"role": "system", "content": prompt}, {"role": "user", "content": message}]
+    question = {"messages": messages, "add_generation_prompt": True}
+    templated = (await client.post("/apply-template", json=question)).raise_for_status().json()
+    asked = {**body, "prompt": templated["prompt"], "id_slot": slot}
+    return (await client.post("/completion", json=asked)).raise_for_status().json()
+
+
+def metrics(timings):
     return {
-        "device": device.device_id,
-        "name": device.display_name,
-        "server_sha256": sha256(server),
+        "prompt_tokens": timings["prompt_n"],
+        "cached_prompt_tokens": timings.get("cache_n"),
+        "completion_tokens": timings["predicted_n"],
+        "prompt_ms": timings["prompt_ms"],
+        "generation_ms": timings["predicted_ms"],
+        "generation_tps": timings["predicted_per_second"],
+        "drafted_tokens": timings.get("draft_n"),
+        "accepted_tokens": timings.get("draft_n_accepted"),
     }
 
 
@@ -226,22 +288,20 @@ def elapsed(start):
     return round((perf_counter() - start) * 1000, 3)
 
 
-async def replay(transport, prompt, turns, result):
+async def replay(client, prompt, turns, result):
     async def request(turn, slot, batch):
         start = perf_counter()
-        response = await transport.translate(
-            system_prompt=prompt,
-            user_message=build_translation_user_message(text=turn["reference"], context=""),
-            slot_id=slot,
-        )
+        message = f"<input>\n{turn['reference']}\n</input>"
+        answer = await complete(client, TRANSLATE, slot, prompt, message)
+        text = answer["content"].strip()
         return {
             "elapsed_ms": elapsed(start),
             "batch_start_ms": round((start - batch) * 1000, 3),
             "slot": slot,
             "turn": turn["id"],
-            "output": response.text,
-            "check_output": not re.search("[가-힣]", response.text) or "<input>" in response.text,
-            **asdict(response.metrics),
+            "output": text,
+            "check_output": not re.search("[A-Za-z]", text) or bool(re.search("[가-힣<]", text)),
+            **metrics(answer["timings"]),
         }
 
     for mode, count in (("ordinary", 1), ("dual", 2)):
@@ -260,18 +320,14 @@ async def replay(transport, prompt, turns, result):
         result[mode]["median_ms"] = statistics.median(row["elapsed_ms"] for row in rows)
 
 
-async def trial(server, device, path, spec, prompt, turns, gpu, result):
-    port = _allocate_loopback_port()
-    command = build_gemma_server_command(
-        executable=server,
-        install_dir=path.parent,
-        spec=replace(spec, model_filename=path.name),
-        backend="gpu",
-        device=device,
-        port=port,
-    ) + ("--verbosity", "4")
+async def trial(server, device, path, model, prompt, turns, gpu, result):
+    with socket.create_server(("127.0.0.1", 0)) as reserved:
+        port = reserved.getsockname()[1]
+    command = server_command(server, model, path, device, port)
     result["profile"] = [path.name if arg == str(path) else arg for arg in command[1:]]
-    transport = HttpxManagedGemmaTransport(f"http://127.0.0.1:{port}")
+    client = httpx.AsyncClient(
+        base_url=f"http://127.0.0.1:{port}", timeout=httpx.Timeout(5, read=120), trust_env=False
+    )
     with tempfile.TemporaryFile() as log:
         start = perf_counter()
         process = await asyncio.create_subprocess_exec(
@@ -281,7 +337,7 @@ async def trial(server, device, path, spec, prompt, turns, gpu, result):
         sampler = ResourceSampler(worker_pid=(lambda: process.pid) if gpu is None else None)
         vram = {}
         monitor = asyncio.create_task(sample_gpu(gpu, process, vram)) if gpu is not None else None
-        ready = asyncio.create_task(transport.wait_until_ready(timeout_s=180))
+        ready = asyncio.create_task(asyncio.wait_for(wait_until_ready(client), 180))
         exited = asyncio.create_task(process.wait())
         try:
             await asyncio.wait((ready, exited), return_when=asyncio.FIRST_COMPLETED)
@@ -290,9 +346,9 @@ async def trial(server, device, path, spec, prompt, turns, gpu, result):
             await ready
             result["health_ms"] = elapsed(start)
             for slot in (0, 1):
-                await transport.prepare_prefix(system_prompt=prompt, slot_id=slot)
+                await complete(client, WARM_UP, slot, prompt, " ")
             result["ready_with_prefixes_ms"] = elapsed(start)
-            await replay(transport, prompt, turns, result)
+            await replay(client, prompt, turns, result)
         finally:
             ready.cancel()
             if process.returncode is None:
@@ -303,7 +359,7 @@ async def trial(server, device, path, spec, prompt, turns, gpu, result):
                     process.kill()
             await exited
             await asyncio.gather(ready, return_exceptions=True)
-            await transport.close()
+            await client.aclose()
             memory = sampler.close()
             result["server_peak_rss_bytes"] = sampler.peaks.get(process.pid)
             result["resource_errors"] = memory["resource_errors"]
@@ -342,51 +398,54 @@ async def compare(args, report):
         servers["CUDA"] = args.cuda
     report.update(
         host=host(),
-        build=LLAMA_CPP_BUILD,
-        commit=LLAMA_CPP_COMMIT,
-        profile=GEMMA_RUNTIME_PROFILE_VERSION,
+        build=BUILD,
+        commit=COMMIT,
         backends={},
         runs=[],
     )
     gpu = pod_gpu(args.cuda, report["host"]) if os.name != "nt" else None
     for backend, server in servers.items():
-        report["backends"][backend] = await probe(server, backend, args.gpu)
+        report["backends"][backend] = probe(server, backend, args.gpu)
     names = {d["name"] for d in report["backends"].values()}
     if len(names) != 1 or (gpu is not None and report["host"]["gpu"] not in names):
         raise RuntimeError("Device names disagree; cannot establish a same-GPU comparison")
     if args.preflight:
         return
-    prompt = render_translation_system_prompt(
-        resolve_system_prompt(None), source_language="en", target_language="ko"
+    prompt = next(
+        p["system"]
+        for p in PROMPTS
+        if (p["prompt"], p["source"], p["target"], p["channel"]) == (None, "ko", "en", "self")
     )
-    corpus = json.loads((ROOT / "benchmarks/asr/inputs/replay-en.json").read_text(encoding="utf-8"))
+    corpus = json.loads((ROOT / "benchmarks/asr/inputs/replay-ko.json").read_text(encoding="utf-8"))
     turns = [t for t in corpus["turns"] if 4 <= len(t["reference"].split()) <= 25][:12]
     report.update(
-        language_pair="en->ko",
+        language_pair="ko->en",
         prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest(),
         inputs={t["id"]: t["reference"] for t in turns},
         models={},
     )
     pci = report["host"].get("pci")
-    for spec, path in ((e4b_gemma_spec(), args.e4b), (gemma_26b_spec(), args.model_26b)):
-        asset = next(a for a in spec.assets if a.filename == spec.model_filename)
-        if path.stat().st_size != asset.size_bytes or sha256(path) != asset.sha256:
-            raise ValueError(f"Model does not match pinned {spec.model_filename}")
-        report["models"][spec.model_id] = {"revision": spec.revision, **asdict(asset)}
+    for model, path in (("e4b", args.e4b), ("26b", args.model_26b)):
+        name = f"gemma-4-{model}-"
+        pinned = next(known for known in CATALOG["models"] if known["id"].startswith(name))
+        asset = pinned["files"][0]
+        if path.stat().st_size != asset["bytes"] or sha256(path) != asset["sha256"]:
+            raise ValueError(f"Model does not match pinned {asset['path']}")
+        report["models"][pinned["id"]] = asset
         for backend, server in servers.items():
-            result = {"backend": backend, "model": spec.model_id}
+            result = {"backend": backend, "model": pinned["id"]}
             report["runs"].append(result)
             device = report["backends"][backend]["device"]
-            print(f"{spec.model_id} {device}", flush=True)
+            print(f"{pinned['id']} {device}", flush=True)
             try:
-                await trial(server, device, path, spec, prompt, turns, gpu, result)
+                await trial(server, device, path, model, prompt, turns, gpu, result)
                 if result["actual_gpu"] not in names:
                     raise RuntimeError("Server and preflight GPU names disagree")
                 if result["pci"] != "unknown id":
                     pci = pci or result["pci"]
                     if pci != result["pci"]:
                         raise RuntimeError("Different PCI devices; discard this comparison")
-            except (RuntimeError, OSError, httpx.HTTPError, LLMResponseError) as error:
+            except (RuntimeError, OSError, httpx.HTTPError) as error:
                 result["error"] = f"{type(error).__name__}: {error}"
             save(args, report)
 

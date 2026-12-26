@@ -1,0 +1,677 @@
+[
+ {
+  "pending": null,
+  "claims": [],
+  "selected": null,
+  "key": "usable",
+  "trial": "claimed"
+ },
+ {
+  "pending": null,
+  "claims": [],
+  "selected": null,
+  "key": "missing",
+  "trial": "not_claimed"
+ },
+ {
+  "pending": null,
+  "claims": [],
+  "selected": null,
+  "key": "unreadable",
+  "trial": "unknown"
+ },
+ {
+  "pending": null,
+  "claims": [],
+  "selected": "discord",
+  "key": "usable",
+  "trial": "active"
+ },
+ {
+  "pending": null,
+  "claims": [],
+  "selected": "discord",
+  "key": "missing",
+  "trial": "not_claimed"
+ },
+ {
+  "pending": null,
+  "claims": [],
+  "selected": "discord",
+  "key": "unreadable",
+  "trial": "unknown"
+ },
+ {
+  "pending": null,
+  "claims": [],
+  "selected": "qq",
+  "key": "usable",
+  "trial": "active"
+ },
+ {
+  "pending": null,
+  "claims": [],
+  "selected": "qq",
+  "key": "missing",
+  "trial": "not_claimed"
+ },
+ {
+  "pending": null,
+  "claims": [],
+  "selected": "qq",
+  "key": "unreadable",
+  "trial": "unknown"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "discord"
+  ],
+  "selected": null,
+  "key": "usable",
+  "trial": "claimed"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "discord"
+  ],
+  "selected": null,
+  "key": "missing",
+  "trial": "claimed"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "discord"
+  ],
+  "selected": null,
+  "key": "unreadable",
+  "trial": "claimed"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "discord"
+  ],
+  "selected": "discord",
+  "key": "usable",
+  "trial": "active"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "discord"
+  ],
+  "selected": "discord",
+  "key": "missing",
+  "trial": "claimed_without_key"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "discord"
+  ],
+  "selected": "discord",
+  "key": "unreadable",
+  "trial": "unknown"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "discord"
+  ],
+  "selected": "qq",
+  "key": "usable",
+  "trial": "blocked_by_other_sign_in"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "discord"
+  ],
+  "selected": "qq",
+  "key": "missing",
+  "trial": "blocked_by_other_sign_in"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "discord"
+  ],
+  "selected": "qq",
+  "key": "unreadable",
+  "trial": "blocked_by_other_sign_in"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "qq"
+  ],
+  "selected": null,
+  "key": "usable",
+  "trial": "claimed"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "qq"
+  ],
+  "selected": null,
+  "key": "missing",
+  "trial": "claimed"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "qq"
+  ],
+  "selected": null,
+  "key": "unreadable",
+  "trial": "claimed"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "qq"
+  ],
+  "selected": "discord",
+  "key": "usable",
+  "trial": "blocked_by_other_sign_in"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "qq"
+  ],
+  "selected": "discord",
+  "key": "missing",
+  "trial": "blocked_by_other_sign_in"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "qq"
+  ],
+  "selected": "discord",
+  "key": "unreadable",
+  "trial": "blocked_by_other_sign_in"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "qq"
+  ],
+  "selected": "qq",
+  "key": "usable",
+  "trial": "active"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "qq"
+  ],
+  "selected": "qq",
+  "key": "missing",
+  "trial": "claimed_without_key"
+ },
+ {
+  "pending": null,
+  "claims": [
+   "qq"
+  ],
+  "selected": "qq",
+  "key": "unreadable",
+  "trial": "unknown"
+ },
+ {
+  "pending": "operation",
+  "claims": [],
+  "selected": null,
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [],
+  "selected": null,
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [],
+  "selected": null,
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [],
+  "selected": "discord",
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [],
+  "selected": "discord",
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [],
+  "selected": "discord",
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [],
+  "selected": "qq",
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [],
+  "selected": "qq",
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [],
+  "selected": "qq",
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "discord"
+  ],
+  "selected": null,
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "discord"
+  ],
+  "selected": null,
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "discord"
+  ],
+  "selected": null,
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "discord"
+  ],
+  "selected": "discord",
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "discord"
+  ],
+  "selected": "discord",
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "discord"
+  ],
+  "selected": "discord",
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "discord"
+  ],
+  "selected": "qq",
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "discord"
+  ],
+  "selected": "qq",
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "discord"
+  ],
+  "selected": "qq",
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "qq"
+  ],
+  "selected": null,
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "qq"
+  ],
+  "selected": null,
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "qq"
+  ],
+  "selected": null,
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "qq"
+  ],
+  "selected": "discord",
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "qq"
+  ],
+  "selected": "discord",
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "qq"
+  ],
+  "selected": "discord",
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "qq"
+  ],
+  "selected": "qq",
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "qq"
+  ],
+  "selected": "qq",
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "operation",
+  "claims": [
+   "qq"
+  ],
+  "selected": "qq",
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [],
+  "selected": null,
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [],
+  "selected": null,
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [],
+  "selected": null,
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [],
+  "selected": "discord",
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [],
+  "selected": "discord",
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [],
+  "selected": "discord",
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [],
+  "selected": "qq",
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [],
+  "selected": "qq",
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [],
+  "selected": "qq",
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "discord"
+  ],
+  "selected": null,
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "discord"
+  ],
+  "selected": null,
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "discord"
+  ],
+  "selected": null,
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "discord"
+  ],
+  "selected": "discord",
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "discord"
+  ],
+  "selected": "discord",
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "discord"
+  ],
+  "selected": "discord",
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "discord"
+  ],
+  "selected": "qq",
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "discord"
+  ],
+  "selected": "qq",
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "discord"
+  ],
+  "selected": "qq",
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "qq"
+  ],
+  "selected": null,
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "qq"
+  ],
+  "selected": null,
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "qq"
+  ],
+  "selected": null,
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "qq"
+  ],
+  "selected": "discord",
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "qq"
+  ],
+  "selected": "discord",
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "qq"
+  ],
+  "selected": "discord",
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "qq"
+  ],
+  "selected": "qq",
+  "key": "usable",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "qq"
+  ],
+  "selected": "qq",
+  "key": "missing",
+  "trial": "sign_in_pending"
+ },
+ {
+  "pending": "acknowledgement",
+  "claims": [
+   "qq"
+  ],
+  "selected": "qq",
+  "key": "unreadable",
+  "trial": "sign_in_pending"
+ }
+]

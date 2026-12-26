@@ -1,0 +1,27 @@
+[package]
+name = "puripuly-rehearse"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-base.workspace = true
+puripuly-catalog.workspace = true
+puripuly-messages.workspace = true
+puripuly-network.workspace = true
+puripuly-puri.workspace = true
+puripuly-relay.workspace = true
+puripuly-secrets.workspace = true
+puripuly-settings.workspace = true
+puripuly-view.workspace = true
+clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+url = "2"
+uuid.workspace = true

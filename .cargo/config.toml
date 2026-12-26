@@ -1,5 +1,2 @@
-[build]
-target-dir = "target"
-
 [env]
 CXXFLAGS_x86_64_pc_windows_msvc = { value = "/utf-8", force = true }

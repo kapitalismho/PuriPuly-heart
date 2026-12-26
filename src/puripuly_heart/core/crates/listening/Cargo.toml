@@ -1,0 +1,33 @@
+[package]
+name = "puripuly-listening"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-audio.workspace = true
+puripuly-base.workspace = true
+puripuly-direct.workspace = true
+puripuly-local.workspace = true
+puripuly-models.workspace = true
+puripuly-network.workspace = true
+puripuly-recognition.workspace = true
+puripuly-secrets.workspace = true
+puripuly-services.workspace = true
+puripuly-settings.workspace = true
+puripuly-speech.workspace = true
+log.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+hound = "3.5"
+puripuly-recognition = { workspace = true, features = ["stand-in"] }
+anyhow.workspace = true
+quint-connect = "=0.1.2"
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true

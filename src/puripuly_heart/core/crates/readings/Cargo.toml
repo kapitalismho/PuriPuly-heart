@@ -1,0 +1,32 @@
+[package]
+name = "puripuly-readings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-base.workspace = true
+puripuly-network.workspace = true
+flate2 = "1"
+log.workspace = true
+lru = "0.16"
+pinyin = { version = "0.11", default-features = false, features = ["with_tone"] }
+reqwest = { version = "0.13", default-features = false }
+serde.workspace = true
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util = { version = "0.7", default-features = false }
+unicode-script = "0.5"
+unicode-segmentation = "1"
+vibrato = { version = "0.5", default-features = false }
+
+[dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json.workspace = true
+tempfile.workspace = true

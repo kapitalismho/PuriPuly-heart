@@ -9,13 +9,10 @@ from time import monotonic
 from typing import Any
 
 import httpx
+from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from puripuly_heart.app.services.chatgpt_account import ChatGptAccountOwner
-from puripuly_heart.core import network_clients
-from puripuly_heart.core.chatgpt.oauth import ChatGptAuthError, ChatGptReauthRequired
-from puripuly_heart.core.chatgpt.session import ChatGptSession
-from puripuly_heart.core.storage.secrets import KeyringSecretStore
+from .chatgpt import AuthError, ChatGpt
 
 USER_MODEL = "gpt-6.1-terra"
 USER_EFFORT = "medium"
@@ -25,7 +22,6 @@ _MODELS = {"user": (USER_MODEL, USER_EFFORT), "judge": (JUDGE_MODEL, JUDGE_EFFOR
 _ROLE_TIMEOUTS = {"user": 180, "judge": 300}
 _HTTP_URL = "https://api.openai.com/v1/responses"
 _WS_URL = "wss://api.openai.com/v1/responses"
-_BENCHMARK_KEYRING_SERVICE = "puripuly-heart-agent-simulator"
 _AUTH_FAILURE_CODES = {
     "invalid_grant",
     "invalid_refresh_token",
@@ -60,20 +56,6 @@ _ACCESS_CODES = {
     "model_not_found",
     "insufficient_quota",
     "rate_limit_exceeded",
-}
-_SIGN_IN_CODES = {
-    "cancelled",
-    "timeout",
-    "access_denied",
-    "authorization_failed",
-    "plan_scope_missing",
-    "loopback_unavailable",
-    "network_error",
-    "in_progress",
-    "invalid_id_token",
-    "registration_incomplete",
-    "state_mismatch",
-    "client_mismatch",
 }
 _SUBSCRIPTION_DENIAL_CODES = _ACCESS_CODES | {
     "subscription_unavailable",
@@ -291,9 +273,7 @@ class SimulatorModels:
         self._preparation_error: str | None = None
         self._prepared = False
         self._closed = False
-        self._store: KeyringSecretStore | None = None
-        self._session: ChatGptSession | None = None
-        self._account: ChatGptAccountOwner | None = None
+        self._chatgpt: ChatGpt | None = None
         self._http: httpx.AsyncClient | None = None
         self._subscription_gate = (
             subscription_gate if subscription_gate is not None else SubscriptionConnectGate()
@@ -323,104 +303,20 @@ class SimulatorModels:
         if not self._prepared:
             self._prepared = True
             if self._sign_in:
-                self._store = KeyringSecretStore(service_name=_BENCHMARK_KEYRING_SERVICE)
-                self._session = ChatGptSession(secret_store=lambda: self._store)
-                self._account = ChatGptAccountOwner(session=self._session)
-                status = self._session.status()
-                if status.signed_in is None:
-                    self._preparation_error = "keyring_unavailable"
-                    self._attempts.append(
-                        {
-                            "access_path": "subscription_ws",
-                            "phase": "sign_in",
-                            "status": "not_available",
-                            "code": "keyring_unavailable",
-                        }
-                    )
-                    raise self._error("keyring_unavailable", {})
-                auth_failure_code = None
-                result = None
-                try:
-                    if self._reauthenticate:
-                        result = await self._account.connect()
-                        succeeded, code = result.succeeded, result.failure_code
-                    elif status.signed_in:
-                        succeeded, code = True, "reused_login"
-                    else:
-                        try:
-                            saved_client_id = self._session.client_id()
-                        except Exception:
-                            self._preparation_error = "keyring_unavailable"
-                            raise
-                        if saved_client_id:
-                            succeeded, code = False, "reauthentication_required"
-                        else:
-                            result = await self._account.connect()
-                            succeeded, code = result.succeeded, result.failure_code
-                except ChatGptAuthError as exc:
-                    succeeded = False
-                    code = (
-                        "reauthentication_required"
-                        if isinstance(exc, ChatGptReauthRequired)
-                        else "authentication_failed"
-                    )
-                    auth_failure_code = (
-                        exc.code if exc.code in _AUTH_FAILURE_CODES else "authentication_failed"
-                    )
-                    if exc.diagnostics and exc.diagnostics.operation in {
-                        "authorization_request",
-                        "credential_store",
-                        "secret_read",
-                        "refresh_store",
-                    }:
-                        self._preparation_error = "keyring_unavailable"
-                    if exc.code not in _AUTH_FAILURE_CODES | _SIGN_IN_CODES:
-                        self._preparation_error = self._preparation_error or "sign_in_failed"
-                except Exception:
-                    succeeded, code = False, "sign_in_failed"
-                    self._preparation_error = self._preparation_error or "sign_in_failed"
-                diagnostics = getattr(result, "diagnostics", None)
-                if code == "credential_store_failed" or (
-                    diagnostics
-                    and diagnostics.operation
-                    in {
-                        "secret_read",
-                        "authorization_request",
-                        "credential_store",
-                    }
-                ):
-                    self._preparation_error = "keyring_unavailable"
-                elif not succeeded and code not in _SIGN_IN_CODES | _AUTH_FAILURE_CODES | {
-                    "reauthentication_required",
-                    "authentication_failed",
-                }:
-                    self._preparation_error = self._preparation_error or "sign_in_failed"
+                self._chatgpt = ChatGpt()
+                code = await self._signed_in(self._chatgpt)
+                succeeded = code in {"reused_login", "signed_in"}
                 self._attempts.append(
                     {
                         "access_path": "subscription_ws",
                         "phase": "sign_in",
                         "status": "available" if succeeded else "not_available",
-                        "code": (
-                            ("reused_login" if code == "reused_login" else "signed_in")
-                            if succeeded
-                            else (
-                                code
-                                if code
-                                in _SIGN_IN_CODES
-                                | _AUTH_FAILURE_CODES
-                                | {
-                                    "reauthentication_required",
-                                    "authentication_failed",
-                                    "credential_store_failed",
-                                }
-                                else "sign_in_failed"
-                            )
-                        ),
-                        **({"auth_failure_code": auth_failure_code} if auth_failure_code else {}),
+                        "code": code,
                     }
                 )
-                if self._preparation_error:
-                    raise self._error(self._preparation_error, {})
+                if code in {"keyring_unavailable", "sign_in_failed"}:
+                    self._preparation_error = code
+                    raise self._error(code, {})
                 if not succeeded:
                     self._subscription_disabled.update(_MODELS)
             else:
@@ -436,6 +332,20 @@ class SimulatorModels:
         if self._subscription_disabled == set(_MODELS) and not self._api_key:
             code = self._attempts[-1]["code"] if self._sign_in else "access_unavailable"
             raise self._error(code, {})
+
+    async def _signed_in(self, chatgpt: ChatGpt) -> str:
+        try:
+            if not self._reauthenticate:
+                if chatgpt.signed_in():
+                    return "reused_login"
+                if chatgpt.registered():
+                    return "reauthentication_required"
+            await chatgpt.sign_in()
+        except AuthError as error:
+            return error.code
+        except Exception:
+            return "sign_in_failed"
+        return "signed_in"
 
     async def probe(self) -> dict:
         schema = {
@@ -606,28 +516,25 @@ class SimulatorModels:
                 code = self._http_code(status)
             except TimeoutError, httpx.TimeoutException:
                 code = "timeout"
-            except ChatGptAuthError as exc:
+            except AuthError as exc:
                 evidence["auth_failure_code"] = (
                     exc.code if exc.code in _AUTH_FAILURE_CODES else "authentication_failed"
                 )
-                if exc.diagnostics and exc.diagnostics.operation in {
-                    "secret_read",
-                    "refresh_store",
-                }:
+                if exc.code == "keyring_unavailable":
                     self._preparation_error = code = "keyring_unavailable"
                 elif exc.code == "refresh_network_error":
                     code = "network_error"
-                elif not isinstance(exc, ChatGptReauthRequired) and (
-                    (exc.status_code is not None and exc.status_code >= 500)
+                elif not exc.sign_in_again and (
+                    (exc.status is not None and exc.status >= 500)
                     or exc.code in {"server_error", "temporarily_unavailable"}
                 ):
                     code = "http_unavailable"
-                    if exc.status_code is not None:
-                        evidence["http_status"] = exc.status_code
+                    if exc.status is not None:
+                        evidence["http_status"] = exc.status
                 else:
                     code = (
                         "reauthentication_required"
-                        if isinstance(exc, ChatGptReauthRequired)
+                        if exc.sign_in_again
                         else "authentication_failed"
                     )
             except httpx.HTTPError, ConnectionClosed, OSError:
@@ -664,7 +571,7 @@ class SimulatorModels:
 
     async def _api(self, body: dict, *, timeout_s: int) -> dict:
         if self._http is None:
-            self._http = network_clients.external_async_client(timeout=None, follow_redirects=False)
+            self._http = httpx.AsyncClient(timeout=None)
         response = await self._http.post(
             _HTTP_URL,
             headers={"Authorization": f"Bearer {self._api_key}"},
@@ -694,15 +601,15 @@ class SimulatorModels:
         return result
 
     async def _subscription(self, body: dict, *, role: str, wire: dict) -> dict:
-        if self._session is None:
+        if self._chatgpt is None:
             raise SimulatorModelError("subscription_unavailable", {})
         provider_started = None
         try:
             connection = self._subscription_sockets.get(role)
             if connection is None:
                 async with self._subscription_gate.credentials:
-                    token = await self._session.access_token()
-                connector = network_clients.external_websocket_connect(
+                    token = await self._chatgpt.access_token()
+                connector = connect(
                     _WS_URL,
                     additional_headers={"Authorization": f"Bearer {token}"},
                     open_timeout=15,
@@ -984,15 +891,13 @@ class SimulatorModels:
         except Exception:
             failures = True
         try:
-            if self._account is not None:
-                await self._account.close()
+            if self._chatgpt is not None:
+                await self._chatgpt.close()
         except Exception:
             failures = True
         finally:
             self._http = None
-            self._account = None
-            self._session = None
+            self._chatgpt = None
             self._api_key = None
-            self._store = None
         if failures:
             raise self._error("close_failed", {})

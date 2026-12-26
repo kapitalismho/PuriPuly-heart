@@ -32,7 +32,7 @@ begin
     'if (!(Test-Path -LiteralPath $p)) { exit 22 };' +
     'try {' +
     '$j=Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop;' +
-    'if (($null -eq $j) -or ($j -isnot [pscustomobject])) { exit 23 };' +
+    'if (($null -eq $j) -or ($j -isnot [System.Management.Automation.PSCustomObject])) { exit 23 };' +
     '$ip=$j.PSObject.Properties[''intent''];$sp=$j.PSObject.Properties[''state''];' +
     'if (($null -eq $ip) -and ($null -eq $sp)) { exit 20 };' +
     'if (($null -eq $ip) -or ($null -eq $sp)) { exit 23 };' +

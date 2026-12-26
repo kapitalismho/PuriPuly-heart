@@ -1,0 +1,37 @@
+[package]
+name = "puripuly-signin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-base.workspace = true
+puripuly-network.workspace = true
+puripuly-secrets.workspace = true
+puripuly-translation.workspace = true
+base64 = "0.23"
+getrandom = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+tokio.workspace = true
+url = "2"
+uuid.workspace = true
+windows = { workspace = true, features = ["Win32_Networking_WinSock"] }
+
+[build-dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+quint-connect = "=0.1.2"
+tempfile.workspace = true

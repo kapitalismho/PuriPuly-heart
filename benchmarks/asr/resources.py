@@ -102,9 +102,7 @@ def display_drivers():
     return drivers
 
 
-def identity(root, worker):
-    import puripuly_heart
-
+def identity(root, worker, core):
     cpu = platform.processor()
     if sys.platform == "win32":
         import winreg
@@ -115,7 +113,7 @@ def identity(root, worker):
             cpu = winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
     memory = psutil.virtual_memory()
     versions = {}
-    for name in ("numpy", "onnxruntime", "psutil"):
+    for name in ("numpy", "psutil", "websockets"):
         try:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
@@ -134,7 +132,7 @@ def identity(root, worker):
         "checkout": subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=root, text=True
         ).strip(),
-        "import_root": Path(puripuly_heart.__file__).resolve().relative_to(root).as_posix(),
+        "core": {"file": core.name, "bytes": core.stat().st_size, "sha256": sha256(core)},
         "python": platform.python_version(),
         "python_executable": (
             Path(sys.executable).resolve().relative_to(root).as_posix()

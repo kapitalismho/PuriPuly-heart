@@ -27,7 +27,6 @@ share/python-wheels/
 MANIFEST
 
 *.manifest
-!/native/windows_host/host/host.manifest
 *.spec
 
 # Installer logs
@@ -253,3 +252,4 @@ opencode.json
 /docs/homepage-narrative-research-handoff.md
 /docs/onboarding-journey-drafts.html
 /docs/design-language-reference.html
+_apalache-out/

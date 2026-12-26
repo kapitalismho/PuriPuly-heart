@@ -4,6 +4,7 @@
   "models": {
     "granite": {
       "adapter": "gguf",
+      "provider": "local_gigaam",
       "suppress_nospeech_marker": true,
       "model_id": "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
       "languages": [
@@ -28,7 +29,25 @@
     },
     "gigaam": {
       "adapter": "app",
-      "model_id": "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu"
+      "provider": "local_gigaam",
+      "model_id": "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
+      "languages": [
+        "en",
+        "ru"
+      ],
+      "repository": "handy-computer/gigaam-v4-e2e-rnnt-gguf",
+      "upstream": "handy-computer/gigaam-v4-e2e-rnnt-gguf",
+      "engine": "transcribe.cpp-cpu",
+      "revision": "442d9ac7b0e71f6db48ad8021600a51bf48509c8",
+      "files": [
+        {
+          "root": "app",
+          "path": "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu/gigaam-v4-e2e-rnnt-Q8_0.gguf",
+          "remote_path": "gigaam-v4-e2e-rnnt-Q8_0.gguf",
+          "bytes": 255076352,
+          "sha256": "debd6179b9948beba5c60c0944285e577f732610dd50dee1233884e4b46e3e29"
+        }
+      ]
     },
     "kanaria-ja": {
       "adapter": "worker",
@@ -86,7 +105,7 @@
       },
       "provenance": {
         "family": "kanaria-v1.0",
-        "engine": "Parapper-ASR parapper-models ReazonSpeechOrtAsrEngine in the shipped native/kanaria_asr_worker process",
+        "engine": "Parapper-ASR parapper-models ReazonSpeechOrtAsrEngine in the shipped src/puripuly_heart/kanaria_asr_worker process",
         "source": {
           "repository": "https://github.com/Parakeet-Inc/Parapper-ASR",
           "commit": "88f91f47b455d60bb4bba8e6362e25aaa4324c65",
@@ -177,10 +196,28 @@
     },
     "fun-asr-nano": {
       "adapter": "app",
-      "model_id": "fun-asr-nano-2512-q8-0-transcribe-cpu"
+      "provider": "local_fun_asr_nano",
+      "model_id": "fun-asr-nano-2512-q8-0-transcribe-cpu",
+      "languages": [
+        "zh"
+      ],
+      "repository": "handy-computer/fun-asr-nano-2512-gguf",
+      "upstream": "handy-computer/fun-asr-nano-2512-gguf",
+      "engine": "transcribe.cpp-cpu",
+      "revision": "3f66330195d91d51e9a70703bd21e570bdb19d75",
+      "files": [
+        {
+          "root": "app",
+          "path": "fun-asr-nano-2512-q8-0-transcribe-cpu/Fun-ASR-Nano-2512-Q8_0.gguf",
+          "remote_path": "Fun-ASR-Nano-2512-Q8_0.gguf",
+          "bytes": 891271072,
+          "sha256": "ae53d84740fafc1ed5ab1703a3dde994926a2be3ea8bf0ec40588dfea44a245f"
+        }
+      ]
     },
     "fun-asr-mlt": {
       "adapter": "gguf",
+      "provider": "local_cohere_nano",
       "model_id": "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu",
       "languages": [
         "ar",
@@ -226,21 +263,35 @@
           "bytes": 891271392,
           "sha256": "419d350b220d5a1d398740ec1511c8ea751517f2157043a73a399b76b60f21e4"
         }
-      ],
-      "language_hint": "explicit"
+      ]
     },
     "qwen-q6-k": {
       "adapter": "gpu",
+      "provider": "local_qwen_gpu",
       "model_id": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
       "languages": [
         "en",
         "ko",
         "ja",
         "zh"
+      ],
+      "repository": "handy-computer/Qwen3-ASR-1.7B-gguf",
+      "upstream": "Qwen/Qwen3-ASR-1.7B@7278e1e70fe206f11671096ffdd38061171dd6e5",
+      "engine": "transcribe.cpp-vulkan",
+      "revision": "92282af1610a2db19d66f2bef1e260f5deca782d",
+      "files": [
+        {
+          "root": "app",
+          "path": "qwen3-asr-1.7b-q6-k-transcribe-vulkan/Qwen3-ASR-1.7B-Q6_K.gguf",
+          "remote_path": "Qwen3-ASR-1.7B-Q6_K.gguf",
+          "bytes": 1692554208,
+          "sha256": "c75a961b7134a6c952d89797865cb0d0376876185aee04ef6d12c31c2952e4e1"
+        }
       ]
     },
     "cohere-q8-0": {
       "adapter": "gpu",
+      "provider": "local_cohere_gpu",
       "model_id": "cohere-transcribe-2.0-q8-0",
       "languages": [
         "en",
@@ -262,6 +313,7 @@
     },
     "cohere-q6-k": {
       "adapter": "gpu",
+      "provider": "local_cohere_gpu",
       "model_id": "cohere-transcribe-2.0-q6-k",
       "languages": [
         "en",
@@ -283,6 +335,7 @@
     },
     "cohere-q5-k-m": {
       "adapter": "gpu",
+      "provider": "local_cohere_gpu",
       "model_id": "cohere-transcribe-2.0-q5-k-m",
       "languages": [
         "en",
@@ -304,8 +357,8 @@
     },
     "cohere-nano-q8-0": {
       "adapter": "gguf",
+      "provider": "local_cohere_nano",
       "model_id": "cohere-transcribe-2.0-nano-q8-0",
-      "language_hint": "explicit",
       "languages": [
         "en",
         "ko",
@@ -326,6 +379,7 @@
     },
     "fourier-2b": {
       "adapter": "gguf",
+      "provider": "local_gigaam",
       "languages": [
         "en"
       ],

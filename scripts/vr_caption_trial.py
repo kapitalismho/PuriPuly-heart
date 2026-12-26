@@ -137,11 +137,11 @@ def sha256(path):
 def producer_fingerprint(stage, root):
     manifest = stage / "checks" / "source.sha256"
     data = manifest.read_bytes()
-    native = (root / "native" / "overlay").resolve()
+    native = (root / "src/puripuly_heart/overlay").resolve()
     shared = native.parent / "windows_version.rs"  # imported by overlay/build.rs
     sources = set()
     for line in data.decode("ascii").splitlines():
-        match = re.fullmatch(r"([0-9a-f]{64})  (native/[a-zA-Z0-9_./-]+)", line)
+        match = re.fullmatch(r"([0-9a-f]{64})  (src/puripuly_heart/[a-zA-Z0-9_./-]+)", line)
         if not match:
             raise ValueError("invalid producer source manifest")
         digest, name = match.groups()

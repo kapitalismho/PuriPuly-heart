@@ -11,9 +11,10 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext, suppress
+from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -21,8 +22,6 @@ from uuid import uuid4
 import numpy as np
 import psutil
 from PIL import Image
-
-from puripuly_heart.core.windows_process_ownership import WindowsKillOnCloseProcessJob
 
 ROOT = Path(__file__).resolve().parents[1]
 LOADER = ROOT / "third_party/openvr/win64/openvr_api.dll"
@@ -323,6 +322,60 @@ def _stage(probe: Path, home: Path) -> Path:
     return exe
 
 
+class _JobLimits(ctypes.Structure):
+    _fields_ = [
+        ("times", ctypes.c_longlong * 2),
+        ("flags", wintypes.DWORD),
+        ("rest", ctypes.c_size_t * 15),
+    ]
+
+
+@contextmanager
+def _ending_together() -> Iterator[Callable[[int], None]]:
+    """Windows ends every process given to the yielded function when this block or program ends."""
+    extended_limits, kill_on_close = 9, 0x2000
+    may_be_assigned = 0x0101
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    for name, result, *arguments in (
+        ("CreateJobObjectW", wintypes.HANDLE, ctypes.c_void_p, wintypes.LPCWSTR),
+        (
+            "SetInformationJobObject",
+            wintypes.BOOL,
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ),
+        ("OpenProcess", wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD),
+        ("AssignProcessToJobObject", wintypes.BOOL, wintypes.HANDLE, wintypes.HANDLE),
+        ("CloseHandle", wintypes.BOOL, wintypes.HANDLE),
+    ):
+        function = getattr(kernel32, name)
+        function.restype, function.argtypes = result, arguments
+
+    def done(answer: int | None) -> int:
+        if not answer:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return answer
+
+    job = done(kernel32.CreateJobObjectW(None, None))
+    try:
+        limits = _JobLimits(flags=kill_on_close)
+        size = ctypes.sizeof(limits)
+        done(kernel32.SetInformationJobObject(job, extended_limits, ctypes.byref(limits), size))
+
+        def hold(pid: int) -> None:
+            process = done(kernel32.OpenProcess(may_be_assigned, False, pid))
+            try:
+                done(kernel32.AssignProcessToJobObject(job, process))
+            finally:
+                kernel32.CloseHandle(process)
+
+        yield hold
+    finally:
+        kernel32.CloseHandle(job)
+
+
 @contextmanager
 def _observer(
     exe: Path,
@@ -332,34 +385,31 @@ def _observer(
     log_name: str = "probe.log",
 ) -> Iterator[NullHeadset]:
     with (output / log_name).open("wb") as log, ThreadPoolExecutor(max_workers=1) as pool:
-        job = WindowsKillOnCloseProcessJob()
         child = None
         try:
-            child = subprocess.Popen(
-                [exe],
-                cwd=output,
-                env={**os.environ, **overrides},
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=log,
-                encoding="utf-8",
-                errors="replace",
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            )
-            if not job.assign(child.pid):
-                raise RuntimeError(f"Cannot contain mirror process: {job.failure_reason}")
-            yield NullHeadset(overrides, output, child, pool, controllers, log_name)
-        finally:
-            try:
-                if child is not None:
+            with _ending_together() as hold:
+                child = subprocess.Popen(
+                    [exe],
+                    cwd=output,
+                    env={**os.environ, **overrides},
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=log,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+                hold(child.pid)
+                try:
+                    yield NullHeadset(overrides, output, child, pool, controllers, log_name)
+                finally:
                     with suppress(BrokenPipeError):
                         child.stdin.close()
                     child.wait(timeout=5)
-            finally:
-                job.close()
-                if child is not None:
-                    child.wait(timeout=3)
-                    child.stdout.close()
+        finally:
+            if child is not None:
+                child.wait(timeout=3)
+                child.stdout.close()
         if child.returncode:
             raise RuntimeError(f"Mirror probe failed: {child.returncode}")
 

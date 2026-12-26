@@ -1,26 +1,16 @@
 from __future__ import annotations
 
-import asyncio
 import contextlib
-import os
-import subprocess
+import json
+import shutil
+import sys
 import tempfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
-
-from puripuly_heart.app.services.photo_application import PhotoApplicationOwner
-from puripuly_heart.core.overlay.process_adapter import _AsyncioOverlayProcess
-from puripuly_heart.core.photo.capture import PhotoCapture
-from puripuly_heart.core.photo.lifecycle import PhotoRoute
-from puripuly_heart.core.photo.process import PhotoProcessRunner
-from puripuly_heart.core.photo.protocol import (
-    PhotoProviderError,
-    PhotoRequestSent,
-    PhotoStreamCompleted,
-    PhotoTextDelta,
-)
 
 from .common import (
     image_digest,
@@ -32,162 +22,144 @@ from .common import (
     sha256_file,
     write_json,
 )
+from .core import Core
+from .profiles import Masks
 from .render import variant_runtime
 
 BLOCK_FADE_WAIT_MS = 200
 
 
-class ReplayConnection:
-    google: bool
-    connect_ms = 0.0
-
-    def __init__(self, raw: dict) -> None:
-        self._raw = raw
-        self.google = bool(raw.get("google"))
-        self.model = raw.get("model") or raw.get("requested_model") or "benchmark-replay"
-        self._coordinates = raw.get("coordinates")
-        self._closed = False
-
-    async def preopen(self) -> None:
-        if self._closed:
-            raise PhotoProviderError("photo_connection_closed", retryable=False)
-
-    async def stream(self, image, target_language):
-        raw = self._raw
-        if raw.get("status") != "completed":
-            raise PhotoProviderError(raw.get("error_code") or "photo_incomplete", retryable=False)
-        sent_t = raw.get("sent_t")
-        if not isinstance(sent_t, (int, float)):
-            raise PhotoProviderError("photo_incomplete", retryable=False)
-        started = time.monotonic()
-        yield PhotoRequestSent(started, self._coordinates)
-        for delta in raw.get("deltas", []):
-            target = started + max(0.0, delta["t"] - sent_t)
-            delay = target - time.monotonic()
-            if delay > 0:
-                await asyncio.sleep(delay)
-            yield PhotoTextDelta(delta.get("text", ""))
-        finished_t = raw.get("finished_t")
-        if isinstance(finished_t, (int, float)):
-            target = started + max(0.0, finished_t - sent_t)
-            delay = target - time.monotonic()
-            if delay > 0:
-                await asyncio.sleep(delay)
-        yield PhotoStreamCompleted(raw.get("usage") or {}, self.model)
-
-    async def close(self) -> None:
-        self._closed = True
+HEADSET = Path(__file__).with_name("headset.py")
 
 
-class ReplayWatcher:
-    def __init__(self, capture: PhotoCapture) -> None:
-        self._capture = capture
-        self._queue: asyncio.Queue = asyncio.Queue()
-        self.active = False
+class RecordedServer(ThreadingHTTPServer):
+    """A photo server of the user's own that repeats one recorded answer at its own pace."""
 
-    async def start(self) -> None:
-        self.active = True
-        self._queue.put_nowait(self._capture)
+    daemon_threads = True
 
-    async def wait_capture(self) -> PhotoCapture:
-        value = await self._queue.get()
-        if isinstance(value, Exception):
-            raise value
-        return value
-
-    async def close(self) -> None:
-        self.active = False
-        while not self._queue.empty():
-            self._queue.get_nowait()
-
-
-class ReplayProcessRunner(PhotoProcessRunner):
-    def __init__(
-        self,
-        executable_path: Path,
-        *,
-        model_path: Path,
-        runtime_path: Path | None,
-        export_dir: Path,
-        env: dict,
-    ) -> None:
-        super().__init__(executable_path)
-        self.model_path = Path(model_path)
-        self.runtime_path = Path(runtime_path) if runtime_path is not None else None
-        self.export_dir = Path(export_dir)
-        self.env = dict(env)
-
-    def prepare(self, manifest: dict) -> Path:
-        executable = Path(self.executable_path).resolve(strict=True)
-        image = {
-            "model_path": str(self.model_path),
-            "export_dir": str(self.export_dir),
-            "debug_controls": True,
-        }
-        if self.runtime_path is not None:
-            image["runtime_path"] = str(self.runtime_path)
-        manifest["image"] = image
-        return executable
-
-    async def spawn(self, executable, manifest_path, *, task_factory):
-        kwargs = {}
-        if os.name == "nt":
-            kwargs["creationflags"] = (
-                subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    def __init__(self, raw: dict, *, contour: bool = False) -> None:
+        if raw.get("status") != "completed" or not isinstance(raw.get("sent_t"), (int, float)):
+            raise ValueError("only a completed response can be replayed")
+        super().__init__(("127.0.0.1", 0), _Answer)
+        masks = Masks()
+        self.asked = 0
+        self.finished_after = max(0.0, raw["finished_t"] - raw["sent_t"])
+        self.pieces = [
+            (
+                max(0.0, delta["t"] - raw["sent_t"]),
+                masks.read(delta.get("text", "")) if contour else delta.get("text", ""),
             )
-        process = await asyncio.create_subprocess_exec(
-            str(executable),
-            "--role",
-            "photo",
-            "--config",
-            str(manifest_path),
-            env={**os.environ, **self.env},
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            **kwargs,
-        )
-        return _AsyncioOverlayProcess(process=process, task_factory=task_factory)
+            for delta in raw.get("deltas", [])
+        ]
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server_port}/v1"
+
+    def __enter__(self) -> RecordedServer:
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.shutdown()
+        self.server_close()
 
 
-async def _wait_for(predicate, timeout: float, message: str) -> None:
-    async with asyncio.timeout(timeout):
-        while not predicate():
-            await asyncio.sleep(0.01)
-    if not predicate():
-        raise TimeoutError(message)
+class _Answer(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["content-length"]))
+        started = time.monotonic()
+        self.server.asked += 1
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        for after, text in self.server.pieces:
+            time.sleep(max(0.0, started + after - time.monotonic()))
+            self._say({"delta": {"content": text}, "finish_reason": None})
+        time.sleep(max(0.0, started + self.server.finished_after - time.monotonic()))
+        self._say({"delta": {}, "finish_reason": "stop"})
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def _say(self, choice: dict) -> None:
+        line = json.dumps({"choices": [choice]}, ensure_ascii=False)
+        self.wfile.write(f"data: {line}\n\n".encode())
+        self.wfile.flush()
+
+    def log_message(self, *_) -> None:
+        pass
 
 
-def _capture_for_case(case: dict) -> PhotoCapture:
-    path = Path(case["path"]).resolve(strict=True)
-    stat = path.stat()
-    return PhotoCapture(
-        path=path,
-        file_size=stat.st_size,
-        file_id=(stat.st_dev, stat.st_ino),
-        shutter_unix_ns=time.time_ns(),
-        observed_monotonic=time.monotonic(),
-    )
+def coordinates_of(raw: dict) -> str:
+    return raw.get("coordinates") or ("normalized_yxyx" if raw.get("google") else "pixel_xyxy")
 
 
-async def _send_export(
-    owner: PhotoApplicationOwner, export_dir: Path, photo_id: str, label: str, timeout: float = 20.0
-) -> dict:
-    json_path = export_dir / f"{label}.json"
-    png_path = export_dir / f"{label}.png"
-    if not owner.bridge.send({"type": "photo_debug_export", "photo_id": photo_id, "label": label}):
-        raise RuntimeError("could not send photo_debug_export")
+def _wait_for_file(path: Path, timeout: float, message: str) -> dict:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if json_path.is_file() and png_path.is_file():
+        if path.is_file():
             with contextlib.suppress(OSError, ValueError):
-                metadata = read_json(json_path)
-                if isinstance(metadata, dict):
-                    return metadata
-        await asyncio.sleep(0.01)
-    raise TimeoutError(f"photo_debug_export timed out: {label}")
+                return read_json(path)
+        time.sleep(0.02)
+    raise TimeoutError(message)
 
 
-async def _replay_case_async(
+def run_in_app(
+    case: dict, runtime: dict, raw: dict, block_count: int, export_dir: Path, *, contour: bool
+) -> dict:
+    """Takes the photo in front of the app's owner and its offscreen renderer; returns the card."""
+    export_dir.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(prefix="photo-replay-") as root:
+        folder = Path(root)
+        for name in ("pictures", "temporary"):
+            (folder / name).mkdir()
+        (folder / "fonts").touch()
+        plan = folder / "headset.json"
+        with RecordedServer(raw, contour=contour) as server:
+            write_json(
+                plan,
+                {
+                    "renderer": str(runtime["renderer"]),
+                    "model": str(runtime["model_path"]),
+                    "runtime": str(
+                        runtime["runtime_path"] or runtime["renderer"].with_name("onnxruntime.dll")
+                    ),
+                    "env": runtime["env"],
+                    "export_dir": str(export_dir),
+                    "block_count": block_count,
+                    "fade_wait_ms": BLOCK_FADE_WAIT_MS,
+                    "answer_seconds": max(60.0, server.finished_after + 15.0),
+                },
+            )
+            headset = json.dumps([sys.executable, str(HEADSET), str(plan)])
+            with Core(env={"PURIPULY_STAND_IN_PHOTO": headset}) as core:
+                core.ask(
+                    "show",
+                    folder=str(folder),
+                    server=server.url,
+                    coordinates=coordinates_of(raw),
+                    language=case["target_language"],
+                )
+                arriving = folder / "pictures" / "photo.part"
+                shutil.copyfile(case["path"], arriving)
+                arriving.rename(arriving.with_suffix(".png"))
+                shown = _wait_for_file(
+                    export_dir / "shown.json",
+                    server.finished_after + 200.0,
+                    "photo replay did not finish",
+                )
+            ended = _wait_for_file(export_dir / "ended.json", 5.0, "the renderer was not closed")
+            if shown.get("error"):
+                raise RuntimeError(f"photo replay failed: {shown['error']}")
+            if server.asked != 1:
+                raise RuntimeError(f"the app asked {server.asked} times for one photo")
+    for name in ("shown.json", "ended.json", "app-interaction.json"):
+        (export_dir / name).unlink(missing_ok=True)
+    for probe in export_dir.glob("probe-*"):
+        probe.unlink(missing_ok=True)
+    return {**shown, "shutdown": ended}
+
+
+def _replay_case(
     case: dict,
     case_dir: Path,
     variant_name: str,
@@ -195,156 +167,34 @@ async def _replay_case_async(
     raw: dict,
     response_block_count: int,
     offline_path: Path,
+    *,
+    contour: bool,
 ) -> dict:
-    export_dir = case_dir
-    export_dir.mkdir(parents=True)
-    diagnostics: list[tuple[str, dict]] = []
-
-    def diagnostic(stage: str, fields: dict) -> None:
-        diagnostics.append((stage, fields))
-
-    capture = _capture_for_case(case)
-    watcher = ReplayWatcher(capture)
-
-    async def resolve_route():
-        return route
-
-    route = PhotoRoute("benchmark-replay", lambda model: ReplayConnection(raw))
-    runner = ReplayProcessRunner(
-        runtime["renderer"],
-        model_path=runtime["model_path"],
-        runtime_path=runtime["runtime_path"],
-        export_dir=export_dir,
-        env=runtime["env"],
-    )
-    with tempfile.TemporaryDirectory(prefix="photo-replay-") as temporary_root:
-        owner = PhotoApplicationOwner(
-            resolve_route=resolve_route,
-            target_language=lambda: case["target_language"],
-            diagnostic=diagnostic,
-            watcher=watcher,
-            runner=runner,
-            backend="offscreen",
-            temporary_root=Path(temporary_root),
-            enabled=lambda: True,
-        )
-        try:
-            await owner.start()
-            await _wait_for(
-                lambda: owner.lifecycle.snapshot["photo"] is not None
-                and owner.bridge.ready.is_set(),
-                20.0,
-                "photo offer did not become ready",
-            )
-            photo_id = owner.lifecycle.snapshot["photo"]["photo_id"]
-            if not owner.lifecycle.pull(photo_id, "benchmark-replay"):
-                raise RuntimeError("photo pull was rejected")
-            captured_span = (
-                raw["finished_t"] - raw["sent_t"]
-                if isinstance(raw.get("sent_t"), (int, float))
-                and isinstance(raw.get("finished_t"), (int, float))
-                else 0.0
-            )
-            await _wait_for(
-                lambda: owner.lifecycle.snapshot["photo"]["phase"]
-                in (
-                    "completed",
-                    "completed_corrected",
-                    "partial",
-                    "no_text",
-                    "failed",
-                    "expired",
-                ),
-                max(60.0, float(captured_span) + 15.0),
-                "photo replay did not reach a terminal phase",
-            )
-            snapshot = owner.lifecycle.snapshot
-            photo = snapshot["photo"]
-            if photo["phase"] not in (
-                "completed",
-                "completed_corrected",
-                "partial",
-                "no_text",
-            ):
-                raise RuntimeError(
-                    f"photo replay failed: {photo.get('failure_code') or photo['phase']}"
-                )
-            snapshot_blocks = photo["blocks"]
-            if len(snapshot_blocks) != response_block_count:
-                raise RuntimeError(
-                    f"app accepted {len(snapshot_blocks)} blocks but response has {response_block_count}"
-                )
-            revision = snapshot["revision"]
-            await _wait_for(
-                lambda: any(
-                    receipt.get("photo_id") == photo_id
-                    and receipt.get("revision", -1) >= revision
-                    and receipt.get("block_count") == response_block_count
-                    for receipt in list(owner.bridge.receipts)
-                ),
-                20.0,
-                "native child did not accept the final snapshot",
-            )
-            deadline = time.monotonic() + 60.0
-            probe_index = 0
-            metadata = None
-            while time.monotonic() < deadline:
-                metadata = await _send_export(owner, export_dir, photo_id, f"probe-{probe_index}")
-                probe_index += 1
-                if len(metadata.get("blocks", [])) == response_block_count:
-                    break
-                await asyncio.sleep(0.02)
-            if metadata is None or len(metadata.get("blocks", [])) != response_block_count:
-                raise TimeoutError("native child did not compose every response block")
-            await asyncio.sleep(BLOCK_FADE_WAIT_MS / 1000.0)
-            final_metadata = await _send_export(owner, export_dir, photo_id, "app")
-            exported_blocks = final_metadata.get("blocks", [])
-            if len(exported_blocks) != response_block_count:
-                raise RuntimeError(
-                    f"exported {len(exported_blocks)} blocks but response has {response_block_count}"
-                )
-            exported_png = export_dir / "app.png"
-            if not exported_png.is_file():
-                raise RuntimeError("photo_debug_export did not write app.png")
-        finally:
-            await owner.close()
-            shutdown_state = {
-                "last_exit_code": owner.supervisor.last_exit_code,
-                "shutdown_acknowledged": owner.supervisor.last_shutdown_acknowledged,
-            }
-    for probe in list(export_dir.glob("probe-*")):
-        probe.unlink(missing_ok=True)
-    (export_dir / "app-interaction.json").unlink(missing_ok=True)
-    comparison = _compare_images(exported_png, offline_path)
+    shown = run_in_app(case, runtime, raw, response_block_count, case_dir, contour=contour)
+    exported_png = case_dir / "app.png"
+    if not exported_png.is_file():
+        raise RuntimeError("photo_debug_export did not write app.png")
     return {
         "case": case["id"],
         "variant": variant_name,
         "target_language": case["target_language"],
         "response_block_count": response_block_count,
-        "snapshot_block_count": len(snapshot_blocks),
-        "exported_block_count": len(exported_blocks),
-        "phase": photo["phase"],
+        "snapshot_block_count": shown["snapshot_block_count"],
+        "exported_block_count": shown["exported_block_count"],
+        "phase": shown["phase"],
         "fade_wait_ms": BLOCK_FADE_WAIT_MS,
-        "pacing_ms": {
-            "captured_sent_to_finished": (
-                (raw["finished_t"] - raw["sent_t"]) * 1000.0
-                if isinstance(raw.get("sent_t"), (int, float))
-                and isinstance(raw.get("finished_t"), (int, float))
-                else None
-            )
-        },
+        "pacing_ms": {"captured_sent_to_finished": (raw["finished_t"] - raw["sent_t"]) * 1000.0},
         "export": {
-            "pixels": str(export_dir / "app.png"),
-            "metadata": str(export_dir / "app.json"),
+            "pixels": str(exported_png),
+            "metadata": str(case_dir / "app.json"),
             "sha256": image_digest(exported_png),
         },
         "offline": {
             "pixels": str(offline_path),
             "sha256": image_digest(offline_path),
         },
-        **comparison,
-        "shutdown": shutdown_state,
-        "diagnostic_events": len(diagnostics),
+        **_compare_images(exported_png, offline_path),
+        "shutdown": shown["shutdown"],
     }
 
 
@@ -474,16 +324,15 @@ def replay_round(
             if not offline_path.is_file():
                 raise FileNotFoundError(f"offline render artifact missing: {offline_path}")
             case_dir = replay_dir / case_id
-            result = asyncio.run(
-                _replay_case_async(
-                    case,
-                    case_dir,
-                    variant_name,
-                    runtime,
-                    raw,
-                    response_block_count,
-                    offline_path,
-                )
+            result = _replay_case(
+                case,
+                case_dir,
+                variant_name,
+                runtime,
+                raw,
+                response_block_count,
+                offline_path,
+                contour=study["arms"][arm].get("prompt", {}).get("profile") == "contour",
             )
             result["accepted_block_count"] = len(accepted_blocks)
             result["excluded_block_count"] = len(parse_case.get("excluded", []))

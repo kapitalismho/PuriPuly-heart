@@ -6,8 +6,8 @@ and the authorized workload separately. Output is JSON; no image readback, launc
 of SteamVR/VRChat, or changes to settings. HMD state is not physical observation.
 Native stage timings are read after child exit and matched by scene revision, not
 by compositor frame or wall-clock window.
-A separate post-input health check and owned shutdown receipt gate completion.
-The health check samples the owner; it does not prove continuous quiescence.
+The child must apply the last scene, stay quiet for a moment, and end by itself with exit
+code 0 once its input closes. That does not prove continuous quiescence.
 
 Prepare the 220 ms Basic scroll one-wearing playlist without OpenVR: --rehearsal --trial-exe PATH
 --output FRESH_DIR. Retain the separate session.json command card and its report hash.
@@ -26,7 +26,6 @@ import hashlib
 import json
 import os
 import platform
-import secrets
 import statistics
 import subprocess
 import sys
@@ -34,29 +33,28 @@ import tempfile
 import time
 from contextlib import contextmanager
 from ctypes import wintypes as win
-from dataclasses import replace
 from pathlib import Path
 
-from puripuly_heart.core.overlay.bridge import OverlayBridge
-from puripuly_heart.core.overlay.manifest import OVERLAY_CONTRACT_VERSION, OverlayLaunchManifest
-from puripuly_heart.core.overlay.protocol import (
-    NativeFreshRenderGenerations,
-    NativeFreshRenderTargets,
-    NativeQuietTailEpisode,
-    NativeQuietTailEpisodes,
-    OverlayPresentationBlock,
-    OverlayPresentationSnapshot,
-)
-
-if __package__:
-    from . import vr_caption_trial as trial
-else:
-    import vr_caption_trial as trial
-
+CONTRACT = 18
+CALIBRATION = {
+    "anchor": "head_locked",
+    "offset_x": 0.0,
+    "offset_y": -0.45,
+    "distance": 1.1,
+    "text_scale": 1.0,
+    "background_alpha": 0.24,
+}
 WINDOW_SECONDS = 0.250
 FINAL_SETTLE_SECONDS = {"normal": 0.250, "compatibility": 0.550}
 SETTLEMENT_TIMEOUT_SECONDS = 4
 OPENVR_UNKNOWN_OVERLAY = 10
+DIAGNOSTICS = (
+    "startup_failure",
+    "renderer",
+    "runtime_failure",
+    "runtime_state",
+    "caption_motion_trace_write_failed",
+)
 ORIGIN = time.perf_counter()
 TRACE_NAME = "caption-motion-timing.json"
 TRACE_MAX_RECORDS = 512
@@ -202,9 +200,9 @@ class OpenVR:
             "has_compositor_scene_focus": bool(self.scene_focus_process()),
         }
 
-    def overlay_state(self, instance, process):
+    def overlay_state(self, process):
         handle = ct.c_uint64()
-        key = f"com.puripuly.heart.overlay.{instance}".encode()
+        key = f"com.puripuly.heart.overlay.{process}".encode()
         error = self.find(key, ct.byref(handle))
         if error:
             return {"lookup_error": error}
@@ -291,47 +289,40 @@ class ProcessCounters:
 
 def caption(channel, turn, main, *, language="en"):
     identity = f"{channel}:synthetic-{turn}"
-    return OverlayPresentationBlock(
-        id=identity,
-        occupant_key=identity,
-        appearance_seq=turn,
-        channel=channel,
-        block_variant="finalized",
-        primary_text=main,
-        secondary_text="原稿・synthetic original",
-        secondary_enabled=True,
-        primary_language=language,
-        secondary_language="ja",
-        logical_turn_key=identity,
-        speaker_style="gold" if channel == "peer" else None,
-    )
+    block = {
+        "id": identity,
+        "occupant_key": identity,
+        "appearance_seq": turn,
+        "channel": channel,
+        "block_variant": "finalized",
+        "primary_text": main,
+        "secondary_text": "原稿・synthetic original",
+        "secondary_enabled": True,
+        "primary_language": language,
+        "secondary_language": "ja",
+    }
+    return block | {"speaker_style": "gold"} if channel == "peer" else block
 
 
-def scene(previous, blocks):
-    revision = previous.revision + 1
-    blocks = list(blocks)
-    by_channel = {block.channel: block for block in blocks}
-    return OverlayPresentationSnapshot(
-        revision=revision,
-        blocks=blocks,
-        lower_slot=previous.retains_lower_slot(blocks),
-        speaker_divider=True,
-        native_fresh_render_generations=NativeFreshRenderGenerations(
-            **dict.fromkeys(by_channel, revision)
-        ),
-        native_fresh_render_targets=NativeFreshRenderTargets(
-            **{channel: block.id for channel, block in by_channel.items()}
-        ),
-        native_quiet_tail_episodes=NativeQuietTailEpisodes(
-            **{
-                channel: NativeQuietTailEpisode(
-                    "final" if block.block_variant == "finalized" else "stream",
-                    block.appearance_seq,
-                )
-                for channel, block in by_channel.items()
+def scene(number, blocks):
+    return {
+        "type": "scene",
+        "number": number,
+        "calibration": CALIBRATION,
+        "blocks": blocks,
+        "speaker_divider": True,
+        "refresh": {
+            block["channel"]: {
+                "generation": number,
+                "target": {
+                    "id": block["id"],
+                    "phase": "final" if block["block_variant"] == "finalized" else "stream",
+                    "episode": block["appearance_seq"],
+                },
             }
-        ),
-    )
+            for block in blocks
+        },
+    }
 
 
 def effective_output(windows):
@@ -350,24 +341,24 @@ def effective_output(windows):
 def workload():
     short = caption("self", 1, "Synthetic short caption")
     peer_source = "こんにちは 세계"
-    wrapped = replace(
-        caption(
-            "peer", 2, "다국어 줄바꿈 테스트。これは画面に収まる日本語字幕です。" * 3, language="ko"
-        ),
-        secondary_text=peer_source,
-    )
-    preview = replace(wrapped, block_variant="active_peer", primary_text="", secondary_text="こん")
-    fallback = replace(
-        wrapped,
-        primary_text=peer_source,
-        primary_language="ja",
-        secondary_enabled=False,
-        peer_primary_is_source=True,
-    )
+    wrapped = caption(
+        "peer", 2, "다국어 줄바꿈 테스트。これは画面に収まる日本語字幕です。" * 3, language="ko"
+    ) | {"secondary_text": peer_source}
+    preview = wrapped | {
+        "block_variant": "active_peer",
+        "primary_text": "",
+        "secondary_text": "こん",
+    }
+    fallback = wrapped | {
+        "primary_text": peer_source,
+        "primary_language": "ja",
+        "secondary_enabled": False,
+        "peer_primary_is_source": True,
+    }
     yield "cold_short", WINDOW_SECONDS, [(0, (short,))]
     yield "overlap_interims_and_source", 0.400, [
         (0, (short, preview)),
-        (0.040, (short, replace(preview, secondary_text="こんにちは"))),
+        (0.040, (short, preview | {"secondary_text": "こんにちは"})),
         (0.090, (short, fallback)),
     ]
     third = caption("self", 3, "Third turn")
@@ -391,91 +382,50 @@ def workload():
     ]
 
 
-async def drain_lines(stream, shutdown_events=None):
+async def drain_log(stream):
     records = []
     async for line in stream:
         text = line.decode(errors="replace").strip()
-        payload = text.removeprefix("EVENT ")
-        kind = "lifecycle"
         if "native_retry " in text:
-            payload = text.split("native_retry ", 1)[1]
-            kind = "native_retry"
-        try:
-            parsed = json.loads(payload)
-        except ValueError:
-            if (
-                "startup_failure" in text
-                or "renderer" in text
-                or "runtime_failure" in text
-                or "caption_motion_trace_write_failed" in text
-            ):
-                records.append(("diagnostic", text))
-        else:
-            if isinstance(parsed, dict):
-                records.append((kind, parsed))
-                if (
-                    shutdown_events is not None
-                    and text.startswith("EVENT ")
-                    and parsed.get("type") == "shutdown_complete"
-                ):
-                    shutdown_events.append((time.perf_counter(), parsed))
+            records.append(("native_retry", json.loads(text.split("native_retry ", 1)[1])))
+        elif any(word in text for word in DIAGNOSTICS):
+            records.append(("diagnostic", text))
     return records
 
 
-async def drain_status(bridge, records, ready, status_changed):
-    while True:
-        event = await bridge.messages.get()
-        if event.get("type") in {"overlay_ready", "owner_status", "startup_error", "runtime_error"}:
-            records.append((time.perf_counter() - ORIGIN, event))
-            status_changed.set()
-        if event.get("type") == "overlay_ready":
-            ready.set()
+class Renderer:
+    """The production child, spoken to the way the app does over its input and output."""
 
+    def __init__(self, child):
+        self.child = child
+        self.ready_at = None
+        self.applied = []
+        self.said = []
+        self.changed = asyncio.Event()
 
-async def observe_settlement(bridge, statuses, status_changed, revision, minimum_seconds, index):
-    covered_at = None
-    while True:
-        while index < len(statuses):
-            _, status = statuses[index]
-            index += 1
-            if not (
-                status.get("health_challenge_validated") is True
-                and status.get("classification") == "healthy_idle"
-                and status.get("latest_applied_revision") == revision
-                and status.get("latest_handoff_revision") == revision
-                and status.get("current_covered_handoff") is True
-            ):
-                continue
-            if covered_at is None:
-                covered_at = bridge.clock.now()
-                first_challenge = status["health_challenge_id"]
+    def tell(self, message):
+        self.child.stdin.write(json.dumps(message, ensure_ascii=False).encode() + b"\n")
+
+    async def listen(self):
+        async for line in self.child.stdout:
+            message = json.loads(line)
+            at = time.perf_counter() - ORIGIN
+            if message["type"] == "ready":
+                self.ready_at = at
+            elif message["type"] == "applied":
+                self.applied.append((at, message["scene"]))
             else:
-                observed_seconds = status["health_challenge_issued_at"] - covered_at
-                if observed_seconds >= minimum_seconds:
-                    return {
-                        "final_revision": revision,
-                        "first_cover_challenge_id": first_challenge,
-                        "settled_challenge_id": status["health_challenge_id"],
-                        "minimum_seconds_after_cover": minimum_seconds,
-                        "challenged_seconds_after_cover_observed": observed_seconds,
-                    }
-        status_changed.clear()
-        await status_changed.wait()
+                self.said.append((at, message))
+            self.changed.set()
+        self.changed.set()
 
-
-def parent_shutdown_receipt(shutdown_events, requested_at, instance, generation):
-    if requested_at is not None:
-        for observed_at, event in shutdown_events:
-            if (
-                observed_at >= requested_at
-                and event.get("overlay_instance_id") == instance
-                and event.get("runtime_generation") == generation
-                and event.get("stop_origin") == "parent"
-                and event.get("stop_reason") == "app_requested"
-                and event.get("cleanup_succeeded") is True
-            ):
-                return event
-    return None
+    async def until(self, reached, seconds, missing):
+        async with asyncio.timeout(seconds):
+            while not reached():
+                if self.said or self.child.stdout.at_eof():
+                    raise RuntimeError(f"child ended before {missing}: {self.said}")
+                self.changed.clear()
+                await self.changed.wait()
 
 
 def nonnegative_int(value):
@@ -546,7 +496,7 @@ def correlate_native_trace(records, windows):
     by_revision = {
         revision: {"revision": revision, "input_window": window["window"], "record_sequences": []}
         for window in windows
-        for revision, _, _ in window["inputs"]
+        for revision, _ in window["inputs"]
     }
     complete_revisions, issue = ordered_handoff_revisions(records)
     for record in records:
@@ -628,10 +578,7 @@ def read_native_trace(log_dir, reached_ready, exit_code, windows, *, probe_compl
     return payload
 
 
-async def run(vr, executable, version, mode, requested_output):
-    instance = f"motion-probe-{secrets.token_hex(8)}"
-    token = secrets.token_urlsafe()
-    bridge = OverlayBridge(token, overlay_instance_id=instance)
+async def run(vr, executable, mode, requested_output):
     env = os.environ.copy()
     for key in (
         "PURIPULY_CAPTION_MOTION",
@@ -643,59 +590,31 @@ async def run(vr, executable, version, mode, requested_output):
     if requested_output == "h2":
         env["PURIPULY_CAPTION_MOTION"] = "h2"
     env["PURIPULY_CAPTION_MOTION_TRACE"] = "1"
-    statuses, windows = [], []
-    failure = None
-    trace = {"status": "not_started", "records": []}
-    reached_ready = False
-    settlement = shutdown_requested_at = shutdown_receipt = after_exit_overlay = None
-    shutdown_events = []
+    windows = []
+    failure = settlement = None
+    ended_by_itself = False
     with tempfile.TemporaryDirectory(prefix="caption-motion-") as root:
-        await bridge.start()
-        ready = asyncio.Event()
-        status_changed = asyncio.Event()
-        status_task = asyncio.create_task(drain_status(bridge, statuses, ready, status_changed))
-        child = None
+        child = await asyncio.create_subprocess_exec(
+            str(executable),
+            env=env,
+            cwd=root,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        renderer = Renderer(child)
+        listening = asyncio.create_task(renderer.listen())
+        log = asyncio.create_task(drain_log(child.stderr))
         try:
-            manifest = OverlayLaunchManifest(
-                OVERLAY_CONTRACT_VERSION,
-                version,
-                instance,
-                bridge.url,
-                token,
-                os.getpid(),
-                5000,
-                root,
-                "INFO",
-                "en",
-                vr_compatibility_mode=mode == "compatibility",
-            )
-            config = Path(root, "caption.json")
-            config.write_text(json.dumps(manifest.to_dict()), encoding="utf-8")
-            child = await asyncio.create_subprocess_exec(
-                str(executable),
-                "--config",
-                str(config),
-                env=env,
-                cwd=root,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout = asyncio.create_task(drain_lines(child.stdout, shutdown_events))
-            stderr = asyncio.create_task(drain_lines(child.stderr))
-            exited = asyncio.create_task(child.wait())
-            readiness = asyncio.create_task(ready.wait())
-            try:
-                await asyncio.wait(
-                    (readiness, exited), timeout=7, return_when=asyncio.FIRST_COMPLETED
-                )
-            finally:
-                readiness.cancel()
-                await asyncio.gather(readiness, return_exceptions=True)
-            if not ready.is_set() or exited.done():
-                raise RuntimeError(
-                    "owned production child did not reach authenticated overlay_ready"
-                )
-            current = OverlayPresentationSnapshot()
+            surface = {
+                "kind": "steamvr",
+                "compatibility": mode == "compatibility",
+                "log_directory": root,
+            }
+            renderer.tell({"type": "start", "contract": CONTRACT, "surface": surface})
+            renderer.tell(scene(0, ()))
+            await renderer.until(lambda: renderer.ready_at is not None, 7, "it was ready")
+            number = 0
             with ProcessCounters(child.pid) as counters:
                 for label, length, events in workload():
                     before = vr.frames()
@@ -704,11 +623,9 @@ async def run(vr, executable, version, mode, requested_output):
                     inputs = []
                     for offset, blocks in events:
                         await asyncio.sleep(max(0, start + offset - time.perf_counter()))
-                        current = scene(current, blocks)
-                        receipt = await bridge.replace_snapshot(current)
-                        inputs.append(
-                            (current.revision, receipt.outcome, time.perf_counter() - start)
-                        )
+                        number += 1
+                        renderer.tell(scene(number, blocks))
+                        inputs.append((number, time.perf_counter() - start))
                     await asyncio.sleep(max(0, start + length - time.perf_counter()))
                     elapsed = time.perf_counter() - start
                     cpu_ms = counters.cpu_ms() - cpu
@@ -721,76 +638,52 @@ async def run(vr, executable, version, mode, requested_output):
                             "inputs": inputs,
                             "child_user_plus_kernel_ms": cpu_ms,
                             "hmd": vr.hmd_state(),
-                            "overlay": vr.overlay_state(instance, child.pid),
+                            "overlay": vr.overlay_state(child.pid),
                             "compositor_not_overlay_attributable": frame_summary(before, after),
                         }
                     )
-                    if exited.done():
+                    if listening.done():
                         raise RuntimeError("owned production child exited during replay")
-            settling = asyncio.create_task(
-                observe_settlement(
-                    bridge,
-                    statuses,
-                    status_changed,
-                    current.revision,
-                    FINAL_SETTLE_SECONDS[mode],
-                    len(statuses),
-                )
+            await renderer.until(
+                lambda: renderer.applied and renderer.applied[-1][1] == number,
+                SETTLEMENT_TIMEOUT_SECONDS,
+                "it applied the final scene",
             )
-            try:
-                await asyncio.wait(
-                    (settling, exited),
-                    timeout=SETTLEMENT_TIMEOUT_SECONDS,
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                if exited.done():
-                    raise RuntimeError("owned production child exited before final settlement")
-                if not settling.done():
-                    raise RuntimeError("final revision settlement was not observed")
-                settlement = settling.result()
-            finally:
-                settling.cancel()
-                await asyncio.gather(settling, return_exceptions=True)
-            shutdown_requested_at = time.perf_counter()
-            await bridge.broadcast_shutdown()
-            await asyncio.wait_for(asyncio.shield(exited), timeout=3)
+            await asyncio.sleep(FINAL_SETTLE_SECONDS[mode])
+            if renderer.said or listening.done():
+                raise RuntimeError("owned production child did not stay up after the final scene")
+            settlement = {
+                "final_revision": number,
+                "applied_at_s": renderer.applied[-1][0],
+                "seconds_kept_after": FINAL_SETTLE_SECONDS[mode],
+            }
+            child.stdin.close()
+            await asyncio.wait_for(child.wait(), timeout=3)
             if child.returncode:
-                raise RuntimeError("owned production child returned non-zero after shutdown")
+                raise RuntimeError(
+                    "owned production child returned non-zero after its input closed"
+                )
+            ended_by_itself = True
         except (RuntimeError, OSError, TimeoutError) as exc:
-            failure = str(exc)
+            failure = str(exc) or type(exc).__name__
         finally:
-            if child is not None:
-                if child.returncode is None:
-                    child.kill()
-                    await child.wait()
-                child_records = (await stdout) + (await stderr)
-                shutdown_receipt = parent_shutdown_receipt(
-                    shutdown_events, shutdown_requested_at, instance, bridge.runtime_generation
-                )
-                after_exit_overlay = vr.overlay_state(instance, child.pid)
-                reached_ready = ready.is_set() or any(
-                    kind == "lifecycle"
-                    and record.get("type") == "overlay_ready"
-                    and record.get("overlay_instance_id") == instance
-                    for kind, record in child_records
-                )
-                trace = read_native_trace(
-                    Path(manifest.log_dir),
-                    reached_ready,
-                    child.returncode,
-                    windows,
-                    probe_completed=(
-                        failure is None
-                        and settlement is not None
-                        and shutdown_receipt is not None
-                        and after_exit_overlay.get("lookup_error") == OPENVR_UNKNOWN_OVERLAY
-                    ),
-                )
-            else:
-                child_records = []
-            status_task.cancel()
-            await asyncio.gather(status_task, return_exceptions=True)
-            await bridge.stop()
+            if child.returncode is None:
+                child.kill()
+                await child.wait()
+            await listening
+            child_records = await log
+            after_exit_overlay = vr.overlay_state(child.pid)
+            trace = read_native_trace(
+                Path(root),
+                renderer.ready_at is not None,
+                child.returncode,
+                windows,
+                probe_completed=(
+                    failure is None
+                    and ended_by_itself
+                    and after_exit_overlay.get("lookup_error") == OPENVR_UNKNOWN_OVERLAY
+                ),
+            )
     if failure is None and trace["status"] != "complete":
         failure = f"native caption timing trace {trace['status']}"
     output = effective_output(windows)
@@ -800,18 +693,16 @@ async def run(vr, executable, version, mode, requested_output):
         "requested_output": requested_output,
         "effective_output": output,
         "mode": mode,
-        "returncode": child.returncode if child is not None else None,
+        "returncode": child.returncode,
         "failure": failure,
-        "reached_ready": reached_ready,
+        "reached_ready": renderer.ready_at is not None,
         "native_caption_trace": trace,
         "windows": windows,
         "child_events": child_records,
-        "owner_status": statuses,
-        "bridge_receipts": [(r.scene_revision, r.outcome) for r in bridge.delivery_receipts],
+        "applied": renderer.applied,
+        "child_messages": renderer.said,
         "after_exit_overlay": after_exit_overlay,
         "final_settlement": settlement,
-        "parent_shutdown_requested": shutdown_requested_at is not None,
-        "parent_shutdown_complete": shutdown_receipt,
     }
 
 
@@ -898,7 +789,7 @@ def main():
     action.add_argument(
         "--session", action="store_true", help="Live playlist on already-running SteamVR"
     )
-    action.add_argument("--control", choices=trial.COMMANDS, help="Send a bounded session command")
+    action.add_argument("--control", help="Send a bounded session command")
     parser.add_argument("--trial-exe", type=Path, help="Staged caption_motion_trial executable")
     parser.add_argument("--output", type=Path, help="Fresh run directory (existing for --control)")
     parser.add_argument(
@@ -923,8 +814,12 @@ def main():
             parser.error("--control uses only the session's --output directory")
         if args.output is None:
             parser.error("--output is required")
+        import vr_caption_trial as trial
+
         try:
             if args.control:
+                if args.control not in trial.COMMANDS:
+                    parser.error(f"--control is one of {', '.join(trial.COMMANDS)}")
                 trial.send_control(args.output, args.control, args.attempt, args.note)
                 return 0
             if args.trial_exe is None or args.session != (args.prepared is not None):
@@ -961,34 +856,10 @@ async def production_probe(args):
                 executable = args.exe.resolve(strict=True)
                 with executable.open("rb") as file:
                     result["exe_sha256"] = hashlib.file_digest(file, "sha256").hexdigest()
-                check = await asyncio.create_subprocess_exec(
-                    str(executable),
-                    "--check-startup-contract",
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                try:
-                    check_stdout, check_stderr = await asyncio.wait_for(
-                        check.communicate(), timeout=5
-                    )
-                except TimeoutError:
-                    check.kill()
-                    await check.wait()
-                    raise RuntimeError("startup contract check exceeded 5 seconds") from None
-                if check.returncode:
-                    raise RuntimeError(
-                        f"startup contract check failed: {check.returncode}: {check_stderr!r}"
-                    )
-                contract = json.loads(check_stdout)
-                if contract["contract_version"] != OVERLAY_CONTRACT_VERSION:
-                    raise RuntimeError("native and Python bridge contract versions differ")
-                result["app_version"] = contract["app_version"]
                 result["runs"] = []
                 for output in args.order.split("-"):
                     runtime_processes()
-                    result["runs"].append(
-                        await run(vr, executable, result["app_version"], args.mode, output)
-                    )
+                    result["runs"].append(await run(vr, executable, args.mode, output))
     except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
         result["failure"] = str(exc)
     print(json.dumps(result, indent=2))

@@ -1,0 +1,609 @@
+{
+ "languages": {
+  "ar": 0,
+  "bg": 1,
+  "ca": 2,
+  "cs": 3,
+  "da": 4,
+  "de": 5,
+  "el": 6,
+  "en": 7,
+  "es": 8,
+  "et": 9,
+  "fi": 10,
+  "fr": 11,
+  "hi": 12,
+  "hu": 13,
+  "id": 14,
+  "it": 15,
+  "ja": 16,
+  "ko": 17,
+  "lt": 18,
+  "lv": 19,
+  "ms": 20,
+  "nl": 21,
+  "no": 22,
+  "pl": 23,
+  "pt": 24,
+  "ro": 25,
+  "ru": 26,
+  "sk": 27,
+  "sv": 28,
+  "th": 29,
+  "tr": 30,
+  "uk": 31,
+  "vi": 32,
+  "zh-CN": 33,
+  "zh-TW": 34
+ },
+ "recognizers": {
+  "local_cpu_auto": 0,
+  "local_kanaria_ja": 2,
+  "local_qwen_gpu": 4,
+  "deepgram": 5,
+  "soniox": 7,
+  "custom_offline": 8,
+  "custom_realtime": 9,
+  "gemini_transcribe": 10,
+  "elevenlabs_scribe": 11,
+  "qwen_audio": 12,
+  "rolling_free": 13,
+  "local_fun_asr_nano": 14,
+  "local_gigaam": 17,
+  "local_cohere_gpu": 18,
+  "local_cohere_nano": 19
+ },
+ "translators": [
+  {
+   "model": "gemma4_26b_31b",
+   "connection": "cpu",
+   "id": 0
+  },
+  {
+   "model": "gemma4_26b_31b",
+   "connection": "gpu",
+   "id": 0
+  },
+  {
+   "model": "gemma4_26b_31b",
+   "connection": "public_api",
+   "id": 0
+  },
+  {
+   "model": "gemma4_26b_31b",
+   "connection": "managed",
+   "id": 0
+  },
+  {
+   "model": "qwen38_flash",
+   "connection": "cpu",
+   "id": 7
+  },
+  {
+   "model": "qwen38_flash",
+   "connection": "gpu",
+   "id": 7
+  },
+  {
+   "model": "qwen38_flash",
+   "connection": "public_api",
+   "id": 7
+  },
+  {
+   "model": "qwen38_flash",
+   "connection": "managed",
+   "id": 7
+  },
+  {
+   "model": "local_llm",
+   "connection": "cpu",
+   "id": 8
+  },
+  {
+   "model": "local_llm",
+   "connection": "gpu",
+   "id": 8
+  },
+  {
+   "model": "local_llm",
+   "connection": "public_api",
+   "id": 8
+  },
+  {
+   "model": "local_llm",
+   "connection": "managed",
+   "id": 8
+  },
+  {
+   "model": "custom_http",
+   "connection": "cpu",
+   "id": 9
+  },
+  {
+   "model": "custom_http",
+   "connection": "gpu",
+   "id": 9
+  },
+  {
+   "model": "custom_http",
+   "connection": "public_api",
+   "id": 9
+  },
+  {
+   "model": "custom_http",
+   "connection": "managed",
+   "id": 9
+  },
+  {
+   "model": "managed_gemma",
+   "connection": "cpu",
+   "id": 10
+  },
+  {
+   "model": "managed_gemma",
+   "connection": "gpu",
+   "id": 11
+  },
+  {
+   "model": "managed_gemma",
+   "connection": "public_api",
+   "id": null
+  },
+  {
+   "model": "managed_gemma",
+   "connection": "managed",
+   "id": null
+  },
+  {
+   "model": "deepseek_v4_flash_41",
+   "connection": "cpu",
+   "id": 13
+  },
+  {
+   "model": "deepseek_v4_flash_41",
+   "connection": "gpu",
+   "id": 13
+  },
+  {
+   "model": "deepseek_v4_flash_41",
+   "connection": "public_api",
+   "id": 13
+  },
+  {
+   "model": "deepseek_v4_flash_41",
+   "connection": "managed",
+   "id": 13
+  },
+  {
+   "model": "gpt_6_luna",
+   "connection": "cpu",
+   "id": 14
+  },
+  {
+   "model": "gpt_6_luna",
+   "connection": "gpu",
+   "id": 14
+  },
+  {
+   "model": "gpt_6_luna",
+   "connection": "public_api",
+   "id": 14
+  },
+  {
+   "model": "gpt_6_luna",
+   "connection": "managed",
+   "id": 14
+  },
+  {
+   "model": "managed_gemma_26b",
+   "connection": "cpu",
+   "id": null
+  },
+  {
+   "model": "managed_gemma_26b",
+   "connection": "gpu",
+   "id": 15
+  },
+  {
+   "model": "managed_gemma_26b",
+   "connection": "public_api",
+   "id": null
+  },
+  {
+   "model": "managed_gemma_26b",
+   "connection": "managed",
+   "id": null
+  },
+  {
+   "model": "index_translate_35b",
+   "connection": "cpu",
+   "id": 16
+  },
+  {
+   "model": "index_translate_35b",
+   "connection": "gpu",
+   "id": 16
+  },
+  {
+   "model": "index_translate_35b",
+   "connection": "public_api",
+   "id": 16
+  },
+  {
+   "model": "index_translate_35b",
+   "connection": "managed",
+   "id": 16
+  },
+  {
+   "model": "index_translate_9b",
+   "connection": "cpu",
+   "id": 17
+  },
+  {
+   "model": "index_translate_9b",
+   "connection": "gpu",
+   "id": 17
+  },
+  {
+   "model": "index_translate_9b",
+   "connection": "public_api",
+   "id": 17
+  },
+  {
+   "model": "index_translate_9b",
+   "connection": "managed",
+   "id": 17
+  }
+ ],
+ "accepted": {
+  "PuriPuly_Talk": [
+   false,
+   true
+  ],
+  "PuriPuly_Listen": [
+   false,
+   true
+  ],
+  "PuriPuly_Trans": [
+   false,
+   true
+  ],
+  "PuriPuly_Captions": [
+   false,
+   true
+  ],
+  "PuriPuly_PeerAuto": [
+   false,
+   true
+  ],
+  "PuriPuly_MuteSync": [
+   false,
+   true
+  ],
+  "PuriPuly_ChatboxSource": [
+   false,
+   true
+  ],
+  "PuriPuly_SelfSrcLang": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19,
+   20,
+   21,
+   22,
+   23,
+   24,
+   25,
+   26,
+   27,
+   28,
+   29,
+   30,
+   31,
+   32,
+   33,
+   34
+  ],
+  "PuriPuly_SelfDstLang": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19,
+   20,
+   21,
+   22,
+   23,
+   24,
+   25,
+   26,
+   27,
+   28,
+   29,
+   30,
+   31,
+   32,
+   33,
+   34
+  ],
+  "PuriPuly_SelfDstLang2": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19,
+   20,
+   21,
+   22,
+   23,
+   24,
+   25,
+   26,
+   27,
+   28,
+   29,
+   30,
+   31,
+   32,
+   33,
+   34,
+   255
+  ],
+  "PuriPuly_PeerSrcLang": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19,
+   20,
+   21,
+   22,
+   23,
+   24,
+   25,
+   26,
+   27,
+   28,
+   29,
+   30,
+   31,
+   32,
+   33,
+   34
+  ],
+  "PuriPuly_PeerDstLang": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19,
+   20,
+   21,
+   22,
+   23,
+   24,
+   25,
+   26,
+   27,
+   28,
+   29,
+   30,
+   31,
+   32,
+   33,
+   34
+  ],
+  "PuriPuly_SelfASR": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   17,
+   18,
+   19
+  ],
+  "PuriPuly_PeerASR": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   17,
+   18,
+   19
+  ],
+  "PuriPuly_Translator": [
+   0,
+   1,
+   2,
+   7,
+   8,
+   9,
+   10,
+   11,
+   13,
+   14,
+   15,
+   16,
+   17
+  ],
+  "PuriPuly_SelfSrcLang2": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19,
+   20,
+   21,
+   22,
+   23,
+   24,
+   25,
+   26,
+   27,
+   28,
+   29,
+   30,
+   31,
+   32,
+   33,
+   34,
+   255
+  ],
+  "PuriPuly_Preset": [
+   0,
+   1,
+   2,
+   3
+  ]
+ },
+ "fresh": {
+  "PuriPuly_Talk": false,
+  "PuriPuly_Listen": false,
+  "PuriPuly_Trans": false,
+  "PuriPuly_Captions": false,
+  "PuriPuly_PeerAuto": false,
+  "PuriPuly_MuteSync": false,
+  "PuriPuly_ChatboxSource": false,
+  "PuriPuly_SelfSrcLang": 17,
+  "PuriPuly_SelfDstLang": 7,
+  "PuriPuly_SelfDstLang2": 255,
+  "PuriPuly_PeerSrcLang": 7,
+  "PuriPuly_PeerDstLang": 17,
+  "PuriPuly_SelfASR": 0,
+  "PuriPuly_PeerASR": 0,
+  "PuriPuly_Translator": 0,
+  "PuriPuly_SelfSrcLang2": 255,
+  "PuriPuly_Preset": 0
+ },
+ "changed": {
+  "PuriPuly_Talk": true,
+  "PuriPuly_Listen": false,
+  "PuriPuly_Trans": false,
+  "PuriPuly_Captions": true,
+  "PuriPuly_PeerAuto": false,
+  "PuriPuly_MuteSync": false,
+  "PuriPuly_ChatboxSource": true,
+  "PuriPuly_SelfSrcLang": 16,
+  "PuriPuly_SelfDstLang": 33,
+  "PuriPuly_SelfDstLang2": 11,
+  "PuriPuly_PeerSrcLang": 5,
+  "PuriPuly_PeerDstLang": 26,
+  "PuriPuly_SelfASR": 7,
+  "PuriPuly_PeerASR": 9,
+  "PuriPuly_Translator": 11,
+  "PuriPuly_SelfSrcLang2": 34,
+  "PuriPuly_Preset": 2
+ }
+}

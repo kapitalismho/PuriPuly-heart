@@ -3,8 +3,6 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 
-from puripuly_heart.core.photo.prompt import PHOTO_PROMPT_PROFILES
-
 from .common import (
     normalize_pricing,
     read_json,
@@ -16,6 +14,7 @@ from .common import (
     working_size,
     write_json,
 )
+from .profiles import PROFILES
 
 PROVIDERS = ("gemini", "openai", "luna", "custom")
 
@@ -31,7 +30,7 @@ def prompt_options(name: str, arm: dict) -> dict:
     profile = prompt.get("profile", "current")
     if profile != "current":
         if (
-            profile not in PHOTO_PROMPT_PROFILES
+            profile not in PROFILES
             or arm.get("provider") not in ("gemini", "openai")
             or (profile == "contour" and arm["provider"] != "gemini")
             or not all(options.values())
@@ -71,17 +70,7 @@ def normalize_study(study: dict, base_dir: Path) -> dict:
             normalized["prompt"] = prompt_options(name, arm)
             if provider == "custom":
                 coordinates = arm.get("coordinates")
-                model = str(arm.get("model", "")).strip()
-                if coordinates in (None, "auto") and model:
-                    from puripuly_heart.core.photo.coordinates import inferred_coordinates
-
-                    inferred = inferred_coordinates(model)
-                    if inferred is None:
-                        raise ValueError(
-                            f"arm {name!r} custom provider requires explicit coordinates"
-                        )
-                    normalized["coordinates"] = inferred
-                elif coordinates not in (
+                if coordinates not in (
                     None,
                     "auto",
                     "normalized_xyxy",

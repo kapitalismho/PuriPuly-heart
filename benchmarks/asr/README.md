@@ -4,7 +4,7 @@ Use this benchmark to separate two questions: **how well a resident recognizer d
 
 ## Workspace and model choices
 
-- [models.json](models.json) pins models, quantizations, runtimes and inference settings. [adapters.py](adapters.py) reuses the application's decoders, integrity checks and shared GPU runtime.
+- [models.json](models.json) pins models, quantizations, runtimes and inference settings. [adapters.py](adapters.py) runs the application's own cutting and recognition through the Rust core's [`recognize`](../../docs/cli.md#recognizing-wav-files) command. Benchmark-only workers decode whole clips directly; when speech has to be cut from a longer recording, they answer the core as a custom recognition server.
 - [inputs/](inputs/) pins audio definitions, independent references, noise parents and replay windows. Keep the entire directory, including the reviewed EdAcc conversation regions, with each frozen study.
 - Use separate config, inputs, data, model and result paths. Local media, weights and results are not tracked benchmark definitions; do not overwrite previous evidence or redistribute licensed recordings or reference excerpts.
 
@@ -65,7 +65,7 @@ This mode writes or compares only the explicitly named inventory; it does not re
 
 ## Run
 
-Use a matching [staged ASR worker](../../.github/CONTRIBUTING.md#native-asr-worker-builds), native libraries, headers and runtime inventory. Cohere requires the pinned transcribe.cpp v0.6.0 worker; an engine upgrade also requires fresh transcribe.cpp baseline measurements. `kanaria-ja` uses the [staged Kanaria worker](../../.github/CONTRIBUTING.md#kanaria-asr-worker-builds) with its sibling ONNX Runtime DLL; omit `--worker` to use `build/kanaria_asr_worker/PuriPulyHeartKanariaASRWorker.exe`. Do not pass `--worker` to Kanaria: its profile carries the executable, arguments and beam width 4. Worker-backed Japanese profiles record `hints` metadata and startup hotwords only when `--hint-mode` selects `app` or `reading`.
+Build the core first with `cargo build --locked --release --manifest-path native/core/Cargo.toml -p puripuly-heart-core`; `--core` points at another build. Use a matching [staged ASR worker](../../.github/CONTRIBUTING.md#native-asr-worker-builds), native libraries, headers and runtime inventory. Cohere requires the pinned transcribe.cpp v0.6.0 worker; an engine upgrade also requires fresh transcribe.cpp baseline measurements. `kanaria-ja` uses the [staged Kanaria worker](../../.github/CONTRIBUTING.md#kanaria-asr-worker-builds) with its sibling ONNX Runtime DLL; omit `--worker` to use `build/kanaria_asr_worker/PuriPulyHeartKanariaASRWorker.exe`. Do not pass `--worker` to Kanaria: its profile carries the executable, arguments and beam width 4. Worker-backed Japanese profiles record `hints` metadata and startup hotwords only when `--hint-mode` selects `app` or `reading`.
 
 ```powershell
 $cell = @('--config', "$R/models.json", '--inputs', "$R/inputs", '--data-root', "$R/data",
@@ -82,10 +82,10 @@ uv run --locked python "$B/score.py" --results "$R/runs" --output "$R/summary.js
 
 - `--model` is required. Download accepts `huggingface` or `hf_mirror` and does not need audio or a running worker. Explicit files use `--model-root`; app-managed assets use `--app-model-root`, which can point to existing verified installations instead of the isolated example root.
 - Inference requires `--language` and explicit `--data-root`. Select a supported pair, such as Nano/`en` or `kanaria-ja`/`ja`. Change the model in `$cell` for another arm; use fresh output paths for repeated runs.
-- `smoke` normally decodes three clean clips. `primary` times preloaded PCM to returned recognizer text. `replay` paces clean and +15 dB 120-second windows through the Silero gate, queue and experiment consumer.
+- `smoke` normally decodes three clean clips. `primary` times preloaded PCM to returned recognizer text. `replay` paces clean and +15 dB 120-second windows through the core's voice detection, recognition queue and recognizer.
 - `--worker-python` points at an equivalent locked worker environment. `--kanaria-worker` points at an equivalent shipped Kanaria worker executable; `--hint-file` overrides the default reading-aware list for `app` and `reading`.
-- `--hint-mode none` sends no hotwords; `app` maps the 41 surface forms through the product `kanaria_hotword_entries`; `reading` sends the attached reading-aware list. Parakeet's CTC worker has no hint mechanism: only `none` is valid and its sidecar reports hints as unsupported.
-- For GPU comparisons, select `cohere-q6-k` or `qwen-q6-k` and use `--device` with the same discovered Vulkan device ID. GPU replay supports `--replay-channels self-peer`, which mirrors one gate to two channels; it is not independent two-source capture or proof of live Peer publication.
+- `--hint-mode none` sends no hotwords; `app` sends the 41 surface forms as the app would, with a reading only for terms written in kana; `reading` sends the attached reading-aware list. Parakeet's CTC worker has no hint mechanism: only `none` is valid and its sidecar reports hints as unsupported.
+- For GPU comparisons, select `cohere-q6-k` or `qwen-q6-k` and use `--device` with the same discovered Vulkan device ID. GPU replay supports `--replay-channels self-peer`, which plays the same window to both channels, each cut by its own rules; it is not independent two-source capture or proof of live Peer publication.
 
 Compare candidates serially on the same frozen audio, references, language and input boundaries. The CPU profile is resident model, batch one, two requested inference threads. Cohere uses explicit language, verbatim output and disabled timestamps; preserve each baseline's decoder settings. Configured language is not a detected-language result. Do not extend short utterances to improve automatic language selection.
 
@@ -107,7 +107,7 @@ uv sync --locked --project "$B/sherpa204"
 uv sync --locked --project "$B/haas_v15"
 ```
 
-Use `--kanaria-worker` and `--worker-python` only to point at equivalent builds in different locations. Primary profiles recognize canonical PCM directly, without service padding, fades or punctuation insertion. Haas-ja v1.5 runs in an isolated Python worker with its vendored runner; its NumPy/BLAS features and decoding are an upper bound on latency for a native integration, not product latency.
+Use `--kanaria-worker` and `--worker-python` only to point at equivalent builds in different locations. These three profiles recognize canonical PCM directly in `primary`, without service padding, fades or punctuation insertion. Haas-ja v1.5 runs in an isolated Python worker with its vendored runner; its NumPy/BLAS features and decoding are an upper bound on latency for a native integration, not product latency.
 
 For a fresh Japanese round, use `--language ja` in the preparation commands above. **Freeze the quality protocols and take the route snapshot below before study inference.** Run the three primary profiles serially; share one weights folder. Kanaria's pinned artifacts use `--app-model-root`; Parakeet and Haas files use `--model-root` (the same `$R/weights` path works for both when the profiles declare their file roots):
 
@@ -131,7 +131,7 @@ foreach ($model in $primary) {
 
 Expect three 265-row primary cells (795 inputs). Sidecars include loaded runtime evidence; do not treat a failed runtime fingerprint as a usable worker result.
 
-Japanese Self replay uses the frozen single-speaker `replay-ja-self.json` window, production Self VAD settings and the production text merge helper, not the app's continuation timers. Peer replay uses the original two-speaker mix with Peer VAD, SmartTurn and delivery deadlines. Compare clean and +15 dB separately. Inspect each join alongside raw segments and turn timing; replay does not establish actual capture quality or prove every text difference was caused by the cut.
+Japanese Self replay uses the frozen single-speaker `replay-ja-self.json` window, the core's Self cutting and a join that only serves reading and scoring, not the app's continuation timers. Peer replay uses the original two-speaker mix with Peer VAD, SmartTurn and delivery deadlines. Compare clean and +15 dB separately. Inspect each join alongside raw segments and turn timing; replay does not establish actual capture quality or prove every text difference was caused by the cut.
 
 To see a natural mid-turn pause and a separate hard cut without pacing the full window, add one of these range arguments to the replay command:
 
@@ -194,11 +194,11 @@ uv run --locked python "$B/terms.py" side-effect --baseline "$R/runs" --side "$R
 | Profile | Runtime and decoding |
 | --- | --- |
 | `haas-ja-v1.5-int8-stream` | The pinned Haas files and worker with `--stream`: upstream `OnnxStreamSession` at the model's default left 70 / chunk 2 / right 8 encoder frames (80 ms frames, 800 ms algorithmic latency), fed in 512-sample pushes |
-| `gemini-transcribe-live-1` | Adapter `cloud`: the app's `GeminiTranscribeSTTBackend` as `wiring_stt_factory` builds it (ja-JP, `VERBATIM`, automatic activity detection 500/400 ms). Needs `GEMINI_API_KEY`; results include network time and are not deterministic across runs |
+| `gemini-transcribe-live-1` | Adapter `cloud`: the core's Gemini Transcribe service as the app configures it (ja-JP, `VERBATIM`, automatic activity detection 500/400 ms). Needs `GEMINI_API_KEY`; results include network time and are not deterministic across runs |
 
-In `primary`, the streaming profile streams each clip whole; `native.stream` records step times, compute and `paced_final_latency_ms`, the latency after the last sample on a modeled 1x timeline in which each step starts once its audio has arrived. In `replay` and `long`, the app delivers turn audio and the worker consumes it as it arrives; the app's decode at seal only finishes the stream. The cloud profile runs every input, including `primary` clips, through [app_pipeline.py](app_pipeline.py) at 1x with 0.5 s of leading and 2 s of trailing digital silence. `--hint-mode app` passes the 41 surfaces as `custom_vocabulary`; `reading` is rejected because the API takes no readings.
+In `primary`, the streaming profile streams each clip whole; `native.stream` records step times, compute and `paced_final_latency_ms`, the latency after the last sample on a modeled 1x timeline in which each step starts once its audio has arrived. In `replay` and `long`, the core sends speech while it is spoken and the worker consumes it as it arrives; the end of the segment only finishes the stream. The cloud profile runs every input, including `primary` clips, through [app_pipeline.py](app_pipeline.py) at 1x with 0.5 s of leading and 2 s of trailing digital silence. `--hint-mode app` passes the 41 surfaces as `custom_vocabulary`; `reading` is rejected because the API takes no readings.
 
-[app_pipeline.py](app_pipeline.py) feeds the production Self VAD gate and the recognizer's scoped session: one turn per VAD utterance for local recognizers, and the app's Self stream feed for Gemini. Final results drive a production `SelfTranslationChannelOwner` in low-latency mode with default timers. A **block** is one merge commit, which corresponds to one caption/translation request. Translation, capture-owner retention, overlay and chatbox are not exercised.
+[app_pipeline.py](app_pipeline.py) plays each input to the core as Talk: one segment per utterance for local recognizers, one stream for Gemini. The core's conversation then joins sentences the speaker resumed. A **block** is one line of that conversation in its last form, which corresponds to one caption. Translation, microphone, mute, overlay and chatbox are not exercised.
 
 `--mode long` reads `long-<language>.jsonl`. The frozen Japanese fixture holds every isolated lexical SaSLaW turn longer than 15 s from the silent pool (26 turns, 15–37 s) plus the 120 s Self window, clean and +15 dB:
 
@@ -267,4 +267,4 @@ The [accepted #603 decision and final measurements](https://github.com/kapitalis
 
 ## Retired native-Soniox experiment
 
-The [frozen #373 report](https://github.com/kapitalismho/PuriPuly-heart/blob/d27e1bc555c4925a2f3d3cbe4a00ec1b7a101055/benchmarks/asr/issue373-results.md) and [labels](https://github.com/kapitalismho/PuriPuly-heart/blob/d27e1bc555c4925a2f3d3cbe4a00ec1b7a101055/benchmarks/asr/issue373-references.json) describe the retired native-Soniox speaker experiment, not commands in this benchmark. The [preservation record](../../docs/workspace-cleanup.md) distinguishes its archived inputs from the separate [#441 investigation](https://github.com/kapitalismho/PuriPuly-heart/issues/441).
+The [frozen #373 report](https://github.com/kapitalismho/PuriPuly-heart/blob/d27e1bc555c4925a2f3d3cbe4a00ec1b7a101055/benchmarks/asr/issue373-results.md) and [labels](https://github.com/kapitalismho/PuriPuly-heart/blob/d27e1bc555c4925a2f3d3cbe4a00ec1b7a101055/benchmarks/asr/issue373-references.json) describe the retired native-Soniox speaker experiment, not commands in this benchmark. The [preservation record](https://github.com/kapitalismho/PuriPuly-heart/blob/54e49b56b28ce4ecf1b6ad1b0a10caa522b05412/docs/workspace-cleanup.md) distinguishes its archived inputs from the separate [#441 investigation](https://github.com/kapitalismho/PuriPuly-heart/issues/441).

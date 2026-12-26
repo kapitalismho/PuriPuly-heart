@@ -7,13 +7,21 @@ import re
 from copy import deepcopy
 from pathlib import Path, PurePosixPath
 
-from puripuly_heart.app.ports.agent_chat import AGENT_CHAT_PROTOCOL
-from puripuly_heart.app.services.agent_chat.modules import MODULES
+from .core import facts
 
 FORMAT = "puri-agent-relay-context-1"
 GOOGLE = "gemini-decision-2"
 DECIDER = "perplexity/pplx-decider-v1.3:free"
 MUSE = "meta/muse-ember-1.1:free"
+MODULES = (
+    "audio",
+    "recognition",
+    "translation",
+    "accounts",
+    "languages",
+    "output",
+    "general",
+)
 CONTEXT_IDS = frozenset({"classify", "work", "social", "out_of_scope"})
 STATIC_FIELDS = frozenset(
     {
@@ -108,7 +116,7 @@ def _decision_questions(questions: object) -> bool:
         "route": {"work", "social", "out_of_scope", "unclear"},
         "effort": {"medium", "high"},
         "context_relation": {"new", "continue", "unclear"},
-        **{f"context_{module}": {"include", "omit", "unclear"} for module in MODULES[1:]},
+        **{f"context_{module}": {"include", "omit", "unclear"} for module in MODULES},
     }
     return (
         isinstance(questions, dict)
@@ -129,10 +137,8 @@ def _decision_questions(questions: object) -> bool:
 def validate_relay_context(value: object, *, relay_build: str | None) -> dict:
     _require(isinstance(value, dict), "expected an object")
     _require(value.get("format") == FORMAT, f"format must be {FORMAT}")
-    _require(
-        value.get("agent_protocol") == AGENT_CHAT_PROTOCOL,
-        f"agent_protocol must be {AGENT_CHAT_PROTOCOL}",
-    )
+    protocol = facts()["agent_protocol"]
+    _require(value.get("agent_protocol") == protocol, f"agent_protocol must be {protocol}")
     _require(_text(relay_build), "the measured relay build is required")
     _require(
         value.get("relay_build") == relay_build, "relay_build does not match the measured relay"

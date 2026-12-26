@@ -7,8 +7,7 @@ import unicodedata
 from collections import Counter
 from copy import deepcopy
 
-from puripuly_heart.app.services.agent_chat import execution as app_execution
-
+from .core import facts
 from .models import JUDGE_EFFORT, JUDGE_MODEL
 from .relay_context import MUSE
 
@@ -561,11 +560,15 @@ def _tool_request(call: dict) -> tuple[str | None, dict]:
         arguments = json.loads(call["arguments"])
         if not isinstance(arguments, dict):
             return None, {}
-        action = app_execution.select_app_action(name, arguments)
-        return f"{action.tool}.{action.value}", {
-            key: value for key, value in arguments.items() if key != action.key
+        key, value = next(
+            (key, value)
+            for tool, key, value in facts()["actions"]
+            if tool == name and arguments.get(key) == value
+        )
+        return f"{name}.{value}", {
+            field: given for field, given in arguments.items() if field != key
         }
-    except KeyError, TypeError, ValueError:
+    except KeyError, TypeError, ValueError, StopIteration:
         return None, {}
 
 

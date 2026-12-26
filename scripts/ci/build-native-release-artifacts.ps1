@@ -3,17 +3,14 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ToolPython,
 
-    [Parameter(Mandatory = $true)]
-    [string]$PinnedInputRoot,
+    [Parameter()]
+    [string]$PinnedInputRoot = "build\native-inputs",
 
     [Parameter()]
     [string]$InnoSetupVersion = "7.1.1",
 
     [Parameter()]
     [string]$InnoSetupCompiler = "",
-
-    [Parameter()]
-    [string]$SoxrBuildEnvironment = ".venv",
 
     [Parameter()]
     [string]$BuildRoot = "C:\d177\native-integration\release\build",
@@ -49,8 +46,10 @@ if ($PSVersionTable.PSVersion.Major -lt 7 -or [System.Environment]::OSVersion.Pl
 function Invoke-Checked {
     param(
         [Parameter(Mandatory = $true)][string]$FilePath,
-        [Parameter()][string[]]$ArgumentList = @()
+        [Parameter()][string[]]$ArgumentList = @(),
+        [Parameter()][string]$WorkingDirectory = $repoRoot
     )
+    Push-Location $WorkingDirectory
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
     Write-Host "Starting: $FilePath $($ArgumentList -join ' ')"
     try {
@@ -59,9 +58,27 @@ function Invoke-Checked {
             throw "Command failed with exit code ${LASTEXITCODE}: $FilePath $($ArgumentList -join ' ')"
         }
     } finally {
+        Pop-Location
         $timer.Stop()
         Write-Host ("Ended after {0:F3}s: {1}" -f $timer.Elapsed.TotalSeconds, $FilePath)
     }
+}
+
+function Invoke-ReleaseTool {
+    param(
+        [Parameter(Mandatory = $true)][string]$Module,
+        [Parameter()][string[]]$ArgumentList = @()
+    )
+    Invoke-Checked -FilePath $ToolPython -ArgumentList (@("-m", "scripts.release.$Module") + $ArgumentList)
+}
+
+function Copy-Tree {
+    param(
+        [Parameter(Mandatory = $true)][string]$Source,
+        [Parameter(Mandatory = $true)][string]$Destination
+    )
+    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+    Copy-Item -Path (Join-Path $Source "*") -Destination $Destination -Recurse -Force
 }
 
 function Resolve-RepoPath {
@@ -98,11 +115,11 @@ function New-IsolatedStartInfo {
     $startInfo.Environment["LOCALAPPDATA"] = "$profile\localappdata"
     $startInfo.Environment["TEMP"] = $profile
     $startInfo.Environment["TMP"] = $profile
-    $startInfo.Environment["PYTHON_KEYRING_BACKEND"] = "keyring.backends.fail.Keyring"
-    $startInfo.Environment["PYTHONNOUSERSITE"] = "1"
-    $startInfo.Environment["PYTHONSAFEPATH"] = "1"
-    $startInfo.Environment["PYTHONDONTWRITEBYTECODE"] = "1"
-    $startInfo.Environment["PYTHONUTF8"] = "1"
+    $startInfo.Environment["PURIPULY_HEART_SECRETS_PASSPHRASE"] = "native-release-check"
+    foreach ($name in @("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")) {
+        $startInfo.Environment[$name] = "http://127.0.0.1:9"
+    }
+    $startInfo.Environment["NO_PROXY"] = "127.0.0.1,localhost"
     foreach ($argument in $ArgumentList) { $startInfo.ArgumentList.Add($argument) }
     return $startInfo
 }
@@ -153,7 +170,7 @@ function Invoke-Headless {
         [Parameter()][string]$RuntimeRoot = $OutputDir,
         [Parameter()][string]$StateRoot = $smokeRoot
     )
-    $result = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot "PuriPulyHeartCore.exe") `
+    $result = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.core_executable) `
         -ArgumentList $ArgumentList -StateRoot $StateRoot
     if ($result.Errors) { Write-Host $result.Errors }
     return $result.Output
@@ -167,6 +184,11 @@ function Assert-NativeWindowStartup {
     )
     $config = Join-Path $StateRoot "window-startup\settings.json"
     New-Item -ItemType Directory -Path (Split-Path -Parent $config) -Force | Out-Null
+    [void](Invoke-Headless -RuntimeRoot $RuntimeRoot -StateRoot $StateRoot `
+        -ArgumentList @("--config", $config, "installer-telemetry-preference", "disable"))
+    $settings = Get-Content -LiteralPath $config -Raw -Encoding utf8 | ConvertFrom-Json
+    $settings.intent.secrets.backend = "encrypted_file"
+    $settings | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $config -Encoding utf8NoBOM
     $status = @{
         FilePath = Join-Path $RuntimeRoot $layout.console_executable
         ArgumentList = @("--config", $config, "app", "status")
@@ -175,7 +197,6 @@ function Assert-NativeWindowStartup {
     }
     $startInfo = New-IsolatedStartInfo -FilePath (Join-Path $RuntimeRoot $layout.window_executable) `
         -ArgumentList @("--config", $config) -StateRoot $StateRoot
-    $startInfo.Environment["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
     $window = [System.Diagnostics.Process]::Start($startInfo)
     try {
         $deadline = [DateTime]::UtcNow.AddSeconds(60)
@@ -208,16 +229,13 @@ function Assert-NativeInstalledRuntime {
     $version = Invoke-Headless -RuntimeRoot $RuntimeRoot -StateRoot $StateRoot -ArgumentList @("--version")
     if ($version -ne $appVersion) { throw "$Label runtime version mismatch: $version" }
     Assert-NativeWindowStartup -RuntimeRoot $RuntimeRoot -StateRoot $StateRoot -Label $Label
-    [void](Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot "PuriPulyHeartOverlay.exe") `
-        -ArgumentList @("--check-startup-contract") -StateRoot $StateRoot)
-    [void](Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot "PuriPulyHeartVoiceInput.exe") `
+    [void](Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.voice_input_executable) `
         -ArgumentList @("--help") -StateRoot $StateRoot)
-    $gpu = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot "PuriPulyHeartASRWorker.exe") `
-        -ArgumentList @("--version") -StateRoot $StateRoot
-    if ($gpu.Output -ne $appVersion) { throw "$Label ASR worker version mismatch." }
-    $kanaria = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.kanaria_worker_executable) `
-        -ArgumentList @("--version") -StateRoot $StateRoot
-    if ($kanaria.Output -ne $appVersion) { throw "$Label Kanaria ASR worker version mismatch." }
+    foreach ($key in @("overlay_executable", "asr_worker_executable", "kanaria_worker_executable")) {
+        $worker = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.$key) `
+            -ArgumentList @("--version") -StateRoot $StateRoot
+        if ($worker.Output -ne $appVersion) { throw "$Label version mismatch: $($layout.$key) $($worker.Output)" }
+    }
     $ort = Invoke-IsolatedProcess -FilePath (Join-Path $RuntimeRoot $layout.kanaria_worker_executable) `
         -ArgumentList @("--check-ort", (Join-Path $RuntimeRoot $layout.kanaria_ort_dll)) -StateRoot $StateRoot
     if ($ort.Output -ne $kanariaOrtVersion) { throw "$Label Kanaria ONNX Runtime version mismatch: $($ort.Output)" }
@@ -347,7 +365,7 @@ function Invoke-InstallerLifecycle {
             "/DMyAppDirName=$defaultDirectoryName",
             "/DInstallerSmokeAppDataRoot=$($data.Replace('\', '/'))",
             "/DSkipLocalSttProvisioning=1", "/DSkipPhotoModelProvisioning=1", "/DMyPackagedAppDir=$OutputDir",
-            "/DNativeCleanupInclude=$cleanupInclude", "/DLocalASRModelsInclude=$asrModelsInclude", "/O$state", (Join-Path $repoRoot "installer.iss")
+            "/DNativeCleanupPlan=$cleanupPlan", "/DLocalASRModelsInclude=$asrModelsInclude", "/O$state", (Join-Path $repoRoot "installer.iss")
         )
         $negativeCases = @(
             @{ name = "checkout"; directory = $checkoutTarget; marker = "Installer smoke build refused an install directory inside a repository checkout" },
@@ -370,10 +388,10 @@ function Invoke-InstallerLifecycle {
         }
         $manifest = Get-Content -LiteralPath (Join-Path $OutputDir "native-artifact-manifest.json") -Raw -Encoding utf8 | ConvertFrom-Json
         $repairPaths = @(
-            "openvr_api.dll", "site-packages\soxr\soxr.dll", "app\puripuly_heart\data\fonts\NotoSansCJK-Medium.ttc",
-            "third_party\soxr\COPYING.LGPL-2.1.txt", "p2p\helper.cjs",
+            "openvr_api.dll", "onnxruntime.dll", "app\puripuly_heart\data\fonts\NotoSansCJK-Medium.ttc",
+            "app\puripuly_heart\data\THIRD_PARTY_NOTICES.txt", "p2p\helper.cjs",
             "p2p\node_modules\udx-native\prebuilds\win32-x64\udx-native.node"
-        ) + @($manifest.inventory | Where-Object { $_.path -like "third_party/soxr/*.zip" } | ForEach-Object { $_.path })
+        )
         foreach ($phase in @("installed", "reinstalled")) {
             $log = Join-Path $state "$phase.log"
             if (-not $attemptedTargets.Contains($install)) { $attemptedTargets.Add($install) }
@@ -390,10 +408,18 @@ function Invoke-InstallerLifecycle {
                 if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
                     throw "$phase native payload missing: $($record.path)"
                 }
-                if ($record.path.StartsWith("p2p/") -and
-                    (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $record.sha256) {
-                    throw "$phase changed P2P payload: $($record.path)"
+                if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $record.sha256) {
+                    throw "$phase native payload differs from the artifact: $($record.path)"
                 }
+            }
+            $expected = @($manifest.inventory.path) + @("native-artifact-manifest.json", "unins000.dat", "unins000.exe")
+            $present = @(Get-ChildItem -LiteralPath $install -Recurse -File -Force | ForEach-Object {
+                [IO.Path]::GetRelativePath($install, $_.FullName).Replace('\', '/')
+            })
+            $difference = @(Compare-Object $expected $present | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+            if ($difference.Count -ne 0) { throw "$phase files differ from the artifact: $($difference -join ', ')" }
+            if ($logText -notmatch "Native legacy cleanup: Removed legacy files: \d+; preserved inaccessible or changed paths: 0\.") {
+                throw "$phase cleanup did not complete."
             }
             $settings = Get-Content -LiteralPath $config -Raw -Encoding utf8 | ConvertFrom-Json
             if ($phase -eq "installed") {
@@ -458,10 +484,15 @@ function Invoke-InstallerLifecycle {
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\.."))
 $ToolPython = Resolve-RepoPath $ToolPython
 $PinnedInputRoot = Resolve-RepoPath $PinnedInputRoot
-$SoxrBuildEnvironment = Resolve-RepoPath $SoxrBuildEnvironment
 $BuildRoot = Resolve-RepoPath $BuildRoot
 $OutputDir = Resolve-RepoPath $OutputDir
 $InstallerOutputDir = Resolve-RepoPath $InstallerOutputDir
+$buildArea = "C:\d177\native-integration\"
+foreach ($path in @($BuildRoot, $OutputDir)) {
+    if (-not $path.StartsWith($buildArea, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "BuildRoot and OutputDir must be below ${buildArea}: $path"
+    }
+}
 if ([string]::IsNullOrWhiteSpace($InnoSetupCompiler)) {
     $iscc = @(
         (Join-Path $env:ProgramFiles "Inno Setup 7\ISCC.exe"),
@@ -490,107 +521,143 @@ if ($currentInnoVersion -ne $InnoSetupVersion) {
     throw "Inno Setup version mismatch: expected $InnoSetupVersion, found $currentInnoVersion"
 }
 
-$previousPythonPath = $env:PYTHONPATH
+function Build-Installation {
+    $clientRoot = Join-Path $repoRoot "src\puripuly_heart\client"
+    $flutterSdkRoot = Join-Path $BuildRoot "flutter\$($upstream.versions.flutter)"
+    $flutterCommand = Join-Path $flutterSdkRoot "bin\flutter.bat"
+    $llamaRoot = Join-Path $BuildRoot (Split-Path -Leaf $layout.llama_runtime_root)
+    $cargoCommand = (Get-Command cargo -ErrorAction Stop).Source
+
+    foreach ($path in @($OutputDir, $evidenceRoot, $llamaRoot)) {
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+    }
+    New-Item -ItemType Directory -Path $OutputDir, $evidenceRoot -Force | Out-Null
+
+    if (-not (Test-Path -LiteralPath $flutterSdkRoot -PathType Container)) {
+        $unpack = Join-Path $BuildRoot "flutter-unpack"
+        if (Test-Path -LiteralPath $unpack) { Remove-Item -LiteralPath $unpack -Recurse -Force }
+        Expand-Archive -LiteralPath (Join-Path $PinnedInputRoot "flutter_windows_$($upstream.versions.flutter)-stable.zip") -DestinationPath $unpack
+        New-Item -ItemType Directory -Path (Split-Path -Parent $flutterSdkRoot) -Force | Out-Null
+        Move-Item -LiteralPath (Join-Path $unpack "flutter") -Destination $flutterSdkRoot
+        Remove-Item -LiteralPath $unpack -Recurse -Force
+    }
+    $flutterVersionOutput = (& $flutterCommand --version --machine | Out-String)
+    $flutterVersion = $flutterVersionOutput.Substring($flutterVersionOutput.IndexOf("{")) | ConvertFrom-Json
+    if ($flutterVersion.frameworkVersion -ne $upstream.versions.flutter -or
+        $flutterVersion.frameworkRevision -ne $upstream.versions.flutter_framework_revision -or
+        $flutterVersion.dartSdkVersion -ne $upstream.versions.dart) {
+        throw "Pinned Flutter/Dart identity mismatch"
+    }
+    Invoke-Checked -FilePath $flutterCommand -ArgumentList @("pub", "get", "--enforce-lockfile") -WorkingDirectory $clientRoot
+    $clientBuild = Join-Path $clientRoot "build\windows"
+    if (Test-Path -LiteralPath $clientBuild) { Remove-Item -LiteralPath $clientBuild -Recurse -Force }
+    Invoke-Checked -FilePath $flutterCommand -ArgumentList @(
+        "build", "windows", "--release", "--no-pub", "--build-name", $appVersion, "--build-number", "0"
+    ) -WorkingDirectory $clientRoot
+    Copy-Tree -Source (Join-Path $clientBuild "x64\runner\Release") -Destination $OutputDir
+
+    $coreTarget = Join-Path $BuildRoot "core"
+    Invoke-Checked -FilePath $cargoCommand -ArgumentList @(
+        "build", "--manifest-path", "src/puripuly_heart/core/Cargo.toml", "--locked", "--release",
+        "--package", "puripuly-heart-core", "--bins", "--target-dir", $coreTarget
+    )
+    foreach ($name in @($layout.core_executable, $layout.console_executable)) {
+        Copy-Item -LiteralPath (Join-Path $coreTarget "release\$name") -Destination $OutputDir
+    }
+    & (Join-Path $PSScriptRoot "stage-onnxruntime.ps1") -OutputDir $OutputDir
+
+    $overlayTarget = Join-Path $BuildRoot "overlay-target"
+    Invoke-Checked -FilePath $cargoCommand -ArgumentList @(
+        "build", "--manifest-path", "src/puripuly_heart/overlay/Cargo.toml", "--locked", "--release",
+        "--bin", "PuriPulyHeartOverlay", "--target-dir", $overlayTarget
+    )
+    Copy-Item -LiteralPath (Join-Path $overlayTarget "release\$($layout.overlay_executable)") -Destination $OutputDir
+    Copy-Item -LiteralPath (Join-Path $repoRoot "third_party\openvr\win64\openvr_api.dll") -Destination $OutputDir
+    & (Join-Path $PSScriptRoot "build-voice-input-release.ps1") -TargetDir $overlayTarget -OutputDir $OutputDir
+    & (Join-Path $PSScriptRoot "build-asr-worker-release.ps1") -TargetDir (Join-Path $BuildRoot "asr") -OutputDir $OutputDir
+    & (Join-Path $PSScriptRoot "build-kanaria-asr-worker-release.ps1") `
+        -TargetDir (Join-Path $BuildRoot "kanaria-asr") `
+        -OutputDir (Split-Path -Parent (Join-Path $OutputDir $layout.kanaria_worker_executable)) `
+        -OrtArchive (Join-Path $PinnedInputRoot "onnxruntime-win-x64-$($upstream.versions.kanaria_onnxruntime).zip")
+
+    Invoke-ReleaseTool managed_gemma_distribution @("prepare", "--cache-dir", $PinnedInputRoot, "--output-root", $llamaRoot)
+    Copy-Tree -Source $llamaRoot -Destination (Join-Path $OutputDir $layout.llama_runtime_root)
+    & (Join-Path $PSScriptRoot "stage-p2p-helper.ps1") -RuntimeRoot $OutputDir -CacheDir (Join-Path $BuildRoot "p2p-cache")
+
+    Copy-Tree -Source (Join-Path $repoRoot "src\puripuly_heart\data") `
+        -Destination (Join-Path $OutputDir "$($layout.application_root)\puripuly_heart\data")
+    Copy-Tree -Source (Join-Path $repoRoot "docs\http-extensions\examples") -Destination (Join-Path $OutputDir "examples\http_extensions")
+    foreach ($name in @("noto-sans", "noto-sans-cjk")) {
+        Copy-Tree -Source (Join-Path $repoRoot "third_party\$name") -Destination (Join-Path $OutputDir "third_party\$name")
+    }
+    Copy-Item -LiteralPath (Join-Path $repoRoot "LICENSE") -Destination (Join-Path $OutputDir "LICENSE.txt")
+    $llamaLicense = Join-Path $OutputDir "third_party\llama.cpp"
+    New-Item -ItemType Directory -Path $llamaLicense | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repoRoot "third_party\llama.cpp\LICENSE") -Destination $llamaLicense
+
+    Invoke-ReleaseTool native_distribution @(
+        "stage-vc-runtime", "--target-root", $OutputDir, "--layout", $layoutPath,
+        "--cmake-build-dir", (Join-Path $clientBuild "x64"), "--output", $vcRuntime
+    )
+}
+
 $previousDontWriteBytecode = $env:PYTHONDONTWRITEBYTECODE
 $smokeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("PuriPuly native release " + [Guid]::NewGuid().ToString("N"))
 Push-Location $repoRoot
 try {
-    $env:PYTHONPATH = Join-Path $repoRoot "src"
     $env:PYTHONDONTWRITEBYTECODE = "1"
     $appVersion = (& $ToolPython (Join-Path $PSScriptRoot "read-project-version.py") | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($appVersion)) {
-        throw "Could not read the project version."
+    if ($LASTEXITCODE -ne 0) { throw "The project versions do not agree." }
+    $telemetry = if ($env:PURIPULY_HEART_TELEMETRY_BUILD -eq "1") {
+        "SENDING release build: the core sends usage statistics where the user agreed."
+    } else {
+        "LOCAL build: the core never sends usage statistics (PURIPULY_HEART_TELEMETRY_BUILD is not 1)."
     }
-    $installerPath = Join-Path $InstallerOutputDir "PuriPulyHeart-Setup-$appVersion.exe"
-    $cleanupInclude = Join-Path (Split-Path -Parent $OutputDir) "native-installer-cleanup.iss"
-    $asrModelsInclude = Join-Path (Split-Path -Parent $OutputDir) "native-asr-models.iss"
-    $evidenceRoot = Join-Path $BuildRoot "evidence"
-    if (-not $SkipNativeBuild) {
-        Invoke-Checked -FilePath (Join-Path $PSHOME "pwsh.exe") -ArgumentList @(
-            "-NoProfile", "-File", (Join-Path $PSScriptRoot "build-native-experimental.ps1"),
-            "-ToolPython", $ToolPython,
-            "-PinnedInputRoot", $PinnedInputRoot,
-            "-SoxrBuildEnvironment", $SoxrBuildEnvironment,
-            "-BuildRoot", $BuildRoot,
-            "-OutputDir", $OutputDir
-        )
-    }
-    $packagingPruning = Join-Path $evidenceRoot "native-packaging-pruning.json"
-    if (-not (Test-Path -LiteralPath $packagingPruning -PathType Leaf)) {
-        throw "Native release cleanup requires matching packaging evidence: $packagingPruning. With -SkipNativeBuild, retain the candidate build's evidence under -BuildRoot."
-    }
-    $manifest = Get-Content -LiteralPath (Join-Path $OutputDir "native-artifact-manifest.json") -Raw | ConvertFrom-Json
-    $packagedHelper = @{}
-    foreach ($record in $manifest.inventory) {
-        if ($record.path.StartsWith("p2p/")) { $packagedHelper.Add($record.path, $record.sha256) }
-    }
-    $stagedHelper = @(Get-ChildItem -LiteralPath (Join-Path $OutputDir "p2p") -Recurse -File -Force)
-    if ($stagedHelper.Count -eq 0 -or $stagedHelper.Count -ne $packagedHelper.Count) {
-        throw "Native release requires the final artifact manifest to inventory the packaged P2P helper."
-    }
-    foreach ($file in $stagedHelper) {
-        $relative = [IO.Path]::GetRelativePath($OutputDir, $file.FullName).Replace('\', '/')
-        if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $packagedHelper[$relative]) {
-            throw "Packaged P2P file differs from the native artifact manifest: $relative"
-        }
-    }
-    $nativeModule = "puripuly_heart.release_evidence.native_distribution"
-    Invoke-Checked -FilePath $ToolPython -ArgumentList @(
-        "-m", $nativeModule, "validate-target",
-        "--target-root", $OutputDir,
-        "--layout", (Join-Path $repoRoot "native\windows_host\artifact-layout.json"),
-        "--soxr-manifest", (Join-Path $BuildRoot "soxr-release-inputs\manifest.json"),
-        "--vc-runtime", (Join-Path $evidenceRoot "vc-runtime.json"),
-        "--output", (Join-Path $evidenceRoot "release-target-validation.json")
-    )
-    $layout = Get-Content -LiteralPath (Join-Path $repoRoot "native\windows_host\artifact-layout.json") -Raw -Encoding utf8 | ConvertFrom-Json
+    $layoutPath = Join-Path $repoRoot "native\windows_host\artifact-layout.json"
+    $layout = Get-Content -LiteralPath $layoutPath -Raw -Encoding utf8 | ConvertFrom-Json
     $upstream = Get-Content -LiteralPath (Join-Path $repoRoot "native\windows_host\upstream-inputs.json") -Raw -Encoding utf8 | ConvertFrom-Json
     $kanariaOrtVersion = $upstream.versions.kanaria_onnxruntime
-    $metadataCheck = "import sys; from pathlib import Path; from puripuly_heart.release_evidence.release_identity import verify_pe_product_metadata; [verify_pe_product_metadata(Path(p), expected_version=sys.argv[1]) for p in sys.argv[2:]]"
-    Invoke-Checked -FilePath $ToolPython -ArgumentList @(
-        "-c", $metadataCheck, $appVersion,
-        (Join-Path $OutputDir $layout.window_executable),
-        (Join-Path $OutputDir $layout.core_executable),
-        (Join-Path $OutputDir $layout.console_executable),
-        (Join-Path $OutputDir "PuriPulyHeartOverlay.exe"),
-        (Join-Path $OutputDir "PuriPulyHeartVoiceInput.exe"),
-        (Join-Path $OutputDir "PuriPulyHeartASRWorker.exe"),
-        (Join-Path $OutputDir $layout.kanaria_worker_executable)
+    $installerPath = Join-Path $InstallerOutputDir "PuriPulyHeart-Setup-$appVersion.exe"
+    $cleanupPlan = Join-Path (Split-Path -Parent $OutputDir) "native-installer-cleanup.txt"
+    $asrModelsInclude = Join-Path (Split-Path -Parent $OutputDir) "native-asr-models.iss"
+    $evidenceRoot = Join-Path $BuildRoot "evidence"
+    $vcRuntime = Join-Path $evidenceRoot "vc-runtime.json"
+    $telemetryRecord = Join-Path $evidenceRoot "telemetry.txt"
+    if (-not $SkipNativeBuild) {
+        Write-Host $telemetry
+        Invoke-ReleaseTool rust_licenses @("--check")
+        & (Join-Path $PSScriptRoot "prepare-native-release-inputs.ps1") -PinnedInputRoot $PinnedInputRoot
+        Build-Installation
+        Set-Content -LiteralPath $telemetryRecord -Value $telemetry -Encoding utf8NoBOM
+    }
+    $manifestPath = Join-Path $OutputDir $layout.artifact_manifest
+    Invoke-ReleaseTool native_distribution @("manifest", "--target-root", $OutputDir, "--layout", $layoutPath)
+    Invoke-ReleaseTool native_distribution @(
+        "validate-target", "--target-root", $OutputDir, "--layout", $layoutPath, "--version", $appVersion,
+        "--vc-runtime", $vcRuntime, "--output", (Join-Path $evidenceRoot "release-target-validation.json")
     )
     New-Item -ItemType Directory -Path $smokeRoot | Out-Null
     Assert-NativeInstalledRuntime -RuntimeRoot $OutputDir -StateRoot $smokeRoot -Label "packaged"
-    Invoke-Checked -FilePath $ToolPython -ArgumentList @(
-        "-m", "puripuly_heart.release_evidence.native_installer_cleanup",
-        "--legacy-manifest", (Join-Path $repoRoot "native\windows_host\legacy-pyinstaller-v2.7.0.json"),
-        "--native-manifest", (Join-Path $OutputDir "native-artifact-manifest.json"),
-        "--packaging-pruning", $packagingPruning,
-        "--retired-python-ownership", (Join-Path $repoRoot "native\windows_host\retired-native-python.json"),
-        "--output", $cleanupInclude
+    Invoke-ReleaseTool native_installer_cleanup @(
+        "--shipped-files", (Join-Path $repoRoot "native\windows_host\shipped-files.json"),
+        "--native-manifest", $manifestPath, "--output", $cleanupPlan
     )
-    Invoke-Checked -FilePath $ToolPython -ArgumentList @(
-        "-m", "puripuly_heart.release_evidence.local_asr_installer",
-        "--output", $asrModelsInclude
-    )
+    $installerData = Join-Path $evidenceRoot "installer-data.json"
+    [void](Invoke-Headless -ArgumentList @("write-installer-data", $installerData))
+    Invoke-ReleaseTool local_asr_installer @("--installer-data", $installerData, "--output", $asrModelsInclude)
     New-Item -ItemType Directory -Path $InstallerOutputDir -Force | Out-Null
     Invoke-Checked -FilePath $iscc -ArgumentList @(
-        "/DMyPackagedAppDir=$OutputDir",
-        "/DMyStagedOverlayDir=$OutputDir",
-        "/DNativeCleanupInclude=$cleanupInclude",
-        "/DLocalASRModelsInclude=$asrModelsInclude",
-        "/O$InstallerOutputDir",
-        (Join-Path $repoRoot "installer.iss")
+        "/DMyPackagedAppDir=$OutputDir", "/DNativeCleanupPlan=$cleanupPlan", "/DLocalASRModelsInclude=$asrModelsInclude",
+        "/O$InstallerOutputDir", (Join-Path $repoRoot "installer.iss")
     )
-    Invoke-Checked -FilePath $ToolPython -ArgumentList @("-c", $metadataCheck, $appVersion, $installerPath)
+    Invoke-ReleaseTool release_identity @("--version", $appVersion, $installerPath)
+    if ($VerifyInstallerLifecycle) { Invoke-InstallerLifecycle }
+    Write-Host "Installation folder: $OutputDir"
     Write-Host "Native installer: $installerPath"
     Write-Host "Build evidence: $evidenceRoot"
-    if ($VerifyInstallerLifecycle) { Invoke-InstallerLifecycle }
+    Get-Content -LiteralPath $telemetryRecord | Write-Host
 } finally {
     Pop-Location
-    if ($null -eq $previousPythonPath) {
-        Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
-    } else {
-        $env:PYTHONPATH = $previousPythonPath
-    }
     if ($null -eq $previousDontWriteBytecode) {
         Remove-Item Env:PYTHONDONTWRITEBYTECODE -ErrorAction SilentlyContinue
     } else {
