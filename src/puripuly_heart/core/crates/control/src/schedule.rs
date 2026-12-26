@@ -397,6 +397,12 @@ impl Schedule {
     fn stop_wanted(&mut self, id: OpId, resource: Resource, effects: &mut Vec<Effect>) {
         let start = Lane::Switch { resource, on: true };
         let overtaken = self.holder.filter(|holder| self.ops[holder].lane == start);
+        if self.starting(resource) {
+            if !self.admit(id, effects) {
+                return;
+            }
+            self.ops.get_mut(&id).unwrap().base = Base::Any;
+        }
         for op in self.of_lane(start) {
             self.withdraw(op, Verdict::Cancelled, effects);
         }
@@ -490,7 +496,7 @@ impl Schedule {
         }
     }
 
-    fn begin(&mut self, id: OpId, effects: &mut Vec<Effect>) -> bool {
+    fn admit(&mut self, id: OpId, effects: &mut Vec<Effect>) -> bool {
         let op = &self.ops[&id];
         let conflict = match op.base {
             Base::Any => false,
@@ -501,7 +507,14 @@ impl Schedule {
             self.settle(id, Verdict::Conflict, effects);
             return false;
         }
-        let first = match op.work {
+        true
+    }
+
+    fn begin(&mut self, id: OpId, effects: &mut Vec<Effect>) -> bool {
+        if !self.admit(id, effects) {
+            return false;
+        }
+        let first = match self.ops[&id].work {
             Work::Run => Stage::Running,
             Work::Change { key: Some(key), .. } => {
                 self.overtake_checks(id, key, effects);

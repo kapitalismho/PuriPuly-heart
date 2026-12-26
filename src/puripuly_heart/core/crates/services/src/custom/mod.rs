@@ -99,6 +99,7 @@ impl Custom {
             url,
             headers: self.headers().ok_or_else(unusable)?,
             fields: offline::fields(&self.settings.model, spoken(source), &extra),
+            within: offline::ANSWERING,
         })
     }
 

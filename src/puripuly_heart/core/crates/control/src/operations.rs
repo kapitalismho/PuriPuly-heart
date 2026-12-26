@@ -208,6 +208,7 @@ impl Operations {
             .get_mut(&op)
             .filter(|record| record.answer.is_none())?;
         let (done, finished) = oneshot::channel();
+        record.waiters.retain(|waiter| !waiter.is_closed());
         record.waiters.push(done);
         Some(finished)
     }
@@ -357,7 +358,8 @@ mod tests {
             }
             let (first, second) = (OpId(1), OpId(2));
             assert!(operations.follow(first, session));
-            assert!(operations.wait(first).is_some());
+            drop(operations.wait(first).unwrap());
+            let _waiting = operations.wait(first).unwrap();
             let mut short = Vec::new();
             for number in 0..between {
                 let id = format!("short {number}");

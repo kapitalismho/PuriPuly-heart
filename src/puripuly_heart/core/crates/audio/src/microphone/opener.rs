@@ -534,11 +534,18 @@ impl Opener {
         let next = self
             .next_probe(now, after)
             .filter(|_| self.probing.is_none());
-        let again = self.next_question(now.after(RETRY_MS));
+        let again = if next.is_some() {
+            None
+        } else if after.is_some() {
+            self.returns = (self.returns + 1).min(RETURN_MS.len() - 1);
+            self.next_question(now.after(RETURN_MS[self.returns]))
+        } else {
+            self.next_question(now.after(RETRY_MS))
+        };
         let Phase::Streaming(stream) = &mut self.phase else {
             return;
         };
-        stream.probe_at = again.filter(|_| next.is_none());
+        stream.probe_at = again;
         if let Some((device, way)) = next {
             self.probing = Some((Call::new(&device, way), now.after(CALL_MS)));
             effects.push(Effect::Probe { device, way });

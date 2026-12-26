@@ -549,18 +549,20 @@ impl<R: Runtime> Shared<R> {
 
     pub fn stop_listening(self: &Arc<Self>) {
         self.change(|core| {
-            let wanted: Vec<Channel> = CHANNELS
-                .into_iter()
-                .filter(|channel| core.sound.of(*channel).wanted || core.starts(*channel))
-                .collect();
-            if !wanted.is_empty() {
+            let paused = !core.sound.test.restore.is_empty();
+            core.sound.test.restore.clear();
+            if paused
+                || CHANNELS
+                    .into_iter()
+                    .any(|channel| core.sound.of(channel).wanted || core.starts(channel))
+            {
                 core.alerts.add(
                     Message::new("operation.window_closed"),
                     puripuly_messages::AlertTone::Info,
                     None,
                 );
             }
-            for channel in wanted {
+            for channel in CHANNELS {
                 core.submit_own("capture.set", stop_capture(channel));
             }
         });

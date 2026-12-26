@@ -63,7 +63,7 @@ impl<R: Runtime> Shared<R> {
             Notice::Microphone(state) => core.sound.microphone_moved(&self.failures, state),
             Notice::Loopback(captured) => core.sound.pc_sound_moved(&self.failures, captured),
             Notice::Microphones(listing) => core.list_microphones(listing),
-            Notice::Models(snapshot) => core.models_moved(snapshot),
+            Notice::Models => core.models_moved(self.runtime.model_snapshot()),
             Notice::Processor(channel, status) => core.machines.moved(channel, status),
             Notice::Gpu(status) => core.gpus_moved(status),
             Notice::Gemma(status) => core.gemma_moved(&self.failures, status),

@@ -278,17 +278,12 @@ impl Owner {
     }
 
     fn join(&mut self, wall_ms: u64, group: Group) -> bool {
-        let was_active = self.machine.status().active;
         self.apply(Event::Join { wall_ms, group });
-        let joined = self.machine.status().manual;
-        if !joined {
-            self.apply(if was_active {
-                Event::Start
-            } else {
-                Event::Stop
-            });
-        }
-        joined
+        self.machine.invitation().is_some_and(|entered| {
+            entered.session == group.session
+                && entered.secret == group.secret
+                && entered.until_ms >= group.until_ms
+        })
     }
 
     fn check_gap(&mut self) {

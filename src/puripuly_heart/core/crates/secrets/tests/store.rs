@@ -40,6 +40,26 @@ async fn a_replaced_key_returns() {
 }
 
 #[tokio::test]
+async fn a_newer_value_survives_a_stale_write_and_a_late_rollback() {
+    let directory = tempfile::tempdir().unwrap();
+    let (first, second) = (store(&directory), store(&directory));
+    for pending in [Some(secret("proposed")), None] {
+        first.set(names::OPENAI, secret("original")).await.unwrap();
+        let rollback = first.replace(names::OPENAI, pending.clone()).await.unwrap();
+        second.set(names::OPENAI, secret("newer")).await.unwrap();
+        assert!(
+            first
+                .replace_if_current(names::OPENAI, Some(secret("stale")), pending)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(first.restore(rollback).await.is_err());
+        assert_eq!(read(&second, names::OPENAI).await.as_deref(), Some("newer"));
+    }
+}
+
+#[tokio::test]
 async fn keys_under_earlier_names_are_found() {
     let directory = tempfile::tempdir().unwrap();
     let earlier = store(&directory);

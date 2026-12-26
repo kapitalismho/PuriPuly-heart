@@ -74,9 +74,7 @@ module race {
       val moves = second.otherDue()
       val asked = if (moves) { ...second, asked: second.asked.set(OTHER_ROUTE_REQUEST, "running") } else second
       val done = if (asked.nothingLeft()) { ...asked, phase: "failed", waitedFor: 0 } else asked
-      val moved =
-        if (moves and not(world.otherRoutePreferred)) { ...world, otherRoutePreferred: true, timeToNextTrial: OTHER_ROUTE_STAYS } else world
-      { ...moved, lines: moved.lines.set(id, done) }
+      { ...world, lines: world.lines.set(id, done) }
     }
   }
 
@@ -105,7 +103,10 @@ module race {
         loserTimeLeft: if (ORDINARY_REQUESTS.exists(who => l.is(who, Set("running")))) LOSER_GRACE else 0,
       }
     val after = { ...world, lines: world.lines.set(id, won) }
-    if (who == TRIAL_OF_USUAL_ROUTE) after.trialOver(true) else after
+    if (who == TRIAL_OF_USUAL_ROUTE) after.trialOver(true)
+    else if (l.phase == "asking" and who == OTHER_ROUTE_REQUEST and not(world.otherRoutePreferred))
+      { ...after, otherRoutePreferred: true, timeToNextTrial: OTHER_ROUTE_STAYS }
+    else after
   }
 
   pure def missed(world: World, id: int, who: int, how: str): World = {
@@ -208,8 +209,8 @@ module race {
       )
     }).flatten().union(Set(
       if (not(before.otherRoutePreferred) and after.otherRoutePreferred and not(LINES.exists(id =>
-        before.lines.get(id).is(OTHER_ROUTE_REQUEST, Set("no")) and after.lines.get(id).is(OTHER_ROUTE_REQUEST, Set("running")))))
-        "a route nobody asked is preferred" else "",
+        before.lines.get(id).phase == "asking" and after.lines.get(id).winner == OTHER_ROUTE_REQUEST)))
+        "a route that did not win is preferred" else "",
       if (before.otherRoutePreferred and not(after.otherRoutePreferred) and not(LINES.exists(id =>
         before.lines.get(id).is(TRIAL_OF_USUAL_ROUTE, Set("running")) and after.lines.get(id).is(TRIAL_OF_USUAL_ROUTE, Set("answered")))))
         "the usual route is back without a trial" else "",

@@ -172,8 +172,9 @@ impl Machine {
                 self.session.invite(now, wall_ms);
             }
             Event::Join { wall_ms, group } => {
-                self.turn_on(now);
-                self.session.join(now, wall_ms, group);
+                if self.session.join(now, wall_ms, group) {
+                    self.turn_on(now);
+                }
             }
             Event::Room {
                 room,

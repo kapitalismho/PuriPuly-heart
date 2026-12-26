@@ -564,7 +564,7 @@ function Build-Installation {
     foreach ($name in @($layout.core_executable, $layout.console_executable)) {
         Copy-Item -LiteralPath (Join-Path $coreTarget "release\$name") -Destination $OutputDir
     }
-    & (Join-Path $PSScriptRoot "stage-onnxruntime.ps1") -OutputDir $OutputDir
+    & (Join-Path $PSScriptRoot "stage-onnxruntime.ps1") -OutputDir $OutputDir -PinnedInputRoot $PinnedInputRoot
 
     $overlayTarget = Join-Path $BuildRoot "overlay-target"
     Invoke-Checked -FilePath $cargoCommand -ArgumentList @(

@@ -82,6 +82,7 @@ struct Fake {
     adapters_open: watch::Sender<bool>,
     model_open: watch::Sender<bool>,
     model_failure: Mutex<Option<Failure>>,
+    models: Mutex<Arc<models::Snapshot>>,
     key_open: watch::Sender<bool>,
     avatar: Mutex<Vec<Avatar>>,
     secrets: Mutex<Option<SecretStore>>,
@@ -161,6 +162,7 @@ impl Runner {
             adapters_open: watch::channel(true).0,
             model_open: watch::channel(true).0,
             model_failure: Mutex::default(),
+            models: Mutex::default(),
             key_open: watch::channel(true).0,
             avatar: Mutex::default(),
             secrets: Mutex::default(),
@@ -438,6 +440,10 @@ impl Runtime for Runner {
     }
 
     async fn check_models(&self) {}
+
+    fn model_snapshot(&self) -> Arc<models::Snapshot> {
+        self.0.models.lock().unwrap().clone()
+    }
 
     fn gpu_status(&self) -> local::Status {
         self.0.gpus.lock().unwrap().clone()
@@ -1099,6 +1105,21 @@ async fn a_saved_choice_is_on_screen_and_on_disk_before_its_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_preset_edit_reports_a_failed_activation_after_saving() {
+    let core = Core::start(openrouter(), Some(KEY)).await;
+    *core.runner.0.failing.lock().unwrap() = true;
+    let rename = json!({ "slot": 2, "alias": "Game" });
+    let outcome = core.submit("presets.rename", rename, "rename").await;
+    assert_eq!(outcome["status"], "degraded", "{outcome}");
+    assert_eq!(outcome["saved"], true);
+    assert_eq!(outcome["slot"], 2);
+    assert!(
+        outcome["transaction"]["diagnostics"]["diagnostic_id"].is_string(),
+        "{outcome}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_choice_that_cannot_start_is_kept_and_one_that_cannot_be_saved_is_not() {
     let core = Core::start(openrouter(), Some(KEY)).await;
     let mut window = core.window().await;
@@ -1745,7 +1766,8 @@ async fn only_a_recognizer_that_was_tried_in_vain_degrades_later_changes() {
         models.on_event(models::Event::Checked(package, models::Found::Missing));
     }
     let missing = Arc::new(models.snapshot());
-    core.control.notice(Notice::Models(missing));
+    *core.runner.0.models.lock().unwrap() = missing;
+    core.control.notice(Notice::Models);
     assert_eq!(status(&core, "locale", "ko".into(), "1").await, "applied");
     let other = "local_cohere_gpu".into();
     assert_eq!(status(&core, "stt.provider", other, "2").await, "degraded");
@@ -3250,6 +3272,58 @@ async fn a_channel_turned_off_while_sound_is_checked_stays_off() {
         assert_eq!(restored[left], "skipped", "{checked}");
         assert_eq!(restored[kept], "restored", "{checked}");
         assert_eq!(returns(&core), [false, true], "{left}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_departing_window_revokes_both_paused_captures() {
+    use puripuly_host::{Handler, HostEvent};
+    for diagnosis in [true, false] {
+        let core = hearing_both_sides().await;
+        if diagnosis {
+            core.runner.0.trial_open.send_replace(false);
+            let asked = core.submit("audio.diagnose", json!({}), "check");
+            let leaves = async {
+                until(|| {
+                    core.runner
+                        .0
+                        .calls
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|call| call.starts_with("try"))
+                })
+                .await;
+                core.control.notify(HostEvent::StopListening);
+                core.runner.0.trial_open.send_replace(true);
+            };
+            let (checked, ()) = tokio::join!(asked, leaves);
+            for side in ["self", "peer"] {
+                assert_eq!(
+                    checked["diagnosis"]["restoration"][side], "skipped",
+                    "{checked}"
+                );
+            }
+        } else {
+            let asked = core.submit("audio.test", json!({"enabled": true}), "test");
+            let (started, ()) = tokio::join!(asked, core.hears_a_test());
+            assert_eq!(
+                started["audio_test"]["restore_capture"],
+                json!(["self", "peer"])
+            );
+            core.control.notify(HostEvent::StopListening);
+            let stopped = core
+                .submit("audio.test", json!({"enabled": false}), "stop")
+                .await;
+            assert_eq!(stopped["audio_test"]["state"], "off");
+        }
+        let calls = core.runner.calls();
+        assert!(
+            !calls
+                .iter()
+                .any(|call| call.starts_with("capture ") && call.ends_with("true")),
+            "{calls:?}"
+        );
     }
 }
 

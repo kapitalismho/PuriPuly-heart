@@ -297,11 +297,7 @@ impl World {
             return;
         }
         let line = &self.lines[turn - 1];
-        assert_ne!(
-            line.gone,
-            Some(Gone::Withdrawn),
-            "{page:?} was withdrawn: {self:?}"
-        );
+        assert!(line.gone.is_none(), "{page:?} after cancellation: {self:?}");
         assert!(!line.overtaken, "{page:?} after a later line: {self:?}");
         for (other, before) in (1..).zip(&self.lines) {
             let earlier = other < turn && !self.notice;

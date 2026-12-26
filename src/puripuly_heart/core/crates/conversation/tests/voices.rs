@@ -83,7 +83,12 @@ fn nothing_more_is_said_after_the_user_stopped() {
     for stop in [Event::Stopped(Channel::Own), Event::Cleared] {
         let mut conversation = conversation();
         speak(&mut conversation, &["en"], &["Hello"]);
-        conversation.on_event(Time::ZERO, stop);
+        let effects = conversation.on_event(Time::ZERO, stop);
+        assert!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::Withdrawn(_)))
+        );
         assert_eq!(turns(&mut conversation, complete()), []);
     }
 }

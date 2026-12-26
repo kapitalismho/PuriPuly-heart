@@ -333,26 +333,27 @@ module chatbox {
       cancelled or not(c.turns.get(id).closed),
       val s = c.fresh(broken)
       val turn = s.turns.get(id)
-      val nothing = { turn: id, ordered: true, finished: true, pages: [], covers: 0, expiresAt: -1 }
       happens(
-        if (cancelled) s.tell(id, nothing, true)
+        if (cancelled) s.withdraw(id)
         else { ...s, turns: s.turns.set(id, { ...turn, closed: true, held: [] }) }.release()),
     }
   }
 
-  action lineIsWithdrawn = {
-    nondet id = c.turns.keys().oneOf()
-    nondet broken = Set("none", "first", "all").oneOf()
-    val s = c.fresh(broken)
+  pure def withdraw(s: Core, id: int): Core = {
     val without = {
       ...s,
       withdrawn: s.withdrawn.union(Set(id)),
       waiting: s.waiting.select(m => m.turn != id),
     }
+    if (s.showing.length() > 0 and s.showing[0].turn == id) without.drop().forget().goOn().release() else without.release()
+  }
+
+  action lineIsWithdrawn = {
+    nondet id = c.turns.keys().oneOf()
+    nondet broken = Set("none", "first", "all").oneOf()
     all {
       not(c.closed),
-      happens(
-        if (c.showing.length() > 0 and c.showing[0].turn == id) without.drop().forget().goOn().release() else without.release()),
+      happens(c.fresh(broken).withdraw(id)),
     }
   }
 

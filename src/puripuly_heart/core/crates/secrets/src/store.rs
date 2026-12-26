@@ -37,6 +37,7 @@ pub struct Presence {
 pub struct Previous {
     name: String,
     value: Option<Secret>,
+    written: Option<Secret>,
 }
 
 #[derive(Clone)]
@@ -158,14 +159,53 @@ impl SecretStore {
 
     pub async fn replace(&self, name: &str, value: Option<Secret>) -> Result<Previous, Failure> {
         let name = name.to_owned();
-        self.run(move |keeper| keeper.with(|entries| replace(entries, name, value)))
-            .await
+        self.run(move |keeper| {
+            keeper.with(|entries| {
+                let previous = entries.get(&name)?;
+                replace(entries, name, value, previous)
+            })
+        })
+        .await
+    }
+
+    pub async fn replace_if_current(
+        &self,
+        name: &str,
+        value: Option<Secret>,
+        expected: Option<Secret>,
+    ) -> Result<Option<Previous>, Failure> {
+        let name = name.to_owned();
+        self.run(move |keeper| {
+            keeper.with(|entries| {
+                let previous = entries::find(entries, &name)?;
+                if previous != expected {
+                    return Ok(None);
+                }
+                replace(entries, name, value, previous).map(Some)
+            })
+        })
+        .await
     }
 
     pub async fn restore(&self, previous: Previous) -> Result<(), Failure> {
-        let Previous { name, value } = previous;
-        self.run(move |keeper| keeper.with(|entries| entries::put(entries, &name, value.as_ref())))
-            .await
+        let Previous {
+            name,
+            value,
+            written,
+        } = previous;
+        self.run(move |keeper| {
+            keeper.with(|entries| {
+                if entries.get(&name)? != written {
+                    return Err(failure(
+                        "restore",
+                        "secret_changed",
+                        FailureCategory::Persistence,
+                    ));
+                }
+                entries::put(entries, &name, value.as_ref())
+            })
+        })
+        .await
     }
 
     pub async fn identity(&self, saved: SavedIdentity) -> Result<IdentityState, Failure> {
@@ -299,8 +339,8 @@ fn replace(
     entries: &mut dyn Entries,
     name: String,
     value: Option<Secret>,
+    previous: Option<Secret>,
 ) -> Result<Previous, Failure> {
-    let previous = entries.get(&name)?;
     if let Err(failure) = entries::put(entries, &name, value.as_ref()) {
         return Err(match entries::put(entries, &name, previous.as_ref()) {
             Ok(()) => failure,
@@ -310,6 +350,7 @@ fn replace(
     Ok(Previous {
         name,
         value: previous,
+        written: value,
     })
 }
 

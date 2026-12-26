@@ -326,7 +326,7 @@ impl Parts {
         let tell = || notices.clone();
         tell_changes(tools.microphone.watch(), tell(), Notice::Microphone);
         tell_changes(tools.microphone.devices(), tell(), Notice::Microphones);
-        tell_changes(models.watch(), tell(), Notice::Models);
+        tell_changes(models.watch(), tell(), |_| Notice::Models);
         tell_changes(gemma.watch(), tell(), Notice::Gemma);
         tell_changes(local.gpu(), tell(), Notice::Gpu);
         for channel in [Channel::Own, Channel::Peer] {
@@ -711,10 +711,11 @@ impl Runtime for Parts {
     }
 
     async fn check_models(&self) {
-        self.models.refresh();
-        for package in Package::all() {
-            self.models.installed(package).await;
-        }
+        self.models.refresh().await;
+    }
+
+    fn model_snapshot(&self) -> Arc<models::Snapshot> {
+        self.models.snapshot()
     }
 
     fn gpu_status(&self) -> local::Status {

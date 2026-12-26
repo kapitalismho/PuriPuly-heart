@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param([string]$OutputDir = "build\onnxruntime")
+param(
+    [string]$OutputDir = "build\onnxruntime",
+    [string]$PinnedInputRoot = "build\native-inputs"
+)
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -20,7 +23,7 @@ function Assert-Pinned {
     }
 }
 
-$archive = Join-Path $repoRoot "build\native-inputs\$release.zip"
+$archive = Join-Path ([IO.Path]::GetFullPath($PinnedInputRoot, $repoRoot)) "$release.zip"
 $id = [Guid]::NewGuid().ToString("N")
 $download = "$archive.$id.download"
 $work = Join-Path $repoRoot "build\.onnxruntime-$id"
