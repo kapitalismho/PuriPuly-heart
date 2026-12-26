@@ -2,7 +2,6 @@
 
 - Add code comments only when explicitly requested.
 - Change README files, `docs/architecture.md`, `docs/cli.md`, `docs/verification.md`, `docs/vrchat-osc.md`, `PRIVACY.md`, `.github/CONTRIBUTING.md` or `.github/release-template.md` only on explicit request. Otherwise report drift by file and mismatch. Correct inaccurate guidance in unprotected docs.
-- Keep lasting decisions and evidence limits in the guides. Leave individual scenarios, procedures and results on the issue or PR.
 
 ## Verification
 
@@ -12,6 +11,8 @@
 
 ## Shared knowledge
 
+- GitHub is the shared knowledge base. Record decisions, reasons and results on the issue or PR; guides keep only what outlasts them.
 - Read the current GitHub issue and governing decisions. Preserve scope and exclusions. Issue Types, area labels and the [Project queue](https://github.com/users/kapitalismho/projects/2/views/8) narrow current work; membership is not authorization.
 - Search open and closed issues for prior decisions (lexical for names or errors, hybrid for symptoms). Confirm them in the original thread; older work may lack current metadata.
+- When sources disagree, code shows what happens now and the owner's latest decision says what should. Report the conflict.
 - Publish GitHub updates in English without sensitive data.
