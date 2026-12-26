@@ -1,0 +1,1776 @@
+[
+ {
+  "channel": "peer",
+  "source": "ar",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "ar"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "bg",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "bg"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "ca",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "cs",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "cs"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "da",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "da"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "de",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "de"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "el",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "el"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "en",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "en"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "es",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "es"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "et",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "fi",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "fi"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "fr",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "fr"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "hi",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "hi"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "hu",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "hu"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "id",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "id"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "it",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "it"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "ja",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "ja"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "ko",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "ko"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "lt",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "lv",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "ms",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "ms"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "nl",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "nl"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "no",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "no"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "pl",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "pl"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "pt",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "pt"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "ro",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "ro"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "ru",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "ru"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "sk",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "sk"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "sv",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "sv"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "th",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "th"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "tr",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "uk",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "vi",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "vi"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "zh-CN",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "zh"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "source": "zh-TW",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "zh"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "self",
+  "source": "ar",
+  "vocabulary": [
+   "PuriPuly",
+   " 푸리풀리 ",
+   "a term that is longer than twenty letters",
+   "PuriPuly",
+   ""
+  ],
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 6000,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "ar"
+     ],
+     "vocabulary": {
+      "PuriPuly": 4,
+      "푸리풀리": 4,
+      "a term that is longer than twenty letters": 4
+     }
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "self",
+  "source": "bg",
+  "vocabulary": [
+   "PuriPuly",
+   " 푸리풀리 ",
+   "a term that is longer than twenty letters",
+   "PuriPuly",
+   ""
+  ],
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 6000,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "bg"
+     ],
+     "vocabulary": {
+      "PuriPuly": 4,
+      "푸리풀리": 4,
+      "a term that is longer than twenty letters": 4
+     }
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "self",
+  "source": "ca",
+  "vocabulary": [
+   "PuriPuly",
+   " 푸리풀리 ",
+   "a term that is longer than twenty letters",
+   "PuriPuly",
+   ""
+  ],
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 6000,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "vocabulary": {
+      "PuriPuly": 4,
+      "푸리풀리": 4,
+      "a term that is longer than twenty letters": 4
+     }
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "self",
+  "source": "ko",
+  "vocabulary": [],
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 6000,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "ko"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "self",
+  "source": "ko",
+  "vocabulary": [
+   "PuriPuly",
+   " 푸리풀리 ",
+   "a term that is longer than twenty letters",
+   "PuriPuly",
+   ""
+  ],
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 6000,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "ko"
+     ],
+     "vocabulary": {
+      "PuriPuly": 4,
+      "푸리풀리": 4,
+      "a term that is longer than twenty letters": 4
+     }
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "self",
+  "source": "ko",
+  "vocabulary": [
+   "word 0",
+   "word 1",
+   "word 2",
+   "word 3",
+   "word 4",
+   "word 5",
+   "word 6",
+   "word 7",
+   "word 8",
+   "word 9",
+   "word 10",
+   "word 11",
+   "word 12",
+   "word 13",
+   "word 14",
+   "word 15",
+   "word 16",
+   "word 17",
+   "word 18",
+   "word 19",
+   "word 20",
+   "word 21",
+   "word 22",
+   "word 23",
+   "word 24",
+   "word 25",
+   "word 26",
+   "word 27",
+   "word 28",
+   "word 29",
+   "word 30",
+   "word 31",
+   "word 32",
+   "word 33",
+   "word 34",
+   "word 35",
+   "word 36",
+   "word 37",
+   "word 38",
+   "word 39",
+   "word 40",
+   "word 41",
+   "word 42",
+   "word 43",
+   "word 44",
+   "word 45",
+   "word 46",
+   "word 47",
+   "word 48",
+   "word 49",
+   "word 50",
+   "word 51",
+   "word 52",
+   "word 53",
+   "word 54",
+   "word 55",
+   "word 56",
+   "word 57",
+   "word 58",
+   "word 59",
+   "word 60",
+   "word 61",
+   "word 62",
+   "word 63",
+   "word 64",
+   "word 65",
+   "word 66",
+   "word 67",
+   "word 68",
+   "word 69"
+  ],
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 6000,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "ko"
+     ],
+     "vocabulary": {
+      "word 0": 4,
+      "word 1": 4,
+      "word 2": 4,
+      "word 3": 4,
+      "word 4": 4,
+      "word 5": 4,
+      "word 6": 4,
+      "word 7": 4,
+      "word 8": 4,
+      "word 9": 4,
+      "word 10": 4,
+      "word 11": 4,
+      "word 12": 4,
+      "word 13": 4,
+      "word 14": 4,
+      "word 15": 4,
+      "word 16": 4,
+      "word 17": 4,
+      "word 18": 4,
+      "word 19": 4,
+      "word 20": 4,
+      "word 21": 4,
+      "word 22": 4,
+      "word 23": 4,
+      "word 24": 4,
+      "word 25": 4,
+      "word 26": 4,
+      "word 27": 4,
+      "word 28": 4,
+      "word 29": 4,
+      "word 30": 4,
+      "word 31": 4,
+      "word 32": 4,
+      "word 33": 4,
+      "word 34": 4,
+      "word 35": 4,
+      "word 36": 4,
+      "word 37": 4,
+      "word 38": 4,
+      "word 39": 4,
+      "word 40": 4,
+      "word 41": 4,
+      "word 42": 4,
+      "word 43": 4,
+      "word 44": 4,
+      "word 45": 4,
+      "word 46": 4,
+      "word 47": 4,
+      "word 48": 4,
+      "word 49": 4,
+      "word 50": 4,
+      "word 51": 4,
+      "word 52": 4,
+      "word 53": 4,
+      "word 54": 4,
+      "word 55": 4,
+      "word 56": 4,
+      "word 57": 4,
+      "word 58": 4,
+      "word 59": 4,
+      "word 60": 4,
+      "word 61": 4,
+      "word 62": 4,
+      "word 63": 4,
+      "word 64": 4,
+      "word 65": 4,
+      "word 66": 4,
+      "word 67": 4,
+      "word 68": 4,
+      "word 69": 4
+     }
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "expected": [
+   "ko"
+  ],
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "ko"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "expected": [
+   "en",
+   "ja",
+   "zh-CN",
+   "zh-TW",
+   "ko",
+   "de",
+   "fr"
+  ],
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "en",
+      "ja",
+      "zh",
+      "ko"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "expected": [
+   "he",
+   "ru"
+  ],
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "ru"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "region": "beijing",
+  "address": "wss://dashscope.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "en"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "self",
+  "region": "beijing",
+  "host": "ws-one.cn-beijing.maas.aliyuncs.com",
+  "address": "wss://ws-one.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 6000,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "en"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "peer",
+  "region": "singapore",
+  "address": "wss://dashscope-intl.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 800,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "en"
+     ]
+    },
+    "input": {}
+   }
+  }
+ },
+ {
+  "channel": "self",
+  "region": "singapore",
+  "host": "ws-two.ap-southeast-1.maas.aliyuncs.com",
+  "address": "wss://ws-two.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/inference",
+  "headers": {
+   "Authorization": "Bearer synthetic-key"
+  },
+  "message": {
+   "header": {
+    "action": "run-task",
+    "task_id": "task",
+    "streaming": "duplex"
+   },
+   "payload": {
+    "task_group": "audio",
+    "task": "asr",
+    "function": "recognition",
+    "model": "qwen-audio-3.1-asr-flash-streaming",
+    "parameters": {
+     "format": "pcm",
+     "sample_rate": 16000,
+     "semantic_punctuation_enabled": false,
+     "max_sentence_silence": 6000,
+     "multi_threshold_mode_enabled": false,
+     "heartbeat": true,
+     "language_hints": [
+      "en"
+     ]
+    },
+    "input": {}
+   }
+  }
+ }
+]

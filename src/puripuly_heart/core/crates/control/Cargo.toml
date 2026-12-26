@@ -1,0 +1,51 @@
+[package]
+name = "puripuly-control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-base.workspace = true
+puripuly-messages.workspace = true
+puripuly-settings.workspace = true
+puripuly-secrets.workspace = true
+puripuly-view.workspace = true
+puripuly-catalog.workspace = true
+puripuly-translation.workspace = true
+puripuly-captions.workspace = true
+puripuly-vrchat.workspace = true
+puripuly-conversation.workspace = true
+puripuly-listening.workspace = true
+puripuly-audio.workspace = true
+puripuly-local.workspace = true
+puripuly-models.workspace = true
+puripuly-gemma.workspace = true
+puripuly-services.workspace = true
+puripuly-accounts.workspace = true
+puripuly-signin.workspace = true
+puripuly-photo.workspace = true
+puripuly-puri.workspace = true
+puripuly-scene.workspace = true
+puripuly-readings.workspace = true
+puripuly-voice.workspace = true
+puripuly-link.workspace = true
+puripuly-host.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+log.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+
+[dev-dependencies]
+anyhow.workspace = true
+puripuly-relay.workspace = true
+quint-connect = "=0.1.2"
+serde.workspace = true
+tempfile.workspace = true
+url = "2"
+uuid.workspace = true

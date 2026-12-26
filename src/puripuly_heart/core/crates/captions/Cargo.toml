@@ -1,0 +1,36 @@
+[package]
+name = "puripuly-captions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-base.workspace = true
+puripuly-child.workspace = true
+puripuly-messages.workspace = true
+icu_properties = "2"
+serde_json.workspace = true
+log.workspace = true
+sha2 = "0.11"
+tokio.workspace = true
+unicode-script = "0.5"
+unicode-segmentation = "1"
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+anyhow.workspace = true
+quint-connect = "=0.1.2"
+serde.workspace = true
+tempfile.workspace = true
+
+[[test]]
+name = "renderer"
+harness = false

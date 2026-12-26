@@ -1,0 +1,290 @@
+{
+  "about": "VRChat's log tells how many people are in the world. The translator is told the number, also after one of them has left.",
+  "translations": {
+    "안녕하세요": "Hello there.",
+    "다음에 또 봐요": "See you next time."
+  },
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "ko",
+          "languages.target": "en",
+          "languages.peer_source": "en",
+          "languages.peer_target": "ko",
+          "translation.selection": "local_llm",
+          "local_llm.base_url": "$services",
+          "local_llm.model": "stand-in"
+        }
+      }
+    },
+    {
+      "command": "translation.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "game_log": [
+        "Joining wrld_00000000-0000-4000-8000-000000000001:12345~region(jp)",
+        "Entering Room: Stand-in World",
+        "OnPlayerJoined Mina (usr_00000000-0000-4000-8000-000000000001)",
+        "Initialized PlayerAPI \"Mina\" is local",
+        "OnPlayerJoined Ana (usr_00000000-0000-4000-8000-000000000002)",
+        "OnPlayerJoined Ben (usr_00000000-0000-4000-8000-000000000003)"
+      ]
+    },
+    {
+      "wait": 9.0
+    },
+    {
+      "command": "text.submit",
+      "arguments": {
+        "text": "안녕하세요"
+      }
+    },
+    {
+      "conversation": 1
+    },
+    {
+      "game_log": [
+        "OnPlayerLeft Ben (usr_00000000-0000-4000-8000-000000000003)"
+      ]
+    },
+    {
+      "wait": 7.0
+    },
+    {
+      "command": "text.submit",
+      "arguments": {
+        "text": "다음에 또 봐요"
+      }
+    },
+    {
+      "conversation": 2
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "translation.set",
+        "status": "applied"
+      },
+      {
+        "command": "text.submit",
+        "status": "applied"
+      },
+      {
+        "command": "text.submit",
+        "status": "applied"
+      }
+    ],
+    "requests": [
+      "<scene>\nPeople: 3\n</scene>\n\n<input>\n안녕하세요\n</input>",
+      "<context>\n- [self] \"안녕하세요\" => \"Hello there.\"\n</context>\n\n<scene>\nPeople: 2\n</scene>\n\n<input>\n다음에 또 봐요\n</input>"
+    ],
+    "conversation": [
+      {
+        "channel": "self",
+        "origin": {
+          "id": "source.you",
+          "values": {}
+        },
+        "source": [
+          {
+            "text": "안녕하세요",
+            "language": "ko"
+          }
+        ],
+        "translations": [
+          {
+            "text": "Hello there.",
+            "language": "en"
+          }
+        ],
+        "failed": false
+      },
+      {
+        "channel": "self",
+        "origin": {
+          "id": "source.you",
+          "values": {}
+        },
+        "source": [
+          {
+            "text": "다음에 또 봐요",
+            "language": "ko"
+          }
+        ],
+        "translations": [
+          {
+            "text": "See you next time.",
+            "language": "en"
+          }
+        ],
+        "failed": false
+      }
+    ],
+    "alerts": [],
+    "window": {
+      "alerts": [],
+      "changed": {
+        "accounts.managed.available": false,
+        "accounts.managed.provider": null,
+        "accounts.managed.remaining_visible": false,
+        "accounts.managed.selected": false,
+        "choices.local_llm.base_url.applies": true,
+        "choices.local_llm.base_url.reason": null,
+        "choices.local_llm.extra_body_json.applies": true,
+        "choices.local_llm.extra_body_json.reason": null,
+        "choices.local_llm.model.applies": true,
+        "choices.local_llm.model.reason": null,
+        "choices.translation.connection.options.managed.available": null,
+        "choices.translation.connection.options.managed.reason": null,
+        "choices.translation.connection.options.managed.selectable": null,
+        "choices.translation.connection.options.ollama.available": true,
+        "choices.translation.connection.options.ollama.selectable": true,
+        "choices.translation.connection.options.openrouter.available": null,
+        "choices.translation.connection.options.openrouter.reason": null,
+        "choices.translation.connection.options.openrouter.selectable": null,
+        "choices.translation.connection.options.openrouter_korea.available": null,
+        "choices.translation.connection.options.openrouter_korea.reason": null,
+        "choices.translation.connection.options.openrouter_korea.selectable": null,
+        "dashboard.translation.message": null,
+        "dashboard.translation.needs": null,
+        "dashboard.translation.needs.id": null,
+        "dashboard.translation.needs.kind": null,
+        "dashboard.translation.on": true,
+        "dashboard.translation.state": "on",
+        "settings.values.local_llm.base_url": "$services",
+        "settings.values.local_llm.model": "stand-in",
+        "settings.values.translation.connection": "ollama",
+        "settings.values.translation.selection": "local_llm"
+      },
+      "latest": "self",
+      "live": {
+        "self": [
+          {
+            "source": {
+              "language": "ko",
+              "text": "안녕하세요"
+            },
+            "states": [
+              "active",
+              "complete"
+            ],
+            "translations": [
+              {
+                "language": "en",
+                "text": "Hello there."
+              }
+            ]
+          },
+          {
+            "source": {
+              "language": "ko",
+              "text": "다음에 또 봐요"
+            },
+            "states": [
+              "active",
+              "complete"
+            ],
+            "translations": [
+              {
+                "language": "en",
+                "text": "See you next time."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        8
+      ],
+      "/chatbox/input": [
+        [
+          "Hello there.",
+          true,
+          false
+        ],
+        [
+          "See you next time.",
+          true,
+          false
+        ]
+      ],
+      "/chatbox/typing": [
+        true,
+        false,
+        true,
+        false
+      ]
+    },
+    "scenes": [],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "on",
+      "captions": "off"
+    }
+  }
+}

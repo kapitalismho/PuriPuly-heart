@@ -1,0 +1,49 @@
+{
+ "whole": [
+  {
+   "source": "discord",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "operation_id": "ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "delivery_id": "delivery \"1\"",
+   "managed_credential_ref": "reference-é",
+   "key": "sk-or-v1-synthetic",
+   "text": "{\"credential_digest\":\"a1508314fe5ebc305bb6c5d96c24fe1c7b3b9a71ff6eed3f2ef6fb65867026c7\",\"delivery_id\":\"delivery \\\"1\\\"\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"managed_credential_ref\":\"reference-\\u00e9\",\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source\":\"discord\"}"
+  },
+  {
+   "source": "discord",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "operation_id": "ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "delivery_id": "delivery \"1\"",
+   "managed_credential_ref": "reference-é",
+   "key": "ключ 열쇠",
+   "text": "{\"credential_digest\":\"797fae29ae61221c7b8d54031334d60dff079d1b009365dffbce4653f2cc88e4\",\"delivery_id\":\"delivery \\\"1\\\"\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"managed_credential_ref\":\"reference-\\u00e9\",\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source\":\"discord\"}"
+  },
+  {
+   "source": "qq",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "operation_id": "ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "delivery_id": "delivery \"1\"",
+   "managed_credential_ref": "reference-é",
+   "key": "sk-or-v1-synthetic",
+   "text": "{\"credential_digest\":\"a1508314fe5ebc305bb6c5d96c24fe1c7b3b9a71ff6eed3f2ef6fb65867026c7\",\"delivery_id\":\"delivery \\\"1\\\"\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"managed_credential_ref\":\"reference-\\u00e9\",\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source\":\"qq\"}"
+  },
+  {
+   "source": "qq",
+   "installation_id": "01961ad7-a7c1-7000-8000-0123456789ab",
+   "operation_id": "ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "delivery_id": "delivery \"1\"",
+   "managed_credential_ref": "reference-é",
+   "key": "ключ 열쇠",
+   "text": "{\"credential_digest\":\"797fae29ae61221c7b8d54031334d60dff079d1b009365dffbce4653f2cc88e4\",\"delivery_id\":\"delivery \\\"1\\\"\",\"installation_id\":\"01961ad7-a7c1-7000-8000-0123456789ab\",\"managed_credential_ref\":\"reference-\\u00e9\",\"operation_id\":\"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"source\":\"qq\"}"
+  }
+ ],
+ "broken": [
+  "",
+  "{}",
+  "[]",
+  "not json",
+  "{\"source\": \"qq\", \"installation_id\": \"01961ad7-a7c1-7000-8000-0123456789ab\", \"operation_id\": \"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"delivery_id\": \"delivery \\\"1\\\"\", \"managed_credential_ref\": \"reference-\\u00e9\", \"credential_digest\": \"797fae29ae61221c7b8d54031334d60dff079d1b009365dffbce4653f2cc88e4\", \"more\": 1}",
+  "{\"source\": \"qq\", \"installation_id\": \"01961ad7-a7c1-7000-8000-0123456789ab\", \"operation_id\": \"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"delivery_id\": 7, \"managed_credential_ref\": \"reference-\\u00e9\", \"credential_digest\": \"797fae29ae61221c7b8d54031334d60dff079d1b009365dffbce4653f2cc88e4\"}",
+  "{\"installation_id\": \"01961ad7-a7c1-7000-8000-0123456789ab\", \"operation_id\": \"ph-mop-v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"delivery_id\": \"delivery \\\"1\\\"\", \"managed_credential_ref\": \"reference-\\u00e9\", \"credential_digest\": \"797fae29ae61221c7b8d54031334d60dff079d1b009365dffbce4653f2cc88e4\"}"
+ ]
+}

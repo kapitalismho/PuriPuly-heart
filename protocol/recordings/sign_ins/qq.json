@@ -1,0 +1,128 @@
+{
+  "windows": [
+    {
+      "live": {
+        "self": [
+          {
+            "states": [
+              "active",
+              "complete"
+            ],
+            "source": {
+              "text": "오늘 저녁에 같이 놀래?",
+              "language": "ko"
+            },
+            "translations": [
+              {
+                "text": "Through OpenRouter.",
+                "language": "en"
+              }
+            ]
+          }
+        ]
+      },
+      "latest": "self",
+      "alerts": [],
+      "changed": {
+        "accounts.managed.credential_present": true,
+        "accounts.managed.provider": "qq",
+        "accounts.managed.remaining_percent": 100,
+        "accounts.managed.sign_in_with": "qq",
+        "accounts.managed.trial": "active",
+        "choices.translation.connection.options.managed.reason": {
+          "id": "availability.managed_route_conflict",
+          "values": {
+            "scope": {
+              "id": "availability.scope.translation",
+              "values": {}
+            }
+          }
+        },
+        "choices.translation.connection.options.managed_china.available": true,
+        "choices.translation.connection.options.managed_china.selectable": true,
+        "choices.translation.connection.options.official_byok.available": false,
+        "choices.translation.connection.options.official_byok.reason": {
+          "id": "availability.credential_missing",
+          "values": {
+            "scope": {
+              "id": "availability.scope.translation",
+              "values": {}
+            },
+            "provider": {
+              "id": "provider.deepseek",
+              "values": {}
+            }
+          }
+        },
+        "choices.translation.connection.options.official_byok.selectable": true,
+        "choices.translation.connection.options.openrouter_korea.available": null,
+        "choices.translation.connection.options.openrouter_korea.reason": null,
+        "choices.translation.connection.options.openrouter_korea.selectable": null,
+        "choices.translation.selection.options.deepseek_v4_flash_41.available": true,
+        "choices.translation.selection.options.deepseek_v4_flash_41.reason": null,
+        "choices.translation.selection.options.gemma4_26b_31b.reason": {
+          "id": "availability.managed_route_conflict",
+          "values": {
+            "scope": {
+              "id": "availability.scope.translation",
+              "values": {}
+            }
+          }
+        },
+        "dashboard.translation.message": null,
+        "dashboard.translation.needs": null,
+        "dashboard.translation.needs.id": null,
+        "dashboard.translation.needs.kind": null,
+        "dashboard.translation.on": true,
+        "dashboard.translation.state": "on",
+        "presets.slots.1.reasons.availability.managed_account_missing.values.scope": null,
+        "presets.slots.1.reasons.availability.managed_route_conflict.values.scope": {
+          "id": "availability.scope.translation",
+          "values": {}
+        },
+        "settings.values.translation.connection": "managed_china",
+        "settings.values.translation.selection": "deepseek_v4_flash_41"
+      }
+    },
+    {
+      "live": {},
+      "latest": null,
+      "alerts": [],
+      "changed": {
+        "accounts.managed.provider": "qq",
+        "accounts.managed.sign_in_with": "qq",
+        "choices.translation.connection.options.managed_china.available": false,
+        "choices.translation.connection.options.managed_china.reason": {
+          "id": "availability.managed_account_missing",
+          "values": {
+            "scope": {
+              "id": "availability.scope.translation",
+              "values": {}
+            }
+          }
+        },
+        "choices.translation.connection.options.managed_china.selectable": true,
+        "choices.translation.connection.options.official_byok.available": false,
+        "choices.translation.connection.options.official_byok.reason": {
+          "id": "availability.credential_missing",
+          "values": {
+            "scope": {
+              "id": "availability.scope.translation",
+              "values": {}
+            },
+            "provider": {
+              "id": "provider.deepseek",
+              "values": {}
+            }
+          }
+        },
+        "choices.translation.connection.options.official_byok.selectable": true,
+        "choices.translation.connection.options.openrouter_korea.available": null,
+        "choices.translation.connection.options.openrouter_korea.reason": null,
+        "choices.translation.connection.options.openrouter_korea.selectable": null,
+        "settings.values.translation.connection": "managed_china",
+        "settings.values.translation.selection": "deepseek_v4_flash_41"
+      }
+    }
+  ]
+}

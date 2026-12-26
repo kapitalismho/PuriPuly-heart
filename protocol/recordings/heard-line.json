@@ -92,6 +92,9 @@
         "status": "applied"
       }
     ],
+    "requests": [
+      "<input>\nYeah, sure.\n</input>"
+    ],
     "conversation": [
       {
         "channel": "peer",
@@ -112,6 +115,114 @@
       }
     ],
     "alerts": [],
+    "window": {
+      "alerts": [],
+      "changed": {
+        "accounts.managed.available": false,
+        "accounts.managed.provider": null,
+        "accounts.managed.remaining_visible": false,
+        "accounts.managed.selected": false,
+        "captions.can_lock": true,
+        "captions.effective_target": "desktop",
+        "captions.lifecycle": "connected",
+        "captions.running": true,
+        "captions.target": "desktop",
+        "captions.visible": true,
+        "choices.local_llm.base_url.applies": true,
+        "choices.local_llm.base_url.reason": null,
+        "choices.local_llm.extra_body_json.applies": true,
+        "choices.local_llm.extra_body_json.reason": null,
+        "choices.local_llm.model.applies": true,
+        "choices.local_llm.model.reason": null,
+        "choices.overlay.background_alpha.applies": true,
+        "choices.overlay.background_alpha.reason": null,
+        "choices.overlay.calibration.applies": false,
+        "choices.overlay.calibration.reason": {
+          "id": "availability.not_used.vr_captions",
+          "values": {}
+        },
+        "choices.overlay.desktop_size.applies": true,
+        "choices.overlay.desktop_size.reason": null,
+        "choices.overlay.swap_caption_languages.applies": true,
+        "choices.overlay.swap_caption_languages.reason": null,
+        "choices.recognition.peer.options.custom_offline.available": true,
+        "choices.recognition.peer.options.custom_offline.reason": null,
+        "choices.recognition.peer.options.custom_realtime.available": true,
+        "choices.recognition.peer.options.custom_realtime.reason": null,
+        "choices.recognition.self.options.custom_offline.available": true,
+        "choices.recognition.self.options.custom_offline.reason": null,
+        "choices.recognition.self.options.custom_realtime.available": true,
+        "choices.recognition.self.options.custom_realtime.reason": null,
+        "choices.stt.custom.endpoint.applies": true,
+        "choices.stt.custom.endpoint.reason": null,
+        "choices.stt.custom.extra_json.applies": true,
+        "choices.stt.custom.extra_json.reason": null,
+        "choices.stt.custom.model.applies": true,
+        "choices.stt.custom.model.reason": null,
+        "choices.translation.connection.options.managed.available": null,
+        "choices.translation.connection.options.managed.reason": null,
+        "choices.translation.connection.options.managed.selectable": null,
+        "choices.translation.connection.options.ollama.available": true,
+        "choices.translation.connection.options.ollama.selectable": true,
+        "choices.translation.connection.options.openrouter.available": null,
+        "choices.translation.connection.options.openrouter.reason": null,
+        "choices.translation.connection.options.openrouter.selectable": null,
+        "choices.translation.connection.options.openrouter_korea.available": null,
+        "choices.translation.connection.options.openrouter_korea.reason": null,
+        "choices.translation.connection.options.openrouter_korea.selectable": null,
+        "consent.peer_translation": true,
+        "dashboard.captions.on": true,
+        "dashboard.captions.state": "on",
+        "dashboard.listen.message": null,
+        "dashboard.listen.needs": null,
+        "dashboard.listen.needs.id": null,
+        "dashboard.listen.needs.kind": null,
+        "dashboard.talk.message": null,
+        "dashboard.talk.needs": null,
+        "dashboard.talk.needs.id": null,
+        "dashboard.talk.needs.kind": null,
+        "dashboard.translation.message": null,
+        "dashboard.translation.needs": null,
+        "dashboard.translation.needs.id": null,
+        "dashboard.translation.needs.kind": null,
+        "dashboard.translation.on": true,
+        "dashboard.translation.state": "on",
+        "notices": [],
+        "notices.local_stt.message": null,
+        "notices.local_stt.tone": null,
+        "notices.local_stt.working": null,
+        "settings.values.local_llm.base_url": "$services",
+        "settings.values.local_llm.model": "stand-in",
+        "settings.values.overlay.mode": "desktop",
+        "settings.values.recognition.peer": "custom_offline",
+        "settings.values.recognition.self": "custom_offline",
+        "settings.values.stt.custom.endpoint": "$services",
+        "settings.values.stt.custom.model": "stand-in",
+        "settings.values.translation.connection": "ollama",
+        "settings.values.translation.selection": "local_llm"
+      },
+      "latest": "peer",
+      "live": {
+        "peer": [
+          {
+            "source": {
+              "language": "en",
+              "text": "Yeah, sure."
+            },
+            "states": [
+              "active",
+              "complete"
+            ],
+            "translations": [
+              {
+                "language": "ko",
+                "text": "응, 그래."
+              }
+            ]
+          }
+        ]
+      }
+    },
     "osc": {
       "/avatar/parameters/PuriPuly_Captions": [
         false,
@@ -199,6 +310,12 @@
           ]
         }
       ]
-    ]
+    ],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "on",
+      "captions": "on"
+    }
   }
 }

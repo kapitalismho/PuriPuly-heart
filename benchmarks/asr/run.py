@@ -6,17 +6,15 @@ import datetime
 import json
 import math
 import os
-import sys
 import tempfile
 import time
+import unicodedata
 import wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BENCHMARK = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT / "src"))
-os.environ["PYTHONPATH"] = str(ROOT / "src")
-
+from core import EXECUTABLE
 from resources import ResourceSampler, identity, sha256
 from runtime_contract import WORKER_ADAPTERS
 
@@ -61,40 +59,9 @@ def model_config(config):
             raise ValueError(
                 "Explicit worker model files must be pinned under --model-root or --app-model-root"
             )
-    if "files" in config and config["adapter"] != "app":
-        return config
-    from puripuly_heart.core.local_asr.local_stt_assets import load_local_stt_asset_manifest
-    from puripuly_heart.core.local_asr.local_stt_catalog import LOCAL_CPU_MODEL_CONTRACTS
-
-    manifest = load_local_stt_asset_manifest(config["model_id"])
-    resolved = {
-        **config,
-        "languages": (
-            config["languages"]
-            if "languages" in config
-            else sorted(LOCAL_CPU_MODEL_CONTRACTS[manifest.model_id].supported_language_codes)
-        ),
-        "repository": manifest.sources["huggingface"].repo_id,
-        "upstream": manifest.upstream_repo,
-        "engine": manifest.engine,
-        "revision": manifest.sources["huggingface"].revision,
-        "files": [
-            {
-                "root": "app",
-                "path": f"{manifest.install_dirname}/{asset.relative_path}",
-                "bytes": asset.size_bytes,
-                "sha256": asset.sha256,
-            }
-            for asset in manifest.files
-        ],
-    }
-    if "files" in config:
-        if any(resolved[key] != value for key, value in config.items()):
-            raise ValueError(
-                f"Frozen app model differs from the current catalog: {manifest.model_id}"
-            )
-        return config
-    return resolved
+    if "files" not in config:
+        raise ValueError("Profiles require pinned model files")
+    return config
 
 
 def verify_file(path, artifact):
@@ -122,7 +89,8 @@ def download_explicit(config, args):
     host = "hf-mirror.com" if args.source == "hf_mirror" else "huggingface.co"
     files = []
     for artifact in config["files"]:
-        target = args.model_root / artifact["path"]
+        root = args.app_model_root if artifact["root"] == "app" else args.model_root
+        target = root / artifact["path"]
         if target.exists():
             files.append(verify_file(target, artifact))
             continue
@@ -197,14 +165,31 @@ def observe_runtime(adapter, args, worker_profile):
     import psutil
 
     if worker_profile:
-        pid = adapter.observed.worker_pid
-        runtime = adapter.observed.validated_runtime or {}
+        pid = adapter.worker_pid
+        runtime = adapter.validated_runtime or {}
         return {
             "process": "isolated recognizer worker (no recognizer runtime in the benchmark runner)",
             "loaded_native_modules": runtime.get("loaded_native_modules"),
             "os_threads_after_load": psutil.Process(pid).num_threads() if pid else None,
         }
     return None
+
+
+def kana_reading(term):
+    """The reading the app gives Kanaria: only a term written in kana has one."""
+    normalized = unicodedata.normalize("NFKC", term)
+    reading = ""
+    for char in normalized:
+        code = ord(char)
+        if 0x30A1 <= code <= 0x30F6 or 0x30FD <= code <= 0x30FE:
+            reading += chr(code - 0x60)
+        elif 0x3041 <= code <= 0x3096 or 0x3099 <= code <= 0x309E or char == "ー":
+            reading += char
+        elif 0x30F7 <= code <= 0x30FA:
+            reading += chr(code - 0x68) + "\u3099"
+        else:
+            return []
+    return [reading] if reading else []
 
 
 def load_hints(args, config):
@@ -236,9 +221,10 @@ def load_hints(args, config):
     if mode == "reading":
         entries = reading_list
     else:
-        from puripuly_heart.providers.stt.local_kanaria import kanaria_hotword_entries
-
-        entries = kanaria_hotword_entries([entry["surface"] for entry in reading_list])
+        entries = [
+            {"surface": entry["surface"], "readings": kana_reading(entry["surface"])}
+            for entry in reading_list
+        ]
     return entries, {
         "mode": mode,
         "supported": True,
@@ -248,9 +234,9 @@ def load_hints(args, config):
     }
 
 
-async def measured_decode(adapter, pcm, row, sampler, timeout):
+async def measured_decode(adapter, pcm, row, sampler):
     before = sampler.sample()
-    generation = adapter.observed.activation_generation
+    generation = adapter.activation_generation
     resident = adapter.resident
     start = time.perf_counter()
     result = {
@@ -259,26 +245,26 @@ async def measured_decode(adapter, pcm, row, sampler, timeout):
         "raw_text": None,
         "native": None,
         "detected_language": None,
-        "configured_language": getattr(adapter.backend, "language_hint", adapter.language),
+        "configured_language": adapter.language_hint,
         "status": "ok",
         "error": None,
     }
     try:
-        result["text"] = await asyncio.wait_for(adapter.decode(pcm, result), timeout=timeout)
+        result["text"] = await adapter.decode(pcm, result)
     except TimeoutError as error:
         result.update(status="timeout", error=type(error).__name__)
     except Exception as error:
         result.update(status="failed", error=f"{type(error).__name__}: {error}")
     result["elapsed_ms"] = (time.perf_counter() - start) * 1000
     result["cpu_seconds"] = sampler.sample() - before
-    current_generation = adapter.observed.activation_generation
+    current_generation = adapter.activation_generation
     reactivated = current_generation != generation
     result["activation_generation_before"] = generation or None
     result["activation_generation_after"] = current_generation or None
     if reactivated:
-        result["reload_activation"] = adapter.observed.activation
-        if getattr(adapter.observed, "validated_runtime", None) is not None:
-            result["reload_validated_runtime"] = adapter.observed.validated_runtime
+        result["reload_activation"] = adapter.activation
+        if adapter.validated_runtime is not None:
+            result["reload_validated_runtime"] = adapter.validated_runtime
     result["residency"] = (
         "reloaded"
         if reactivated or (not resident and adapter.resident)
@@ -412,7 +398,7 @@ async def execute(args, configs):
         "cell": cell,
         "mode": args.mode,
         "utc_started": datetime.datetime.now(datetime.UTC).isoformat(),
-        "host": identity(ROOT, Path(worker)),
+        "host": identity(ROOT, Path(worker), args.core),
         "model": config,
         "study_role": config.get("study_role"),
         "provenance": profile,
@@ -453,14 +439,14 @@ async def execute(args, configs):
             "latency from the end of the clip to the last final recognition unit."
             if config["adapter"] == "cloud"
             else (
-                "Preloaded mono16k PCM16 -> scoped app GPU turn, shared Vulkan queue/WAV/IPC -> terminal event."
+                "Preloaded mono16k PCM16 -> temporary WAV -> the app's core, whole clip as one segment -> its GPU queue/IPC -> text told by the core."
                 if gpu
                 else (
-                    "Preloaded mono16k PCM16 -> app PCM conversion -> cancellable float32 pipe IPC "
+                    "Preloaded mono16k PCM16 -> float32 conversion -> cancellable float32 pipe IPC "
                     "-> isolated worker process -> one raw recognize call -> returned text."
                     if worker_profile
-                    else "Preloaded mono16k PCM16 -> app decode_pcm16le -> returned text. "
-                    "GGUF includes conversion, temporary WAV/write/read and authenticated IPC."
+                    else "Preloaded mono16k PCM16 -> temporary WAV -> the app's core, whole clip as one "
+                    "segment -> its CPU queue/IPC -> text told by the core."
                 )
             )
         )
@@ -468,7 +454,11 @@ async def execute(args, configs):
             " Native decode_seconds times the worker's whole recognize call (features, encoder, decoder);"
             " elapsed_ms adds conversion and IPC."
             if worker_profile
-            else "" if config["adapter"] == "cloud" else " Native decode_seconds excludes WAV/IPC."
+            else (
+                ""
+                if config["adapter"] == "cloud"
+                else " Native decode_seconds is the worker's own time without WAV/IPC."
+            )
         )
         + " No translation, caption display, file loading or hashing.",
         "resource_boundary": (
@@ -484,33 +474,25 @@ async def execute(args, configs):
     source_paths = [
         "benchmarks/asr/run.py",
         "benchmarks/asr/adapters.py",
+        "benchmarks/asr/core.py",
+        "benchmarks/asr/speech_server.py",
+        "benchmarks/asr/app_pipeline.py",
         "benchmarks/asr/replay.py",
         "benchmarks/asr/resources.py",
         "benchmarks/asr/runtime_contract.py",
         "benchmarks/asr/worker_server.py",
         "benchmarks/asr/score.py",
         "benchmarks/asr/judge.py",
-        "native/asr_worker/Cargo.toml",
-        "native/asr_worker/Cargo.lock",
-        "native/asr_worker/src/engine.rs",
-        "native/asr_worker/src/protocol.rs",
-        "native/asr_worker/src/main.rs",
-        "native/kanaria_asr_worker/Cargo.toml",
-        "native/kanaria_asr_worker/Cargo.lock",
-        "native/kanaria_asr_worker/src/hotwords.rs",
-        "native/kanaria_asr_worker/src/protocol.rs",
-        "native/kanaria_asr_worker/src/main.rs",
-        "src/puripuly_heart/core/asr_worker.py",
-        "src/puripuly_heart/app/adapters/asr_worker_process.py",
-        "src/puripuly_heart/core/runtime/gpu_asr.py",
-        "src/puripuly_heart/providers/stt/local_gpu.py",
-        "src/puripuly_heart/core/stt/local_qwen_hallucination.py",
-        "src/puripuly_heart/providers/stt/local_cpp.py",
-        "src/puripuly_heart/providers/stt/local_session.py",
-        "src/puripuly_heart/providers/stt/local_decode.py",
-        "src/puripuly_heart/providers/stt/local_kanaria.py",
-        "src/puripuly_heart/core/vad/gating.py",
-        "src/puripuly_heart/data/vad/silero_vad.onnx",
+        "src/puripuly_heart/asr_worker/Cargo.toml",
+        "src/puripuly_heart/asr_worker/Cargo.lock",
+        "src/puripuly_heart/asr_worker/src/engine.rs",
+        "src/puripuly_heart/asr_worker/src/protocol.rs",
+        "src/puripuly_heart/asr_worker/src/main.rs",
+        "src/puripuly_heart/kanaria_asr_worker/Cargo.toml",
+        "src/puripuly_heart/kanaria_asr_worker/Cargo.lock",
+        "src/puripuly_heart/kanaria_asr_worker/src/hotwords.rs",
+        "src/puripuly_heart/kanaria_asr_worker/src/protocol.rs",
+        "src/puripuly_heart/kanaria_asr_worker/src/main.rs",
     ]
     metadata["source_sha256"] = {path: sha256(ROOT / path) for path in source_paths}
     metadata["thread_environment"] = {
@@ -529,23 +511,6 @@ async def execute(args, configs):
         if config["worker"].get("env"):
             metadata["worker_environment"] = config["worker"]["env"]
             metadata["worker_command"] = [str(part) for part in preview]
-    native_site = Path(sys.prefix) / "Lib/site-packages"
-    metadata["python_native_build"] = (
-        [
-            {
-                "file": path.relative_to(native_site).as_posix(),
-                "bytes": path.stat().st_size,
-                "sha256": sha256(path),
-            }
-            for pattern in (
-                "onnxruntime/capi/*.pyd",
-                "onnxruntime/capi/*.dll",
-            )
-            for path in sorted(native_site.glob(pattern))
-        ]
-        if not worker_profile
-        else []
-    )
     adapter = ModelAdapter(
         config,
         args.language,
@@ -556,14 +521,18 @@ async def execute(args, configs):
         runtimes=runtimes,
         timeout=args.timeout,
         hints=hints,
+        channels={"self-peer": ("self", "peer"), "peer": ("peer",)}.get(
+            args.replay_channels, ("self",)
+        ),
+        core=args.core,
     )
-    metadata["settings"]["language_hint"] = getattr(adapter.backend, "language_hint", None)
+    metadata["settings"]["language_hint"] = adapter.language_hint
     metadata_path = args.output / f"{tag}-meta.json"
     save(metadata_path, metadata)
     if gpu:
-        sampler = ResourceSampler(worker_pid=lambda: adapter.runtime.worker_pid)
+        sampler = ResourceSampler(worker_pid=lambda: adapter.worker_pid)
     elif worker_profile:
-        sampler = ResourceSampler(recognizer_pid=lambda: adapter.observed.worker_pid)
+        sampler = ResourceSampler(recognizer_pid=lambda: adapter.worker_pid)
     else:
         sampler = ResourceSampler()
     metadata["resource_phases"] = {"before_load": sampler.snapshot(reset_phase=True)}
@@ -572,10 +541,10 @@ async def execute(args, configs):
         try:
             await adapter.initialize()
             metadata["initialize_ms"] = (time.perf_counter() - start) * 1000
-            metadata["activation"] = adapter.observed.activation
-            activation = adapter.observed.activation
+            metadata["activation"] = adapter.activation
+            activation = adapter.activation
             if worker_profile:
-                metadata["validated_runtime"] = adapter.observed.validated_runtime
+                metadata["validated_runtime"] = adapter.validated_runtime
             metadata["actual_backend"] = (
                 activation.get("backend")
                 if activation is not None and activation.get("backend")
@@ -583,7 +552,7 @@ async def execute(args, configs):
             )
             metadata["runtime_observed"] = observe_runtime(adapter, args, worker_profile)
             metadata["settings"]["style"] = (
-                "verbatim" if activation and activation.get("model_arch") == "cohere_v2" else None
+                "verbatim" if "cohere" in config.get("model_id", "") else None
             )
             metadata["resource_phases"]["load_and_native_warmup"] = sampler.snapshot(
                 reset_phase=True
@@ -619,7 +588,6 @@ async def execute(args, configs):
                 audio[row["id"]],
                 {**row, "model": args.model, "phase": "first" if index == 0 else "warmup"},
                 sampler,
-                args.timeout,
             )
             warmup_rows.append(result)
         metadata["first_and_warmups"] = warmup_rows
@@ -633,7 +601,6 @@ async def execute(args, configs):
                         audio[row["id"]],
                         {**row, "model": args.model, "phase": args.mode},
                         sampler,
-                        args.timeout,
                     )
                     stream.write(json.dumps(result, ensure_ascii=False) + "\n")
                     stream.flush()
@@ -655,9 +622,7 @@ async def execute(args, configs):
                     before = sampler.sample()
                     start = time.perf_counter()
                     try:
-                        observed = await run_pipeline(
-                            adapter, samples / 32768.0, language=args.language
-                        )
+                        observed = await run_pipeline(adapter, samples / 32768.0)
                     except Exception as error:
                         result.update(status="failed", error=f"{type(error).__name__}: {error}")
                     else:
@@ -701,12 +666,8 @@ async def execute(args, configs):
                     adapter,
                     replay_manifest,
                     pcm,
-                    ROOT,
                     variant,
                     args.output / f"{cell}-{variant}-replay.jsonl",
-                    channels={"self-peer": ("self", "peer"), "peer": ("peer",)}.get(
-                        args.replay_channels, ("self",)
-                    ),
                 )
                 summary["actual_backend"] = metadata["actual_backend"]
                 summary["source_wav_sha256"] = audio_hash
@@ -736,7 +697,7 @@ async def execute(args, configs):
         else:
             metadata["cleanup_status"] = "ok"
             metadata["cleanup"] = (
-                "Owned backend closed. No settings/secrets/discovery/translation/TTS/network inference initialized."
+                "Owned recognizer and core closed. No saved settings/secrets/translation/TTS initialized."
             )
         finally:
             metadata["resources"] = sampler.close()
@@ -756,6 +717,9 @@ def main():
     parser.add_argument("--model-root", type=Path, default=BENCHMARK / "models")
     parser.add_argument("--app-model-root", type=Path, default=BENCHMARK / "models")
     parser.add_argument("--worker", type=Path)
+    parser.add_argument(
+        "--core", type=Path, default=EXECUTABLE, help="The app's core (PuriPulyHeartCore.exe)"
+    )
     parser.add_argument(
         "--worker-python",
         type=Path,
@@ -816,23 +780,8 @@ def main():
         parser.error("Inference requires an explicit --data-root")
     configs = json.loads(args.config.read_text(encoding="utf-8"))
     if args.mode == "download":
-        from puripuly_heart.core.local_asr.local_stt_runtime_installer import (
-            ensure_local_stt_installed,
-        )
-
         config = model_config(configs["models"][args.model])
-        if config["files"][0]["root"] != "app":
-            downloaded = download_explicit(config, args)
-            print(json.dumps(downloaded))
-            return
-        installed = asyncio.run(
-            ensure_local_stt_installed(
-                model_id=config["model_id"],
-                model_root=args.app_model_root,
-                preferred_source=args.source,
-            )
-        )
-        print(json.dumps(installed.to_dict()))
+        print(json.dumps(download_explicit(config, args)))
         return
     if not args.language:
         parser.error("Inference requires --language")

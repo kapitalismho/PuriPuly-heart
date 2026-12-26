@@ -1,0 +1,54 @@
+{
+  "windows": [
+    {
+      "live": {
+        "self": [
+          {
+            "states": [
+              "active",
+              "complete"
+            ],
+            "source": {
+              "text": "오늘 저녁에 같이 놀래?",
+              "language": "ko"
+            },
+            "translations": [
+              {
+                "text": "Through OpenRouter.",
+                "language": "en"
+              }
+            ]
+          }
+        ]
+      },
+      "latest": "self",
+      "alerts": [
+        {
+          "message": {
+            "id": "discord_auth.error.retry",
+            "values": {}
+          },
+          "tone": "error"
+        }
+      ],
+      "changed": {
+        "accounts.managed.credential_present": true,
+        "accounts.managed.remaining_percent": 100,
+        "accounts.managed.trial": "active",
+        "choices.translation.connection.options.managed.available": true,
+        "choices.translation.connection.options.managed.reason": null,
+        "choices.translation.selection.options.deepseek_v4_flash_41.available": true,
+        "choices.translation.selection.options.deepseek_v4_flash_41.reason": null,
+        "choices.translation.selection.options.gemma4_26b_31b.available": true,
+        "choices.translation.selection.options.gemma4_26b_31b.reason": null,
+        "dashboard.translation.message": null,
+        "dashboard.translation.needs": null,
+        "dashboard.translation.needs.id": null,
+        "dashboard.translation.needs.kind": null,
+        "dashboard.translation.on": true,
+        "dashboard.translation.state": "on",
+        "presets.slots.1.reasons.availability.managed_account_missing.values.scope": null
+      }
+    }
+  ]
+}

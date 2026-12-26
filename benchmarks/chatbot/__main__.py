@@ -8,19 +8,10 @@ from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlsplit
-from uuid import uuid7
 
 import httpx
-from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA44PrivateKey
 
-from puripuly_heart import __version__
-from puripuly_heart.app.adapters.agent_relay_auth import AgentRelayTokenOwner
-from puripuly_heart.app.adapters.agent_relay_transport import AgentRelayTransport
-from puripuly_heart.app.ports.agent_chat import AgentServiceError
-from puripuly_heart.app.services.agent_chat.owner import DEFAULT_DECISION_TIMEOUT_SECONDS
-from puripuly_heart.core.installation_auth import RotationRequest
-from puripuly_heart.core.managed_identity import ManagedIdentityBundle, encode_base64url
-
+from .core import EXECUTABLE, facts, use
 from .decision_replay import replay_decisions
 from .execution import (
     DEFAULT_DIALOGUE_CONCURRENCY,
@@ -48,7 +39,7 @@ from .relay_context import MUSE, digest, load_relay_context
 from .runner import (
     USER_INSTRUCTIONS,
     ControlledModels,
-    controlled_transport,
+    controlled_upstream,
     invocation_evidence,
     report_header,
     run_attempt,
@@ -100,6 +91,9 @@ def parser() -> argparse.ArgumentParser:
     command = argparse.ArgumentParser(
         description="Issue #332 bounded synthetic Agent Chat simulator. No GUI or microphone. Controlled smoke is never live evaluation evidence."
     )
+    command.add_argument(
+        "--core", type=Path, default=EXECUTABLE, help="The app's core (PuriPulyHeartCore.exe)"
+    )
     commands = command.add_subparsers(dest="command", required=True)
     run = commands.add_parser(
         "run", help=f"Default: all {len(SCENARIOS)} cases, exactly 3 logical runs each"
@@ -114,7 +108,6 @@ def parser() -> argparse.ArgumentParser:
         help="Run only these original logical repetitions per selected case; repeat for missing siblings (default: all three).",
     )
     run.add_argument("--split", choices=["development", "heldout"])
-    run.add_argument("--context-mode", choices=["selected", "full"], default="selected")
     run.add_argument("--relay", default=os.environ.get("PURIPULY_SIMULATOR_RELAY"))
     run.add_argument("--relay-build", default=os.environ.get("PURIPULY_SIMULATOR_RELAY_BUILD"))
     run.add_argument(
@@ -196,7 +189,7 @@ def parser() -> argparse.ArgumentParser:
     )
     smoke = commands.add_parser(
         "smoke",
-        help="No-network controlled responses through actual owner/adapters/HTTP transport; not live passes",
+        help="No-network controlled responses through the core's conversation and HTTP transport; not live passes",
         description=(
             "By default, --case and --selection choose the offline scenarios. With --relay, "
             "only the fixed recognition-capture-off wiring check runs, regardless of selection."
@@ -204,7 +197,6 @@ def parser() -> argparse.ArgumentParser:
     )
     smoke.add_argument("--output", default="agent-chat-simulator-smoke.json")
     add_scenario_selection(smoke)
-    smoke.add_argument("--context-mode", choices=["selected", "full"], default="selected")
     smoke.add_argument(
         "--relay",
         help="Optional isolated emitted relay with controlled upstream; wiring-only, never a live scenario pass",
@@ -276,35 +268,8 @@ def parser() -> argparse.ArgumentParser:
     return command
 
 
-def isolated_transport(relay: str, broker: str) -> tuple[AgentRelayTransport, str]:
-    key = MLDSA44PrivateKey.generate()
-    bundle = ManagedIdentityBundle(
-        installation_id=str(uuid7()),
-        device_public_key="ml-dsa-44:" + encode_base64url(key.public_key().public_bytes_raw()),
-        _private_key=key,
-    )
-
-    async def identity(_origin: str, _rotate: RotationRequest) -> ManagedIdentityBundle:
-        return bundle
-
-    async def installation_id() -> str:
-        return bundle.installation_id
-
-    def loopback(url: str) -> bool:
-        parsed = urlsplit(url)
-        return parsed.scheme == "http" and parsed.hostname in {"127.0.0.1", "::1"}
-
-    auth = AgentRelayTokenOwner(
-        lambda: broker,
-        identity,
-        installation_id,
-        app_version=__version__,
-        allow_loopback_http=loopback(broker),
-    )
-    return (
-        AgentRelayTransport(relay, auth, allow_loopback_http=loopback(relay)),
-        bundle.installation_id,
-    )
+def live_upstream() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=httpx.Timeout(180, connect=10), follow_redirects=False)
 
 
 def make_models(args, *, subscription_gate: SubscriptionConnectGate | None = None):
@@ -357,7 +322,9 @@ async def execute(args) -> int:
             build=args.relay_build,
             cases=args.cases,
             output=args.output,
-            transport_factory=lambda: isolated_transport(args.relay, args.broker)[0],
+            relay=args.relay,
+            broker=args.broker,
+            upstream_factory=live_upstream,
             min_interval=args.min_interval_seconds,
         )
         print(json.dumps(summary))
@@ -432,27 +399,15 @@ async def execute(args) -> int:
                 ):
                     raise ValueError("Controlled emitted smoke permits only explicit loopback HTTP")
 
-            class LoopbackToken:
-                def __init__(self):
-                    self.rejected_token = None
-
-                async def get_token(self):
-                    async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
-                        response = await client.get(args.token_url)
-                        response.raise_for_status()
-                        token = response.json()["token"]
-                        if token == self.rejected_token:
-                            raise AgentServiceError("service_authentication_failed")
-                        return token
-
-                def invalidate(self, token):
-                    self.rejected_token = token
-
-                async def close(self):
-                    return None
+            async def token() -> str:
+                async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
+                    response = await client.get(args.token_url)
+                    response.raise_for_status()
+                    return response.json()["token"]
 
             def emitted(_app):
-                return AgentRelayTransport(args.relay, LoopbackToken(), allow_loopback_http=True)
+                upstream = httpx.AsyncClient(trust_env=False, timeout=180)
+                return upstream, args.relay.removesuffix("/v1/respond"), token
 
             result = await run_attempt(
                 select_scenarios(["recognition-capture-off"])[0],
@@ -460,7 +415,6 @@ async def execute(args) -> int:
                 emitted,
                 identity="emitted-wiring",
                 controlled=True,
-                context_mode=args.context_mode,
                 relay_contexts=relay_contexts,
             )
             methods = [
@@ -487,14 +441,13 @@ async def execute(args) -> int:
                 relay=args.relay,
                 build=args.relay_build,
                 controlled=True,
-                context_mode=args.context_mode,
                 relay_contexts=relay_contexts,
             )
             report.update(planned_scenarios=1, planned_runs=1)
             report.update(
                 status="controlled_wiring_completed" if wired else "controlled_wiring_failed",
                 attempt=result,
-                limits_note="Actual owner, adapters, HTTP, authenticated emitted Worker and local context tool roundtrip; upstream/user/judge controlled. No live scenario pass or new support-destination assertion.",
+                limits_note="The app's core, its HTTP, authenticated emitted Worker and local context tool roundtrip; upstream/user/judge controlled. No live scenario pass or new support-destination assertion.",
             )
             write_json(args.output, report)
             print(
@@ -509,10 +462,9 @@ async def execute(args) -> int:
             )
             return 0 if wired else 1
         report = report_header(
-            relay="controlled HTTPX transport; no network or emitted Worker",
+            relay="controlled loopback answers; no network or emitted Worker",
             build=None,
             controlled=True,
-            context_mode=args.context_mode,
             relay_contexts=relay_contexts,
         )
         cases = select_scenarios(args.cases, selection=args.selection)
@@ -522,10 +474,9 @@ async def execute(args) -> int:
             result = await run_attempt(
                 case,
                 models,
-                controlled_transport,
+                controlled_upstream,
                 identity=f"smoke/{case.id}",
                 controlled=True,
-                context_mode=args.context_mode,
                 relay_contexts=relay_contexts,
             )
             report["cases"].append({"id": case.id, "status": result["status"], "attempt": result})
@@ -535,7 +486,7 @@ async def execute(args) -> int:
             else "controlled_smoke_failed"
         )
         report["limits_note"] = (
-            "One deterministic smoke per selected boundary, not the three-run live evaluation. Provider, D, M, user, judge and support receiver are controlled. Actual owner/context/tools/transport/bundle creation execute. No emitted relay, hardware, private settings, real key or network is used."
+            "One deterministic smoke per selected boundary, not the three-run live evaluation. Provider, D, M, user, judge and support receiver are controlled. The core's conversation, context, tools, transport and bundle creation execute. No emitted relay, hardware, private settings, real key or network is used."
         )
         write_json(args.output, report)
         print(
@@ -674,7 +625,6 @@ async def execute(args) -> int:
             relay=args.relay,
             build=args.relay_build,
             controlled=False,
-            context_mode=args.context_mode,
             relay_contexts=relay_contexts,
         )
         report.update(
@@ -686,12 +636,11 @@ async def execute(args) -> int:
         if muse_run:
             report["measurement"] = {
                 "source_revision": args.source_revision,
-                "app_version": __version__,
+                "app_version": facts()["app_version"],
                 "subscription_only": args.subscription_only,
                 "catalog_sha256": digest([case.payload() for case in SCENARIOS]),
                 "relay_context_sha256": digest(relay_contexts),
-                "context_mode": args.context_mode,
-                "classifier_budget_seconds": DEFAULT_DECISION_TIMEOUT_SECONDS,
+                "classifier_budget_seconds": facts()["decision_seconds"],
                 "pacing": {
                     "clean_window_seconds": WINDOW_SECONDS,
                     "google_completion_spacing_seconds": GOOGLE_INTERVAL_SECONDS,
@@ -720,7 +669,7 @@ async def execute(args) -> int:
         )
         report["broker_origin"] = args.broker
         report["identity_policy"] = (
-            "Fresh in-memory UUIDv7/ML-DSA-44 synthetic installation per attempt; actual AgentRelayTokenOwner signs and refreshes for the same identity within that attempt."
+            "Fresh in-memory UUIDv7/ML-DSA-44 synthetic installation per attempt; the core signs and refreshes for the same identity within that attempt."
         )
         journal_path = Path(args.output).with_suffix(".attempts.jsonl")
         if journal_path.exists():
@@ -767,11 +716,8 @@ async def execute(args) -> int:
                     MuseCampaignPacing(relay_contexts["contexts"]["classify"]) if muse_run else None
                 )
 
-                def factory(app):
-                    transport, app.synthetic_installation_id = isolated_transport(
-                        args.relay, args.broker
-                    )
-                    return transport
+                def factory(_app):
+                    return live_upstream(), args.relay.removesuffix("/v1/respond"), None
 
                 jobs = []
                 for case in cases:
@@ -784,7 +730,7 @@ async def execute(args) -> int:
                                 scoped_models,
                                 factory,
                                 identity=identity,
-                                context_mode=args.context_mode,
+                                broker=args.broker,
                                 relay_contexts=relay_contexts,
                                 pacing=pacing,
                             )
@@ -905,6 +851,7 @@ async def execute(args) -> int:
 
 def main() -> int:
     args = parser().parse_args()
+    use(args.core)
     try:
         return asyncio.run(execute(args))
     except (ValueError, OSError) as error:

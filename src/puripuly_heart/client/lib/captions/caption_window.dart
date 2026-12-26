@@ -8,23 +8,14 @@ import 'package:flutter/widgets.dart';
 import '../app/native.dart';
 import '../core/catalog.dart';
 import '../ui/fonts.dart';
-import 'bridge.dart';
 import 'caption_view.dart';
+import 'parent.dart';
 import 'plan.dart';
 import 'scene.dart';
 
-Future<void> runCaptions(List<String> arguments) async {
+Future<void> runCaptions() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final CaptionManifest manifest;
-  try {
-    manifest = CaptionManifest.read(arguments);
-  } on CaptionFailure catch (failure) {
-    final bridge = CaptionBridge(null)
-      ..tell('startup_error', {'failure_reason': failure.reason});
-    await bridge.close();
-    exit(1);
-  }
-  final captions = _Captions(CaptionBridge(manifest), Catalog(manifest.locale));
+  final captions = _Captions();
   PlatformDispatcher.instance.onError = (error, trace) {
     unawaited(captions.fail('runtime_crashed', error, trace));
     return true;
@@ -33,14 +24,12 @@ Future<void> runCaptions(List<String> arguments) async {
 }
 
 final class _Captions extends ChangeNotifier {
-  _Captions(this._bridge, this._texts);
-
-  final CaptionBridge _bridge;
-  final Catalog _texts;
+  final _parent = CaptionParent();
+  late final Catalog _texts;
   final _window = NativeWindow();
   final _planner = CaptionPlanner();
   final _waiting = <CaptionScene>[];
-  final _early = <Map<String, Object?>>[];
+  final _early = <CaptionOrder>[];
   CaptionScene _scene = const CaptionScene();
   int _revision = -1;
   Rect? _place;
@@ -67,28 +56,25 @@ final class _Captions extends ChangeNotifier {
     );
     try {
       final fonts = loadFont(captionCjk);
-      final opening = await _bridge.open(_receive, _lost);
+      final opening = await _parent.open(_receive);
+      if (opening == null) {
+        await _leave(0);
+        return;
+      }
       _phase = 'connected';
-      final controls = opening['startup_runtime_controls'];
-      if (controls is! List ||
-          !controls.every((item) => item is Map && item['command'] is String)) {
-        throw const CaptionFailure('runtime_control_invalid');
-      }
-      _scene = CaptionScene.fromMessage(opening);
+      _texts = Catalog(opening.locale);
+      _scene = opening.scene;
       _revision = _scene.revision;
-      for (final item in controls) {
-        _apply((item as Map).cast<String, Object?>());
-      }
-      final place = _place;
-      if (place == null) {
-        throw const CaptionFailure('window_bounds_failed');
-      }
+      _place = opening.place;
+      _opacity = opening.opacity;
+      _swapped = opening.swapped;
+      _editing = opening.editing;
       _window
         ..onClose = (() => unawaited(_leave(0)))
         ..onMoved = (() => unawaited(_moved()));
       await fonts;
       await _window.title(_texts('desktop_overlay.window.title'));
-      await _window.setBounds(place);
+      await _window.setBounds(opening.place);
       _phase = 'bounds_confirmed';
       _render(moving: false);
       SchedulerBinding.instance.scheduleForcedFrame();
@@ -106,13 +92,14 @@ final class _Captions extends ChangeNotifier {
     } on Exception catch (error, trace) {
       return fail('window_configuration_failed', error, trace);
     }
-    _bridge.visible();
     if (!_editing) {
       _tellMode();
     }
     _ready = true;
     _phase = 'ready';
-    _bridge.ready();
+    _parent
+      ..ready()
+      ..applied(_scene);
     _early
       ..forEach(_apply)
       ..clear();
@@ -150,15 +137,14 @@ final class _Captions extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _receive(Map<String, Object?> message) {
+  void _receive(CaptionOrder order) {
     if (_leaving) {
       return;
     }
-    switch (message['type']) {
-      case 'shutdown':
+    switch (order) {
+      case Stop():
         unawaited(_leave(0));
-      case 'snapshot':
-        final scene = CaptionScene.fromMessage(message);
+      case ShowScene(:final scene):
         if (scene.revision <= _revision) {
           return;
         }
@@ -167,18 +153,13 @@ final class _Captions extends ChangeNotifier {
           Timer.run(_flush);
         }
         _waiting.add(scene);
-      case 'runtime_control':
-        final control = message['payload'];
-        if (control is! Map || control['command'] is! String) {
-          unawaited(fail('runtime_control_invalid'));
-          return;
-        }
+      case Place() || Dress() || Unlock():
         if (!_ready) {
-          _early.add(control.cast());
+          _early.add(order);
           return;
         }
         _flush();
-        _apply(control.cast());
+        _apply(order);
     }
   }
 
@@ -198,44 +179,26 @@ final class _Captions extends ChangeNotifier {
     final moving = next.calibration == _scene.calibration;
     _scene = next;
     _render(moving: moving);
+    _parent.applied(next);
   }
 
-  void _apply(Map<String, Object?> control) {
-    switch (control) {
-      case {'command': 'set_interaction_mode', 'mode': 'edit'}:
-        _edit(true);
-      case {'command': 'set_interaction_mode', 'mode': 'pass_through'}:
-        _edit(false);
-      case {
-        'command': 'apply_window_bounds',
-        'x': final num x,
-        'y': final num y,
-        'width': final num width && >= 480,
-        'height': final num height && >= 160,
-      }:
-        final place = Rect.fromLTWH(
-          x.toDouble(),
-          y.toDouble(),
-          width.toDouble(),
-          height.toDouble(),
-        );
-        if (_place?.size != place.size) {
+  void _apply(CaptionOrder order) {
+    switch (order) {
+      case Unlock(:final editing):
+        _edit(editing);
+      case Place(:final bounds):
+        if (_place?.size != bounds.size) {
           _planner.forgetWidths();
         }
-        _place = place;
-        if (_ready) {
-          unawaited(_window.setBounds(place));
-          _render(moving: false);
-        }
-      case {
-        'command': 'apply_visual_config',
-        'background_alpha': final num opacity && >= 0 && <= 1,
-      }:
-        _opacity = opacity.toDouble();
-        _swapped = control['swap_caption_languages'] == true;
-        if (_ready) {
-          _render(moving: false);
-        }
+        _place = bounds;
+        unawaited(_window.setBounds(bounds));
+        _render(moving: false);
+      case Dress(:final opacity, :final swapped):
+        _opacity = opacity;
+        _swapped = swapped;
+        _render(moving: false);
+      case ShowScene() || Stop():
+        break;
     }
   }
 
@@ -257,10 +220,7 @@ final class _Captions extends ChangeNotifier {
     }
   }
 
-  void _tellMode() => _bridge.happened({
-    'event': 'interaction_mode_changed',
-    'mode': _editing ? 'edit' : 'pass_through',
-  });
+  void _tellMode() => _parent.unlocked(editing: _editing);
 
   Future<void> _moved() async {
     if (!_ready || !_editing || _leaving) {
@@ -271,47 +231,17 @@ final class _Captions extends ChangeNotifier {
     if (!_editing || _leaving || (at - _place!.topLeft).distance < .9) {
       return;
     }
-    final size = _place!.size;
-    _place = at & size;
-    _bridge.happened({
-      'event': 'window_bounds_changed',
-      'source': 'user',
-      'persist': true,
-      'generation': CaptionBridge.generation,
-      'x': at.dx,
-      'y': at.dy,
-      'width': size.width,
-      'height': size.height,
-    });
+    _parent.moved(_place = at & _place!.size);
   }
-
-  void _lost() => unawaited(fail('runtime_disconnected'));
 
   Future<void> fail(String reason, [Object? error, StackTrace? trace]) async {
     if (_leaving) {
       return;
     }
     if (error != null) {
-      stderr.writeln('$error\n${trace ?? ''}');
+      stderr.writeln('${error.runtimeType}\n${trace ?? ''}');
     }
-    final place = _place;
-    _bridge.tell(_ready ? 'runtime_error' : 'startup_error', {
-      'failure_reason': reason,
-      'startup_phase': _phase,
-      if (place != null)
-        'evidence': {
-          'startup_phase': _phase,
-          'target': 'desktop',
-          'desktop_target': true,
-          'generation': CaptionBridge.generation,
-          'canonical_bounds': [
-            place.left,
-            place.top,
-            place.width,
-            place.height,
-          ],
-        },
-    });
+    _parent.failed(reason, phase: _phase);
     await _leave(1);
   }
 
@@ -321,10 +251,8 @@ final class _Captions extends ChangeNotifier {
     }
     _leaving = true;
     try {
-      _bridge.tell('shutdown_ack');
       await _window.retire();
-      _bridge.tell('shutdown_complete');
-      await _bridge.close();
+      await _parent.close();
     } finally {
       exit(code);
     }

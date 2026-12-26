@@ -1,0 +1,22 @@
+[
+{"code": "en", "deepgram": "en", "soniox": "en", "qwen_audio": "en", "gemini": "en-US", "custom": "en"},
+{"code": "ko-KR", "deepgram": "ko", "soniox": "ko", "qwen_audio": "ko", "gemini": "ko-KR", "custom": "ko"},
+{"code": "ja", "deepgram": "ja", "soniox": "ja", "qwen_audio": "ja", "gemini": "ja-JP", "custom": "ja"},
+{"code": "zh", "deepgram": "en", "soniox": "en", "qwen_audio": "zh", "gemini": "zh-CN", "custom": "zh"},
+{"code": "zh-CN", "deepgram": "zh-CN", "soniox": "zh", "qwen_audio": "zh", "gemini": "zh-CN", "custom": "zh"},
+{"code": "zh-TW", "deepgram": "zh-TW", "soniox": "zh", "qwen_audio": "zh", "gemini": "zh-TW", "custom": "zh"},
+{"code": "zh-HK", "deepgram": "en", "soniox": "en", "qwen_audio": "zh", "gemini": "zh-HK", "custom": "zh"},
+{"code": "pt-BR", "deepgram": "pt", "soniox": "pt", "qwen_audio": "pt", "gemini": "pt-BR", "custom": "pt"},
+{"code": "EN", "deepgram": "en", "soniox": "en", "qwen_audio": "en", "gemini": "en-US", "custom": "en"},
+{"code": "no", "deepgram": "no", "soniox": "no", "qwen_audio": "no", "gemini": "nb-NO", "custom": "no"},
+{"code": "he", "deepgram": "en", "soniox": "en", "qwen_audio": null, "gemini": "he-IL", "custom": "he"},
+{"code": "tl", "deepgram": "en", "soniox": "en", "qwen_audio": "tl", "gemini": null, "custom": "tl"},
+{"code": "ar", "deepgram": "ar", "soniox": "ar", "qwen_audio": "ar", "gemini": "ar", "custom": "ar"},
+{"code": "hr", "deepgram": "en", "soniox": "en", "qwen_audio": "hr", "gemini": null, "custom": "hr"},
+{"code": "xx", "deepgram": "en", "soniox": "en", "qwen_audio": null, "gemini": null, "custom": "xx"},
+{"code": "auto", "deepgram": "en", "soniox": "en", "qwen_audio": null, "gemini": null, "custom": null},
+{"code": "en_US", "deepgram": "en", "soniox": "en", "qwen_audio": null, "gemini": null, "custom": "en"},
+{"code": "123", "deepgram": "en", "soniox": "en", "qwen_audio": null, "gemini": null, "custom": null},
+{"code": "uk", "deepgram": "uk", "soniox": "uk", "qwen_audio": null, "gemini": "uk-UA", "custom": "uk"},
+{"code": "ca", "deepgram": "ca", "soniox": "ca", "qwen_audio": null, "gemini": null, "custom": "ca"}
+]

@@ -1,0 +1,377 @@
+{
+  "tree": {
+    "b.dll": "b",
+    "a/z.txt": "z",
+    "a.txt": "a",
+    "a-b.txt": "ab",
+    "B.dll2": "",
+    "é.txt": "e"
+  },
+  "tree_sha256": "2f708745d2270e5b297c9e21cc8a14e147790d8559a1b901c8d786eca4688075",
+  "archives": [
+    {
+      "name": "only what is needed",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll"
+      ],
+      "taken": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml-cuda.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll"
+      ]
+    },
+    {
+      "name": "more processors and tools",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll",
+        "ggml-cpu-haswell.dll",
+        "llama-bench.exe",
+        "README.md"
+      ],
+      "taken": [
+        "ggml-base.dll",
+        "ggml-cpu-haswell.dll",
+        "ggml-cpu-x64.dll",
+        "ggml-cuda.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll"
+      ]
+    },
+    {
+      "name": "another backend",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll",
+        "ggml-vulkan.dll"
+      ],
+      "taken": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml-cuda.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll"
+      ]
+    },
+    {
+      "name": "a folder",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll",
+        "licenses/"
+      ],
+      "taken": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml-cuda.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll"
+      ]
+    },
+    {
+      "name": "a file in a folder",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll",
+        "bin/readme.txt"
+      ],
+      "taken": null
+    },
+    {
+      "name": "a way out",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll",
+        "../llama.dll"
+      ],
+      "taken": null
+    },
+    {
+      "name": "a way out for Windows",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll",
+        "..\\llama.dll"
+      ],
+      "taken": null
+    },
+    {
+      "name": "from the root",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll",
+        "/llama.dll"
+      ],
+      "taken": null
+    },
+    {
+      "name": "a drive",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll",
+        "C:llama.dll"
+      ],
+      "taken": null
+    },
+    {
+      "name": "a parent",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll",
+        ".."
+      ],
+      "taken": null
+    },
+    {
+      "name": "a model",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll",
+        "tiny.GGUF"
+      ],
+      "taken": null
+    },
+    {
+      "name": "a projector",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll",
+        "MMPROJ-tiny.bin"
+      ],
+      "taken": null
+    },
+    {
+      "name": "twice",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll",
+        "LLAMA.dll"
+      ],
+      "taken": null
+    },
+    {
+      "name": "a processor twice",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll",
+        "ggml-cpu-zen4.dll",
+        "ggml-cpu-ZEN4.dll"
+      ],
+      "taken": null
+    },
+    {
+      "name": "a file is missing",
+      "members": [
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll",
+        "ggml-cuda.dll"
+      ],
+      "taken": null
+    },
+    {
+      "name": "the backend is missing",
+      "members": [
+        "ggml-base.dll",
+        "ggml-cpu-x64.dll",
+        "ggml.dll",
+        "libomp.dll",
+        "license-llvm-openmp",
+        "llama-common.dll",
+        "llama-server-impl.dll",
+        "llama-server.exe",
+        "llama.dll",
+        "mtmd.dll"
+      ],
+      "taken": null
+    },
+    {
+      "name": "in capitals",
+      "members": [
+        "GGML-BASE.DLL",
+        "GGML-CPU-X64.DLL",
+        "GGML.DLL",
+        "LIBOMP.DLL",
+        "LICENSE-LLVM-OPENMP",
+        "LLAMA-COMMON.DLL",
+        "LLAMA-SERVER-IMPL.DLL",
+        "LLAMA-SERVER.EXE",
+        "LLAMA.DLL",
+        "MTMD.DLL",
+        "GGML-CUDA.DLL"
+      ],
+      "taken": [
+        "GGML-BASE.DLL",
+        "GGML-CPU-X64.DLL",
+        "GGML-CUDA.DLL",
+        "GGML.DLL",
+        "LIBOMP.DLL",
+        "LICENSE-LLVM-OPENMP",
+        "LLAMA-COMMON.DLL",
+        "LLAMA-SERVER-IMPL.DLL",
+        "LLAMA-SERVER.EXE",
+        "LLAMA.DLL",
+        "MTMD.DLL"
+      ]
+    }
+  ]
+}

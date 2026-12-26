@@ -1,0 +1,336 @@
+{
+  "about": "WASAPI refuses the microphone in both ways and the third one brings the sentence.",
+  "microphone": [
+    "ko-hello"
+  ],
+  "microphone_script": "0- refuse wasapi; 0- refuse converted",
+  "translations": {
+    "안녕하세요 만나서 반갑습니다": "Hello, nice to meet you."
+  },
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "ko",
+          "languages.target": "en",
+          "languages.peer_source": "en",
+          "languages.peer_target": "ko",
+          "translation.selection": "local_llm",
+          "local_llm.base_url": "$services",
+          "local_llm.model": "stand-in",
+          "recognition.self": "custom_offline",
+          "recognition.peer": "custom_offline",
+          "stt.custom.endpoint": "$services",
+          "stt.custom.model": "stand-in",
+          "overlay.mode": "desktop"
+        }
+      }
+    },
+    {
+      "command": "translation.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "overlay.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "capture.set",
+      "arguments": {
+        "channel": "self",
+        "enabled": true
+      }
+    },
+    {
+      "conversation": 1
+    },
+    {
+      "command": "capture.set",
+      "arguments": {
+        "channel": "self",
+        "enabled": false
+      }
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "translation.set",
+        "status": "applied"
+      },
+      {
+        "command": "overlay.set",
+        "status": "applied"
+      },
+      {
+        "command": "capture.set",
+        "status": "applied"
+      },
+      {
+        "command": "capture.set",
+        "status": "applied"
+      }
+    ],
+    "requests": [
+      "<input>\n안녕하세요 만나서 반갑습니다\n</input>"
+    ],
+    "conversation": [
+      {
+        "channel": "self",
+        "origin": {
+          "id": "source.mic",
+          "values": {}
+        },
+        "source": [
+          {
+            "text": "안녕하세요 만나서 반갑습니다",
+            "language": "ko"
+          }
+        ],
+        "translations": [
+          {
+            "text": "Hello, nice to meet you.",
+            "language": "en"
+          }
+        ],
+        "failed": false
+      }
+    ],
+    "alerts": [],
+    "window": {
+      "alerts": [],
+      "changed": {
+        "accounts.managed.available": false,
+        "accounts.managed.provider": null,
+        "accounts.managed.remaining_visible": false,
+        "accounts.managed.selected": false,
+        "captions.can_lock": true,
+        "captions.effective_target": "desktop",
+        "captions.lifecycle": "connected",
+        "captions.running": true,
+        "captions.target": "desktop",
+        "captions.visible": true,
+        "choices.local_llm.base_url.applies": true,
+        "choices.local_llm.base_url.reason": null,
+        "choices.local_llm.extra_body_json.applies": true,
+        "choices.local_llm.extra_body_json.reason": null,
+        "choices.local_llm.model.applies": true,
+        "choices.local_llm.model.reason": null,
+        "choices.overlay.background_alpha.applies": true,
+        "choices.overlay.background_alpha.reason": null,
+        "choices.overlay.calibration.applies": false,
+        "choices.overlay.calibration.reason": {
+          "id": "availability.not_used.vr_captions",
+          "values": {}
+        },
+        "choices.overlay.desktop_size.applies": true,
+        "choices.overlay.desktop_size.reason": null,
+        "choices.overlay.swap_caption_languages.applies": true,
+        "choices.overlay.swap_caption_languages.reason": null,
+        "choices.recognition.peer.options.custom_offline.available": true,
+        "choices.recognition.peer.options.custom_offline.reason": null,
+        "choices.recognition.peer.options.custom_realtime.available": true,
+        "choices.recognition.peer.options.custom_realtime.reason": null,
+        "choices.recognition.self.options.custom_offline.available": true,
+        "choices.recognition.self.options.custom_offline.reason": null,
+        "choices.recognition.self.options.custom_realtime.available": true,
+        "choices.recognition.self.options.custom_realtime.reason": null,
+        "choices.stt.custom.endpoint.applies": true,
+        "choices.stt.custom.endpoint.reason": null,
+        "choices.stt.custom.extra_json.applies": true,
+        "choices.stt.custom.extra_json.reason": null,
+        "choices.stt.custom.model.applies": true,
+        "choices.stt.custom.model.reason": null,
+        "choices.translation.connection.options.managed.available": null,
+        "choices.translation.connection.options.managed.reason": null,
+        "choices.translation.connection.options.managed.selectable": null,
+        "choices.translation.connection.options.ollama.available": true,
+        "choices.translation.connection.options.ollama.selectable": true,
+        "choices.translation.connection.options.openrouter.available": null,
+        "choices.translation.connection.options.openrouter.reason": null,
+        "choices.translation.connection.options.openrouter.selectable": null,
+        "choices.translation.connection.options.openrouter_korea.available": null,
+        "choices.translation.connection.options.openrouter_korea.reason": null,
+        "choices.translation.connection.options.openrouter_korea.selectable": null,
+        "dashboard.captions.on": true,
+        "dashboard.captions.state": "on",
+        "dashboard.listen.message": null,
+        "dashboard.talk.message": null,
+        "dashboard.talk.needs": null,
+        "dashboard.talk.needs.id": null,
+        "dashboard.talk.needs.kind": null,
+        "dashboard.translation.message": null,
+        "dashboard.translation.needs": null,
+        "dashboard.translation.needs.id": null,
+        "dashboard.translation.needs.kind": null,
+        "dashboard.translation.on": true,
+        "dashboard.translation.state": "on",
+        "notices": [],
+        "notices.local_stt.message": null,
+        "notices.local_stt.tone": null,
+        "notices.local_stt.working": null,
+        "settings.values.local_llm.base_url": "$services",
+        "settings.values.local_llm.model": "stand-in",
+        "settings.values.overlay.mode": "desktop",
+        "settings.values.recognition.peer": "custom_offline",
+        "settings.values.recognition.self": "custom_offline",
+        "settings.values.stt.custom.endpoint": "$services",
+        "settings.values.stt.custom.model": "stand-in",
+        "settings.values.translation.connection": "ollama",
+        "settings.values.translation.selection": "local_llm"
+      },
+      "latest": "self",
+      "live": {
+        "self": [
+          {
+            "source": {
+              "language": "ko",
+              "text": "안녕하세요 만나서 반갑습니다"
+            },
+            "states": [
+              "active",
+              "complete"
+            ],
+            "translations": [
+              {
+                "language": "en",
+                "text": "Hello, nice to meet you."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false,
+        true,
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        8
+      ],
+      "/chatbox/input": [
+        [
+          "PuriPuly ON!",
+          true,
+          false
+        ],
+        [
+          "Hello, nice to meet you.",
+          true,
+          false
+        ]
+      ],
+      "/chatbox/typing": [
+        true,
+        false
+      ]
+    },
+    "scenes": [
+      [],
+      [
+        {
+          "channel": "self",
+          "variant": "active_self",
+          "lines": [
+            {
+              "text": "안녕하세요 만나서 반갑습니다",
+              "language": "ko"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "안녕하세요 만나서 반갑습니다",
+              "language": "ko"
+            },
+            {
+              "text": "Hello, nice to meet you.",
+              "language": "en"
+            }
+          ]
+        }
+      ]
+    ],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "on",
+      "captions": "on"
+    },
+    "heard": {
+      "self": [
+        {
+          "ko-hello": "whole"
+        }
+      ]
+    }
+  }
+}

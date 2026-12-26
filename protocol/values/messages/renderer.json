@@ -1,0 +1,179 @@
+{
+  "to_renderer": [
+    {
+      "type": "start",
+      "contract": 18,
+      "surface": {
+        "kind": "steamvr",
+        "compatibility": true,
+        "log_directory": "C:/logs"
+      }
+    },
+    {
+      "type": "start",
+      "contract": 18,
+      "surface": {
+        "kind": "desktop",
+        "locale": "ko",
+        "bounds": {
+          "x": 10.5,
+          "y": -4.0,
+          "width": 960.0,
+          "height": 320.0
+        },
+        "look": {
+          "background_alpha": 0.24,
+          "swap_caption_languages": false
+        },
+        "mode": "edit"
+      }
+    },
+    {
+      "type": "scene",
+      "number": 1,
+      "calibration": {
+        "anchor": "head_locked",
+        "offset_x": 0.0,
+        "offset_y": -0.45,
+        "distance": 1.1,
+        "text_scale": 1.0,
+        "background_alpha": 0.24
+      },
+      "blocks": []
+    },
+    {
+      "type": "scene",
+      "number": 7,
+      "calibration": {
+        "anchor": "head_locked",
+        "offset_x": 0.0,
+        "offset_y": -0.45,
+        "distance": 1.1,
+        "text_scale": 1.0,
+        "background_alpha": 0.24
+      },
+      "blocks": [
+        {
+          "id": "self:1",
+          "occupant_key": "self:1",
+          "appearance_seq": 3,
+          "channel": "self",
+          "block_variant": "finalized",
+          "primary_text": "こんにちは",
+          "secondary_text": "안녕하세요",
+          "secondary_enabled": true,
+          "primary_language": "ja",
+          "secondary_language": "ko",
+          "expires_at_ms": 1790000000000
+        },
+        {
+          "id": "peer:2",
+          "occupant_key": "peer:2",
+          "appearance_seq": 4,
+          "channel": "peer",
+          "block_variant": "finalized",
+          "primary_text": "漢字",
+          "secondary_text": "",
+          "secondary_enabled": false,
+          "primary_language": "ja",
+          "speaker_style": "gold",
+          "publication": {
+            "scope": "s",
+            "generation": 1,
+            "order": 2,
+            "index": 0
+          },
+          "primary_reading_eligible": true,
+          "primary_readings": [
+            {
+              "start": 0,
+              "end": 2,
+              "text": "漢字",
+              "reading": "かんじ",
+              "language": "ja",
+              "scheme": "furigana"
+            }
+          ]
+        }
+      ],
+      "refresh": {
+        "self": {
+          "generation": 2,
+          "target": {
+            "id": "scene:self",
+            "phase": "final",
+            "episode": 1
+          }
+        },
+        "peer": {
+          "generation": 1
+        }
+      },
+      "retirement_frontiers": [
+        {
+          "scope": "s",
+          "generation": 1,
+          "order": 1,
+          "index": 0
+        }
+      ],
+      "speaker_divider": true
+    },
+    {
+      "type": "bounds",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 960.0,
+      "height": 320.0
+    },
+    {
+      "type": "look",
+      "background_alpha": 0.6,
+      "swap_caption_languages": true
+    },
+    {
+      "type": "interaction",
+      "mode": "pass_through"
+    }
+  ],
+  "from_renderer": [
+    {
+      "type": "ready"
+    },
+    {
+      "type": "applied",
+      "scene": 7
+    },
+    {
+      "type": "failed",
+      "reason": "openvr_init_failed",
+      "native": {
+        "stage": "openvr_init",
+        "code": 301
+      },
+      "cleanup": {
+        "reason": "openvr_failed"
+      }
+    },
+    {
+      "type": "failed",
+      "reason": "window_reveal_lost",
+      "phase": "connected"
+    },
+    {
+      "type": "stopped",
+      "reason": "runtime_quit"
+    },
+    {
+      "type": "moved",
+      "x": 12.0,
+      "y": 40.0,
+      "width": 960.0,
+      "height": 320.0
+    },
+    {
+      "type": "interaction",
+      "mode": "edit"
+    }
+  ]
+}

@@ -4,19 +4,23 @@
 #ifndef MyPackagedAppDir
   #error Pass MyPackagedAppDir from the native release builder.
 #endif
-#ifndef MyStagedOverlayDir
-  #define MyStagedOverlayDir MyPackagedAppDir
-#endif
 #if VER < EncodeVer(7, 1, 0)
-  #error Native packaging requires Inno Setup 7.1.0 or newer for extended-length bytecode paths.
+  #error Native packaging requires Inno Setup 7.1.0 or newer.
 #endif
 #define PackagedApplicationRoot "app\"
 #define AppShortcutIdentity 'AppUserModelID: "com.salee.PuriPulyHeart";'
-#ifndef NativeCleanupInclude
-  #define NativeCleanupInclude MyPackagedAppDir + "\..\native-installer-cleanup.iss"
+#ifndef NativeCleanupPlan
+  #define NativeCleanupPlan MyPackagedAppDir + "\..\native-installer-cleanup.txt"
 #endif
-#if !FileExists(NativeCleanupInclude)
-  #error Native packaging requires the generated native cleanup include. Generate it from the official legacy ownership manifest and final native artifact manifest.
+#if !FileExists(NativeCleanupPlan)
+  #error Generate the cleanup plan from the shipped file list and the final native artifact manifest before compiling Setup.
+#endif
+#define NativeCleanupPlanFile FileOpen(NativeCleanupPlan)
+#define NativeCleanupPlanSchema FileRead(NativeCleanupPlanFile)
+#define NativeCleanupPlanManifest FileRead(NativeCleanupPlanFile)
+#expr FileClose(NativeCleanupPlanFile)
+#if NativeCleanupPlanManifest != GetSHA256OfFile(MyPackagedAppDir + "\native-artifact-manifest.json")
+  #error The cleanup plan does not match the packaged native artifact manifest.
 #endif
 #ifndef LocalASRModelsInclude
   #define LocalASRModelsInclude MyPackagedAppDir + "\..\native-asr-models.iss"
@@ -28,7 +32,6 @@
   #error Native packaging requires the staged Windows x64 P2P helper and its UDX binding.
 #endif
 #define AppIconRelativePath PackagedApplicationRoot + "puripuly_heart\data\icons\icon.ico"
-#define NotoCjkFontRelativePath PackagedApplicationRoot + "puripuly_heart\data\fonts\NotoSansCJK-Medium.ttc"
 
 #define InstallerPrivacyDir "installer\privacy"
 #ifdef InstallerSmokeAppDataRoot
@@ -69,6 +72,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 ; Auto-upgrade: remember previous install location
 UsePreviousAppDir=yes
 UsePreviousGroup=yes
+CloseApplications=force
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -166,18 +170,10 @@ Source: "{#InstallerPrivacyDir}\ja.txt"; Flags: dontcopy noencryption
 Source: "{#InstallerPrivacyDir}\zh-CN.txt"; Flags: dontcopy noencryption
 Source: "{#InstallerPrivacyDir}\zh-TW.txt"; Flags: dontcopy noencryption
 Source: "installer\native-cleanup.ps1"; Flags: dontcopy noencryption
+Source: "{#NativeCleanupPlan}"; Flags: dontcopy noencryption
+Source: "{#MyPackagedAppDir}\native-artifact-manifest.json"; Flags: dontcopy noencryption
 Source: "{#MyPackagedAppDir}\app\puripuly_heart\data\photo-fonts.txt"; Flags: dontcopy noencryption
-Source: "{#MyPackagedAppDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#MyPackagedAppDir}\{#MyCoreExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#MyPackagedAppDir}\{#MyCliExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#MyStagedOverlayDir}\{#MyOverlayExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#MyPackagedAppDir}\{#MyVoiceInputExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#MyPackagedAppDir}\{#MyASRWorkerExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#MyPackagedAppDir}\{#MyKanariaWorkerDir}\{#MyKanariaWorkerExeName}"; DestDir: "{app}\{#MyKanariaWorkerDir}"; Flags: ignoreversion
-Source: "{#MyPackagedAppDir}\{#MyKanariaWorkerDir}\onnxruntime.dll"; DestDir: "{app}\{#MyKanariaWorkerDir}"; Flags: ignoreversion
-; Installer build/install never resolves SteamVR paths for openvr_api.dll.
-; Bundled CJK font is staged at {#MyPackagedAppDir}\{#NotoCjkFontRelativePath}; the recursive packaged-tree copy installs it to {app}\{#NotoCjkFontRelativePath}.
-Source: "{#MyPackagedAppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "{#MyAppExeName},{#MyCoreExeName},{#MyCliExeName},{#MyOverlayExeName},{#MyVoiceInputExeName},{#MyASRWorkerExeName},\{#MyKanariaWorkerDir}\{#MyKanariaWorkerExeName},\{#MyKanariaWorkerDir}\onnxruntime.dll,assets\photo\mbnv4_text_seg.onnx"
+Source: "{#MyPackagedAppDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "\native-artifact-manifest.json,\assets\photo\mbnv4_text_seg.onnx"
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
 [Icons]
@@ -192,6 +188,7 @@ Name: "{userappdata}\Microsoft\Internet Explorer\Quick Launch\{#MyAppGroupName}"
 Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallDelete]
+Type: files; Name: "{app}\native-artifact-manifest.json"
 ; Clean up user config on uninstall (optional)
 #ifdef InstallerSmokeAppDataRoot
 Type: filesandordirs; Name: "{code:ResolveInstallerSmokeAppDataRoot}"
@@ -556,13 +553,10 @@ function FreeConsole(): Boolean;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssInstall then begin
-    KeepPreviousNativeManifest();
-  end;
   if CurStep = ssPostInstall then begin
     FreeConsole();
-    PersistTelemetryPreference();
     CompleteNativeLegacyCleanup();
+    PersistTelemetryPreference();
   end;
 end;
 
@@ -576,6 +570,38 @@ begin
     ExpandConstant('{cm:LocalSttDownloadDescription}'),
     @DownloadLocalSttProgress
   );
+end;
+
+procedure FindInstalledExecutables(Folder: String; var Files: TArrayOfString);
+var
+  Entry: TFindRec;
+begin
+  if FindFirst(Folder + '\*', Entry) then begin
+    try
+      repeat
+        if Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0 then begin
+          if (CompareText(ExtractFileExt(Entry.Name), '.exe') = 0) and
+             (CompareText(Copy(Entry.Name, 1, 5), 'unins') <> 0) then begin
+            SetArrayLength(Files, GetArrayLength(Files) + 1);
+            Files[GetArrayLength(Files) - 1] := Folder + '\' + Entry.Name;
+          end;
+        end else if (Entry.Name <> '.') and (Entry.Name <> '..') then
+          FindInstalledExecutables(Folder + '\' + Entry.Name, Files);
+      until not FindNext(Entry);
+    finally
+      FindClose(Entry);
+    end;
+  end;
+end;
+
+procedure RegisterExtraCloseApplicationsResources();
+var
+  Files: TArrayOfString;
+  Index: Integer;
+begin
+  FindInstalledExecutables(ExpandConstant('{app}'), Files);
+  for Index := 0 to GetArrayLength(Files) - 1 do
+    RegisterExtraCloseApplicationsResource(Files[Index]);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -599,28 +625,6 @@ function RmEndSession(Session: DWORD): DWORD;
   external 'RmEndSession@rstrtmgr.dll stdcall uninstallonly';
 function GetTickCount64(): Int64;
   external 'GetTickCount64@kernel32.dll stdcall uninstallonly';
-
-procedure FindInstalledExecutables(Folder: String; var Files: TArrayOfString);
-var
-  Entry: TFindRec;
-begin
-  if FindFirst(Folder + '\*', Entry) then begin
-    try
-      repeat
-        if Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0 then begin
-          if (CompareText(ExtractFileExt(Entry.Name), '.exe') = 0) and
-             (CompareText(Folder + '\' + Entry.Name, ExpandConstant('{uninstallexe}')) <> 0) then begin
-            SetArrayLength(Files, GetArrayLength(Files) + 1);
-            Files[GetArrayLength(Files) - 1] := Folder + '\' + Entry.Name;
-          end;
-        end else if (Entry.Name <> '.') and (Entry.Name <> '..') then
-          FindInstalledExecutables(Folder + '\' + Entry.Name, Files);
-      until not FindNext(Entry);
-    finally
-      FindClose(Entry);
-    end;
-  end;
-end;
 
 function CloseProgram(FileName: String): Boolean;
 var

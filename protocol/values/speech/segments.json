@@ -1,0 +1,3069 @@
+[
+ {
+  "name": "conversation",
+  "peer": false,
+  "settings": {
+   "onset": 0.3,
+   "hangover_ms": 400,
+   "pre_roll_ms": 500
+  },
+  "script": [
+   {
+    "quiet": 4800
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 11200
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 4000
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 19200
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 16000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 6656,
+    "from": 6656,
+    "samples": 26112,
+    "crc": 3487319039,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 1633
+   },
+   {
+    "onset": true,
+    "lead_at": 36544,
+    "lead": 8000,
+    "from": 44544,
+    "samples": 29504,
+    "crc": 1415892285,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 4129
+   },
+   {
+    "onset": true,
+    "lead_at": 63680,
+    "lead": 8000,
+    "from": 71680,
+    "samples": 47424,
+    "crc": 74551273,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 6945
+   },
+   {
+    "onset": true,
+    "lead_at": 104640,
+    "lead": 8000,
+    "from": 112640,
+    "samples": 45376,
+    "crc": 2414320327,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 9377
+   },
+   {
+    "onset": true,
+    "lead_at": 152256,
+    "lead": 8000,
+    "from": 160256,
+    "samples": 27456,
+    "crc": 3360329546,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 11233
+   },
+   {
+    "onset": true,
+    "lead_at": 197824,
+    "lead": 8000,
+    "from": 205824,
+    "samples": 147776,
+    "crc": 2533697949,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 21601
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 464.5481,
+  "heard_samples": 238569,
+  "heard_crc": 2970684582
+ },
+ {
+  "name": "conversation with a long hangover",
+  "peer": false,
+  "settings": {
+   "onset": 0.3,
+   "hangover_ms": 1100,
+   "pre_roll_ms": 500
+  },
+  "script": [
+   {
+    "quiet": 4800
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 11200
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 4000
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 19200
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 16000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 6656,
+    "from": 6656,
+    "samples": 37376,
+    "crc": 3450828767,
+    "boundary": "silence",
+    "silence_ms": 1120,
+    "unfinished": false,
+    "at_ms": 2337
+   },
+   {
+    "onset": true,
+    "lead_at": 36544,
+    "lead": 8000,
+    "from": 44544,
+    "samples": 154432,
+    "crc": 1288528724,
+    "boundary": "silence",
+    "silence_ms": 1120,
+    "unfinished": false,
+    "at_ms": 11937
+   },
+   {
+    "onset": true,
+    "lead_at": 197824,
+    "lead": 8000,
+    "from": 205824,
+    "samples": 159040,
+    "crc": 1919953782,
+    "boundary": "silence",
+    "silence_ms": 1120,
+    "unfinished": false,
+    "at_ms": 22305
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 463.2333,
+  "heard_samples": 238569,
+  "heard_crc": 2970684582
+ },
+ {
+  "name": "conversation with a high threshold",
+  "peer": false,
+  "settings": {
+   "onset": 0.7,
+   "hangover_ms": 400,
+   "pre_roll_ms": 200
+  },
+  "script": [
+   {
+    "quiet": 4800
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 11200
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 4000
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 19200
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 16000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 3456,
+    "lead": 3200,
+    "from": 6656,
+    "samples": 22656,
+    "crc": 602511736,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 1633
+   },
+   {
+    "onset": true,
+    "lead_at": 41344,
+    "lead": 3200,
+    "from": 44544,
+    "samples": 24192,
+    "crc": 1631401679,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 4097
+   },
+   {
+    "onset": true,
+    "lead_at": 68992,
+    "lead": 3200,
+    "from": 72192,
+    "samples": 41600,
+    "crc": 3433927184,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 6913
+   },
+   {
+    "onset": true,
+    "lead_at": 109952,
+    "lead": 3200,
+    "from": 113152,
+    "samples": 40064,
+    "crc": 2979670816,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 9377
+   },
+   {
+    "onset": true,
+    "lead_at": 157056,
+    "lead": 3200,
+    "from": 160256,
+    "samples": 22656,
+    "crc": 602511736,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 11233
+   },
+   {
+    "onset": true,
+    "lead_at": 202624,
+    "lead": 3200,
+    "from": 205824,
+    "samples": 142976,
+    "crc": 2137534317,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 21601
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 464.8635,
+  "heard_samples": 238569,
+  "heard_crc": 2970684582
+ },
+ {
+  "name": "no hangover",
+  "peer": false,
+  "settings": {
+   "onset": 0.3,
+   "hangover_ms": 0,
+   "pre_roll_ms": 500
+  },
+  "script": [
+   {
+    "quiet": 4800
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 11200
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 4000
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 19200
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 16000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 6656,
+    "from": 6656,
+    "samples": 19968,
+    "crc": 3695596090,
+    "boundary": "silence",
+    "silence_ms": 32,
+    "unfinished": false,
+    "at_ms": 1249
+   },
+   {
+    "onset": true,
+    "lead_at": 36544,
+    "lead": 8000,
+    "from": 44544,
+    "samples": 23360,
+    "crc": 1820929342,
+    "boundary": "silence",
+    "silence_ms": 32,
+    "unfinished": false,
+    "at_ms": 3745
+   },
+   {
+    "onset": true,
+    "lead_at": 64192,
+    "lead": 8000,
+    "from": 72192,
+    "samples": 40768,
+    "crc": 3033223174,
+    "boundary": "silence",
+    "silence_ms": 32,
+    "unfinished": false,
+    "at_ms": 6561
+   },
+   {
+    "onset": true,
+    "lead_at": 104640,
+    "lead": 8000,
+    "from": 112640,
+    "samples": 39232,
+    "crc": 3747639899,
+    "boundary": "silence",
+    "silence_ms": 32,
+    "unfinished": false,
+    "at_ms": 8993
+   },
+   {
+    "onset": true,
+    "lead_at": 152256,
+    "lead": 8000,
+    "from": 160256,
+    "samples": 21312,
+    "crc": 3976012158,
+    "boundary": "silence",
+    "silence_ms": 32,
+    "unfinished": false,
+    "at_ms": 10849
+   },
+   {
+    "onset": true,
+    "lead_at": 197824,
+    "lead": 8000,
+    "from": 205824,
+    "samples": 141632,
+    "crc": 2176949909,
+    "boundary": "silence",
+    "silence_ms": 32,
+    "unfinished": false,
+    "at_ms": 21217
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 462.4841,
+  "heard_samples": 238569,
+  "heard_crc": 2970684582
+ },
+ {
+  "name": "shared segments end at a short pause",
+  "peer": false,
+  "settings": {
+   "onset": 0.3,
+   "hangover_ms": 400,
+   "pre_roll_ms": 500
+  },
+  "shared": true,
+  "script": [
+   {
+    "quiet": 3200
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 24000
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 35200
+   },
+   {
+    "quiet": 9920
+   },
+   {
+    "play": "sentence-en",
+    "from": 35200,
+    "to": 64000
+   },
+   {
+    "quiet": 24000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 4608,
+    "from": 4608,
+    "samples": 141312,
+    "crc": 2061392432,
+    "boundary": "decay",
+    "silence_ms": 192,
+    "unfinished": false,
+    "at_ms": 8833
+   },
+   {
+    "onset": true,
+    "lead_at": 143040,
+    "lead": 8000,
+    "from": 151040,
+    "samples": 144192,
+    "crc": 3530437283,
+    "boundary": "decay",
+    "silence_ms": 192,
+    "unfinished": false,
+    "at_ms": 17953
+   },
+   {
+    "onset": true,
+    "lead_at": 288960,
+    "lead": 8000,
+    "from": 296960,
+    "samples": 144704,
+    "crc": 367123283,
+    "boundary": "decay",
+    "silence_ms": 192,
+    "unfinished": false,
+    "at_ms": 27105
+   },
+   {
+    "onset": true,
+    "lead_at": 459456,
+    "lead": 8000,
+    "from": 467456,
+    "samples": 48960,
+    "crc": 3093953281,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 31777
+   },
+   {
+    "onset": true,
+    "lead_at": 502976,
+    "lead": 8000,
+    "from": 510976,
+    "samples": 43328,
+    "crc": 2495501396,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 34145
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 905.6306,
+  "heard_samples": 460607,
+  "heard_crc": 2871148082
+ },
+ {
+  "name": "noise",
+  "peer": false,
+  "settings": {
+   "onset": 0.3,
+   "hangover_ms": 400,
+   "pre_roll_ms": 500
+  },
+  "script": [
+   {
+    "play": "noisy-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "play": "noisy-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 14400
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 2048,
+    "from": 2048,
+    "samples": 23552,
+    "crc": 1279736721,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 1473
+   },
+   {
+    "onset": true,
+    "lead_at": 21184,
+    "lead": 8000,
+    "from": 29184,
+    "samples": 50496,
+    "crc": 1114418404,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 4481
+   },
+   {
+    "onset": true,
+    "lead_at": 69312,
+    "lead": 8000,
+    "from": 77312,
+    "samples": 33600,
+    "crc": 3256566648,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 6433
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 129.7079,
+  "heard_samples": 95952,
+  "heard_crc": 54850701
+ },
+ {
+  "name": "ends while speaking",
+  "peer": false,
+  "settings": {
+   "onset": 0.3,
+   "hangover_ms": 400,
+   "pre_roll_ms": 500
+  },
+  "script": [
+   {
+    "quiet": 1600
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 32208
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 3072,
+    "from": 3072,
+    "samples": 33808,
+    "crc": 1280876442,
+    "boundary": "source_eof",
+    "silence_ms": 32,
+    "unfinished": false,
+    "at_ms": 2114
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 59.743,
+  "heard_samples": 30699,
+  "heard_crc": 3169523460
+ },
+ {
+  "name": "ends in silence",
+  "peer": false,
+  "settings": {
+   "onset": 0.3,
+   "hangover_ms": 400,
+   "pre_roll_ms": 500
+  },
+  "script": [
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 12432
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 2048,
+    "from": 2048,
+    "samples": 21504,
+    "crc": 2483442574,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 1345
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 26.0648,
+  "heard_samples": 13750,
+  "heard_crc": 3155960335
+ },
+ {
+  "name": "source fails while speaking",
+  "peer": false,
+  "settings": {
+   "onset": 0.3,
+   "hangover_ms": 400,
+   "pre_roll_ms": 500
+  },
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 32000
+   },
+   {
+    "fail": true
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 31744,
+    "crc": 3746582531,
+    "boundary": "source_discontinuity",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 2001
+   }
+  ],
+  "breaks": [
+   "source_discontinuity"
+  ],
+  "scores": 58.7544,
+  "heard_samples": 30236,
+  "heard_crc": 4206661454
+ },
+ {
+  "name": "lost sound",
+  "peer": false,
+  "settings": {
+   "onset": 0.3,
+   "hangover_ms": 400,
+   "pre_roll_ms": 500
+  },
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 27360
+   },
+   {
+    "lost": 4000
+   },
+   {
+    "play": "sentence-en",
+    "from": 32000,
+    "to": 48000
+   },
+   {
+    "quiet": 3200
+   },
+   {
+    "handed_over": true
+   },
+   {
+    "quiet": 9600
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "lost": null
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 14400
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 27136,
+    "crc": 2099200683,
+    "boundary": "source_discontinuity",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 1993
+   },
+   {
+    "onset": true,
+    "lead_at": null,
+    "lead": 0,
+    "from": 31360,
+    "samples": 18944,
+    "crc": 561375366,
+    "boundary": "source_discontinuity",
+    "silence_ms": 160,
+    "unfinished": false,
+    "at_ms": 3193
+   },
+   {
+    "onset": true,
+    "lead_at": 53824,
+    "lead": 8000,
+    "from": 61824,
+    "samples": 27968,
+    "crc": 4055620426,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 5113
+   },
+   {
+    "onset": true,
+    "lead_at": 86720,
+    "lead": 2048,
+    "from": 88768,
+    "samples": 23552,
+    "crc": 142242679,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 6893
+   },
+   {
+    "onset": true,
+    "lead_at": 107904,
+    "lead": 8000,
+    "from": 115904,
+    "samples": 47424,
+    "crc": 3816419730,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 9709
+   },
+   {
+    "onset": true,
+    "lead_at": 148864,
+    "lead": 8000,
+    "from": 156864,
+    "samples": 45376,
+    "crc": 4256786414,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 12141
+   }
+  ],
+  "breaks": [
+   "source_discontinuity",
+   "command_pause",
+   "source_discontinuity",
+   "source_eof"
+  ],
+  "scores": 259.8707,
+  "heard_samples": 133699,
+  "heard_crc": 3433275038
+ },
+ {
+  "name": "muted",
+  "peer": false,
+  "settings": {
+   "onset": 0.3,
+   "hangover_ms": 400,
+   "pre_roll_ms": 500
+  },
+  "mute": "open",
+  "script": [
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 8000
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 24000
+   },
+   {
+    "mute": "muted"
+   },
+   {
+    "play": "sentence-en",
+    "from": 24000,
+    "to": 56000
+   },
+   {
+    "mute": "open"
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 4800
+   },
+   {
+    "mute": "muted"
+   },
+   {
+    "quiet": 14400
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "lost": 1600
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "mute": "open"
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 12800
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 2048,
+    "from": 2048,
+    "samples": 21504,
+    "crc": 2483442574,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 1345
+   },
+   {
+    "onset": true,
+    "lead_at": 28352,
+    "lead": 8000,
+    "from": 36352,
+    "samples": 36672,
+    "crc": 1420458305,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 4077
+   },
+   {
+    "onset": true,
+    "lead_at": 82112,
+    "lead": 8000,
+    "from": 90112,
+    "samples": 31552,
+    "crc": 3254497940,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 7133
+   },
+   {
+    "onset": true,
+    "lead_at": 111808,
+    "lead": 8000,
+    "from": 119808,
+    "samples": 46912,
+    "crc": 1499923528,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 9949
+   },
+   {
+    "onset": true,
+    "lead_at": 152256,
+    "lead": 8000,
+    "from": 160256,
+    "samples": 45888,
+    "crc": 845480140,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 12413
+   },
+   {
+    "onset": true,
+    "lead_at": 270432,
+    "lead": 8000,
+    "from": 278432,
+    "samples": 27456,
+    "crc": 3593941789,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 18647
+   }
+  ],
+  "breaks": [
+   "source_discontinuity",
+   "source_discontinuity",
+   "source_discontinuity",
+   "source_discontinuity",
+   "source_eof"
+  ],
+  "scores": null,
+  "heard_samples": 128601,
+  "heard_crc": 2365474813
+ },
+ {
+  "name": "muted for a moment",
+  "peer": false,
+  "settings": {
+   "onset": 0.3,
+   "hangover_ms": 400,
+   "pre_roll_ms": 500
+  },
+  "mute": "open",
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 24000
+   },
+   {
+    "mute": "muted"
+   },
+   {
+    "play": "sentence-en",
+    "from": 24000,
+    "to": 26400
+   },
+   {
+    "mute": "open"
+   },
+   {
+    "play": "sentence-en",
+    "from": 26400,
+    "to": 56000
+   },
+   {
+    "quiet": 11200
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 62976,
+    "crc": 918612699,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 3955
+   }
+  ],
+  "breaks": [
+   "source_discontinuity",
+   "source_eof"
+  ],
+  "scores": null,
+  "heard_samples": 51897,
+  "heard_crc": 3036797560
+ },
+ {
+  "name": "mute not known",
+  "peer": false,
+  "settings": {
+   "onset": 0.3,
+   "hangover_ms": 400,
+   "pre_roll_ms": 500
+  },
+  "mute": "unknown",
+  "script": [
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 9600
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 21696,
+    "lead": 8000,
+    "from": 29696,
+    "samples": 46912,
+    "crc": 2841209717,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 4289
+   },
+   {
+    "onset": true,
+    "lead_at": 62144,
+    "lead": 8000,
+    "from": 70144,
+    "samples": 45376,
+    "crc": 4256786414,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 6721
+   },
+   {
+    "onset": true,
+    "lead_at": 105664,
+    "lead": 8000,
+    "from": 113664,
+    "samples": 29504,
+    "crc": 3287122448,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 8449
+   },
+   {
+    "onset": true,
+    "lead_at": 133312,
+    "lead": 8000,
+    "from": 141312,
+    "samples": 46912,
+    "crc": 2931164750,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 11265
+   },
+   {
+    "onset": true,
+    "lead_at": 173760,
+    "lead": 8000,
+    "from": 181760,
+    "samples": 45376,
+    "crc": 2995647701,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 13697
+   }
+  ],
+  "breaks": [
+   "source_discontinuity",
+   "source_eof"
+  ],
+  "scores": null,
+  "heard_samples": 142579,
+  "heard_crc": 1147601769
+ },
+ {
+  "name": "settings change",
+  "peer": false,
+  "settings": {
+   "onset": 0.3,
+   "hangover_ms": 400,
+   "pre_roll_ms": 500
+  },
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 32000
+   },
+   {
+    "change": {
+     "onset": 0.8,
+     "hangover_ms": 160,
+     "pre_roll_ms": 96
+    }
+   },
+   {
+    "play": "sentence-en",
+    "from": 32000,
+    "to": 56000
+   },
+   {
+    "quiet": 14400
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "change": {
+     "onset": 0.3,
+     "hangover_ms": 800,
+     "pre_roll_ms": 700
+    }
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 16000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 62976,
+    "crc": 789641007,
+    "boundary": "silence",
+    "silence_ms": 416,
+    "unfinished": false,
+    "at_ms": 3953
+   },
+   {
+    "onset": true,
+    "lead_at": 71168,
+    "lead": 1536,
+    "from": 72704,
+    "samples": 18432,
+    "crc": 3629388083,
+    "boundary": "silence",
+    "silence_ms": 160,
+    "unfinished": false,
+    "at_ms": 5617
+   },
+   {
+    "onset": true,
+    "lead_at": 98304,
+    "lead": 1536,
+    "from": 99840,
+    "samples": 35840,
+    "crc": 3205575681,
+    "boundary": "silence",
+    "silence_ms": 160,
+    "unfinished": false,
+    "at_ms": 8401
+   },
+   {
+    "onset": true,
+    "lead_at": 139264,
+    "lead": 1536,
+    "from": 140800,
+    "samples": 34304,
+    "crc": 3544084646,
+    "boundary": "silence",
+    "silence_ms": 160,
+    "unfinished": false,
+    "at_ms": 10865
+   },
+   {
+    "onset": true,
+    "lead_at": 180224,
+    "lead": 4096,
+    "from": 184320,
+    "samples": 31232,
+    "crc": 3646495755,
+    "boundary": "silence",
+    "silence_ms": 800,
+    "unfinished": false,
+    "at_ms": 13247
+   },
+   {
+    "onset": true,
+    "lead_at": 200256,
+    "lead": 11200,
+    "from": 211456,
+    "samples": 95680,
+    "crc": 776036314,
+    "boundary": "silence",
+    "silence_ms": 800,
+    "unfinished": false,
+    "at_ms": 18527
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 410.7582,
+  "heard_samples": 211160,
+  "heard_crc": 957618947
+ },
+ {
+  "name": "peer conversation, local",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "quiet": 4800
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 11200
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 4000
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 19200
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 16000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 6656,
+    "from": 6656,
+    "samples": 27648,
+    "crc": 4218039725,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 1729
+   },
+   {
+    "onset": true,
+    "lead_at": 36544,
+    "lead": 8000,
+    "from": 44544,
+    "samples": 31040,
+    "crc": 496184354,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 4225
+   },
+   {
+    "onset": true,
+    "lead_at": 67584,
+    "lead": 4608,
+    "from": 72192,
+    "samples": 44544,
+    "crc": 906186497,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 7009
+   },
+   {
+    "onset": true,
+    "lead_at": 112128,
+    "lead": 1024,
+    "from": 113152,
+    "samples": 39424,
+    "crc": 3975630012,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 9473
+   },
+   {
+    "onset": true,
+    "lead_at": 152256,
+    "lead": 8000,
+    "from": 160256,
+    "samples": 28992,
+    "crc": 1062464957,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 11329
+   },
+   {
+    "onset": true,
+    "lead_at": 197824,
+    "lead": 8000,
+    "from": 205824,
+    "samples": 103744,
+    "crc": 1580328133,
+    "boundary": "delivery_deadline",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 18864
+   },
+   {
+    "onset": false,
+    "lead_at": 296768,
+    "lead": 4800,
+    "from": 301568,
+    "samples": 54976,
+    "crc": 2541999327,
+    "boundary": "delivery_pause",
+    "silence_ms": 800,
+    "unfinished": true,
+    "at_ms": 21985
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 464.0345,
+  "heard_samples": 238569,
+  "heard_crc": 2970684582
+ },
+ {
+  "name": "peer speaks without a pause, local",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "quiet": 3200
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 24000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 4608,
+    "from": 4608,
+    "samples": 100352,
+    "crc": 3857948994,
+    "boundary": "delivery_deadline",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 6288
+   },
+   {
+    "onset": false,
+    "lead_at": 95552,
+    "lead": 4800,
+    "from": 100352,
+    "samples": 55488,
+    "crc": 530230062,
+    "boundary": "delivery_pause",
+    "silence_ms": 800,
+    "unfinished": true,
+    "at_ms": 9441
+   },
+   {
+    "onset": true,
+    "lead_at": null,
+    "lead": 0,
+    "from": 151040,
+    "samples": 95744,
+    "crc": 4182845191,
+    "boundary": "delivery_deadline",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 15440
+   },
+   {
+    "onset": false,
+    "lead_at": 241984,
+    "lead": 4800,
+    "from": 246784,
+    "samples": 54976,
+    "crc": 3932003073,
+    "boundary": "delivery_pause",
+    "silence_ms": 800,
+    "unfinished": true,
+    "at_ms": 18561
+   },
+   {
+    "onset": true,
+    "lead_at": 296960,
+    "lead": 512,
+    "from": 297472,
+    "samples": 96256,
+    "crc": 3931451380,
+    "boundary": "delivery_deadline",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 24592
+   },
+   {
+    "onset": false,
+    "lead_at": 388416,
+    "lead": 4800,
+    "from": 393216,
+    "samples": 54976,
+    "crc": 3397966442,
+    "boundary": "delivery_pause",
+    "silence_ms": 800,
+    "unfinished": true,
+    "at_ms": 27713
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 781.9256,
+  "heard_samples": 398151,
+  "heard_crc": 2441004817
+ },
+ {
+  "name": "peer goes on after a pause, local",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 35200
+   },
+   {
+    "quiet": 9920
+   },
+   {
+    "play": "sentence-en",
+    "from": 35200,
+    "to": 64000
+   },
+   {
+    "quiet": 24000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 77312,
+    "crc": 155957487,
+    "boundary": "delivery_pause",
+    "silence_ms": 192,
+    "unfinished": false,
+    "at_ms": 4833
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 124.6034,
+  "heard_samples": 62456,
+  "heard_crc": 1086364599
+ },
+ {
+  "name": "peer conversation, cloud",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": true,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "quiet": 4800
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 11200
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 4000
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 19200
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 16000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 6656,
+    "from": 6656,
+    "samples": 27648,
+    "crc": 4218039725,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 1729
+   },
+   {
+    "onset": true,
+    "lead_at": 36544,
+    "lead": 8000,
+    "from": 44544,
+    "samples": 31040,
+    "crc": 496184354,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 4225
+   },
+   {
+    "onset": true,
+    "lead_at": 67584,
+    "lead": 4608,
+    "from": 72192,
+    "samples": 44544,
+    "crc": 906186497,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 7009
+   },
+   {
+    "onset": true,
+    "lead_at": 112128,
+    "lead": 1024,
+    "from": 113152,
+    "samples": 39424,
+    "crc": 3975630012,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 9473
+   },
+   {
+    "onset": true,
+    "lead_at": 152256,
+    "lead": 8000,
+    "from": 160256,
+    "samples": 28992,
+    "crc": 1062464957,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 11329
+   },
+   {
+    "onset": true,
+    "lead_at": 197824,
+    "lead": 8000,
+    "from": 205824,
+    "samples": 144192,
+    "crc": 4159123208,
+    "boundary": "delivery_pause",
+    "silence_ms": 192,
+    "unfinished": false,
+    "at_ms": 21377
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 464.0399,
+  "heard_samples": 238569,
+  "heard_crc": 2970684582
+ },
+ {
+  "name": "peer speaks without a pause, cloud",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": true,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "quiet": 3200
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 24000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 4608,
+    "from": 4608,
+    "samples": 141312,
+    "crc": 2061392432,
+    "boundary": "delivery_pause",
+    "silence_ms": 192,
+    "unfinished": false,
+    "at_ms": 8833
+   },
+   {
+    "onset": true,
+    "lead_at": 143040,
+    "lead": 8000,
+    "from": 151040,
+    "samples": 144192,
+    "crc": 3530437283,
+    "boundary": "delivery_pause",
+    "silence_ms": 192,
+    "unfinished": false,
+    "at_ms": 17953
+   },
+   {
+    "onset": true,
+    "lead_at": 289472,
+    "lead": 8000,
+    "from": 297472,
+    "samples": 144192,
+    "crc": 2407227438,
+    "boundary": "delivery_pause",
+    "silence_ms": 192,
+    "unfinished": false,
+    "at_ms": 27105
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 782.3012,
+  "heard_samples": 398151,
+  "heard_crc": 2441004817
+ },
+ {
+  "name": "peer goes on after a pause, cloud",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": true,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 35200
+   },
+   {
+    "quiet": 9920
+   },
+   {
+    "play": "sentence-en",
+    "from": 35200,
+    "to": 64000
+   },
+   {
+    "quiet": 24000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 77312,
+    "crc": 155957487,
+    "boundary": "delivery_pause",
+    "silence_ms": 192,
+    "unfinished": false,
+    "at_ms": 4833
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 124.6034,
+  "heard_samples": 62456,
+  "heard_crc": 1086364599
+ },
+ {
+  "name": "peer goes on, no SmartTurn",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": false
+  },
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 35200
+   },
+   {
+    "quiet": 9920
+   },
+   {
+    "play": "sentence-en",
+    "from": 35200,
+    "to": 64000
+   },
+   {
+    "quiet": 24000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 44032,
+    "crc": 2661149804,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 2753
+   },
+   {
+    "onset": true,
+    "lead_at": 44032,
+    "lead": 1024,
+    "from": 45056,
+    "samples": 38400,
+    "crc": 662578084,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 5153
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 124.3573,
+  "heard_samples": 62456,
+  "heard_crc": 1086364599
+ },
+ {
+  "name": "peer goes on, SmartTurn missing",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": true
+  },
+  "judge": "missing",
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 35200
+   },
+   {
+    "quiet": 9920
+   },
+   {
+    "play": "sentence-en",
+    "from": 35200,
+    "to": 64000
+   },
+   {
+    "quiet": 24000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 44032,
+    "crc": 2661149804,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 2753
+   },
+   {
+    "onset": true,
+    "lead_at": 44032,
+    "lead": 1024,
+    "from": 45056,
+    "samples": 38400,
+    "crc": 662578084,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 5153
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 124.3573,
+  "heard_samples": 62456,
+  "heard_crc": 1086364599
+ },
+ {
+  "name": "peer, SmartTurn too slow",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": true
+  },
+  "judge": "slow",
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 35200
+   },
+   {
+    "quiet": 9920
+   },
+   {
+    "play": "sentence-en",
+    "from": 35200,
+    "to": 64000
+   },
+   {
+    "quiet": 24000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 44032,
+    "crc": 2661149804,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 2753
+   },
+   {
+    "onset": true,
+    "lead_at": 44032,
+    "lead": 1024,
+    "from": 45056,
+    "samples": 38400,
+    "crc": 662578084,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 5153
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 124.3573,
+  "heard_samples": 62456,
+  "heard_crc": 1086364599
+ },
+ {
+  "name": "peer, long hangover, no SmartTurn",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 900,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": false
+  },
+  "script": [
+   {
+    "quiet": 4800
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 11200
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 4000
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 19200
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 16000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 6656,
+    "from": 6656,
+    "samples": 34304,
+    "crc": 767339942,
+    "boundary": "delivery_pause",
+    "silence_ms": 928,
+    "unfinished": false,
+    "at_ms": 2145
+   },
+   {
+    "onset": true,
+    "lead_at": 36544,
+    "lead": 8000,
+    "from": 44544,
+    "samples": 71488,
+    "crc": 1183935727,
+    "boundary": "delivery_pause",
+    "silence_ms": 256,
+    "unfinished": false,
+    "at_ms": 6784
+   },
+   {
+    "onset": true,
+    "lead_at": 108032,
+    "lead": 4608,
+    "from": 112640,
+    "samples": 50176,
+    "crc": 1750089513,
+    "boundary": "delivery_pause",
+    "silence_ms": 928,
+    "unfinished": false,
+    "at_ms": 9889
+   },
+   {
+    "onset": true,
+    "lead_at": 158208,
+    "lead": 2048,
+    "from": 160256,
+    "samples": 29696,
+    "crc": 4106876684,
+    "boundary": "delivery_pause",
+    "silence_ms": 928,
+    "unfinished": false,
+    "at_ms": 11745
+   },
+   {
+    "onset": true,
+    "lead_at": 197824,
+    "lead": 8000,
+    "from": 205824,
+    "samples": 103744,
+    "crc": 1580328133,
+    "boundary": "delivery_deadline",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 18864
+   },
+   {
+    "onset": false,
+    "lead_at": 296768,
+    "lead": 4800,
+    "from": 301568,
+    "samples": 57024,
+    "crc": 3321233787,
+    "boundary": "delivery_pause",
+    "silence_ms": 928,
+    "unfinished": false,
+    "at_ms": 22113
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 463.2942,
+  "heard_samples": 238569,
+  "heard_crc": 2970684582
+ },
+ {
+  "name": "peer, noise",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "play": "noisy-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "play": "noisy-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 14400
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 2048,
+    "from": 2048,
+    "samples": 25088,
+    "crc": 3432279030,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 1569
+   },
+   {
+    "onset": true,
+    "lead_at": 25088,
+    "lead": 4096,
+    "from": 29184,
+    "samples": 48128,
+    "crc": 2117359,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 4577
+   },
+   {
+    "onset": true,
+    "lead_at": 73216,
+    "lead": 4096,
+    "from": 77312,
+    "samples": 31232,
+    "crc": 1244032920,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 6529
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 129.446,
+  "heard_samples": 95952,
+  "heard_crc": 54850701
+ },
+ {
+  "name": "peer, lost sound",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 27360
+   },
+   {
+    "lost": 4000
+   },
+   {
+    "play": "sentence-en",
+    "from": 32000,
+    "to": 48000
+   },
+   {
+    "quiet": 3200
+   },
+   {
+    "handed_over": true
+   },
+   {
+    "quiet": 9600
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "lost": null
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 14400
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 27136,
+    "crc": 2099200683,
+    "boundary": "source_discontinuity",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 1993
+   },
+   {
+    "onset": true,
+    "lead_at": null,
+    "lead": 0,
+    "from": 31360,
+    "samples": 18944,
+    "crc": 561375366,
+    "boundary": "source_discontinuity",
+    "silence_ms": 160,
+    "unfinished": false,
+    "at_ms": 3193
+   },
+   {
+    "onset": true,
+    "lead_at": 53824,
+    "lead": 8000,
+    "from": 61824,
+    "samples": 29504,
+    "crc": 533803483,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 5209
+   },
+   {
+    "onset": true,
+    "lead_at": 86720,
+    "lead": 2048,
+    "from": 88768,
+    "samples": 24576,
+    "crc": 2113367111,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 6957
+   },
+   {
+    "onset": true,
+    "lead_at": 111296,
+    "lead": 4608,
+    "from": 115904,
+    "samples": 45056,
+    "crc": 242307432,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 9773
+   },
+   {
+    "onset": true,
+    "lead_at": 156352,
+    "lead": 1024,
+    "from": 157376,
+    "samples": 39424,
+    "crc": 1681125439,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 12237
+   }
+  ],
+  "breaks": [
+   "source_discontinuity",
+   "command_pause",
+   "source_discontinuity",
+   "source_eof"
+  ],
+  "scores": 259.3513,
+  "heard_samples": 133699,
+  "heard_crc": 3433275038
+ },
+ {
+  "name": "peer, source fails",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 32000
+   },
+   {
+    "fail": true
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 31744,
+    "crc": 3746582531,
+    "boundary": "source_discontinuity",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 2001
+   }
+  ],
+  "breaks": [
+   "source_discontinuity"
+  ],
+  "scores": 58.7544,
+  "heard_samples": 30236,
+  "heard_crc": 4206661454
+ },
+ {
+  "name": "peer, ends while speaking",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "quiet": 1600
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 32208
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 3072,
+    "from": 3072,
+    "samples": 33808,
+    "crc": 1280876442,
+    "boundary": "source_eof",
+    "silence_ms": 32,
+    "unfinished": false,
+    "at_ms": 2114
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 59.743,
+  "heard_samples": 30699,
+  "heard_crc": 3169523460
+ },
+ {
+  "name": "peer, sound stops arriving, local",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 32000
+   },
+   {
+    "stall": 8985
+   },
+   {
+    "play": "sentence-en",
+    "from": 32000,
+    "to": 80000
+   },
+   {
+    "quiet": 3584
+   },
+   {
+    "stall": 5000
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "stall": 700
+   },
+   {
+    "quiet": 9600
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "stall": 3000
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 14400
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 31744,
+    "crc": 3746582531,
+    "boundary": "delivery_deadline",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 6096
+   },
+   {
+    "onset": false,
+    "lead_at": 26944,
+    "lead": 4800,
+    "from": 31744,
+    "samples": 5312,
+    "crc": 1611328599,
+    "boundary": "delivery_deadline",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 11018
+   },
+   {
+    "onset": false,
+    "lead_at": 31744,
+    "lead": 512,
+    "from": 32256,
+    "samples": 51712,
+    "crc": 2999258062,
+    "boundary": "delivery_pause",
+    "silence_ms": 160,
+    "unfinished": false,
+    "at_ms": 16001
+   },
+   {
+    "onset": true,
+    "lead_at": 83456,
+    "lead": 2048,
+    "from": 85504,
+    "samples": 23040,
+    "crc": 2768534380,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 20650
+   },
+   {
+    "onset": true,
+    "lead_at": 113856,
+    "lead": 8000,
+    "from": 121856,
+    "samples": 30528,
+    "crc": 1221993399,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 23714
+   },
+   {
+    "onset": true,
+    "lead_at": 144384,
+    "lead": 4608,
+    "from": 148992,
+    "samples": 45056,
+    "crc": 143244677,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 26530
+   },
+   {
+    "onset": true,
+    "lead_at": 189440,
+    "lead": 1024,
+    "from": 190464,
+    "samples": 39424,
+    "crc": 1236339052,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 28994
+   },
+   {
+    "onset": true,
+    "lead_at": 228864,
+    "lead": 4608,
+    "from": 233472,
+    "samples": 25600,
+    "crc": 2564312438,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 33600
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 356.1077,
+  "heard_samples": 184243,
+  "heard_crc": 217828388
+ },
+ {
+  "name": "peer, sound stops arriving, cloud",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": true,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 32000
+   },
+   {
+    "stall": 8985
+   },
+   {
+    "play": "sentence-en",
+    "from": 32000,
+    "to": 80000
+   },
+   {
+    "quiet": 3584
+   },
+   {
+    "stall": 5000
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "stall": 700
+   },
+   {
+    "quiet": 9600
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "stall": 3000
+   },
+   {
+    "play": "short-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 14400
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 31744,
+    "crc": 3746582531,
+    "boundary": "delivery_deadline",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 10096
+   },
+   {
+    "onset": false,
+    "lead_at": 26944,
+    "lead": 4800,
+    "from": 31744,
+    "samples": 20672,
+    "crc": 1974570695,
+    "boundary": "delivery_deadline",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 11984
+   },
+   {
+    "onset": false,
+    "lead_at": 42816,
+    "lead": 4800,
+    "from": 47616,
+    "samples": 41152,
+    "crc": 918727761,
+    "boundary": "delivery_pause",
+    "silence_ms": 192,
+    "unfinished": false,
+    "at_ms": 19242
+   },
+   {
+    "onset": true,
+    "lead_at": 83968,
+    "lead": 1536,
+    "from": 85504,
+    "samples": 22528,
+    "crc": 2543848848,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 20650
+   },
+   {
+    "onset": true,
+    "lead_at": 113856,
+    "lead": 8000,
+    "from": 121856,
+    "samples": 30528,
+    "crc": 1221993399,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 23714
+   },
+   {
+    "onset": true,
+    "lead_at": 144384,
+    "lead": 4608,
+    "from": 148992,
+    "samples": 45056,
+    "crc": 143244677,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 26530
+   },
+   {
+    "onset": true,
+    "lead_at": 189440,
+    "lead": 1024,
+    "from": 190464,
+    "samples": 39424,
+    "crc": 1236339052,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 28994
+   },
+   {
+    "onset": true,
+    "lead_at": 228864,
+    "lead": 4608,
+    "from": 233472,
+    "samples": 25600,
+    "crc": 2564312438,
+    "boundary": "delivery_pause",
+    "silence_ms": 512,
+    "unfinished": false,
+    "at_ms": 33600
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 356.735,
+  "heard_samples": 184243,
+  "heard_crc": 217828388
+ },
+ {
+  "name": "peer, SmartTurn hears across a forced cut",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 99200
+   },
+   {
+    "play": "short-en",
+    "from": 1600,
+    "to": 14400
+   },
+   {
+    "quiet": 19200
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 1536,
+    "from": 1536,
+    "samples": 97280,
+    "crc": 1418683145,
+    "boundary": "delivery_deadline",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 6096
+   },
+   {
+    "onset": false,
+    "lead_at": 92480,
+    "lead": 4800,
+    "from": 97280,
+    "samples": 32960,
+    "crc": 513309595,
+    "boundary": "delivery_pause",
+    "silence_ms": 800,
+    "unfinished": true,
+    "at_ms": 7841
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 216.7899,
+  "heard_samples": 110202,
+  "heard_crc": 2676964618
+ },
+ {
+  "name": "peer, settings change",
+  "peer": true,
+  "settings": {
+   "onset": 0.4,
+   "hangover_ms": 500,
+   "pre_roll_ms": 500,
+   "cloud": false,
+   "smart_turn": true
+  },
+  "script": [
+   {
+    "quiet": 3200
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "change": {
+     "cloud": true,
+     "onset": 0.6
+    }
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": null
+   },
+   {
+    "quiet": 11200
+   },
+   {
+    "change": {
+     "cloud": false,
+     "smart_turn": false,
+     "hangover_ms": 300
+    }
+   },
+   {
+    "play": "talk-ko",
+    "from": 0,
+    "to": null
+   },
+   {
+    "play": "sentence-en",
+    "from": 0,
+    "to": 35200
+   },
+   {
+    "quiet": 9920
+   },
+   {
+    "play": "sentence-en",
+    "from": 35200,
+    "to": 64000
+   },
+   {
+    "quiet": 24000
+   }
+  ],
+  "segments": [
+   {
+    "onset": true,
+    "lead_at": 0,
+    "lead": 4608,
+    "from": 4608,
+    "samples": 100352,
+    "crc": 3857948994,
+    "boundary": "delivery_deadline",
+    "silence_ms": 0,
+    "unfinished": false,
+    "at_ms": 6288
+   },
+   {
+    "onset": false,
+    "lead_at": 95552,
+    "lead": 4800,
+    "from": 100352,
+    "samples": 55488,
+    "crc": 530230062,
+    "boundary": "delivery_pause",
+    "silence_ms": 800,
+    "unfinished": true,
+    "at_ms": 9464
+   },
+   {
+    "onset": true,
+    "lead_at": null,
+    "lead": 0,
+    "from": 151040,
+    "samples": 136192,
+    "crc": 672813560,
+    "boundary": "delivery_pause",
+    "silence_ms": 192,
+    "unfinished": false,
+    "at_ms": 17976
+   },
+   {
+    "onset": true,
+    "lead_at": 289472,
+    "lead": 8000,
+    "from": 297472,
+    "samples": 144192,
+    "crc": 2407227438,
+    "boundary": "delivery_pause",
+    "silence_ms": 192,
+    "unfinished": false,
+    "at_ms": 27128
+   },
+   {
+    "onset": true,
+    "lead_at": 446656,
+    "lead": 8000,
+    "from": 454656,
+    "samples": 27968,
+    "crc": 1452948385,
+    "boundary": "delivery_pause",
+    "silence_ms": 320,
+    "unfinished": false,
+    "at_ms": 29682
+   },
+   {
+    "onset": true,
+    "lead_at": 474624,
+    "lead": 7680,
+    "from": 482304,
+    "samples": 45056,
+    "crc": 4189485764,
+    "boundary": "delivery_pause",
+    "silence_ms": 320,
+    "unfinished": false,
+    "at_ms": 32498
+   },
+   {
+    "onset": true,
+    "lead_at": 519680,
+    "lead": 3584,
+    "from": 523264,
+    "samples": 38912,
+    "crc": 4112064008,
+    "boundary": "delivery_pause",
+    "silence_ms": 320,
+    "unfinished": false,
+    "at_ms": 34930
+   },
+   {
+    "onset": true,
+    "lead_at": 558592,
+    "lead": 7680,
+    "from": 566272,
+    "samples": 46592,
+    "crc": 4233654541,
+    "boundary": "delivery_pause",
+    "silence_ms": 320,
+    "unfinished": false,
+    "at_ms": 37842
+   },
+   {
+    "onset": true,
+    "lead_at": 605184,
+    "lead": 4608,
+    "from": 609792,
+    "samples": 38912,
+    "crc": 3092090286,
+    "boundary": "delivery_pause",
+    "silence_ms": 320,
+    "unfinished": false,
+    "at_ms": 40274
+   }
+  ],
+  "breaks": [
+   "source_eof"
+  ],
+  "scores": 1058.4851,
+  "heard_samples": 538959,
+  "heard_crc": 1189865931
+ }
+]

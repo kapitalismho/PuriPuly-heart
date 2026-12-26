@@ -1,0 +1,664 @@
+{
+  "about": "A line being translated keeps its language when a preset with another one is applied.",
+  "settings": [
+    "languages.target",
+    "presets"
+  ],
+  "translations": {
+    "안녕하세요, 오늘 뭐 해요?": {
+      "English": "Hi, what are you up to today?",
+      "Japanese": "こんにちは、今日は何をしますか?"
+    },
+    "저녁에 같이 영화 볼래요?": {
+      "English": {
+        "text": "Want to watch a movie together tonight?",
+        "after": 1.5
+      },
+      "Japanese": "今夜、一緒に映画を見ませんか?"
+    },
+    "그럼 일곱 시에 만나요.": {
+      "English": "Then let's meet at seven.",
+      "Japanese": "じゃあ、7時に会いましょう。"
+    }
+  },
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "ko",
+          "languages.target": "ja",
+          "languages.peer_source": "en",
+          "languages.peer_target": "ko",
+          "translation.selection": "local_llm",
+          "local_llm.base_url": "$services",
+          "local_llm.model": "stand-in",
+          "recognition.self": "custom_offline",
+          "recognition.peer": "custom_offline",
+          "stt.custom.endpoint": "$services",
+          "stt.custom.model": "stand-in",
+          "overlay.mode": "desktop"
+        }
+      }
+    },
+    {
+      "command": "presets.save",
+      "arguments": {
+        "slot": 2
+      }
+    },
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.target": "en"
+        }
+      }
+    },
+    {
+      "command": "translation.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "overlay.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "command": "text.submit",
+      "arguments": {
+        "text": "안녕하세요, 오늘 뭐 해요?"
+      }
+    },
+    {
+      "conversation": 1
+    },
+    {
+      "command": "text.submit",
+      "arguments": {
+        "text": "저녁에 같이 영화 볼래요?"
+      },
+      "wait": false
+    },
+    {
+      "asked": 2
+    },
+    {
+      "command": "presets.apply",
+      "arguments": {
+        "slot": 2
+      }
+    },
+    {
+      "conversation": 2
+    },
+    {
+      "command": "text.submit",
+      "arguments": {
+        "text": "그럼 일곱 시에 만나요."
+      }
+    },
+    {
+      "conversation": 3
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "presets.save",
+        "status": "applied"
+      },
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "translation.set",
+        "status": "applied"
+      },
+      {
+        "command": "overlay.set",
+        "status": "applied"
+      },
+      {
+        "command": "text.submit",
+        "status": "applied"
+      },
+      {
+        "command": "text.submit",
+        "status": "applied"
+      },
+      {
+        "command": "presets.apply",
+        "status": "applied"
+      },
+      {
+        "command": "text.submit",
+        "status": "applied"
+      }
+    ],
+    "settings": {
+      "languages.target": "ja",
+      "presets": [
+        {
+          "slot": 1,
+          "alias": "",
+          "revision": 1,
+          "state": "unavailable",
+          "active": false,
+          "values": {
+            "languages.source": "ko",
+            "languages.secondary_source": "",
+            "languages.target": "en",
+            "languages.secondary_target": "",
+            "languages.peer_source": "en",
+            "languages.peer_target": "ko",
+            "recognition.self": "local_cpu_auto",
+            "recognition.peer": "local_cpu_auto",
+            "translation.selection": "gemma4_26b_31b"
+          }
+        },
+        {
+          "slot": 2,
+          "alias": "",
+          "revision": 2,
+          "state": "running",
+          "active": true,
+          "values": {
+            "languages.source": "ko",
+            "languages.secondary_source": "",
+            "languages.target": "ja",
+            "languages.secondary_target": "",
+            "languages.peer_source": "en",
+            "languages.peer_target": "ko",
+            "recognition.self": "custom_offline",
+            "recognition.peer": "custom_offline",
+            "translation.selection": "local_llm"
+          }
+        },
+        {
+          "slot": 3,
+          "alias": "",
+          "revision": 0,
+          "state": "empty",
+          "active": false,
+          "values": null
+        }
+      ]
+    },
+    "requests": [
+      "<input>\n안녕하세요, 오늘 뭐 해요?\n</input>",
+      "<context>\n- [self] \"안녕하세요, 오늘 뭐 해요?\" => \"Hi, what are you up to today?\"\n</context>\n\n<input>\n저녁에 같이 영화 볼래요?\n</input>",
+      "<context>\n- [self] \"안녕하세요, 오늘 뭐 해요?\"\n- [self] \"저녁에 같이 영화 볼래요?\"\n</context>\n\n<input>\n그럼 일곱 시에 만나요.\n</input>"
+    ],
+    "conversation": [
+      {
+        "channel": "self",
+        "origin": {
+          "id": "source.you",
+          "values": {}
+        },
+        "source": [
+          {
+            "text": "안녕하세요, 오늘 뭐 해요?",
+            "language": "ko"
+          }
+        ],
+        "translations": [
+          {
+            "text": "Hi, what are you up to today?",
+            "language": "en"
+          }
+        ],
+        "failed": false
+      },
+      {
+        "channel": "self",
+        "origin": {
+          "id": "source.you",
+          "values": {}
+        },
+        "source": [
+          {
+            "text": "저녁에 같이 영화 볼래요?",
+            "language": "ko"
+          }
+        ],
+        "translations": [
+          {
+            "text": "Want to watch a movie together tonight?",
+            "language": "en"
+          }
+        ],
+        "failed": false
+      },
+      {
+        "channel": "self",
+        "origin": {
+          "id": "source.you",
+          "values": {}
+        },
+        "source": [
+          {
+            "text": "그럼 일곱 시에 만나요.",
+            "language": "ko"
+          }
+        ],
+        "translations": [
+          {
+            "text": "じゃあ、7時に会いましょう。",
+            "language": "ja"
+          }
+        ],
+        "failed": false
+      }
+    ],
+    "alerts": [],
+    "window": {
+      "alerts": [],
+      "changed": {
+        "accounts.managed.available": false,
+        "accounts.managed.provider": null,
+        "accounts.managed.remaining_visible": false,
+        "accounts.managed.selected": false,
+        "captions.can_lock": true,
+        "captions.effective_target": "desktop",
+        "captions.lifecycle": "connected",
+        "captions.running": true,
+        "captions.target": "desktop",
+        "captions.visible": true,
+        "choices.languages.secondary_target.options.en.available": true,
+        "choices.languages.secondary_target.options.en.reason": null,
+        "choices.languages.secondary_target.options.en.selectable": true,
+        "choices.languages.secondary_target.options.ja.available": false,
+        "choices.languages.secondary_target.options.ja.reason": {
+          "id": "availability.language_in_use",
+          "values": {}
+        },
+        "choices.languages.secondary_target.options.ja.selectable": false,
+        "choices.local_llm.base_url.applies": true,
+        "choices.local_llm.base_url.reason": null,
+        "choices.local_llm.extra_body_json.applies": true,
+        "choices.local_llm.extra_body_json.reason": null,
+        "choices.local_llm.model.applies": true,
+        "choices.local_llm.model.reason": null,
+        "choices.overlay.background_alpha.applies": true,
+        "choices.overlay.background_alpha.reason": null,
+        "choices.overlay.calibration.applies": false,
+        "choices.overlay.calibration.reason": {
+          "id": "availability.not_used.vr_captions",
+          "values": {}
+        },
+        "choices.overlay.desktop_size.applies": true,
+        "choices.overlay.desktop_size.reason": null,
+        "choices.overlay.swap_caption_languages.applies": true,
+        "choices.overlay.swap_caption_languages.reason": null,
+        "choices.recognition.peer.options.custom_offline.available": true,
+        "choices.recognition.peer.options.custom_offline.reason": null,
+        "choices.recognition.peer.options.custom_realtime.available": true,
+        "choices.recognition.peer.options.custom_realtime.reason": null,
+        "choices.recognition.self.options.custom_offline.available": true,
+        "choices.recognition.self.options.custom_offline.reason": null,
+        "choices.recognition.self.options.custom_realtime.available": true,
+        "choices.recognition.self.options.custom_realtime.reason": null,
+        "choices.stt.custom.endpoint.applies": true,
+        "choices.stt.custom.endpoint.reason": null,
+        "choices.stt.custom.extra_json.applies": true,
+        "choices.stt.custom.extra_json.reason": null,
+        "choices.stt.custom.model.applies": true,
+        "choices.stt.custom.model.reason": null,
+        "choices.translation.connection.options.managed.available": null,
+        "choices.translation.connection.options.managed.reason": null,
+        "choices.translation.connection.options.managed.selectable": null,
+        "choices.translation.connection.options.ollama.available": true,
+        "choices.translation.connection.options.ollama.selectable": true,
+        "choices.translation.connection.options.openrouter.available": null,
+        "choices.translation.connection.options.openrouter.reason": null,
+        "choices.translation.connection.options.openrouter.selectable": null,
+        "choices.translation.connection.options.openrouter_korea.available": null,
+        "choices.translation.connection.options.openrouter_korea.reason": null,
+        "choices.translation.connection.options.openrouter_korea.selectable": null,
+        "dashboard.captions.on": true,
+        "dashboard.captions.state": "on",
+        "dashboard.listen.message": null,
+        "dashboard.talk.message": null,
+        "dashboard.talk.needs": null,
+        "dashboard.talk.needs.id": null,
+        "dashboard.talk.needs.kind": null,
+        "dashboard.translation.message": null,
+        "dashboard.translation.needs": null,
+        "dashboard.translation.needs.id": null,
+        "dashboard.translation.needs.kind": null,
+        "dashboard.translation.on": true,
+        "dashboard.translation.state": "on",
+        "notices": [],
+        "notices.local_stt.message": null,
+        "notices.local_stt.tone": null,
+        "notices.local_stt.working": null,
+        "presets.active_slot": 2,
+        "presets.slots.1.active": false,
+        "presets.slots.2.active": true,
+        "presets.slots.2.state": "running",
+        "presets.slots.2.values.languages.peer_source": "en",
+        "presets.slots.2.values.languages.peer_target": "ko",
+        "presets.slots.2.values.languages.secondary_source": "",
+        "presets.slots.2.values.languages.secondary_target": "",
+        "presets.slots.2.values.languages.source": "ko",
+        "presets.slots.2.values.languages.target": "ja",
+        "presets.slots.2.values.recognition.peer": "custom_offline",
+        "presets.slots.2.values.recognition.self": "custom_offline",
+        "presets.slots.2.values.translation.selection": "local_llm",
+        "settings.values.languages.target": "ja",
+        "settings.values.local_llm.base_url": "$services",
+        "settings.values.local_llm.model": "stand-in",
+        "settings.values.overlay.mode": "desktop",
+        "settings.values.recognition.peer": "custom_offline",
+        "settings.values.recognition.self": "custom_offline",
+        "settings.values.stt.custom.endpoint": "$services",
+        "settings.values.stt.custom.model": "stand-in",
+        "settings.values.translation.connection": "ollama",
+        "settings.values.translation.selection": "local_llm"
+      },
+      "latest": "self",
+      "live": {
+        "self": [
+          {
+            "source": {
+              "language": "ko",
+              "text": "안녕하세요, 오늘 뭐 해요?"
+            },
+            "states": [
+              "active",
+              "complete"
+            ],
+            "translations": [
+              {
+                "language": "en",
+                "text": "Hi, what are you up to today?"
+              }
+            ]
+          },
+          {
+            "source": {
+              "language": "ko",
+              "text": "저녁에 같이 영화 볼래요?"
+            },
+            "states": [
+              "active",
+              "complete"
+            ],
+            "translations": [
+              {
+                "language": "en",
+                "text": "Want to watch a movie together tonight?"
+              }
+            ]
+          },
+          {
+            "source": {
+              "language": "ko",
+              "text": "그럼 일곱 시에 만나요."
+            },
+            "states": [
+              "active",
+              "complete"
+            ],
+            "translations": [
+              {
+                "language": "ja",
+                "text": "じゃあ、7時に会いましょう。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0,
+        2,
+        0,
+        2
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7,
+        16,
+        7,
+        16
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false,
+        true
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        8
+      ],
+      "/chatbox/input": [
+        [
+          "Hi, what are you up to today?",
+          true,
+          false
+        ],
+        [
+          "Want to watch a movie together tonight?",
+          true,
+          false
+        ],
+        [
+          "じゃあ、7時に会いましょう。",
+          true,
+          false
+        ]
+      ],
+      "/chatbox/typing": [
+        true,
+        false,
+        true,
+        false,
+        true,
+        false
+      ]
+    },
+    "scenes": [
+      [],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "안녕하세요, 오늘 뭐 해요?",
+              "language": "ko"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "안녕하세요, 오늘 뭐 해요?",
+              "language": "ko"
+            },
+            {
+              "text": "Hi, what are you up to today?",
+              "language": "en"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "안녕하세요, 오늘 뭐 해요?",
+              "language": "ko"
+            },
+            {
+              "text": "Hi, what are you up to today?",
+              "language": "en"
+            }
+          ]
+        },
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "저녁에 같이 영화 볼래요?",
+              "language": "ko"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "안녕하세요, 오늘 뭐 해요?",
+              "language": "ko"
+            },
+            {
+              "text": "Hi, what are you up to today?",
+              "language": "en"
+            }
+          ]
+        },
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "저녁에 같이 영화 볼래요?",
+              "language": "ko"
+            },
+            {
+              "text": "Want to watch a movie together tonight?",
+              "language": "en"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "저녁에 같이 영화 볼래요?",
+              "language": "ko"
+            },
+            {
+              "text": "Want to watch a movie together tonight?",
+              "language": "en"
+            }
+          ]
+        },
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "그럼 일곱 시에 만나요.",
+              "language": "ko"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "저녁에 같이 영화 볼래요?",
+              "language": "ko"
+            },
+            {
+              "text": "Want to watch a movie together tonight?",
+              "language": "en"
+            }
+          ]
+        },
+        {
+          "channel": "self",
+          "variant": "finalized",
+          "lines": [
+            {
+              "text": "그럼 일곱 시에 만나요.",
+              "language": "ko"
+            },
+            {
+              "text": "じゃあ、7時に会いましょう。",
+              "language": "ja"
+            }
+          ]
+        }
+      ]
+    ],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "on",
+      "captions": "on"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+[package]
+name = "puripuly-relay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-accounts.workspace = true
+puripuly-base.workspace = true
+puripuly-network.workspace = true
+puripuly-secrets.workspace = true
+base64 = "0.22"
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+getrandom = "0.4"
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+log.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+url = "2"
+
+[dev-dependencies]
+tempfile.workspace = true

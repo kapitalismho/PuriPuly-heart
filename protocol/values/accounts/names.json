@@ -1,0 +1,13 @@
+{
+ "resume_token": "openrouter_managed_operation_resume_token",
+ "discord": {
+  "key": "openrouter_managed_api_key",
+  "binding": "openrouter_managed_discord_credential_binding",
+  "ack_token": "openrouter_managed_delivery_ack_token"
+ },
+ "qq": {
+  "key": "openrouter_managed_qq_api_key",
+  "binding": "openrouter_managed_qq_credential_binding",
+  "ack_token": "openrouter_managed_qq_delivery_ack_token"
+ }
+}

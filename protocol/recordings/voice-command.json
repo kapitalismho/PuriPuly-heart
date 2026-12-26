@@ -1,0 +1,339 @@
+{
+  "about": "Reaching for the wrist and saying “hide the captions” with Talk off: the microphone opens only for the command, the captions go, the hand is tapped, and nothing reaches the conversation or the chatbox.",
+  "settings": [
+    "voice_input.enabled"
+  ],
+  "microphone": [
+    "en-hello"
+  ],
+  "heard": {
+    "en-hello": {
+      "text": "Hide the captions"
+    }
+  },
+  "translations": {},
+  "steps": [
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "languages.source": "en",
+          "languages.target": "ko",
+          "languages.peer_source": "en",
+          "languages.peer_target": "ko",
+          "translation.selection": "local_llm",
+          "local_llm.base_url": "$services",
+          "local_llm.model": "stand-in",
+          "recognition.self": "custom_offline",
+          "recognition.peer": "custom_offline",
+          "stt.custom.endpoint": "$services",
+          "stt.custom.model": "stand-in",
+          "overlay.mode": "desktop",
+          "voice_input.guide_seen": true
+        }
+      }
+    },
+    {
+      "command": "settings.apply",
+      "arguments": {
+        "changes": {
+          "voice_input.enabled": true,
+          "voice_input.haptics": true
+        }
+      }
+    },
+    {
+      "voice": {
+        "available": true
+      }
+    },
+    {
+      "command": "overlay.set",
+      "arguments": {
+        "enabled": true
+      }
+    },
+    {
+      "captions": "on"
+    },
+    {
+      "gesture": "brush"
+    },
+    {
+      "wait": 1.0
+    },
+    {
+      "gesture": "hold"
+    },
+    {
+      "voice": {
+        "phase": "listening"
+      }
+    },
+    {
+      "wait": 3.0
+    },
+    {
+      "gesture": "release"
+    },
+    {
+      "voice_result": true
+    },
+    {
+      "look": "voice"
+    },
+    {
+      "captions": "off"
+    }
+  ],
+  "expected": {
+    "results": [
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "settings.apply",
+        "status": "applied"
+      },
+      {
+        "command": "overlay.set",
+        "status": "applied"
+      },
+      {
+        "voice": {
+          "lines": [
+            {
+              "text": {
+                "id": "voice.feedback.control.captions.off",
+                "values": {}
+              },
+              "kind": "applied",
+              "reason": null
+            }
+          ]
+        }
+      }
+    ],
+    "settings": {
+      "voice_input.enabled": true
+    },
+    "requests": [],
+    "conversation": [],
+    "alerts": [],
+    "window": {
+      "alerts": [],
+      "changed": {
+        "accounts.managed.available": false,
+        "accounts.managed.provider": null,
+        "accounts.managed.remaining_visible": false,
+        "accounts.managed.selected": false,
+        "captions.target": "desktop",
+        "choices.languages.secondary_source.options.en.reason": {
+          "id": "availability.language_in_use",
+          "values": {}
+        },
+        "choices.languages.secondary_source.options.ko.reason": {
+          "id": "settings.rejected.secondary_source",
+          "values": {}
+        },
+        "choices.languages.secondary_target.options.en.available": true,
+        "choices.languages.secondary_target.options.en.reason": null,
+        "choices.languages.secondary_target.options.en.selectable": true,
+        "choices.languages.secondary_target.options.ko.available": false,
+        "choices.languages.secondary_target.options.ko.reason": {
+          "id": "availability.language_in_use",
+          "values": {}
+        },
+        "choices.languages.secondary_target.options.ko.selectable": false,
+        "choices.local_llm.base_url.applies": true,
+        "choices.local_llm.base_url.reason": null,
+        "choices.local_llm.extra_body_json.applies": true,
+        "choices.local_llm.extra_body_json.reason": null,
+        "choices.local_llm.model.applies": true,
+        "choices.local_llm.model.reason": null,
+        "choices.overlay.background_alpha.applies": true,
+        "choices.overlay.background_alpha.reason": null,
+        "choices.overlay.calibration.applies": false,
+        "choices.overlay.calibration.reason": {
+          "id": "availability.not_used.vr_captions",
+          "values": {}
+        },
+        "choices.overlay.desktop_size.applies": true,
+        "choices.overlay.desktop_size.reason": null,
+        "choices.overlay.swap_caption_languages.applies": true,
+        "choices.overlay.swap_caption_languages.reason": null,
+        "choices.recognition.peer.options.custom_offline.available": true,
+        "choices.recognition.peer.options.custom_offline.reason": null,
+        "choices.recognition.peer.options.custom_realtime.available": true,
+        "choices.recognition.peer.options.custom_realtime.reason": null,
+        "choices.recognition.self.options.custom_offline.available": true,
+        "choices.recognition.self.options.custom_offline.reason": null,
+        "choices.recognition.self.options.custom_realtime.available": true,
+        "choices.recognition.self.options.custom_realtime.reason": null,
+        "choices.recognition.self.options.local_gigaam.reason": {
+          "id": "availability.asset_missing",
+          "values": {
+            "model": "GigaAM-v4 e2e-RNN-T Q8_0",
+            "scope": {
+              "id": "availability.scope.self",
+              "values": {}
+            }
+          }
+        },
+        "choices.stt.custom.endpoint.applies": true,
+        "choices.stt.custom.endpoint.reason": null,
+        "choices.stt.custom.extra_json.applies": true,
+        "choices.stt.custom.extra_json.reason": null,
+        "choices.stt.custom.model.applies": true,
+        "choices.stt.custom.model.reason": null,
+        "choices.translation.connection.options.managed.available": null,
+        "choices.translation.connection.options.managed.reason": null,
+        "choices.translation.connection.options.managed.selectable": null,
+        "choices.translation.connection.options.ollama.available": true,
+        "choices.translation.connection.options.ollama.selectable": true,
+        "choices.translation.connection.options.openrouter.available": null,
+        "choices.translation.connection.options.openrouter.reason": null,
+        "choices.translation.connection.options.openrouter.selectable": null,
+        "choices.translation.connection.options.openrouter_korea.available": null,
+        "choices.translation.connection.options.openrouter_korea.reason": null,
+        "choices.translation.connection.options.openrouter_korea.selectable": null,
+        "choices.voice_input.enabled.applies": true,
+        "choices.voice_input.enabled.reason": null,
+        "consent.voice_guide_seen": true,
+        "dashboard.listen.message": null,
+        "dashboard.talk.message": null,
+        "dashboard.talk.needs": null,
+        "dashboard.talk.needs.id": null,
+        "dashboard.talk.needs.kind": null,
+        "dashboard.translation.message": null,
+        "dashboard.translation.needs": null,
+        "dashboard.translation.needs.id": null,
+        "dashboard.translation.needs.kind": null,
+        "notices": [],
+        "notices.local_stt.message": null,
+        "notices.local_stt.tone": null,
+        "notices.local_stt.working": null,
+        "settings.values.languages.source": "en",
+        "settings.values.languages.target": "ko",
+        "settings.values.local_llm.base_url": "$services",
+        "settings.values.local_llm.model": "stand-in",
+        "settings.values.overlay.mode": "desktop",
+        "settings.values.recognition.peer": "custom_offline",
+        "settings.values.recognition.self": "custom_offline",
+        "settings.values.stt.custom.endpoint": "$services",
+        "settings.values.stt.custom.model": "stand-in",
+        "settings.values.translation.connection": "ollama",
+        "settings.values.translation.selection": "local_llm",
+        "settings.values.voice_input.enabled": true,
+        "settings.values.voice_input.guide_seen": true,
+        "settings.values.voice_input.haptics": true,
+        "voice_control.available": true,
+        "voice_control.enabled": true,
+        "voice_control.problem": {
+          "id": "settings.voice.availability.microphone",
+          "values": {}
+        },
+        "voice_control.result.id": "$id:1:2",
+        "voice_control.result.lines": [
+          {
+            "kind": "applied",
+            "reason": null,
+            "text": {
+              "id": "voice.feedback.control.captions.off",
+              "values": {}
+            }
+          }
+        ],
+        "voice_control.result.note": null
+      },
+      "latest": null,
+      "live": {},
+      "voice_commands": [
+        "Hide the captions"
+      ]
+    },
+    "osc": {
+      "/avatar/parameters/PuriPuly_Captions": [
+        false,
+        true,
+        false
+      ],
+      "/avatar/parameters/PuriPuly_ChatboxSource": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Listen": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_MuteSync": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_PeerAuto": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_PeerDstLang": [
+        17
+      ],
+      "/avatar/parameters/PuriPuly_PeerSrcLang": [
+        7
+      ],
+      "/avatar/parameters/PuriPuly_Preset": [
+        0,
+        1,
+        0
+      ],
+      "/avatar/parameters/PuriPuly_SelfASR": [
+        0,
+        8
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang": [
+        7,
+        17
+      ],
+      "/avatar/parameters/PuriPuly_SelfDstLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang": [
+        17,
+        7
+      ],
+      "/avatar/parameters/PuriPuly_SelfSrcLang2": [
+        255
+      ],
+      "/avatar/parameters/PuriPuly_Talk": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Trans": [
+        false
+      ],
+      "/avatar/parameters/PuriPuly_Translator": [
+        0,
+        8
+      ]
+    },
+    "scenes": [
+      []
+    ],
+    "dashboard": {
+      "talk": "off",
+      "listen": "off",
+      "translation": "off",
+      "captions": "off"
+    },
+    "heard": {
+      "self": [
+        {
+          "en-hello": "whole"
+        }
+      ]
+    },
+    "hand": [
+      "ready",
+      "applied"
+    ]
+  }
+}

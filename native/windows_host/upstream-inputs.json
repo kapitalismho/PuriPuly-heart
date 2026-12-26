@@ -4,10 +4,19 @@
     "flutter": "3.50.4",
     "dart": "3.14.4",
     "flutter_framework_revision": "fd84ba6db81a704a5cc59ea539c3ecc244c930b3",
-    "python": "3.14.10",
-    "kanaria_onnxruntime": "1.24.4"
+    "llama_cpp": "b12774",
+    "llama_cpp_commit": "171527522610996f5f0acf12334e185156ca8f44",
+    "kanaria_onnxruntime": "1.24.4",
+    "onnxruntime": "1.32.0"
   },
   "inputs": {
+    "onnxruntime-win-x64-1.32.0.zip": {
+      "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip",
+      "bytes": 96945131,
+      "sha256": "aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127",
+      "dll_bytes": 20602168,
+      "dll_sha256": "348c3d29d6995eee37e3451825eaddb7ea7400be3afda6ca2286b12bc775f042"
+    },
     "onnxruntime-win-x64-1.24.4.zip": {
       "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/onnxruntime-win-x64-1.24.4.zip",
       "bytes": 74442783,
@@ -19,8 +28,15 @@
       "url": "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.4-stable.zip",
       "sha256": "e0a7cffff696d6ecb906d4d67b1366a2b35889927f833c47aa994266693bece2"
     },
-    "python.3.14.10.nupkg": {
-      "url": "https://api.nuget.org/v3-flatcontainer/python/3.14.10/python.3.14.10.nupkg"
+    "llama-b12774-bin-win-cpu-x64.zip": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-cpu-x64.zip",
+      "bytes": 25288075,
+      "sha256": "44b70b20f3374eec3d16a002beceefef33cc3565678caeb3eea5f6cacba61836"
+    },
+    "llama-b12774-bin-win-vulkan-x64.zip": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-vulkan-x64.zip",
+      "bytes": 39160850,
+      "sha256": "d29a16265d26ef7598209caaf1a544cbfa6abe2858c24b0ce4ae6bff87a76f22"
     }
   }
 }

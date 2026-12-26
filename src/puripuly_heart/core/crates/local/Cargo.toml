@@ -1,0 +1,33 @@
+[package]
+name = "puripuly-local"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-base.workspace = true
+puripuly-models.workspace = true
+puripuly-recognition.workspace = true
+bytemuck = "1"
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+unicode-normalization = "0.1"
+windows-registry = "0.6"
+
+[dev-dependencies]
+anyhow.workspace = true
+hound = "3.5"
+puripuly-network.workspace = true
+quint-connect = "=0.1.2"
+serde.workspace = true
+tempfile.workspace = true
+
+[[test]]
+name = "service"
+harness = false

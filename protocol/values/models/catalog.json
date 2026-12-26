@@ -1,0 +1,1190 @@
+{
+  "models": [
+    {
+      "id": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+      "folder": "cohere-transcribe-2.0-nano-q8-0-transcribe-cpu",
+      "files": [
+        {
+          "path": "cohere-transcribe-2.0-nano-Q8_0.gguf",
+          "bytes": 527797280,
+          "sha256": "2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89",
+          "urls": {
+            "huggingface": "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf",
+            "hf_mirror": "https://hf-mirror.com/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q8_0.gguf"
+          }
+        }
+      ],
+      "sources": [
+        [
+          null,
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "en",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ko",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ja",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ru",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh-CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh_CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          " ZH-cn ",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-Hant-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-TW",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ]
+      ],
+      "chosen": {
+        "huggingface": [
+          "huggingface"
+        ],
+        "modelscope": [],
+        "hf_mirror": [
+          "hf_mirror"
+        ]
+      }
+    },
+    {
+      "id": "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
+      "folder": "gigaam-v4-e2e-rnnt-q8-0-transcribe-cpu",
+      "files": [
+        {
+          "path": "gigaam-v4-e2e-rnnt-Q8_0.gguf",
+          "bytes": 255076352,
+          "sha256": "debd6179b9948beba5c60c0944285e577f732610dd50dee1233884e4b46e3e29",
+          "urls": {
+            "huggingface": "https://huggingface.co/handy-computer/gigaam-v4-e2e-rnnt-gguf/resolve/442d9ac7b0e71f6db48ad8021600a51bf48509c8/gigaam-v4-e2e-rnnt-Q8_0.gguf",
+            "hf_mirror": "https://hf-mirror.com/handy-computer/gigaam-v4-e2e-rnnt-gguf/resolve/442d9ac7b0e71f6db48ad8021600a51bf48509c8/gigaam-v4-e2e-rnnt-Q8_0.gguf"
+          }
+        }
+      ],
+      "sources": [
+        [
+          null,
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "en",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ko",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ja",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ru",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh-CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh_CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          " ZH-cn ",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-Hant-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-TW",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ]
+      ],
+      "chosen": {
+        "huggingface": [
+          "huggingface"
+        ],
+        "modelscope": [],
+        "hf_mirror": [
+          "hf_mirror"
+        ]
+      }
+    },
+    {
+      "id": "fun-asr-nano-2512-q8-0-transcribe-cpu",
+      "folder": "fun-asr-nano-2512-q8-0-transcribe-cpu",
+      "files": [
+        {
+          "path": "Fun-ASR-Nano-2512-Q8_0.gguf",
+          "bytes": 891271072,
+          "sha256": "ae53d84740fafc1ed5ab1703a3dde994926a2be3ea8bf0ec40588dfea44a245f",
+          "urls": {
+            "huggingface": "https://huggingface.co/handy-computer/fun-asr-nano-2512-gguf/resolve/3f66330195d91d51e9a70703bd21e570bdb19d75/Fun-ASR-Nano-2512-Q8_0.gguf",
+            "hf_mirror": "https://hf-mirror.com/handy-computer/fun-asr-nano-2512-gguf/resolve/3f66330195d91d51e9a70703bd21e570bdb19d75/Fun-ASR-Nano-2512-Q8_0.gguf"
+          }
+        }
+      ],
+      "sources": [
+        [
+          null,
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "en",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ko",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ja",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ru",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh-CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh_CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          " ZH-cn ",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-Hant-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-TW",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ]
+      ],
+      "chosen": {
+        "huggingface": [
+          "huggingface"
+        ],
+        "modelscope": [],
+        "hf_mirror": [
+          "hf_mirror"
+        ]
+      }
+    },
+    {
+      "id": "kanaria-v1.0-ja-q8",
+      "folder": "kanaria-v1.0-ja-q8",
+      "files": [
+        {
+          "path": "onnx/encoder.q8.onnx",
+          "bytes": 264416316,
+          "sha256": "462b7554baad4a64ec9272cfe5126904c296c5be7e6ca6ada9aa4709d33af115",
+          "urls": {
+            "huggingface": "https://huggingface.co/Parakeet-Inc/kanaria/resolve/ead5e7489283b69b7d3ee5657c41695cadeacaa4/onnx/v1_0/encoder.q8.onnx",
+            "hf_mirror": "https://hf-mirror.com/Parakeet-Inc/kanaria/resolve/ead5e7489283b69b7d3ee5657c41695cadeacaa4/onnx/v1_0/encoder.q8.onnx"
+          }
+        },
+        {
+          "path": "onnx/decoder.onnx",
+          "bytes": 11796276,
+          "sha256": "c707b1ec5a984187731492ffe7fdcf71d07c3100d00994df95407dd0814b456b",
+          "urls": {
+            "huggingface": "https://huggingface.co/Parakeet-Inc/kanaria/resolve/ead5e7489283b69b7d3ee5657c41695cadeacaa4/onnx/v1_0/decoder.onnx",
+            "hf_mirror": "https://hf-mirror.com/Parakeet-Inc/kanaria/resolve/ead5e7489283b69b7d3ee5657c41695cadeacaa4/onnx/v1_0/decoder.onnx"
+          }
+        },
+        {
+          "path": "onnx/joiner.onnx",
+          "bytes": 10748942,
+          "sha256": "d5adbd7cc44de800307c89b55dfc3f6aa7888b071c553e367618c563d5f9071e",
+          "urls": {
+            "huggingface": "https://huggingface.co/Parakeet-Inc/kanaria/resolve/ead5e7489283b69b7d3ee5657c41695cadeacaa4/onnx/v1_0/joiner.onnx",
+            "hf_mirror": "https://hf-mirror.com/Parakeet-Inc/kanaria/resolve/ead5e7489283b69b7d3ee5657c41695cadeacaa4/onnx/v1_0/joiner.onnx"
+          }
+        },
+        {
+          "path": "tokens.txt",
+          "bytes": 45861,
+          "sha256": "591d1ef10411dda0bda1d01c3d7f17d3e6b9bdf4127b617186fae724fd1ba254",
+          "urls": {
+            "huggingface": "https://huggingface.co/Parakeet-Inc/kanaria/resolve/ead5e7489283b69b7d3ee5657c41695cadeacaa4/onnx/v1_0/tokens.txt",
+            "hf_mirror": "https://hf-mirror.com/Parakeet-Inc/kanaria/resolve/ead5e7489283b69b7d3ee5657c41695cadeacaa4/onnx/v1_0/tokens.txt"
+          }
+        }
+      ],
+      "sources": [
+        [
+          null,
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "en",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ko",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ja",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ru",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh-CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh_CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          " ZH-cn ",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-Hant-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-TW",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ]
+      ],
+      "chosen": {
+        "huggingface": [
+          "huggingface"
+        ],
+        "modelscope": [],
+        "hf_mirror": [
+          "hf_mirror"
+        ]
+      }
+    },
+    {
+      "id": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+      "folder": "qwen3-asr-1.7b-q6-k-transcribe-vulkan",
+      "files": [
+        {
+          "path": "Qwen3-ASR-1.7B-Q6_K.gguf",
+          "bytes": 1692554208,
+          "sha256": "c75a961b7134a6c952d89797865cb0d0376876185aee04ef6d12c31c2952e4e1",
+          "urls": {
+            "huggingface": "https://huggingface.co/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/92282af1610a2db19d66f2bef1e260f5deca782d/Qwen3-ASR-1.7B-Q6_K.gguf",
+            "hf_mirror": "https://hf-mirror.com/handy-computer/Qwen3-ASR-1.7B-gguf/resolve/92282af1610a2db19d66f2bef1e260f5deca782d/Qwen3-ASR-1.7B-Q6_K.gguf"
+          }
+        }
+      ],
+      "sources": [
+        [
+          null,
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "en",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ko",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ja",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ru",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh-CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh_CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          " ZH-cn ",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-Hant-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-TW",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ]
+      ],
+      "chosen": {
+        "huggingface": [
+          "huggingface"
+        ],
+        "modelscope": [],
+        "hf_mirror": [
+          "hf_mirror"
+        ]
+      }
+    },
+    {
+      "id": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+      "folder": "cohere-transcribe-2.0-q6-k-transcribe-vulkan",
+      "files": [
+        {
+          "path": "cohere-transcribe-2.0-Q6_K.gguf",
+          "bytes": 1838045568,
+          "sha256": "917dce43b6fa76512bb33d1beb80b67e626e578b0fb7791639bf3de2ffb08f09",
+          "urls": {
+            "huggingface": "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q6_K.gguf",
+            "hf_mirror": "https://hf-mirror.com/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q6_K.gguf"
+          }
+        }
+      ],
+      "sources": [
+        [
+          null,
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "en",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ko",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ja",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ru",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh-CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh_CN",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          " ZH-cn ",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-Hant-HK",
+          [
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-TW",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh",
+          [
+            "huggingface",
+            "hf_mirror"
+          ]
+        ]
+      ],
+      "chosen": {
+        "huggingface": [
+          "huggingface"
+        ],
+        "modelscope": [],
+        "hf_mirror": [
+          "hf_mirror"
+        ]
+      }
+    },
+    {
+      "id": "gemma-4-e4b-it-qat-ud-q4-k-xl",
+      "folder": "gemma-4-e4b-it-qat-ud-q4-k-xl",
+      "files": [
+        {
+          "path": "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+          "bytes": 4215695776,
+          "sha256": "df0fd4ee07072c607c29a0a1cb4f98918426cca12f45a2776bdd6ee6d09a4de3",
+          "urls": {
+            "huggingface": "https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+            "hf_mirror": "https://hf-mirror.com/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+            "modelscope": "https://www.modelscope.cn/api/v1/models/unsloth/gemma-4-E4B-it-qat-GGUF/repo?Revision=b6fb3d3c190d41c1b92d6e9f1e03f34c5b49a134&FilePath=gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"
+          }
+        },
+        {
+          "path": "mtp-gemma-4-E4B-it.gguf",
+          "bytes": 59678016,
+          "sha256": "423074e537504b4f9ec5eafed5c639fac82c96631626efccacdd3c4039b20605",
+          "urls": {
+            "huggingface": "https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/mtp-gemma-4-E4B-it.gguf",
+            "hf_mirror": "https://hf-mirror.com/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/8c5a9e4fd5482e2be20fe0bf013b4c262a8f4265/mtp-gemma-4-E4B-it.gguf",
+            "modelscope": "https://www.modelscope.cn/api/v1/models/unsloth/gemma-4-E4B-it-qat-GGUF/repo?Revision=b6fb3d3c190d41c1b92d6e9f1e03f34c5b49a134&FilePath=mtp-gemma-4-E4B-it.gguf"
+          }
+        }
+      ],
+      "sources": [
+        [
+          null,
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "en",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ko",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ja",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ru",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh-CN",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh_CN",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          " ZH-cn ",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-HK",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-Hant-HK",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-TW",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ]
+      ],
+      "chosen": {
+        "huggingface": [
+          "huggingface"
+        ],
+        "modelscope": [
+          "modelscope"
+        ],
+        "hf_mirror": [
+          "hf_mirror"
+        ]
+      }
+    },
+    {
+      "id": "gemma-4-26b-a4b-it-qat-ud-q4-k-xl",
+      "folder": "gemma-4-26b-a4b-it-qat-ud-q4-k-xl",
+      "files": [
+        {
+          "path": "gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+          "bytes": 14249047104,
+          "sha256": "a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891",
+          "urls": {
+            "huggingface": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/7b92b5b28818151e8669af2e45e88d6086f490dd/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+            "hf_mirror": "https://hf-mirror.com/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/7b92b5b28818151e8669af2e45e88d6086f490dd/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+            "modelscope": "https://www.modelscope.cn/api/v1/models/unsloth/gemma-4-26B-A4B-it-qat-GGUF/repo?Revision=f5f82bed79bc0bc49b01e0e577bb3dc949ebc564&FilePath=gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf"
+          }
+        }
+      ],
+      "sources": [
+        [
+          null,
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "en",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ko",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ja",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "ru",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh-CN",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh_CN",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          " ZH-cn ",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-HK",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-Hant-HK",
+          [
+            "modelscope",
+            "hf_mirror",
+            "huggingface"
+          ]
+        ],
+        [
+          "zh-TW",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ],
+        [
+          "zh",
+          [
+            "huggingface",
+            "modelscope",
+            "hf_mirror"
+          ]
+        ]
+      ],
+      "chosen": {
+        "huggingface": [
+          "huggingface"
+        ],
+        "modelscope": [
+          "modelscope"
+        ],
+        "hf_mirror": [
+          "hf_mirror"
+        ]
+      }
+    }
+  ],
+  "runtimes": [
+    {
+      "folder": "transcribe.cpp-0.6.0",
+      "version": "12.9.79-cublas-12.9.2.10",
+      "tree_sha256": "a483fcd08fba42b44f9043ddbf92348963e17a0b960590c04a5c26fc7bc85a63",
+      "downloads": [
+        [
+          "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/transcribe_cpp_native_cu12-0.6.0-py3-none-win_amd64.whl",
+          260936395,
+          "7dc835d3bc2225746e726c6b5b9e71158e86276e80ee2fee93019363e07b7bbc"
+        ],
+        [
+          "https://files.pythonhosted.org/packages/59/df/e7c3a360be4f7b93cee39271b792669baeb3846c58a4df6dfcf187a7ffab/nvidia_cuda_runtime_cu12-12.9.79-py3-none-win_amd64.whl",
+          3591604,
+          "8e018af8fa02363876860388bd10ccb89eb9ab8fb0aa749aaf58430a9f7c4891"
+        ],
+        [
+          "https://files.pythonhosted.org/packages/20/e2/fc9a0e985249d873150276d5afb02e39a66817fedbf1a385724393e505ed/nvidia_cublas_cu12-12.9.2.10-py3-none-win_amd64.whl",
+          553162896,
+          "623f43027d40d44ceadf0043f002bd25cf353e8f13ce90b9a87057019f560661"
+        ]
+      ]
+    },
+    {
+      "folder": "llama.cpp-b12774",
+      "version": "13.5.0-win-x64",
+      "tree_sha256": "9b0d6fb55eaa540a23e8a8761b736b37ccc02ff9137acd050e79b6e86e5d28b2",
+      "downloads": [
+        [
+          "https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-cuda-13.5-x64.zip",
+          226955179,
+          "28ebbb62c43039b54e3e0b6da9c2cf869c5747ddb5731070684a2c5ec106638f"
+        ],
+        [
+          "https://github.com/ggml-org/llama.cpp/releases/download/b12774/cudart-llama-bin-win-cuda-13.5-x64.zip",
+          426314199,
+          "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"
+        ],
+        [
+          "https://files.pythonhosted.org/packages/9f/6c/241c5155199a6de55bad8862213ed64b487dc9526aae817e4af31afea1a4/nvidia_cuda_nvrtc-13.5.37-py3-none-win_amd64.whl",
+          49248991,
+          "e8e6c10b251385707ae3abd7b4ee118de6736fd7678d0f0f4eab4d759f679c21"
+        ]
+      ]
+    }
+  ],
+  "retired": [
+    {
+      "id": "gigaam-v3-e2e-ctc-q8-0-transcribe-cpu",
+      "engine": "transcribe.cpp-cpu",
+      "files": [
+        [
+          "gigaam-v3-e2e-ctc-Q8_0.gguf",
+          272151136,
+          "9ccce4750dc813a493d96ca15ee251712bedec15ac9a02fa3d2bd732f08ae5eb"
+        ]
+      ]
+    },
+    {
+      "id": "granite-speech-5.0-470m-turboctc-multilingual-q8-0-transcribe-cpu",
+      "engine": "transcribe.cpp-cpu",
+      "files": [
+        [
+          "granite-speech-5.0-470m-turboctc-multilingual-Q8_0.gguf",
+          505663136,
+          "f3efdc05b85b3a764bb5bb7022e69f61cafcecc11605c881c6396a6ed07ec91b"
+        ]
+      ]
+    },
+    {
+      "id": "fun-asr-mlt-nano-2512-q8-0-transcribe-cpu",
+      "engine": "transcribe.cpp-cpu",
+      "files": [
+        [
+          "Fun-ASR-MLT-Nano-2512-Q8_0.gguf",
+          891271392,
+          "419d350b220d5a1d398740ec1511c8ea751517f2157043a73a399b76b60f21e4"
+        ]
+      ]
+    },
+    {
+      "id": "orukeet-q8-0-transcribe-cpu",
+      "engine": "transcribe.cpp-cpu",
+      "files": [
+        [
+          "transcribe-cpp/orukeet-Q8_0.gguf",
+          739508608,
+          "cad2f52ac91cad829279422301989687c2cf02e19157352ed25ea501b90dbb7e"
+        ]
+      ]
+    },
+    {
+      "id": "qwen3-asr-0.6b-int8-sherpa",
+      "engine": "sherpa-onnx",
+      "files": [
+        [
+          "conv_frontend.onnx",
+          44148281,
+          "d22dc4423e0940e49884e903d2ea2f7e5567c14fc1aed97e4e26d6b8f208ef9e"
+        ],
+        [
+          "decoder.int8.onnx",
+          755914231,
+          "4f6885be5959ae26af3089d38ee7972c5fafbeeb1cf8d5e76eab6d8b61ca5771"
+        ],
+        [
+          "encoder.int8.onnx",
+          182491662,
+          "60748d3e6744a57c9c91e1b17424a6c2990567e8adceb0783940c03ed98fa9d9"
+        ],
+        [
+          "tokenizer/merges.txt",
+          1671853,
+          "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+        ],
+        [
+          "tokenizer/tokenizer_config.json",
+          12487,
+          "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c"
+        ],
+        [
+          "tokenizer/vocab.json",
+          2776833,
+          "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+        ]
+      ]
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v3-int8-sherpa",
+      "engine": "sherpa-onnx",
+      "files": [
+        [
+          "decoder.int8.onnx",
+          11845275,
+          "179e50c43d1a9de79c8a24149a2f9bac6eb5981823f2a2ed88d655b24248db4e"
+        ],
+        [
+          "encoder.int8.onnx",
+          652184281,
+          "acfc2b4456377e15d04f0243af540b7fe7c992f8d898d751cf134c3a55fd2247"
+        ],
+        [
+          "joiner.int8.onnx",
+          6355277,
+          "3164c13fc2821009440d20fcb5fdc78bff28b4db2f8d0f0b329101719c0948b3"
+        ],
+        [
+          "tokens.txt",
+          93939,
+          "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"
+        ]
+      ]
+    },
+    {
+      "id": "parakeet-tdt-ctc-0.6b-ja-int8-sherpa",
+      "engine": "sherpa-onnx",
+      "files": [
+        [
+          "model.int8.onnx",
+          655542604,
+          "3addd00ef5bd1742078389e540b77394e4a508bdf2f4c9ad1b4a76d93e76598e"
+        ],
+        [
+          "tokens.txt",
+          28557,
+          "732f64c53909f2620c713f4106b487d92e6f54a6915b3cd3d1dbd32f9f4f392a"
+        ]
+      ]
+    },
+    {
+      "id": "gemma-4-12b-it-qat-ud-q4-k-xl",
+      "engine": "",
+      "files": [
+        [
+          "gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",
+          0,
+          ""
+        ]
+      ]
+    }
+  ]
+}

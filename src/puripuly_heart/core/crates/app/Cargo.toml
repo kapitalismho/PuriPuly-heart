@@ -1,0 +1,68 @@
+[package]
+name = "puripuly-heart-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "PuriPulyHeartCore"
+path = "src/main.rs"
+
+[[bin]]
+name = "puripuly"
+path = "src/puripuly.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+puripuly-base.workspace = true
+puripuly-messages.workspace = true
+puripuly-settings.workspace = true
+puripuly-secrets.workspace = true
+puripuly-translation.workspace = true
+puripuly-conversation.workspace = true
+puripuly-listening.workspace = true
+puripuly-audio.workspace = true
+puripuly-speech.workspace = true
+puripuly-models.workspace = true
+puripuly-local.workspace = true
+puripuly-gemma.workspace = true
+puripuly-captions.workspace = true
+puripuly-vrchat.workspace = true
+puripuly-readings.workspace = true
+puripuly-host.workspace = true
+puripuly-view.workspace = true
+puripuly-catalog.workspace = true
+puripuly-control.workspace = true
+puripuly-accounts.workspace = true
+puripuly-signin.workspace = true
+puripuly-network.workspace = true
+puripuly-relay.workspace = true
+puripuly-puri.workspace = true
+puripuly-rehearse.workspace = true
+puripuly-photo.workspace = true
+puripuly-translate-photo.workspace = true
+puripuly-scene.workspace = true
+puripuly-voice.workspace = true
+puripuly-link.workspace = true
+puripuly-helpers.workspace = true
+puripuly-cli.workspace = true
+puripuly-recognize.workspace = true
+clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
+log.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+tempfile.workspace = true
+windows = { workspace = true, features = ["Win32_System_LibraryLoader", "Win32_System_Memory"] }
+
+[[test]]
+name = "demand"
+harness = false

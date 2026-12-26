@@ -1,0 +1,14 @@
+[
+{"time_left": null, "ms": 0},
+{"time_left": "", "ms": 0},
+{"time_left": "0s", "ms": 0},
+{"time_left": "10s", "ms": 10000},
+{"time_left": "1.5s", "ms": 1500},
+{"time_left": "0.25s", "ms": 250},
+{"time_left": "75s", "ms": 60000},
+{"time_left": "-3s", "ms": 0},
+{"time_left": "nan s", "ms": 0},
+{"time_left": "infs", "ms": 0},
+{"time_left": "10", "ms": 0},
+{"time_left": "xs", "ms": 0}
+]

@@ -4,45 +4,27 @@ import asyncio
 import json
 import os
 import subprocess
+import tempfile
 import threading
-import time
 import unicodedata
 from collections import deque
 from contextlib import suppress
-from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict
 from pathlib import Path
-from uuid import uuid4
 
 import numpy as np
 import psutil
 
-from puripuly_heart.app.adapters.asr_worker_process import DefaultASRWorkerProcessFactory
-from puripuly_heart.core.asr_worker import ASRWorkerRequestError
-from puripuly_heart.core.audio.ownership import AudioSegmentIdentity, AudioSegmentSettingsSnapshot
-from puripuly_heart.core.owned_thread import run_owned_thread_call
-from puripuly_heart.core.runtime.gpu_asr import GpuASRDecodeDropped, SharedGpuASRRuntime
-from puripuly_heart.core.stt.backend import (
-    STTProviderTurnIdentity,
-    STTProviderTurnRequest,
-    STTProviderTurnTerminal,
-    STTSessionProjection,
-)
-from puripuly_heart.core.windows_process_ownership import WindowsKillOnCloseProcessJob
-from puripuly_heart.providers.stt.local_cpp import LocalCppSTTBackend
-from puripuly_heart.providers.stt.local_cpu import create_local_cpu_backend
-from puripuly_heart.providers.stt.local_gpu import LocalGpuSTTBackend
-from puripuly_heart.providers.stt.local_session import (
-    LocalOfflineSTTBackend,
-    LocalOfflineSTTSession,
-)
-
 if __package__:
+    from .core import Core, CoreError, CoreTimeout, kill_tree
     from .resources import native_modules, sha256
     from .runtime_contract import WORKER_ADAPTERS, WORKER_PROTOCOL, runtime_evidence
+    from .speech_server import SpeechServer, WorkerResult, samples
 else:
+    from core import Core, CoreError, CoreTimeout, kill_tree
     from resources import native_modules, sha256
     from runtime_contract import WORKER_ADAPTERS, WORKER_PROTOCOL, runtime_evidence
+    from speech_server import SpeechServer, WorkerResult, samples
 
 BENCHMARK = Path(__file__).resolve().parent
 ROOT = BENCHMARK.parents[1]
@@ -56,151 +38,12 @@ THREAD_ENVIRONMENT_NAMES = (
 )
 
 
-def record_native(row, result):
-    row.update(
-        native=asdict(result), raw_text=result.text, detected_language=result.detected_language
-    )
-
-
-def record_native_error(row, error):
-    row["native_error"] = {"code": error.code, **error.fields}
-
-
-_gpu_row = ContextVar("benchmark_gpu_turn")
-
-
-class ObservedGpuRuntime(SharedGpuASRRuntime):
-    async def submit_pcm16(self, *args, **kwargs):
-        row = _gpu_row.get()
-        try:
-            result = await super().submit_pcm16(*args, **kwargs)
-        except ASRWorkerRequestError as error:
-            record_native_error(row, error)
-            raise
-        except GpuASRDecodeDropped as error:
-            if isinstance(error.__cause__, ASRWorkerRequestError):
-                record_native_error(row, error.__cause__)
-            raise
-        record_native(row, result)
-        return result
-
-
-def turn_request(channel, provider, language, epoch, order, utterance):
-    identity = STTProviderTurnIdentity(
-        AudioSegmentIdentity(1, order, utterance, 1), epoch, f"{channel}-{utterance}"
-    )
-    settings = AudioSegmentSettingsSnapshot(
-        provider,
-        (provider,),
-        (provider,),
-        "microphone" if channel == "self" else "loopback",
-        language,
-        (language,),
-        16000,
-        0.3,
-        500,
-        500,
-        0.2,
-    )
-    return STTProviderTurnRequest(identity, settings, channel=channel)
-
-
-async def seal(session, identity, row, reason, trailing_ms):
-    token = _gpu_row.set(row)
-    try:
-        await session.seal_turn(
-            identity,
-            sealed_content_ranges=(),
-            seal_reason=reason,
-            observed_trailing_silence_ms=trailing_ms,
-        )
-    finally:
-        _gpu_row.reset(token)
-
-
-class ObservedClient:
-    def __init__(self, client, owner):
-        self.client = client
-        self.owner = owner
-
-    def __getattr__(self, name):
-        return getattr(self.client, name)
-
-    async def activate(self, **kwargs):
-        result = await self.client.activate(**kwargs)
-        self.owner.activation = asdict(result)
-        self.owner.activation_generation += 1
-        return result
-
-    async def transcribe(self, **kwargs):
-        if self.owner.on_dispatch is not None:
-            self.owner.on_dispatch(kwargs["channel"])
-        self.owner.last_native = None
-        result = await self.client.transcribe(**kwargs)
-        self.owner.last_native = result
-        if self.owner.suppress_marker and "<|nospeech|>" in result.text:
-            remainder = result.text.replace("<|nospeech|>", "")
-            if all(
-                char.isspace() or unicodedata.category(char).startswith("P") for char in remainder
-            ):
-                return replace(result, text="")
-        return result
-
-
-class ObservedFactory:
-    def __init__(self, worker: Path | None, *, suppress_marker: bool = False):
-        self.suppress_marker = suppress_marker
-        self.factory = (
-            DefaultASRWorkerProcessFactory(executable_path=worker) if worker is not None else None
-        )
-        self.activation = None
-        self.activation_generation = 0
-        self.validated_runtime = None
-        self.on_dispatch = None
-        self.last_native = None
-        self.worker_pid = None
-
-    def __getattr__(self, name):
-        if name == "factory":
-            raise AttributeError(name)
-        factory = object.__getattribute__(self, "factory")
-        if factory is None:
-            raise AttributeError(name)
-        return getattr(factory, name)
-
-    async def start(self, **kwargs):
-        if self.factory is None:
-            raise RuntimeError("ASR worker executable is not configured")
-        return ObservedClient(await self.factory.start(**kwargs), self)
-
-
-@dataclass(slots=True, kw_only=True)
-class ExplicitGGUFBackend(LocalCppSTTBackend):
-    gguf_path: Path
-
-    def _validate_runtime_assets(self) -> None:
-        if not self.gguf_path.is_file():
-            raise FileNotFoundError(self.gguf_path)
-
-    def _resolve_model_path(self) -> Path:
-        return self.gguf_path
-
-
 class WorkerError(RuntimeError):
     pass
 
 
 class WorkerRecognitionError(WorkerError):
     pass
-
-
-@dataclass(frozen=True, slots=True)
-class WorkerResult:
-    text: str
-    decode_seconds: float
-    token_count: int | None = None
-    detected_language: str | None = None
-    stream: dict | None = None
 
 
 def isolated_environment(extra=None):
@@ -277,28 +120,10 @@ class WorkerClient:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         self.hints = tuple(hints)
-        self.job = None
-        if os.name == "nt":
-            try:
-                self.job = WindowsKillOnCloseProcessJob()
-                self._contain(self.pid)
-                with suppress(psutil.NoSuchProcess):
-                    for child in psutil.Process(self.pid).children(recursive=True):
-                        self._contain(child.pid)
-            except BaseException:
-                self.terminate()
-                self.process.stdin.close()
-                self.process.stdout.close()
-                self.process.stderr.close()
-                raise
         self.stderr = deque(maxlen=40)
         self._stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
         self._stderr_thread.start()
         self.next_id = 0
-
-    def _contain(self, pid):
-        if self.job is not None and not self.job.assign(pid) and psutil.pid_exists(pid):
-            raise WorkerError(f"Worker process containment failed: {self.job.failure_reason}")
 
     async def call(self, operation, *args):
         task = asyncio.create_task(asyncio.to_thread(operation, *args))
@@ -392,11 +217,7 @@ class WorkerClient:
         return self._request("stream_finish", samples, stream=key)
 
     def terminate(self):
-        if self.job is not None:
-            self.job.close()
-        if self.process.poll() is None:
-            self.process.kill()
-        self.process.wait(timeout=2)
+        kill_tree(self.process)
 
     def close(self, *, abort=False):
         if abort:
@@ -408,8 +229,6 @@ class WorkerClient:
             self.process.wait(timeout=0.25)
         except subprocess.TimeoutExpired:
             self.terminate()
-        if self.job is not None:
-            self.job.close()
         if self.process.stdout is not None:
             self.process.stdout.close()
         self._stderr_thread.join(timeout=1)
@@ -418,20 +237,44 @@ class WorkerClient:
         return self.process.returncode
 
 
-@dataclass(slots=True, kw_only=True)
-class WorkerBackend(LocalOfflineSTTBackend):
-    command: tuple[object, ...]
-    environment: dict[str, str]
-    required_files: tuple[Path, ...]
-    config: dict
-    request_timeout_s: float
-    observer: ObservedFactory
-    hints: tuple[dict, ...] = ()
+class ResidentWorker:
+    """A benchmark recognizer in its own process, started again after it failed."""
 
-    def _validate_runtime_assets(self) -> None:
-        for path in self.required_files:
-            if not path.is_file():
-                raise FileNotFoundError(path)
+    def __init__(self, config, command, required_files, timeout, hints=()):
+        self.config = config
+        self.command = tuple(command)
+        self.required_files = tuple(required_files)
+        self.timeout = timeout
+        self.hints = tuple(hints)
+        self.activation = None
+        self.activation_generation = 0
+        self.validated_runtime = None
+        self.worker_pid = None
+        self._client = None
+        self._lock = threading.RLock()
+
+    @property
+    def loaded(self):
+        return self._client is not None
+
+    def _within(self, client, operation, *args):
+        """Run a blocking pipe operation; a worker that takes too long is ended."""
+        late = threading.Event()
+
+        def end():
+            late.set()
+            client.terminate()
+
+        timer = threading.Timer(self.timeout, end)
+        timer.start()
+        try:
+            return operation(*args)
+        except WorkerError:
+            if late.is_set():
+                raise TimeoutError("the worker did not answer in time") from None
+            raise
+        finally:
+            timer.cancel()
 
     def _runtime_evidence(self, client, ready):
         pid = ready.get("pid")
@@ -441,8 +284,7 @@ class WorkerBackend(LocalOfflineSTTBackend):
         ):
             raise WorkerError("Recognizer PID does not belong to the worker launch")
         executable = Path(psutil.Process(pid).exe())
-        worker = self.config["worker"]
-        if worker["kind"] == "native":
+        if self.config["worker"]["kind"] == "native":
             if executable.resolve() != Path(self.command[0]).resolve():
                 raise WorkerError("Loaded worker executable differs from the requested worker")
             paths = {"worker": executable}
@@ -455,185 +297,68 @@ class WorkerBackend(LocalOfflineSTTBackend):
         modules = native_modules(pid, patterns=("onnxruntime", "sherpa", "python3", "numpy"))
         return runtime_evidence(self.config, ready, build, modules)
 
-    async def _load_resource(self) -> object:
-        client = WorkerClient(self.command, self.environment, self.hints)
-        try:
-            async with asyncio.timeout(self.request_timeout_s):
-                ready = await client.call(client.read_ready)
-                verified = await client.call(self._runtime_evidence, client, ready)
-            previous = self.observer.validated_runtime
-            if previous and previous["fingerprint"] != verified["fingerprint"]:
-                raise WorkerError(
-                    f"Recognizer runtime fingerprint changed on reload: "
-                    f"{previous['fingerprint']} -> {verified['fingerprint']}"
-                )
-        except BaseException:
-            await run_owned_thread_call(lambda: client.close(abort=True))
-            raise
-        self.observer.activation = {**ready, "launcher_pid": client.pid}
-        self.observer.validated_runtime = verified
-        self.observer.activation_generation += 1
-        self.observer.worker_pid = ready["pid"]
-        return client
-
-    async def _close_resource(self, resource: object) -> None:
-        self.observer.worker_pid = None
-        await run_owned_thread_call(resource.close)
-
-    async def _decode_owned(self, samples_f32: np.ndarray) -> str:
-        self.observer.last_native = None
-        recognizer = await self._ensure_recognizer()
-        if self._closed:
-            raise RuntimeError("Local STT backend is closed")
-        try:
-            async with asyncio.timeout(self.request_timeout_s):
-                result = await recognizer.call(recognizer.recognize, samples_f32)
-        except asyncio.CancelledError, Exception:
-            self._failed_recognizer = True
-            await run_owned_thread_call(lambda: recognizer.close(abort=True))
-            self._recognizer = None
-            self.observer.worker_pid = None
-            raise
-        self.observer.last_native = result
-        return result.text.strip()
-
-
-@dataclass(slots=True)
-class StreamingWorkerSession(LocalOfflineSTTSession):
-    """App local session whose turn audio also feeds a worker stream as it arrives.
-
-    Turn buffering, sealing, the FIFO decode queue, TTL and terminals stay the app's;
-    the decode run at seal only finishes the turn's stream in the worker.
-    """
-
-    _stream_key: int | None = field(init=False, default=None, repr=False)
-
-    async def begin_turn(self, request: STTProviderTurnRequest) -> None:
-        await LocalOfflineSTTSession.begin_turn(self, request)
-        self._stream_key = self.backend.open_stream()
-
-    async def send_turn_audio(
-        self, identity, pcm16le, *, payload_sequence, source_ranges, context_only
-    ) -> None:
-        await LocalOfflineSTTSession.send_turn_audio(
-            self,
-            identity,
-            pcm16le,
-            payload_sequence=payload_sequence,
-            source_ranges=source_ranges,
-            context_only=context_only,
-        )
-        self.backend.push_stream(self._stream_key, pcm16le)
-
-    async def seal_turn(self, identity, **kwargs) -> None:
-        self.backend.seal_stream(self._stream_key)
-        self._stream_key = None
-        await LocalOfflineSTTSession.seal_turn(self, identity, **kwargs)
-
-
-@dataclass(slots=True, kw_only=True)
-class StreamingWorkerBackend(WorkerBackend):
-    """Worker backend that streams turn audio during speech (``stream_push``) and
-    finishes the stream when the app decodes the sealed turn (``stream_finish``)."""
-
-    stream_records: dict = field(default_factory=dict)
-    _next_key: int = field(init=False, default=0)
-    _sealed: deque = field(init=False, default_factory=deque)
-    _operations: asyncio.Queue | None = field(init=False, default=None)
-    _pump: asyncio.Task | None = field(init=False, default=None)
-
-    async def open_session(self, *, projection):
-        await self._ensure_recognizer()
-        if self._closed:
-            raise RuntimeError("Local STT backend is closed")
-        session = StreamingWorkerSession(
-            backend=self, decode_start_after=self._session_handoff_tail, projection=projection
-        )
-        self._session_handoff_tail = session.handoff_complete_event
-        return session
-
-    def _submit(self, operation):
-        if self._operations is None:
-            self._operations = asyncio.Queue()
-            self._pump = asyncio.create_task(self._run_operations())
-        self._operations.put_nowait(operation)
-
-    async def _run_operations(self):
-        while True:
-            kind, key, samples, future = await self._operations.get()
-            record = self.stream_records[key]
+    def load(self):
+        with self._lock:
+            if self._client is not None:
+                return
+            for path in self.required_files:
+                if not path.is_file():
+                    raise FileNotFoundError(path)
+            environment = isolated_environment(self.config["worker"].get("env"))
+            client = WorkerClient(self.command, environment, self.hints)
             try:
-                recognizer = await self._ensure_recognizer()
-                if kind == "push":
-                    message = await recognizer.call(recognizer.stream_push, key, samples)
-                    record["push_steps"] += message["steps"]
-                    record["push_step_ms"] += message["step_ms"]
-                    record["last_push_done_s"] = time.perf_counter()
-                else:
-                    record["finish_started_s"] = time.perf_counter()
-                    message = await recognizer.call(recognizer.stream_finish, key, samples)
-                    record.update(
-                        finish_steps=message["steps"],
-                        finish_step_ms=message["step_ms"],
-                        flush_ms=message["flush_ms"],
-                        finish_recognize_ms=message["recognize_ms"],
-                        text=message["text"],
+                ready = self._within(client, client.read_ready)
+                verified = self._runtime_evidence(client, ready)
+                previous = self.validated_runtime
+                if previous and previous["fingerprint"] != verified["fingerprint"]:
+                    raise WorkerError(
+                        f"Recognizer runtime fingerprint changed on reload: "
+                        f"{previous['fingerprint']} -> {verified['fingerprint']}"
                     )
-                    future.set_result(message)
-            except BaseException as error:
-                if future is not None and not future.done():
-                    future.set_exception(error)
-                if isinstance(error, asyncio.CancelledError):
-                    raise
+            except BaseException:
+                client.close(abort=True)
+                raise
+            self._client = client
+            self.activation = {**ready, "launcher_pid": client.pid}
+            self.validated_runtime = verified
+            self.activation_generation += 1
+            self.worker_pid = ready["pid"]
 
-    def open_stream(self):
-        self._next_key += 1
-        self.stream_records[self._next_key] = {
-            "push_steps": 0,
-            "push_step_ms": 0.0,
-            "pushed_samples": 0,
-        }
-        return self._next_key
+    def _ask(self, kind, *args):
+        with self._lock:
+            self.load()
+            client = self._client
+            try:
+                return self._within(client, getattr(client, kind), *args)
+            except Exception:
+                self._client = self.worker_pid = None
+                client.close(abort=True)
+                raise
 
-    def push_stream(self, key, pcm16le):
-        samples = np.frombuffer(pcm16le, dtype="<i2").astype(np.float32) / 32768.0
-        self.stream_records[key]["pushed_samples"] += samples.size
-        self._submit(("push", key, samples, None))
+    def recognize(self, samples):
+        return self._ask("recognize", samples)
 
-    def seal_stream(self, key):
-        self.stream_records[key]["sealed_s"] = time.perf_counter()
-        self._sealed.append(key)
+    def stream_push(self, key, samples):
+        return self._ask("stream_push", key, samples)
 
-    async def _decode_owned(self, samples_f32: np.ndarray) -> str:
-        if not self._sealed:
-            return await WorkerBackend._decode_owned(self, samples_f32)
-        key = self._sealed.popleft()
-        future = asyncio.get_running_loop().create_future()
-        self._submit(("finish", key, np.empty((0,), dtype=np.float32), future))
-        try:
-            async with asyncio.timeout(self.request_timeout_s):
-                message = await future
-        except asyncio.CancelledError, Exception:
-            self._failed_recognizer = True
-            raise
-        self.observer.last_native = WorkerResult(
-            text=message["text"],
-            decode_seconds=message["recognize_ms"] / 1000,
-            stream=self.stream_records[key],
-        )
-        return message["text"].strip()
+    def stream_finish(self, key, samples):
+        return self._ask("stream_finish", key, samples)
 
-    async def close(self) -> None:
-        if self._pump is not None:
-            self._pump.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._pump
-            self._pump = None
-            self._operations = None
-        await WorkerBackend.close(self)
+    def close(self):
+        with self._lock:
+            client, self._client, self.worker_pid = self._client, None, None
+        if client is not None:
+            client.close()
 
 
 class ModelAdapter:
+    """One recognizer of the registry, resident while the benchmark runs.
+
+    The app's own recognizers, explicit GGUF files and cloud services run inside the app's core.
+    A benchmark-only worker decodes whole clips directly; when speech has to be cut out of a
+    longer recording it answers the core as a custom recognition server.
+    """
+
     def __init__(
         self,
         config,
@@ -645,193 +370,253 @@ class ModelAdapter:
         runtimes=None,
         timeout=60,
         hints=(),
+        channels=("self",),
+        core=None,
     ):
-        self.observed = ObservedFactory(
-            Path(worker) if worker is not None else None,
-            suppress_marker=config.get("suppress_nospeech_marker", False),
-        )
         self.gpu = config["adapter"] == "gpu"
         self.cloud = config["adapter"] == "cloud"
         self.language = language
-        self.gpu_events = []
-        if self.cloud:
-            from app_pipeline import gemini_api_key, gemini_backend
-
-            if config.get("provider") != "gemini_transcribe":
-                raise ValueError(f"Unsupported cloud provider: {config.get('provider')!r}")
-            self.backend = gemini_backend(
-                gemini_api_key(), language, [entry["surface"] for entry in hints]
-            )
-        elif config["adapter"] in WORKER_ADAPTERS:
+        self.timeout = timeout
+        self.channels = channels
+        self.suppress_marker = config.get("suppress_nospeech_marker", False)
+        self.worker = self.server = self._core = self._settings = None
+        self._executable = core
+        self._activation = None
+        self._generation = 0
+        self.language_hint = language
+        self._spoken = language
+        if config["adapter"] in WORKER_ADAPTERS:
             command, executables = worker_command(
                 config, model_root, app_root, runtimes or {}, hints
             )
-            files = []
-            for artifact in config["files"]:
-                root = app_root if artifact["root"] == "app" else model_root
-                files.append(root / artifact["path"])
-            backend_type = (
-                StreamingWorkerBackend if config["worker"].get("streaming") else WorkerBackend
+            files = [
+                (app_root if artifact["root"] == "app" else model_root) / artifact["path"]
+                for artifact in config["files"]
+            ]
+            self.worker = ResidentWorker(
+                config, command, (*map(Path, executables), *files), timeout, hints
             )
-            self.backend = backend_type(
-                model_dir=(
-                    (app_root if config["files"][0]["root"] == "app" else model_root)
-                    / config["worker"]["model_dir"]
-                ),
-                model_id=config.get("model_id", config["adapter"]),
-                provider_id=f"benchmark_{config['adapter']}",
-                stream_label="self",
-                command=tuple(command),
-                environment=isolated_environment(config["worker"].get("env")),
-                required_files=(
-                    *(Path(item) for item in executables),
-                    *files,
-                ),
-                config=config,
-                request_timeout_s=timeout,
-                active_decode_timeout_s=min(timeout, 30),
-                observer=self.observed,
-                hints=tuple(hints),
-            )
-        elif config["adapter"] == "app":
-            self.backend = create_local_cpu_backend(
-                config["model_id"],
-                model_root=app_root,
-                source_language=language,
-                sample_rate_hz=16000,
-                stream_label="self",
-                process_factory=self.observed,
-            )
-        elif config["adapter"] == "gguf":
-            self.backend = ExplicitGGUFBackend(
-                model_dir=model_root,
-                model_id=config.get("model_id", "experiment-explicit-gguf"),
-                provider_id="experiment_gguf",
-                stream_label="self",
-                process_factory=self.observed,
-                gguf_path=model_root / config["files"][0]["path"],
-                language_hint=language if config.get("language_hint") == "explicit" else None,
-            )
-        elif self.gpu:
-            self.runtime = ObservedGpuRuntime(
-                process_factory=self.observed, diagnostic_sink=self._observe_gpu
-            )
+            self.streaming = bool(config["worker"].get("streaming"))
+            self.language_hint = None
+            self.provider = f"benchmark_{config['adapter']}"
+            return
+        self.provider = config["provider"]
+        self._arguments = ["--provider", self.provider]
+        if self.cloud:
+            for entry in hints:
+                self._arguments += ["--word", entry["surface"]]
+        else:
+            if self.provider == "local_gigaam":
+                self.language_hint = None
+                if language not in ("en", "ru"):
+                    self._spoken = "en"
             artifact = config["files"][0]
             root = app_root if artifact["root"] == "app" else model_root
-            self.gpu_backends = {
-                channel: LocalGpuSTTBackend(
-                    runtime=self.runtime,
-                    channel=channel,
-                    model_path=root / artifact["path"],
-                    model_id=config["model_id"],
-                    device_id=f"vulkan:{device}",
-                    language_hint=language,
-                )
-                for channel in ("self", "peer")
-            }
-            self.backend = self.gpu_backends["self"]
-        else:
-            raise ValueError(f"Unknown adapter: {config['adapter']}")
-        self.provider = (
-            "gemini_transcribe"
-            if self.cloud
-            else self.backend.model_id if self.gpu else self.backend.provider_id
-        )
+            self._arguments += ["--model-file", root / artifact["path"], "--worker", worker]
+            if self.gpu and device != "auto":
+                self._arguments += ["--device", f"vulkan:{device}"]
+        self._arguments += ["--language", self._spoken]
 
-    def _observe_gpu(self, event):
-        if event.kind in {
-            "decode_timing",
-            "work_expired",
-            "decode_attempt",
-            "work_prestart_failed",
-        }:
-            self.gpu_events.append({"kind": event.kind, **event.fields})
+    @property
+    def activation(self):
+        return self.worker.activation if self.worker else self._activation
 
-    async def initialize(self):
-        if self.cloud:
-            if not await self.backend.verify_api_key(self.backend.api_key):
-                raise RuntimeError("Gemini API key verification failed")
-        elif self.gpu:
-            await self.backend.prepare()
-        else:
-            await self.backend._ensure_recognizer()
+    @property
+    def activation_generation(self):
+        return self.worker.activation_generation if self.worker else self._generation
+
+    @property
+    def validated_runtime(self):
+        return self.worker.validated_runtime if self.worker else None
+
+    @property
+    def worker_pid(self):
+        if self.worker:
+            return self.worker.worker_pid
+        return self._core.worker_pid() if self._core else None
+
+    def rules(self):
+        """How the app cuts each channel, as its core reported it."""
+        return self._open_core().rules
 
     @property
     def resident(self):
-        if self.cloud:
-            return True
-        if self.gpu:
-            return self.runtime.activation is not None
-        return self.backend.is_loaded and not self.backend._failed_recognizer
+        if self.worker:
+            return self.worker.loaded
+        return self._core is not None and self._core.alive
 
-    async def session(self, channel, epoch):
-        backend = self.gpu_backends[channel] if self.gpu else self.backend
-        return await backend.open_session(
-            projection=STTSessionProjection(mode="scoped", provider_epoch_id=epoch)
+    def _open_core(self):
+        if self._core is not None and self._core.alive:
+            return self._core
+        self._close_core()
+        self._core = Core(self._arguments, channels=self.channels, executable=self._executable)
+        try:
+            found = self._core.ready(max(self.timeout, 60))
+        except BaseException:
+            self._close_core()
+            raise
+        if self.worker is None:
+            self._activation = {
+                key: value
+                for key, value in found[self.channels[0]].items()
+                if key not in ("event", "at", "received")
+            }
+            self._generation += 1
+        return self._core
+
+    def _close_core(self):
+        core, self._core = self._core, None
+        if core is not None:
+            core.close()
+
+    def _serve_worker(self):
+        self.server = SpeechServer(self.worker, streaming=self.streaming)
+        self._settings = tempfile.TemporaryDirectory(prefix="puripuly-asr-benchmark-")
+        path = Path(self._settings.name) / "settings.json"
+        provider = "custom_realtime" if self.streaming else "custom_offline"
+        custom = {
+            "mode": "realtime" if self.streaming else "offline",
+            "endpoint": self.server.url,
+            "model": "benchmark",
+        }
+        stt = {"provider": provider, "custom": custom}
+        intent = {"stt": stt, "peer_stt": {"provider": provider}}
+        path.write_text(
+            json.dumps({"settings_version": 62, "intent": intent, "state": {}}), encoding="utf-8"
         )
+        self._arguments = ["--settings", path, "--language", self.language]
+
+    async def initialize(self):
+        await asyncio.to_thread(self.worker.load if self.worker else self._open_core)
+
+    async def listen(self, pcm):
+        """Play audio at 1x through the app's cutting and this recognizer."""
+        return await asyncio.to_thread(self._listen, pcm)
+
+    def _listen(self, pcm):
+        if self._spoken != self.language:
+            raise ValueError(f"The app cuts no {self.language} speech for {self.provider}")
+        if self.worker is None:
+            return self._open_core().play(pcm, real_time=True, timeout=self.timeout)
+        self.worker.load()
+        if self.server is None:
+            self._serve_worker()
+        self.server.records.clear()
+        run = self._open_core().play(pcm, real_time=True, timeout=self.timeout)
+        ended = [segment for segment in run.segments if segment["end_s"] is not None]
+        for segment, record in zip(ended, self.server.records):
+            segment["record"] = record
+        return run
 
     async def decode(self, pcm, row):
         if self.cloud:
-            from app_pipeline import run_pipeline
-
-            samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
-            observed = await run_pipeline(self, samples, language=self.language)
-            row["pipeline"] = observed
-            row["raw_text"] = observed["raw_text"]
-            row["app_outcome"] = "final" if observed["text"] else "empty"
-            ends = [u["received_s"] for u in observed["recognizer_units"]]
-            row["input_end_to_last_unit_ms"] = (
-                (max(ends) - observed["input_end_s"]) * 1000 if ends else None
-            )
-            if observed["failures"]:
-                raise RuntimeError(f"Gemini pipeline failures: {observed['failures']}")
-            return observed["text"]
-        if not self.gpu:
-            self.observed.last_native = None
-            try:
-                text = await self.backend.decode_pcm16le(pcm)
-            except ASRWorkerRequestError as error:
-                record_native_error(row, error)
-                raise
-            if self.observed.last_native is not None:
-                record_native(row, self.observed.last_native)
+            return await self._decode_cloud(pcm, row)
+        if self.worker:
+            result = await asyncio.to_thread(self.worker.recognize, samples(pcm))
+            text = result.text.strip()
+            record_worker(row, result)
             row["app_outcome"] = "final" if text else "empty"
             return text
-        self.gpu_events.clear()
-        utterance = uuid4()
-        epoch = utterance.hex
-        request = turn_request("self", self.provider, self.language, epoch, 1, utterance)
-        session = await self.session("self", epoch)
         try:
-            await session.begin_turn(request)
-            await session.send_turn_audio(
-                request.identity, pcm, payload_sequence=1, source_ranges=(), context_only=False
+            run = await asyncio.to_thread(
+                lambda: self._open_core().play(pcm, whole=True, timeout=self.timeout)
             )
-            await seal(session, request.identity, row, "source_eof", None)
-            async for event in session.turn_events():
-                if isinstance(event, STTProviderTurnTerminal):
-                    row["app_outcome"] = event.outcome
-                    if event.outcome not in ("final", "empty", "suppressed"):
-                        row["status"] = (
-                            "timeout"
-                            if event.failure_reason == "local_decode_timeout"
-                            else event.outcome
-                        )
-                        row["error"] = event.failure_reason
-                    return event.text
-            raise RuntimeError("GPU session ended without a terminal event")
-        finally:
-            await session.close()
-            row["gpu_queue_events"] = list(self.gpu_events)
+        except CoreTimeout:
+            self._close_core()
+            raise
+        if run.failure:
+            raise CoreError(run.failure)
+        segment = run.find(self.channels[0], 1)
+        if self.gpu:
+            row["gpu_queue_events"] = gpu_events(run)
+        row["app_outcome"] = segment["outcome"]
+        record_core(row, segment)
+        if segment["outcome"] not in ("final", "empty", "suppressed"):
+            failure = segment["failure"] or {}
+            row["status"] = "timeout" if failure.get("category") == "timeout" else "failed"
+            row["error"] = failure.get("code") or segment["outcome"]
+        return self.shown_text(segment["text"])
+
+    def shown_text(self, text):
+        remainder = text.replace("<|nospeech|>", "")
+        if self.suppress_marker and remainder != text:
+            if all(char.isspace() or unicodedata.category(char)[0] == "P" for char in remainder):
+                return ""
+        return text
+
+    async def _decode_cloud(self, pcm, row):
+        from app_pipeline import run_pipeline
+
+        observed = await run_pipeline(self, samples(pcm))
+        row["pipeline"] = observed
+        row["raw_text"] = observed["raw_text"]
+        row["app_outcome"] = "final" if observed["text"] else "empty"
+        ends = [unit["received_s"] for unit in observed["recognizer_units"]]
+        row["input_end_to_last_unit_ms"] = (
+            (max(ends) - observed["input_end_s"]) * 1000 if ends else None
+        )
+        if observed["failures"]:
+            raise RuntimeError(f"Cloud recognition failures: {observed['failures']}")
+        return observed["text"]
 
     async def close(self):
-        if self.cloud:
-            await self.backend.close()
-        elif self.gpu:
-            try:
-                for backend in self.gpu_backends.values():
-                    await backend.close()
-            finally:
-                await self.runtime.close()
-        else:
-            await self.backend.close()
+        await asyncio.to_thread(self._close)
+
+    def _close(self):
+        self._close_core()
+        if self.server is not None:
+            self.server.close()
+        if self._settings is not None:
+            self._settings.cleanup()
+        if self.worker is not None:
+            self.worker.close()
+
+
+def record_worker(row, result):
+    row.update(
+        native=asdict(result), raw_text=result.text, detected_language=result.detected_language
+    )
+
+
+def record_core(row, segment):
+    """The native worker's own numbers; text the app withheld is not observable."""
+    failure = segment.get("failure")
+    if failure and "native_classification" in failure["fields"]:
+        row["native_error"] = {"code": failure["code"], **failure["fields"]}
+    decodes = [decode for decode in segment["decodes"] if decode["worker_ms"] is not None]
+    if not decodes or segment["outcome"] not in ("final", "empty"):
+        return
+    seconds = decodes[-1]["worker_ms"] / 1000
+    audio = segment["end_s"] - segment["start_s"]
+    row.update(
+        native={
+            "text": segment["text"],
+            "detected_language": segment["language"],
+            "audio_seconds": audio,
+            "decode_seconds": seconds,
+            "rtf": seconds / audio if audio else None,
+        },
+        raw_text=segment["text"],
+        detected_language=segment["language"],
+    )
+
+
+def gpu_events(run):
+    events = []
+    for decode in run.decodes:
+        events.append(
+            {
+                "kind": "decode_timing",
+                "channel": decode["channel"],
+                "gpu_queue_wait_seconds": decode["queue_ms"] / 1000,
+            }
+        )
+        attempt = {
+            "kind": "decode_attempt",
+            "channel": decode["channel"],
+            "result": decode["result"],
+        }
+        if decode["worker_ms"] is not None:
+            attempt["decode_seconds"] = decode["worker_ms"] / 1000
+        events.append(attempt)
+    return events

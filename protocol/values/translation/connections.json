@@ -1,0 +1,46 @@
+{
+"base_urls": [
+["http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/v1"],
+[" HTTP://Localhost:8000/v1/// ", "http://Localhost:8000/v1"],
+["https://example.com", "https://example.com"],
+["https://example.com/", "https://example.com"],
+["http://[::1]:8080/v1", "http://[::1]:8080/v1"],
+["http://host/v1?x=1", null],
+["http://host/v1#x", null],
+["http://user:pass@host/v1", null],
+["http://@host/v1", null],
+["ftp://host/v1", null],
+["host:8000", null],
+["http:///v1", null],
+["http://host:port/v1", null],
+["http://한국.example/v1", "http://한국.example/v1"],
+["", null]
+],
+"api_hosts": [
+["", {"beijing": "", "singapore": ""}],
+["  ", {"beijing": "", "singapore": ""}],
+["my-space.cn-beijing.maas.aliyuncs.com", {"beijing": "my-space.cn-beijing.maas.aliyuncs.com", "singapore": null}],
+["MY.cn-beijing.maas.aliyuncs.com", {"beijing": "my.cn-beijing.maas.aliyuncs.com", "singapore": null}],
+["https://my-space.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", {"beijing": null, "singapore": "my-space.ap-southeast-1.maas.aliyuncs.com"}],
+["https://my-space.ap-southeast-1.maas.aliyuncs.com/api/v1", {"beijing": null, "singapore": "my-space.ap-southeast-1.maas.aliyuncs.com"}],
+["https://my-space.ap-southeast-1.maas.aliyuncs.com/other", {"beijing": null, "singapore": null}],
+["https://my-space.ap-southeast-1.maas.aliyuncs.com/?x=1", {"beijing": null, "singapore": null}],
+["http://my-space.cn-beijing.maas.aliyuncs.com", {"beijing": null, "singapore": null}],
+["https://user@my-space.cn-beijing.maas.aliyuncs.com", {"beijing": null, "singapore": null}],
+["-my.cn-beijing.maas.aliyuncs.com", {"beijing": null, "singapore": null}],
+["a.b.cn-beijing.maas.aliyuncs.com", {"beijing": null, "singapore": null}],
+["dashscope.aliyuncs.com", {"beijing": null, "singapore": null}],
+["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.cn-beijing.maas.aliyuncs.com", {"beijing": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.cn-beijing.maas.aliyuncs.com", "singapore": null}],
+["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.cn-beijing.maas.aliyuncs.com", {"beijing": null, "singapore": null}]
+],
+"extra_fields": [
+["temperature", true],
+["model", false],
+["Messages", false],
+["api_key", false],
+["TOKEN", false],
+["max_tokens", false],
+["headers", false]
+],
+"languages": {"ko": "Korean", "ko-KR": "Korean", "zh-CN": "Chinese (Simplified)", "zh-TW": "Chinese (Traditional)", "zh-HK": "English", "pt-BR": "Portuguese", "EN-us": "English", "xx": "English", "": "English"}
+}

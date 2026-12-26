@@ -1,0 +1,159 @@
+{
+  "windows": [
+    {
+      "live": {
+        "self": [
+          {
+            "states": [
+              "active",
+              "complete"
+            ],
+            "source": {
+              "text": "오늘 저녁에 같이 놀래?",
+              "language": "ko"
+            },
+            "translations": [
+              {
+                "text": "Through ChatGPT.",
+                "language": "en"
+              }
+            ]
+          }
+        ]
+      },
+      "latest": "self",
+      "alerts": [],
+      "changed": {
+        "accounts.chatgpt.email": "stand-in@example.test",
+        "accounts.chatgpt.signed_in": true,
+        "accounts.managed.available": false,
+        "accounts.managed.provider": null,
+        "accounts.managed.remaining_visible": false,
+        "accounts.managed.selected": false,
+        "choices.photo.route.options.chatgpt.available": true,
+        "choices.photo.route.options.chatgpt.reason": null,
+        "choices.translation.connection.options.chatgpt.available": true,
+        "choices.translation.connection.options.chatgpt.selectable": true,
+        "choices.translation.connection.options.managed.available": null,
+        "choices.translation.connection.options.managed.reason": null,
+        "choices.translation.connection.options.managed.selectable": null,
+        "choices.translation.connection.options.official_byok.available": false,
+        "choices.translation.connection.options.official_byok.reason": {
+          "id": "availability.credential_missing",
+          "values": {
+            "scope": {
+              "id": "availability.scope.translation",
+              "values": {}
+            },
+            "provider": {
+              "id": "provider.openai",
+              "values": {}
+            }
+          }
+        },
+        "choices.translation.connection.options.official_byok.selectable": true,
+        "choices.translation.connection.options.openrouter_korea.available": null,
+        "choices.translation.connection.options.openrouter_korea.reason": null,
+        "choices.translation.connection.options.openrouter_korea.selectable": null,
+        "choices.translation.selection.options.gpt_6_luna.available": true,
+        "choices.translation.selection.options.gpt_6_luna.reason": null,
+        "dashboard.translation.message": null,
+        "dashboard.translation.needs": null,
+        "dashboard.translation.needs.id": null,
+        "dashboard.translation.needs.kind": null,
+        "dashboard.translation.on": true,
+        "dashboard.translation.state": "on",
+        "settings.values.translation.connection": "chatgpt",
+        "settings.values.translation.selection": "gpt_6_luna"
+      }
+    },
+    {
+      "live": {
+        "self": [
+          {
+            "states": [
+              "active",
+              "complete"
+            ],
+            "source": {
+              "text": "오늘 저녁에 같이 놀래?",
+              "language": "ko"
+            },
+            "translations": [
+              {
+                "text": "Through ChatGPT.",
+                "language": "en"
+              }
+            ]
+          },
+          {
+            "states": [
+              "active"
+            ],
+            "source": {
+              "text": "오늘 저녁에 같이 놀래?",
+              "language": "ko"
+            },
+            "translations": []
+          }
+        ]
+      },
+      "latest": "self",
+      "alerts": [
+        {
+          "message": {
+            "id": "provider.chatgpt.reauth_required",
+            "values": {
+              "category": "auth",
+              "operation": "refresh_rejected",
+              "provider": "chatgpt"
+            }
+          },
+          "tone": "error"
+        }
+      ],
+      "changed": {
+        "accounts.chatgpt.sign_in_required": true,
+        "accounts.chatgpt.signed_in": false,
+        "choices.photo.route.options.chatgpt.available": false,
+        "choices.photo.route.options.chatgpt.reason": {
+          "id": "availability.chatgpt_sign_in",
+          "values": {}
+        },
+        "choices.translation.connection.options.chatgpt.available": false,
+        "choices.translation.connection.options.chatgpt.reason": {
+          "id": "availability.chatgpt_sign_in",
+          "values": {
+            "scope": {
+              "id": "availability.scope.translation",
+              "values": {}
+            }
+          }
+        },
+        "choices.translation.selection.options.gpt_6_luna.available": false,
+        "choices.translation.selection.options.gpt_6_luna.reason": {
+          "id": "availability.chatgpt_sign_in",
+          "values": {
+            "scope": {
+              "id": "availability.scope.translation",
+              "values": {}
+            }
+          }
+        },
+        "dashboard.translation.message": {
+          "id": "availability.chatgpt_sign_in",
+          "values": {
+            "scope": {
+              "id": "availability.scope.translation",
+              "values": {}
+            }
+          }
+        },
+        "dashboard.translation.needs.id": "chatgpt",
+        "dashboard.translation.needs.kind": "account",
+        "dashboard.translation.on": true,
+        "dashboard.translation.state": "on"
+      }
+    }
+  ]
+}

@@ -12,6 +12,7 @@ import 'package:puripuly_client/captions/caption_column.dart';
 import 'package:puripuly_client/captions/caption_slot_view.dart';
 import 'package:puripuly_client/captions/plan.dart';
 import 'package:puripuly_client/captions/reading_text.dart';
+import 'package:puripuly_client/captions/renderer.dart' as wire;
 import 'package:puripuly_client/captions/scene.dart';
 import 'package:puripuly_client/core/protocol.dart';
 
@@ -404,21 +405,23 @@ void main() {
     'caption slot keeps the one-line secondary budget when a late reading arrives',
     (tester) async {
       final planner = CaptionPlanner();
-      Future<void> show(List<Object?>? readings) {
+      Future<void> show(List<wire.ReadingSpan>? readings) {
         final plan = planner.plan(
           CaptionScene(
             blocks: [
-              CaptionBlock.fromJson({
-                'id': 'a',
-                'occupant_key': 'a',
-                'appearance_seq': 1,
-                'channel': 'self',
-                'block_variant': 'finalized',
-                'secondary_enabled': true,
-                'primary_text': 'See you in Xian.',
-                'secondary_text': '西安見。',
-                'secondary_readings': readings,
-              }, null),
+              CaptionBlock(
+                wire.Block(
+                  id: 'a',
+                  occupantKey: 'a',
+                  appearanceSeq: 1,
+                  channel: wire.BlockChannel.self,
+                  blockVariant: wire.BlockVariant.finalized,
+                  secondaryEnabled: true,
+                  primaryText: 'See you in Xian.',
+                  secondaryText: '西安見。',
+                  secondaryReadings: readings,
+                ),
+              ),
             ],
           ),
           size: const Size(1344, 336),
@@ -437,9 +440,9 @@ void main() {
       await show(null);
       expect(tester.widget<Text>(find.text('西安見。')).maxLines, 1);
       expect(find.byType(FixedCaptionSlot), findsNothing);
-      await show([
-        {'text': '西安', 'reading': "xī'ān"},
-        {'text': '見。', 'reading': null},
+      await show(const [
+        wire.ReadingSpan(start: 0, end: 2, text: '西安', reading: "xī'ān"),
+        wire.ReadingSpan(start: 2, end: 4, text: '見。'),
       ]);
       final secondary = tester
           .widget<FixedCaptionSlot>(find.byType(FixedCaptionSlot))

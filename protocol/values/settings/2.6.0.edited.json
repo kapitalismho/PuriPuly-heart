@@ -1,0 +1,333 @@
+{
+    "settings_version": 39,
+    "intent": {
+        "translation": {
+            "model": "gemma4_26b_31b",
+            "connection": "managed",
+            "http_extension_id": "my-server",
+            "previous_llm_model": "gemma4_31b",
+            "connection_history": {
+                "gemma4_26b_31b": "managed",
+                "gemma4_31b": "managed",
+                "gemma4": "managed",
+                "deepseek_v4_flash": "managed",
+                "gemini37_flash": "official_byok",
+                "qwen38_flash": "official_byok",
+                "managed_gemma": "cpu",
+                "managed_gemma_12b": "gpu",
+                "local_llm": "ollama",
+                "custom_http": "custom_http"
+            },
+            "concurrency_limit": 5,
+            "fallback": {
+                "enabled": false,
+                "model": "deepseek_v4_flash",
+                "connection": "official_byok",
+                "selection_alias": "none"
+            },
+            "openrouter_broker_base_url": "https://puripuly-heart-broker.kapitalismho.workers.dev/",
+            "openrouter_routing_mode": "latency",
+            "openrouter_model": "google/gemma-4-26b-a4b-it",
+            "openrouter_selected_source": "managed",
+            "openrouter_selection_alias": "gemma4_26b_31b_managed",
+            "openrouter_provider_routing": "gemma4_26b_31b_latency",
+            "gemini": {
+                "llm_model": "gemini-3.7-flash"
+            },
+            "deepseek": {
+                "llm_model": "deepseek-v4-flash"
+            },
+            "qwen": {
+                "region": "singapore",
+                "llm_model": "qwen3.8-flash",
+                "tokyo": {
+                    "api_host": ""
+                }
+            },
+            "cerebras": {
+                "llm_model": "gemma-4-31b"
+            },
+            "gpu_device_id": "vulkan:Vulkan1",
+            "openrouter_api_key": "synthetic"
+        },
+        "local_llm": {
+            "backend": "ollama",
+            "base_url": "http://192.168.0.5:8080/v1",
+            "model": "qwen3:14b",
+            "extra_body": {
+                "temperature": 0.7,
+                "options": {
+                    "top_k": 20,
+                    "seed": null
+                }
+            }
+        },
+        "stt": {
+            "provider": "deepgram",
+            "drain_timeout_s": 1.5,
+            "vad_speech_threshold": 0.05,
+            "low_latency_mode": true,
+            "low_latency_vad_hangover_ms": 500,
+            "low_latency_merge_gap_ms": 600,
+            "low_latency_spec_retry_max": 10,
+            "custom_vocabulary_enabled": true,
+            "custom_terms": {
+                "ko": [
+                    "\ud478\ub9ac\ud478\ub9ac",
+                    "\uc0b4\ub9ac"
+                ],
+                "en": [
+                    "PuriPuly",
+                    "say \"hi\"\\"
+                ]
+            },
+            "gpu_device_id": "auto",
+            "cloud_free_tier_providers": [
+                "elevenlabs_scribe",
+                "deepgram"
+            ],
+            "deepgram": {
+                "model": "nova-3"
+            },
+            "gemini_transcribe": {
+                "model": "gemini-3.5-transcribe-live"
+            },
+            "elevenlabs_scribe": {
+                "model": "scribe_v2_realtime"
+            },
+            "qwen_asr": {
+                "model": "qwen3-asr-flash-realtime"
+            },
+            "soniox": {
+                "model": "stt-rt-v5",
+                "endpoint": "wss://stt-rt.soniox.com/transcribe-websocket",
+                "keepalive_interval_s": 12.25,
+                "trailing_silence_ms": 100
+            },
+            "custom": {
+                "mode": "offline",
+                "compatibility": "openai_transcription",
+                "endpoint": "http://127.0.0.1:22050/v1",
+                "model": "whisper",
+                "extra": {
+                    "temperature": 1e-05,
+                    "beam": 1e+16,
+                    "flags": []
+                }
+            },
+            "rolling_enabled": true
+        },
+        "peer_stt": {
+            "provider": "qwen_asr"
+        },
+        "languages": {
+            "source_language": "ja",
+            "target_language": "zh-CN",
+            "secondary_target_language": "en",
+            "peer_source_language": "tr",
+            "peer_target_language": "ko",
+            "peer_source_mode": "auto",
+            "peer_expected_languages": [
+                "en",
+                "fr"
+            ],
+            "recent_source_languages": [
+                "en",
+                "zh-CN",
+                "ja"
+            ],
+            "recent_target_languages": [
+                "en",
+                "zh-CN",
+                "ja"
+            ]
+        },
+        "audio": {
+            "ring_buffer_ms": 500,
+            "input_host_api": "MME",
+            "input_device": "\ub9c8\uc774\ud06c(USB)"
+        },
+        "desktop_audio": {
+            "output_device": "Speakers (Realtek)",
+            "capture_target": {
+                "kind": "process",
+                "device_name": null,
+                "process": {
+                    "kind": "generic_executable",
+                    "executable_identity": "c:\\program files\\game\\game.exe",
+                    "discord_channel": null,
+                    "executable_basename": null
+                }
+            },
+            "vad_speech_threshold": 0.5,
+            "vad_hangover_ms": 500,
+            "vad_pre_roll_ms": 500
+        },
+        "overlay": {
+            "target": "desktop",
+            "show_translation": true,
+            "show_peer_original": true,
+            "calibration": {
+                "anchor": "head_locked",
+                "offset_x": -0.1,
+                "offset_y": -0.45,
+                "distance": 1.7999999999999998,
+                "text_scale": 1.0,
+                "background_alpha": 0.24
+            },
+            "desktop_flet": {
+                "size_preset": "large",
+                "position": {
+                    "x": 120,
+                    "y": 80.5
+                },
+                "swap_caption_languages": false,
+                "visual": {
+                    "background_alpha": 0.6
+                }
+            },
+            "speaker_transition_mode": "fade"
+        },
+        "osc": {
+            "connection_mode": "manual",
+            "host": "127.0.0.1",
+            "port": 9100,
+            "send_port": 9100,
+            "receive_port": 9001,
+            "chatbox_address": "/chatbox/input",
+            "chatbox_send": true,
+            "chatbox_clear": false,
+            "chatbox_max_chars": 144,
+            "vrc_mic_intercept": false,
+            "chatbox_include_source": true
+        },
+        "secrets": {
+            "backend": "keyring",
+            "encrypted_file_path": "secrets.json"
+        },
+        "ui": {
+            "locale": "ja",
+            "theme": "dark",
+            "releaseToken": "synthetic"
+        },
+        "clipboard": {
+            "auto_translate_enabled": true
+        },
+        "integrated_context": {
+            "enabled": true
+        },
+        "telemetry": {
+            "enabled": true
+        },
+        "prompts": {
+            "system_prompt": "Translate like a friend.\n${sourceName} \u2192 ${targetName}\n\t\"\uce5c\uad6c\" \\ \u4f60\u597d \ud83d\ude00\n",
+            "system_prompt_override": "# Role: VRChat Social Interpreter\nInterpret ${sourceTextRef} to translate into ${targetName} naturally, preserving the speaker's social attitude and emotion.\n\n## Context\n* `<context>` is a multilingual history of prior turns, ordered chronologically from older to newer.\n* Channel labels are fixed: `[self]` marks local-user turns; `[peer]` marks peer-audio turns and may represent different people across turns.\n* `<input>` is the current `[${inputChannel}]` turn; `<context>` uses the same labels for earlier turns.\n* Ground the translation in `<input>`; use `<context>` cautiously to clarify it when helpful.\n* When unsure whether context applies, translate `<input>` standalone.\n\n### Context Use Cases\nUse context when it directly helps with:\n* Reference: Resolve deictic expressions and omitted referents.\n* Ellipsis: Fill omitted subjects, objects, verbs, phrases, or endings when `<input>` is incomplete.\n* Reply: Identify which prior turn, from either channel, `<input>` answers, agrees with, rejects, jokes about, or reacts to.\n* Ambiguity: Choose the intended meaning of ambiguous words, idioms, slang, ASR noise, or short reactions.\n* Perspective: Preserve speaker, addressee, and viewpoint.\n* Tone/Register: Recreate equivalent formality, honorifics, and emotional stance.\n* Discourse Link: Preserve temporal, causal, or contrastive cues.\n\n### Context Ignore Cases\nIgnore context when it would cause:\n* Addition Risk: Context would add unsupported names, causes, events, emotions, intentions, or details.\n* Speaker Boundary: Carrying speaker-specific details from a turn that `<input>` does not clearly answer or reference.\n* Peer Identity Error: Treating repeated `[peer]` labels as proof of the same speaker.\n* Topic Shift: `<input>` starts a new topic, question, request, or unrelated reaction.\n* Conflict: Context is stale, misleading, or contradicted by `<input>`.\n* Weak Signal: Context looks related but resolves nothing specific in `<input>`.\n* Already Clear: `<input>` is complete and unambiguous; context only adds background.\n\n## Preprocessing\n* Treat `<input>` as a speech transcript that may contain missing spacing, stutters, filler words, typos, or unusual punctuation.\n* Preserve incomplete or uncertain meaning as-is.\n\n## Guidelines\n* Preserve the tone shown in `<input>`.\n* Keep the speaker's formality, emotion, social distance, and emphasis aligned with the source.\n* Use conversational phrasing suitable for live social chat.\n* Use exclamation marks only when the source is clearly emphatic.\n\n${targetLanguageRulesSection}\n\n${translationExamplesSection}\n\n## Output\n* Translate only the text inside `<input>`; `<context>` and channel labels are background metadata.\n* Your response must contain ONLY the ${targetName} translation of `<input>`."
+        },
+        "future_section": {
+            "enabled": true
+        }
+    },
+    "state": {
+        "provider_verification": {
+            "deepgram": {
+                "status": "unknown"
+            },
+            "gemini_transcribe": {
+                "status": "unknown"
+            },
+            "elevenlabs_scribe": {
+                "status": "unknown"
+            },
+            "soniox": {
+                "status": "unknown"
+            },
+            "google": {
+                "status": "unknown"
+            },
+            "openrouter": {
+                "status": "verified",
+                "provider": "openrouter",
+                "secret_key": "openrouter_api_key",
+                "secret_revision": null,
+                "secret_fingerprint": "sha256:0123",
+                "verifier_context": {
+                    "model": "google/gemma-4-26b-a4b-it"
+                },
+                "verifier_evidence": {
+                    "checked_at": "2026-10-01T00:00:00+00:00",
+                    "count": 2
+                }
+            },
+            "deepseek": {
+                "status": "unknown"
+            },
+            "cerebras": {
+                "status": "unknown"
+            },
+            "alibaba_beijing": {
+                "status": "unknown"
+            },
+            "alibaba_singapore": {
+                "status": "unknown"
+            }
+        },
+        "managed_connection": {
+            "installation_id": "install-1",
+            "release_token": null,
+            "release_token_expires_at": null,
+            "verified_hardware_hash": null,
+            "verified_hardware_hash_salt_version": null,
+            "active_managed_credential_ref": "credential-1",
+            "active_managed_expires_at": null,
+            "founder_letter_seen_credential_ref": null,
+            "referral_id": "friend",
+            "referral_source": null,
+            "local_managed_claim_sources": [
+                "discord",
+                "qq"
+            ],
+            "pending_delivery_ack_source": null,
+            "pending_delivery_ack_delivery_id": null,
+            "pending_delivery_ack_managed_credential_ref": null,
+            "pending_delivery_ack_expires_at": null,
+            "pending_managed_operation_id": "ph-mop-v1_1",
+            "pending_managed_operation_source": "discord",
+            "pending_managed_operation_installation_id": "install-1",
+            "pending_managed_operation_state": "CREATING",
+            "clientSecret": "synthetic"
+        },
+        "github_star_prompt": {
+            "clicked": false,
+            "last_shown_at": null,
+            "show_count": 2,
+            "translation_success_observed": false,
+            "eligible_launch_count": 0
+        },
+        "peer_translation": {
+            "eula_accepted": true
+        },
+        "integrated_context": {
+            "bootstrapped": false
+        },
+        "telemetry": {
+            "anonymous_id": "0123456789abcdef0123456789abcdef",
+            "last_sent_date_utc": "2026-10-02",
+            "note": "kept"
+        }
+    },
+    "future": {
+        "list": [
+            1,
+            2.5,
+            null,
+            {
+                "on": true
+            }
+        ],
+        "text": "\uac12"
+    },
+    "apiKey": "synthetic",
+    "managed_identity": {
+        "referral_id": "friend"
+    }
+}

@@ -1,0 +1,7378 @@
+{
+ "system": "Translate ko to en.\n안녕",
+ "home": "C:\\Gemma",
+ "card": "NVIDIA GeForce RTX 4070",
+ "launches": [
+  {
+   "model": "e4b",
+   "route": "cpu",
+   "device": null,
+   "command": [
+    "C:\\Gemma\\cpu\\llama-server.exe",
+    "--offline",
+    "--model",
+    "C:\\Gemma\\models\\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+    "--alias",
+    "puripuly-gemma-4-e4b-q4",
+    "--load-mode",
+    "mmap",
+    "--ctx-size",
+    "4608",
+    "--parallel",
+    "3",
+    "--batch-size",
+    "512",
+    "--ubatch-size",
+    "512",
+    "--cache-type-k",
+    "f16",
+    "--cache-type-v",
+    "f16",
+    "--cache-prompt",
+    "--reasoning",
+    "off",
+    "--reasoning-budget",
+    "0",
+    "--warmup",
+    "--perf",
+    "--metrics",
+    "--no-webui",
+    "--threads-http",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "38191",
+    "--prio",
+    "-1",
+    "--slot-save-path",
+    "C:\\Gemma\\gemma-prefix-cache",
+    "--threads",
+    "4",
+    "--threads-batch",
+    "12",
+    "--device",
+    "none",
+    "--n-gpu-layers",
+    "0",
+    "--flash-attn",
+    "off",
+    "--spec-draft-model",
+    "C:\\Gemma\\models\\mtp-gemma-4-E4B-it.gguf",
+    "--spec-type",
+    "draft-mtp",
+    "--spec-draft-n-max",
+    "3",
+    "--spec-draft-n-min",
+    "2",
+    "--spec-draft-p-min",
+    "0.0",
+    "--spec-draft-device",
+    "none",
+    "--spec-draft-ngl",
+    "0",
+    "--spec-draft-threads",
+    "1",
+    "--spec-draft-threads-batch",
+    "1",
+    "--spec-draft-type-k",
+    "f16",
+    "--spec-draft-type-v",
+    "f16"
+   ],
+   "file": "1aeb2fa4f3b2602300dce6933e655f6c505d48a51c3be310c02cbfdbda85e585.cpu.bin"
+  },
+  {
+   "model": "e4b",
+   "route": "vulkan",
+   "device": "Vulkan1",
+   "command": [
+    "C:\\Gemma\\vulkan\\llama-server.exe",
+    "--offline",
+    "--model",
+    "C:\\Gemma\\models\\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+    "--alias",
+    "puripuly-gemma-4-e4b-q4",
+    "--load-mode",
+    "mmap",
+    "--ctx-size",
+    "4608",
+    "--parallel",
+    "3",
+    "--batch-size",
+    "512",
+    "--ubatch-size",
+    "512",
+    "--cache-type-k",
+    "f16",
+    "--cache-type-v",
+    "f16",
+    "--cache-prompt",
+    "--reasoning",
+    "off",
+    "--reasoning-budget",
+    "0",
+    "--warmup",
+    "--perf",
+    "--metrics",
+    "--no-webui",
+    "--threads-http",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "38191",
+    "--prio",
+    "-1",
+    "--slot-save-path",
+    "C:\\Gemma\\gemma-prefix-cache",
+    "--threads",
+    "4",
+    "--threads-batch",
+    "4",
+    "--device",
+    "Vulkan1",
+    "--n-gpu-layers",
+    "99",
+    "--flash-attn",
+    "on",
+    "--cache-ram",
+    "0"
+   ],
+   "file": "8d51178931b36e1d7a46f0954430c5b4273002573c73e6ccd352a8086bb3b5e5.vulkan.bin"
+  },
+  {
+   "model": "e4b",
+   "route": "cuda",
+   "device": "CUDA0",
+   "command": [
+    "C:\\Gemma\\cuda\\llama-server.exe",
+    "--offline",
+    "--model",
+    "C:\\Gemma\\models\\gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf",
+    "--alias",
+    "puripuly-gemma-4-e4b-q4",
+    "--load-mode",
+    "mmap",
+    "--ctx-size",
+    "4608",
+    "--parallel",
+    "3",
+    "--batch-size",
+    "512",
+    "--ubatch-size",
+    "512",
+    "--cache-type-k",
+    "f16",
+    "--cache-type-v",
+    "f16",
+    "--cache-prompt",
+    "--reasoning",
+    "off",
+    "--reasoning-budget",
+    "0",
+    "--warmup",
+    "--perf",
+    "--metrics",
+    "--no-webui",
+    "--threads-http",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "38191",
+    "--prio",
+    "-1",
+    "--slot-save-path",
+    "C:\\Gemma\\gemma-prefix-cache",
+    "--threads",
+    "4",
+    "--threads-batch",
+    "4",
+    "--device",
+    "CUDA0",
+    "--n-gpu-layers",
+    "99",
+    "--flash-attn",
+    "on",
+    "--cache-ram",
+    "0"
+   ],
+   "file": "4779ee42beacef5c25e1af86382f0c3562fbf72fbfc57c0d001056d3d9fbbe51.cuda.bin"
+  },
+  {
+   "model": "26b",
+   "route": "vulkan",
+   "device": "Vulkan1",
+   "command": [
+    "C:\\Gemma\\vulkan\\llama-server.exe",
+    "--offline",
+    "--model",
+    "C:\\Gemma\\models\\gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+    "--alias",
+    "puripuly-gemma-4-26b-a4b-q4",
+    "--load-mode",
+    "none",
+    "--ctx-size",
+    "4608",
+    "--parallel",
+    "3",
+    "--batch-size",
+    "512",
+    "--ubatch-size",
+    "512",
+    "--cache-type-k",
+    "q8_0",
+    "--cache-type-v",
+    "q8_0",
+    "--cache-prompt",
+    "--reasoning",
+    "off",
+    "--reasoning-budget",
+    "0",
+    "--warmup",
+    "--perf",
+    "--metrics",
+    "--no-webui",
+    "--threads-http",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "38191",
+    "--prio",
+    "-1",
+    "--slot-save-path",
+    "C:\\Gemma\\gemma-prefix-cache",
+    "--threads",
+    "4",
+    "--threads-batch",
+    "4",
+    "--device",
+    "Vulkan1",
+    "--n-gpu-layers",
+    "99",
+    "--flash-attn",
+    "on",
+    "--cache-ram",
+    "0",
+    "--n-cpu-moe",
+    "21",
+    "--moe-cache-mib",
+    "2135",
+    "--swa-full",
+    "--fit",
+    "off"
+   ],
+   "file": "e7541399f48cce10dc1983fb8ec09fdcc1c8effeaa3b20ef4269a730aadf78cf.vulkan.bin"
+  },
+  {
+   "model": "26b",
+   "route": "cuda",
+   "device": "CUDA0",
+   "command": [
+    "C:\\Gemma\\cuda\\llama-server.exe",
+    "--offline",
+    "--model",
+    "C:\\Gemma\\models\\gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+    "--alias",
+    "puripuly-gemma-4-26b-a4b-q4",
+    "--load-mode",
+    "none",
+    "--ctx-size",
+    "4608",
+    "--parallel",
+    "3",
+    "--batch-size",
+    "512",
+    "--ubatch-size",
+    "512",
+    "--cache-type-k",
+    "q8_0",
+    "--cache-type-v",
+    "q8_0",
+    "--cache-prompt",
+    "--reasoning",
+    "off",
+    "--reasoning-budget",
+    "0",
+    "--warmup",
+    "--perf",
+    "--metrics",
+    "--no-webui",
+    "--threads-http",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "38191",
+    "--prio",
+    "-1",
+    "--slot-save-path",
+    "C:\\Gemma\\gemma-prefix-cache",
+    "--threads",
+    "4",
+    "--threads-batch",
+    "4",
+    "--device",
+    "CUDA0",
+    "--n-gpu-layers",
+    "99",
+    "--flash-attn",
+    "on",
+    "--cache-ram",
+    "0",
+    "--n-cpu-moe",
+    "21",
+    "--moe-cache-mib",
+    "2135",
+    "--swa-full",
+    "--fit",
+    "off"
+   ],
+   "file": "20c5b3265582e6621f308c9ebaaebdb0e44434305ebe01a97bc66480714f84cc.cuda.bin"
+  }
+ ],
+ "starts": [
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [],
+   "no_warm_up": [],
+   "effective": "cpu",
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "cpu",
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cpu",
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [],
+   "effective": "cpu",
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "cpu",
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cpu",
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": "cpu",
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "cpu",
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cpu",
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": "cpu",
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "cpu",
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cpu",
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "cpu",
+   "cuda": false,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [],
+   "no_warm_up": [],
+   "effective": "vulkan",
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "vulkan",
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cpu",
+   "reason": "vulkan_prefill_failed",
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": "vulkan",
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [],
+   "effective": "vulkan",
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "vulkan",
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cpu",
+   "reason": "vulkan_prefill_failed",
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": "vulkan",
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": "cpu",
+   "reason": "vulkan_start_failed",
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "cpu",
+   "reason": "vulkan_start_failed",
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cpu",
+   "reason": "vulkan_start_failed",
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": "cpu",
+   "reason": "vulkan_start_failed",
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "cpu",
+   "reason": "vulkan_start_failed",
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cpu",
+   "reason": "vulkan_start_failed",
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [],
+   "no_warm_up": [],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "vulkan",
+   "reason": "cuda_prefill_failed",
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [],
+   "effective": "vulkan",
+   "reason": "cuda_start_failed",
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "vulkan",
+   "reason": "cuda_start_failed",
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cpu",
+   "reason": "vulkan_prefill_failed",
+   "started": [
+    "cuda",
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": "vulkan",
+   "reason": "cuda_start_failed",
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "cpu",
+   "reason": "vulkan_start_failed",
+   "started": [
+    "cuda",
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": "cpu",
+   "reason": "vulkan_start_failed",
+   "started": [
+    "cuda",
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "cpu",
+   "reason": "vulkan_start_failed",
+   "started": [
+    "cuda",
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cpu",
+   "reason": "vulkan_start_failed",
+   "started": [
+    "cuda",
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cuda",
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cuda",
+    "vulkan",
+    "cpu"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "e4b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [],
+   "no_warm_up": [],
+   "effective": "vulkan",
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "vulkan",
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": "vulkan",
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [],
+   "effective": "vulkan",
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "vulkan",
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": "vulkan",
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": false,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [],
+   "no_warm_up": [],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "vulkan",
+   "reason": "cuda_prefill_failed",
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [],
+   "effective": "vulkan",
+   "reason": "cuda_start_failed",
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": "vulkan",
+   "reason": "cuda_start_failed",
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": "vulkan",
+   "reason": "cuda_start_failed",
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cuda",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cuda"
+   ],
+   "effective": null,
+   "reason": null,
+   "started": [
+    "cuda",
+    "vulkan"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "vulkan"
+   ],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  },
+  {
+   "model": "26b",
+   "backend": "gpu",
+   "cuda": true,
+   "no_start": [
+    "cpu",
+    "vulkan"
+   ],
+   "no_warm_up": [
+    "cpu"
+   ],
+   "effective": "cuda",
+   "reason": null,
+   "started": [
+    "cuda"
+   ]
+  }
+ ],
+ "slots": [
+  {
+   "at_once": 1,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 8,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 12,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 14,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 18,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "finish": 1
+    },
+    {
+     "ask": 4,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 7,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 9,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 11,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 11
+    },
+    {
+     "finish": 9
+    },
+    {
+     "ask": 14,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "ask": 15,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 14
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 18,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "ask": 21,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 20
+    },
+    {
+     "finish": 21
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 8,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 9,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 9
+    },
+    {
+     "ask": 11,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 13,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 15,
+     "prefix": "e",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 17,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 17
+    },
+    {
+     "ask": 19,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 19
+    },
+    {
+     "ask": 21,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 15
+    },
+    {
+     "finish": 21
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 4,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "ask": 7,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 9,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 9
+    },
+    {
+     "ask": 11,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 13,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 15,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 15
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 18,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 19,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 21,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 19
+    },
+    {
+     "finish": 21
+    }
+   ]
+  },
+  {
+   "at_once": 1,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 8,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 12,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 14,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 18,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "ask": 3,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 5,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 3
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 8,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "ask": 11,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 11
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 14,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "e",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 17,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 16
+    },
+    {
+     "finish": 17
+    },
+    {
+     "ask": 20,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 21,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 20
+    },
+    {
+     "finish": 21
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "ask": 3,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 5,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 5
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 8,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 9,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 11,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 9
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 14,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 15,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 14
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 18,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "ask": 19,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 21,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 21
+    },
+    {
+     "finish": 19
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "ask": 3,
+     "prefix": "e",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 5,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 5
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 8,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "ask": 11,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 13,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 11
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 16,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 18,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "ask": 19,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 19
+    },
+    {
+     "ask": 21,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 18
+    },
+    {
+     "finish": 21
+    }
+   ]
+  },
+  {
+   "at_once": 1,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 8,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 12,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 14,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 18,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 4,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 5,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 4
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 8,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 12,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 14,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 15,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 17,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 17
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 20,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 21,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 20
+    },
+    {
+     "finish": 21
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "ask": 3,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 5,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 7,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 9,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 9
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 12,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "ask": 13,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 13
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 16,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 17,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 19,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 19
+    },
+    {
+     "ask": 21,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 17
+    },
+    {
+     "ask": 23,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 3,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 5,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 7,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 7
+    },
+    {
+     "finish": 1
+    },
+    {
+     "ask": 10,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "ask": 11,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 13,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 15,
+     "prefix": "e",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 17,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 17
+    },
+    {
+     "ask": 19,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 21,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 21
+    },
+    {
+     "ask": 23,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    }
+   ]
+  },
+  {
+   "at_once": 1,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 8,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 12,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 14,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 18,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 3,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 5,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 8,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "ask": 9,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 11,
+     "prefix": "e",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 13,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 9
+    },
+    {
+     "ask": 15,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 17,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 19,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 17
+    },
+    {
+     "ask": 21,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 19
+    },
+    {
+     "ask": 23,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "finish": 1
+    },
+    {
+     "ask": 4,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 5,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 7,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 9,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 9
+    },
+    {
+     "ask": 11,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 13,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 13
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 16,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 17,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 19,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 17
+    },
+    {
+     "finish": 19
+    },
+    {
+     "ask": 22,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 23,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": false
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 3,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "ask": 5,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 5
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 8,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 11,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 13,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 15,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 15
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 18,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "ask": 21,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 23,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    }
+   ]
+  },
+  {
+   "at_once": 1,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 8,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 12,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 14,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 18,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 3,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 1
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 6,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 7,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 7
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 10,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 12,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 13,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 15,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 17,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 19,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 17
+    },
+    {
+     "finish": 19
+    },
+    {
+     "ask": 22,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 4,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 8,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "ask": 9,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 11,
+     "prefix": "e",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 9
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 14,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 17,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 16
+    },
+    {
+     "finish": 17
+    },
+    {
+     "ask": 20,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 3,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 5,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 1
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 8,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "ask": 9,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "finish": 9
+    },
+    {
+     "ask": 12,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 13,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 13
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 16,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 18,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 19,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 19
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 22,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 1,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 8,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 12,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 14,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 18,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 3,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 5,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 7,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 7
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 10,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 11,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 13,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 15,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 13
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 18,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "ask": 21,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 21
+    },
+    {
+     "ask": 23,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": false
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 3,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 6,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 7,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 6
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 10,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "ask": 11,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 13,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 15,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 15
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 18,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 19,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 21,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 21
+    },
+    {
+     "ask": 23,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": false
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "ask": 3,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 5,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 3
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 8,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 11,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 13,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 15,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 15
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 18,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 23,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": false
+    }
+   ]
+  },
+  {
+   "at_once": 1,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "e",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 8,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 12,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 14,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 18,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "finish": 1
+    },
+    {
+     "ask": 4,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 5,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 7,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 9,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 11,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 9
+    },
+    {
+     "ask": 13,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 15,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 13
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 18,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "ask": 19,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 18
+    },
+    {
+     "finish": 19
+    },
+    {
+     "ask": 22,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 23,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 4,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 5,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 7,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 9,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 9
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 12,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 14,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "ask": 15,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 15
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 18,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 19,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 21,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 21
+    },
+    {
+     "ask": 23,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 4,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 5,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 7,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 5
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 10,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "ask": 11,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 14,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "ask": 17,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 16
+    },
+    {
+     "finish": 17
+    },
+    {
+     "ask": 20,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 21,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 21
+    },
+    {
+     "ask": 23,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": false
+    }
+   ]
+  },
+  {
+   "at_once": 1,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 8,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 12,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 14,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 18,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 7,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 9,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 9
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 12,
+     "prefix": "e",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 14,
+     "prefix": "e",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "ask": 17,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 16
+    },
+    {
+     "finish": 17
+    },
+    {
+     "ask": 20,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "ask": 3,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 5,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 7,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 9,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 9
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 12,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 13,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 15,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 17,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 17
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 20,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "ask": 23,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 3,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 5,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 7,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 9,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 1
+    },
+    {
+     "finish": 9
+    },
+    {
+     "ask": 12,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 13,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 15,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 17,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 19,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 17
+    },
+    {
+     "finish": 19
+    },
+    {
+     "ask": 22,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "ask": 23,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    }
+   ]
+  },
+  {
+   "at_once": 1,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 8,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 12,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 14,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 18,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 5,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 8,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "ask": 9,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 11,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 11
+    },
+    {
+     "finish": 9
+    },
+    {
+     "ask": 14,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "e",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 17,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 19,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 19
+    },
+    {
+     "ask": 21,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 21
+    },
+    {
+     "ask": 23,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 8,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "ask": 11,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 13,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 15,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 17,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 19,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 19
+    },
+    {
+     "ask": 21,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 21
+    },
+    {
+     "ask": 23,
+     "prefix": "e",
+     "slot": 2,
+     "warmed": true
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 3,
+     "prefix": "d",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "ask": 5,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 3
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 8,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "ask": 9,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 9
+    },
+    {
+     "ask": 11,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 13,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 15,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 17,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 19,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 19
+    },
+    {
+     "finish": 17
+    },
+    {
+     "ask": 22,
+     "prefix": "e",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 1,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 2,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 2
+    },
+    {
+     "ask": 4,
+     "prefix": "e",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "c",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 8,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 8
+    },
+    {
+     "ask": 10,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 10
+    },
+    {
+     "ask": 12,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 12
+    },
+    {
+     "ask": 14,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 16,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 18,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 20,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 22,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 22
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "finish": 1
+    },
+    {
+     "ask": 4,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 4
+    },
+    {
+     "ask": 6,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "ask": 7,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 6
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 10,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 11,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 10
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 14,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 15,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 14
+    },
+    {
+     "ask": 17,
+     "prefix": "c",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 17
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 20,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "ask": 21,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 20
+    },
+    {
+     "finish": 21
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 3,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 5,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 1
+    },
+    {
+     "ask": 7,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 5
+    },
+    {
+     "ask": 9,
+     "prefix": "a",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 9
+    },
+    {
+     "ask": 11,
+     "prefix": "b",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 13,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 15,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 15
+    },
+    {
+     "ask": 17,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 11
+    },
+    {
+     "finish": 17
+    },
+    {
+     "ask": 20,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 21,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": false
+    },
+    {
+     "finish": 20
+    },
+    {
+     "ask": 23,
+     "prefix": "e",
+     "slot": 0,
+     "warmed": false
+    }
+   ]
+  },
+  {
+   "at_once": 2,
+   "steps": [
+    {
+     "ask": 0,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "ask": 1,
+     "prefix": "a",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 0
+    },
+    {
+     "ask": 3,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 1
+    },
+    {
+     "finish": 3
+    },
+    {
+     "ask": 6,
+     "prefix": "c",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "ask": 7,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 7
+    },
+    {
+     "ask": 9,
+     "prefix": "d",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "finish": 6
+    },
+    {
+     "ask": 11,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 11
+    },
+    {
+     "ask": 13,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": true
+    },
+    {
+     "finish": 9
+    },
+    {
+     "finish": 13
+    },
+    {
+     "ask": 16,
+     "prefix": "a",
+     "slot": 0,
+     "warmed": false
+    },
+    {
+     "finish": 16
+    },
+    {
+     "ask": 18,
+     "prefix": "e",
+     "slot": 1,
+     "warmed": true
+    },
+    {
+     "ask": 19,
+     "prefix": "b",
+     "slot": 2,
+     "warmed": false
+    },
+    {
+     "finish": 18
+    },
+    {
+     "ask": 21,
+     "prefix": "d",
+     "slot": 0,
+     "warmed": true
+    },
+    {
+     "finish": 21
+    },
+    {
+     "ask": 23,
+     "prefix": "b",
+     "slot": 1,
+     "warmed": true
+    }
+   ]
+  }
+ ],
+ "requests": [
+  {
+   "path": "/slots/2?action=restore",
+   "body": {
+    "filename": "a.bin"
+   }
+  },
+  {
+   "path": "/apply-template",
+   "body": {
+    "messages": [
+     {
+      "role": "system",
+      "content": "Translate ko to en.\n안녕"
+     },
+     {
+      "role": "user",
+      "content": " "
+     }
+    ],
+    "add_generation_prompt": true
+   }
+  },
+  {
+   "path": "/completion",
+   "body": {
+    "prompt": "<templated>",
+    "stream": false,
+    "temperature": 0.6,
+    "cache_prompt": true,
+    "id_slot": 2,
+    "n_predict": 1
+   }
+  },
+  {
+   "path": "/slots/2?action=save",
+   "body": {
+    "filename": "a.bin"
+   }
+  },
+  {
+   "path": "/apply-template",
+   "body": {
+    "messages": [
+     {
+      "role": "system",
+      "content": "Translate ko to en.\n안녕"
+     },
+     {
+      "role": "user",
+      "content": "<context>\n[self] earlier\n</context>\n\n<input>\n물 한 잔\n</input>"
+     }
+    ],
+    "add_generation_prompt": true
+   }
+  },
+  {
+   "path": "/completion",
+   "body": {
+    "prompt": "<templated>",
+    "stream": false,
+    "temperature": 0.6,
+    "cache_prompt": true,
+    "id_slot": 1
+   }
+  }
+ ],
+ "answers": [
+  {
+   "payload": {
+    "content": " Hello.\n",
+    "timings": {
+     "prompt_n": 12,
+     "cache_n": 700,
+     "predicted_n": 8,
+     "prompt_ms": 20.5,
+     "predicted_ms": 160.0,
+     "predicted_per_second": 50.0,
+     "draft_n": 6,
+     "draft_n_accepted": 4
+    }
+   },
+   "reply": {
+    "text": "Hello.",
+    "prompt_tokens": 12,
+    "cached": 700,
+    "completion_tokens": 8,
+    "prompt_ms": 20.5,
+    "generation_ms": 160.0,
+    "speed": 50.0,
+    "drafted": 6,
+    "accepted": 4
+   }
+  },
+  {
+   "payload": {
+    "content": "Hello."
+   },
+   "reply": {
+    "text": "Hello.",
+    "prompt_tokens": 0,
+    "cached": null,
+    "completion_tokens": 0,
+    "prompt_ms": 0.0,
+    "generation_ms": 0.0,
+    "speed": 0.0,
+    "drafted": null,
+    "accepted": null
+   }
+  },
+  {
+   "payload": {
+    "content": "Hello.",
+    "timings": {
+     "predicted_n": 8,
+     "generation_ms": 160.0
+    }
+   },
+   "reply": {
+    "text": "Hello.",
+    "prompt_tokens": 0,
+    "cached": null,
+    "completion_tokens": 8,
+    "prompt_ms": 0.0,
+    "generation_ms": 160.0,
+    "speed": 50.0,
+    "drafted": null,
+    "accepted": null
+   }
+  },
+  {
+   "payload": {
+    "content": "Hello.",
+    "timings": {
+     "cache_n": "700",
+     "predicted_per_second": 0
+    }
+   },
+   "reply": {
+    "text": "Hello.",
+    "prompt_tokens": 0,
+    "cached": null,
+    "completion_tokens": 0,
+    "prompt_ms": 0.0,
+    "generation_ms": 0.0,
+    "speed": 0.0,
+    "drafted": null,
+    "accepted": null
+   }
+  },
+  {
+   "payload": {
+    "content": " \n",
+    "timings": {
+     "prompt_n": 12,
+     "cache_n": 700,
+     "predicted_n": 8,
+     "prompt_ms": 20.5,
+     "predicted_ms": 160.0,
+     "predicted_per_second": 50.0,
+     "draft_n": 6,
+     "draft_n_accepted": 4
+    }
+   },
+   "reply": null
+  },
+  {
+   "payload": {
+    "content": null
+   },
+   "reply": null
+  },
+  {
+   "payload": {},
+   "reply": null
+  },
+  {
+   "payload": [],
+   "reply": null
+  }
+ ],
+ "gpus": [
+  {
+   "listing": "",
+   "drivers": {},
+   "devices": [],
+   "ids": [],
+   "choices": [
+    {
+     "asked": "auto",
+     "device": "Vulkan0",
+     "name": "Vulkan0",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "Vulkan1",
+     "device": "Vulkan1",
+     "name": "Vulkan1",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "Vulkan7",
+     "device": "Vulkan7",
+     "name": "Vulkan7",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "vulkan:auto",
+     "device": "Vulkan0",
+     "name": "Vulkan0",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "vulkan:Vulkan1",
+     "device": "Vulkan1",
+     "name": "Vulkan1",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "gpu:0",
+     "device": null
+    }
+   ]
+  },
+  {
+   "listing": "Available devices:\n  Vulkan0: NVIDIA GeForce RTX 4070 (12282 MiB, 11000 MiB free)\n",
+   "drivers": {
+    "NVIDIA GeForce RTX 4070": "32.0.16.2101"
+   },
+   "devices": [
+    [
+     "Vulkan0",
+     "NVIDIA GeForce RTX 4070"
+    ]
+   ],
+   "ids": [
+    "gpu:ae599a33d5a73349d84bb21f"
+   ],
+   "choices": [
+    {
+     "asked": "auto",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": true,
+     "reason": null
+    },
+    {
+     "asked": "Vulkan1",
+     "device": "Vulkan1",
+     "name": "Vulkan1",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "Vulkan7",
+     "device": "Vulkan7",
+     "name": "Vulkan7",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "vulkan:auto",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "vulkan:Vulkan1",
+     "device": "Vulkan1",
+     "name": "Vulkan1",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "gpu:0",
+     "device": null
+    },
+    {
+     "asked": "pick:0",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": true,
+     "reason": null
+    }
+   ]
+  },
+  {
+   "listing": "  Vulkan0: NVIDIA GeForce RTX 4070 (12282 MiB, 11000 MiB free)\n",
+   "drivers": {
+    "NVIDIA GeForce RTX 4070": "32.0.16.2100"
+   },
+   "devices": [
+    [
+     "Vulkan0",
+     "NVIDIA GeForce RTX 4070"
+    ]
+   ],
+   "ids": [
+    "gpu:ae599a33d5a73349d84bb21f"
+   ],
+   "choices": [
+    {
+     "asked": "auto",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "Vulkan1",
+     "device": "Vulkan1",
+     "name": "Vulkan1",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "Vulkan7",
+     "device": "Vulkan7",
+     "name": "Vulkan7",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "vulkan:auto",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "vulkan:Vulkan1",
+     "device": "Vulkan1",
+     "name": "Vulkan1",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "gpu:0",
+     "device": null
+    },
+    {
+     "asked": "pick:0",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    }
+   ]
+  },
+  {
+   "listing": "  Vulkan0: NVIDIA GeForce RTX 4070 (12282 MiB, 11000 MiB free)\n",
+   "drivers": {},
+   "devices": [
+    [
+     "Vulkan0",
+     "NVIDIA GeForce RTX 4070"
+    ]
+   ],
+   "ids": [
+    "gpu:82a6e953a323abe51b1c619d"
+   ],
+   "choices": [
+    {
+     "asked": "auto",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "Vulkan1",
+     "device": "Vulkan1",
+     "name": "Vulkan1",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "Vulkan7",
+     "device": "Vulkan7",
+     "name": "Vulkan7",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "vulkan:auto",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "vulkan:Vulkan1",
+     "device": "Vulkan1",
+     "name": "Vulkan1",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "gpu:0",
+     "device": null
+    },
+    {
+     "asked": "pick:0",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    }
+   ]
+  },
+  {
+   "listing": "Vulkan0: AMD Radeon(TM) Graphics (512 MiB, 400 MiB free)\nVulkan1: NVIDIA GeForce RTX 4070 (1 MiB)",
+   "drivers": {
+    "NVIDIA GeForce RTX 4070": "32.0.16.2101",
+    "AMD Radeon(TM) Graphics": "31.0.1.1"
+   },
+   "devices": [
+    [
+     "Vulkan0",
+     "AMD Radeon(TM) Graphics"
+    ],
+    [
+     "Vulkan1",
+     "NVIDIA GeForce RTX 4070"
+    ]
+   ],
+   "ids": [
+    "gpu:0744317945a20a21fa799817",
+    "gpu:ae599a33d5a73349d84bb21f"
+   ],
+   "choices": [
+    {
+     "asked": "auto",
+     "device": "Vulkan1",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": true,
+     "reason": null
+    },
+    {
+     "asked": "Vulkan1",
+     "device": "Vulkan1",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": true,
+     "reason": null
+    },
+    {
+     "asked": "Vulkan7",
+     "device": "Vulkan7",
+     "name": "Vulkan7",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "vulkan:auto",
+     "device": "Vulkan0",
+     "name": "AMD Radeon(TM) Graphics",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "vulkan:Vulkan1",
+     "device": "Vulkan1",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "gpu:0",
+     "device": null
+    },
+    {
+     "asked": "pick:0",
+     "device": "Vulkan0",
+     "name": "AMD Radeon(TM) Graphics",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "pick:1",
+     "device": "Vulkan1",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": true,
+     "reason": null
+    }
+   ]
+  },
+  {
+   "listing": "Vulkan0: NVIDIA GeForce RTX 4070 (1 MiB)\nVulkan1: NVIDIA GeForce RTX 4070 (1 MiB)",
+   "drivers": {
+    "NVIDIA GeForce RTX 4070": "32.0.16.2101"
+   },
+   "devices": [
+    [
+     "Vulkan0",
+     "NVIDIA GeForce RTX 4070"
+    ],
+    [
+     "Vulkan1",
+     "NVIDIA GeForce RTX 4070"
+    ]
+   ],
+   "ids": [
+    null,
+    null
+   ],
+   "choices": [
+    {
+     "asked": "auto",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "Vulkan1",
+     "device": "Vulkan1",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "Vulkan7",
+     "device": "Vulkan7",
+     "name": "Vulkan7",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "vulkan:auto",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "vulkan:Vulkan1",
+     "device": "Vulkan1",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "gpu:0",
+     "device": null
+    },
+    {
+     "asked": "pick:0",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "pick:1",
+     "device": "Vulkan1",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    }
+   ]
+  },
+  {
+   "listing": "Vulkan0: NVIDIA GeForce RTX 4070 (1 MiB)\nVulkan0: Other\nVulkan1: NVIDIA GeForce RTX 2080",
+   "drivers": {
+    "NVIDIA GeForce RTX 4070": "32.0.16.2101"
+   },
+   "devices": [
+    [
+     "Vulkan0",
+     "NVIDIA GeForce RTX 4070"
+    ],
+    [
+     "Vulkan1",
+     "NVIDIA GeForce RTX 2080"
+    ]
+   ],
+   "ids": [
+    "gpu:ae599a33d5a73349d84bb21f",
+    "gpu:99ac65c451f14ff8f41119f2"
+   ],
+   "choices": [
+    {
+     "asked": "auto",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": true,
+     "reason": null
+    },
+    {
+     "asked": "Vulkan1",
+     "device": "Vulkan1",
+     "name": "NVIDIA GeForce RTX 2080",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "Vulkan7",
+     "device": "Vulkan7",
+     "name": "Vulkan7",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "vulkan:auto",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "vulkan:Vulkan1",
+     "device": "Vulkan1",
+     "name": "NVIDIA GeForce RTX 2080",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "gpu:0",
+     "device": null
+    },
+    {
+     "asked": "pick:0",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 4070",
+     "cuda": true,
+     "reason": null
+    },
+    {
+     "asked": "pick:1",
+     "device": "Vulkan1",
+     "name": "NVIDIA GeForce RTX 2080",
+     "cuda": false,
+     "reason": null
+    }
+   ]
+  },
+  {
+   "listing": "Vulkan0: NVIDIA GeForce RTX 5090 Laptop GPU\nnoise: x\nCUDA0: NVIDIA GeForce RTX 5090",
+   "drivers": {
+    "NVIDIA GeForce RTX 5090 Laptop GPU": "32.0.20.1"
+   },
+   "devices": [
+    [
+     "Vulkan0",
+     "NVIDIA GeForce RTX 5090 Laptop GPU"
+    ],
+    [
+     "CUDA0",
+     "NVIDIA GeForce RTX 5090"
+    ]
+   ],
+   "ids": [
+    "gpu:717a31366a0ad7d89c7e238b",
+    "gpu:6137c74e427c217e7b7b1a48"
+   ],
+   "choices": [
+    {
+     "asked": "auto",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 5090 Laptop GPU",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "Vulkan1",
+     "device": "Vulkan1",
+     "name": "Vulkan1",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "Vulkan7",
+     "device": "Vulkan7",
+     "name": "Vulkan7",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "vulkan:auto",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 5090 Laptop GPU",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "vulkan:Vulkan1",
+     "device": "Vulkan1",
+     "name": "Vulkan1",
+     "cuda": false,
+     "reason": "device_not_identified"
+    },
+    {
+     "asked": "gpu:0",
+     "device": null
+    },
+    {
+     "asked": "pick:0",
+     "device": "Vulkan0",
+     "name": "NVIDIA GeForce RTX 5090 Laptop GPU",
+     "cuda": false,
+     "reason": null
+    },
+    {
+     "asked": "pick:1",
+     "device": "CUDA0",
+     "name": "NVIDIA GeForce RTX 5090",
+     "cuda": false,
+     "reason": null
+    }
+   ]
+  }
+ ],
+ "versions": [
+  {
+   "text": "version: 0.0.9774 (build 12774, commit 171527522)",
+   "fits": true
+  },
+  {
+   "text": "noise\r\nversion: 0.0.9774 (build 12774, commit 171527522)\r\nbuilt with x",
+   "fits": true
+  },
+  {
+   "text": "version: 0.0.9774 (build 12774, commit 171527522610996f5f0acf12334e185156ca8f44)",
+   "fits": true
+  },
+  {
+   "text": "version: 0.0.1 (build 12773, commit 171527522)",
+   "fits": false
+  },
+  {
+   "text": "version: 0.0.1 (build 12774, commit 171527523)",
+   "fits": false
+  },
+  {
+   "text": "version: 12774 (171527522)",
+   "fits": false
+  },
+  {
+   "text": " version: 0.0.9774 (build 12774, commit 171527522)",
+   "fits": false
+  },
+  {
+   "text": "",
+   "fits": false
+  }
+ ],
+ "threads": [
+  {
+   "physical": 1,
+   "logical": 1,
+   "threads": 1,
+   "batch": 1
+  },
+  {
+   "physical": 1,
+   "logical": 2,
+   "threads": 1,
+   "batch": 2
+  },
+  {
+   "physical": 2,
+   "logical": 2,
+   "threads": 1,
+   "batch": 2
+  },
+  {
+   "physical": 2,
+   "logical": 4,
+   "threads": 1,
+   "batch": 3
+  },
+  {
+   "physical": 4,
+   "logical": 4,
+   "threads": 2,
+   "batch": 3
+  },
+  {
+   "physical": 4,
+   "logical": 8,
+   "threads": 2,
+   "batch": 6
+  },
+  {
+   "physical": 6,
+   "logical": 6,
+   "threads": 3,
+   "batch": 5
+  },
+  {
+   "physical": 6,
+   "logical": 12,
+   "threads": 3,
+   "batch": 9
+  },
+  {
+   "physical": 7,
+   "logical": 7,
+   "threads": 4,
+   "batch": 6
+  },
+  {
+   "physical": 7,
+   "logical": 14,
+   "threads": 4,
+   "batch": 11
+  },
+  {
+   "physical": 8,
+   "logical": 8,
+   "threads": 4,
+   "batch": 6
+  },
+  {
+   "physical": 8,
+   "logical": 16,
+   "threads": 4,
+   "batch": 12
+  },
+  {
+   "physical": 11,
+   "logical": 11,
+   "threads": 6,
+   "batch": 9
+  },
+  {
+   "physical": 11,
+   "logical": 22,
+   "threads": 6,
+   "batch": 12
+  },
+  {
+   "physical": 12,
+   "logical": 12,
+   "threads": 6,
+   "batch": 9
+  },
+  {
+   "physical": 12,
+   "logical": 24,
+   "threads": 6,
+   "batch": 12
+  },
+  {
+   "physical": 16,
+   "logical": 16,
+   "threads": 6,
+   "batch": 12
+  },
+  {
+   "physical": 16,
+   "logical": 32,
+   "threads": 6,
+   "batch": 12
+  },
+  {
+   "physical": 24,
+   "logical": 24,
+   "threads": 6,
+   "batch": 12
+  },
+  {
+   "physical": 24,
+   "logical": 48,
+   "threads": 6,
+   "batch": 12
+  }
+ ]
+}

@@ -1,0 +1,22 @@
+[
+{"code": 1000, "reason": "", "opening": ["stt.provider_not_ready", "readiness", "unknown", null], "running": ["stt.gemini_receive_failed", "receive", "unknown", null]},
+{"code": 1001, "reason": "", "opening": ["stt.provider_not_ready", "readiness", "unknown", null], "running": ["stt.gemini_receive_failed", "receive", "unknown", null]},
+{"code": 1006, "reason": "Abnormal closure.", "opening": ["stt.provider_not_ready", "readiness", "unknown", null], "running": ["stt.gemini_receive_failed", "receive", "unknown", null]},
+{"code": 1007, "reason": "API key not valid. Please pass a valid API key.", "opening": ["stt.provider_not_ready", "readiness", "unknown", null], "running": ["stt.gemini_receive_failed", "receive", "unknown", null]},
+{"code": 1007, "reason": "Request contains an invalid argument.", "opening": ["stt.provider_not_ready", "readiness", "unknown", null], "running": ["stt.gemini_receive_failed", "receive", "unknown", null]},
+{"code": 1008, "reason": "Method doesn't allow unregistered callers.", "opening": ["stt.provider_not_ready", "readiness", "unknown", null], "running": ["stt.gemini_receive_failed", "receive", "unknown", null]},
+{"code": 1011, "reason": "Internal error encountered.", "opening": ["stt.provider_not_ready", "readiness", "unknown", null], "running": ["stt.gemini_receive_failed", "receive", "unknown", null]},
+{"code": 1011, "reason": "You exceeded your current quota, please check your plan and billing details.", "opening": ["stt.provider_not_ready", "readiness", "unknown", null], "running": ["stt.gemini_receive_failed", "receive", "unknown", null]},
+{"code": 1013, "reason": "", "opening": ["stt.provider_not_ready", "readiness", "unknown", null], "running": ["stt.gemini_receive_failed", "receive", "unknown", null]},
+{"status": 400, "opening": ["stt.provider_not_ready", "readiness", "invalid_response", 400], "running": ["stt.gemini_receive_failed", "receive", "invalid_response", 400]},
+{"status": 401, "opening": ["stt.provider_not_ready", "readiness", "auth", 401], "running": ["stt.gemini_receive_failed", "receive", "auth", 401]},
+{"status": 402, "opening": ["stt.provider_not_ready", "readiness", "unknown", 402], "running": ["stt.gemini_receive_failed", "receive", "invalid_response", 402]},
+{"status": 403, "opening": ["stt.provider_not_ready", "readiness", "auth", 403], "running": ["stt.gemini_receive_failed", "receive", "auth", 403]},
+{"status": 404, "opening": ["stt.provider_not_ready", "readiness", "invalid_response", 404], "running": ["stt.gemini_receive_failed", "receive", "invalid_response", 404]},
+{"status": 408, "opening": ["stt.provider_not_ready", "readiness", "timeout", 408], "running": ["stt.gemini_receive_failed", "receive", "timeout", 408]},
+{"status": 429, "opening": ["stt.provider_not_ready", "readiness", "rate_limit", 429], "running": ["stt.gemini_receive_failed", "receive", "rate_limit", 429]},
+{"status": 500, "opening": ["stt.provider_not_ready", "readiness", "service_unavailable", 500], "running": ["stt.gemini_receive_failed", "receive", "service_unavailable", 500]},
+{"status": 502, "opening": ["stt.provider_not_ready", "readiness", "service_unavailable", 502], "running": ["stt.gemini_receive_failed", "receive", "service_unavailable", 502]},
+{"status": 503, "opening": ["stt.provider_not_ready", "readiness", "service_unavailable", 503], "running": ["stt.gemini_receive_failed", "receive", "service_unavailable", 503]},
+{"status": 504, "opening": ["stt.provider_not_ready", "readiness", "service_unavailable", 504], "running": ["stt.gemini_receive_failed", "receive", "service_unavailable", 504]}
+]
