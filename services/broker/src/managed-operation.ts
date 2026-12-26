@@ -933,14 +933,15 @@ async function classifyLegacyManagedAttempts(db: D1Database): Promise<void> {
                 )) THEN 'pending'
               ELSE 'resolved' END
       WHERE id IN (
-        SELECT id FROM managed_operation_attempts
-        WHERE legacy_cleanup_state = 'unclassified'
-          OR (legacy_cleanup_state = 'resolved' AND create_in_flight = 1
-            AND (outcome = 'cleaned' OR EXISTS (
-              SELECT 1 FROM managed_operations operation
-              WHERE operation.operation_id = managed_operation_attempts.operation_id
-                AND operation.current_attempt_index > managed_operation_attempts.attempt_index
-            )))
+        SELECT id FROM managed_operation_attempts WHERE legacy_cleanup_state = 'unclassified'
+        UNION ALL
+        SELECT id FROM managed_operation_attempts INDEXED BY idx_managed_attempt_create_pending
+        WHERE create_in_flight = 1 AND legacy_cleanup_state = 'resolved'
+          AND (outcome = 'cleaned' OR EXISTS (
+            SELECT 1 FROM managed_operations operation
+            WHERE operation.operation_id = managed_operation_attempts.operation_id
+              AND operation.current_attempt_index > managed_operation_attempts.attempt_index
+          ))
         ORDER BY id LIMIT ?
       )`,
   ).bind(SCHEDULED_MANAGED_CLEANUP_LIMIT).run();
@@ -1119,17 +1120,26 @@ export async function sweepStaleManagedOperations(
     reconciled += 1;
   }
   const due = await db.prepare(
-    `SELECT operation.*, attempt.id AS cleanup_attempt_id, attempt.legacy_cleanup_state AS cleanup_state,
+    `WITH unsettled AS (
+       SELECT * FROM managed_operations INDEXED BY idx_managed_operations_state_updated_at
+        WHERE state IN ('CREATE_UNKNOWN', 'RECONCILING', 'CLEANUP_REQUIRED', 'CLEAN', 'DELIVERY_PENDING')
+       UNION ALL
+       SELECT * FROM managed_operations WHERE state = 'FAILED' AND cleanup_settled = 0
+     ), candidate AS (
+       SELECT attempt.* FROM managed_operation_attempts attempt
+         CROSS JOIN managed_operations operation ON operation.operation_id = attempt.operation_id
+        WHERE attempt.legacy_cleanup_state = 'pending' AND operation.current_attempt_index >= attempt.attempt_index
+       UNION ALL
+       SELECT attempt.* FROM unsettled operation
+         CROSS JOIN managed_operation_attempts attempt ON attempt.operation_id = operation.operation_id
+           AND attempt.attempt_index = operation.current_attempt_index
+        WHERE attempt.legacy_cleanup_state = 'resolved' AND attempt.outcome <> 'cleaned'
+     )
+     SELECT operation.*, attempt.id AS cleanup_attempt_id, attempt.legacy_cleanup_state AS cleanup_state,
             COALESCE(attempt.legacy_cleanup_checked_at, attempt.created_at) AS cleanup_checked_at
-       FROM managed_operation_attempts attempt
-       JOIN managed_operations operation ON operation.operation_id = attempt.operation_id
-      WHERE (
-        (attempt.legacy_cleanup_state = 'pending' AND operation.current_attempt_index >= attempt.attempt_index)
-        OR (attempt.legacy_cleanup_state = 'resolved' AND attempt.attempt_index = operation.current_attempt_index
-          AND attempt.outcome <> 'cleaned'
-          AND operation.state IN ('CREATE_UNKNOWN', 'RECONCILING', 'CLEANUP_REQUIRED', 'CLEAN', 'FAILED', 'DELIVERY_PENDING'))
-      )
-        AND ((attempt.cleanup_token IS NOT NULL AND attempt.cleanup_started_at <= ?)
+       FROM candidate attempt
+       CROSS JOIN managed_operations operation ON operation.operation_id = attempt.operation_id
+      WHERE ((attempt.cleanup_token IS NOT NULL AND attempt.cleanup_started_at <= ?)
           OR (attempt.cleanup_token IS NULL AND (attempt.legacy_cleanup_checked_at IS NULL OR attempt.legacy_cleanup_checked_at <= ?)))
         AND NOT EXISTS (
           SELECT 1 FROM managed_key_deliveries delivery
@@ -1139,9 +1149,8 @@ export async function sweepStaleManagedOperations(
       UNION ALL
      SELECT operation.*, NULL AS cleanup_attempt_id, NULL AS cleanup_state,
             COALESCE(operation.last_reconciled_at, operation.created_at) AS cleanup_checked_at
-       FROM managed_operations operation
+       FROM unsettled operation
       WHERE operation.current_attempt_index > 0
-        AND operation.state IN ('CREATE_UNKNOWN', 'RECONCILING', 'CLEANUP_REQUIRED', 'CLEAN', 'FAILED', 'DELIVERY_PENDING')
         AND NOT EXISTS (
           SELECT 1 FROM managed_operation_attempts attempt WHERE attempt.operation_id = operation.operation_id
             AND attempt.attempt_index = operation.current_attempt_index

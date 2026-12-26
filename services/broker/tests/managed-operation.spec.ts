@@ -830,6 +830,26 @@ describe('managed operation lifecycle', () => {
     expect((await getManagedOperation(env.BROKER_DB, other.operationId))?.state).toBe('FAILED');
   });
 
+  it('sweeps without scanning settled operations or attempts', async () => {
+    const statements: Array<{ sql: string; params: (string | number | bigint | null)[] }> = [];
+    const env = createTestBrokerEnv({
+      beforeRun: ({ sql, params }) => { statements.push({ sql, params }); },
+      afterAll: ({ sql, params }) => { statements.push({ sql, params }); },
+    });
+    await sweepStaleManagedOperations(env, NOW);
+
+    const plan = (fragment: string) => {
+      const { sql, params } = statements.find((statement) => statement.sql.includes(fragment))!;
+      return (env.__db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{ detail: string }>).map(({ detail }) => detail);
+    };
+    expect(plan("legacy_cleanup_state = 'unclassified'")).toContain('SCAN managed_operation_attempts USING INDEX idx_managed_attempt_create_pending');
+    expect(plan('SET cleanup_settled = 1')).toContainEqual(expect.stringContaining('idx_managed_operations_failed_unsettled'));
+    const due = plan('AS cleanup_attempt_id');
+    expect(due).toContainEqual(expect.stringContaining('idx_managed_operations_failed_unsettled'));
+    expect(due.filter((detail) => detail.includes('idx_managed_attempt_legacy_cleanup'))).toHaveLength(1);
+    expect(due.filter((detail) => detail.startsWith('SCAN'))).toEqual([]);
+  });
+
   it.each(['migration', 'sweep'] as const)('settles only failed operations with nothing left to clean or activate during %s', async (via) => {
     const env = createTestBrokerEnv(via === 'migration' ? { throughMigration: '0032_installation_key_rotation.sql' } : {});
     const seed = (id: string, attempt: { outcome: string; inFlight?: number } | null, index = 1, acknowledged = false) => {
